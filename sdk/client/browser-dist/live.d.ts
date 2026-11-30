@@ -97,7 +97,7 @@ export declare class Client implements EventTransport {
     private startSession;
     call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>;
     /** @internal Used by generated Subscribe bindings. */
-    httpSubscribe(...args: Parameters<typeof subscribeHttp> extends [unknown, ...infer Rest] ? Rest : never): unknown;
+    httpSubscribe(...args: Parameters<typeof subscribeHttp> extends [unknown, ...infer Rest] ? Rest : never): import("./http-subscribe.js").SseSubscription;
     /** @internal Used by generated Subscribe bindings to share session recovery. */
     httpSubscribeCredential(signal: AbortSignal): Promise<{
         authorization: string | undefined;

@@ -1,3 +1,11 @@
+/** @import {Client} from './live.js' */
+/** @import {Clock} from './browser.js' */
+/** @import {HttpRequest} from './persistence.js' */
+/** @import {Group, GroupEvent, Row} from './protocol/frame.js' */
+/** @import {ImageState, ImageSlots, GroupStep, SubscriptionCodec} from './image.js' */
+/** @import {SubscriptionEnd} from './outcome.js' */
+/** @import {HttpOptions, WireBatch, SseBinding, SseCodecs, End, SseOptions, SseSubscription} from './http-subscribe.js' */
+/** @typedef {End | {tag: 'Expired'; cause: string} | {tag: 'Lost' | 'Eof' | 'Reset' | 'Unavailable'}} StreamResult */
 import {defaultClock} from './browser.js';
 import {subjectLengthError} from './delivery.js';
 import {commitImage, foldGroups, freezeDecoded, invalidation, stageImageValue, subscriptionHandle} from './image.js';
@@ -5,6 +13,12 @@ import {eventCallback} from './event.js';
 
 const own = Object.hasOwn;
 
+/**
+ * @param {ReadableStream<Uint8Array>} body
+ * @param {AbortSignal} signal
+ * @param {(delay: number) => void} retry
+ * @returns {AsyncGenerator<{name: string; data: string}, "lost" | "eof", unknown>}
+ */
 async function* eventStream(body, signal, retry) {
   const reader = body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -47,6 +61,12 @@ async function* eventStream(body, signal, retry) {
   }
 }
 
+/**
+ * @param {Clock} clock
+ * @param {number} delay
+ * @param {AbortSignal} signal
+ * @returns {Promise<void>}
+ */
 function pause(clock, delay, signal) {
   if (signal.aborted) return Promise.resolve();
   return new Promise(resolve => {
@@ -60,53 +80,87 @@ function pause(clock, delay, signal) {
   });
 }
 
+/**
+ * @param {SseBinding} binding
+ * @param {WireBatch} envelope
+ * @param {boolean} initialized
+ * @param {SseCodecs} codecs
+ */
 function sseBatch(binding, envelope, initialized, {httpVersion, batchGroups, completeGroup, readGroup, convert}) {
   const version = httpVersion(envelope.version);
   const slots = new Map(binding.projections.map(slot => [slot.slot, slot]));
+  /** @type {Group[]} */
   const groups = batchGroups(envelope).map(group => {
     const complete = completeGroup(group);
     if (!binding.event && own(group, 'events')) throw new TypeError('events on an ordinary subscription');
     const decoded = readGroup(binding, group, slots);
+    /** @type {Row[]} */
     const rows = decoded.rows.map(row => {
-      const slot = binding.slotIndex.get(row.slot);
+      const slot = /** @type {number} */ (binding.slotIndex.get(row.slot));
       return {slot, key: binding.keys[slot].encode(row.key), value: row.present
         ? {tag: 'Some', value: binding.rows[slot].encode(row.value)} : {tag: 'None'}};
     });
     if (complete) return {tag: 'Complete', values: [0, binding.value.encode(decoded.value), rows]};
+    /** @type {import('./protocol/codec.js').Option<Uint8Array>} */
     const value = own(decoded, 'value') ? {tag: 'Some', value: binding.value.encode(decoded.value)} : {tag: 'None'};
     const events = binding.event ? sseOccurrences(binding, group.events, convert) : [];
     return {tag: 'Delta', values: [0, value, rows, events]};
   });
-  const step = foldGroups(groups).get(0);
+  const step = /** @type {GroupStep} */ (foldGroups(groups).get(0));
   if (!step.first && !initialized) throw new TypeError('delta before complete');
   const events = step.events.map(({order, payload}) => ({
-    version, order, payload: freezeDecoded(binding.payload.decode(payload)),
+    version, order, payload: freezeDecoded(/** @type {NonNullable<SseBinding['payload']>} */ (binding.payload).decode(payload)),
   }));
   return {version, step, events};
 }
 
+/**
+ * @param {SseBinding} binding
+ * @param {unknown} events
+ * @param {SseCodecs["convert"]} convert
+ * @returns {GroupEvent[]}
+ */
 function sseOccurrences(binding, events, convert) {
   if (!Array.isArray(events) || events.length > 64) throw new TypeError('invalid SSE events');
   return events.map((event, i) => {
     if (!event || !own(event, 'payload')) throw new TypeError('missing SSE event payload');
     const {order, payload} = event;
     if (order !== i) throw new TypeError('invalid SSE event order');
-    const value = convert(...binding.event, payload, false);
-    return {order, payload: binding.payload.encode(value)};
+    const value = convert(.../** @type {NonNullable<SseBinding['event']>} */ (binding.event), payload, false);
+    return {order, payload: /** @type {NonNullable<SseBinding['payload']>} */ (binding.payload).encode(value)};
   });
 }
 
+/**
+ * @param {Pick<Client, "httpSubscribeCredential">} client
+ * @param {HttpOptions} options
+ * @param {SseBinding} binding
+ * @param {HttpRequest} request
+ * @param {SseCodecs} codecs
+ * @param {SseOptions} [subscription]
+ * @returns {SseSubscription}
+ */
 export function subscribeHttp(client, options, binding, request, codecs, subscription = {}) {
   const {httpVersion, convert, outcomeSchema} = codecs;
+  // The shared image owns keys and rows erased from a particular binding.
+  const codec = /** @type {SubscriptionCodec<unknown, ImageSlots, ImageSlots>} */ (
+    /** @type {unknown} */ (binding.codec)
+  );
   const controller = new AbortController();
   const signal = subscription.signal ? AbortSignal.any([controller.signal, subscription.signal]) : controller.signal;
+  /**
+   * @type {ImageState & {active: boolean}}
+   */
   const state = {active: !signal.aborted, image: undefined};
-  let version, dispatching = false, abortAfterDispatch = false;
+  /** @type {bigint | undefined} */
+  let version;
+  let dispatching = false, abortAfterDispatch = false;
+  /** @type {(callback: () => void) => void} */
   const notify = binding.event ? callback => eventCallback(callback, options.onDiagnostic) : callback => callback();
-  const handle = subscriptionHandle(state, binding.codec, () => {
+  const handle = /** @type {SseSubscription} */ (subscriptionHandle(state, codec, () => {
     if (dispatching) abortAfterDispatch = true;
     else controller.abort();
-  });
+  }));
   const clear = () => {
     const hadImage = state.image !== undefined;
     state.image = undefined;
@@ -126,6 +180,9 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
   void handle.done.catch(() => {});
   return handle;
 
+  /**
+   * @returns {Promise<End>}
+   */
   async function run() {
     const clock = options.clock ?? defaultClock;
     const fetcher = options.fetch ?? globalThis.fetch;
@@ -171,6 +228,9 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
         if (result.tag === 'Lost' || result.tag === 'Reset' || result.tag === 'Unavailable') await delay();
       }
 
+      /**
+       * @returns {Promise<StreamResult>}
+       */
       async function consume() {
         let response;
         try {
@@ -217,7 +277,7 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
               const batch = sseBatch(binding, JSON.parse(data), version !== undefined, codecs);
               if (version !== undefined && batch.version < version) throw new TypeError('SSE version went backwards');
               const {step} = batch;
-              const edit = stageImageValue(binding.codec, state.image, step, step.replaced, step.value);
+              const edit = stageImageValue(codec, state.image, step, step.replaced, step.value);
               const change = commitImage(state, edit);
               version = batch.version;
               backoff = retry;
@@ -232,7 +292,7 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
             } else if (name === 'ended') {
               const ended = JSON.parse(data);
               if (ended.sub !== 0) throw new TypeError('invalid SSE ended');
-              return {tag: 'Ended', reason: freezeDecoded(convert(...outcomeSchema, ended.outcome, false))};
+              return {tag: 'Ended', reason: /** @type {SubscriptionEnd} */ (freezeDecoded(convert(...outcomeSchema, ended.outcome, false)))};
             } else if (name === 'reset') {
               const reset = JSON.parse(data);
               if (reset.outcomes.length !== 0 || httpVersion(reset.version) < (version ?? 0n)) {
@@ -245,7 +305,7 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
             }
           }
         } finally {
-          await events.return();
+          await events.return('eof');
         }
       }
     }

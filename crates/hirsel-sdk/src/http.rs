@@ -125,7 +125,7 @@ pub(super) fn generate(
     {
         js.push_str("import {queryCodec} from './entries.js';\n");
     }
-    js.push_str("import {want} from './entries.js';\nconst bindings = {\n");
+    js.push_str("import {want} from './entries.js';\n/** @type {Record<string, BoundHttpBinding>} */\nconst bindings = {\n");
     let mut types = String::from(
         "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, EventGap, HttpReply, HttpRequest, Occurrence, Outcome, Subscription, SubscriptionEnd} from '../client/live.js';\n         export type HttpFailure = {tag: 'Rejected' | 'ConnectDenied' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; groups: Array<{kind: 'complete'; sub: number; value: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock; onDiagnostic?: (message: string) => void}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted' | 'ConnectDenied'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
     );
@@ -256,7 +256,15 @@ pub(super) fn generate(
         calls.push(signature);
     }
     js.push_str(
-        "};\nexport const httpBindings = Object.freeze(bindings);\n         export function bindHttp(client, options) {\n           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (args, subscription) => binding.call(client, options, args, subscription)]));\n         }\n         export function bindDirectHttp(options) {\n           return Object.fromEntries(Object.entries(bindings).filter(([, binding]) => binding.direct).map(([name, binding]) => [name, (args) => binding.call(undefined, options, args)]));\n         }\n",
+        "};\nexport const httpBindings = Object.freeze(bindings);\n\
+         /** @param {HttpClient} client @param {HttpOptions} options */\n\
+         export function bindHttp(client, options) {\n\
+           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (/** @type {unknown} */ args, /** @type {SseOptions | undefined} */ subscription) => binding.call(client, options, args, subscription)]));\n\
+         }\n\
+         /** @param {HttpOptions} options */\n\
+         export function bindDirectHttp(options) {\n\
+           return Object.fromEntries(Object.entries(bindings).filter(([, binding]) => binding.direct).map(([name, binding]) => [name, (/** @type {unknown} */ args) => binding.call(undefined, options, args)]));\n\
+         }\n",
     );
     types.push_str(
         "};\nexport function bindHttp(client: Pick<Client, 'callHttp' | 'httpSubscribe'>, options: HttpOptions): {\n",

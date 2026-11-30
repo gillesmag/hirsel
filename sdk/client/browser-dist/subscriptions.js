@@ -1,28 +1,79 @@
 import { ClientError } from './client-api.js';
+/**
+ * @import {DecodePayload, Occurrence} from './event.js'
+ */
+/**
+ * @import {BatchFrame, Sub, Subscription, SubscriptionCodec} from './image.js'
+ */
 import { commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
+/**
+ * @import {FindWant} from './bindings.js'
+ */
 import { copyWant } from './bindings.js';
+/**
+ * @import {Content} from './publication.js'
+ */
+/**
+ * @import {Decoded, LiveLink, LiveRoom, RoomCodec, RoomHandlers} from './room.js'
+ */
 import { RoomMember } from './room.js';
+/**
+ * @import {Frame, Group, Part, Want} from './protocol/frame.js'
+ */
+/**
+ * @import {StepEffect} from './protocol/step.js'
+ */
 export class Subscriptions {
     findWant;
     link;
     schedule;
     removed;
-    entries = new Set();
-    rooms = new Map();
-    instances = new Map();
+    entries = (/**
+     * @type {Set<Sub>}
+     */
+    (new Set()));
+    rooms = (/**
+     * @type {Map<Sub, RoomMember>}
+     */
+    (new Map()));
+    instances = (/**
+     * @type {Map<number, Sub>}
+     */
+    (new Map()));
     nextHandle = 0;
     nextWire = 0;
+    /**
+     * @param {FindWant} findWant
+     * @param {LiveLink} link
+     * @param {() => void} schedule
+     * @param {(id: number) => void} removed
+     */
     constructor(findWant, link, schedule, removed) {
         this.findWant = findWant;
         this.link = link;
         this.schedule = schedule;
         this.removed = removed;
     }
+    /**
+     * @param {BatchFrame} frame
+     */
     stage(frame) {
         const [version, groups] = frame.values;
+        /**
+         * @type {{sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>}[]}
+         */
         const edits = [];
+        /**
+         * @type {{handle: number; wire: number; occurrence: Occurrence<unknown>}[]}
+         */
         const events = [];
-        const initialized = new Set();
+        const initialized = (/**
+         * @type {Set<Sub>}
+         */
+        (new Set()));
+        /**
+         * @type {Group[]}
+         */
         const accepted = [];
         for (const group of groups) {
             const wire = group.values[0];
@@ -41,7 +92,10 @@ export class Subscriptions {
                 if (occurrences.length !== 0 && !sub.event)
                     return;
                 for (const { order, payload } of occurrences) {
-                    events.push({ handle: sub.handle, wire, occurrence: { version, order, payload: sub.event.decode(payload) } });
+                    events.push({ handle: sub.handle, wire, occurrence: { version, order, payload: (/**
+                             * @type {import("./event.js").EventFeed}
+                             */
+                            (sub.event)).decode(payload) } });
                 }
             }
             accepted.push(group);
@@ -52,7 +106,10 @@ export class Subscriptions {
         // still need validation before any part of this frame can publish.
         for (const group of accepted) {
             const [wire, raw, rows] = group.values;
-            const sub = this.instances.get(wire);
+            const sub = (/**
+             * @type {Sub}
+             */
+            (this.instances.get(wire)));
             const value = raw instanceof Uint8Array ? raw : raw.tag === 'Some' ? raw.value : undefined;
             if (value !== undefined && value !== folded.get(wire)?.value)
                 sub.codec.value(value);
@@ -67,13 +124,32 @@ export class Subscriptions {
             edits.push({ sub, wire: group.sub, edit: stageImageValue(sub.codec, sub.image, group, group.replaced, group.value) });
         }
         events.sort((a, b) => a.occurrence.order - b.occurrence.order || a.wire - b.wire);
-        const mapped = accepted.map((group) => group.tag === 'Complete'
-            ? { tag: 'Complete', values: [this.instances.get(group.values[0]).handle, group.values[1], group.values[2]] }
-            : { tag: 'Delta', values: [this.instances.get(group.values[0]).handle, group.values[1], group.values[2], group.values[3]] });
+        const mapped = accepted.map((/**
+         * @returns {Group}
+         */
+        (group) => group.tag === 'Complete'
+            ? { tag: 'Complete', values: [(/**
+                     * @type {Sub}
+                     */
+                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2]] }
+            : { tag: 'Delta', values: [(/**
+                     * @type {Sub}
+                     */
+                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3]] }));
         return { edits, groups: mapped, events: events.map(({ handle, occurrence }) => ({ handle, occurrence })) };
     }
+    /**
+     * @param {NonNullable<ReturnType<Subscriptions['stage']>>} batch
+     */
     commit(batch) {
-        const content = [], seatLosses = [];
+        /**
+         * @type {Content[]}
+         */
+        const content = [];
+        /**
+         * @type {(() => void)[]}
+         */
+        const seatLosses = [];
         for (const { sub, wire, edit } of batch.edits) {
             if (sub.wireId !== wire)
                 continue;
@@ -88,7 +164,14 @@ export class Subscriptions {
         }
         return { content, seatLosses };
     }
+    /**
+     * @param {readonly Part[]} parts
+     * @returns {{parts: Part[]} | {code: number}}
+     */
     receiveLive(parts) {
+        /**
+         * @type {{part: Part; decoded: Decoded; room: RoomMember; handle: number}[]}
+         */
         const staged = [];
         for (const part of parts) {
             if (part.sub >= this.nextWire)
@@ -110,24 +193,63 @@ export class Subscriptions {
             room.apply(part, decoded);
         return { parts: staged.map(({ part, handle }) => ({ ...part, sub: handle })) };
     }
+    /**
+     * @param {number} id
+     * @returns {Sub | undefined}
+     */
     find(id) { return this.instances.get(id); }
+    /**
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {SubscriptionCodec<V, Slots, Keys>} [decode]
+     * @param {DecodePayload<unknown>} [payload]
+     * @returns {Subscription<V, Slots, Keys>}
+     */
     subscribe(want, args, decode, payload) {
         const sub = this.add(want, args, decode);
         if (payload)
             sub.event = { decode: payload };
-        return this.reader(sub);
+        return (/**
+         * @type {typeof this.reader<V, Slots, Keys>}
+         */
+        (this.reader))(sub);
     }
+    /**
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {SubscriptionCodec<V, Slots, Keys>} [decode]
+     * @returns {Sub}
+     */
     add(want, args, decode) {
         if (this.findWant(want) === undefined)
             throw new ClientError('UnknownWant');
         if (this.nextHandle > 0xffffffff)
             throw new ClientError('SubscriptionCapacity');
-        const codec = (decode ?? rawSubscription);
+        const codec = (/**
+         * @type {Sub['codec']}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        ((decode ?? rawSubscription)))));
         const sub = { handle: this.nextHandle++, want: copyWant(want), args: args.slice(), active: true, codec };
         this.entries.add(sub);
         this.schedule();
         return sub;
     }
+    /**
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Sub} sub
+     * @returns {Subscription<V, Slots, Keys>}
+     */
     reader(sub) {
         return subscriptionHandle(sub, sub.codec, () => {
             if (!sub.active)
@@ -136,18 +258,56 @@ export class Subscriptions {
             this.removed(sub.handle);
         });
     }
+    /**
+     * @returns {void}
+     */
     flushRooms() {
         for (const room of this.rooms.values())
             room.flush();
     }
+    /**
+     * @template S
+     * @template M
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {RoomHandlers<S, M>} handlers
+     * @param {SubscriptionCodec<V, Slots, Keys>} decode
+     * @param {RoomCodec<S, M>} live
+     * @returns {LiveRoom<S, M, V, Slots, Keys>}
+     */
     room(want, args, handlers, decode, live) {
         const sub = this.add(want, args, decode);
-        const room = new RoomMember(live, handlers, this.link, sub);
+        const room = new RoomMember((/**
+         * @type {RoomCodec<unknown, unknown>}
+         */
+        (live)), (/**
+         * @type {RoomHandlers<unknown, unknown>}
+         */
+        (handlers)), this.link, sub);
         this.rooms.set(sub, room);
-        return room.handle(this.reader(sub));
+        return (/**
+         * @type {LiveRoom<S, M, V, Slots, Keys>}
+         */
+        (room.handle((/**
+         * @type {typeof this.reader<V, Slots, Keys>}
+         */
+        (this.reader))(sub))));
     }
+    /**
+     * @returns {{handles: number[]; events: number[]}}
+     */
     clear() {
-        const handles = [], events = [];
+        /**
+         * @type {number[]}
+         */
+        const handles = [];
+        /**
+         * @type {number[]}
+         */
+        const events = [];
         this.instances.clear();
         for (const sub of this.entries) {
             if (sub.image) {
@@ -162,6 +322,10 @@ export class Subscriptions {
             room.end();
         return { handles, events };
     }
+    /**
+     * @param {Sub} sub
+     * @returns {void}
+     */
     remove(sub) {
         if (sub.wireId !== undefined)
             this.instances.delete(sub.wireId);
@@ -172,6 +336,13 @@ export class Subscriptions {
         this.rooms.get(sub)?.drop();
         this.rooms.delete(sub);
     }
+    /**
+     * @param {() => boolean} ready
+     * @param {(sub: Sub) => StepEffect | undefined} plan
+     * @param {(frame: Frame, operation: bigint) => Promise<void>} send
+     * @param {() => Promise<void>} exhausted
+     * @returns {Promise<void>}
+     */
     async sendPending(ready, plan, send, exhausted) {
         for (const sub of this.entries) {
             if (!ready())

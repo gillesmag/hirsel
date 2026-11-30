@@ -1,36 +1,114 @@
 import { eventCallback } from './event.js';
+/**
+ * @import {BatchFrame} from './image.js'
+ */
+/**
+ * @import {KernelEvent, KernelState, Transition} from './kernel.js'
+ */
 import { frameFits } from './kernel.js';
+/**
+ * @import {Completion, Lane, Waiter} from './lanes.js'
+ */
+/**
+ * @import {Outcome} from './outcome.js'
+ */
+/**
+ * @import {Option} from './protocol/codec.js'
+ */
+/**
+ * @import {Done, Frame, LocalDone} from './protocol/frame.js'
+ */
+/**
+ * @import {EndReason, Fate as CodecFate, Publication as CodecPublication, RecoveryIdentity} from './protocol/step.js'
+ */
+/**
+ * @import {Fate, Publication} from './publication.js'
+ */
+/**
+ * @import {Event, Phase} from './state.js'
+ */
 import { current } from './state.js';
+/**
+ * @import {Subscriptions} from './subscriptions.js'
+ */
 const maxU64 = 0xffffffffffffffffn;
+/**
+ * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>} Update
+ */
+/**
+ * @param {bigint} intent
+ * @returns {Uint8Array}
+ */
 export function intentBytes(intent) {
     const bytes = new Uint8Array(16), view = new DataView(bytes.buffer);
     view.setBigUint64(0, intent >> 64n);
     view.setBigUint64(8, intent & maxU64);
     return bytes;
 }
+/**
+ * @param {Fate} arg0
+ * @returns {CodecFate}
+ */
 export function codecFate({ intent, deliveryVersion, outcome }) {
     return { intent: intentBytes(intent), outcome: outcome.tag === 'LocallyUnknown' ? { tag: 'LocallyUnknown' }
             : deliveryVersion !== undefined ? { tag: 'Runner', values: [outcome, deliveryVersion] }
                 : { tag: 'LocalRefusal', value: outcome.tag } };
 }
+/**
+ * @typedef {{ readonly fate: Fate; readonly call?: Waiter; readonly detached?: boolean }} Delivery
+ */
+/**
+ * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void; recovered(outcome: Outcome<Uint8Array>): void; diagnostic(message: string): void }} Session
+ */
 export class PublicationDriver {
     subscriptions;
     session;
-    observers = new Set();
+    observers = (/**
+     * @type {Set<(unit: Publication) => void>}
+     */
+    (new Set()));
+    /**
+     * @type {(Delivery[]) | undefined}
+     */
     deliveries;
+    /**
+     * @type {(bigint) | undefined}
+     */
     version;
     terminal = false;
+    /**
+     * @param {Subscriptions} subscriptions
+     * @param {Session} session
+     */
     constructor(subscriptions, session) {
         this.subscriptions = subscriptions;
         this.session = session;
     }
+    /**
+     * @param {(unit: Publication) => void} listener
+     * @returns {() => void}
+     */
     observe(listener) {
         this.observers.add(listener);
         return () => this.observers.delete(listener);
     }
+    /**
+     * @param {Publication} unit
+     * @param {Frame} [frame]
+     * @param {Extract<CodecPublication, {tag: 'Batch'}>['value']['groups']} [groups]
+     * @param {RecoveryIdentity[]} [owed]
+     * @returns {void}
+     */
     emit(unit, frame, groups = [], owed) {
         const fates = unit.tag === 'Room' ? [] : unit.fates.map(codecFate);
-        const version = (at) => at === undefined ? { tag: 'None' } : { tag: 'Some', value: at };
+        const version = (/**
+         * @param {bigint} [at]
+         * @returns {Option<bigint>}
+         */
+        (at) => at === undefined ? { tag: 'None' } : { tag: 'Some', value: at });
+        /**
+         * @type {CodecPublication}
+         */
         let encoded;
         switch (unit.tag) {
             case 'Batch':
@@ -43,6 +121,9 @@ export class PublicationDriver {
                 encoded = { tag: 'Room', value: [...unit.parts] };
                 break;
             case 'Ended': {
+                /**
+                 * @type {EndReason}
+                 */
                 const reason = unit.handle !== undefined && typeof unit.reason !== 'string'
                     ? { tag: 'Subscription', values: [unit.handle, unit.reason] }
                     : unit.reason === 'Fenced' || unit.reason === 'StorageUnavailable'
@@ -54,13 +135,23 @@ export class PublicationDriver {
         this.session.reduce({ tag: 'Offer', unit: encoded, frame, owed });
         this.publishPage(unit);
     }
+    /**
+     * @param {Publication} unit
+     * @returns {void}
+     */
     publishPage(unit) {
-        const budget = this.session.state().open.hard;
+        const budget = (/**
+         * @type {import("./kernel.js").Open}
+         */
+        (this.session.state().open)).hard;
         const pulled = this.session.reduce({ tag: 'Host', value: { tag: 'Pull', value: budget } }).pull;
         if (pulled.tag !== 'Some' || pulled.value.tag !== 'Page')
             return;
         const { id, unit: page } = pulled.value.value;
         try {
+            /**
+             * @type {Publication}
+             */
             const visible = page.tag === 'Ended' && page.value.reason.tag === 'Capacity'
                 ? { tag: 'Ended', reason: 'Capacity', fates: [], capacity: page.value.reason.value } : unit;
             for (const listen of [...this.observers])
@@ -70,12 +161,19 @@ export class PublicationDriver {
             this.session.reduce({ tag: 'Host', value: { tag: 'Release', value: id } });
         }
     }
+    /**
+     * @param {Phase} phase
+     * @returns {void}
+     */
     end(phase) {
         if (!this.terminal && (phase.tag === 'Closed' || phase.tag === 'Fenced' || phase.tag === 'StorageUnavailable')) {
             this.terminal = true;
             this.emit({ tag: 'Ended', reason: phase.tag, fates: [] });
         }
     }
+    /**
+     * @returns {void}
+     */
     invalidate() {
         const after = this.version;
         const { handles, events } = this.subscriptions.clear();
@@ -83,12 +181,22 @@ export class PublicationDriver {
         if (handles.length)
             this.emit({ tag: 'Gap', after, handles, events, fates: [] });
     }
+    /**
+     * @param {Update} frame
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async capacity(frame, epoch) {
         this.terminal = true;
         this.invalidate();
         this.emit({ tag: 'Ended', reason: 'Capacity', fates: [] }, frame, [], this.session.owed());
         await this.session.incompatible(1009, epoch);
     }
+    /**
+     * @param {bigint} bytes
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async rawCapacity(bytes, epoch) {
         if (!current(this.session.phase(), { epoch }))
             return;
@@ -98,6 +206,11 @@ export class PublicationDriver {
         this.publishPage({ tag: 'Ended', reason: 'Capacity', fates: [] });
         await this.session.incompatible(1009, epoch);
     }
+    /**
+     * @param {readonly BatchFrame[]} frames
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async receiveAdjacent(frames, epoch) {
         if (!current(this.session.phase(), { epoch }) || frames.length === 0)
             return;
@@ -109,7 +222,16 @@ export class PublicationDriver {
         }
         // One driver write can settle several units. Each owns its frame's version
         // before the write and is published in receive order after it completes.
-        const byFrame = [], seen = new Set();
+        /**
+         * @type {Completion[][]}
+         */
+        const byFrame = [];
+        // One driver write can settle several units. Each owns its frame's version
+        // before the write and is published in receive order after it completes.
+        const seen = (/**
+         * @type {Set<Lane>}
+         */
+        (new Set()));
         let prior = phase.version;
         for (const frame of frames) {
             const [version, , rows] = frame.values;
@@ -143,6 +265,11 @@ export class PublicationDriver {
         this.subscriptions.flushRooms();
         this.session.pump();
     }
+    /**
+     * @param {Update} frame
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async receive(frame, epoch) {
         if (!frameFits(this.session.state(), frame)) {
             await this.capacity(frame, epoch);
@@ -150,6 +277,9 @@ export class PublicationDriver {
         }
         if (frame.tag === 'Batch') {
             const [version, , outcomes, local] = frame.values;
+            /**
+             * @type {ReturnType<Subscriptions['stage']>}
+             */
             let staged;
             try {
                 staged = this.subscriptions.stage(frame);
@@ -216,16 +346,30 @@ export class PublicationDriver {
             }
         }
     }
+    /**
+     * @param {Delivery} delivery
+     * @returns {void}
+     */
     record(delivery) {
         if (this.deliveries)
             this.deliveries.push(delivery);
         else
             this.publishBatch(undefined, [], [], [delivery]);
     }
+    /**
+     * @param {Waiter} call
+     * @param {unknown} error
+     * @returns {void}
+     */
     reject(call, error) {
         this.record({ fate: { intent: call.intent, outcome: { tag: 'LocallyUnknown' } }, detached: true });
         call.reject(error);
     }
+    /**
+     * @param {readonly LocalDone[]} rows
+     * @param {bigint} version
+     * @returns {void}
+     */
     localOutcomes(rows, version) {
         for (const { id, outcome } of rows) {
             if (outcome.tag === 'Abandoned')
@@ -234,6 +378,10 @@ export class PublicationDriver {
                 this.session.finishLocal(id, outcome, version);
         }
     }
+    /**
+     * @param {ReadonlyMap<bigint, number>} [order]
+     * @returns {Delivery[]}
+     */
     takeDeliveries(order) {
         const rows = this.deliveries ?? [];
         this.deliveries = undefined;
@@ -241,10 +389,23 @@ export class PublicationDriver {
             rows.sort(({ fate: a }, { fate: b }) => (order.get(a.intent) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.intent) ?? Number.MAX_SAFE_INTEGER));
         return rows;
     }
+    /**
+     * @param {bigint | undefined} version
+     * @param {Extract<Publication, {tag: 'Batch'}>['content']} content
+     * @param {Extract<Publication, {tag: 'Batch'}>['events']} events
+     * @param {readonly Delivery[]} deliveries
+     * @param {Frame} [frame]
+     * @param {Extract<CodecPublication, {tag: 'Batch'}>['value']['groups']} [groups]
+     * @returns {void}
+     */
     publishBatch(version, content, events, deliveries, frame, groups) {
         this.emit({ tag: 'Batch', ...(version !== undefined && { version }), content, events, fates: deliveries.map(row => row.fate) }, frame, groups);
         this.deliver(deliveries);
     }
+    /**
+     * @param {readonly Delivery[]} deliveries
+     * @returns {void}
+     */
     deliver(deliveries) {
         for (const { fate, call, detached } of deliveries) {
             if (call)

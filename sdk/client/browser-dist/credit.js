@@ -1,7 +1,21 @@
+/**
+ * @import {CallCredit, CallItem, Frame, LocalItem, WindowWant} from './protocol/frame.js'
+ */
 export const callsMax = 256;
 export const callHeader = 12;
-export const callItemBytes = (arg) => 36 + arg.byteLength;
-export const localItemBytes = (arg) => 20 + arg.byteLength;
+export const callItemBytes = (/**
+ * @param {Uint8Array} arg
+ */
+(arg) => 36 + arg.byteLength);
+export const localItemBytes = (/**
+ * @param {Uint8Array} arg
+ */
+(arg) => 20 + arg.byteLength);
+/**
+ * @param {readonly CallItem[]} calls
+ * @param {readonly LocalItem[]} local
+ * @returns {number}
+ */
 export function callBytes(calls, local) {
     let bytes = 0;
     for (const item of calls)
@@ -11,6 +25,11 @@ export function callBytes(calls, local) {
     return bytes;
 }
 // The Call envelope has two counted lists, each with a fixed prefix per item.
+/**
+ * @param {readonly CallItem[]} calls
+ * @param {readonly LocalItem[]} local
+ * @returns {Uint8Array}
+ */
 export function encodeCall(calls, local) {
     const bytes = new Uint8Array(callHeader + callBytes(calls, local)), view = new DataView(bytes.buffer);
     view.setUint32(0, 1, true);
@@ -45,22 +64,44 @@ export class SendWindow {
     want;
     spentCalls = 0n;
     spentBytes = 0n;
+    /**
+     * @param {bigint} epoch
+     * @param {CallCredit} grant
+     * @param {number} frameMax
+     * @param {WindowWant | undefined} want
+     */
     constructor(epoch, grant, frameMax, want) {
         this.epoch = epoch;
         this.grant = grant;
         this.frameMax = frameMax;
         this.want = want;
     }
+    /**
+     * @param {bigint} epoch
+     * @param {CallCredit} grant
+     * @returns {boolean}
+     */
     apply(epoch, grant) {
         if (epoch !== this.epoch || grant.calls < this.grant.calls || grant.byte_count < this.grant.byte_count)
             return false;
         this.grant = grant;
         return true;
     }
+    /**
+     * @returns {void}
+     */
     refused() { this.want = undefined; }
+    /**
+     * @returns {{calls: bigint; bytes: bigint}}
+     */
     available() {
         return { calls: this.grant.calls - this.spentCalls, bytes: this.grant.byte_count - this.spentBytes };
     }
+    /**
+     * @param {number} calls
+     * @param {number} bytes
+     * @returns {void}
+     */
     spend(calls, bytes) {
         const room = this.available();
         if (BigInt(calls) > room.calls || BigInt(bytes) > room.bytes || bytes + callHeader > this.frameMax)
@@ -68,6 +109,10 @@ export class SendWindow {
         this.spentCalls += BigInt(calls);
         this.spentBytes += BigInt(bytes);
     }
+    /**
+     * @param {WindowWant} want
+     * @returns {Extract<Frame, {tag: 'Window'}> | undefined}
+     */
     request(want) {
         const changed = want.calls !== this.want?.calls || want.byte_count !== this.want?.byte_count || want.head_bytes !== this.want?.head_bytes;
         const room = this.available();

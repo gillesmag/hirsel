@@ -1,60 +1,97 @@
+/** @import {Client, HttpRequest, HttpReply, Want} from '../client/live.js' */
+/** @import {CodecShape, CodecDefinition} from './codec.js' */
+/** @import {Descriptor, Projection, WireBatch, WireGroup, WireRow, SseBinding, SseOptions, HttpOptions} from '../client/http-subscribe.js' */
+/** @typedef {Pick<Client, 'callHttp' | 'httpSubscribe'>} HttpClient */
+/** @typedef {{
+ *   op: string; path: string; method: string; fields: [string, string][];
+ *   args: Descriptor; result: Descriptor; query: boolean; projections: Projection[];
+ *   okStatus: number; errorStatus: number; want: Want;
+ * }} Binding */
+/** @typedef {Binding & (
+ *   {mode: 'read' | 'stream' | 'keyed'} | Omit<SseBinding, 'slotIndex'> & {mode: 'subscribe'}
+ * )} HttpBinding */
+/** @typedef {{
+ *   direct?: boolean;
+ *   request: (args: unknown) => HttpRequest;
+ *   call: (client: HttpClient | undefined, options: HttpOptions, args: unknown, subscription?: SseOptions) => unknown
+ * }} BoundHttpBinding */
 // The binding's JSON representation and its WebSocket codec share a schema.
 const own = Object.hasOwn;
 
+/**
+ * @param {Uint8Array} bytes
+ */
 function encodeBase64(bytes) {
   let text = '';
   for (const byte of bytes) text += String.fromCharCode(byte);
   return btoa(text);
 }
 
-function convert(type, definitions, value, encode) {
-  const [op, left, right] = type;
+/**
+ * @param {unknown[]} root
+ * @param {unknown[]} defs
+ * @param {unknown} value
+ * @param {boolean} encode
+ * @returns {unknown}
+ */
+function convert(root, defs, value, encode) {
+  const [op, left, right] = /** @type {CodecShape} */ (root);
+  const definitions = /** @type {CodecDefinition[]} */ (defs);
   switch (op) {
     case 0: return encode ? null : undefined;
-    case 6: case 10: return encode ? String(value) : BigInt(value);
+    case 6: case 10: return encode ? String(value) : BigInt(/** @type {string} */ (value));
     case 11: case 12:
       if (!encode) return typeof value === 'string' ? Number(value) : value;
-      return Number.isFinite(value) ? (op === 11 ? Math.fround(value) : value) : String(value);
+      return Number.isFinite(value) ? (op === 11 ? Math.fround(/** @type {number} */ (value)) : value) : String(value);
     case 14:
-      if (left[0] === 3) return encode ? encodeBase64(value) : Uint8Array.from(atob(value), c => c.charCodeAt(0));
-      return value.map(item => convert(left, definitions, item, encode));
+      if (left[0] === 3) return encode ? encodeBase64(/** @type {Uint8Array} */ (value)) : Uint8Array.from(atob(/** @type {string} */ (value)), c => c.charCodeAt(0));
+      return (/** @type {unknown[]} */ (value)).map(item => convert(left, definitions, item, encode));
     case 15: {
-      const pairs = Array.from(value, ([key, item]) => [
+      const pairs = Array.from(/** @type {Iterable<[unknown, unknown]>} */ (value), ([key, item]) => /** @type {const} */ ([
         convert(left, definitions, key, encode), convert(right, definitions, item, encode),
-      ]);
+      ]));
       return encode ? pairs : new Map(pairs);
     }
-    case 16:
-      if (encode) return value.tag === 'None' ? null : convert(left, definitions, value.value, true);
+    case 16: {
+      const option = /** @type {{tag: string; value?: unknown}} */ (value);
+      if (encode) return option.tag === 'None' ? null : convert(left, definitions, option.value, true);
       return value === null ? {tag: 'None'} : {tag: 'Some', value: convert(left, definitions, value, false)};
-    case 17:
-      if (encode) return value.tag === 'Ok'
-        ? {ok: convert(left, definitions, value.value, true)}
-        : {error: convert(right, definitions, value.value, true)};
-      return own(value, 'ok') ? {tag: 'Ok', value: convert(left, definitions, value.ok, false)}
-        : {tag: 'Error', value: convert(right, definitions, value.error, false)};
+    }
+    case 17: {
+      const result = /** @type {{tag: string; value?: unknown; ok?: unknown; error?: unknown}} */ (value);
+      if (encode) return result.tag === 'Ok'
+        ? {ok: convert(left, definitions, result.value, true)}
+        : {error: convert(right, definitions, result.value, true)};
+      return own(result, 'ok') ? {tag: 'Ok', value: convert(left, definitions, result.ok, false)}
+        : {tag: 'Error', value: convert(right, definitions, result.error, false)};
+    }
     case 19: {
+      const record = /** @type {Record<string, unknown>} */ (value);
       const definition = definitions[left];
       if (definition.kind === 2) return convert(definition.body, definitions, value, encode);
       if (definition.kind === 0) return Object.fromEntries(definition.body
-        .filter(field => !field.removed && own(value, field.name))
-        .map(field => [field.name, convert(field.type, definitions, value[field.name], encode)]));
-      const tag = encode ? value.tag : typeof value === 'string' ? value : Object.keys(value)[0];
+        .filter(field => !field.removed && own(record, field.name))
+        .map(field => [field.name, convert(field.type, definitions, record[field.name], encode)]));
+      const tag = encode ? /** @type {string} */ (record.tag) : typeof value === 'string' ? value : Object.keys(record)[0];
       const variant = definition.body.find(v => v.name === tag && !v.removed);
       if (!variant) throw new TypeError('unknown variant');
       if (variant.fields.length === 0) return encode ? tag : {tag};
       if (variant.fields.length === 1) {
-        const member = convert(variant.fields[0], definitions, encode ? value.value : value[tag], encode);
+        const member = convert(variant.fields[0], definitions, encode ? record.value : record[tag], encode);
         return encode ? {[tag]: member} : {tag, value: member};
       }
       const members = variant.fields.map((member, i) =>
-        convert(member, definitions, (encode ? value.values : value[tag])[i], encode));
+        convert(member, definitions, (/** @type {unknown[]} */ (encode ? record.values : record[tag]))[i], encode));
       return encode ? {[tag]: members} : {tag, values: members};
     }
     default: return value;
   }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function json(value) {
   // JSON.stringify writes negative zero as zero. Keep its sign on the wire.
   if (Object.is(value, -0)) return '-0';
@@ -65,16 +102,25 @@ function json(value) {
   return JSON.stringify(value);
 }
 
+/**
+ * @param {unknown} value
+ */
 function encodeComponent(value) {
   return encodeURIComponent(String(value)).replace(/[!'()*]/g, c =>
     '%' + c.charCodeAt(0).toString(16).toUpperCase());
 }
 
+/**
+ * @param {HttpBinding} binding
+ * @param {unknown} args
+ * @returns {HttpRequest}
+ */
 function fieldsFor(binding, args) {
   const [root, definitions] = binding.args;
-  const assemble = convert(root, definitions, args, true);
+  const assemble = /** @type {Record<string, unknown>} */ (convert(root, definitions, args, true));
   let path = binding.mode === 'stream' ? '/.hirsel/op/' + binding.op : binding.path;
   const query = [];
+  /** @type {[string, unknown][]} */
   const body = [];
   let hasBody = false;
   for (const [field, source] of binding.fields) {
@@ -95,6 +141,12 @@ function fieldsFor(binding, args) {
   return {path, body: hasBody ? json(Object.fromEntries(body)) : undefined};
 }
 
+/**
+ * @param {{result: Descriptor}} binding
+ * @param {WireGroup} group
+ * @param {Map<string, Projection>} slots
+ * @returns {WireGroup}
+ */
 function readGroup(binding, group, slots) {
   const [root, definitions] = binding.result;
   const rows = group.rows.map(row => {
@@ -112,6 +164,9 @@ function readGroup(binding, group, slots) {
     : {...group, rows};
 }
 
+/**
+ * @param {WireBatch} envelope
+ */
 function batchGroups(envelope) {
   if (own(envelope, 'complete') || !Array.isArray(envelope.groups) || envelope.groups.length === 0 ||
       !Array.isArray(envelope.outcomes) || envelope.outcomes.length !== 0) {
@@ -120,6 +175,9 @@ function batchGroups(envelope) {
   return envelope.groups;
 }
 
+/**
+ * @param {WireGroup} group
+ */
 function completeGroup(group) {
   if (group.sub !== 0 || (group.kind !== 'complete' && group.kind !== 'delta')) {
     throw new TypeError('invalid HTTP group');
@@ -131,6 +189,9 @@ function completeGroup(group) {
   return complete;
 }
 
+/**
+ * @param {unknown} value
+ */
 function httpVersion(value) {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(value)) {
     throw new TypeError('invalid HTTP batch version');
@@ -140,6 +201,10 @@ function httpVersion(value) {
   return version;
 }
 
+/**
+ * @param {Binding} binding
+ * @param {WireBatch} envelope
+ */
 function readQuery(binding, envelope) {
   const groups = batchGroups(envelope);
   if (groups.length !== 1 || !completeGroup(groups[0])) throw new TypeError('invalid HTTP read batch');
@@ -147,6 +212,10 @@ function readQuery(binding, envelope) {
   return {...envelope, version: httpVersion(envelope.version), groups: [readGroup(binding, groups[0], slots)]};
 }
 
+/**
+ * @param {HttpBinding} binding
+ * @param {HttpReply} reply
+ */
 function readResult(binding, reply) {
   const error = () => {
     let detail;
@@ -166,7 +235,8 @@ function readResult(binding, reply) {
   const [root, definitions] = binding.result;
   const value = JSON.parse(reply.body);
   if (binding.mode === 'stream') {
-    const result = root[0] === 19 ? definitions[root[1]].body : root;
+    const result = /** @type {[17, CodecShape, CodecShape]} */ (root[0] === 19 ?
+      (/** @type {CodecDefinition[]} */ (definitions))[/** @type {number} */ (root[1])].body : root);
     if (reply.status === binding.okStatus) {
       return {...reply, value: {tag: 'Ok', value: convert(result[1], definitions, value, false)}};
     }
@@ -179,13 +249,17 @@ function readResult(binding, reply) {
   return reply;
 }
 
+/**
+ * @param {HttpBinding} binding
+ * @returns {BoundHttpBinding}
+ */
 export function makeHttpBinding(binding) {
   if (binding.mode === 'subscribe') {
-    binding.slotIndex = new Map(binding.projections.map(({slot}, i) => [slot, i]));
+    const sse = Object.assign(binding, {slotIndex: new Map(binding.projections.map(({slot}, i) => [slot, i]))});
     return Object.freeze({
       request(args) { return fieldsFor(binding, args); },
       call(client, options, args, subscription) {
-        return client.httpSubscribe(options, binding, fieldsFor(binding, args), {httpVersion, batchGroups, completeGroup, readGroup, convert, outcomeSchema}, subscription);
+        return (/** @type {HttpClient} */ (client)).httpSubscribe(options, sse, fieldsFor(binding, args), {httpVersion, batchGroups, completeGroup, readGroup, convert, outcomeSchema}, subscription);
       },
     });
   }
@@ -195,7 +269,7 @@ export function makeHttpBinding(binding) {
     async call(client, options, args) {
       const request = fieldsFor(binding, args);
       if (binding.mode === 'stream') {
-        const outcome = await client.callHttp(binding.want, request);
+        const outcome = await (/** @type {HttpClient} */ (client)).callHttp(binding.want, request);
         return outcome.tag === 'Returned' ? readResult(binding, outcome.value) : outcome;
       }
       const headers = new Headers();

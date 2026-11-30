@@ -10,7 +10,7 @@ pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result
     let frame = &contract.frame;
     let defs = frame.definitions();
     let mut js = format!("export const frameDefinitions = {};\n", json!(defs));
-    let mut ts = String::new();
+    let mut ts = String::from("export const frameDefinitions: unknown[];\n");
     let mut exports = Vec::new();
     for (i, d) in defs.iter().enumerate() {
         let name = short_name(d);
@@ -107,7 +107,7 @@ pub(super) fn emit_http_outcome(
         let index = nominal(definitions, "Outcome")?;
         writeln!(
             http,
-            "const outcomeSchema = {};",
+            "/** @type {{Descriptor}} */\nconst outcomeSchema = {};",
             json!([[19, index], definitions])
         )?;
     }

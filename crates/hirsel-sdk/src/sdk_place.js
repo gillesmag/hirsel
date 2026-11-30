@@ -2,7 +2,10 @@ import {BrowserStorage} from '../client/durable-browser.js';
 import {Client, ClientError} from '../client/live.js';
 import {bind, identity, kind, want} from './entries.js';
 
-/** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
+/**
+ * Decode auth.Challenge.challenge before passing it to navigator.credentials.
+ * @param {string} text
+ */
 export function passkeyChallenge(text) {
   if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(text)) {
     throw new ClientError('InvalidChallenge');
@@ -10,12 +13,17 @@ export function passkeyChallenge(text) {
   return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='), ch => ch.charCodeAt(0));
 }
 
+/**
+ * @param {string | URL} path
+ * @param {Partial<import('./place.js').PlaceOptions>} [options]
+ */
 export async function openPlace(path, options = {}) {
   const url = new URL(path, location.href);
   const {profile, ...clientOptions} = options;
   const dev = profile === 'dev';
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' ||
     /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
+  /** @param {URL} endpoint @param {string} origin */
   const allowed = (endpoint, origin) => endpoint.origin === origin &&
     !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash;
   if ((dev ? !loopback || !['http:', 'https:'].includes(url.protocol) : url.protocol !== 'https:') ||
@@ -38,7 +46,9 @@ export async function openPlace(path, options = {}) {
     ? url.href : JSON.stringify([socketEndpoint.href, httpUrl.href]);
   const installStorage = storage ?? new BrowserStorage('hirsel:' + installation + ':' + expected.n_place);
   const fetchPlace = httpOptions.fetch ?? fetch;
+  /** @type {Client | undefined} */
   let client;
+  /** @type {typeof fetch} */
   const send = async (input, init) => {
     const request = new Request(input, init);
     if (new URL(request.url).origin !== url.origin) throw new ClientError('InvalidPlaceOrigin');

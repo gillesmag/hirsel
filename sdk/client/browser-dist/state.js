@@ -1,12 +1,139 @@
+/**
+ * @import {Frame} from './protocol/frame.js'
+ */
+/**
+ * @typedef {Extract<Frame, {tag: 'Welcome'}>} Welcome
+ */
+/**
+ * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>} Update
+ */
+/**
+ * @typedef {{bytes: Uint8Array; refused?: Uint8Array}} Credential
+ */
+/**
+ * @typedef {{ readonly epoch: number }} Epoch
+ */
+/**
+ * @typedef {Epoch & { backoff: number; credential?: Credential }} Dormant
+ */
+/**
+ * @typedef {{tag: 'Idle' | 'Preparing' | 'WebSocket' | 'Retry'} | {tag: 'Http'; p: bigint}} Attempt
+ */
+/**
+ * @typedef {{ readonly attempt: Attempt; readonly backoff: number }} Lane
+ */
+/**
+ * @typedef {'Fenced' | 'StorageUnavailable' | 'Closed'} Stopped
+ */
+/**
+ * @typedef {(Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound'; backoff: number})} Reconnectable
+ */
+/**
+ * @typedef {'LocallyUnknown'} LostCall
+ */
+/**
+ * @typedef {| (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
+  | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
+  | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>})} Connection
+ */
+/**
+ * @typedef {({tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
+  {tag: 'CredentialLost'; cause: string}) & {closeCode?: number}} Loss
+ */
+/**
+ * @typedef {| Connection
+  | Reconnectable
+  | (Dormant & {tag: 'Starting'})
+  | (Epoch & {tag: 'Initial'; backoff: number})
+  | (Dormant & {tag: 'Acquiring'; backoff: number; request: {tag: 'Initial'} | {tag: 'Refresh'; refused?: Uint8Array}})
+  | (Dormant & {tag: 'Losing'; loss: Loss})
+  | (Epoch & {tag: 'SubjectTooLong'; limit: bigint; actual: bigint})
+  | (Epoch & {tag: Stopped})} Phase
+ */
+/**
+ * @typedef {| {tag: 'Start' | 'Reconnect'}
+  | (Epoch & {tag: 'Begin' | 'SocketOpen' | 'LossRecorded' | 'BackoffElapsed'})
+  | (Epoch & {tag: 'RetryElapsed' | 'CallFinished' | 'RetryCall'; lane: number})
+  | (Epoch & {tag: 'StableElapsed'; at: number})
+  | (Epoch & {tag: 'CredentialResult'; bytes?: Uint8Array})
+  | (Epoch & {tag: 'SocketLost'; code?: number})
+  | (Epoch & {tag: 'Frame'; frame: Frame})
+  | (Epoch & {tag: 'WelcomeBound'; at: number})
+  | (Epoch & {tag: 'PublishedVersion'; version: bigint})
+  | (Epoch & {tag: 'PrepareCall'; lane: number})
+  | (Epoch & {tag: 'SendCall'; lane: number; delivery: {tag: 'WebSocket'} | {tag: 'Http'; p: bigint}})
+  | (Epoch & {tag: 'Transient'})
+  | (Epoch & {tag: 'Incompatible'; code: number})
+  | {tag: 'CredentialLost'; cause: string}
+  | {tag: 'Unbound'; cause: string}
+  | {tag: 'Stop'; state: Stopped; outcome?: LostCall; diagnostic?: string}} Event
+ */
+/**
+ * @typedef {| {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
+  | {tag: 'RecordLoss'; closeCode?: number}
+  | {tag: 'Begin' | 'SendPending'}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
+  | {tag: 'RefreshCredential'}
+  | {tag: 'Diagnostic'; message: string}
+  | {tag: 'BindWelcome'; frame: Welcome}
+  | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
+  | {tag: 'WindowRefused'; frame: Extract<Frame, {tag: 'WindowRefused'}>}
+  | {tag: 'Placed'; index: number; entry: Extract<Frame, {tag: 'Placed'}>['value']}
+  | {tag: 'Update'; frame: Update}
+  | {tag: 'ArmBackoff'; maxMs: number}
+  | {tag: 'ArmRetry'; lane: number; maxMs: number}
+  | {tag: 'BecomeReady'; welcomedAt: number}
+  | {tag: 'Finish'; outcome: LostCall}
+  | {tag: 'RejectReady'; code: string}
+  | {tag: 'RejectCalls'; code: string}} Action
+ */
 const initialBackoff = 100;
+/**
+ * @type {Phase}
+ */
 export const initialPhase = { tag: 'Initial', epoch: 0, backoff: initialBackoff };
 export const stableMs = 30000;
-const change = (phase, ...actions) => ({ phase, actions });
-export const current = (phase, { epoch }) => phase.epoch === epoch;
-export const canReconnect = (phase) => phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' || phase.tag === 'Unbound';
-export const credential = (phase) => 'credential' in phase ? phase.credential?.bytes : undefined;
-const nextBackoff = (maxMs) => Math.min(10000, maxMs * 2);
+/**
+ * @typedef {{ readonly wants: number; readonly hasCredentialSource: boolean }} StepContext
+ */
+/**
+ * @typedef {{ readonly phase: Phase; readonly actions: readonly Action[] }} Transition
+ */
+const change = (/**
+ * @param {Phase} phase
+ * @param {...Action} actions
+ * @returns {Transition}
+ */
+(phase, ...actions) => ({ phase, actions }));
+export const current = (/**
+ * @param {Phase} phase
+ * @param {Epoch} arg1
+ * @returns {boolean}
+ */
+(phase, { epoch }) => phase.epoch === epoch);
+export const canReconnect = (/**
+ * @param {Phase} phase
+ * @returns {phase is Reconnectable}
+ */
+(phase) => phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' || phase.tag === 'Unbound');
+export const credential = (/**
+ * @param {Phase} phase
+ * @returns {Uint8Array | undefined}
+ */
+(phase) => 'credential' in phase ? phase.credential?.bytes : undefined);
+const nextBackoff = (/**
+ * @param {number} maxMs
+ */
+(maxMs) => Math.min(10000, maxMs * 2));
+/**
+ * @type {readonly Action[]}
+ */
 const teardown = [{ tag: 'CancelTimers' }, { tag: 'CloseSocket' }, { tag: 'ClearSubscriptions' }];
+/**
+ * @param {Dormant} phase
+ * @param {StepContext} arg1
+ * @returns {Transition}
+ */
 function begin(phase, { hasCredentialSource }) {
     const epoch = phase.epoch + 1;
     if (hasCredentialSource) {
@@ -16,12 +143,24 @@ function begin(phase, { hasCredentialSource }) {
     }
     return change({ tag: 'Opening', epoch, backoff: phase.backoff, credential: phase.credential }, { tag: 'State', state: 'Connecting' }, { tag: 'ClearSubscriptions' }, { tag: 'OpenSocket' });
 }
+/**
+ * @param {Dormant | Extract<Phase, {tag: 'Acquiring'}>} phase
+ * @param {string} cause
+ * @param {StepContext} ctx
+ * @returns {Transition}
+ */
 function unbound(phase, cause, ctx) {
     const message = ctx.hasCredentialSource
         ? `Unbound: the place refused the credential and one refresh did not recover (${cause})`
         : `Unbound: the place binds callers and needs a credential; pass \`credential\` to Client.open (${cause})`;
     return change({ tag: 'Unbound', epoch: phase.epoch + 1, backoff: phase.backoff }, ...teardown, { tag: 'State', state: 'Unbound' }, { tag: 'Diagnostic', message }, { tag: 'RejectReady', code: 'Unbound' });
 }
+/**
+ * @param {Dormant} phase
+ * @param {Loss} loss
+ * @param {StepContext} ctx
+ * @returns {Transition}
+ */
 function lose(phase, loss, ctx) {
     const { backoff, credential } = phase;
     const epoch = phase.epoch + 1;
@@ -34,7 +173,10 @@ function lose(phase, loss, ctx) {
             const { code } = loss;
             const message = code === 1009 ? 'Stored reply exceeds the server message limit (1009)'
                 : `Incompatible (${code}); reload bindings or reconnect explicitly`;
-            return change({ tag: 'Incompatible', epoch, backoff, credential }, ...teardown, { tag: 'State', state: 'Incompatible' }, { tag: 'Diagnostic', message }, ...(code === 1009 ? [{ tag: 'RejectCalls', code: 'ReplyTooLarge' }] : []), { tag: 'RejectReady', code: code === 1009 ? 'ReplyTooLarge' : 'Incompatible' });
+            return change({ tag: 'Incompatible', epoch, backoff, credential }, ...teardown, { tag: 'State', state: 'Incompatible' }, { tag: 'Diagnostic', message }, ...(code === 1009 ? [(/**
+                 * @type {const}
+                 */
+                ({ tag: 'RejectCalls', code: 'ReplyTooLarge' }))] : []), { tag: 'RejectReady', code: code === 1009 ? 'ReplyTooLarge' : 'Incompatible' });
         }
         case 'CredentialLost':
             if (!ctx.hasCredentialSource || credential?.refused)
@@ -42,6 +184,11 @@ function lose(phase, loss, ctx) {
             return change({ tag: 'Acquiring', epoch, backoff, request: { tag: 'Refresh', refused: credential?.bytes } }, ...teardown, { tag: 'State', state: 'CredentialNeeded' }, { tag: 'Diagnostic', message: `CredentialNeeded: the place refused the session credential (${loss.cause}); refreshing once` }, { tag: 'RefreshCredential' });
     }
 }
+/**
+ * @param {Connection} phase
+ * @param {number} [code]
+ * @returns {Loss}
+ */
 function socketLoss(phase, code) {
     if (code === 4403)
         return { tag: 'ConnectDenied', closeCode: code };
@@ -54,28 +201,73 @@ function socketLoss(phase, code) {
     const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
     return { tag: 'Transient', closeCode };
 }
-const connected = (phase) => phase.tag === 'Opening' || phase.tag === 'AwaitWelcome' || phase.tag === 'Binding' ||
-    phase.tag === 'Placing' || phase.tag === 'Ready';
+const connected = (/**
+ * @param {Phase} phase
+ * @returns {phase is Connection}
+ */
+(phase) => phase.tag === 'Opening' || phase.tag === 'AwaitWelcome' || phase.tag === 'Binding' ||
+    phase.tag === 'Placing' || phase.tag === 'Ready');
+/**
+ * @param {Dormant} phase
+ * @param {number} welcomedAt
+ * @returns {Transition}
+ */
 function ready(phase, welcomedAt) {
     const { epoch, backoff, credential } = phase;
     return change({ tag: 'Ready', epoch, backoff, credential, welcomedAt, version: 0n, attempts: new Map() }, { tag: 'State', state: 'Ready' }, { tag: 'BecomeReady', welcomedAt }, { tag: 'ContinueFrame' });
 }
+/**
+ * @type {Lane}
+ */
 const idleLane = { attempt: { tag: 'Idle' }, backoff: initialBackoff };
-const lane = (phase, id) => phase.attempts.get(id) ?? idleLane;
-const owes = (attempt) => attempt.tag === 'Preparing' || attempt.tag === 'WebSocket' || attempt.tag === 'Http';
+const lane = (/**
+ * @param {Extract<Phase, {tag: 'Ready'}>} phase
+ * @param {number} id
+ * @returns {Lane}
+ */
+(phase, id) => phase.attempts.get(id) ?? idleLane);
+const owes = (/**
+ * @param {Attempt} attempt
+ */
+(attempt) => attempt.tag === 'Preparing' || attempt.tag === 'WebSocket' || attempt.tag === 'Http');
 // Whether the place owes this lane's send an Outcome, so its answer comes by the deadline it was sent.
-export const ownsHttp = (phase, id, p) => {
+export const ownsHttp = (/**
+ * @param {Phase} phase
+ * @param {number} id
+ * @param {bigint} p
+ * @returns {boolean}
+ */
+(phase, id, p) => {
     if (phase.tag !== 'Ready')
         return false;
     const { attempt } = lane(phase, id);
     return attempt.tag === 'Http' && attempt.p === p;
-};
-export const laneOwed = (phase, id) => phase.tag === 'Ready' && owes(lane(phase, id).attempt);
+});
+export const laneOwed = (/**
+ * @param {Phase} phase
+ * @param {number} id
+ * @returns {boolean}
+ */
+(phase, id) => phase.tag === 'Ready' && owes(lane(phase, id).attempt));
+/**
+ * @param {Extract<Phase, {tag: 'Ready'}>} phase
+ * @param {number} id
+ * @param {Attempt} attempt
+ * @param {number} backoff
+ * @param {...Action} actions
+ * @returns {Transition}
+ */
 function setAttempt(phase, id, attempt, backoff, ...actions) {
     const attempts = new Map(phase.attempts);
     attempts.set(id, { attempt, backoff });
     return change({ ...phase, attempts }, ...actions);
 }
+/**
+ * @param {Phase} phase
+ * @param {Event} event
+ * @param {StepContext} ctx
+ * @returns {Transition}
+ */
 export function transition(phase, event, ctx) {
     if ('epoch' in event && !current(phase, event))
         return change(phase);
@@ -161,7 +353,10 @@ export function transition(phase, event, ctx) {
             if ((phase.tag === 'Placing' || phase.tag === 'Ready') && frame.tag === 'WindowRefused')
                 return change(phase, { tag: 'WindowRefused', frame });
             if (phase.tag === 'Placing' && frame.tag === 'Placed') {
-                const placed = { tag: 'Placed', index: ctx.wants - phase.remaining, entry: frame.value };
+                const placed = (/**
+                 * @type {const}
+                 */
+                ({ tag: 'Placed', index: ctx.wants - phase.remaining, entry: frame.value }));
                 if (phase.remaining === 1) {
                     const next = ready(phase, phase.welcomedAt);
                     return change(next.phase, placed, ...next.actions);
@@ -232,7 +427,13 @@ export function transition(phase, event, ctx) {
             break;
         case 'Stop':
             if (phase.tag !== 'Closed' || event.state === 'Closed')
-                return change({ tag: event.state, epoch: phase.epoch + 1 }, ...teardown, { tag: 'State', state: event.state }, ...(event.diagnostic === undefined ? [] : [{ tag: 'Diagnostic', message: event.diagnostic }]), ...(event.outcome === undefined ? [] : [{ tag: 'Finish', outcome: event.outcome }]), { tag: 'RejectReady', code: event.state });
+                return change({ tag: event.state, epoch: phase.epoch + 1 }, ...teardown, { tag: 'State', state: event.state }, ...(event.diagnostic === undefined ? [] : [(/**
+                     * @type {const}
+                     */
+                    ({ tag: 'Diagnostic', message: event.diagnostic }))]), ...(event.outcome === undefined ? [] : [(/**
+                     * @type {const}
+                     */
+                    ({ tag: 'Finish', outcome: event.outcome }))]), { tag: 'RejectReady', code: event.state });
             break;
     }
     return change(phase);

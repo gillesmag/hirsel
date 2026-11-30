@@ -1,62 +1,188 @@
+/**
+ * @import {BoundSettings} from './client-api.js'
+ */
 import { resolveSettings } from './client-api.js';
+/**
+ * @import {EventTransport, Options, State} from './client-api.js'
+ */
 import { ClientError, WindowRefused, compareIdentity, connectionError } from './client-api.js';
 export { ClientError, SubjectTooLong, WindowRefused } from './client-api.js';
+/**
+ * @import {Clock, Socket} from './browser.js'
+ */
 import { afterTurn, defaultClock, listenForBrowserWake } from './browser.js';
 import { copyWant } from './bindings.js';
+/**
+ * @import {Caller, HttpRequest, Installation, Lease, Storage, StreamEdits, StreamId, StreamRecord} from './persistence.js'
+ */
 import { claimStream, leaseIdleStream, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream, u64, validCaller, validHttpRequest } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
+/**
+ * @import {CallOptions, Subscription, SubscriptionCodec} from './image.js'
+ */
+/**
+ * @import {PendingCall, Publication} from './publication.js'
+ */
+/**
+ * @import {LiveRoom, RoomCodec, RoomHandlers} from './room.js'
+ */
 import { Subscriptions } from './subscriptions.js';
 import { subscribeHttp } from './http-subscribe.js';
+/**
+ * @import {DecodePayload} from './event.js'
+ */
 import { PublicationDriver, intentBytes } from './publication-driver.js';
+/**
+ * @import {Event, Phase} from './state.js'
+ */
 import { canReconnect, credential, current, laneOwed, ownsHttp, stableMs } from './state.js';
+/**
+ * @import {KernelEvent, KernelState, SessionAction} from './kernel.js'
+ */
 import { Frame as protocolFrame, initialState, pendingIntents, step } from './kernel.js';
+/**
+ * @import {Completion as DriverCompletion, DriverRequest, IntentPhase, Open, PendingIntent, StepEffect} from './protocol/step.js'
+ */
 import { callHeader, encodeCall, SendWindow } from './credit.js';
 import { RecoveryDriver } from './recovery-driver.js';
 import { Inbox } from './inbox.js';
 import { subprotocol } from './protocol/frame.js';
+/**
+ * @import {CallItem, Done, Frame, LocalItem, Refusal, Row as SlotRow, Want, WindowWant} from './protocol/frame.js'
+ */
+/**
+ * @import {Outcome, SubscriptionEnd} from './outcome.js'
+ */
+/**
+ * @import {Binding, Completion, FindBinding, Lane, Leased, QueuedCall, Waiter} from './lanes.js'
+ */
 import { buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor, loadLanes, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, timeCall, inspectOutcomes } from './lanes.js';
+/**
+ * @import {HttpAttempt, HttpReply} from './delivery.js'
+ */
 import { credentialUsable, HttpAuthority, httpVerdict, recordHttpRefusal, sendHttp } from './delivery.js';
 const futureSlackMs = 300000n;
+/**
+ * @type {Outcome<Uint8Array>}
+ */
 const gone = { tag: 'Failed', value: { tag: 'Gone' } };
+/**
+ * @implements {EventTransport}
+ */
 export class Client {
     options;
     wants;
     bindingFor;
     settings;
+    /**
+     * @type {State}
+     */
     state = 'Connecting';
+    /**
+     * @type {(number) | undefined}
+     */
     closeCode;
+    /**
+     * @returns {number | undefined}
+     */
     get lastCloseCode() { return this.closeCode; }
+    /**
+     * @type {bigint}
+     */
     generation;
+    /**
+     * @type {bigint}
+     */
     installationId;
+    /**
+     * @type {RecoveryDriver}
+     */
     recovery;
+    /**
+     * @type {HttpAuthority}
+     */
     httpAuthority;
+    /**
+     * @type {Caller | null}
+     */
     caller;
-    lanes = new Map();
-    streams = new Map();
+    lanes = (/**
+     * @type {Map<number, Lane>}
+     */
+    (new Map()));
+    streams = (/**
+     * @type {Map<string, Lane>}
+     */
+    (new Map()));
     httpPending = new HttpWaiters();
     nextLane = 0;
+    /**
+     * @type {KernelState}
+     */
     kernel;
+    /**
+     * @returns {Phase}
+     */
     get phase() { return this.kernel.phase; }
+    /**
+     * @type {(Socket) | undefined}
+     */
     socket;
+    /**
+     * @type {(SendWindow) | undefined}
+     */
     window;
+    /**
+     * @type {WindowWant}
+     */
     helloWant = { calls: 0, byte_count: 0n, head_bytes: 0 };
-    absent = new Set();
-    local = new Map();
+    absent = (/**
+     * @type {Set<number>}
+     */
+    (new Set()));
+    local = (/**
+     * @type {Map<bigint, QueuedCall>}
+     */
+    (new Map()));
     nextLocal = 0n;
     inbox = new Inbox();
+    /**
+     * @type {Promise<void>}
+     */
     work = Promise.resolve();
     pumpQueued = false;
     keyedAt = 0n;
     keyedAtClock = 0;
     retention = 0n;
+    /**
+     * @type {(unknown) | undefined}
+     */
     timer;
+    /**
+     * @type {(unknown) | undefined}
+     */
     stableTimer;
+    /**
+     * @type {Clock}
+     */
     clock;
+    /**
+     * @type {(() => void) | undefined}
+     */
     removeBrowserWake;
+    /**
+     * @type {Subscriptions}
+     */
     subscriptions;
+    /**
+     * @type {PublicationDriver}
+     */
     publications;
     intentPrefix = randomGeneration() & (maxU64 << 64n);
     nextIntent = 0n;
+    /**
+     * @returns {Subscriptions}
+     */
     makeSubscriptions() {
         return new Subscriptions(this.kernel.findWant, {
             ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
@@ -72,10 +198,43 @@ export class Client {
                 }
         });
     }
-    calls = new Set();
-    readyResolve;
-    readyReject;
+    calls = (/**
+     * @type {Set<QueuedCall>}
+     */
+    (new Set()));
+    /**
+     * @type {() => void}
+     */
+    readyResolve = (/**
+     * @type {() => void}
+     */
+    ((/**
+     * @type {unknown}
+     */
+    (undefined))));
+    /**
+     * @type {(error: unknown) => void}
+     */
+    readyReject = (/**
+     * @type {(error: unknown) => void}
+     */
+    ((/**
+     * @type {unknown}
+     */
+    (undefined))));
+    /**
+     * @type {Promise<void>}
+     */
     ready;
+    /**
+     * @param {Options} options
+     * @param {Installation} state
+     * @param {Want[]} wants
+     * @param {FindBinding} bindingFor
+     * @param {readonly Leased[]} leased
+     * @param {BoundSettings} settings
+     * @param {KernelState} opened
+     */
     constructor(options, state, wants, bindingFor, leased, settings, opened) {
         this.options = options;
         this.wants = wants;
@@ -112,7 +271,17 @@ export class Client {
         this.ready = new Promise((resolve, reject) => { this.readyResolve = resolve; this.readyReject = reject; });
         void this.ready.catch(() => { });
     }
+    /**
+     * @param {string} stream
+     * @param {StreamRecord} record
+     * @param {Lease} lease
+     * @param {Binding} [binding]
+     * @returns {Lane}
+     */
     addLeased(stream, record, lease, binding) {
+        /**
+         * @type {Lane}
+         */
         const lane = { id: this.nextLane++, stream, record, lease, binding };
         this.lanes.set(lane.id, lane);
         this.streams.set(stream, lane);
@@ -120,12 +289,21 @@ export class Client {
         this.watchLease(lane, lease);
         return lane;
     }
+    /**
+     * @param {Lane} lane
+     * @param {Lease} lease
+     * @returns {void}
+     */
     watchLease(lane, lease) {
         void lease.lost.then(() => this.enqueue(async () => {
             if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed')
                 await this.apply({ tag: 'LeaseLost', value: this.kernel.lease ?? 0n });
         }));
     }
+    /**
+     * @param {Options} options
+     * @returns {Promise<Client>}
+     */
     static async open(options) {
         if (options.kinds.length !== options.wants.length || options.wants.some((want, i) => (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
             throw new ClientError('InvalidBindings');
@@ -133,9 +311,15 @@ export class Client {
             throw new RangeError('Unknown client option deadlineMs');
         const settings = resolveSettings(options.settings);
         const wants = options.wants.map(copyWant);
+        /**
+         * @type {Open}
+         */
         const config = options.open ?? { required: [{ tag: options.crashDurable ? 'CrashDurable' : 'SessionMemory' }],
             hard: { bytes: 8388608n, work: 1048576n }, reserve: { bytes: 1024n, work: 256n } };
-        const kernel = initialState({ wants: wants.length, hasCredentialSource: options.credential !== undefined }, ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? ['CrashDurable'] : [])], wants);
+        const kernel = initialState({ wants: wants.length, hasCredentialSource: options.credential !== undefined }, ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? [(/**
+                 * @type {const}
+                 */
+                ('CrashDurable'))] : [])], wants);
         const bindingFor = indexBindings(kernel.findWant, options.kinds);
         const opened = step(kernel, { tag: 'Host', value: { tag: 'Open', value: config } });
         if (opened.refusal.tag === 'Some')
@@ -143,6 +327,9 @@ export class Client {
         const lock = await options.storage.lock('install', true);
         if (!lock)
             throw new ClientError('StorageUnavailable');
+        /**
+         * @type {Array<[string, Lease]>}
+         */
         const leased = [];
         try {
             const { state, lanes } = await loadLanes(options, bindingFor, leased);
@@ -169,13 +356,24 @@ export class Client {
             throw error;
         }
     }
+    /**
+     * @returns {Promise<void>}
+     */
     whenReady() { return this.ready; }
+    /**
+     * @param {() => Promise<void>} fn
+     * @returns {Promise<void>}
+     */
     enqueue(fn) {
         this.inbox.seal();
         const next = this.work.then(fn);
         this.work = next.catch(error => error instanceof ClientError ? undefined : this.unavailable(error));
         return next;
     }
+    /**
+     * @param {State} state
+     * @returns {void}
+     */
     setState(state) {
         this.state = state;
         this.httpAuthority.stateChanged(state);
@@ -186,11 +384,20 @@ export class Client {
         }
         this.options.onState?.(state, this.lastCloseCode);
     }
+    /**
+     * @param {unknown} error
+     * @returns {Promise<void>}
+     */
     async unavailable(error) {
         if (this.phase.tag === 'Closed')
             return;
         await this.run({ tag: 'Stop', state: 'StorageUnavailable', diagnostic: String(error) });
     }
+    /**
+     * @template T
+     * @param {(state: Installation) => Promise<T>} fn
+     * @returns {Promise<T | undefined>}
+     */
     async installation(fn) {
         return this.installationLock(async () => {
             const state = await this.recovery.current([...this.lanes.values()].map(lane => lane.stream), this.caller);
@@ -201,6 +408,11 @@ export class Client {
             return fn(state);
         });
     }
+    /**
+     * @template T
+     * @param {() => Promise<T>} fn
+     * @returns {Promise<T>}
+     */
     async installationLock(fn) {
         const lock = await this.recovery.acquire(true);
         if (!lock) {
@@ -215,37 +427,74 @@ export class Client {
             await lock.release();
         }
     }
+    /**
+     * @param {KernelEvent} input
+     */
     reduce(input) {
         const result = step(this.kernel, input);
         this.kernel = result.state;
         return result;
     }
+    /**
+     * @param {KernelEvent} input
+     * @returns {Promise<void>}
+     */
     apply(input) {
         const { state, actions } = this.reduce(input);
         return this.effects(state.phase, actions);
     }
+    /**
+     * @param {Event} event
+     * @returns {Promise<void>}
+     */
     run(event) {
         return this.apply({ tag: 'Phase', event });
     }
+    /**
+     * @param {DriverRequest} request
+     * @returns {StepEffect}
+     */
     effect(request) {
         const { effects: [effect] } = this.reduce({ tag: 'Request', request });
         return effect;
     }
+    /**
+     * @param {DriverRequest} request
+     * @returns {bigint}
+     */
     request(request) { return this.effect(request).operation; }
+    /**
+     * @param {Installation} state
+     * @returns {Promise<void>}
+     */
     async writeStorage(state) {
         await this.recovery.commit({ state, lease: this.kernel.lease ?? 0n,
             streams: this.recovery.streams(this.lanes.values(), state.streams, this.caller),
             issue: request => this.effect(request), complete: (id, value) => this.complete(id, value) });
     }
+    /**
+     * @param {StreamEdits} patch
+     * @returns {Promise<boolean>}
+     */
     async patchStorage(patch) {
         const committed = await this.recovery.patch(patch);
         if (!committed)
             await this.run({ tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown' });
         return committed;
     }
+    /**
+     * @param {bigint} operation
+     * @param {DriverCompletion} completion
+     * @returns {Promise<void>}
+     */
     complete(operation, completion) {
         return this.apply({ tag: 'Completed', values: [operation, completion] });
     }
+    /**
+     * @param {number} ms
+     * @param {() => void} expired
+     * @returns {unknown}
+     */
     arm(ms, expired) {
         const read = this.request({ tag: 'Clock' });
         const now = BigInt(Math.max(0, Math.floor(this.clock.now())));
@@ -256,9 +505,18 @@ export class Client {
                 expired();
         }, ms);
     }
+    /**
+     * @param {Event} event
+     * @returns {void}
+     */
     post(event) {
         void this.enqueue(() => this.run(event)).catch(() => { });
     }
+    /**
+     * @param {Phase} scope
+     * @param {readonly SessionAction[]} actions
+     * @returns {Promise<void>}
+     */
     async effects(scope, actions) {
         const { epoch } = scope;
         for (const action of actions) {
@@ -295,14 +553,23 @@ export class Client {
                         lane.abort = undefined;
                     }
                     socket?.close();
-                    void this.complete(action.effect.operation, { tag: 'Done' });
+                    void this.complete((/**
+                     * @type {StepEffect}
+                     */
+                    (action.effect)).operation, { tag: 'Done' });
                     break;
                 }
                 case 'OpenSocket':
-                    this.openSocket(action.effect.operation, epoch);
+                    this.openSocket((/**
+                     * @type {StepEffect}
+                     */
+                    (action.effect)).operation, epoch);
                     break;
                 case 'SendHello': {
-                    const { request, operation } = action.effect;
+                    const { request, operation } = (/**
+                     * @type {StepEffect}
+                     */
+                    (action.effect));
                     if (request.tag !== 'Send' || request.value.tag !== 'Hello')
                         break;
                     this.helloWant = request.value.values[2];
@@ -310,9 +577,18 @@ export class Client {
                     break;
                 }
                 case 'RefreshCredential': {
-                    const operation = action.effect.operation;
-                    const complete = (bytes) => this.enqueue(() => this.complete(operation, { tag: 'Credential', value: bytes ? { tag: 'Some', value: bytes } : { tag: 'None' } }));
-                    void Promise.resolve().then(this.options.credential).then(complete, () => complete()).catch(() => { });
+                    const operation = (/**
+                     * @type {StepEffect}
+                     */
+                    (action.effect)).operation;
+                    const complete = (/**
+                     * @param {Uint8Array} [bytes]
+                     */
+                    (bytes) => this.enqueue(() => this.complete(operation, { tag: 'Credential', value: bytes ? { tag: 'Some', value: bytes } : { tag: 'None' } })));
+                    void Promise.resolve().then((/**
+                     * @type {() => Promise<Uint8Array | undefined>}
+                     */
+                    (this.options.credential))).then(complete, () => complete()).catch(() => { });
                     break;
                 }
                 case 'RecordLoss':
@@ -344,7 +620,10 @@ export class Client {
                     break;
                 }
                 case 'BindWelcome':
-                    await this.bindWelcome(action.frame, epoch, action.effect.operation);
+                    await this.bindWelcome(action.frame, epoch, (/**
+                     * @type {StepEffect}
+                     */
+                    (action.effect)).operation);
                     break;
                 case 'ReadWelcomeClock':
                     await this.complete(action.effect.operation, { tag: 'Time', value: BigInt(Math.floor(this.clock.now())) });
@@ -391,10 +670,24 @@ export class Client {
             }
         }
     }
+    /**
+     * @param {bigint} attempt
+     * @param {number} epoch
+     * @returns {void}
+     */
     openSocket(attempt, epoch) {
+        /**
+         * @type {Socket}
+         */
         let socket;
         try {
-            socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol)))(this.options.url, subprotocol);
+            socket = (this.options.socket ?? ((url, protocol) => (/**
+             * @type {Socket}
+             */
+            ((/**
+             * @type {unknown}
+             */
+            (new WebSocket(url, protocol)))))))(this.options.url, subprotocol);
         }
         catch {
             void this.apply({ tag: 'Lost', values: [attempt, 1006] });
@@ -409,7 +702,10 @@ export class Client {
                 return this.complete(attempt, { tag: 'Done' });
             });
         };
-        const { hard, reserve } = this.kernel.open;
+        const { hard, reserve } = (/**
+         * @type {Open}
+         */
+        (this.kernel.open));
         const receive = this.inbox.receiver(epoch, this.options.frame ?? protocolFrame, hard.bytes - reserve.bytes, {
             schedule: drain => { void this.enqueue(drain).catch(() => { }); },
             capacity: bytes => { void this.enqueue(() => this.publications.rawCapacity(bytes, epoch)).catch(() => { }); },
@@ -425,14 +721,27 @@ export class Client {
         // The Close event distinguishes a peer Close from browser status 1006.
         socket.onerror = () => { };
     }
+    /**
+     * @param {number} code
+     * @returns {Promise<void>}
+     */
     incompatible(code, epoch = this.phase.epoch) {
         return this.run({ tag: 'Incompatible', code, epoch });
     }
+    /**
+     * @returns {void}
+     */
     reconnect() {
         if (!canReconnect(this.phase))
             throw connectionError(this.phase, this.state);
         void this.apply({ tag: 'Host', value: { tag: 'Reconnect' } });
     }
+    /**
+     * @param {Extract<Frame, {tag: 'Welcome'}>} frame
+     * @param {number} epoch
+     * @param {bigint} acquire
+     * @returns {Promise<void>}
+     */
     async bindWelcome(frame, epoch, acquire) {
         const [caller, wireEpoch, grant, frameMax, , digest, target, n_place, now, retention] = frame.values;
         if (!validCaller(caller) || !u64(wireEpoch) || !Number.isInteger(frameMax) || frameMax < callHeader ||
@@ -484,12 +793,24 @@ export class Client {
                     generation: acquire, streams: this.recovery.streams(this.lanes.values(), Object.fromEntries([...this.lanes.values()].map(lane => [lane.stream, lane.record])), this.caller),
                 }] });
     }
+    /**
+     * @param {'arguments'} [access]
+     * @returns {(PendingIntent | Omit<PendingIntent, 'arguments'>)[]}
+     */
     pending(access) {
         return this.state === 'Ready' ? pendingIntents(this.kernel, access === 'arguments') : [];
     }
+    /**
+     * @param {(unit: Publication) => void} listener
+     * @returns {() => void}
+     */
     observe(listener) {
         return this.publications.observe(listener);
     }
+    /**
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async startSession(epoch) {
         for (const lane of [...this.lanes.values()]) {
             // A recovered call whose entry the loaded bindings no longer name has no known kind, so
@@ -509,7 +830,18 @@ export class Client {
         if (current(this.phase, { epoch }))
             this.readyResolve();
     }
+    /**
+     * @template R
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {(bytes: Uint8Array) => R} decode
+     * @param {CallOptions} [options]
+     * @returns {PendingCall<Outcome<R>>}
+     */
     call(want, args, decode, options) {
+        /**
+         * @type {{bytes: Uint8Array; value: R} | undefined}
+         */
         let decoded;
         const work = this.queueCall(want, args, options, undefined, bytes => {
             decoded = { bytes, value: decode(bytes) };
@@ -518,22 +850,47 @@ export class Client {
             const value = decoded?.value;
             return value !== null && typeof value === 'object' && 'tag' in value && value.tag === 'Error';
         };
-        return Object.assign(work.then((outcome) => outcome.tag === 'Returned'
-            ? { tag: 'Returned', value: decoded?.bytes === outcome.value ? decoded.value : decode(outcome.value) } : outcome), { intent: work.intent, domainError });
+        return Object.assign(work.then((/**
+         * @returns {Outcome<R>}
+         */
+        (outcome) => outcome.tag === 'Returned'
+            ? { tag: 'Returned', value: decoded?.bytes === outcome.value ? decoded.value : decode(outcome.value) } : outcome)), { intent: work.intent, domainError });
     }
     /** @internal Used by generated Subscribe bindings. */
+    /**
+     * @param {Parameters<typeof subscribeHttp> extends [unknown, ...infer Rest] ? Rest : never} args
+     */
     httpSubscribe(...args) {
         return subscribeHttp(this, ...args);
     }
     /** @internal Used by generated Subscribe bindings to share session recovery. */
+    /**
+     * @param {AbortSignal} signal
+     */
     httpSubscribeCredential(signal) { return this.httpAuthority.credential(signal); }
+    /**
+     * @param {Want} want
+     * @param {HttpRequest} request
+     * @returns {Promise<Outcome<HttpReply>>}
+     */
     callHttp(want, request) {
         if (!this.options.http || !validHttpRequest(request))
             return Promise.reject(new ClientError('InvalidHttpRequest'));
         return this.queueCall(want, new Uint8Array(), undefined, { ...request })
             .then(outcome => outcome.tag === 'Returned'
-            ? { tag: 'Returned', value: JSON.parse(new TextDecoder().decode(outcome.value)) } : outcome);
+            ? { tag: 'Returned', value: (/**
+                 * @type {HttpReply}
+                 */
+                (JSON.parse(new TextDecoder().decode(outcome.value)))) } : outcome);
     }
+    /**
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {CallOptions} [options]
+     * @param {HttpRequest} [http]
+     * @param {(bytes: Uint8Array) => unknown} [validate]
+     * @returns {PendingCall<Outcome<Uint8Array>>}
+     */
     queueCall(want, args, options, http, validate) {
         const { signal } = options ?? {};
         const intent = this.intentPrefix | ++this.nextIntent;
@@ -564,16 +921,27 @@ export class Client {
     // Ends one call by its own deadline (no `error`) or its signal; other calls and lanes go on.
     // A key nothing was stored under is dropped, so the call is refused and its position stays
     // free. Otherwise the lane keeps recovering under its key and the outcome goes to onRecovered.
+    /**
+     * @param {Waiter} call
+     * @param {{error?: unknown}} why
+     * @returns {Promise<void>}
+     */
     async drop(call, why, locked = false) {
-        const end = (outcome, settled = true) => {
+        const end = (/**
+         * @param {Outcome<Uint8Array>} outcome
+         */
+        (outcome, settled = true) => {
             if (settled)
                 this.publications.record({ fate: { intent: call.intent, outcome }, detached: true });
             if ('error' in why)
                 call.reject(why.error);
             else
                 call.resolve(outcome);
-        };
-        if (this.calls.delete(call)) {
+        });
+        if (this.calls.delete((/**
+         * @type {QueuedCall}
+         */
+        (call)))) {
             end(deadlineRefused);
             return;
         }
@@ -602,6 +970,12 @@ export class Client {
         }
     }
     callDemand = () => callDemand(this.lanes.values(), this.local.values(), this.calls);
+    /**
+     * @param {bigint} wireEpoch
+     * @param {number} head
+     * @param {number} max
+     * @returns {Promise<void>}
+     */
     async refuseWindow(wireEpoch, head, max) {
         if (wireEpoch !== this.window?.epoch || this.callDemand().head_bytes !== head)
             return;
@@ -621,6 +995,9 @@ export class Client {
         }
         this.schedulePump();
     }
+    /**
+     * @returns {Promise<void>}
+     */
     async pump() {
         if (this.phase.tag !== 'Ready' || !this.window)
             return;
@@ -658,9 +1035,15 @@ export class Client {
         if (take.length || ready.length) {
             const free = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call).slice(0, take.length);
             const now = this.keyedTime(), age = this.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
-            const refresh = (lane) => needsRemint(lane.record, this.installationId, now, age);
+            const refresh = (/**
+             * @param {Lane} lane
+             */
+            (lane) => needsRemint(lane.record, this.installationId, now, age));
             const needsDirectory = free.length < take.length || free.some(lane => !lane.record.id || refresh(lane)) || ready.some(refresh);
-            const send = async (state) => {
+            const send = (/**
+             * @param {Installation} [state]
+             */
+            async (state) => {
                 if (take.length > 0) {
                     const dispatched = await this.dispatch(take, free, state);
                     if (!dispatched)
@@ -669,7 +1052,7 @@ export class Client {
                 }
                 if (current(this.phase, { epoch }))
                     await this.prepareLanes(ready, local, epoch, now, refresh, state);
-            };
+            });
             if (needsDirectory)
                 await this.installation(send);
             else
@@ -685,6 +1068,9 @@ export class Client {
         if (update)
             this.writeFrame(update, epoch);
     }
+    /**
+     * @returns {void}
+     */
     schedulePump() {
         if (this.pumpQueued)
             return;
@@ -693,23 +1079,45 @@ export class Client {
             void this.enqueue(() => { this.pumpQueued = false; return this.pump(); }).catch(() => { });
         });
     }
+    /**
+     * @param {readonly QueuedCall[]} take
+     * @param {readonly Lane[]} free
+     * @param {Installation} [state]
+     * @returns {Promise<Lane[] | undefined>}
+     */
     async dispatch(take, free, state) {
         if (this.phase.tag !== 'Ready')
             return;
         for (const call of take)
             this.calls.delete(call);
         this.reduce({ tag: 'IntentPhases', updates: take.map(({ intent }) => ({ intent, phase: { tag: 'Preparing' } })) });
+        /**
+         * @type {Array<{lane: Lane; stream: string; lease: Lease}>}
+         */
         const claimed = [];
         try {
-            const used = [], edits = {};
+            /**
+             * @type {Lane[]}
+             */
+            const used = [];
+            /**
+             * @type {Record<string, StreamRecord>}
+             */
+            const edits = {};
             for (const [index, call] of take.entries()) {
-                const lane = free[index] ?? await this.addLane(state);
+                const lane = free[index] ?? await this.addLane((/**
+                 * @type {Installation}
+                 */
+                (state)));
                 const before = state?.streams[lane.stream] ?? lane.record;
                 if (before.id === undefined) {
                     const id = this.mint(this.keyedTime()), stream = streamHex(id);
                     const record = { ...before, id, minter: this.installationId };
                     record.pending = pendingFor(record, call, this.installationId);
-                    claimed.push({ lane, stream, lease: await claimStream(this.options.storage, state, lane.stream, stream, record, false) });
+                    claimed.push({ lane, stream, lease: await claimStream(this.options.storage, (/**
+                         * @type {Installation}
+                         */
+                        (state)), lane.stream, stream, record, false) });
                 }
                 else
                     edits[lane.stream] = { ...before, pending: pendingFor(before, call, this.installationId) };
@@ -735,7 +1143,13 @@ export class Client {
                 lane.binding = call.binding;
                 this.httpPending.replace(lane, (state?.streams ?? edits)[lane.stream]);
             }
-            this.reduce({ tag: 'IntentPhases', updates: used.map(({ record: { pending } }) => ({ intent: pending.intent, phase: { tag: 'Persisted', value: pending.p } })) });
+            this.reduce({ tag: 'IntentPhases', updates: used.map(({ record: { pending } }) => ({ intent: (/**
+                     * @type {import("./persistence.js").Pending}
+                     */
+                    (pending)).intent, phase: { tag: 'Persisted', value: (/**
+                         * @type {import("./persistence.js").Pending}
+                         */
+                        (pending)).p } })) });
             return used;
         }
         catch (error) {
@@ -747,12 +1161,33 @@ export class Client {
             throw error;
         }
     }
+    /**
+     * @param {Installation} state
+     * @returns {Promise<Lane>}
+     */
     async addLane(state) {
         const [stream, lease] = await leaseIdleStream(this.options.storage, state, this.caller, this.streams);
         return this.addLeased(stream, state.streams[stream], lease);
     }
+    /**
+     * @param {readonly Lane[]} lanes
+     * @param {readonly QueuedCall[]} local
+     * @param {number} epoch
+     * @param {bigint} now
+     * @param {(lane: Lane) => boolean} refresh
+     * @param {Installation} [state]
+     * @returns {Promise<void>}
+     */
     async prepareLanes(lanes, local, epoch, now, refresh, state) {
-        const wire = this.settings.deadlineMs, edits = {}, prepared = [];
+        const wire = this.settings.deadlineMs;
+        /**
+         * @type {Record<string, StreamRecord>}
+         */
+        const edits = {};
+        /**
+         * @type {Lane[]}
+         */
+        const prepared = [];
         for (const lane of lanes) {
             if (lane.call?.deadlineAt !== undefined && expired(lane.call, this.clock.now())) {
                 await this.drop(lane.call, {}, true);
@@ -767,40 +1202,80 @@ export class Client {
             let record = lane.record;
             if (state && refresh(lane)) {
                 const id = this.mint(now);
-                record = { ...record, id, next: 0n, pending: { ...record.pending, p: 0n } };
+                record = { ...record, id, next: 0n, pending: { ...(/**
+                         * @type {import("./persistence.js").Pending}
+                         */
+                        (record.pending)), p: 0n } };
                 await this.moveStream(lane, state, streamHex(id), record);
             }
-            const pending = record.pending;
-            const slot = pending.http ? pending.slot : lane.binding.slot;
+            const pending = (/**
+             * @type {import("./persistence.js").Pending}
+             */
+            (record.pending));
+            const slot = pending.http ? pending.slot : (/**
+             * @type {Binding}
+             */
+            (lane.binding)).slot;
             edits[lane.stream] = { ...record, sent: true,
                 pending: { ...pending, slot, inflight: true, untouched: pending.untouched && !pending.inflight } };
             prepared.push(lane);
         }
         if (prepared.length > 0 && !await this.patchStorage(edits))
             return;
+        /**
+         * @type {CallItem[]}
+         */
         const calls = [];
+        /**
+         * @type {Array<{intent: bigint; phase: IntentPhase}>}
+         */
         const updates = [];
         for (const lane of prepared) {
-            const record = edits[lane.stream], pending = record.pending, id = record.id;
+            const record = edits[lane.stream], pending = (/**
+             * @type {import("./persistence.js").Pending}
+             */
+            (record.pending)), id = (/**
+             * @type {StreamId}
+             */
+            (record.id));
             this.httpPending.replace(lane, record);
             updates.push({ intent: pending.intent, phase: { tag: 'Sent', value: pending.p } });
-            const delivery = pending.http ? { tag: 'Http', p: pending.p } : { tag: 'WebSocket' };
+            const delivery = pending.http ? (/**
+             * @type {const}
+             */
+            ({ tag: 'Http', p: pending.p })) : (/**
+             * @type {const}
+             */
+            ({ tag: 'WebSocket' }));
             // Each send carries its own call's remaining time, so the place refuses or abandons it alone.
             const left = lane.call?.deadlineAt === undefined ? wire : Math.ceil(lane.call.deadlineAt - this.clock.now());
             await this.run({ tag: 'SendCall', epoch, lane: lane.id, delivery });
             if (!current(this.phase, { epoch }))
                 continue;
             if (pending.http)
-                this.startHttp(lane, pending.http, id, pending.p, record.caller, epoch);
+                this.startHttp(lane, pending.http, id, pending.p, (/**
+                 * @type {Caller}
+                 */
+                (record.caller)), epoch);
             else
                 calls.push({ stream: id, p: pending.p, slot: pending.slot,
                     deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args });
         }
         this.sendCallFrame(epoch, calls, local, updates);
     }
+    /**
+     * @param {number} epoch
+     * @param {CallItem[]} calls
+     * @param {readonly QueuedCall[]} waiting
+     * @param {Array<{intent: bigint; phase: IntentPhase}>} [updates]
+     * @returns {void}
+     */
     sendCallFrame(epoch, calls, waiting, updates = []) {
         if (!current(this.phase, { epoch }) || !this.window)
             return;
+        /**
+         * @type {LocalItem[]}
+         */
         const local = [];
         const defaultDeadline = this.settings.deadlineMs;
         for (const call of waiting) {
@@ -819,7 +1294,10 @@ export class Client {
             this.local.set(id, call);
             updates.push({ intent: call.intent, phase: { tag: 'Sent', value: 0n } });
             call.timing?.admit();
-            local.push({ id, slot: call.binding.slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args });
+            local.push({ id, slot: (/**
+                 * @type {Binding}
+                 */
+                (call.binding)).slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args });
         }
         if (updates.length)
             this.reduce({ tag: 'IntentPhases', updates });
@@ -827,10 +1305,22 @@ export class Client {
         if (frame)
             this.writeFrame(frame, epoch);
     }
+    /**
+     * @param {Lane} lane
+     * @param {HttpRequest} request
+     * @param {StreamId} id
+     * @param {bigint} p
+     * @param {Caller} caller
+     * @param {number} epoch
+     * @returns {void}
+     */
     startHttp(lane, request, id, p, caller, epoch) {
         const abort = new AbortController();
         lane.abort = abort;
-        const complete = (reply) => {
+        const complete = (/**
+         * @param {HttpAttempt} [reply]
+         */
+        (reply) => {
             void this.enqueue(async () => {
                 if (!current(this.phase, { epoch }) || !ownsHttp(this.phase, lane.id, p))
                     return;
@@ -840,21 +1330,41 @@ export class Client {
                 else
                     await this.retryPending(lane, false, epoch);
             });
-        };
-        void sendHttp(this.options.http, credential(this.phase), request, id, p, caller, abort.signal).then(complete, () => complete());
+        });
+        void sendHttp((/**
+         * @type {import("./delivery.js").HttpOptions}
+         */
+        (this.options.http)), credential(this.phase), request, id, p, caller, abort.signal).then(complete, () => complete());
     }
+    /**
+     * @param {bigint} at
+     * @param {bigint} retention
+     * @returns {void}
+     */
     sampleTime(at, retention) {
         this.keyedAt = at;
         this.keyedAtClock = this.clock.now();
         this.retention = retention;
     }
+    /**
+     * @returns {bigint}
+     */
     keyedTime() {
         const at = this.keyedAt + BigInt(Math.max(0, Math.floor(this.clock.now() - this.keyedAtClock)));
         return at > maxU64 ? maxU64 : at;
     }
+    /**
+     * @param {bigint} t
+     * @returns {StreamId}
+     */
     mint(t) {
         return { t, n: crypto.getRandomValues(new BigUint64Array(1))[0] };
     }
+    /**
+     * @param {Lane} lane
+     * @param {(record: StreamRecord) => void} fn
+     * @returns {Promise<boolean>}
+     */
     edit(lane, fn, locked = false) {
         const write = async () => {
             const record = { ...lane.record };
@@ -866,9 +1376,22 @@ export class Client {
         };
         return locked ? write() : this.installationLock(write);
     }
+    /**
+     * @param {Lane} lane
+     * @param {Installation} state
+     * @param {string} stream
+     * @param {StreamRecord} record
+     * @returns {Promise<void>}
+     */
     async moveStream(lane, state, stream, record, keepOld = false) {
         await this.swapLease(lane, stream, await replaceStream(this.options.storage, state, lane.stream, stream, record, keepOld));
     }
+    /**
+     * @param {Lane} lane
+     * @param {string} stream
+     * @param {Lease} lease
+     * @returns {Promise<void>}
+     */
     async swapLease(lane, stream, lease) {
         const previous = lane.lease;
         this.streams.delete(lane.stream);
@@ -881,12 +1404,23 @@ export class Client {
     // Each attempt these lanes had in flight may have been delivered. A granted one may have run
     // its body, and nothing is stored to dedup a re-send, so its call ends LocallyUnknown and the
     // position stays where it was; any other is re-sent under its key.
+    /**
+     * @param {readonly Lane[]} lanes
+     * @returns {Promise<void>}
+     */
     async noteLost(lanes) {
         const lost = lanes.filter(lane => lane.record.pending?.inflight);
         if (lost.length === 0)
             return;
         await this.installationLock(async () => {
-            const granted = [], edits = {};
+            /**
+             * @type {Lane[]}
+             */
+            const granted = [];
+            /**
+             * @type {Record<string, StreamRecord>}
+             */
+            const edits = {};
             for (const lane of lost) {
                 const record = { ...lane.record };
                 if (lane.binding?.kind === 'granted') {
@@ -894,7 +1428,10 @@ export class Client {
                     delete record.pending;
                 }
                 else
-                    record.pending = { ...record.pending, inflight: false, untouched: false };
+                    record.pending = { ...(/**
+                         * @type {import("./persistence.js").Pending}
+                         */
+                        (record.pending)), inflight: false, untouched: false };
                 edits[lane.stream] = record;
             }
             if (!await this.patchStorage(edits))
@@ -905,12 +1442,20 @@ export class Client {
                 this.finish(lane, { tag: 'LocallyUnknown' });
         });
     }
+    /**
+     * @param {Lane} lane
+     * @param {bigint} at
+     * @returns {Promise<void>}
+     */
     async remint(lane, at) {
         await this.installation(async (state) => {
             const old = state.streams[lane.stream], pending = old.pending;
             if (!pending?.untouched || pending.remintsLeft !== 1 || old.minter !== state.installation)
                 return;
             const id = this.mint(at);
+            /**
+             * @type {StreamRecord}
+             */
             const record = {
                 ...emptyStream(old.caller), id, minter: state.installation,
                 pending: { ...pending, p: 0n, inflight: false, remintsLeft: 0 },
@@ -920,6 +1465,13 @@ export class Client {
             await this.run({ tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id });
         });
     }
+    /**
+     * @param {Lane} lane
+     * @param {bigint} p
+     * @param {HttpAttempt} attempt
+     * @param {number} epoch
+     * @returns {Promise<void>}
+     */
     async httpOutcome(lane, p, attempt, epoch) {
         const pending = lane.record.pending;
         if (pending?.p !== p || !pending.http || !pending.inflight)
@@ -932,7 +1484,10 @@ export class Client {
             case 'CredentialLost':
                 // Nothing was recorded, so the call stays pending, not in flight, for the same Caller
                 // after a fresh credential binds.
-                await this.edit(lane, record => { record.pending = { ...record.pending, inflight: false }; });
+                await this.edit(lane, record => { record.pending = { ...(/**
+                     * @type {import("./persistence.js").Pending}
+                     */
+                    (record.pending)), inflight: false }; });
                 if (current(this.phase, { epoch }))
                     await this.run({ tag: 'CredentialLost', cause: 'HTTP 401' });
                 return;
@@ -949,7 +1504,10 @@ export class Client {
                 break;
             }
             case 'Committed': {
-                const outcome = { tag: 'Returned', value: new TextEncoder().encode(JSON.stringify(reply)) };
+                const outcome = { tag: (/**
+                     * @type {const}
+                     */
+                    ('Returned')), value: new TextEncoder().encode(JSON.stringify(reply)) };
                 await this.completeCalls([{ lane, outcome, advance: true, http: reply }]);
                 break;
             }
@@ -972,11 +1530,19 @@ export class Client {
         await this.pump();
     }
     // `proven`: the place answered that this delivery was not run, so the call stays untouched.
+    /**
+     * @param {Lane} lane
+     * @param {boolean} proven
+     * @returns {Promise<void>}
+     */
     async retryPending(lane, proven, epoch = this.phase.epoch) {
         if (!proven)
             await this.noteLost([lane]);
         else
-            await this.edit(lane, record => { record.pending = { ...record.pending, inflight: false }; });
+            await this.edit(lane, record => { record.pending = { ...(/**
+                 * @type {import("./persistence.js").Pending}
+                 */
+                (record.pending)), inflight: false }; });
         if (!lane.record.pending)
             return;
         await this.run({ tag: 'RetryCall', epoch, lane: lane.id });
@@ -984,10 +1550,17 @@ export class Client {
             await this.drop(lane.call, {});
     }
     // Settles many lanes' answers in one storage write.
+    /**
+     * @param {readonly Completion[]} done
+     * @returns {Promise<void>}
+     */
     async completeCalls(done) {
         if (done.length === 0)
             return;
         await this.installationLock(async () => {
+            /**
+             * @type {Record<string, StreamRecord>}
+             */
             const edits = {};
             for (const completion of done)
                 edits[completion.lane.stream] = settledRecord(completion);
@@ -1007,19 +1580,36 @@ export class Client {
             }
         });
     }
+    /**
+     * @param {Lane} lane
+     * @param {Refusal} refusal
+     * @param {bigint} [deliveryVersion]
+     * @returns {Promise<void>}
+     */
     async finishRefusal(lane, refusal, deliveryVersion) {
-        if (lane.record.pending.untouched)
+        if ((/**
+         * @type {import("./persistence.js").Pending}
+         */
+        (lane.record.pending)).untouched)
             await this.completeCalls([{ lane, outcome: { tag: 'Refused', value: refusal }, advance: false, deliveryVersion }]);
         else
             await this.retire(lane, 'LocallyUnknown');
     }
+    /**
+     * @param {readonly Done[]} rows
+     * @param {bigint} deliveryVersion
+     * @returns {Promise<void>}
+     */
     async outcomes(rows, deliveryVersion) {
         await this.completeCalls(storedAnswers(this.streams, rows, deliveryVersion));
         for (const row of rows) {
             const lane = owner(this.streams, row);
             if (!lane)
                 continue;
-            const pending = lane.record.pending, outcome = row.outcome;
+            const pending = (/**
+             * @type {import("./persistence.js").Pending}
+             */
+            (lane.record.pending)), outcome = row.outcome;
             if (outcome.tag === 'Abandoned')
                 await this.retryPending(lane, false);
             else if (outcome.tag === 'Refused') {
@@ -1057,6 +1647,12 @@ export class Client {
                 await this.incompatible(1008);
         }
     }
+    /**
+     * @param {bigint} id
+     * @param {Outcome<Uint8Array>} outcome
+     * @param {bigint} [deliveryVersion]
+     * @returns {void}
+     */
     finishLocal(id, outcome, deliveryVersion) {
         const call = this.local.get(id);
         if (!call)
@@ -1064,6 +1660,12 @@ export class Client {
         this.local.delete(id);
         this.publications.record({ call, fate: { intent: call.intent, outcome, ...(deliveryVersion !== undefined && { deliveryVersion }) } });
     }
+    /**
+     * @param {Lane} lane
+     * @param {Outcome<Uint8Array>} outcome
+     * @param {bigint} [deliveryVersion]
+     * @returns {void}
+     */
     finish(lane, outcome, deliveryVersion, storedIntent = lane.record.pending?.intent) {
         void this.run({ tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id });
         const call = lane.call;
@@ -1073,6 +1675,11 @@ export class Client {
         this.publications.record({ call, fate: { intent, outcome, ...(deliveryVersion !== undefined && { deliveryVersion }) } });
     }
     // A stream whose history is gone ends its own call and lane; the client and other lanes go on.
+    /**
+     * @param {Lane} lane
+     * @param {'LocallyUnknown'} outcome
+     * @returns {Promise<void>}
+     */
     async retire(lane, outcome) {
         if (!await this.edit(lane, record => {
             record.retired = true;
@@ -1083,6 +1690,10 @@ export class Client {
         this.finish(lane, { tag: outcome });
         await this.dropLane(lane);
     }
+    /**
+     * @param {Lane} lane
+     * @returns {Promise<void>}
+     */
     async dropLane(lane) {
         this.lanes.delete(lane.id);
         this.streams.delete(lane.stream);
@@ -1093,6 +1704,12 @@ export class Client {
         await lane.lease.release();
     }
     // `lane` sent the mismatching request: its call learns why, and every other call is unknown.
+    /**
+     * @param {'LocallyUnknown' | 'RequestMismatch'} outcome
+     * @param {Lane} [lane]
+     * @param {bigint} [deliveryVersion]
+     * @returns {Promise<void>}
+     */
     async fence(outcome, lane, epoch = this.phase.epoch, deliveryVersion) {
         await this.installation(async (state) => {
             if (!current(this.phase, { epoch }))
@@ -1106,17 +1723,54 @@ export class Client {
             await this.run({ tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown' });
         });
     }
+    /**
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {SubscriptionCodec<V, Slots, Keys>} [decode]
+     * @returns {Subscription<V, Slots, Keys>}
+     */
     subscribe(want, args, decode) {
         return this.subscriptions.subscribe(want, args, decode);
     }
+    /**
+     * @template P
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} topic
+     * @param {DecodePayload<P>} payload
+     * @param {SubscriptionCodec<V, Slots, Keys>} [codec]
+     * @returns {Subscription<V, Slots, Keys>}
+     */
     subscribeEvent(want, topic, payload, codec) {
         if (this.bindingFor(want)?.kind !== 'event')
             throw new ClientError('UnknownEvent');
         return this.subscriptions.subscribe(want, topic, codec, payload);
     }
+    /**
+     * @template S
+     * @template M
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Want} want
+     * @param {Uint8Array} args
+     * @param {RoomHandlers<S, M>} handlers
+     * @param {SubscriptionCodec<V, Slots, Keys>} decode
+     * @param {RoomCodec<S, M>} live
+     * @returns {LiveRoom<S, M, V, Slots, Keys>}
+     */
     room(want, args, handlers, decode, live) {
         return this.subscriptions.room(want, args, handlers, decode, live);
     }
+    /**
+     * @param {Frame} frame
+     * @returns {void}
+     */
     roomFrame(frame) {
         if (frame.tag !== 'Set' && frame.tag !== 'Send')
             return;
@@ -1126,9 +1780,18 @@ export class Client {
                 this.writeFrame(request.value, this.phase.epoch, operation);
         }
     }
+    /**
+     * @returns {Promise<void>}
+     */
     subscribeAll() {
         return this.subscriptions.sendPending(() => this.phase.tag === 'Ready', sub => this.reduce({ tag: 'Host', value: { tag: 'Subscribe', values: [sub.handle, sub.want, sub.args] } }).effects[0], (frame, operation) => this.send(frame, this.phase.epoch, operation), () => this.incompatible(1008));
     }
+    /**
+     * @param {Frame} frame
+     * @param {number} epoch
+     * @param {bigint} [operation]
+     * @returns {void}
+     */
     writeFrame(frame, epoch, operation) {
         if (!this.socket || !current(this.phase, { epoch }))
             return;
@@ -1144,12 +1807,21 @@ export class Client {
             void this.run({ tag: 'Transient', epoch });
         }
     }
+    /**
+     * @param {Frame} frame
+     * @param {number} epoch
+     * @param {bigint} [operation]
+     * @returns {Promise<void>}
+     */
     async send(frame, epoch, operation) {
         await this.installation(async () => {
             if (current(this.phase, { epoch }))
                 this.writeFrame(frame, epoch, operation);
         });
     }
+    /**
+     * @returns {Promise<void>}
+     */
     async close() {
         this.removeBrowserWake?.();
         this.removeBrowserWake = undefined;

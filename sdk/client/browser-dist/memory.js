@@ -1,7 +1,27 @@
+/**
+ * @import {Installation, InstallationScope, Lease, Storage, StreamEdits} from './persistence.js'
+ */
 import { matchesRecords, matchesScope } from './persistence.js';
+/**
+ * @typedef {{ held: boolean; queue: Array<() => void> }} LockCell
+ */
+/**
+ * @implements {Storage}
+ */
 export class MemoryStorage {
+    /**
+     * @type {Installation | null}
+     */
     installation = null;
-    locks = new Map();
+    locks = (/**
+     * @type {Map<string, LockCell>}
+     */
+    (new Map()));
+    /**
+     * @param {string} name
+     * @param {boolean} wait
+     * @returns {Promise<Lease | null>}
+     */
     async lock(name, wait) {
         const existing = this.locks.get(name);
         const cell = existing ?? { held: false, queue: [] };
@@ -15,9 +35,26 @@ export class MemoryStorage {
             return null;
         return new Promise(resolve => cell.queue.push(() => resolve(this.lease(name, cell))));
     }
+    /**
+     * @param {string} name
+     * @param {LockCell} cell
+     * @returns {Lease}
+     */
     lease(name, cell) {
-        let end;
-        const lost = new Promise(resolve => { end = resolve; });
+        /**
+         * @type {() => void}
+         */
+        let end = (/**
+         * @type {() => void}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (undefined))));
+        const lost = (/**
+         * @type {Promise<void>}
+         */
+        (new Promise(resolve => { end = resolve; })));
         let released = false;
         return {
             lost,
@@ -36,12 +73,24 @@ export class MemoryStorage {
             },
         };
     }
+    /**
+     * @returns {Promise<Installation | null>}
+     */
     async read() {
         return structuredClone(this.installation);
     }
+    /**
+     * @param {Installation} state
+     * @returns {Promise<void>}
+     */
     async write(state) {
         this.installation = structuredClone(state);
     }
+    /**
+     * @param {InstallationScope} scope
+     * @param {StreamEdits} streams
+     * @returns {Promise<boolean>}
+     */
     async patch(scope, streams) {
         const state = this.installation;
         if (!state || !matchesScope(state, scope) || !matchesRecords(state, streams))

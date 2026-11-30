@@ -1,5 +1,5 @@
 //! Generate the typed companion from the compute descriptor embedded in the artifact.
-use super::{Error, RUNTIME, Schema, StubTypes, path_collision};
+use super::{DECLARATIONS, Error, RUNTIME, Schema, StubTypes, path_collision};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -145,7 +145,7 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
     )?;
     let mut files = BTreeMap::from([
         ("package.json", "{\"type\":\"module\",\"exports\":{\"types\":\"./index.d.ts\",\"default\":\"./index.js\"}}\n".into()),
-        ("index.js", js), ("codec.js", RUNTIME.to_owned()), ("index.d.ts", ts),
+        ("index.js", js), ("codec.js", RUNTIME.to_owned()), ("codec.d.ts", DECLARATIONS.to_owned()), ("index.d.ts", ts),
     ]);
     let names = files.keys().copied().chain(std::iter::once("compute.wasm"));
     let inventory = crate::browser::module_manifest(names)?;

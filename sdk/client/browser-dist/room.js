@@ -1,10 +1,73 @@
+/**
+ * @import {Clock} from './browser.js'
+ */
+/**
+ * @import {Caller} from './persistence.js'
+ */
+/**
+ * @import {Subscription} from './image.js'
+ */
+/**
+ * @import {Frame, Part, RoomFullReason, Row as SlotRow} from './protocol/frame.js'
+ */
+/**
+ * @import {Option} from './protocol/codec.js'
+ */
+/**
+ * @typedef {number} PeerId
+ */
+/**
+ * @template T
+ * @typedef {{ encode(value: T): Uint8Array; decode(bytes: Uint8Array): T }} ValueCodec
+ */
+/**
+ * @template S
+ * @template M
+ * @typedef {{ state: ValueCodec<S>; message: ValueCodec<M>; peers: number; stateMax: number; messageMax: number }} RoomCodec
+ */
+/**
+ * @template S
+ * @typedef {{ readonly caller: Caller; readonly state: S | undefined }} RoomPeer
+ */
+/**
+ * @template S
+ * @typedef {{ tick(state: S): number | bigint; rate: number; minDelayUs: number }} RoomPlayout
+ */
+/**
+ * @template S
+ * @typedef {{ readonly before: S; readonly after: S; readonly fraction: number }} RoomSample
+ */
 const history = 64;
 const maxDelayUs = 250_000;
+/**
+ * @template S
+ * @typedef {{tick: number; mediaUs: number; state: S}} Timed
+ */
+/**
+ * @template S
+ */
 class PeerPlayout {
+    /**
+     * @type {Timed<S>[]}
+     */
     states = [];
+    /**
+     * @type {number[]}
+     */
     transits = [];
     originUs = 0;
+    /**
+     * @type {({now: number; media: number}) | undefined}
+     */
     cursor;
+    /**
+     * @param {number} tick
+     * @param {S} state
+     * @param {number} arrivalUs
+     * @param {number} rate
+     * @param {number} minDelayUs
+     * @returns {void}
+     */
     observe(tick, state, arrivalUs, rate, minDelayUs) {
         if (this.states.length && tick < this.states[0].tick) {
             this.states = [];
@@ -33,6 +96,10 @@ class PeerPlayout {
         if (this.states.length > history)
             this.states.shift();
     }
+    /**
+     * @param {number} nowUs
+     * @returns {RoomSample<S>}
+     */
     sample(nowUs) {
         const now = Math.max(nowUs, this.cursor?.now ?? nowUs);
         let at = now - this.originUs;
@@ -56,7 +123,33 @@ class PeerPlayout {
         return { before: previous.state, after: previous.state, fraction: 0 };
     }
 }
+/**
+ * @typedef {{ readonly incarnation: string; readonly revision: bigint | undefined; readonly renewed: boolean; readonly selfChanged: boolean; readonly joined: readonly PeerId[]; readonly left: readonly PeerId[]; readonly set: readonly PeerId[] }} RoomPeersChange
+ */
+/**
+ * @template S
+ * @template M
+ * @typedef {{ onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void; onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void; onMessage?: (from: PeerId, message: M, direct: boolean) => void; onGap?: (dropped: number) => void; onLost?: (dropped: number) => void; onFull?: (reason: RoomFullReason) => void }} RoomHandlers
+ */
+/**
+ * @template S
+ * @template M
+ * @template [V=Uint8Array]
+ * @template {object} [Slots=Record<number, SlotRow>]
+ * @template {Record<keyof Slots, unknown>} [Keys=Record<keyof Slots, Uint8Array>]
+ * @typedef {Subscription<V, Slots, Keys> & { readonly self: PeerId | undefined; readonly full: boolean; readonly incarnation: string | undefined; readonly revision: bigint | undefined; playout(options: RoomPlayout<S>): void; sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined; peers(): ReadonlyMap<PeerId, RoomPeer<S>>; set(state: S | undefined): void; send(message: M, to?: PeerId): void; leave(): void }} LiveRoom
+ */
+/**
+ * @typedef {{ ready(): boolean; backlog(): number; pacing: RoomPacing; write(frame: Frame): void; clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'> }} LiveLink
+ */
+/**
+ * @typedef {[states: [number, unknown, number | undefined][], msgs: [number, unknown, boolean][]]} Decoded
+ */
 // The 16 incarnation bytes, in order, from the two little-endian words that carry them.
+/**
+ * @param {[bigint, bigint]} arg0
+ * @returns {string}
+ */
 export function incarnationHex([low, high]) {
     let hex = '';
     for (const word of [low, high])
@@ -64,24 +157,60 @@ export function incarnationHex([low, high]) {
             hex += ((word >> i) & 0xffn).toString(16).padStart(2, '0');
     return hex;
 }
+/**
+ * @typedef {{ readonly checkMs: number; readonly threshold: number }} RoomPacing
+ */
 export class RoomMember {
     codec;
     handlers;
     link;
     sub;
+    /**
+     * @type {(number) | undefined}
+     */
     self;
     full = false;
+    /**
+     * @type {(string) | undefined}
+     */
     incarnation;
+    /**
+     * @type {(bigint) | undefined}
+     */
     revision;
-    peers = new Map();
+    peers = (/**
+     * @type {Map<number, RoomPeer<unknown>>}
+     */
+    (new Map()));
+    /**
+     * @type {(RoomPlayout<unknown>) | undefined}
+     */
     options;
-    tracks = new Map();
+    tracks = (/**
+     * @type {Map<number, PeerPlayout<unknown>>}
+     */
+    (new Map()));
     // Peers a new membership's image has not yet shown; absent at its snapshot means left.
+    /**
+     * @type {(Set<number>) | undefined}
+     */
     unconfirmed;
     // The newest set() value, and whether this membership has not been sent it.
+    /**
+     * @type {(Option<Uint8Array>) | undefined}
+     */
     stored;
     owed = false;
+    /**
+     * @type {(unknown) | undefined}
+     */
     timer;
+    /**
+     * @param {RoomCodec<unknown, unknown>} codec
+     * @param {RoomHandlers<unknown, unknown>} handlers
+     * @param {LiveLink} link
+     * @param {{readonly wireId?: number; readonly handle: number; readonly active: boolean}} sub
+     */
     constructor(codec, handlers, link, sub) {
         this.codec = codec;
         this.handlers = handlers;
@@ -89,7 +218,14 @@ export class RoomMember {
         this.sub = sub;
     }
     // Throws when a state or message does not decode; nothing is applied then.
+    /**
+     * @param {Part} part
+     * @returns {Decoded}
+     */
     decode(part) {
+        /**
+         * @type {Decoded[0]}
+         */
         const states = part.states.map(([peer, raw]) => {
             const state = raw.tag === 'Some' ? this.codec.state.decode(raw.value) : undefined;
             if (!this.options || state === undefined)
@@ -106,8 +242,24 @@ export class RoomMember {
     // another incarnation replaces the roster. A `Complete` Part on the same incarnation
     // starts a new membership's image: a peer it shows continues, and one it has not shown
     // by the Part with `snapshot` set has left.
+    /**
+     * @param {Part} part
+     * @param {Decoded} arg1
+     * @returns {void}
+     */
     apply(part, [states, msgs]) {
-        const joined = [], set = new Set(), left = [];
+        /**
+         * @type {number[]}
+         */
+        const joined = [];
+        const set = (/**
+         * @type {Set<number>}
+         */
+        (new Set()));
+        /**
+         * @type {number[]}
+         */
+        const left = [];
         let renewed = false;
         const before = this.revision, seatBefore = this.self;
         const fullReason = part.kind.tag === 'Waiting' ? part.kind.value : undefined;
@@ -196,7 +348,10 @@ export class RoomMember {
         if (selfChanged)
             this.handlers.onSeat?.(this.self, seatBefore);
         if (selfChanged || renewed || joined.length || set.size || left.length || this.revision !== before) {
-            this.handlers.onPeers?.(this.peers, { incarnation: this.incarnation, revision: this.revision, renewed, selfChanged, joined, left, set: [...set] });
+            this.handlers.onPeers?.(this.peers, { incarnation: (/**
+                 * @type {string}
+                 */
+                (this.incarnation)), revision: this.revision, renewed, selfChanged, joined, left, set: [...set] });
         }
         if (part.lost > 0)
             this.handlers.onLost?.(part.lost);
@@ -206,7 +361,13 @@ export class RoomMember {
     }
     // A lost membership drops its roster. The latest local state can be sent again
     // when a new membership is admitted.
+    /**
+     * @returns {void}
+     */
     end() { this.clearMembership()?.(); }
+    /**
+     * @returns {(() => void) | undefined}
+     */
     clearMembership() {
         const seatBefore = this.self;
         this.self = undefined;
@@ -221,6 +382,10 @@ export class RoomMember {
         if (seatBefore !== undefined && handler)
             return () => handler.call(this.handlers, undefined, seatBefore);
     }
+    /**
+     * @param {RoomPlayout<unknown>} options
+     * @returns {void}
+     */
     playout(options) {
         const { rate, minDelayUs } = options;
         if (!Number.isInteger(rate) || rate < 1 || rate > 1_000_000 ||
@@ -230,6 +395,9 @@ export class RoomMember {
         this.options = { ...options };
         this.tracks.clear();
     }
+    /**
+     * @returns {void}
+     */
     drop() {
         this.tracks.clear();
         if (this.timer !== undefined) {
@@ -237,6 +405,9 @@ export class RoomMember {
             this.timer = undefined;
         }
     }
+    /**
+     * @returns {void}
+     */
     flush() {
         if (!this.owed || this.self === undefined || this.sub.wireId === undefined || !this.link.ready())
             return;
@@ -245,8 +416,15 @@ export class RoomMember {
             return;
         }
         this.owed = false;
-        this.link.write({ tag: 'Set', values: [this.sub.handle, this.stored] });
+        this.link.write({ tag: 'Set', values: [this.sub.handle, (/**
+                 * @type {Option<Uint8Array<ArrayBufferLike>>}
+                 */
+                (this.stored))] });
     }
+    /**
+     * @param {unknown} state
+     * @returns {void}
+     */
     set(state) {
         if (!this.sub.active)
             return;
@@ -258,6 +436,11 @@ export class RoomMember {
         this.owed = true;
         this.flush();
     }
+    /**
+     * @param {unknown} message
+     * @param {PeerId} [to]
+     * @returns {void}
+     */
     send(message, to) {
         if (!this.sub.active)
             return;
@@ -271,6 +454,11 @@ export class RoomMember {
         this.link.write({ tag: 'Send', values: [this.sub.handle, to === undefined ? { tag: 'None' } : { tag: 'Some', value: to }, raw] });
     }
     // The room's handle: the subscription's, plus the membership.
+    /**
+     * @template {{unsubscribe(): void}} T
+     * @param {T} base
+     * @returns {T}
+     */
     handle(base) {
         const member = this;
         return Object.defineProperties(base, {
@@ -278,11 +466,25 @@ export class RoomMember {
             full: { get: () => member.full },
             incarnation: { get: () => member.incarnation },
             revision: { get: () => member.revision },
-            playout: { value: (options) => member.playout(options) },
-            sample: { value: (peer, nowUs) => member.tracks.get(peer)?.sample(nowUs) },
+            playout: { value: (/**
+                 * @param {RoomPlayout<unknown>} options
+                 */
+                (options) => member.playout(options)) },
+            sample: { value: (/**
+                 * @param {PeerId} peer
+                 * @param {number} nowUs
+                 */
+                (peer, nowUs) => member.tracks.get(peer)?.sample(nowUs)) },
             peers: { value: () => member.peers },
-            set: { value: (state) => member.set(state) },
-            send: { value: (message, to) => member.send(message, to) },
+            set: { value: (/**
+                 * @param {unknown} state
+                 */
+                (state) => member.set(state)) },
+            send: { value: (/**
+                 * @param {unknown} message
+                 * @param {PeerId} [to]
+                 */
+                (message, to) => member.send(message, to)) },
             leave: { value: () => base.unsubscribe() },
         });
     }

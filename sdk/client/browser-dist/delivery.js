@@ -1,7 +1,38 @@
+/**
+ * @import {State} from './client-api.js'
+ */
 import { ClientError, SubjectTooLong } from './client-api.js';
+/**
+ * @import {Caller, HttpRequest, StreamId, StreamRecord} from './persistence.js'
+ */
 import { decimalU64, streamHex } from './persistence.js';
-export const authorization = (credential) => credential && Array.from(credential, b => String.fromCharCode(b)).join('');
+/**
+ * @import {Refusal} from './protocol/frame.js'
+ */
+/**
+ * @typedef {{ status: number; body: string; committed: boolean; replayed: boolean }} HttpReply
+ */
+/**
+ * @typedef {HttpReply & { refusal?: string; at?: bigint; retention?: bigint }} HttpAttempt
+ */
+/**
+ * @typedef {{ url: string; fetch?: typeof fetch }} HttpOptions
+ */
+export const authorization = (/**
+ * @param {Uint8Array | undefined} credential
+ */
+(credential) => credential && Array.from(credential, b => String.fromCharCode(b)).join(''));
 // One delivery of a pending HTTP operation under its idempotency key.
+/**
+ * @param {HttpOptions} options
+ * @param {Uint8Array | undefined} credential
+ * @param {HttpRequest} request
+ * @param {StreamId} id
+ * @param {bigint} p
+ * @param {Caller} caller
+ * @param {AbortSignal} signal
+ * @returns {Promise<HttpAttempt>}
+ */
 export async function sendHttp(options, credential, request, id, p, caller, signal) {
     const headers = new Headers();
     const auth = authorization(credential);
@@ -24,6 +55,17 @@ export async function sendHttp(options, credential, request, id, p, caller, sign
         at: decimalU64(result.headers.get('Hirsel-Now')),
         retention: decimalU64(result.headers.get('Hirsel-Retention')) };
 }
+/**
+ * @typedef {| {tag: 'Committed' | 'CredentialLost' | 'ConnectDenied' | 'Fenced' | 'RequestMismatch' | 'HistoryUnavailable'}
+  | {tag: 'SubjectTooLong'; error: SubjectTooLong}
+  | {tag: 'Retry'; proven: boolean}
+  | {tag: 'Refused'; refusal: Refusal}} HttpVerdict
+ */
+/**
+ * @param {HttpReply} reply
+ * @param {string | undefined} refusal
+ * @returns {HttpVerdict}
+ */
 export function httpVerdict(reply, refusal) {
     // 401: the binding refused or expired the credential before anything was recorded.
     if (!reply.committed && reply.status === 401)
@@ -59,6 +101,11 @@ export function httpVerdict(reply, refusal) {
     }
     return { tag: 'Retry', proven: false };
 }
+/**
+ * @param {StreamRecord} record
+ * @param {boolean} terminal
+ * @returns {void}
+ */
 export function recordHttpRefusal(record, terminal) {
     const pending = record.pending;
     if (!pending)
@@ -71,6 +118,10 @@ export function recordHttpRefusal(record, terminal) {
     if (terminal)
         record.retired = true;
 }
+/**
+ * @param {string} body
+ * @returns {SubjectTooLong | undefined}
+ */
 export function subjectLengthError(body) {
     const counts = /^\{"refused":"subject_too_long","limit":([0-9]+),"actual":([0-9]+)\}$/.exec(body);
     if (!counts)
@@ -79,7 +130,10 @@ export function subjectLengthError(body) {
     if (limit !== undefined && actual !== undefined && actual > limit)
         return new SubjectTooLong(limit, actual);
 }
-export const credentialUsable = (state) => state === 'Ready' || state === 'Connecting' || state === 'Backoff';
+export const credentialUsable = (/**
+ * @param {State} state
+ */
+(state) => state === 'Ready' || state === 'Connecting' || state === 'Backoff');
 export class HttpAuthority {
     state;
     bytes;
@@ -87,8 +141,21 @@ export class HttpAuthority {
     reject;
     schedule;
     authority = new AbortController();
+    /**
+     * @type {(Uint8Array) | undefined}
+     */
     issued;
-    waiters = new Set();
+    waiters = (/**
+     * @type {Set<() => void>}
+     */
+    (new Set()));
+    /**
+     * @param {() => State} state
+     * @param {() => Uint8Array | undefined} bytes
+     * @param {boolean} hasCredential
+     * @param {(cause: string, retried: boolean) => Promise<void>} reject
+     * @param {(work: () => Promise<void>) => Promise<void>} schedule
+     */
     constructor(state, bytes, hasCredential, reject, schedule) {
         this.state = state;
         this.bytes = bytes;
@@ -96,6 +163,10 @@ export class HttpAuthority {
         this.reject = reject;
         this.schedule = schedule;
     }
+    /**
+     * @param {State} state
+     * @returns {void}
+     */
     stateChanged(state) {
         const bytes = this.bytes();
         const previous = this.issued;
@@ -110,6 +181,9 @@ export class HttpAuthority {
         for (const wake of this.waiters)
             wake();
     }
+    /**
+     * @param {AbortSignal} signal
+     */
     async credential(signal) {
         while (true) {
             signal.throwIfAborted();
@@ -117,7 +191,10 @@ export class HttpAuthority {
                 break;
             if (this.state() !== 'CredentialNeeded' && !credentialUsable(this.state()))
                 throw new ClientError(this.state());
-            await new Promise(resolve => {
+            await (/**
+             * @type {Promise<void>}
+             */
+            (new Promise(resolve => {
                 const wake = () => {
                     this.waiters.delete(wake);
                     signal.removeEventListener('abort', wake);
@@ -125,17 +202,21 @@ export class HttpAuthority {
                 };
                 this.waiters.add(wake);
                 signal.addEventListener('abort', wake, { once: true });
-            });
+            })));
         }
         const authority = this.authority;
         return {
             authorization: authorization(this.bytes()),
             signal: authority.signal,
-            refused: (cause, retried) => this.schedule(async () => {
+            refused: (/**
+             * @param {string} cause
+             * @param {boolean} retried
+             */
+            (cause, retried) => this.schedule(async () => {
                 if (signal.aborted || authority.signal.aborted)
                     return;
                 await this.reject(cause, retried);
-            }),
+            })),
         };
     }
 }

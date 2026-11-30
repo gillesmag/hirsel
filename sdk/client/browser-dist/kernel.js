@@ -1,33 +1,127 @@
+/**
+ * @import {FindWant} from './bindings.js'
+ */
 import { copyWant, indexWants } from './bindings.js';
+/**
+ * @import {Want, WindowWant} from './protocol/frame.js'
+ */
 import { Frame } from './protocol/frame.js';
+/**
+ * @import {Option} from './protocol/codec.js'
+ */
+/**
+ * @import {Budget, Capability, Completion, DriverRequest, EndReason, IntentPhase, Open, PendingIntent, Publication, PullResult, RecoveryIdentity, Scope, StepEffect, StepInput, StepOutput, StreamState} from './protocol/step.js'
+ */
+/**
+ * @import {Action, Event, Phase, StepContext} from './state.js'
+ */
 import { credential, initialPhase, transition } from './state.js';
 export { Frame } from './protocol/frame.js';
 export { Fate, HostCommand, Publication, PullResult, StepEffect, StepInput, StepOutput, clientContractDigest } from './protocol/step.js';
-const none = { tag: 'None' };
-const some = (value) => ({ tag: 'Some', value });
+const none = (/**
+ * @type {const}
+ */
+({ tag: 'None' }));
+const some = (/**
+ * @template T
+ * @param {T} value
+ * @returns {Option<T>}
+ */
+(value) => ({ tag: 'Some', value }));
 const zero = { bytes: 0n, work: 0n };
 const maxU64 = 0xffffffffffffffffn;
-const add = (a, b) => ({ bytes: a.bytes + b.bytes, work: a.work + b.work });
-const subtract = (a, b) => ({ bytes: a.bytes - b.bytes, work: a.work - b.work });
-const fits = (required, cap) => required.bytes <= cap.bytes && required.work <= cap.work;
-const valid = (budget) => budget.bytes >= 0n && budget.bytes <= maxU64 && budget.work >= 0n && budget.work <= maxU64;
+const add = (/**
+ * @param {Budget} a
+ * @param {Budget} b
+ */
+(a, b) => ({ bytes: a.bytes + b.bytes, work: a.work + b.work }));
+const subtract = (/**
+ * @param {Budget} a
+ * @param {Budget} b
+ */
+(a, b) => ({ bytes: a.bytes - b.bytes, work: a.work - b.work }));
+const fits = (/**
+ * @param {Budget} required
+ * @param {Budget} cap
+ */
+(required, cap) => required.bytes <= cap.bytes && required.work <= cap.work);
+const valid = (/**
+ * @param {Budget} budget
+ */
+(budget) => budget.bytes >= 0n && budget.bytes <= maxU64 && budget.work >= 0n && budget.work <= maxU64);
+/**
+ * @typedef {{ readonly unit: Publication; readonly cost: Budget }} Head
+ */
+/**
+ * @typedef {{ readonly request: DriverRequest; readonly epoch: number }} Operation
+ */
+/**
+ * @typedef {{ readonly bindings: StepContext; readonly identity: Pick<Scope, 'place' | 'history'>; readonly capabilities: readonly Capability['tag'][]; readonly phase: Phase; readonly queue: readonly Head[]; readonly held: ReadonlyMap<bigint, Budget>; readonly charged: Budget; readonly page: bigint; readonly operation: bigint; readonly operations: ReadonlyMap<bigint, Operation>; readonly attempt?: bigint; readonly lease?: bigint; readonly scope?: Scope; readonly streams: readonly StreamState[]; readonly open?: Open; readonly ended: boolean; readonly order: bigint; readonly wants: Want[]; readonly findWant: FindWant; readonly demand: WindowWant; readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>; readonly nextWire: number; readonly pending: ReadonlyMap<bigint | string, PendingIntent>; readonly pendingBytes: bigint }} KernelState
+ */
+/**
+ * @param {StepContext} bindings
+ * @param {readonly Capability['tag'][]} capabilities
+ * @param {Want[]} [wants]
+ * @param {Pick<Scope, 'place' | 'history'>} [identity]
+ * @returns {KernelState}
+ */
 export function initialState(bindings, capabilities, wants = [], identity = { place: new Uint8Array(), history: new Uint8Array() }) {
     return { bindings, identity, capabilities, phase: initialPhase, queue: [], held: new Map(), charged: zero,
         page: 0n, operation: 0n, operations: new Map(), ended: false,
         order: 0n, wants, findWant: indexWants(wants), demand: { calls: 0, byte_count: 0n, head_bytes: 0 },
         handles: new Map(), nextWire: 0, pending: new Map(), pendingBytes: 0n, streams: [] };
 }
+/**
+ * @typedef {| StepInput
+  | {tag: 'Phase'; event: Event}
+  | {tag: 'Request'; request: DriverRequest}
+  | {tag: 'Demand'; value: WindowWant}
+  | {tag: 'RetireInstances'}
+  | {tag: 'IntentPhases'; updates: readonly {intent: bigint; phase: IntentPhase}[]}
+  | {tag: 'Restore'; intent: PendingIntent}
+  | {tag: 'Offer'; unit: Publication; frame?: Frame; owed?: RecoveryIdentity[]}
+  | {tag: 'Overflow'; required: Budget; owed?: RecoveryIdentity[]}} KernelEvent
+ */
+/**
+ * @typedef {(Action & {readonly effect?: StepEffect}) | {tag: 'ReadWelcomeClock'; effect: StepEffect}} SessionAction
+ */
+/**
+ * @typedef {StepOutput & { readonly state: KernelState; readonly actions: readonly SessionAction[]; readonly completed?: Completion }} Transition
+ */
+/**
+ * @param {KernelState} state
+ * @param {readonly SessionAction[]} [actions]
+ * @param {StepEffect[]} [effects]
+ * @param {Option<PullResult>} [pull]
+ * @param {Option<EndReason>} [refusal]
+ * @param {Completion} [completed]
+ * @returns {Transition}
+ */
 function result(state, actions = [], effects = [], pull = none, refusal = none, completed) {
     return { state, actions, effects, pull, refusal, completed };
 }
+/**
+ * @param {KernelState} state
+ * @param {Event} event
+ * @returns {Transition}
+ */
 function advance(state, event) {
     const { phase, actions } = transition(state.phase, event, state.bindings);
     const operations = phase.epoch === state.phase.epoch ? state.operations : new Map();
     const attempt = phase.epoch === state.phase.epoch ? state.attempt : undefined;
     state = { ...state, phase, operations, attempt };
+    /**
+     * @type {StepEffect[]}
+     */
     const effects = [];
+    /**
+     * @type {SessionAction[]}
+     */
     const planned = [];
     for (const action of actions) {
+        /**
+         * @type {DriverRequest | undefined}
+         */
         let request;
         switch (action.tag) {
             case 'OpenSocket':
@@ -63,6 +157,11 @@ function advance(state, event) {
     }
     return result(state, planned, effects);
 }
+/**
+ * @param {KernelState} state
+ * @param {DriverRequest} request
+ * @returns {Transition}
+ */
 function issue(state, request) {
     if (state.operation === maxU64)
         throw new RangeError('Driver operation IDs exhausted');
@@ -72,6 +171,12 @@ function issue(state, request) {
     const attempt = request.tag === 'Connect' ? operation : request.tag === 'Hangup' ? undefined : state.attempt;
     return result({ ...state, operation, operations, attempt }, [], [{ operation, request }]);
 }
+/**
+ * @param {KernelState} state
+ * @param {bigint} operation
+ * @param {Completion} completed
+ * @returns {Transition}
+ */
 function finish(state, operation, completed) {
     const pending = state.operations.get(operation);
     if (!pending || pending.epoch !== state.phase.epoch)
@@ -117,6 +222,9 @@ function finish(state, operation, completed) {
         return advance(state, { tag: 'WelcomeBound', epoch, at: Number(completed.value) });
     }
     if (request.tag === 'Connect') {
+        /**
+         * @type {Event}
+         */
         const event = completed.tag === 'Done' ? { tag: 'SocketOpen', epoch } : { tag: 'SocketLost', epoch, code: 1006 };
         return advance(state, event);
     }
@@ -126,6 +234,10 @@ function finish(state, operation, completed) {
     }
     return result(state, [], [], none, none, completed);
 }
+/**
+ * @param {Frame} frame
+ * @returns {Budget}
+ */
 export function frameCost(frame) {
     let work = 0;
     if (frame.tag === 'Batch') {
@@ -158,9 +270,18 @@ export function frameCost(frame) {
     }
     return { bytes: BigInt(Frame.encode(frame).byteLength), work: BigInt(work) };
 }
+/**
+ * @param {KernelState} state
+ * @param {Frame} frame
+ * @returns {boolean}
+ */
 export function frameFits(state, frame) {
     return !!state.open && !state.ended && fits(frameCost(frame), subtract(state.open.hard, state.open.reserve));
 }
+/**
+ * @param {KernelState} state
+ * @returns {RecoveryIdentity[]}
+ */
 function owedRecoveries(state) {
     const scope = state.scope;
     return scope ? state.streams.flatMap(({ stream, pending }) => {
@@ -172,13 +293,24 @@ function owedRecoveries(state) {
         return [{ scope, intent, position: { stream, p: phase.value } }];
     }) : [];
 }
+/**
+ * @param {Uint8Array} intent
+ * @returns {bigint | string}
+ */
 function intentKey(intent) {
     if (intent.byteLength !== 16)
         return Array.from(intent, byte => byte.toString(16).padStart(2, '0')).join('');
     const view = new DataView(intent.buffer, intent.byteOffset, 16);
     return (view.getBigUint64(0) << 64n) | view.getBigUint64(8);
 }
-const intentBytes = (entry) => BigInt(entry.intent.byteLength + entry.entry.identity.byteLength + entry.arguments.byteLength);
+const intentBytes = (/**
+ * @param {PendingIntent} entry
+ */
+(entry) => BigInt(entry.intent.byteLength + entry.entry.identity.byteLength + entry.arguments.byteLength));
+/**
+ * @param {KernelState} state
+ * @param {boolean} includeArguments
+ */
 export function pendingIntents(state, includeArguments) {
     const intents = [...state.pending.values()].sort((a, b) => a.order < b.order ? -1 : a.order === b.order ? 0 : 1);
     return intents.map(({ arguments: bytes, ...record }) => {
@@ -186,6 +318,11 @@ export function pendingIntents(state, includeArguments) {
         return includeArguments ? { ...safe, arguments: bytes.slice() } : safe;
     });
 }
+/**
+ * @param {KernelState} state
+ * @param {PendingIntent} intent
+ * @returns {Transition}
+ */
 function enqueueIntent(state, intent) {
     const key = intentKey(intent.intent);
     if (!state.open || state.ended || state.pending.has(key))
@@ -193,20 +330,40 @@ function enqueueIntent(state, intent) {
     const { hard, reserve } = state.open;
     const bytes = state.pendingBytes + intentBytes(intent);
     if (bytes > hard.bytes - reserve.bytes || BigInt(state.pending.size + 1) > hard.work - reserve.work) {
+        /**
+         * @type {EndReason}
+         */
         const reason = { tag: 'Capacity', value: { required: { bytes, work: BigInt(state.pending.size + 1) }, hard, owed: [] } };
         return result(state, [], [], none, some(reason));
     }
     return result({ ...state, order: intent.order > state.order ? intent.order : state.order,
         pending: new Map(state.pending).set(key, intent), pendingBytes: bytes });
 }
+/**
+ * @param {KernelState} state
+ * @param {Budget} required
+ * @param {RecoveryIdentity[]} [owed]
+ * @returns {Transition}
+ */
 function capacityEnd(state, required, owed) {
     if (!state.open || state.ended)
         return result(state);
     const { hard, reserve } = state.open;
+    /**
+     * @type {EndReason}
+     */
     const reason = { tag: 'Capacity', value: { required, hard, owed: owed ?? owedRecoveries(state) } };
+    /**
+     * @type {Head}
+     */
     const end = { unit: { tag: 'Ended', value: { reason, fates: [] } }, cost: reserve };
     return result({ ...state, ended: true, queue: [...state.queue, end], charged: add(state.charged, reserve) }, [], [], none, some(reason));
 }
+/**
+ * @param {KernelState} state
+ * @param {Extract<KernelEvent, {tag: 'Offer'}>} arg1
+ * @returns {Transition}
+ */
 function offer(state, { unit, frame, owed }) {
     if (!state.open || state.ended)
         return result(state);
@@ -220,6 +377,11 @@ function offer(state, { unit, frame, owed }) {
         return result(state, [], [], some({ tag: 'NeedBudget', value: cost }));
     return result({ ...state, queue: [...state.queue, { unit, cost }], charged });
 }
+/**
+ * @param {KernelState} state
+ * @param {Budget} budget
+ * @returns {Transition}
+ */
 function pull(state, budget) {
     const [head, ...queue] = state.queue;
     if (!head)
@@ -240,12 +402,26 @@ function pull(state, budget) {
     }
     return result({ ...state, page: id, queue, held, pending, pendingBytes }, [], [], some({ tag: 'Page', value: { id, unit: head.unit } }));
 }
+/**
+ * @param {KernelState} state
+ * @returns {KernelState}
+ */
 function retireInstances(state) {
-    const handles = new Map();
+    const handles = (/**
+     * @type {Map<number, { slot: number; args: Uint8Array; }>}
+     */
+    (new Map()));
     for (const [handle, { slot, args }] of state.handles)
         handles.set(handle, { slot, args });
     return { ...state, handles };
 }
+/**
+ * @param {KernelState} state
+ * @param {number} handle
+ * @param {Want} want
+ * @param {Uint8Array} args
+ * @returns {Transition}
+ */
 function subscribe(state, handle, want, args) {
     const slot = state.findWant(want), prior = state.handles.get(handle);
     if (slot === undefined || (prior && prior.slot !== slot))
@@ -262,6 +438,11 @@ function subscribe(state, handle, want, args) {
     return issue({ ...state, handles: handles.set(handle, { ...record, id: wire }), nextWire: wire + 1 }, { tag: 'Send', value: { tag: 'Subscribe', values: [wire, slot, record.args, none] } });
 }
 /** Pure transition. Operations and held pages belong to one session. */
+/**
+ * @param {KernelState} state
+ * @param {KernelEvent} input
+ * @returns {Transition}
+ */
 export function step(state, input) {
     switch (input.tag) {
         case 'Phase': return advance(state, input.event);

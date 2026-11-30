@@ -1,10 +1,99 @@
 import { equal } from './bindings.js';
 export { equal } from './bindings.js';
-export const key = (b) => Array.from(b, n => n.toString(16).padStart(2, '0')).join('');
+/**
+ * @import {Frame, Group, GroupEvent, Row as SlotRow, Want} from './protocol/frame.js'
+ */
+/**
+ * @import {EventFeed} from './event.js'
+ */
+/**
+ * @template T
+ * @typedef {{tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T}} Access
+ */
+/**
+ * @typedef {{ readonly id: number; unsubscribe(): void }} SubscriptionControl
+ */
+/**
+ * @template T
+ * @typedef {T extends Uint8Array ? Readonly<T>
+  : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<K, V>
+  : T extends object ? {readonly [K in keyof T]: Frozen<T[K]>}
+  : T} Frozen
+ */
+/**
+ * @template {object} Slots
+ * @typedef {{
+  [S in keyof Slots]: {readonly slot: S; readonly key: string; readonly old?: Frozen<Slots[S]>; readonly new?: Frozen<Slots[S]>}
+}[keyof Slots]} RowChange
+ */
+/**
+ * @template V
+ * @template {object} Slots
+ * @typedef {{ readonly invalidated?: true; readonly replaced: boolean; readonly value?: {readonly old?: Frozen<V>; readonly new: Frozen<V>}; readonly rows: readonly RowChange<Slots>[] }} Change
+ */
+/**
+ * @template [V=Uint8Array]
+ * @template {object} [Slots=Record<number, SlotRow>]
+ * @template {Record<keyof Slots, unknown>} [Keys=Record<keyof Slots, Uint8Array>]
+ * @typedef {SubscriptionControl & { readonly __subscriptionTypes?: {value: V; slots: Slots; keys: Keys}; value(): Access<Frozen<V>>; rows<S extends keyof Slots>(slot: S): Access<readonly Frozen<Slots[S]>[]>; map<S extends keyof Slots>(slot: S): Access<ReadonlyMap<string, Frozen<Slots[S]>>>; get<S extends keyof Slots>(slot: S, key: Keys[S]): Access<Frozen<Slots[S]> | undefined>; current(): boolean }} Subscription
+ */
+/**
+ * @template V
+ * @template {object} Slots
+ * @template {Record<keyof Slots, unknown>} [Keys=Record<keyof Slots, Uint8Array>]
+ * @typedef {{ value(bytes: Uint8Array): V; slot(position: number): keyof Slots; row(row: SlotRow): Slots[keyof Slots]; key<S extends keyof Slots>(slot: S, value: Keys[S]): Uint8Array; encodeValue?(value: V): Uint8Array; encodeRow?<S extends keyof Slots>(slot: S, key: Uint8Array, row: Slots[S]): {raw: Uint8Array; decoded: Slots[S]}; keyPrefixBytes?: number }} SubscriptionCodec
+ */
+/**
+ * @typedef {{ deadlineMs?: number; signal?: AbortSignal }} CallOptions
+ */
+/**
+ * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed }} Sub
+ */
+export const key = (/**
+ * @param {Uint8Array} b
+ */
+(b) => Array.from(b, n => n.toString(16).padStart(2, '0')).join(''));
+/**
+ * @typedef {{raw: Uint8Array; decoded: unknown}} ImageValue
+ */
+/**
+ * @typedef {{ entries: Map<string, ImageValue>; map?: ReadonlyMap<string, unknown>; rows?: readonly unknown[] }} SlotImage
+ */
+/**
+ * @typedef {{ value: ImageValue; slots: Map<PropertyKey, SlotImage> }} Image
+ */
+/**
+ * @typedef {Record<PropertyKey, unknown>} ImageSlots
+ */
+/**
+ * @typedef {Change<unknown, ImageSlots>} ImageChange
+ */
+/**
+ * @typedef {Map<string, ImageValue | undefined>} SlotEdits
+ */
+/**
+ * @typedef {{ value?: ImageValue; slots: Map<PropertyKey, SlotEdits> }} ImageEdits
+ */
+/**
+ * @typedef {{ image?: Image }} ImageState
+ */
+/**
+ * @typedef {Extract<Frame, {tag: 'Batch'}>} BatchFrame
+ */
+/**
+ * @typedef {{ sub: number; first: boolean; replaced: boolean; value: Uint8Array | undefined; rows: SlotRow[]; events: GroupEvent[] }} GroupStep
+ */
 // Groups apply in wire order. A Complete discards the value and rows that earlier groups
 // of its sub carried and keeps their events; a later Delta's rows follow the earlier rows.
+/**
+ * @param {readonly Group[]} groups
+ * @returns {Map<number, GroupStep>}
+ */
 export function foldGroups(groups) {
-    const steps = new Map();
+    const steps = (/**
+     * @type {Map<number, GroupStep>}
+     */
+    (new Map()));
     for (const group of groups) {
         const sub = group.values[0];
         const prior = steps.get(sub);
@@ -23,6 +112,9 @@ export function foldGroups(groups) {
     }
     return steps;
 }
+/**
+ * @type {SubscriptionCodec<Uint8Array, Record<number, SlotRow>>}
+ */
 export const rawSubscription = {
     value: bytes => bytes.slice(),
     slot: slot => slot,
@@ -37,6 +129,10 @@ export const rawSubscription = {
         return { raw, decoded: rawSubscription.row({ slot, key, value: { tag: 'Some', value: raw } }) };
     },
 };
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 export function freezeDecoded(value) {
     if (value !== null && typeof value === 'object'
         && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype
@@ -47,10 +143,20 @@ export function freezeDecoded(value) {
     }
     return value;
 }
+/**
+ * @param {SubscriptionCodec<unknown, ImageSlots, ImageSlots>} codec
+ * @param {Image | undefined} image
+ * @param {{sub: number; rows: readonly SlotRow[]}} group
+ * @param {boolean} replaced
+ * @param {Uint8Array | undefined} bytes
+ */
 export function stageImageValue(codec, image, group, replaced, bytes) {
     const value = bytes !== undefined && (!image || !equal(image.value.raw, bytes))
         ? { raw: bytes, decoded: freezeDecoded(codec.value(bytes)) } : undefined;
-    const slots = new Map();
+    const slots = (/**
+     * @type {Map<PropertyKey, SlotEdits>}
+     */
+    (new Map()));
     const prefix = codec.keyPrefixBytes ?? 0;
     for (const row of group.rows) {
         const slot = codec.slot(row.slot);
@@ -84,19 +190,31 @@ export function stageImageValue(codec, image, group, replaced, bytes) {
     }
     return { id: group.sub, replaced, value, slots };
 }
+/**
+ * @param {Image} image
+ * @param {ImageEdits} arg1
+ * @param {RowChange<ImageSlots>[]} [rows]
+ * @returns {void}
+ */
 export function applyImage(image, { value, slots }, rows) {
     for (const [slot, edits] of slots) {
         if (edits.size === 0)
             continue;
-        const target = image.slots.get(slot) ?? { entries: new Map() };
+        const target = image.slots.get(slot) ?? { entries: (/**
+             * @type {Map<string, ImageValue>}
+             */
+            (new Map())) };
         for (const [hex, after] of edits) {
             const before = rows && target.entries.get(hex);
             if (after)
                 target.entries.set(hex, after);
             else
                 target.entries.delete(hex);
-            rows?.push(Object.freeze({ slot, key: hex,
-                ...(before && { old: before.decoded }), ...(after && { new: after.decoded }) }));
+            rows?.push((/**
+             * @type {RowChange<ImageSlots>}
+             */
+            (Object.freeze({ slot, key: hex,
+                ...(before && { old: before.decoded }), ...(after && { new: after.decoded }) }))));
         }
         target.map = target.rows = undefined;
         image.slots.set(slot, target);
@@ -104,57 +222,127 @@ export function applyImage(image, { value, slots }, rows) {
     if (value)
         image.value = value;
 }
-export const sameImageValue = (a, b) => a === b || (a !== undefined && b !== undefined && equal(a.raw, b.raw));
+export const sameImageValue = (/**
+ * @param {ImageValue} [a]
+ * @param {ImageValue} [b]
+ */
+(a, b) => a === b || (a !== undefined && b !== undefined && equal(a.raw, b.raw)));
+/**
+ * @param {ImageEdits['slots']} slots
+ * @param {PropertyKey} slot
+ * @returns {SlotEdits}
+ */
 export function slotEdits(slots, slot) {
     let edits = slots.get(slot);
     if (!edits)
         slots.set(slot, edits = new Map());
     return edits;
 }
+/**
+ * @param {ImageState} state
+ * @param {ReturnType<typeof stageImageValue>} edit
+ * @returns {ImageChange}
+ */
 export function commitImage(state, edit) {
     const prior = state.image?.value;
     const value = edit.value && Object.freeze({ ...(prior && { old: prior.decoded }), new: edit.value.decoded });
+    /**
+     * @type {RowChange<ImageSlots>[]}
+     */
     const rows = [];
-    state.image ??= { value: edit.value, slots: new Map() };
+    state.image ??= { value: (/**
+         * @type {{ raw: Uint8Array<ArrayBufferLike>; decoded: unknown; }}
+         */
+        (edit.value)), slots: new Map() };
     applyImage(state.image, edit, rows);
     return Object.freeze({ replaced: edit.replaced, ...(value && { value }), rows: Object.freeze(rows) });
 }
+/**
+ * @type {readonly never[]}
+ */
 const emptyRows = Object.freeze([]);
-const emptyMap = new Map();
+/**
+ * @type {ReadonlyMap<string, never>}
+ */
+const emptyMap = (/**
+ * @type {Map<string, never>}
+ */
+(new Map()));
+/**
+ * @type {ImageChange}
+ */
 export const invalidation = Object.freeze({ invalidated: true, replaced: false, rows: emptyRows });
-const readers = new WeakMap();
+/**
+ * @typedef {ImageState & {active: boolean; handle?: number}} ReaderState
+ */
+const readers = (/**
+ * @type {WeakMap<object, { state: ReaderState; codec: Sub["codec"]; }>}
+ */
+(new WeakMap()));
+/**
+ * @param {object} handle
+ */
 export function subscriptionReader(handle) { return readers.get(handle); }
+/**
+ * @template V
+ * @template {object} Slots
+ * @template {Record<keyof Slots, unknown>} Keys
+ * @param {ReaderState} sub
+ * @param {SubscriptionCodec<unknown, ImageSlots, ImageSlots>} codec
+ * @param {() => void} unsubscribe
+ * @returns {Subscription<V, Slots, Keys>}
+ */
 export function subscriptionHandle(sub, codec, unsubscribe) {
-    const access = (read) => {
+    const access = (/**
+     * @template T
+     * @param {(value: NonNullable<ImageState['image']>) => T} read
+     * @returns {Access<T>}
+     */
+    (read) => {
         if (!sub.active)
             return { tag: 'Ended' };
         if (!sub.image)
             return { tag: 'Pending' };
         return { tag: 'Ready', value: read(sub.image) };
-    };
+    });
+    /**
+     * @type {Subscription<V, Slots, Keys>}
+     */
     const handle = {
         id: sub.handle ?? 0,
-        value: () => access(image => image.value.decoded),
+        value: () => access(image => (/**
+         * @type {Frozen<V>}
+         */
+        (image.value.decoded))),
         rows: slot => access(image => {
             const current = image.slots.get(slot);
             if (!current)
                 return emptyRows;
             current.rows ??= Object.freeze(Array.from(current.entries.values(), entry => entry.decoded));
-            return current.rows;
+            return (/**
+             * @type {readonly Frozen<Slots[typeof slot]>[]}
+             */
+            (current.rows));
         }),
         map: slot => access(image => {
             const current = image.slots.get(slot);
             if (!current)
                 return emptyMap;
             current.map ??= new Map(Array.from(current.entries, ([hex, entry]) => [hex, entry.decoded]));
-            return current.map;
+            return (/**
+             * @type {ReadonlyMap<string, Frozen<Slots[typeof slot]>>}
+             */
+            (current.map));
         }),
         get: (slot, typedKey) => access(image => {
             const current = image.slots.get(slot);
             if (!current)
                 return undefined;
             const hex = key(codec.key(slot, typedKey));
-            return current.entries.get(hex)?.decoded;
+            return (/**
+             * @type {Frozen<Slots[typeof slot]> | undefined}
+             */
+            (current.entries.get(hex)?.decoded));
         }),
         current: () => sub.active && sub.image !== undefined,
         unsubscribe,

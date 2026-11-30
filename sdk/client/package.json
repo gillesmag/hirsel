@@ -40,8 +40,8 @@
     "dist"
   ],
   "scripts": {
-    "build:browser": "tsc -p tsconfig.browser.json",
-    "build": "tsc -p tsconfig.json && node -e \"const fs = require('node:fs'); fs.cpSync('protocol', 'dist/protocol', {recursive:true}); for (const name of ['http-subscribe.js', 'http-subscribe.d.ts']) fs.copyFileSync(name, 'dist/' + name);\"",
+    "build:browser": "node emit-browser.js",
+    "build": "tsc -p tsconfig.json && node emit-browser.js dist && node -e \"const fs = require('node:fs'); fs.cpSync('protocol', 'dist/protocol', {recursive:true}); for (const name of ['http-subscribe.js', 'http-subscribe.d.ts']) fs.copyFileSync(name, 'dist/' + name);\"",
     "test": "npm run build && node --test tests/*.mjs"
   },
   "devDependencies": {

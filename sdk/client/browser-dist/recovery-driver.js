@@ -1,16 +1,44 @@
+/**
+ * @import {Installation, InstallationScope, Lease, Storage, StreamEdits} from './persistence.js'
+ */
 import { CorruptState, fresh, intact, sameCaller, } from './persistence.js';
+/**
+ * @import {Caller} from './protocol/frame.js'
+ */
 import { intentBytes } from './publication-driver.js';
+/**
+ * @import {Lane} from './lanes.js'
+ */
+/**
+ * @import {Completion, DriverRequest, StepEffect, StreamState} from './protocol/step.js'
+ */
 export class RecoveryDriver {
     storage;
     scope;
+    /**
+     * @param {Storage} storage
+     * @param {InstallationScope} scope
+     */
     constructor(storage, scope) {
         this.storage = storage;
         this.scope = scope;
     }
+    /**
+     * @param {boolean} wait
+     * @returns {Promise<Lease | null>}
+     */
     acquire(wait) {
         return this.storage.lock('install', wait);
     }
+    /**
+     * @param {Iterable<string>} streams
+     * @param {Caller | null} caller
+     * @returns {Promise<Installation | undefined>}
+     */
     async current(streams, caller) {
+        /**
+         * @type {Installation | null}
+         */
         let state;
         try {
             state = await this.storage.read();
@@ -33,7 +61,16 @@ export class RecoveryDriver {
         }
         return state;
     }
+    /**
+     * @param {Iterable<Lane>} lanes
+     * @param {StreamEdits} records
+     * @param {Caller | null} caller
+     * @returns {StreamState[]}
+     */
     streams(lanes, records, caller) {
+        /**
+         * @type {StreamState[]}
+         */
         const streams = [];
         for (const lane of lanes) {
             const record = records[lane.stream];
@@ -47,6 +84,11 @@ export class RecoveryDriver {
         }
         return streams;
     }
+    /**
+     * @param {{state: Installation; lease: bigint; streams: StreamState[];
+        issue(request: DriverRequest): StepEffect; complete(operation: bigint, completion: Completion): Promise<void>}} input
+     * @returns {Promise<void>}
+     */
     async commit(input) {
         const { state, lease, streams } = input;
         const effect = input.issue({ tag: 'Storage', value: { tag: 'Persist', value: { lease, streams } } });
@@ -59,6 +101,10 @@ export class RecoveryDriver {
             throw error;
         }
     }
+    /**
+     * @param {StreamEdits} streams
+     * @returns {Promise<boolean>}
+     */
     async patch(streams) {
         try {
             return await this.storage.patch(this.scope, streams);

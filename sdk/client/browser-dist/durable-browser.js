@@ -1,19 +1,81 @@
+/**
+ * @import {Storage, Installation, InstallationScope, Lease, StreamEdits} from './persistence.js'
+ */
 import { CorruptState, decodeRecord, decodeState, encodeState, matchesScope, sameCaller } from './persistence.js';
+/**
+ * @implements {Storage}
+ */
 export class BrowserStorage {
     name;
-    durability = 'crash';
+    durability = (/**
+     * @type {const}
+     */
+    ('crash'));
+    /**
+     * @type {(IDBDatabase) | undefined}
+     */
     db;
     constructor(name = 'hirsel') {
         this.name = name;
     }
+    /**
+     * @param {string} name
+     * @param {boolean} wait
+     * @returns {Promise<Lease | null>}
+     */
     async lock(name, wait) {
-        let grant;
-        let fail;
-        const acquired = new Promise((resolve, reject) => { grant = resolve; fail = reject; });
-        let release;
-        const held = new Promise(resolve => { release = resolve; });
-        let lost;
-        const ended = new Promise(resolve => { lost = resolve; });
+        /**
+         * @type {(lease: Lease | null) => void}
+         */
+        let grant = (/**
+         * @type {(lease: Lease | null) => void}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (undefined))));
+        /**
+         * @type {(error: unknown) => void}
+         */
+        let fail = (/**
+         * @type {(error: unknown) => void}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (undefined))));
+        const acquired = (/**
+         * @type {Promise<Lease | null>}
+         */
+        (new Promise((resolve, reject) => { grant = resolve; fail = reject; })));
+        /**
+         * @type {() => void}
+         */
+        let release = (/**
+         * @type {() => void}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (undefined))));
+        const held = (/**
+         * @type {Promise<void>}
+         */
+        (new Promise(resolve => { release = resolve; })));
+        /**
+         * @type {() => void}
+         */
+        let lost = (/**
+         * @type {() => void}
+         */
+        ((/**
+         * @type {unknown}
+         */
+        (undefined))));
+        const ended = (/**
+         * @type {Promise<void>}
+         */
+        (new Promise(resolve => { lost = resolve; })));
         const prefix = this.name === 'hirsel' ? 'hirsel-' : `hirsel-${this.name}-`;
         const completed = navigator.locks.request(prefix + name, { mode: 'exclusive', ifAvailable: !wait }, async (lock) => {
             if (!lock) {
@@ -26,15 +88,24 @@ export class BrowserStorage {
         void completed.then(lost, error => { fail(error); lost(); });
         return acquired;
     }
+    /**
+     * @returns {Promise<IDBDatabase>}
+     */
     async database() {
         if (this.db)
             return this.db;
         const request = indexedDB.open(this.name, 2);
-        const db = await new Promise((resolve, reject) => {
+        const db = await (/**
+         * @type {Promise<IDBDatabase>}
+         */
+        (new Promise((resolve, reject) => {
             request.onupgradeneeded = event => {
                 if (event.oldVersion !== 0) {
                     reject(new Error('Unsupported browser client storage version'));
-                    request.transaction.abort();
+                    (/**
+                     * @type {IDBTransaction}
+                     */
+                    (request.transaction)).abort();
                     return;
                 }
                 request.result.createObjectStore('state');
@@ -42,12 +113,15 @@ export class BrowserStorage {
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
             request.onblocked = () => reject(new Error('IndexedDB blocked'));
-        });
+        })));
         db.onversionchange = () => { db.close(); this.db = undefined; };
         db.onclose = () => { this.db = undefined; };
         this.db = db;
         return db;
     }
+    /**
+     * @returns {Promise<Installation | null>}
+     */
     async read() {
         const db = await this.database();
         return new Promise((resolve, reject) => {
@@ -87,9 +161,16 @@ export class BrowserStorage {
             tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted'));
         });
     }
+    /**
+     * @param {Installation} state
+     * @returns {Promise<void>}
+     */
     async write(state) {
         const db = await this.database();
-        await new Promise((resolve, reject) => {
+        await (/**
+         * @type {Promise<void>}
+         */
+        (new Promise((resolve, reject) => {
             const tx = db.transaction('state', 'readwrite', { durability: 'strict' });
             const store = tx.objectStore('state');
             store.clear();
@@ -99,8 +180,13 @@ export class BrowserStorage {
                 store.put(encodeState(record), name);
             tx.oncomplete = () => resolve();
             tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
-        });
+        })));
     }
+    /**
+     * @param {InstallationScope} scope
+     * @param {StreamEdits} streams
+     * @returns {Promise<boolean>}
+     */
     async patch(scope, streams) {
         const db = await this.database();
         return new Promise((resolve, reject) => {
@@ -132,5 +218,8 @@ export class BrowserStorage {
             tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
         });
     }
+    /**
+     * @returns {void}
+     */
     close() { this.db?.close(); this.db = undefined; }
 }

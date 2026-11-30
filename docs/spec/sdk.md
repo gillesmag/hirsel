@@ -2,7 +2,9 @@
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
-browsers. The generator writes the browser client and its declarations once in
+browsers. The browser JavaScript carries JSDoc types for projects that enable
+`strict`, `allowJs`, and `checkJs` with bundler module resolution.
+The generator writes the browser client and its declarations once in
 the sibling `client/` directory. Outputs under the same parent import that
 client at the same URL. For example, generate into `web/sdk/board` and
 `web/sdk/chat` to use `web/sdk/client` for both. If the existing client files

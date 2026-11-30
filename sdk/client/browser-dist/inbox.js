@@ -1,4 +1,23 @@
+/**
+ * @import {Codec} from './protocol/codec.js'
+ */
+/**
+ * @import {Done} from './protocol/frame.js'
+ */
 import { Frame } from './protocol/frame.js';
+/**
+ * @typedef {{attempt: number; data: unknown[]; bytes: bigint}} Incoming
+ */
+/**
+ * @typedef {Extract<Frame, {tag: 'Batch'}>} Batch
+ */
+/**
+ * @typedef {{ schedule: (drain: () => Promise<void>) => void; frame: (frame: Frame) => Promise<void>; settle: (frames: readonly Batch[]) => Promise<void>; invalid: () => Promise<void>; capacity: (bytes: bigint) => void }} Receive
+ */
+/**
+ * @param {Uint8Array} bytes
+ * @returns {Batch | undefined}
+ */
 function decodeReplyBatch(bytes) {
     // Batch with no subscription groups, all stored replies Returned, and no local replies.
     if (bytes.byteLength < 24 || bytes[0] !== 6)
@@ -9,6 +28,9 @@ function decodeReplyBatch(bytes) {
     const count = view.getUint32(16, true), end = bytes.byteLength - 4;
     if (!count || count > (end - 20) / 32 || view.getUint32(end, true) !== 0)
         return;
+    /**
+     * @type {Done[]}
+     */
     const done = [];
     let at = 20;
     for (let i = 0; i < count; i++) {
@@ -28,10 +50,26 @@ function decodeReplyBatch(bytes) {
 }
 // A host command seals the current read-ahead group.
 export class Inbox {
+    /**
+     * @type {(Incoming) | undefined}
+     */
     tail;
     buffered = 0n;
+    /**
+     * @type {(number) | undefined}
+     */
     endedAttempt;
+    /**
+     * @returns {void}
+     */
     seal() { this.tail = undefined; }
+    /**
+     * @param {number} attempt
+     * @param {Codec<Frame>} codec
+     * @param {bigint} limit
+     * @param {Receive} receive
+     * @returns {({data}: {data: unknown}) => void}
+     */
     receiver(attempt, codec, limit, receive) {
         return ({ data }) => {
             if (this.endedAttempt === attempt)
@@ -51,6 +89,9 @@ export class Inbox {
                 this.tail.bytes += bytes;
                 return;
             }
+            /**
+             * @type {Incoming}
+             */
             const batch = { attempt, data: [data], bytes };
             receive.schedule(async () => {
                 if (this.tail === batch)
@@ -66,7 +107,16 @@ export class Inbox {
             this.tail = batch;
         };
     }
+    /**
+     * @param {unknown[]} messages
+     * @param {Codec<Frame>} codec
+     * @param {Receive} receive
+     * @returns {Promise<void>}
+     */
     async drain(messages, codec, receive) {
+        /**
+         * @type {Batch[]}
+         */
         let adjacent = [];
         const flush = async () => {
             if (adjacent.length > 0)
@@ -74,6 +124,9 @@ export class Inbox {
             adjacent = [];
         };
         for (const message of messages) {
+            /**
+             * @type {Frame}
+             */
             let frame;
             try {
                 if (!(message instanceof ArrayBuffer) && !(message instanceof Uint8Array))

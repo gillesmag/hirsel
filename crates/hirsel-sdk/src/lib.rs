@@ -521,12 +521,21 @@ fn generate_with_frame(
     let mut js = RUNTIME.to_owned();
     let mut dts = DECLARATIONS.to_owned();
     let mut entries = "import * as codec from './codec.js';\n".to_owned();
+    let has_events = ir
+        .entries
+        .iter()
+        .any(|entry| matches!(entry.binding, EntryBinding::Event { .. }));
+    let (transport, event_kind) = if has_events {
+        ("EventTransport", " | 'event'")
+    } else {
+        ("Transport", "")
+    };
     entries.push_str(&format!("export const identity = Object.freeze({{digest:Uint8Array.from({}),target:{},n_place:{}n}});\n",json!(ir.digest),json!(ir.target),ir.n_place));
     entries.push_str(&format!(
-        "export const tables = Object.freeze({});\n",
+        "/** @type {{typeof import('./entries.js').tables}} */\nexport const tables = Object.freeze({});\n",
         json!(ir.tables)
     ));
-    entries.push_str("export const want = [\n");
+    entries.push_str("/** @type {import('../client/live.js').Want[]} */\nexport const want = [\n");
     for entry in &ir.entries {
         let recovery = match entry.recovery() {
             Some(kind) => format!("{{tag:'Some',value:{{tag:'{}'}}}}", kind.wire_name()),
@@ -539,16 +548,18 @@ fn generate_with_frame(
             entry.result_fp
         ));
     }
-    entries.push_str("];\nexport const recovery = Object.freeze(want.map(entry => entry.recovery.tag === 'None' ? null : entry.recovery.value.tag.toLowerCase()));\nexport const kind = Object.freeze([");
+    entries.push_str("];\nexport const recovery = Object.freeze(want.map(entry => entry.recovery.tag === 'None' ? null : entry.recovery.value.tag.toLowerCase()));\n/** @type {typeof import('./entries.js').kind} */\nexport const kind = Object.freeze([");
     for entry in &ir.entries {
         entries.push_str(&format!("{},", json!(entry.kind())));
     }
-    entries.push_str("]);\nexport function bind(client) {\nconst call = Object.create(null), subscribe = Object.create(null), subscribeDecoded = Object.create(null), room = Object.create(null);\nconst ns = (root, path) => path.reduce((o, k) => o[k] ??= Object.create(null), root);\n");
+    entries.push_str(&format!(
+        "]);\n/** @param {{import('../client/live.js').{transport}}} client */\nexport function bind(client) {{\n"
+    ));
+    entries.push_str("const call = Object.create(null), subscribe = Object.create(null), subscribeDecoded = Object.create(null), room = Object.create(null);\n/** @param {{[name: string]: unknown}} root @param {string[]} path */\nconst ns = (root, path) => path.reduce((o, k) => /** @type {{[name: string]: unknown}} */ (o[k] ??= Object.create(null)), root);\n");
     let mut calls = StubTypes::default();
     let mut subscriptions = StubTypes::default();
     let mut decoded = StubTypes::default();
     let mut rooms = StubTypes::default();
-    let mut has_events = false;
     for (i, entry) in ir.entries.iter().enumerate() {
         let args = &entry.args;
         let arg_name = format!("Args{i}");
@@ -564,7 +575,7 @@ fn generate_with_frame(
                 let result_name = format!("Result{i}");
                 js.push_str(&result.javascript(&result_name));
                 dts.push_str(&result.declarations(&result_name));
-                entries.push_str(&format!("{} = (args,options) => client.call(want[{i}],codec.{arg_name}.encode(args),codec.{result_name}.decode,options);\n", at("call")));
+                entries.push_str(&format!("{} = (/** @type {{codec.{arg_name}}} */ args, /** @type {{import('../client/live.js').CallOptions | undefined}} */ options) => client.call(want[{i}],codec.{arg_name}.encode(args),codec.{result_name}.decode,options);\n", at("call")));
                 calls.insert(
                     path,
                     format!("(args: codec.{arg_name}, options?: CallOptions) => PendingCall<Outcome<codec.{result_name}>>"),
@@ -578,7 +589,7 @@ fn generate_with_frame(
         {
             if let EntryBinding::Query(_) = entry.binding {
                 entries.push_str(&format!(
-                    "{} = (args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args));\n",
+                    "{} = (/** @type {{codec.{arg_name}}} */ args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args));\n",
                     at("subscribe")
                 ));
                 subscriptions.insert(path, format!("(args: codec.{arg_name}) => Subscription"));
@@ -616,16 +627,15 @@ fn generate_with_frame(
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
             if let EntryBinding::Event { payload, .. } = &entry.binding {
-                has_events = true;
                 let payload_name = format!("Payload{i}");
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
                 entries.push_str(&format!(
-                    "{} = (topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),bytes => bytes.slice());\n",
+                    "{} = (/** @type {{codec.{arg_name}}} */ topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),bytes => bytes.slice());\n",
                     at("subscribe")
                 ));
                 entries.push_str(&format!(
-                    "{} = (topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),codec.{payload_name}.decode,{decode});\n",
+                    "{} = (/** @type {{codec.{arg_name}}} */ topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),codec.{payload_name}.decode,{decode});\n",
                     at("subscribeDecoded")
                 ));
                 subscriptions.insert(path, format!("(topic: codec.{arg_name}) => Subscription"));
@@ -644,7 +654,7 @@ fn generate_with_frame(
                 dts.push_str(&live.state.declarations(&state));
                 dts.push_str(&live.message.declarations(&message));
                 entries.push_str(&format!(
-                    "{} = (args,handlers) => client.room(want[{i}],codec.{arg_name}.encode(args),handlers ?? {{}},{decode},{{state:codec.{state},message:codec.{message},peers:{},stateMax:{},messageMax:{}}});\n",
+                    "{} = (/** @type {{codec.{arg_name}}} */ args, /** @type {{import('../client/live.js').RoomHandlers<codec.{state}, codec.{message}> | undefined}} */ handlers) => client.room(want[{i}],codec.{arg_name}.encode(args),handlers ?? {{}},{decode},{{state:codec.{state},message:codec.{message},peers:{},stateMax:{},messageMax:{}}});\n",
                     at("room"), live.peers, live.state_max, live.message_max
                 ));
                 let types =
@@ -656,7 +666,7 @@ fn generate_with_frame(
                 continue;
             }
             entries.push_str(&format!(
-                "{} = (args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode});\n",
+                "{} = (/** @type {{codec.{arg_name}}} */ args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode});\n",
                 at("subscribeDecoded")
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}>");
@@ -665,43 +675,17 @@ fn generate_with_frame(
     }
     entries.push_str("return {call,subscribe,subscribeDecoded,room};\n}\n");
     if !decoded.is_empty() || !rooms.is_empty() {
-        entries.push_str(r#"export function queryCodec(value,names,keys,rows,keyPrefixBytes = 4) {
-    const positions = new Map(names.map((name, i) => [name, i]));
-    const slot = position => {
-        if (names[position] === undefined) throw new codec.Malformed('unknown row slot');
-        return names[position];
-    };
-    const decodeRow = (i, key, value) => ({slot:slot(i),key:keys[i].decode(key),
-        value:value.tag === 'Some' ? {tag:'Some',value:rows[i].decode(value.value)} : value});
-    return {
-        value: value.decode, slot, keyPrefixBytes,
-        key: (name, key) => keys[positions.get(name)].encode(key),
-        encodeValue: value.encode,
-        encodeRow(name, key, row) {
-            const i = positions.get(name);
-            if (row.slot !== name || row.value.tag !== 'Some') throw new codec.Malformed('invalid projection row');
-            const actual = keys[i].encode(row.key);
-            if (actual.length !== key.length || actual.some((byte, j) => byte !== key[j])) {
-                throw new codec.Malformed('projection row key mismatch');
-            }
-            const raw = rows[i].encode(row.value.value);
-            return {raw, decoded:decodeRow(i,key,{tag:'Some',value:raw})};
-        },
-        row(row) {
-            if (row.key.length < keyPrefixBytes) throw new codec.Malformed('truncated collection key');
-            return decodeRow(row.slot,row.key.subarray(keyPrefixBytes),row.value);
-        },
-    };
-}
-"#);
+        entries.push_str(include_str!("sdk_query_codec.js"));
     }
-    let (transport, event_kind) = if has_events {
-        ("EventTransport", " | 'event'")
+    let query_codec = if decoded.is_empty() && rooms.is_empty() {
+        ""
     } else {
-        ("Transport", "")
+        "type ProjectionRow = DecodedRow<string, unknown, unknown>;\n\
+         export function queryCodec<V>(value: codec.Codec<V>, names: string[], keys: codec.Codec<unknown>[], rows: codec.Codec<unknown>[], keyPrefixBytes?: number):\n\
+           import('../client/live.js').SubscriptionCodec<V, Record<string, ProjectionRow>, Record<string, unknown>>;\n"
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\n{query_codec}export function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
@@ -716,7 +700,7 @@ fn generate_with_frame(
     http::generate(&ir, &mut files)?;
     let (http_import, http_type) = if ir.bindings.is_empty() {
         (
-            "const bindHttp = () => ({});",
+            "/** @type {(client: Client, options: import('../client/live.js').Options['http']) => object} */\nconst bindHttp = (_client, _options) => ({});",
             "type PlaceHttp = Record<never, never>;",
         )
     } else {

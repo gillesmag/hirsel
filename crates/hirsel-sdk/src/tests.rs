@@ -93,13 +93,30 @@ fn sdk_stub_paths_namespace_by_module() {
         hooks: vec![],
     };
     let files = generate(&d).unwrap();
-    for line in [
-        "ns(call,[\"a\"])[\"get\"] = (args,options) => client.call(want[0],codec.Args0.encode(args),codec.Result0.decode,options);\n",
-        "ns(call,[\"b\"])[\"get\"] = (args,options) => client.call(want[1],codec.Args1.encode(args),codec.Result1.decode,options);\n",
-        "ns(call,[\"x\",\"y\"])[\"get\"] = (args,options) => client.call(want[2],codec.Args2.encode(args),codec.Result2.decode,options);\n",
-    ] {
-        assert!(files["entries.js"].contains(line), "{line}");
-    }
+    let output = tempfile::tempdir().unwrap();
+    let place = output.path().join("place");
+    write(&d, &place).unwrap();
+    let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
+    assert!(
+        std::process::Command::new(node)
+            .current_dir(&place)
+            .args([
+                "--input-type=module",
+                "-e",
+                r#"
+import assert from 'node:assert/strict';
+import {bind} from './entries.js';
+const {call} = bind({call: (want, args, decode) =>
+  [new TextDecoder().decode(want.identity), decode(args)]});
+assert.deepEqual(call.a.get(123n), ['\x02app@1/a/get(take u64)->u64', 123n]);
+assert.deepEqual(call.b.get(321n), ['\x02app@1/b/get(take u64)->u64', 321n]);
+assert.deepEqual(call.x.y.get(42n), ['\x02app@1/x/y/get(take u64)->u64', 42n]);
+"#,
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(files["entries.d.ts"].contains(
         "export function bind(client: Transport): {call: { \"a\": { \"get\": (args: codec.Args0, options?: CallOptions) => PendingCall<Outcome<codec.Result0>> }; \"b\": { \"get\": (args: codec.Args1, options?: CallOptions) => PendingCall<Outcome<codec.Result1>> }; \"x\": { \"y\": { \"get\": (args: codec.Args2, options?: CallOptions) => PendingCall<Outcome<codec.Result2>> } } }; subscribe: {  }; subscribeDecoded: {  }; room: {  } };\n"
     ));
@@ -402,7 +419,7 @@ fn sdk_event_entry_contract() {
     blob(&mut wire, &[1; 32]);
     wire.extend_from_slice(&8192u64.to_le_bytes());
     wire.extend_from_slice(&50u64.to_le_bytes());
-    let extended = Describe::read(&wire).unwrap();
+    let mut extended = Describe::read(&wire).unwrap();
     let files = generate(&extended).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
     // Hand-built Describe bytes above and the SDK manifest v2 contract.
@@ -445,6 +462,27 @@ fn sdk_event_entry_contract() {
         files
     }
     assert_eq!(contents(first.path()), contents(second.path()));
+    let mut watch_key = feed.identity.clone();
+    watch_key.extend(0x679b0e2adaf39430u64.to_le_bytes());
+    watch_key.extend(fp.to_le_bytes());
+    watch_key.push(0);
+    extended.bindings.push(crate::http::HttpBinding {
+        op: "watch".into(),
+        method: "GET",
+        path: "/watch".into(),
+        entry: watch_key,
+        fields: vec![],
+        mode: "subscribe",
+        ok_status: 200,
+        error_status: 400,
+        body_max: 1024,
+        arg_max: 1024,
+        deadline_ms: 1000,
+        steps: 1000,
+        defaults: vec![],
+    });
+    write_with_frame(&extended, frame, &first.path().join("place-http")).unwrap();
+    extended.bindings.clear();
     let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -463,7 +501,7 @@ fn sdk_event_entry_contract() {
         .status()
         .unwrap();
     assert!(status.success());
-    let mut tsc = if let Some(tarball) = tool("HIRSEL_SDK_TYPESCRIPT") {
+    let tsc = if let Some(tarball) = tool("HIRSEL_SDK_TYPESCRIPT") {
         assert!(
             std::process::Command::new("tar")
                 .arg("-xf")
@@ -474,31 +512,52 @@ fn sdk_event_entry_contract() {
                 .unwrap()
                 .success()
         );
-        let mut command = std::process::Command::new(node);
-        command.arg(second.path().join("package/bin/tsc"));
-        command
+        Some(second.path().join("package/bin/tsc"))
     } else {
-        std::process::Command::new("tsc")
+        None
     };
     std::fs::write(
         place.join("consumer.ts"),
         include_str!("contract_consumer.ts"),
     )
     .unwrap();
+    let word = json!({"root": [6], "definitions": [], "key": false});
+    let compute = json!({
+        "sha256": "fixture",
+        "descriptor": {"entries": [{
+            "id": 0, "path": ["main", "echo"], "parameters": [&word],
+            "parameterNames": ["value"], "result": &word
+        }]}
+    });
+    let compute = crate::compute::files(&serde_json::to_vec(&compute).unwrap(), "fixture")
+        .unwrap()
+        .into_iter()
+        .map(|(path, contents)| (path.into(), contents))
+        .collect();
+    write_files(&compute, &first.path().join("compute")).unwrap();
+    std::fs::write(
+        first.path().join("tsconfig.json"),
+        include_str!("contract_tsconfig.json"),
+    )
+    .unwrap();
+    // SvelteKit includes JavaScript sources even when the SDK emits declarations.
+    let mut command = if let Some(path) = tsc {
+        let mut command = std::process::Command::new(&node);
+        command.arg(path);
+        command
+    } else {
+        std::process::Command::new("tsc")
+    };
+    let result = command
+        .current_dir(first.path())
+        .args(["--noEmit", "--project", "tsconfig.json"])
+        .output()
+        .unwrap();
     assert!(
-        tsc.current_dir(&place)
-            .args([
-                "--strict",
-                "--noEmit",
-                "--module",
-                "NodeNext",
-                "--target",
-                "ES2022",
-                "consumer.ts"
-            ])
-            .status()
-            .unwrap()
-            .success()
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
     );
     // A dangling definition or wrong root must fail before any directory is written.
     for bad in [
