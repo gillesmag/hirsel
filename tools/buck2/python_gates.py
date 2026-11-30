@@ -186,13 +186,16 @@ def python_gates(out, call, Raw):
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+    out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
+                            data=["tools/board-history.py", "tools/tests/fixtures/board-toolchain-events.json-lines",
+                                  "//tools/buck2:event_logs.py", "tools/perf-board", "tools/perf_board/catalog.py",
+                                  "tools/perf_board/store.py", "tools/perf_board/wire.py"], needs_llvm=False))
     # These suites use a local checkout, Git, host paths or host CPU affinity.
     for target, script in [
         ("test-capped", "tools/tests/capped.py"),
         ("test-event-logs", "tools/tests/event_logs.py"),
         ("test-check-file-lengths", "tools/test_check_file_lengths.py"),
         ("test-check-boundaries", "tools/test_check_boundaries.py"),
-        ("test-board-history", "tools/tests/test_board_history.py"),
         ("test-ignored-tests", "tools/tests/ignored_tests.py"),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py"),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py"),

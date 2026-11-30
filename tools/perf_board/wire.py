@@ -1,0 +1,193 @@
+"""The executable hirsel.perf/1 JSON contract."""
+
+from datetime import datetime, timezone
+import json
+import math
+import re
+from uuid import UUID
+
+SCHEMA = "hirsel.perf/1"
+SAMPLE_STATUS = {"ok", "failed", "refused", "not-run"}
+FINISH_STATUS = SAMPLE_STATUS | {"timed-out", "deferred", "deferred-capacity", "not-ready", "lost"}
+COMMON = {"schema", "kind", "attempt_id", "event_id", "catalog_revision", "suite", "shard", "commit"}
+SAMPLE = {"row", "engine", "contract", "cohort", "host", "pins", "started_at", "measured_at",
+          "rounds", "failures", "status", "evidence", "metrics"}
+FINISH = {"finished_at", "disposition", "sample_event_ids"}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def object_fields(value, required, optional=()):
+    require(isinstance(value, dict), "expected a JSON object")
+    missing = set(required) - value.keys()
+    extra = value.keys() - set(required) - set(optional)
+    require(not (missing or extra), f"missing fields {sorted(missing)}, unknown fields {sorted(extra)}")
+
+
+def text(value, name):
+    require(isinstance(value, str) and bool(value.strip()) and value.isprintable(), f"invalid {name}")
+    return value
+
+
+def digest(value, name, lengths=(64,)):
+    require(isinstance(value, str) and len(value) in lengths and re.fullmatch("[0-9a-f]+", value),
+            f"invalid {name} digest")
+    return value
+
+
+def identifier(value):
+    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", value)
+            and all(part not in {".", ".."} for part in value.split("/")), f"invalid ID {value!r}")
+    return value
+
+
+def uuid(value, name):
+    require(isinstance(value, str), f"invalid {name}")
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        raise ValueError(f"invalid {name}") from None
+    require(str(parsed) == value, f"invalid {name}")
+    return value
+
+
+def utc(value):
+    require(isinstance(value, str) and re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)", value), "expected RFC 3339 UTC")
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"invalid UTC timestamp {value!r}") from None
+    return date.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def now():
+    return utc(datetime.now(timezone.utc).isoformat())
+
+
+def count(value, name):
+    require(type(value) is int and value >= 0, f"invalid {name} count")
+    return value
+
+
+def number(value, name):
+    require((type(value) is int or (type(value) is float and math.isfinite(value))) and value >= 0,
+            f"invalid {name} value")
+    return value
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        require(key not in value, f"duplicate JSON field {key!r}")
+        value[key] = item
+    return value
+
+
+def _invalid_constant(value):
+    raise ValueError(f"invalid JSON number {value}")
+
+
+def decode(raw):
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+
+
+def host_fields(host, *, partial=False):
+    fields = {"id", "class", "cpu_model", "core_kind", "cpus", "kernel", "environment"}
+    object_fields(host, set() if partial else fields, fields if partial else set())
+    for key, value in host.items():
+        if key == "environment":
+            digest(value, key)
+        elif key == "cpus":
+            require(isinstance(value, dict) and bool(value), "invalid CPUs by role")
+            for role, cpus in value.items():
+                identifier(role)
+                require(isinstance(cpus, list) and bool(cpus), "invalid CPU list")
+                for cpu in cpus:
+                    count(cpu, "CPU")
+                require(len(set(cpus)) == len(cpus), "duplicate CPU in role")
+        else:
+            text(value, key)
+
+
+def event(raw):
+    value = decode(raw)
+    require(isinstance(value, dict) and value.get("schema") == SCHEMA, "unsupported result schema")
+    kind = value.get("kind")
+    require(kind in ("sample", "finish"), "unknown event kind")
+    fields = SAMPLE if kind == "sample" else FINISH
+    object_fields(value, COMMON | fields, {"reason", "finished_at", "identity"} if kind == "sample" else {"reason"})
+    uuid(value["attempt_id"], "attempt ID")
+    uuid(value["event_id"], "event ID")
+    digest(value["catalog_revision"], "catalog revision")
+    digest(value["commit"], "commit", (40,))
+    identifier(value["suite"])
+    identifier(value["shard"])
+    if kind == "sample":
+        _sample(value)
+    else:
+        _finish(value)
+    return value
+
+
+def _status(value, field, allowed):
+    status = text(value[field], field)
+    require(status in allowed, f"unknown {field} {status!r}")
+    if status != "ok" or "reason" in value:
+        text(value.get("reason"), "reason")
+    return status
+
+
+def _sample(value):
+    identifier(value["row"])
+    identifier(value["engine"])
+    digest(value["contract"], "contract")
+    identifier(value["cohort"])
+    host_fields(value["host"])
+    require(isinstance(value["pins"], dict), "expected source or artifact pins")
+    for key, pin in value["pins"].items():
+        identifier(key)
+        digest(pin, f"{key} pin", (40, 64))
+    status = _status(value, "status", SAMPLE_STATUS)
+    started = value["started_at"]
+    measured = value["measured_at"]
+    if measured is not None:
+        end = utc(measured)
+        require(status != "not-run" and utc(started) <= end, "invalid acquisition interval")
+    else:
+        require(status != "ok", "a successful sample requires measurement time")
+        end = utc(value.get("finished_at"))
+        require(started is None or utc(started) <= end, "invalid acquisition interval")
+    if "finished_at" in value:
+        require(utc(value["finished_at"]) >= end, "terminal time precedes the measurement")
+    count(value["rounds"], "rounds")
+    count(value["failures"], "failures")
+    if status == "not-run":
+        require(value["rounds"] == 0 and value["failures"] == 0, "non-run sample has completed operations")
+    text(value["evidence"], "evidence")
+    require(isinstance(value["metrics"], dict), "expected a metrics map")
+    require(status == "ok" or not value["metrics"], "unsuccessful samples cannot contain metrics")
+    for key, metric in value["metrics"].items():
+        identifier(key)
+        object_fields(metric, {"value", "unit"})
+        number(metric["value"], key)
+        text(metric["unit"], "metric unit")
+    if "identity" in value:
+        require(isinstance(value["identity"], dict), "invalid receipt identity")
+
+
+def _finish(value):
+    utc(value["finished_at"])
+    _status(value, "disposition", FINISH_STATUS)
+    listing = value["sample_event_ids"]
+    require(isinstance(listing, list), "expected sample event ID list")
+    for sample_id in listing:
+        uuid(sample_id, "sample event ID")
+    require(len(set(listing)) == len(listing) and value["event_id"] not in listing, "invalid finish event ID list")

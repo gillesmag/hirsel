@@ -1,0 +1,388 @@
+"""Controller-owned SQLite tickets and immutable performance observations."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+from uuid import uuid4
+
+from perf_board.catalog import Catalog
+from perf_board import wire
+from perf_board.wire import require
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS catalog (
+    revision TEXT PRIMARY KEY, document BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attempt (
+    attempt_id TEXT PRIMARY KEY, suite TEXT NOT NULL, shard TEXT NOT NULL,
+    commit_sha TEXT NOT NULL, catalog_revision TEXT NOT NULL REFERENCES catalog,
+    owner TEXT NOT NULL, purpose TEXT NOT NULL, host_class TEXT NOT NULL, host_id TEXT,
+    generation INTEGER, slot TEXT, retry INTEGER NOT NULL DEFAULT 0, cohort TEXT NOT NULL,
+    selected_at TEXT NOT NULL, claimed_at TEXT, lease_until TEXT, released_at TEXT, fenced_at TEXT,
+    fence_reason TEXT, booking BLOB NOT NULL,
+    UNIQUE(suite, shard, slot, commit_sha, host_class, retry)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON attempt(suite, shard, host_class)
+    WHERE claimed_at IS NOT NULL AND released_at IS NULL AND purpose = 'ordinary';
+CREATE TABLE IF NOT EXISTS event (
+    event_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES attempt,
+    kind TEXT NOT NULL, raw BLOB NOT NULL, arrived_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sample (
+    attempt_id TEXT NOT NULL REFERENCES attempt, row TEXT NOT NULL, engine TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE REFERENCES event, status TEXT NOT NULL, reason TEXT,
+    host_id TEXT NOT NULL, cohort TEXT NOT NULL, measured_at TEXT, finished_at TEXT NOT NULL,
+    evidence TEXT NOT NULL, contract TEXT NOT NULL,
+    PRIMARY KEY (attempt_id, row, engine)
+);
+CREATE TABLE IF NOT EXISTS observation (
+    attempt_id TEXT NOT NULL, row TEXT NOT NULL, engine TEXT NOT NULL,
+    metric TEXT NOT NULL, unit TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (attempt_id, row, engine, metric),
+    FOREIGN KEY (attempt_id, row, engine) REFERENCES sample
+);
+CREATE TABLE IF NOT EXISTS finish (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempt, event_id TEXT NOT NULL UNIQUE REFERENCES event,
+    finished_at TEXT NOT NULL, disposition TEXT NOT NULL, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS expected_delivery (
+    attempt_id TEXT NOT NULL REFERENCES finish, event_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (attempt_id, event_id)
+);
+"""
+
+
+def _sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class Store:
+    def __init__(self, base, *, clock=wire.now):
+        self.base = Path(base)
+        self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.inbox = self.base / "inbox"
+        self.inbox.mkdir(exist_ok=True, mode=0o700)
+        self.path = self.base / "results.sqlite"
+        self.clock = clock
+        with self._connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+
+    @contextmanager
+    def _connection(self):
+        db = sqlite3.connect(self.path, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def snapshot(self):
+        with self._connection() as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            yield db
+
+    @contextmanager
+    def _write(self):
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+
+    def _now(self):
+        return wire.utc(self.clock())
+
+    @staticmethod
+    def _attempt(db, attempt_id):
+        attempt = db.execute("SELECT * FROM attempt WHERE attempt_id = ?", (attempt_id,)).fetchone()
+        require(attempt is not None, "unknown attempt")
+        return attempt
+
+    @staticmethod
+    def _ticket(attempt):
+        ticket = dict(attempt)
+        ticket["commit"] = ticket.pop("commit_sha")
+        del ticket["booking"]
+        return ticket
+
+    @staticmethod
+    def _remember(db, catalog):
+        db.execute("INSERT OR IGNORE INTO catalog VALUES (?, ?)", (catalog.revision, catalog.raw))
+
+    def schedule(self, catalog, suite, shard, commit, host_class, generation, slot, *,
+                 host_id=None, cohort=None):
+        """Book a slot with a controller-generated ID."""
+        request = (suite, shard, commit, host_class, generation, slot)
+        booking = self._booking(catalog, *request, host_id=host_id, cohort=cohort)
+        with self._write() as db:
+            attempt = db.execute("""SELECT * FROM attempt WHERE suite=? AND shard=? AND slot=?
+                                  AND commit_sha=? AND host_class=? AND retry=0""",
+                                 (suite, shard, slot, commit, host_class)).fetchone()
+            if attempt is None:
+                return self._register(db, catalog, str(uuid4()), booking)
+            require(attempt["booking"] == wire.canonical(booking), "scheduled selection already has different booking")
+            return self._ticket(attempt)
+
+    @staticmethod
+    def _booking(catalog, suite, shard, commit, host_class, generation, slot, *,
+                 host_id=None, cohort=None, retry=0, lease_until=None, ancestors=None):
+        wire.digest(commit, "commit", (40,))
+        wire.count(generation, "generation")
+        wire.count(retry, "retry")
+        wire.text(slot, "slot")
+        booked = catalog.shard(suite, shard)
+        require(host_class in booked["hosts"], "unknown booked host class")
+        if host_id is not None:
+            wire.text(host_id, "host ID")
+        if cohort is not None:
+            wire.identifier(cohort)
+        if ancestors is not None:
+            ancestors = sorted({wire.digest(parent, "first-parent ancestor", (40,)) for parent in ancestors})
+            require(commit not in ancestors, "a commit cannot be its own ancestor")
+        return dict(suite=suite, shard=shard, commit=commit, host_class=host_class, generation=generation,
+                    slot=slot, host_id=host_id, cohort=cohort, retry=retry, ancestors=ancestors,
+                    lease_until=wire.utc(lease_until) if lease_until is not None else None,
+                    catalog_revision=catalog.revision)
+
+    def register_ticket(self, catalog, attempt_id, suite, shard, commit, host_class, generation, slot, *,
+                        host_id=None, cohort=None, retry=0, lease_until=None, ancestors=None):
+        """Register the scheduler's durable attempt UUID. The booked attributes are immutable."""
+        wire.uuid(attempt_id, "attempt ID")
+        booking = self._booking(catalog, suite, shard, commit, host_class, generation, slot,
+                                host_id=host_id, cohort=cohort, retry=retry, lease_until=lease_until,
+                                ancestors=ancestors)
+        with self._write() as db:
+            return self._register(db, catalog, attempt_id, booking)
+
+    def _register(self, db, catalog, attempt_id, booking):
+        previous = db.execute("SELECT * FROM attempt WHERE attempt_id=?", (attempt_id,)).fetchone()
+        raw = wire.canonical(booking)
+        if previous is not None:
+            require(previous["booking"] == raw, "conflicting registration under existing attempt ID")
+            return self._ticket(previous)
+        self._remember(db, catalog)
+        fields = ("suite", "shard", "commit", "host_class", "host_id", "generation", "slot", "retry", "lease_until")
+        try:
+            db.execute("""INSERT INTO attempt
+                (attempt_id, catalog_revision, owner, purpose, cohort, selected_at, booking,
+                 suite, shard, commit_sha, host_class, host_id, generation, slot, retry, lease_until)
+                VALUES (?, ?, ?, 'ordinary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (attempt_id, catalog.revision, catalog.suites[booking["suite"]]["owner"],
+                 booking["cohort"] or attempt_id, self._now(), raw, *(booking[name] for name in fields)))
+        except sqlite3.IntegrityError as error:
+            raise ValueError("scheduled selection already has a different attempt ID") from error
+        return self._ticket(self._attempt(db, attempt_id))
+
+    def claim(self, catalog, owner, suite, shard, commit, *, diagnostic=False, host_class=None,
+              attempt_id=None, lease_until=None):
+        wire.digest(commit, "commit", (40,))
+        booked = catalog.shard(suite, shard)
+        require(catalog.suites[suite]["owner"] == owner, "foreign suite owner")
+        now = self._now()
+        lease_until = wire.utc(lease_until) if lease_until is not None else None
+        require(lease_until is None or now < lease_until, "lease already expired")
+        if host_class is not None:
+            require(host_class in booked["hosts"], "unknown booked host class")
+        with self._write() as db:
+            if diagnostic:
+                require(attempt_id is None, "diagnostic claim cannot use a scheduled ticket")
+                if host_class is None:
+                    require(len(booked["hosts"]) == 1, "choose a diagnostic host class")
+                    host_class = booked["hosts"][0]
+                self._remember(db, catalog)
+                attempt_id = str(uuid4())
+                db.execute("""INSERT INTO attempt
+                    (attempt_id, suite, shard, commit_sha, catalog_revision, owner, purpose,
+                     host_class, cohort, selected_at, booking) VALUES (?, ?, ?, ?, ?, ?, 'diagnostic', ?, ?, ?, ?)""",
+                    (attempt_id, suite, shard, commit, catalog.revision, owner, host_class, attempt_id, now, b"{}"))
+            else:
+                candidates = db.execute("""SELECT * FROM attempt WHERE suite=? AND shard=? AND commit_sha=?
+                    AND purpose='ordinary' AND claimed_at IS NULL AND released_at IS NULL
+                    AND (? IS NULL OR host_class=?) AND (? IS NULL OR attempt_id=?)
+                    ORDER BY generation DESC, retry DESC""",
+                    (suite, shard, commit, host_class, host_class, attempt_id, attempt_id)).fetchall()
+                require(bool(candidates), "no unclaimed scheduled ticket")
+                attempt = candidates[0]
+                require(host_class is not None or attempt_id is not None or
+                        len({candidate["host_class"] for candidate in candidates}) == 1, "choose a scheduled host class")
+                require(attempt["owner"] == owner, "foreign ticket owner")
+                require(attempt["catalog_revision"] == catalog.revision, "scheduled catalog revision differs")
+                if attempt["lease_until"] is not None:
+                    require(lease_until is None or lease_until == attempt["lease_until"], "lease differs from booking")
+                    lease_until = attempt["lease_until"]
+                    require(now < lease_until, "booked lease already expired")
+                attempt_id = attempt["attempt_id"]
+                active = db.execute("""SELECT attempt_id FROM attempt WHERE suite=? AND shard=? AND host_class=?
+                    AND purpose='ordinary' AND claimed_at IS NOT NULL AND released_at IS NULL""",
+                    (suite, shard, attempt["host_class"])).fetchone()
+                require(active is None, "an ordinary attempt already holds this slot")
+            db.execute("UPDATE attempt SET claimed_at=?, lease_until=? WHERE attempt_id=?",
+                       (now, lease_until, attempt_id))
+            return self._ticket(self._attempt(db, attempt_id))
+
+    def terminal(self, attempt_id):
+        """Read the controller disposition and the sample event IDs currently committed."""
+        wire.uuid(attempt_id, "attempt ID")
+        with self.snapshot() as db:
+            return self._terminal(db, self._attempt(db, attempt_id))
+
+    def fence(self, attempt_id, reason="lease reclaimed"):
+        """Release a booking before reclaiming it. Late events remain admissible as history."""
+        wire.uuid(attempt_id, "attempt ID")
+        wire.text(reason, "fence reason")
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            if attempt["released_at"] is None:
+                now = self._now()
+                db.execute("""UPDATE attempt SET fenced_at=?, released_at=?, fence_reason=?
+                           WHERE attempt_id=?""", (now, now, reason, attempt_id))
+            return self._terminal(db, self._attempt(db, attempt_id))
+
+    @staticmethod
+    def _terminal(db, attempt):
+        attempt_id = attempt["attempt_id"]
+        finish = db.execute("SELECT * FROM finish WHERE attempt_id=?", (attempt_id,)).fetchone()
+        received = [row[0] for row in db.execute(
+            "SELECT event_id FROM sample WHERE attempt_id=? ORDER BY event_id", (attempt_id,))]
+        state = "open"
+        if attempt["fenced_at"] is not None:
+            state = "fenced"
+        elif finish is not None:
+            state = "finished"
+        return {"state": state, "received_event_ids": received,
+                "finish_event_id": finish["event_id"] if finish else None,
+                "disposition": finish["disposition"] if finish else None,
+                "reason": attempt["fence_reason"] if state == "fenced" else finish["reason"] if finish else None}
+
+    def _stage(self, attempt_id, event_id, raw):
+        directory = self.inbox / attempt_id
+        directory.mkdir(exist_ok=True, mode=0o700)
+        _sync_dir(self.base)
+        _sync_dir(self.inbox)
+        path = directory / (event_id + ".json")
+        if path.exists():
+            require(path.read_bytes() == raw, "conflicting bytes under existing event ID")
+            _sync_dir(directory)
+            return path
+        fd, temporary = tempfile.mkstemp(prefix=".pending-", dir=directory)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(raw)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+            _sync_dir(directory)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return path
+
+    def recover(self):
+        """Re-submit inbox entries left between spool rename and commit or acknowledgment."""
+        for path in sorted(self.inbox.glob("*/*.json")):
+            try:
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            event = wire.event(raw)
+            require((path.parent.name, path.stem) == (event["attempt_id"], event["event_id"]), "misfiled inbox event")
+            with self.snapshot() as db:
+                owner = self._attempt(db, event["attempt_id"])["owner"]
+            self.submit(owner, raw)
+
+    def submit(self, owner, raw):
+        event = wire.event(raw)
+        attempt_id, event_id = event["attempt_id"], event["event_id"]
+        staged = None
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            require(attempt["claimed_at"] is not None and attempt["owner"] == owner, "foreign or unclaimed ticket owner")
+            require(attempt["catalog_revision"] == event["catalog_revision"], "ticket catalog revision differs")
+            require((attempt["suite"], attempt["shard"], attempt["commit_sha"]) ==
+                    (event["suite"], event["shard"], event["commit"]), "event differs from ticket selection")
+            existing = db.execute("SELECT raw FROM event WHERE event_id=?", (event_id,)).fetchone()
+            if existing is not None:
+                require(existing["raw"] == raw, "conflicting bytes under existing event ID")
+            else:
+                now = self._now()
+                booked = db.execute("SELECT document FROM catalog WHERE revision=?",
+                                    (attempt["catalog_revision"],)).fetchone()
+                catalog = Catalog(wire.decode(booked["document"]))
+                self._validate_delivery(db, attempt, catalog, event)
+                staged = self._stage(attempt_id, event_id, raw)
+                db.execute("INSERT INTO event VALUES (?, ?, ?, ?, ?)", (event_id, attempt_id, event["kind"], raw, now))
+                if event["kind"] == "sample":
+                    self._record_sample(db, event)
+                else:
+                    self._record_finish(db, attempt_id, event, now)
+            receipt = self._receipt(db, attempt_id, event_id)
+        path = staged or self.inbox / attempt_id / (event_id + ".json")
+        path.unlink(missing_ok=True)
+        return receipt
+
+    @staticmethod
+    def _validate_delivery(db, attempt, catalog, event):
+        attempt_id, event_id = event["attempt_id"], event["event_id"]
+        finish = db.execute("SELECT * FROM finish WHERE attempt_id=?", (attempt_id,)).fetchone()
+        reserved = db.execute("SELECT attempt_id FROM expected_delivery WHERE event_id=?", (event_id,)).fetchone()
+        require(reserved is None or (event["kind"] == "sample" and reserved["attempt_id"] == attempt_id),
+                "event ID belongs to a different delivery")
+        if event["kind"] == "sample":
+            catalog.validate_sample(attempt, event)
+            prior = db.execute("SELECT event_id FROM sample WHERE attempt_id=? AND row=? AND engine=?",
+                               (attempt_id, event["row"], event["engine"])).fetchone()
+            require(prior is None, "different event ID for an immutable attempt/row/engine")
+            if finish is not None:
+                require(reserved is not None, "sample omitted from the finish event")
+                require(wire.utc(event.get("finished_at", event["measured_at"])) <= finish["finished_at"],
+                        "sample ends after finish")
+            return
+        require(finish is None, "attempt already has a finish event")
+        ids = set(event["sample_event_ids"])
+        received = db.execute("SELECT event_id, finished_at FROM sample WHERE attempt_id=?", (attempt_id,)).fetchall()
+        require(all(row["event_id"] in ids for row in received), "finish omitted an already delivered sample")
+        require(all(row["finished_at"] <= wire.utc(event["finished_at"]) for row in received),
+                "finish precedes delivered samples")
+        for sample_id in ids:
+            other = db.execute("SELECT attempt_id, kind FROM event WHERE event_id=?", (sample_id,)).fetchone()
+            reservation = db.execute("SELECT attempt_id FROM expected_delivery WHERE event_id=?", (sample_id,)).fetchone()
+            require((other is None or (other["attempt_id"], other["kind"]) == (attempt_id, "sample"))
+                    and reservation is None, "finish lists a foreign sample event ID")
+
+    @staticmethod
+    def _record_sample(db, sample):
+        measured = wire.utc(sample["measured_at"]) if sample["measured_at"] is not None else None
+        finished = wire.utc(sample["finished_at"]) if "finished_at" in sample else measured
+        key = (sample["attempt_id"], sample["row"], sample["engine"])
+        db.execute("INSERT INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (*key, sample["event_id"], sample["status"], sample.get("reason"), sample["host"]["id"],
+                    sample["cohort"], measured, finished, sample["evidence"], sample["contract"]))
+        db.executemany("INSERT INTO observation VALUES (?, ?, ?, ?, ?, ?)",
+                       ((*key, name, metric["unit"], json.dumps(metric["value"])) for name, metric in sample["metrics"].items()))
+
+    @staticmethod
+    def _record_finish(db, attempt_id, event, now):
+        db.execute("INSERT INTO finish VALUES (?, ?, ?, ?, ?)",
+                   (attempt_id, event["event_id"], wire.utc(event["finished_at"]), event["disposition"], event.get("reason")))
+        db.executemany("INSERT INTO expected_delivery VALUES (?, ?)",
+                       ((attempt_id, event_id) for event_id in event["sample_event_ids"]))
+        # A natural finish releases the active slot. The finish still permits its declared late deliveries.
+        db.execute("UPDATE attempt SET released_at=COALESCE(released_at, ?) WHERE attempt_id=?", (now, attempt_id))
+
+    @staticmethod
+    def _receipt(db, attempt_id, event_id):
+        missing = db.execute("""SELECT expected_delivery.event_id FROM expected_delivery
+            LEFT JOIN sample ON sample.event_id=expected_delivery.event_id
+            WHERE expected_delivery.attempt_id=? AND sample.event_id IS NULL ORDER BY expected_delivery.event_id""",
+            (attempt_id,))
+        return {"attempt_id": attempt_id, "event_id": event_id, "missing_delivery": [row[0] for row in missing]}
