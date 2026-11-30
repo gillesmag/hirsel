@@ -423,7 +423,7 @@ fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
                         valid = false;
                         break;
                     };
-                    let Root::Formal(j) = target.root else {
+                    let (Root::Formal(j), None) = (target.root, target.held) else {
                         valid = false;
                         break;
                     };

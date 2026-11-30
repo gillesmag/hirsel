@@ -27,7 +27,12 @@ impl Origins {
         for candidate in candidates {
             let target = candidate.as_ref().ok_or(Refusal::LiveAddress)?;
             let indirect = target.indirect || child_indirect == Some(true);
-            match target.root {
+            // A child that follows the copy reaches what its source owns.
+            let root = match target.held {
+                Some(slot) if child_indirect != Some(true) => Root::Slot(slot),
+                _ => target.root,
+            };
+            match root {
                 Root::Slot(slot) if homes[slot.index()].is_some() => {}
                 Root::Formal(formal) => {
                     required.insert(Borrow { formal, indirect });

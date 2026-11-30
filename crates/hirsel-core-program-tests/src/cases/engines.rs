@@ -172,6 +172,8 @@ pub(super) fn app_functions(
             "forwarded_row",
             "element_row",
             "mounted",
+            "tree_page",
+            "forest_page",
         ] {
             let f = &test.functions[functions[name].index()];
             if test.signatures[f.signature.index()].results != [hirsel_core_ir::Ty::Ptr] {

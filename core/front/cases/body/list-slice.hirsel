@@ -225,3 +225,56 @@ fn grid(n: u64) -> Grid {
 fn grid_element(index: u64) -> u64 {
     grid(47).cells[index][3]
 }
+
+// A radix node whose leaves share a page, as in Store's directory blocks.
+type Tree: shareable + send = Leaf(Arc[Page]) | Branch(List[Arc[Tree]], u16)
+
+type Forest {
+    root: Option[Arc[Tree]]
+    shift: u64
+}
+
+// Every arm returns a page of this node: both leaf arms and the recursive arm.
+fn tree_page(node: Arc[Tree], shift: u64, index: u64) -> View[Page] in node {
+    match node {
+        Leaf(page) => view page,
+        Branch(kids, _) => {
+            let child = view kids[(index >> shift) & 15]
+            let next = int.saturating_sub(shift, 4)
+            match child {
+                Leaf(page) => view page,
+                Branch(grandkids, _) => tree_page(grandkids[(index >> next) & 15],
+                    int.saturating_sub(next, 4), index),
+            }
+        },
+    }
+}
+
+fn forest_page(f: Forest, index: u64) -> View[Page] in f {
+    let Some(root) = view f.root else {
+        fail("an empty forest")
+    }
+    tree_page(root, f.shift, index)
+}
+
+fn leaf(n: u64) -> Arc[Tree] {
+    arc.new(Leaf(arc.new(Page(row: [n; 512]))))
+}
+
+fn branch(take left: Arc[Tree], take right: Arc[Tree]) -> Arc[Tree] {
+    let mut kids: List[Arc[Tree]] = list.with_capacity(2)
+    list.push(mut kids, take left)
+    list.push(mut kids, take right)
+    arc.new(Branch(take kids, 0))
+}
+
+// Index 0x11 of the two-level tree ends in the outer leaf arm of the recursive
+// call (19). Index 0x010 of the three-level tree ends in its inner leaf arm (31).
+// expect: run forest_rows() = 1931
+fn forest_rows() -> u64 {
+    let low = Forest(root: Some(branch(branch(leaf(11), leaf(13)), branch(leaf(17), leaf(19)))),
+        shift: 4)
+    let high = Forest(root: Some(branch(branch(branch(leaf(23), leaf(29)), branch(leaf(31), leaf(
+        37))), leaf(1))), shift: 8)
+    forest_page(low, 17).row[5] * 100 + forest_page(high, 16).row[511]
+}

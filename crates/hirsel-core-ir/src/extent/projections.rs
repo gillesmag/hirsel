@@ -18,12 +18,17 @@ pub(crate) struct Target {
     pub root: Root,
     pub field: FieldTy,
     pub indirect: bool,
+    /// The place is still inside this slot's borrowed copy of a holder of
+    /// `root`. Only what the copy points to belongs to `root`.
+    pub held: Option<SlotId>,
 }
 
 #[derive(Clone, Copy)]
 enum Edge {
     Alias,
     Address(AddressId),
+    /// The whole-slot address of a borrowed holder, read from its source.
+    Held(SlotId, AddressId),
     ListElement {
         carrier: PlaceTy,
         element: PlaceTy,
@@ -37,9 +42,33 @@ enum Edge {
 
 impl Edge {
     fn apply(self, m: &Module, b: &Body, target: Option<Target>) -> Option<Target> {
+        if let Self::Held(slot, id) = self {
+            let field = place_field(b.slots[slot.index()]);
+            return match target {
+                Some(t)
+                    if matches!(t.root, Root::Formal(_)) && Some(&t.field) == field.as_ref() =>
+                {
+                    Some(Target {
+                        held: Some(slot),
+                        ..t
+                    })
+                }
+                // Any other source keeps the copy's own storage as the root.
+                _ => Self::Address(id).apply(
+                    m,
+                    b,
+                    Some(Target {
+                        root: Root::Slot(slot),
+                        field: field?,
+                        indirect: false,
+                        held: None,
+                    }),
+                ),
+            };
+        }
         let mut target = target?;
         match self {
-            Self::Alias => {}
+            Self::Alias | Self::Held(..) => {}
             Self::Address(id) => {
                 let info = &b.addresses[id.index()];
                 if matches!(target.root, Root::Image(_))
@@ -47,7 +76,10 @@ impl Edge {
                 {
                     return None;
                 }
-                target.indirect |= info.steps.get(&b.pools.steps)?.contains(&Step::Deref);
+                if info.steps.get(&b.pools.steps)?.contains(&Step::Deref) {
+                    target.indirect = true;
+                    target.held = None;
+                }
                 target.field = typed_projection(m, target.field, info, b)?;
             }
             Self::ListElement { carrier, element } => {
@@ -64,6 +96,7 @@ impl Edge {
                 }
                 target.field = place_field(element)?;
                 target.indirect = true;
+                target.held = None;
             }
             Self::Result {
                 parameter,
@@ -78,7 +111,10 @@ impl Edge {
                 {
                     return None;
                 }
-                target.indirect |= indirect;
+                if indirect {
+                    target.indirect = true;
+                    target.held = None;
+                }
                 target.field = place_field(result)?;
             }
         }
@@ -114,6 +150,7 @@ impl Origins {
                 root,
                 field,
                 indirect: false,
+                held: None,
             })
         };
         for (i, (&v, param)) in b.blocks[0]
@@ -134,6 +171,7 @@ impl Origins {
             }
         }
         let elements = super::list_projection::elements(b);
+        let holders = borrowed_holders(b, m);
         for (i, a) in b.addresses.iter().enumerate() {
             let id = AddressId(i as u32);
             if let Some(&(header, carrier)) = elements.get(&id) {
@@ -148,6 +186,11 @@ impl Origins {
                 continue;
             }
             match a.base {
+                AddressBase::Slot(s) if !holders[s.index()].is_empty() => {
+                    for &from in &holders[s.index()] {
+                        connect(nv + from.index(), nv + i, Edge::Held(s, id));
+                    }
+                }
                 AddressBase::Slot(s) => {
                     targets[nv + i].push(Edge::Address(id).apply(
                         m,
@@ -254,3 +297,85 @@ impl Origins {
 }
 
 pub type Arm = (usize, PlaceTy, bool);
+
+/// The sources of each slot that only ever holds a bitwise copy of another
+/// place and is never written, dropped or moved through any name derived from
+/// it. Such a slot lends its holder: following the copy reaches what the
+/// source reaches. A slot with any other use has no sources.
+fn borrowed_holders(b: &Body, m: &Module) -> Vec<Vec<AddressId>> {
+    let mut sources = vec![Vec::new(); b.slots.len()];
+    let whole = |a: AddressId| match b.addresses[a.index()] {
+        AddressInfo {
+            base: AddressBase::Slot(s),
+            ty,
+            steps,
+        } if steps.len == 0 && ty == b.slots[s.index()] => Some(s),
+        _ => None,
+    };
+    for inst in &b.insts {
+        if let Inst::Copy { to, from, .. } = *inst
+            && let Some(s) = whole(to)
+            && b.addresses[from.index()].ty == b.slots[s.index()]
+            && !sources[s.index()].contains(&from)
+        {
+            sources[s.index()].push(from);
+        }
+    }
+    for (i, a) in b.addresses.iter().enumerate() {
+        if let AddressBase::Slot(s) = a.base
+            && whole(AddressId(i as u32)).is_none()
+        {
+            sources[s.index()].clear();
+        }
+    }
+    if sources.iter().all(Vec::is_empty) {
+        return sources;
+    }
+    let from = super::provenance(b, &m.signatures);
+    let nv = b.values.len();
+    let mut written = |name: usize| {
+        for &s in &from[name] {
+            sources[s as usize].clear();
+        }
+    };
+    for inst in &b.insts {
+        match *inst {
+            Inst::Address { .. }
+            | Inst::Pointer { .. }
+            | Inst::Read { .. }
+            | Inst::Case { .. }
+            | Inst::StorageLive { .. }
+            | Inst::StorageDead { .. } => {}
+            Inst::Copy { to, .. } => {
+                if whole(to).is_none() {
+                    written(nv + to.index());
+                }
+            }
+            Inst::Call { call } => {
+                let c = &b.calls[call.index()];
+                let sig = &m.signatures[c.signature.index()];
+                let skip = usize::from(sig.dest.is_some());
+                if let Callee::Indirect(v) = c.callee {
+                    written(v.index());
+                }
+                for (k, arg) in c.args.get(&b.pools.args).unwrap().iter().enumerate() {
+                    match *arg {
+                        Arg::Address(_)
+                            if k >= skip
+                                && matches!(
+                                    sig.params.get(k - skip),
+                                    Some(Param::Address {
+                                        loan: Loan::View,
+                                        ..
+                                    })
+                                ) => {}
+                        Arg::Address(a) => written(nv + a.index()),
+                        Arg::Value(v) => written(v.index()),
+                    }
+                }
+            }
+            _ => operands(b, inst).0.into_iter().for_each(&mut written),
+        }
+    }
+    sources
+}
