@@ -155,9 +155,11 @@ pub fn dir_op(c: Call[DirOp]) -> DirOp {
 // An address's words: family (V4 0, V6 1), high and low bits, port.
 fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr {
     let ip: Ip = if family == 0 {
-        V4(int.truncate(lo))
+        V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
     } else {
-        V6(hi, lo)
+        V6(int.truncate(hi >> 48), int.truncate(hi >> 32), int.truncate(hi >> 16), int.truncate(hi),
+            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16), int.truncate(
+            lo))
     }
     Addr(ip: ip, port: int.truncate(port))
 }
@@ -411,10 +413,16 @@ fn net_words(e: NetError) -> (u64, u64) {
     }
 }
 
-fn ip_words(a: Addr) -> (u64, u64, u64) {
-    match a.ip {
-        V4(lo) => (0, 0, int.widen(lo)),
-        V6(hi, lo) => (1, hi, lo),
+fn ip_half(a: u16, b: u16, c: u16, d: u16) -> u64 {
+    (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
+        int.widen(d)
+}
+
+fn ip_words(endpoint: Addr) -> (u64, u64, u64) {
+    match endpoint.ip {
+        V4(a, b, c, d) => (0, 0, (int.widen(a) : u64) << 24 | (int.widen(b) : u64) << 16 |
+            (int.widen(c) : u64) << 8 | int.widen(d)),
+        V6(a, b, c, d, e, f, g, h) => (1, ip_half(a, b, c, d), ip_half(e, f, g, h)),
     }
 }
 

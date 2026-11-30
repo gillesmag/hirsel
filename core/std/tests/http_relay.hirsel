@@ -164,7 +164,7 @@ type Harness {
 }
 
 fn harness(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms: u64) -> Harness waits {
-    let local = Addr(ip: V4(2130706433), port: 0)
+    let local = net.localhost(0)
     let (up_listener, up_addr) = result.unwrap(host.listen(n, local, 4))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let up_job = UpstreamJob(listener: take up_listener, clock: c, steps: take steps,

@@ -96,7 +96,7 @@ fn serve(take job: ServeJob) -> u64 waits {
 // acknowledged, so the task is usually parked when they arrive.
 // expect: run waits_through_wrappers_and_closures(network) = true
 fn waits_through_wrappers_and_closures(n: Net, clock: Clock, tasks: Tasks) -> bool waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut listener = take listening
     let client = result.unwrap(host.connect(n, addr, Never))
     let (socket, _) = result.unwrap(host.accept(mut listener, Never))

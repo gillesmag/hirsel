@@ -1,10 +1,10 @@
 // MS4 Relay laws: M3 (relay_preserves_stream_order), M4 (one_upstream_per_track),
 // M5 (slow_subscriber_costs_only_itself), M8 (dedup_and_switchover),
 // M9 (cache_bounded_and_fetch_served), and M11 relay upstream teardown.
-const RELAY_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 26000)
+const RELAY_ADDR: Addr = std.net.localhost(26000)
 
 fn peer_addr(n: u16) -> Addr {
-    Addr(ip: V4(0x7f000001u32), port: 26001 + n)
+    std.net.localhost(26001 + n)
 }
 
 // Disjoint-field helpers on Peer so mutating `rig.peers[i]` never double-borrows `rig.peers[i]`.

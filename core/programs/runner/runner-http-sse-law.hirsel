@@ -324,7 +324,7 @@ fn sse_law_start_place(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Ta
     frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
     (), RegisterError]]) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]],
     LocalHttpFront) waits {
-    let addr = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let addr = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let mut cfg = http_law_config()

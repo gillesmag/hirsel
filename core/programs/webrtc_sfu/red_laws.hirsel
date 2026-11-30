@@ -204,11 +204,11 @@ fn red_steps_down_on_a_clean_leg() -> Result[(), router.RouterError] {
 }
 
 // ---- Law (b): bursty loss over sim.udp ----
-const RED_RX: Addr = Addr(ip: V4(0x0a000002), port: 5004)
+const RED_RX: Addr = Addr(ip: V4(10, 0, 0, 2), port: 5004)
 
-const PLAIN_RX: Addr = Addr(ip: V4(0x0a000003), port: 5004)
+const PLAIN_RX: Addr = Addr(ip: V4(10, 0, 0, 3), port: 5004)
 
-const SFU_TX: Addr = Addr(ip: V4(0x0a000001), port: 5004)
+const SFU_TX: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5004)
 
 const RED_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
 

@@ -84,7 +84,7 @@ fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, 
     (), ()] waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let listen = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let mut small = managed_settings(dir, clock, random, tasks, net, listen, stop)
     small.sizes.limits = Some(store.small_place_limits())

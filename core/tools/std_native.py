@@ -292,7 +292,7 @@ def wrapper(case, port=None, metering=False):
     if case.argv is not None:
         call = call.replace('(args', '(native_args', 1).replace(', env', ', native_env', 1)
     if port is not None:
-        address = f'Addr(ip: V4(2130706433u32), port: {port}u16)'
+        address = f'Addr(ip: V4(127, 0, 0, 1), port: {port}u16)'
         call = call.replace('(https)', f'(native_net,native_clock,{address},token,native_out,native_err)')
     if port is not None or case.argv is not None:
         return f'\npub fn native_contract({parameters})->Result[(),Exit]{effect} {{\nif {call} == {case.expected} {{Ok(())}} else {{Error(Exit(status: 1))}}\n}}\n'

@@ -1,6 +1,6 @@
-const OTHER_IP: Addr = Addr(ip: V4(0x7f000002u32), port: 24101)
+const OTHER_IP: Addr = Addr(ip: V4(127, 0, 0, 2), port: 24101)
 
-const OTHER_PORT: Addr = Addr(ip: V4(0x7f000001u32), port: 24103)
+const OTHER_PORT: Addr = std.net.localhost(24103)
 
 /// 10 s in nanoseconds: QUIC-4's Retry token lifetime.
 const TEN_S: u64 = 10000000000

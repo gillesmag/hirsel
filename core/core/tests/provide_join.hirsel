@@ -15,12 +15,12 @@ fn net_connect(mut s: Served[NetOp], id: u64) -> bool waits {
         Some(take call) => {
             let op = match provide.net_op(call) {
                 Connect(addr, ..) => addr.port == 443 && match addr.ip {
-                    V4(x) => x == 2130706433,
+                    V4(127, 0, 0, 1) => true,
                     _ => false
                 },
                 _ => false
             }
-            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(2130706433), port: 443)))
+            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: 443)))
         },
         None => false
     }
@@ -100,7 +100,7 @@ fn net_quiet(mut s: Served[NetOp]) -> bool waits {
 
 // Joins the read half of one dialed socket to the write half of another.
 fn crossed_client(take n: Net) -> bool waits {
-    let at = Addr(ip: V4(2130706433), port: 443)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 443)
     let first = result.unwrap(host.connect(n, at, Never))
     let second = result.unwrap(host.connect(n, at, Never))
     let (r1, w1) = net.split(take first)
@@ -144,7 +144,7 @@ fn net_join_crossed(tasks: Tasks) -> bool waits {
 
 // Joins the two halves tls.connect returns.
 fn tls_join_client(take n: Net) -> bool waits {
-    let at = Addr(ip: V4(2130706433), port: 443)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 443)
     let socket = result.unwrap(host.connect(n, at, Never))
     let none: List[String] = list.new()
     let (r, w, _) = result.unwrap(tls.connect(n, take socket, "alpha.test", System, none, Never))

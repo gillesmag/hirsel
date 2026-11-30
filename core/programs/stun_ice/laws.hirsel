@@ -39,9 +39,10 @@ fn short_key() -> Bytes {
 
 const TX: stun_ice.Transaction = stun_ice.Transaction(high: 0xb7e7a701, low: 0xbc34d686fa87dfae)
 
-const IP4: Addr = Addr(ip: V4(0xc0000201), port: 32853)
+const IP4: Addr = Addr(ip: V4(192, 0, 2, 1), port: 32853)
 
-const IP6: Addr = Addr(ip: V6(0x20010db812345678, 0x0011223344556677), port: 32853)
+const IP6: Addr = Addr(ip: V6(0x2001, 0xdb8, 0x1234, 0x5678, 0x11, 0x2233, 0x4455, 0x6677),
+    port: 32853)
 
 fn long_key_vector(mut scratch: Bytes) -> Result[(), stun_ice.Error] {
     let packet = long_sha1()
@@ -131,10 +132,10 @@ fn binding_vectors() -> Result[(), stun_ice.Error] {
         !v4.fingerprint || !v6.fingerprint {
         fail("RFC 5769 Binding response addresses")
     }
-    if let V4(0xc0000201) = a4.ip {} else {
+    if let V4(192, 0, 2, 1) = a4.ip {} else {
         fail("RFC 5769 IPv4 bytes")
     }
-    if let V6(0x20010db812345678, 0x0011223344556677) = a6.ip {} else {
+    if let V6(0x2001, 0xdb8, 0x1234, 0x5678, 0x11, 0x2233, 0x4455, 0x6677) = a6.ip {} else {
         fail("RFC 5769 IPv6 bytes")
     }
     let _ = stun_ice.verify(long_sha1(), md5_key(), mut scratch)?
@@ -233,8 +234,8 @@ fn answer(mut agent: stun_ice.Lite, mut socket: UdpSocket, base: Addr, clock: Cl
 @test
 fn lite_nat_rebinding(tasks: Tasks) -> Result[(), stun_ice.IceError] waits {
     let local = stun_ice.credentials(b"lite", b"LocalPassword1234567890")?
-    let base = Addr(ip: V4(0xc0000201), port: 40000)
-    let peer_ip = V4(0xc633640c)
+    let base = Addr(ip: V4(192, 0, 2, 1), port: 40000)
+    let peer_ip = V4(198, 51, 100, 12)
     let mut bases: List[stun_ice.Local] = list.new()
     list.push(mut bases, stun_ice.Local(component: 1, base: base))
     let mut agent = stun_ice.lite(take local, take bases)?
@@ -351,11 +352,11 @@ fn triggered_success() -> Bytes {
     b"\x01\x01\x00\x2c\x21\x12\xa4\x42\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xc9\x00\x20\x00\x08\x00\x01\x81\x3a\xe1\x12\xa6\x4b\x00\x08\x00\x14\x5f\xd6\xd5\x80\x89\x74\x42\x61\xde\xcf\x7e\x57\x38\x23\x77\xb2\x57\xb6\xc3\x7a\x80\x28\x00\x04\xd8\xe4\x23\xa3"
 }
 
-const BASE: Addr = Addr(ip: V4(0xc0000201), port: 40000)
+const BASE: Addr = Addr(ip: V4(192, 0, 2, 1), port: 40000)
 
-const PEER_A: Addr = Addr(ip: V4(0xc633640c), port: 46000)
+const PEER_A: Addr = Addr(ip: V4(198, 51, 100, 12), port: 46000)
 
-const PEER_B: Addr = Addr(ip: V4(0xc633640c), port: 46100)
+const PEER_B: Addr = Addr(ip: V4(198, 51, 100, 12), port: 46100)
 
 fn entropy(id: u64) -> stun_ice.Entropy {
     stun_ice.Entropy(transaction: stun_ice.Transaction(high: 0, low: id), jitter: 0)
@@ -399,7 +400,7 @@ fn expect_reply(action: stun_ice.Receive, out: Bytes, expected: Bytes) {
 
 fn selected(agent: stun_ice.Agent, now: u64) -> bool {
     if let Some(route) = stun_ice.full_selected(agent, 1, now) {
-        if let V4(0xc0000209) = route.mapped.ip {} else {
+        if let V4(192, 0, 2, 9) = route.mapped.ip {} else {
             fail("lost the peer-reflexive local address")
         }
         if route.path.peer.port != 46100 || route.mapped.port != 41000 {
@@ -518,8 +519,8 @@ fn controlled_nomination(mut output: Bytes, mut scratch: Bytes) -> Result[(), st
 @test
 fn lite_peer_signaling() -> Result[(), stun_ice.IceError] {
     let local = stun_ice.credentials(b"lite", b"LocalPassword1234567890")?
-    let second = Addr(ip: V6(0x20010db800000000, 1), port: 40001)
-    let remote = Addr(ip: V6(0x20010db800000000, 2), port: 46001)
+    let second = Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), port: 40001)
+    let remote = Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 2), port: 46001)
     let mut bases: List[stun_ice.Local] = list.new()
     list.push(mut bases, stun_ice.Local(component: 1, base: BASE))
     list.push(mut bases, stun_ice.Local(component: 2, base: second))
@@ -689,8 +690,8 @@ fn stun_round_gen() -> std.prop.Gen[StunRoundDraw] {
         }
         StunRoundDraw(method: int.narrow(std.prop.below(mut src, 4096)), class,
             tx: stun_ice.Transaction(high: int.truncate(std.prop.word(mut src)), low: std.prop.word(
-            mut src)), addr: Addr(ip: V4(int.truncate(std.prop.word(mut src))), port: int.truncate(
-            std.prop.word(mut src))), nonce: take nonce)
+            mut src)), addr: Addr(ip: std.net.from_v4_bits(int.truncate(std.prop.word(mut src))),
+            port: int.truncate(std.prop.word(mut src))), nonce: take nonce)
     }, show_stun_round)
 }
 

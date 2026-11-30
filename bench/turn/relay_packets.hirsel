@@ -11,9 +11,9 @@ const UNIX: u64 = 1700000000
 
 const NOW: turn.Now = turn.Now(mono_ns: 1000000000, unix_s: UNIX)
 
-const SERVER: Addr = Addr(ip: V4(0xc6336464), port: 3478)
+const SERVER: Addr = Addr(ip: V4(198, 51, 100, 100), port: 3478)
 
-const PEER: Addr = Addr(ip: V4(0xc6336401), port: 9000)
+const PEER: Addr = Addr(ip: V4(198, 51, 100, 1), port: 9000)
 
 fn number(argv: Args, index: u64) -> u64 {
     let Some(value) = args.get(argv, index) else {
@@ -43,13 +43,13 @@ fn copy_of(b: Bytes) -> Bytes {
 /// Client i's address, from 11.0.0.0 up; only peers pass the policy, so any address will do.
 fn client_addr(i: u64) -> Addr {
     let low: u32 = int.narrow(i)
-    Addr(ip: V4(0x0b000000 + low), port: 40000)
+    Addr(ip: std.net.from_v4_bits(0x0b000000 + low), port: 40000)
 }
 
 fn pool_addr(i: u64) -> Addr {
     let p: u16 = int.narrow(49152 + i % 16000)
     let high: u32 = int.narrow(i / 16000)
-    Addr(ip: V4(0xc6336464 + high), port: p)
+    Addr(ip: std.net.from_v4_bits(0xc6336464 + high), port: p)
 }
 
 /// One request/response round trip for every request the client has queued.
@@ -110,8 +110,8 @@ pub fn main(out: Stdout, argv: Args, rnd: Random) -> Result[(), Exit] waits {
     c.challenge_per_s = 65535
     c.derive_per_source_s = 65535
     let mut allow: List[turn.Allow] = list.new()
-    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(0xc6336400), bits: 24), ports_lo: 1,
-        ports_hi: 65535))
+    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(198, 51, 100, 0), bits: 24),
+        ports_lo: 1, ports_hi: 65535))
     c.policy.allow = take allow
     let mut pool: List[Addr] = list.with_capacity(allocations)
     for i in 0u64 .. allocations {

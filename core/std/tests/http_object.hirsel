@@ -139,7 +139,7 @@ type Harness {
 
 fn front(n: Net, c: Clock, tasks: Tasks, client: object.Client, mut held: List[Task[()]]) ->
     Addr waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let job = BlobJob(listener: take listener, clock: c, tasks, opener: object.opener(client))
     list.push(mut held, task.spawn(tasks, bytes 4194304, take job, serve_blobs))
     address
@@ -148,7 +148,7 @@ fn front(n: Net, c: Clock, tasks: Tasks, client: object.Client, mut held: List[T
 // The simulated bucket holding object_bytes() at "blob", and the route in
 // front of it.
 fn harness(n: Net, c: Clock, tasks: Tasks) -> Harness waits {
-    let (listener, store_at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, store_at) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let bucket = sim.s3.Loopback(bucket: string.from("bucket"), access_key: string.from(ACCESS_KEY),
         aws_region: string.from("us-east-1"), root: root(), exists_status: 412, max_body: 65536)
     let mut held: List[Task[()]] = list.with_capacity(2)
@@ -357,7 +357,7 @@ fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
 // lease and the 150 ms allowance for one output unit.
 // expect: run http_object_source_range_length(network) = true
 fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks), serve_local_source)
     let wire = exchange(n, c, address, request("/blob", "Range: bytes=500-999\r\n"))
     let _ = task.cancel_join(take server)
@@ -459,7 +459,7 @@ fn http_object_conditions(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // the store, so the listener is watched.
 // expect: run http_object_denied(network) = true
 fn http_object_denied(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let (listener, store_at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, store_at) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut idle = take listener
     let client = object_client(n, c, tasks, store_at)
     let mut held: List[Task[()]] = list.with_capacity(1)
@@ -562,7 +562,7 @@ fn flood_store(take job: FloodJob) waits {
 // whatever the object's size. When the client reads, all 4096 arrive.
 // expect: run http_object_backpressure(network) = true
 fn http_object_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let (listener, store_at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, store_at) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let mut held: List[Task[()]] = list.with_capacity(2)
     list.push(mut held, task.spawn(tasks, bytes 262144, FloodJob(listener: take listener, clock: c,

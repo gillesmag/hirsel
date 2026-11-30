@@ -2,7 +2,8 @@
 
 `Socket`, `ReadHalf`, `WriteHalf` and `Listener` are mechanical resources of
 logical size 8. They are `send`, move-only and never `shareable`.
-`Ip = V4(u32) | V6(u64, u64)` uses numeric network-order address values;
+`Ip = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)`
+stores IPv4 octets or IPv6 groups in network order, most significant first.
 `Addr { ip: Ip, port: u16 }` has no resolver or scope id.
 `Until = Never | At(Clock, u64)` names an absolute monotonic deadline.
 

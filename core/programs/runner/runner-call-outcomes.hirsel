@@ -40,8 +40,8 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
     let run = scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         match args.get(a, 0u64) {
             Some(mode) if mode == "clean" => {
-                let settings = managed_settings(d, c, r, tasks, n, Addr(ip: V4(0x7f000001u32),
-                    port: 0u16), runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+                let settings = managed_settings(d, c, r, tasks, n, std.net.localhost(0u16),
+                    runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
                 let ended = runner.operate(take settings, take stop, result.unwrap(
                     runner.status_root()), None) ?=> Start
                 Ok(ended)

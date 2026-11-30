@@ -175,7 +175,7 @@ fn recovery_servers(take job: RecoveryServers) waits {
         arg_max: 1024u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(registered, head, post_to, clock,
         tasks, relay_config))
-    let address = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let address = std.net.localhost(0u16)
     let (take ws_listener, ws_address) = result.unwrap(host.listen(net, address, 8u16))
     let (take http_listener, http_address) = result.unwrap(host.listen(net, address, 8u16))
     let ws = task.spawn(tasks, bytes 33554432u64, RecoveryWs(listener: take ws_listener,

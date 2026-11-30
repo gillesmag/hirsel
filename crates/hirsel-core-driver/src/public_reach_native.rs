@@ -5,7 +5,7 @@
 #[test]
 fn cli_replays_public_reach() {
     const PROGRAM: &str = r#"pub fn main(n: Net) -> Result[(), Exit] waits {
-    match host.connect(n, Addr(ip: V4(167772161u32), port: 5432), Never) {
+    match host.connect(n, Addr(ip: V4(10, 0, 0, 1), port: 5432), Never) {
         Error(Denied) => {},
         Error(_) => return Error(Exit(status: 31)),
         Ok(s) => {

@@ -45,7 +45,7 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
         Error(err) => return Error(Key(err)),
     }
     let mut names: List[std.x509_build.San] = list.with_capacity(1)
-    match std.net.parse_ip(string.as_bytes(name)) {
+    match std.net.parse_ip(name) {
         Ok(ip) => list.push(mut names, Address(ip)),
         Error(_) => list.push(mut names, Dns(string.from(name))),
     }

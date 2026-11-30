@@ -52,7 +52,7 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     result.unwrap(host.close(take f))
     let mut identities: List[std.https.Identity] = list.new()
     list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "127.0.0.1", names(Address(
-        V4(2130706433))))))
+        V4(127, 0, 0, 1))))))
     list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "localhost", names(Dns(
         "localhost")))))
     list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "api.test", names(Dns(
@@ -64,7 +64,7 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     list.push(mut identities, std.https.Identity(names: take wrong, chain: take chain,
         key: take key))
     let tls = option.unwrap(std.https.server(take identities))
-    let ip = V4(2130706433)
+    let ip = V4(127, 0, 0, 1)
     let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: ip, port: 0), 8))
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
@@ -120,7 +120,7 @@ fn client(n: Net, c: Clock, d: Dir, out: Stdout, port: u16, name: String) -> Res
     let req = std.http_client.Request(method: "GET", target: "/hello", headers: list.new(),
         body: Fixed(0))
     let deadline = int.saturating_add(host.mono_ns(c), 10000000000u64)
-    let address = Addr(ip: V4(2130706433), port: port)
+    let address = Addr(ip: V4(127, 0, 0, 1), port: port)
     let mut connection = match std.http_client.https(n, address, name, name, Roots(file(d,
         "ca.pem")), c, req, deadline) {
         Ok(take k) => take k,

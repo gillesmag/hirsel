@@ -1,11 +1,11 @@
 // SFU cascade laws (docs/spec/sfu_cascade.md, K1-K10).
 // Slice KS1: Law K9 (`unpinned_node_refused`), plus link control, room streams,
 // canonical RTP rewrite, layer announcement, MTU floor and `sim_directory`.
-const K_HOME_ADDR: Addr = Addr(ip: V4(0x0a010001), port: 4500)
+const K_HOME_ADDR: Addr = Addr(ip: V4(10, 1, 0, 1), port: 4500)
 
-const K_EDGE_ADDR: Addr = Addr(ip: V4(0x0a010002), port: 4501)
+const K_EDGE_ADDR: Addr = Addr(ip: V4(10, 1, 0, 2), port: 4501)
 
-const K_ROGUE_ADDR: Addr = Addr(ip: V4(0x0a010003), port: 4502)
+const K_ROGUE_ADDR: Addr = Addr(ip: V4(10, 1, 0, 3), port: 4502)
 
 const K_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1792)
 
@@ -417,7 +417,7 @@ fn cascade_path_case(tasks: Tasks, limits: cascade.LinkLimits) -> Result[(), ()]
 }
 
 // ---- K9: a listed node's `Hello` is bound to its own certificate ----
-const K9B_HOME_ADDR: Addr = Addr(ip: V4(0x0a010011), port: 4510)
+const K9B_HOME_ADDR: Addr = Addr(ip: V4(10, 1, 0, 17), port: 4510)
 
 const K9B_END: u64 = 3000 * MS
 
@@ -547,9 +547,9 @@ fn listed_node_hello_bound_to_pin(tasks: Tasks) -> Result[(), ()] waits {
     let a_id = cascade.node_id(b"node-a-k9b")
     let b_id = cascade.node_id(b"node-b-k9b")
     cascade.register_node(mut dir, home_id, K9B_HOME_ADDR, single_pin(clone(home_pin)))
-    cascade.register_node(mut dir, a_id, Addr(ip: V4(0x0a010012), port: 4511), single_pin(
+    cascade.register_node(mut dir, a_id, Addr(ip: V4(10, 1, 0, 18), port: 4511), single_pin(
         take a_pin))
-    cascade.register_node(mut dir, b_id, Addr(ip: V4(0x0a010013), port: 4512), single_pin(
+    cascade.register_node(mut dir, b_id, Addr(ip: V4(10, 1, 0, 19), port: 4512), single_pin(
         take b_pin))
     // A, with its own certificate, claims to be B.
     let mut impersonate: Bytes = list.new()
@@ -573,7 +573,7 @@ fn listed_node_hello_bound_to_pin(tasks: Tasks) -> Result[(), ()] waits {
     list.push(mut scripts, take twice)
     let mut n = 0u64
     for take sc in take scripts {
-        let addr = Addr(ip: V4(0x0a010020u32 + int.narrow(n)), port: 4520)
+        let addr = Addr(ip: V4(10, 1, 0, int.narrow(32 + n)), port: 4520)
         let (take s, _) = result.unwrap(host.udp_bind(vnet, addr, K_SOCKET))
         list.push(mut raws, task.spawn(tasks, bytes 8388608, K9RawPlan(clock: clock, socket: take s,
             key: secret.share(ak), cert: clone(ac), home_addr: K9B_HOME_ADDR, home_pin: clone(

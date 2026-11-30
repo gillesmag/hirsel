@@ -254,8 +254,7 @@ fn stored_counter(request: std.http.Request, scratch: Region, mut out: std.http.
 
 pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir: Dir,
     random: Random) -> Result[(), Exit] waits {
-    let (place_listener, place_address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0), 128))
+    let (place_listener, place_address) = result.unwrap(host.listen(net, std.net.localhost(0), 128))
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1)
     let job = PlaceJob(dir: dir, clock: clock, random: random, tasks: tasks,
         listener: take place_listener, ready: take ready, err: err)
@@ -269,8 +268,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
         body_ms: 30000, handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000,
         drain_max: 65536, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0,
         lease: std.stream.DEFAULT_LEASE)
-    let (listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0),
-        128))
+    let (listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 128))
     let mut line = string.from("LISTEN 127.0.0.1:")
     string.push_u64(mut line, int.widen(address.port))
     string.push_char(mut line, '\n')

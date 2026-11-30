@@ -293,8 +293,7 @@ fn reply_law_http(mut rig: W3cRig, net: Net, clock: Clock, random: Random, tasks
         fail("reply law relay did not join")
     }
     let mut tells = take reserved
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 8u16))
     let serving = task.spawn(tasks, bytes 4194304u64, (take listener, take endpoint, clock, random,
         tasks), fn(take args: (Listener, Relay, Clock, Random, Tasks)) waits {
         let (take incoming, take relay, time, rng, jobs) = take args

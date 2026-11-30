@@ -1,9 +1,9 @@
 // T8's HTTP/3 rows. Two quic endpoints exchange datagrams in memory; a side is either a
 // webtransport Endpoint or a raw quic peer whose HTTP/3 bytes are written by hand from the
 // RFCs, so a hostile or minimal peer says exactly what the row needs.
-const CLIENT_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24201)
+const CLIENT_ADDR: Addr = std.net.localhost(24201)
 
-const SERVER_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24202)
+const SERVER_ADDR: Addr = std.net.localhost(24202)
 
 /// A raw client's control stream: type 0x00, then SETTINGS (0x04, 7 bytes) with
 /// SETTINGS_H3_DATAGRAM (0x33) 1 and SETTINGS_WT_ENABLED (0x20b8933b, the 4-byte varint

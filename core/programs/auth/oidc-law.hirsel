@@ -26,7 +26,7 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                 }
                 let mut ip: Bytes = list.with_capacity(17)
                 list.fill(mut ip, 13, 0u8)
-                list.put_word_be(mut ip, 0x7f000001u32)
+                list.append(mut ip, b"\x7f\x00\x00\x01")
                 let _ = provide.fill(mut service, mut c, ip)
                 Count(1)
             },

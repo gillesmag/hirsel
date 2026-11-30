@@ -67,19 +67,6 @@ fn say(out: Stdout, text: String) waits {
     let _ = stdout.write(out, line)
 }
 
-fn parse_addr(text: String) -> Option[Addr] {
-    let Some((ip_s, port_s)) = std.string.split_once(text, ":") else {
-        return None
-    }
-    let Some(ip) = std.ingress_policy.parse_ip(ip_s) else {
-        return None
-    }
-    let Ok(port) = (int.parse(port_s) : Result[u16, ParseError]) else {
-        return None
-    }
-    Some(Addr(ip: ip, port: port))
-}
-
 fn parse_u64_arg(a: Args, idx: u64) -> u64 {
     let Some(v) = args.get(a, idx) else {
         fail("missing integer argument")
@@ -550,7 +537,7 @@ fn run_single(a: Args, dir: Dir, clock: Clock, random: Random, out: Stdout) -> R
 
 fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdout) -> Result[(),
     Exit] waits {
-    let Some(bind_addr) = parse_addr(str_arg(a, 1)) else {
+    let Ok(bind_addr) = std.net.parse_addr(str_arg(a, 1)) else {
         say(out, "invalid bind address")
         return Error(Exit(status: 2u8))
     }
@@ -645,11 +632,11 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
 
 fn run_edge(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdout) -> Result[(),
     Exit] waits {
-    let Some(bind_addr) = parse_addr(str_arg(a, 1)) else {
+    let Ok(bind_addr) = std.net.parse_addr(str_arg(a, 1)) else {
         say(out, "invalid bind address")
         return Error(Exit(status: 2u8))
     }
-    let Some(home_addr) = parse_addr(str_arg(a, 2)) else {
+    let Ok(home_addr) = std.net.parse_addr(str_arg(a, 2)) else {
         say(out, "invalid home address")
         return Error(Exit(status: 2u8))
     }

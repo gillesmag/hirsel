@@ -83,10 +83,8 @@ fn front_listener_valid(listen: String) -> bool {
             let host = string.slice(endpoint, span.start, span.end)
             host != "0.0.0.0" && front_name_valid(host)
         },
-        Some(Ip6(span)) => match std.net.parse_ip(list.slice(string.as_bytes(endpoint), span.start,
-            span.end)) {
-            Ok(V6(0u64, 0u64)) => false,
-            Ok(_) => true,
+        Some(Ip6(span)) => match std.net.parse_ip(string.slice(endpoint, span.start, span.end)) {
+            Ok(ip) => ip != std.net.UNSPECIFIED_V6,
             Error(_) => false,
         },
         None => false,
@@ -101,7 +99,7 @@ fn check_front(listen: String, front: operator.Front) -> Result[(), FrontError] 
         return Error(NoNames)
     }
     for name in front.names {
-        let is_ip = match std.net.parse_ip(string.as_bytes(name)) {
+        let is_ip = match std.net.parse_ip(name) {
             Ok(_) => true,
             Error(_) => false,
         }

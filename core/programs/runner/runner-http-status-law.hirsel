@@ -62,8 +62,7 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         b"committed") {} else {
         fail("L14 application supplied a reserved response header")
     }
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let server = task.spawn(tasks, bytes 4194304u64, HttpStatusListener(listener: take listener,
         clock: c, tasks: tasks), http_status_serve)
     // The status route reads only the position; the stream is the law's minted one.

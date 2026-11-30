@@ -6,7 +6,7 @@ fn staged_crash_cut(out: Stdout) waits {
 }
 
 fn staged_crash_addr(port: u16) -> Addr {
-    Addr(ip: V4(2130706433u32), port: port)
+    std.net.localhost(port)
 }
 
 fn staged_crash_accept(n: Net, out: Stdout) -> WriteHalf waits {

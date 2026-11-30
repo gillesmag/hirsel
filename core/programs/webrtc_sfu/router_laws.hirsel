@@ -15,7 +15,7 @@ fn gen_of(id: u64) -> peer.Gen {
 }
 
 fn addr_of(n: u32) -> Addr {
-    Addr(ip: V4(0xc6336400 + n), port: 50000)
+    Addr(ip: V4(198, 51, 100, int.narrow(n)), port: 50000)
 }
 
 // One receiving video section of a subscriber's offer: VP8 on `pt`, RTX on `rtx`

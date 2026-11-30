@@ -130,14 +130,14 @@ pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] {
         return Ok(Need(end))
     }
     let header = if family == 0x11 {
-        let source = Addr(ip: V4(list.word_be(b, 16)), port: list.word_be(b, 24))
-        let destination = Addr(ip: V4(list.word_be(b, 20)), port: list.word_be(b, 26))
+        let source = Addr(ip: net.from_v4_bits(list.word_be(b, 16)), port: list.word_be(b, 24))
+        let destination = Addr(ip: net.from_v4_bits(list.word_be(b, 20)), port: list.word_be(b, 26))
         Header(source: source, destination: destination)
     } else {
-        let source = Addr(ip: V6(list.word_be(b, 16), list.word_be(b, 24)), port: list.word_be(b,
-            48))
-        let destination = Addr(ip: V6(list.word_be(b, 32), list.word_be(b, 40)), port: list.word_be(
-            b, 50))
+        let source = Addr(ip: net.from_v6_bits(list.word_be(b, 16), list.word_be(b, 24)),
+            port: list.word_be(b, 48))
+        let destination = Addr(ip: net.from_v6_bits(list.word_be(b, 32), list.word_be(b, 40)),
+            port: list.word_be(b, 50))
         Header(source: source, destination: destination)
     }
     Ok(Done(header, end))

@@ -140,8 +140,8 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: N_PLACE, on_migrate: Some(migration), schema: code.describe(schema),
             session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
-            3145728u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks,
-            clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+            3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+            random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
             triggers: None, idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
@@ -167,8 +167,8 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: n_place, on_migrate: Some(code.describe(migrate)), schema: code.describe(
             schema), session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
-            3145728u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks,
-            clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+            3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+            random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
             triggers: None, idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
@@ -551,7 +551,7 @@ fn accept(take seed: Accept) -> () waits {
         }
         let low: u16 = int.widen(port[0])
         let high: u16 = int.widen(port[1])
-        let peer = Addr(ip: V4(0x7f000001u32), port: low | (high << 8))
+        let peer = std.net.localhost(low | (high << 8))
         let socket = result.unwrap(std.net.accept_from(mut l, peer, Never))
         let lease = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let up = result.unwrap(std.wsock.server(take socket, take lease, peer.ip, list.new(),
@@ -574,8 +574,7 @@ fn accept(take seed: Accept) -> () waits {
 
 fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, tasks: Tasks, n: Net,
     input: Stdin, out: Stdout, sessions: u64) -> Result[(), runner.OpenError] waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
-        16u16))
+    let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut port = string.from("PORT ")
     string.push_u64(mut port, int.widen(address.port))
     result.unwrap(stdout.write(out, port))
@@ -629,7 +628,7 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
             list.push(mut keys, body_key(body))
         }
         let until: Until = At(c, int.saturating_add(host.mono_ns(c), 5000000000u64))
-        let socket = result.unwrap(host.connect(n, Addr(ip: V4(0x7f000001u32), port: port), until))
+        let socket = result.unwrap(host.connect(n, std.net.localhost(port), until))
         let source = result.unwrap(net.local_addr(socket))
         let mut message = string.from("PEER ")
         string.push_u64(mut message, int.widen(source.port))
@@ -805,8 +804,8 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         d), sizes: clone(existing.settings), selection: take chosen, place: placing,
         n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema),
         session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c,
-        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+        listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
         runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
         triggers: None, idle: None)
     let installing = match settings.selection {
@@ -928,10 +927,10 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         take supplied_store
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(
         code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
-        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
-        lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()),
-        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64,
+        grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
     let allowance = deadline_disk_bytes(config)
     let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
         status), watch: take watch)

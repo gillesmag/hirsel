@@ -102,8 +102,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     let pending = result.unwrap(std.wsock.pending(config.socket))
     let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 1u16))
+    let (take listening, address) = result.unwrap(host.listen(network, std.net.localhost(0u16),
+        1u16))
     let mut listener = take listening
     let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
         config.socket.upgrade_ms))

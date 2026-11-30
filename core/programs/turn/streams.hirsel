@@ -80,16 +80,14 @@ type Conn {
 /// The source table's prefix, compared exactly: the IPv4 /32 or the IPv6 /64, an
 /// IPv4-mapped address as IPv4.
 fn source_prefix(a: Addr) -> (u64, u64) {
-    match a.ip {
-        V4(ip) => {
-            let wide: u64 = int.widen(ip)
-            (4u64, wide)
-        },
-        V6(high, low) => if high == 0 && (low >> 32) == 0xffff {
-            (4u64, low & 0xffffffff)
-        } else {
-            (6u64, high)
-        },
+    if let Some(ip) = std.net.v4_bits(a.ip) {
+        return (4u64, int.widen(ip))
+    }
+    let (high, low) = option.unwrap(std.net.v6_bits(a.ip))
+    if high == 0 && (low >> 32) == 0xffff {
+        (4u64, low & 0xffffffff)
+    } else {
+        (6u64, high)
     }
 }
 

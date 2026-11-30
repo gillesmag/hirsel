@@ -18,10 +18,8 @@ fn b1_emit(out: Stdout, prefix: String, value: u64) waits {
 fn b1_accept(mut listener: Listener, err: Stderr) -> (Socket, Addr) waits {
     loop {
         let (socket, peer) = result.unwrap(host.accept(mut listener, Never))
-        if let V4(ip) = peer.ip {
-            if ip == 0x7f000002u32 {
-                return (take socket, peer)
-            }
+        if peer.ip == V4(127, 0, 0, 2) {
+            return (take socket, peer)
         }
         let _ = take socket
         result.unwrap(stderr.write(err, "skipped unexpected loopback connection\n"))
@@ -36,7 +34,7 @@ pub fn b1_main(n: Net, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] w
         body_ms: 30000, handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000,
         drain_max: 65536, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0,
         lease: std.stream.DEFAULT_LEASE)
-    let addr = Addr(ip: V4(0x7f000001u32), port: 0)
+    let addr = net.localhost(0)
     let (listener, bound_addr) = result.unwrap(host.listen(n, addr, 1))
     let port: u64 = int.widen(bound_addr.port)
     b1_emit(out, "LISTEN 127.0.0.1:", port)

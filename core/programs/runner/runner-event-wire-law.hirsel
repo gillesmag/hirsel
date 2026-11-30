@@ -217,8 +217,7 @@ fn event_law_net(take args: (Served[NetOp], Clock)) waits {
 
 fn event_stream_pair(link: Net, time: Clock, config: std.wsock.Config, space: u64) -> (
     std.wsock.Upgraded, ReadHalf, WriteHalf) waits {
-    let (take listening, addr) = result.unwrap(host.listen(link, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 1u16))
+    let (take listening, addr) = result.unwrap(host.listen(link, std.net.localhost(0u16), 1u16))
     let mut listener = take listening
     let (take input, take output) = net.split(result.unwrap(host.connect(link, addr, Never)))
     let mut reader = take input
@@ -356,7 +355,7 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (to_pub, _inbox) = publisher_channel(1u64, RowsOnly)
     let mut work = wire_work()
-    let _ = result.unwrap(wire_step(mut service.context, mut work, WAttach(V4(0x7f000001u32),
+    let _ = result.unwrap(wire_step(mut service.context, mut work, WAttach(std.net.LOCALHOST_V4,
         take owner, take to_pub)))
     wire_law_open(mut service.context, law_caller(1u64))
     wire_know(mut service.context, reg, query_key(code.describe(q1)))

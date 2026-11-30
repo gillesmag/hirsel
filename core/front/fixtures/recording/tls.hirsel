@@ -1,11 +1,13 @@
 pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {
-    let peer = Addr(ip: V4(2130706433u32), port: 12345u16)
-    let child = result.unwrap(net.narrow(n, one_rule(Tls(names: "alpha.test", ports: (peer.port, peer.port), trust: SystemPin))))
+    let peer = Addr(ip: V4(127, 0, 0, 1), port: 12345u16)
+    let child = result.unwrap(net.narrow(n, one_rule(Tls(names: "alpha.test", ports: (peer.port,
+        peer.port), trust: SystemPin))))
     let socket = result.unwrap(host.connect(n, peer, Never))
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, "h2")
     list.push(mut alpn, "http/1.1")
-    let (reader, writer, handshake) = result.unwrap(tls.connect(child, take socket, "ALPHA.TEST.", System, alpn, Never))
+    let (reader, writer, handshake) = result.unwrap(tls.connect(child, take socket, "ALPHA.TEST.",
+        System, alpn, Never))
     let mut read = take reader
     let mut write = take writer
     let prefix = string.into_bytes("GET / HTTP/1.1\r\n")
@@ -23,7 +25,7 @@ pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {
         None => return Error(Exit(status: 3)),
     }
     let (a, b, c, d) = handshake.peer
-    for word in [a, b, c, d] {
+    for word in[a, b, c, d] {
         string.push_char(mut text, ' ')
         string.push_u64(mut text, word)
     }

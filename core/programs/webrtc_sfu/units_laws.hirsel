@@ -1,9 +1,9 @@
 // ---- RTC-5 units and RTC-7's fence across them (W14) ----
-const U0: Addr = Addr(ip: V4(0xc0000201), port: 6000)
+const U0: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6000)
 
-const U1: Addr = Addr(ip: V4(0xc0000201), port: 6001)
+const U1: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6001)
 
-const U2: Addr = Addr(ip: V4(0xc0000201), port: 6002)
+const U2: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6002)
 
 // The last payload byte of each publisher's packets, which RTC-5 forwards unchanged.
 const MARK_P: u8 = 0xa1

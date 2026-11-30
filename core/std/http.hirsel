@@ -2388,14 +2388,14 @@ fn valid_config(cfg: Config) -> bool {
 }
 
 fn source_key(ip: Ip) -> (u64, u64, u64) {
-    match ip {
-        V4(lo) => (4u64, 0u64, int.widen(lo)),
-        V6(hi, lo) => if hi == 0 && lo >> 32 == 65535 {
-            let v4: u32 = int.truncate(lo)
-            (4u64, 0u64, int.widen(v4))
-        } else {
-            (6u64, hi, lo)
-        },
+    if let Some(bits) = net.v4_bits(ip) {
+        return (4u64, 0u64, int.widen(bits))
+    }
+    let (hi, lo) = option.unwrap(net.v6_bits(ip))
+    if hi == 0 && lo >> 32 == 65535 {
+        (4u64, 0u64, lo & 0xffffffff)
+    } else {
+        (6u64, hi, lo)
     }
 }
 

@@ -69,10 +69,9 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     }, selection: selection, place: code.describe(bucket_place), n_place: 524288u64,
         on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
         max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
-        Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-        runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-        triggers: None, idle: None))
+        std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()),
+        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None))
 }
 
 fn say(out: Stdout, take line: String) waits {
@@ -82,8 +81,7 @@ fn say(out: Stdout, take line: String) waits {
 }
 
 fn bucket_sim(key: Secret, c: Clock, n: Net, out: Stdout) -> Result[(), Exit] waits {
-    let (take listener, at) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
-        64u16))
+    let (take listener, at) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
     let mut line = string.from("PORT ")
     string.push_u64(mut line, int.widen(at.port))
     say(out, take line)
@@ -356,9 +354,9 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
             }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
                 on_migrate: Some(code.describe(migrate)), schema: code.describe(schema),
                 session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-                1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
-                tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-                grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+                1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+                random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+                runner_fixtures.ingress.binding()), grants: Some(
                 runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
             let ended = runner.operate_report(take config, take stopping, result.unwrap(
                 runner.status_root()), None, errors) ?=> Start

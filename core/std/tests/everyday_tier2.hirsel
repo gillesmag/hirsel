@@ -47,14 +47,15 @@ fn prefixes_mask_and_compare_by_family() -> bool {
     net.push_prefix(mut out, a)
     net.push_prefix(mut out, c)
     net.push_prefix(mut out, d)
-    net.push_ip(mut out, V6(0, 0xffffc0000280))
-    net.push_ip(mut out, V6(0x2001000000000001, 0x0000000000020003))
+    net.push_ip(mut out, V6(0, 0, 0, 0, 0, 0xffff, 0xc000, 0x280))
+    net.push_ip(mut out, V6(0x2001, 0, 0, 1, 0, 0, 2, 3))
     out == "2001:db8:0:0:8000::/65192.0.2.0/240.0.0.0/0::ffff:192.0.2.1282001::1:0:0:2:3" &&
-        net.network(a) == V6(0x20010db800000000, 0x8000000000000000) && net.contains(a, V6(
-        0x20010db800000000, 0xffffffffffffffff)) && !net.contains(a, V6(0x20010db800000000,
-        0x7fffffffffffffff)) && net.overlaps(a, b) && net.overlaps(b, a) && net.overlaps(c, d) &&
-        !net.overlaps(a, d) && !net.contains(c, V6(0, 0xffffc0000280)) && net.parse_prefix(
-        "192.0.2.1/33") == None && net.parse_prefix("::/129") == None
+        net.network(a) == V6(0x2001, 0xdb8, 0, 0, 0x8000, 0, 0, 0) && net.contains(a, V6(0x2001,
+        0xdb8, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff)) && !net.contains(a, V6(0x2001, 0xdb8, 0, 0,
+        0x7fff, 0xffff, 0xffff, 0xffff)) && net.overlaps(a, b) && net.overlaps(b, a) &&
+        net.overlaps(c, d) && !net.overlaps(a, d) && !net.contains(c, V6(0, 0, 0, 0, 0, 0xffff,
+        0xc000, 0x280)) && net.parse_prefix("192.0.2.1/33") == None && net.parse_prefix("::/129") ==
+        None
 }
 
 // Hand-derived headers and RFC 2045 quoted pairs.

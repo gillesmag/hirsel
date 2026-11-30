@@ -62,7 +62,7 @@ fn request_config() -> http.Config {
 fn listen_requests[S: shareable + send](n: Net, c: Clock, tasks: Tasks, errors: Stderr,
     take config: http.Config, take routes: router.Builder[S], take state: S) -> (Task[()],
     Addr) waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let job = RequestServer(listener: take listener, clock: c, tasks, errors, config: take config,
         routes: result.unwrap(router.build(take routes)), state: take state)
     let serve: fn(take RequestServer[S]) waits = serve_requests
@@ -158,7 +158,7 @@ fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Respond
     list.push(mut expected, (b"X-Forwarded-For", b"192.0.2.1"))
     list.push(mut expected, (b"x-repeat", b"two"))
     list.push(mut expected, (b"Content-Type", b"application/octet-stream"))
-    let status: u16 = if http.peer_ip(req) == V4(2130706433) && fields == expected {
+    let status: u16 = if http.peer_ip(req) == net.LOCALHOST_V4 && fields == expected {
         204
     } else {
         500
@@ -173,7 +173,7 @@ fn http_peer_and_relay_fields(tasks: Tasks) -> bool waits {
 
 fn peer_and_relay_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = request_config()
-    list.push(mut cfg.ingress, option.unwrap(net.prefix(V4(2130706433), 32)))
+    list.push(mut cfg.ingress, option.unwrap(net.prefix(net.LOCALHOST_V4, 32)))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/relay", router.raw(request_relay_reply)))
     let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
@@ -478,8 +478,7 @@ fn http_file_reply_over_handler_budget(dir: Dir, tasks: Tasks) -> bool waits {
     list.fill(mut data, 4194304, b'x')
     result.unwrap(file.write(dir, "large", data))
     coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
-        let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
-            8))
+        let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
         let (errors, capture) = sim.io.capture_stderr(bytes 4096, None)
         let server = task.spawn(group, bytes 1048576, (take listener, c, group, dir, errors),
             serve_file)
@@ -938,7 +937,7 @@ fn http_waiting_handler_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
         tasks, diagnostic: err), trap_server)
     if !trap_exchange(n, c, addr, b"x") || !trap_exchange(n, c, addr, b"f") || !trap_exchange(n, c,
@@ -1023,7 +1022,7 @@ fn switch_wire(n: Net, c: Clock, addr: Addr, request: Bytes) -> Bytes waits {
 // expect: run http_promoted_trap(network) = true
 fn http_promoted_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (err, capture) = sim.io.capture_stderr(bytes 2048, None)
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
         tasks, diagnostic: err), trap_server)
     let Ok(Error(take chain)) = isolate(explicit_failure) else {
@@ -1138,8 +1137,7 @@ fn http_managed_start_failure(tasks: Tasks) -> bool waits {
         for phase in 0u64 .. 3 {
             let (err, capture) = provide.stderr(bytes 4096, None)
             let log = task.spawn(group, bytes 16384, (take capture, 1u64), collect_lines)
-            let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
-                8))
+            let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
             let server = task.spawn(group, bytes 524288, (take listener, c, group, err, phase),
                 managed_server)
             let wire = exchange(n, c, addr,
@@ -1165,7 +1163,7 @@ fn http_managed_start_failure(tasks: Tasks) -> bool waits {
 // expect: run http_partial_continue_and_cancel(network) = true
 fn http_partial_continue_and_cancel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
         tasks, diagnostic: err), trap_server)
     let request =

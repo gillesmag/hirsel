@@ -510,7 +510,7 @@ fn startup_packet(user: String, database: String) -> Bytes {
 }
 
 fn dial(n: Net, hostname: String, port: u16, until: Until) -> Result[(Socket, Addr), Error] waits {
-    if let Ok(ip) = std.net.parse_ip(string.as_bytes(hostname)) {
+    if let Ok(ip) = std.net.parse_ip(hostname) {
         let address = Addr(ip, port)
         return match host.connect(n, address, until) {
             Ok(take s) => Ok((take s, address)),
@@ -624,7 +624,7 @@ pub fn connect_starttls(net: Net, tls_trust: Trust, config: Config) -> Result[Co
 /// wildcard or a space would name another peer.
 fn valid_host(host: String) -> bool {
     let raw = string.as_bytes(host)
-    if let Ok(_) = std.net.parse_ip(raw) {
+    if let Ok(_) = std.net.parse_ip(host) {
         return true
     }
     let n = list.len(raw)

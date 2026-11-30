@@ -56,9 +56,71 @@ pub fn lookup(n: Net, name: String, until: Until) -> Result[List[Ip], LookupErro
     }
 }
 
-/// Invalid(i) identifies the byte where a numeric IP literal is refused,
+pub const LOCALHOST_V4: Ip = V4(127, 0, 0, 1)
+
+pub const LOCALHOST_V6: Ip = V6(0, 0, 0, 0, 0, 0, 0, 1)
+
+pub const UNSPECIFIED_V4: Ip = V4(0, 0, 0, 0)
+
+pub const UNSPECIFIED_V6: Ip = V6(0, 0, 0, 0, 0, 0, 0, 0)
+
+pub fn localhost(port: u16) -> Addr {
+    Addr(ip: LOCALHOST_V4, port)
+}
+
+pub fn localhost_v6(port: u16) -> Addr {
+    Addr(ip: LOCALHOST_V6, port)
+}
+
+pub fn unspecified(port: u16) -> Addr {
+    Addr(ip: UNSPECIFIED_V4, port)
+}
+
+pub fn unspecified_v6(port: u16) -> Addr {
+    Addr(ip: UNSPECIFIED_V6, port)
+}
+
+fn pack_v4(a: u8, b: u8, c: u8, d: u8) -> u32 {
+    (int.widen(a) : u32) << 24 | (int.widen(b) : u32) << 16 | (int.widen(c) : u32) << 8 | int.widen(
+        d)
+}
+
+fn pack_v6(a: u16, b: u16, c: u16, d: u16) -> u64 {
+    (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
+        int.widen(d)
+}
+
+/// The IPv4 address as a network-order number. None for IPv6.
+pub fn v4_bits(ip: Ip) -> Option[u32] {
+    match ip {
+        V4(a, b, c, d) => Some(pack_v4(a, b, c, d)),
+        _ => None,
+    }
+}
+
+/// The two network-order halves of an IPv6 address, most significant first.
+/// None for IPv4.
+pub fn v6_bits(ip: Ip) -> Option[(u64, u64)] {
+    match ip {
+        V6(a, b, c, d, e, f, g, h) => Some((pack_v6(a, b, c, d), pack_v6(e, f, g, h))),
+        _ => None,
+    }
+}
+
+pub fn from_v4_bits(bits: u32) -> Ip {
+    V4(int.truncate(bits >> 24), int.truncate(bits >> 16), int.truncate(bits >> 8), int.truncate(
+        bits))
+}
+
+pub fn from_v6_bits(high: u64, low: u64) -> Ip {
+    V6(int.truncate(high >> 48), int.truncate(high >> 32), int.truncate(high >> 16), int.truncate(
+        high), int.truncate(low >> 48), int.truncate(low >> 32), int.truncate(low >> 16),
+        int.truncate(low))
+}
+
+/// Invalid(i) identifies the byte where a numeric literal is refused,
 /// or the input length when another byte was required.
-pub type ParseIpError = Invalid(u64)
+pub type ParseIpError: key = Invalid(u64)
 
 fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] {
     let n = list.len(b)
@@ -95,12 +157,15 @@ fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] {
     Ok(address)
 }
 
-/// Parses a whole IPv4 or IPv6 literal in the grammar of Rust's Ipv4Addr
-/// and Ipv6Addr FromStr. IPv4 octets forbid leading zeroes. IPv6 may have
+/// Parses a dotted-quad or an IPv6 literal (RFC 4291 §2.2).
+/// IPv4 octets forbid leading zeroes. IPv6 may have
 /// one :: replacing one or more groups and a trailing dotted IPv4 address.
 /// Alloc: nothing. Cost: O(len). Fails: Invalid(i). Returns mapped addresses as V6.
-/// Ex: `let ip = std.net.parse_ip(string.as_bytes("2001:db8::1"))?`
-pub fn parse_ip(b: Bytes) -> Result[Ip, ParseIpError] {
+pub fn parse_ip(text: String) -> Result[Ip, ParseIpError] {
+    parse_ip_bytes(string.as_bytes(text))
+}
+
+fn parse_ip_bytes(b: Bytes) -> Result[Ip, ParseIpError] {
     let n = list.len(b)
     let mut words: Inline[u16, 8] =[0; 8]
     let mut groups: u64 = 0
@@ -135,7 +200,7 @@ pub fn parse_ip(b: Bytes) -> Result[Ip, ParseIpError] {
             }
             let addr = parse_ipv4(b, start)?
             if groups == 0 && gap == None {
-                return Ok(V4(addr))
+                return Ok(from_v4_bits(addr))
             }
             words[groups] = int.truncate(addr >> 16)
             words[groups + 1] = int.truncate(addr)
@@ -185,15 +250,58 @@ pub fn parse_ip(b: Bytes) -> Result[Ip, ParseIpError] {
             return Error(Invalid(at))
         },
     }
-    let mut hi: u64 = 0
-    let mut lo: u64 = 0
-    for i in 0u64 .. 4u64 {
-        let high: u64 = int.widen(words[i])
-        let low: u64 = int.widen(words[i + 4])
-        hi = (hi << 16) | high
-        lo = (lo << 16) | low
+    Ok(V6(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]))
+}
+
+/// Parses `v4:port` or `[v6]:port`. The port is decimal in 0..65535.
+/// Invalid(i) reports a byte offset in the whole endpoint. Alloc: nothing.
+pub fn parse_addr(text: String) -> Result[Addr, ParseIpError] {
+    let b = string.as_bytes(text)
+    let n = list.len(b)
+    let bracketed = n != 0 && b[0] == b'['
+    let start: u64 = if bracketed {
+        1
+    } else {
+        0
     }
-    Ok(V6(hi, lo))
+    let delimiter: u8 = if bracketed {
+        b']'
+    } else {
+        b':'
+    }
+    let Some(end) = list.find_byte(b, start, n, delimiter) else {
+        return Error(Invalid(n))
+    }
+    let ip = match parse_ip_bytes(list.slice(b, start, end)) {
+        Ok(ip) => ip,
+        Error(Invalid(i)) => return Error(Invalid(start + i)),
+    }
+    let port_separator = if bracketed {
+        if let V4(_, _, _, _) = ip {
+            return Error(Invalid(start))
+        }
+        end + 1
+    } else {
+        end
+    }
+    if port_separator == n || b[port_separator] != b':' {
+        return Error(Invalid(port_separator))
+    }
+    let first = port_separator + 1
+    if first == n {
+        return Error(Invalid(n))
+    }
+    let mut port: u64 = 0
+    for i in first .. n {
+        let Some(digit) = int.ascii_digit(b[i], 10) else {
+            return Error(Invalid(i))
+        }
+        let Some(next) = int.accumulate_digit(port, 10, digit, 65535) else {
+            return Error(Invalid(i))
+        }
+        port = next
+    }
+    Ok(Addr(ip, port: int.narrow(port)))
 }
 
 /// An IPv4 or IPv6 network, with host bits cleared and a family-valid length.
@@ -221,18 +329,19 @@ fn mask64(bits: u8) -> u64 {
 /// Constructs an IP prefix with its host bits cleared. None for an invalid length.
 pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] {
     let address = match ip {
-        V4(addr) => {
+        V4(a, b, c, d) => {
             if bits > 32 {
                 return None
             }
-            V4(addr & mask32(bits))
+            from_v4_bits(pack_v4(a, b, c, d) & mask32(bits))
         },
-        V6(hi, lo) => {
+        V6(a, b, c, d, e, f, g, h) => {
             if bits > 128 {
                 return None
             }
             let high_bits = order.min(bits, 64)
-            V6(hi & mask64(high_bits), lo & mask64(bits - high_bits))
+            from_v6_bits(pack_v6(a, b, c, d) & mask64(high_bits), pack_v6(e, f, g, h) & mask64(
+                bits - high_bits))
         },
     }
     Some(Prefix(address, bits))
@@ -246,7 +355,7 @@ pub fn parse_prefix(text: String) -> Option[Prefix] {
     let Ok(bits) = (int.parse(length) : Result[u8, ParseError]) else {
         return None
     }
-    let Ok(ip) = parse_ip(string.as_bytes(address)) else {
+    let Ok(ip) = parse_ip(address) else {
         return None
     }
     prefix(ip, bits)
@@ -285,13 +394,13 @@ fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) {
     }
 }
 
-fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, ip: u32) {
-    for i in 0u32 .. 4 {
+fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, octets: Inline[u8, 4]) {
+    for i in 0u64 .. 4 {
         if i != 0 {
             out[at] = b'.'
             at += 1
         }
-        append_number(mut out, mut at, int.widen((ip >> ((3 - i) * 8)) & 255), 10)
+        append_number(mut out, mut at, int.widen(octets[i]), 10)
     }
 }
 
@@ -316,13 +425,7 @@ fn zero_run(words: Inline[u16, 8]) -> (u64, u64) {
     (first, length)
 }
 
-fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, hi: u64, lo: u64) {
-    let mut words: Inline[u16, 8] =[0; 8]
-    for i in 0u64 .. 4 {
-        let shift = (3 - i) * 16
-        words[i] = int.truncate(hi >> shift)
-        words[4 + i] = int.truncate(lo >> shift)
-    }
+fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, words: Inline[u16, 8]) {
     let (gap, len) = zero_run(words)
     let mut i: u64 = 0
     while i < 8 {
@@ -344,17 +447,18 @@ fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, hi: u64, lo: u64) {
 
 fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) {
     match ip {
-        V4(addr) => spell_ipv4(mut out, mut at, addr),
-        V6(hi, lo) => {
-            if mixed && hi == 0 && lo >> 32 == 65535 {
+        V4(a, b, c, d) => spell_ipv4(mut out, mut at,[a, b, c, d]),
+        V6(a, b, c, d, e, f, g, h) => {
+            if mixed && a == 0 && b == 0 && c == 0 && d == 0 && e == 0 && f == 0xffff {
                 let lead = string.as_bytes("::ffff:")
                 for i in 0u64 .. list.len(lead) {
                     out[at] = lead[i]
                     at += 1
                 }
-                spell_ipv4(mut out, mut at, int.truncate(lo))
+                spell_ipv4(mut out, mut at,[int.truncate(g >> 8), int.truncate(g), int.truncate(h >>
+                    8), int.truncate(h)])
             } else {
-                spell_ipv6(mut out, mut at, hi, lo)
+                spell_ipv6(mut out, mut at,[a, b, c, d, e, f, g, h])
             }
         },
     }
@@ -405,8 +509,8 @@ pub fn error_text(e: NetError, dir: NetDirection, addr: Addr) -> String {
         UdpSend => ": UdpSend ",
     })
     string.push(mut text, match addr.ip {
-        V4(_) => "IPv4 ",
-        V6(_, _) => "IPv6 "
+        V4(_, _, _, _) => "IPv4 ",
+        V6(_, _, _, _, _, _, _, _) => "IPv6 "
     })
     push_ip(mut text, addr.ip)
     string.push(mut text, " port ")
@@ -432,10 +536,10 @@ pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] {
     if n > 39 {
         return None
     }
-    let Ok(ip) = parse_ip(text) else {
+    let Ok(ip) = parse_ip_bytes(text) else {
         return None
     }
-    if let V4(_) = ip {
+    if let V4(_, _, _, _) = ip {
         return Some(ip)
     }
     let mut ascii: Inline[u8, 64] =[0; 64]

@@ -70,8 +70,7 @@ fn revoke_open_response(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     let identity = result.unwrap(auth.bind_session(store.reader(db, store.READER_PIN_MIN)?,
         store.snapshot(db), t, cookie, 7, c, service))
     let id = result.unwrap(string.from_utf8(clone(identity.binding.caller.subject)))
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
-        8))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let (stop, ending): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server = task.spawn(tasks, bytes 33554432, StreamServer(listener: take listener, clock: c,
         tasks, identity: take identity, stop: take ending), serve_stream)

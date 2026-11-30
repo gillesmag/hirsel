@@ -110,9 +110,9 @@ fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Err
             selection: take selected, place: code.describe(place), n_place: 1048576,
             on_migrate: None, schema: binding, session: runner.wire_defaults(65536,
             std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,
-            proxies: list.new(), publisher_bytes: Some(67108864), listen: Tcp(Addr(ip: V4(
-            0x7f000001u32), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(
-            lag_ms: 0, grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None)
+            proxies: list.new(), publisher_bytes: Some(67108864), listen: Tcp(Addr(ip: V4(127, 0, 0,
+            1), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 0,
+            grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None)
         let ended = runner.operate_report(take config, take stop, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)

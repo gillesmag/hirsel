@@ -93,7 +93,7 @@ fn peer(take p: Peer) -> WriteHalf waits {
 // expect: run virtual_deadline(network) = true
 fn virtual_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (v, hand) = provide.clock(0, 0)
-    let (listener, where_to) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 1))
+    let (listener, where_to) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
     let mut l = take listener
     let client = result.unwrap(host.connect(n, where_to, Never))
     let (server, _) = result.unwrap(host.accept(mut l, Never))
@@ -777,10 +777,7 @@ fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
 }
 
 fn loopback(a: Addr, port: u16) -> bool {
-    a.port == port && match a.ip {
-        V4(x) => x == 2130706433,
-        _ => false
-    }
+    a == Addr(ip: V4(127, 0, 0, 1), port)
 }
 
 // Sends "he"+"llo" on the socket's write half and receives at most 4 bytes
@@ -806,7 +803,7 @@ fn exchange(take s: Socket) -> bool waits {
 // Listens, connects to the bound address, accepts, exchanges on the
 // connected socket, then drops every part and connects once more.
 fn net_client(take n: Net) -> bool waits {
-    let (listener, at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 80), 4))
+    let (listener, at) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 80), 4))
     let mut l = take listener
     let client = result.unwrap(host.connect(n, at, Never))
     let (accepted, from) = result.unwrap(host.accept(mut l, Never))
@@ -850,7 +847,7 @@ fn net_connect(mut s: Served[NetOp], id: u64, port: u16) -> bool waits {
                 Connect(addr, ..) => loopback(addr, port),
                 _ => false
             }
-            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(2130706433), port: port)))
+            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: port)))
         },
         None => false
     }
@@ -876,7 +873,7 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Listen(addr, backlog) => loopback(addr, 80) && backlog == 4,
                 _ => false
             }
-            op && net_answer(mut served, take call, Listener(7, Addr(ip: V4(2130706433),
+            op && net_answer(mut served, take call, Listener(7, Addr(ip: V4(127, 0, 0, 1),
                 port: 8080)))
         },
         None => false
@@ -888,7 +885,8 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Accept(listener) => listener == 7,
                 _ => false
             }
-            op && net_answer(mut served, take call, Socket(9, Addr(ip: V4(2130706433), port: 5000)))
+            op && net_answer(mut served, take call, Socket(9, Addr(ip: V4(127, 0, 0, 1),
+                port: 5000)))
         },
         None => false
     }
@@ -951,7 +949,7 @@ fn tls_denied(take r: Result[(ReadHalf, WriteHalf, Handshake), NetError]) -> boo
 // split and rejoined, then its handshake offers h2 and http/1.1 as
 // Alpha.Test; the second offers nothing as beta.test.
 fn tls_client(take n: Net) -> bool waits {
-    let at = Addr(ip: V4(2130706433), port: 443)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 443)
     let dialed = result.unwrap(host.connect(n, at, Never))
     // Split and rejoined in place, as STARTTLS does: the server sees neither.
     let (rh, wh) = net.split(take dialed)
@@ -1058,13 +1056,14 @@ type Crossing: send {
 // A model socket handed to the served Net, then a served socket handed to
 // the model Net (whose grant permits *.test): each handshake is Denied.
 fn crossing_client(take c: Crossing) -> bool waits {
-    let (listener, at) = result.unwrap(host.listen(c.model, Addr(ip: V4(2130706433), port: 0), 1))
+    let (listener, at) = result.unwrap(host.listen(c.model, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
     let mut l = take listener
     let plain = result.unwrap(host.connect(c.model, at, Never))
     let none: List[String] = list.new()
     let model_socket = tls_denied(tls.connect(c.served, take plain, string.from("alpha.test"),
         System, none, Never))
-    let virtual = result.unwrap(host.connect(c.served, Addr(ip: V4(2130706433), port: 8080), Never))
+    let virtual = result.unwrap(host.connect(c.served, Addr(ip: V4(127, 0, 0, 1), port: 8080),
+        Never))
     let empty: List[String] = list.new()
     let served_socket = tls_denied(tls.connect(c.model, take virtual, string.from("alpha.test"),
         System, empty, Never))
@@ -1095,7 +1094,7 @@ fn tls_crossing(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 }
 
 fn hello_client(take n: Net) -> bool waits {
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 8080), Never))
+    let socket = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 8080), Never))
     match tls.hello(take socket, Never) {
         Ok(take h) => {
             let _ = take h
@@ -1146,7 +1145,7 @@ fn bad_secured(take s: Served[NetOp]) -> bool waits {
 fn net_tls_fail(tasks: Tasks) -> bool waits {
     let (n, s) = provide.net(bytes 64)
     let server = task.spawn(tasks, bytes 65536, take s, bad_secured)
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 8080), Never))
+    let socket = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 8080), Never))
     let none: List[String] = list.new()
     let reset = match tls.connect(n, take socket, string.from("alpha.test"), System, none, Never) {
         Ok(take stream) => {
@@ -1342,7 +1341,7 @@ fn unit_seal_refunds_in_parent(tasks: Tasks) -> bool waits {
 // two secrets after an alpha.test one, and a plain half
 // Denies both for the alpha.test one. The plain socket's halves drop first.
 fn secret_client(take n: Net) -> bool waits {
-    let at = Addr(ip: V4(2130706433), port: 443)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 443)
     let socket = result.unwrap(host.connect(n, at, Never))
     let none: List[String] = list.new()
     let alpha = sealed_pencil(string.from("tls_send(alpha.test)"))
@@ -1423,7 +1422,7 @@ fn secret_client(take n: Net) -> bool waits {
 // Forwards `s` on an onward alpha.test stream as SCRAM's password (RFC 7677's
 // "pencil" vector): true when the server's final message verifies.
 fn forward(onward: Net, s: Secret) -> bool waits {
-    let socket = result.unwrap(host.connect(onward, Addr(ip: V4(2130706433), port: 5432), Never))
+    let socket = result.unwrap(host.connect(onward, Addr(ip: V4(127, 0, 0, 1), port: 5432), Never))
     let none: List[String] = list.new()
     match tls.connect(onward, take socket, string.from("alpha.test"), System, none, Never) {
         Ok(take stream) => {
@@ -1593,7 +1592,7 @@ fn handshake_server(take s: Served[NetOp]) -> bool waits {
 fn granted_denied(token: Secret, tasks: Tasks) -> bool waits {
     let (n, s) = provide.net(bytes 64)
     let server = task.spawn(tasks, bytes 65536, take s, handshake_server)
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 443), Never))
+    let socket = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 443), Never))
     let none: List[String] = list.new()
     let denied = match tls.connect(n, take socket, string.from("alpha.test"), System, none, Never) {
         Ok(take stream) => {
@@ -1660,16 +1659,16 @@ fn doc_v6_record(mut b: Bytes) {
 // Denied before the server sees anything.
 fn resolve_client(take n: Net) -> bool waits {
     let mut out: List[Ip] = list.with_capacity(3)
-    list.push(mut out, V4(1))
+    list.push(mut out, V4(0, 0, 0, 1))
     let two = match host.resolve(n, string.from("Alpha.Test"), mut out, Never) {
         Ok(k) => k == 2 && list.len(out) == 3 && match out[0] {
-            V4(x) => x == 1,
+            V4(0, 0, 0, 1) => true,
             _ => false
         } && match out[1] {
-            V4(x) => x == 167772161,
+            V4(10, 0, 0, 1) => true,
             _ => false
         } && match out[2] {
-            V6(hi, lo) => hi == 0x20010db800000000 && lo == 1,
+            V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1) => true,
             _ => false
         },
         _ => false
@@ -1881,7 +1880,7 @@ fn net_host_deadline(c: Clock, tasks: Tasks) -> bool waits {
 
 fn timed_connect(take request: Timed) -> bool waits {
     let Timed(n, v) = take request
-    let addr = Addr(ip: V4(2130706433), port: 443)
+    let addr = Addr(ip: V4(127, 0, 0, 1), port: 443)
     match host.connect(n, addr, At(v, 75)) {
         Error(TimedOut) => host.mono_ns(v) == 75,
         _ => false
@@ -1914,10 +1913,7 @@ fn net_connect_deadline(tasks: Tasks) -> bool waits {
 }
 
 fn ten_443(a: Addr) -> bool {
-    a.port == 443 && match a.ip {
-        V4(x) => x == 167772161,
-        _ => false
-    }
+    a == Addr(ip: V4(10, 0, 0, 1), port: 443)
 }
 
 // Narrows the served Net twice. The address narrowing (connect to 10/8 on
@@ -1925,10 +1921,10 @@ fn ten_443(a: Addr) -> bool {
 // 443) refuses alpha.test, consuming the dialed socket, and secures a second
 // socket as beta.test.
 fn narrowed_client(take n: Net) -> bool waits {
-    let ten: Rule = Rule(dir: Connect, prefix: V4(167772160), bits: 8, ports: (443, 443),
+    let ten: Rule = Rule(dir: Connect, prefix: V4(10, 0, 0, 0), bits: 8, ports: (443, 443),
         reach: Any)
     let near = result.unwrap(net.narrow(n, one_rule(take ten)))
-    let refused = match host.connect(near, Addr(ip: V4(2130706433), port: 443), Never) {
+    let refused = match host.connect(near, Addr(ip: V4(127, 0, 0, 1), port: 443), Never) {
         Ok(take s) => {
             let _ = take s
             false
@@ -1936,13 +1932,13 @@ fn narrowed_client(take n: Net) -> bool waits {
         Error(Denied) => true,
         Error(_) => false
     }
-    let first = result.unwrap(host.connect(near, Addr(ip: V4(167772161), port: 443), Never))
+    let first = result.unwrap(host.connect(near, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
     let beta = result.unwrap(net.narrow(n, one_rule(Tls(names: "beta.test", ports: (443, 443),
         trust: SystemPin))))
     let none: List[String] = list.new()
     let other = tls_denied(tls.connect(beta, take first, string.from("alpha.test"), System, none,
         Never))
-    let second = result.unwrap(host.connect(n, Addr(ip: V4(167772161), port: 443), Never))
+    let second = result.unwrap(host.connect(n, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
     let empty: List[String] = list.new()
     let secured = match tls.connect(beta, take second, string.from("beta.test"), System, empty,
         Never) {
@@ -1967,7 +1963,7 @@ fn narrowed_net(tasks: Tasks) -> bool waits {
     let (n, s) = provide.net(bytes 64)
     let mut served = take s
     let child = task.spawn(tasks, bytes 65536, n, narrowed_client)
-    let ten = Addr(ip: V4(167772161), port: 443)
+    let ten = Addr(ip: V4(10, 0, 0, 1), port: 443)
     let dialed = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.net_op(call) {
@@ -2016,7 +2012,7 @@ fn narrowed_net(tasks: Tasks) -> bool waits {
 
 fn timeout_then_spent(take timed: Timed) -> bool waits {
     let Timed(n, v) = take timed
-    let address = Addr(ip: V4(2130706433), port: 443)
+    let address = Addr(ip: V4(127, 0, 0, 1), port: 443)
     let socket = result.unwrap(host.connect(n, address, Never))
     let offer: List[String] = list.new()
     let (r, w, _) = result.unwrap(tls.connect(n, take socket, "alpha.test", System, offer, Never))
@@ -2094,7 +2090,7 @@ type HandshakeWait: send {
 
 fn pending_handshake(take input: HandshakeWait) -> bool waits {
     let HandshakeWait(net: n, clock: c, cancel: cancel) = take input
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 443), Never))
+    let socket = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 443), Never))
     let protocols: List[String] = list.new()
     let until: Until = if cancel {
         Never
@@ -2152,7 +2148,7 @@ fn net_tls_withdrawal(tasks: Tasks) -> bool waits {
 // with no room and no payload, and Done reports readiness without consuming
 // bytes, so the following receive still takes the staged "hi" whole.
 fn ready_client(take n: Net) -> bool waits {
-    let (rh, wh) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 80),
+    let (rh, wh) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80),
         Never)))
     let mut r = take rh
     let ready = match host.recv_ready(mut r, Never) {

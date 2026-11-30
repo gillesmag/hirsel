@@ -268,7 +268,7 @@ fn announce(out: Stdout, port: u16) waits {
 fn serve(n: Net, clock: Clock, tasks: Tasks, out: Stdout, config: std.wsock.Config) -> Result[(),
     std.wsock.Error] waits {
     let pool = std.wsock.pending(config)?
-    let listened = host.listen(n, Addr(ip: V4(0x7f000001), port: 0u16), 128)
+    let listened = host.listen(n, std.net.localhost(0u16), 128)
     let (listener, address) = match listened {
         Ok(take pair) => take pair,
         Error(e) => return Error(Network(e))
@@ -324,8 +324,8 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
         return Error(Protocol(1002u16))
     }
     let port: u16 = int.truncate(wide)
-    let socket = match host.connect(n, Addr(ip: V4(0x7f000001), port: port), At(clock, host.mono_ns(
-        clock) + 5000000000)) {
+    let socket = match host.connect(n, std.net.localhost(port), At(clock, host.mono_ns(clock) +
+        5000000000)) {
         Ok(take s) => take s,
         Error(e) => return Error(Network(e))
     }

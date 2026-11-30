@@ -226,15 +226,15 @@ const MEDIA_SSRC: u32 = 0x11111111
 const MS: u64 = 1000000
 
 fn server_addr() -> Addr {
-    Addr(ip: V4(0xc0000201), port: 5000)
+    Addr(ip: V4(192, 0, 2, 1), port: 5000)
 }
 
 fn client_addr() -> Addr {
-    Addr(ip: V4(0xc6336401), port: 50000)
+    Addr(ip: V4(198, 51, 100, 1), port: 50000)
 }
 
 fn stranger() -> Addr {
-    Addr(ip: V4(0xc6336402), port: 50002)
+    Addr(ip: V4(198, 51, 100, 2), port: 50002)
 }
 
 type Party {

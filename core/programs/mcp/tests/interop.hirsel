@@ -66,7 +66,7 @@ fn config() -> std.http.Config {
 }
 
 fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) waits {
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 16))
+    let (listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 16))
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let mut origins: List[String] = list.new()
@@ -118,9 +118,8 @@ fn expect_content(result_body: String, key: String, expected: String) {
 }
 
 fn check_sdk(n: Net, c: Clock, authority: String, port: u16) waits {
-    let peer = client.Endpoint(address: Addr(ip: V4(2130706433), port), authority: string.from(
-        authority), target: string.from("/mcp"), origin: string.from("http://mcp.local"),
-        security: Plain)
+    let peer = client.Endpoint(address: std.net.localhost(port), authority: string.from(authority),
+        target: string.from("/mcp"), origin: string.from("http://mcp.local"), security: Plain)
     let identity = rpc.Identity(name: string.from("hirsel-test"), version: string.from("1"))
     let session = result.unwrap(client.connect(n, c, peer, None, identity, MEMORY, 65536,
         std.clock.deadline_after_ms(host.mono_ns(c), 5000)))

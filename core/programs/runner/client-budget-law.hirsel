@@ -169,7 +169,7 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
         fail("credential worker grant disagrees with its price")
     }
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
-    let unused_address = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let unused_address = std.net.localhost(0u16)
     let authority = b"localhost"
     let socket_cost = worker_cost(SocketWorkers)
     let empty: List[Bytes] = list.new()
@@ -205,8 +205,8 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
                 continue
             }
             let (dialer, take inbox) = result.unwrap(std.wsock.dials(1u64))
-            let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(
-                0x7f000001u32), port: 0u16), 2u16))
+            let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16),
+                2u16))
             let endpoint = if route == DialClient || route == DialFixture {
                 Dialed(take inbox)
             } else {

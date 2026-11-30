@@ -173,9 +173,9 @@ pub(crate) unsafe fn payload(r: &Request, field: u64) -> &[u8] {
 #[repr(C)]
 struct Staged {
     case: u8,
-    peer: CoreAddr,
     len: u64,
     appended: u64,
+    peer: CoreAddr,
     ecn: u8,
 }
 

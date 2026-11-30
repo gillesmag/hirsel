@@ -269,7 +269,7 @@ const HirselCoreProcessConfig *hirsel_core_os_process_config(const HirselCoreOsP
 void hirsel_core_os_process_free(HirselCoreOsProcess *);
 #include "hirsel_core_rt_sites.h"
 
-/* Resolve appends Ip elements (tag@0, payload@8, stride 24). The result
+/* Resolve appends Ip elements (tag@0, payload@2, stride 18). The result
    counts appended elements; the request buffer counts elements rather than bytes. */
 HirselCoreHostOutcome hirsel_core_host_resolve(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_net_narrow_resolve(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t);

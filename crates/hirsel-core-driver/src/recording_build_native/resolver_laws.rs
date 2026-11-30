@@ -13,10 +13,10 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
     if list.len(ips) != 2 {
         return Error(Exit(status: 31))
     }
-    let V6(0, 1) = ips[0] else {
+    let V6(0, 0, 0, 0, 0, 0, 0, 1) = ips[0] else {
         return Error(Exit(status: 32))
     }
-    let V4(3221226001u32) = ips[1] else {
+    let V4(192, 0, 2, 17) = ips[1] else {
         return Error(Exit(status: 33))
     }
     Ok(())

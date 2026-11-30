@@ -223,9 +223,9 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
     PlaceConfig(backing: memory_backing(), sizes: store.default_settings(), selection: Current(
         0u64), place: entries, n_place: 1048576u64, on_migrate: None, schema: code.describe(
         empty_schema), session: config, max_sessions: 4u64, proxies: list.new(),
-        publisher_bytes: Some(4194304u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None)
+        publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
+        clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None,
+        triggers: None, idle: None)
 }
 
 fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,
@@ -1163,7 +1163,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     let service = task.spawn(tasks, bytes 1048576u64, FrontService(port: take port,
         output: take output, maximum: 1024u64, slots: 2u64), serve_front)
     let mut control_input = result.unwrap(front_service_input(network))
-    let peer = Addr(ip: V4(0x7f000001u32), port: 8000u16)
+    let peer = std.net.localhost(8000u16)
     let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
     for id in 1u64 .. 3u64 {
         send_law_front_frame(mut control_input, Open(id, host_front_peer(peer), b"GET", b"/", None,
@@ -1213,7 +1213,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
 
 @test
 fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
-    let (take held, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 1u16))
+    let (take held, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 1u16))
     let mut listener = take held
     let downstream = result.unwrap(host.connect(n, addr, Never))
     let (take client, peer) = result.unwrap(host.accept(mut listener, Never))
@@ -1290,7 +1290,7 @@ fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
 @test
 fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks) -> Result[(),
     u64] waits {
-    let loopback = Addr(ip: V4(2130706433u32), port: 0u16)
+    let loopback = std.net.localhost(0u16)
     let (take group_listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take transport, link_addr) = result.unwrap(host.listen(n, loopback, 1u16))
     let mut transport_listener = take transport
@@ -1464,7 +1464,7 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
 @test
 fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Result[(),
     u64] waits {
-    let loopback = Addr(ip: V4(2130706433u32), port: 0u16)
+    let loopback = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take host_link, take place_link) = local_front_link()
     let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
@@ -1665,8 +1665,7 @@ fn swap_law_reply(mut input: FrontInput, mut output: FrontOutput, id: u64, respo
 @test
 fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks: Tasks) -> Result[
     (), u64] waits {
-    let (take listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433u32),
-        port: 0u16), 4u16))
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
     let SwapLawFront(control: take old_control, input: take old_source, output: take old_sink,
         group: take old) = swap_law_front(take listener, tasks, c, 1u64)
     let mut old_input = take old_source

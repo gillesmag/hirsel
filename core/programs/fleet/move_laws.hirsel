@@ -36,9 +36,9 @@ type MoveCluster {
 }
 
 fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits {
-    let (take s0, a0) = bind_host(network, 0x7f000001)
-    let (take s1, a1) = bind_host(network, 0x7f000002)
-    let (take s2, a2) = bind_host(network, 0x7f000003)
+    let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
+    let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
+    let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
     let k0 = cluster_key(random)
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)

@@ -357,8 +357,8 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
                     continue
                 }
             }
-            let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(
-                0x7f000001u32), port: 0u16), 2u16))
+            let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16),
+                2u16))
             let (ready, heard): (Sender[()], Receiver[()]) = channel.new(1u64)
             let once = local || kind == Granted
             let peer = task.spawn(tasks, bytes 1048576u64, CutPeer(listener: take listener,

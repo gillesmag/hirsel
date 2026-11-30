@@ -173,17 +173,7 @@ fn mix(x: u64) -> u64 {
 
 /// A source prefix is the IPv4 /32 or the IPv6 /64; an IPv4-mapped address counts as IPv4.
 fn slot_of(g: Gate, a: Addr) -> u64 {
-    let (family, prefix) = match a.ip {
-        V4(ip) => {
-            let wide: u64 = int.widen(ip)
-            (4u64, wide)
-        },
-        V6(high, low) => if high == 0 && (low >> 32) == 0xffff {
-            (4u64, low & 0xffffffff)
-        } else {
-            (6u64, high)
-        },
-    }
+    let (family, prefix) = source_prefix(a)
     let count: u64 = int.widen(g.c.sources)
     mix(mix(g.k0 ^ family) ^ prefix ^ g.k1) % count
 }

@@ -12,8 +12,6 @@ const MS: u64 = 1000000
 
 const SECOND: u64 = 1000000000
 
-const LOOPBACK: u32 = 0x7f000001
-
 const SOCKET: UdpOptions = UdpOptions(slots: 16, slot_bytes: 65536)
 
 const CONN: u64 = 1
@@ -154,8 +152,8 @@ fn run_client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
     let username = copy_of(string.as_bytes(argument(a, 3)))
     let password = result.unwrap(secret.seal(copy_of(string.as_bytes(argument(a, 4))), "digest"))
     let peer_port: u16 = result.unwrap(int.parse(argument(a, 5)))
-    let server = Addr(ip: V4(LOOPBACK), port)
-    let peer = Addr(ip: V4(LOOPBACK), port: peer_port)
+    let server = std.net.localhost(port)
+    let peer = std.net.localhost(peer_port)
     let start = host.mono_ns(clock)
     let deadline = start + 30 * SECOND
     let mut c = turn.client_defaults()
@@ -165,8 +163,7 @@ fn run_client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
         let (reader, writer) = net.split(take socket)
         Connection(take reader, take writer, list.new(), turn.framer())
     } else {
-        let (take socket, _) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0),
-            SOCKET))
+        let (take socket, _) = result.unwrap(host.udp_bind(n, std.net.localhost(0), SOCKET))
         Datagrams(take socket)
     }
     let mut cl = result.unwrap(turn.client(c, server, take username, take password))
@@ -310,11 +307,9 @@ fn serve(mut rl: turn.Relay, clock: Clock, rnd: Random, mut server: UdpSocket, m
 
 fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
     let realm = copy_of(string.as_bytes(argument(a, 1)))
-    let (take server_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
-        port: 0), SOCKET))
+    let (take server_socket, local) = result.unwrap(host.udp_bind(n, std.net.localhost(0), SOCKET))
     let mut server = take server_socket
-    let (take pool_socket, relayed) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
-        port: 0), SOCKET))
+    let (take pool_socket, relayed) = result.unwrap(host.udp_bind(n, std.net.localhost(0), SOCKET))
     let mut pool = take pool_socket
     let (take owned_listener, _) = result.unwrap(host.listen(n, local, 4))
     let mut listener = take owned_listener
@@ -330,8 +325,8 @@ fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
         mut password))
     let mut c = turn.relay_defaults(take realm)
     let mut allow: List[turn.Allow] = list.new()
-    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(LOOPBACK), bits: 32), ports_lo: 1,
-        ports_hi: 65535))
+    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: std.net.LOCALHOST_V4, bits: 32),
+        ports_lo: 1, ports_hi: 65535))
     c.policy.allow = take allow
     let mut pool_addrs: List[Addr] = list.new()
     list.push(mut pool_addrs, relayed)

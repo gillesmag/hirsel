@@ -1,9 +1,9 @@
 // SFU cascade KS4 laws: K5 (`stale_term_ignored`) and K6 (`link_loss_recovers`).
-const K6_HOME_ADDR: Addr = Addr(ip: V4(0x0a070001), port: 4560)
+const K6_HOME_ADDR: Addr = Addr(ip: V4(10, 7, 0, 1), port: 4560)
 
-const K6_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a070002), port: 4561)
+const K6_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 7, 0, 2), port: 4561)
 
-const K6_EDGE_A2_ADDR: Addr = Addr(ip: V4(0x0a070003), port: 4562)
+const K6_EDGE_A2_ADDR: Addr = Addr(ip: V4(10, 7, 0, 3), port: 4562)
 
 // ---- K5: stale_term_ignored ----
 /// bug: an edge that has seen a higher term still accepts a fence-free subscribe,
@@ -442,11 +442,11 @@ fn link_loss_recovers(tasks: Tasks) -> Result[(), ()] waits {
 }
 
 // ---- CAS-7: term advance on reattach ----
-const KT_OLD_HOME_ADDR: Addr = Addr(ip: V4(0x0a070101), port: 4570)
+const KT_OLD_HOME_ADDR: Addr = Addr(ip: V4(10, 7, 1, 1), port: 4570)
 
-const KT_NEW_HOME_ADDR: Addr = Addr(ip: V4(0x0a070102), port: 4571)
+const KT_NEW_HOME_ADDR: Addr = Addr(ip: V4(10, 7, 1, 2), port: 4571)
 
-const KT_EDGE_ADDR: Addr = Addr(ip: V4(0x0a070103), port: 4572)
+const KT_EDGE_ADDR: Addr = Addr(ip: V4(10, 7, 1, 3), port: 4572)
 
 const KT_END: u64 = 3200 * MS
 
@@ -660,9 +660,9 @@ fn reattach_to_higher_term_suspends_old_lease(tasks: Tasks) -> Result[(), ()] wa
 }
 
 // ---- P2-4: room stream drain is linear and capped ----
-const KD_HOME_ADDR: Addr = Addr(ip: V4(0x0a0b0001), port: 4600)
+const KD_HOME_ADDR: Addr = Addr(ip: V4(10, 11, 0, 1), port: 4600)
 
-const KD_EDGE_ADDR: Addr = Addr(ip: V4(0x0a0b0002), port: 4601)
+const KD_EDGE_ADDR: Addr = Addr(ip: V4(10, 11, 0, 2), port: 4601)
 
 const KD_FRAMES: u64 = 13107
 

@@ -10,13 +10,13 @@ fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
 
 fn loopback(a: Addr, port: u16) -> bool {
     a.port == port && match a.ip {
-        V4(x) => x == 2130706433u32,
+        V4(127, 0, 0, 1) => true,
         _ => false
     }
 }
 
 fn net_exchange(take n: Net) -> u64 waits {
-    let at = Addr(ip: V4(2130706433u32), port: 80u16)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 80u16)
     let socket = result.unwrap(host.connect(n, at, Never))
     let (rh, wh) = net.split(take socket)
     let mut r = take rh
@@ -36,7 +36,7 @@ fn net_connect(mut s: Served[NetOp], id: u64, port: u16) -> bool waits {
                 Connect(addr: addr, ..) => loopback(addr, port),
                 _ => false
             }
-            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(2130706433u32), port: port)))
+            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: port)))
         },
         None => false
     }

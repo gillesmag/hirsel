@@ -65,7 +65,7 @@ fn arg(argv: Args, i: u64) -> u64 {
 }
 
 fn local_addr(port: u64) -> Addr {
-    Addr(ip: V4(0x7f000001), port: int.truncate(port))
+    std.net.localhost(int.truncate(port))
 }
 
 fn connect_retry(nw: Net, clock: Clock, a: Addr) -> Socket waits {

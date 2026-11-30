@@ -19,7 +19,7 @@ fn reader(take s: Socket) -> u64 waits {
 }
 
 pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 1))
+    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
     let mut listener = take listening
     let client = result.unwrap(host.connect(n, addr, Never))
     let (server, _peer) = result.unwrap(host.accept(mut listener, Never))

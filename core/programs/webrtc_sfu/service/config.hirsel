@@ -7,7 +7,7 @@ pub const ROOM_ARG_BYTES: u64 = 4u64
 pub type Config {
     listen: Addr,
     origin: std.http_origin.OriginPolicy,
-    media_ip: u32,
+    media_ip: Ip,
     media_lo: u16,
     media_hi: u16,
     turn: Addr,
@@ -44,14 +44,10 @@ type Settings {
 }
 
 fn address(name: String, value: String) -> Result[Addr, ConfigError] {
-    let Some((ip_text, port_text)) = std.string.split_once(value, ":") else {
-        return Error(InvalidAddress(string.from(name)))
+    match std.net.parse_addr(value) {
+        Ok(address) => Ok(address),
+        Error(_) => Error(InvalidAddress(string.from(name))),
     }
-    let Some(ip) = std.ingress_policy.parse_ip(ip_text) else {
-        return Error(InvalidAddress(string.from(name)))
-    }
-    let port: u16 = parsed(name, int.parse(port_text))?
-    Ok(Addr(ip: ip, port: port))
 }
 
 fn parsed[T](name: String, take r: Result[T, ParseError]) -> Result[T, ConfigError] {
@@ -65,10 +61,10 @@ fn parsed[T](name: String, take r: Result[T, ParseError]) -> Result[T, ConfigErr
 /// form the allowlist. Other flags use the last value.
 pub fn parse(a: Args) -> Result[Config, ConfigError] {
     let dtls_defaults = webrtc_sfu.peer.DTLS_DEFAULT
-    let mut s = Settings(listen: Addr(ip: V4(0x7f000001u32), port: 7800u16), media: Addr(ip: V4(
-        0x7f000001u32), port: 7810u16), units: 2u16, turn: Addr(ip: V4(0x7f000001u32),
-        port: 3478u16), rooms: 0u32, participants: 0u16, unit_bytes: 0u64, down_tracks: 0u16,
-        dtls_mtu: dtls_defaults.mtu, dtls_message_bytes: dtls_defaults.max_message,
+    let mut s = Settings(listen: std.net.localhost(7800u16), media: std.net.localhost(7810u16),
+        units: 2u16, turn: std.net.localhost(3478u16), rooms: 0u32, participants: 0u16,
+        unit_bytes: 0u64, down_tracks: 0u16, dtls_mtu: dtls_defaults.mtu,
+        dtls_message_bytes: dtls_defaults.max_message,
         repair_pps: webrtc_sfu.peer.DEFAULT_REPAIR.packets_per_second, relay_allocations: 0u16,
         audio_forward: 0u8, seconds: 0u64)
     let mut origins: List[String] = list.new()
@@ -152,7 +148,8 @@ fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {
         return Error(MediaPorts)
     }
-    let V4(media_ip) = s.media.ip else {
+    let media_ip = s.media.ip
+    if let V6(_, _, _, _, _, _, _, _) = media_ip {
         return Error(MediaAddress)
     }
     let mut repair = webrtc_sfu.peer.DEFAULT_REPAIR

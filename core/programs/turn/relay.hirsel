@@ -253,8 +253,8 @@ pub fn check_relay(c: RelayConfig) -> Result[(), TurnError] {
 
 fn family_of(a: Addr) -> Family {
     match a.ip {
-        V4(_) => V4,
-        V6(_, _) => V6,
+        V4(_, _, _, _) => V4,
+        V6(_, _, _, _, _, _, _, _) => V6,
     }
 }
 

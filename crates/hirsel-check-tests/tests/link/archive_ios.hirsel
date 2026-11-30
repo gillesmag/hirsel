@@ -27,7 +27,7 @@ pub fn main(
     runner.main(args, process, errors, tasks, clock, reg, shape, scoped fn(take stop: Receiver[
         ()]) -> Result[runner.Ended, runner.MainError] waits {
         let _ = native.touch(foreign)
-        let peer = Addr(ip: V4(0x7f000001u32), port: 443u16)
+        let peer = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
         let socket = result.unwrap(host.connect(net, peer, Never))
         let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
         let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(
@@ -42,7 +42,7 @@ pub fn main(
             max_sessions: 4u64,
             proxies: list.new(),
             publisher_bytes: Some(8388608u64),
-            listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
+            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
             net: net,
             tasks: tasks,
             clock: clock,

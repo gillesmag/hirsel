@@ -43,9 +43,9 @@ fn wait(input: Stdin) -> bool waits {
 
 pub fn main(n: Net, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
     // 192.31.196.1 (public class).
-    let own = Addr(ip: V4(3223307265u32), port: 7000)
+    let own = Addr(ip: V4(192, 31, 196, 1), port: 7000)
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: Connect, prefix: V4(0), bits: 0, ports: (1u16, 65535u16), reach: Public))
+    list.push(mut rules, Rule(dir: Connect, prefix: V4(0, 0, 0, 0), bits: 0, ports: (1u16, 65535u16), reach: Public))
     let public = result.unwrap(net.narrow(n, rules))
     if !issued(host.connect(public, own, Never)) {
         return Error(Exit(status: 31))

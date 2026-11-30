@@ -23,7 +23,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
     if args.get(argv, 0) != Some("gateway") || args.get(argv, 1) != Some("--origin") {
         return Error(Exit(status: 2))
     }
-    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0u16), 8u16))
+    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0u16), 8u16))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: std.router.Builder[()] = std.router.builder()

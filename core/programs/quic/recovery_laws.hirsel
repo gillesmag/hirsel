@@ -271,9 +271,9 @@ const SIM_NONE: u64 = 0xffffffffffffffff
 
 const SIM_END: u64 = 12000 * MS
 
-const SIM_CLIENT: Addr = Addr(ip: V4(0x0a000001), port: 4433)
+const SIM_CLIENT: Addr = Addr(ip: V4(10, 0, 0, 1), port: 4433)
 
-const SIM_SERVER: Addr = Addr(ip: V4(0x0a000002), port: 4433)
+const SIM_SERVER: Addr = Addr(ip: V4(10, 0, 0, 2), port: 4433)
 
 const SIM_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1536)
 
@@ -802,7 +802,7 @@ fn q9_end_to_end(tasks: Tasks) waits {
         case: 0), q9_server)
     let mut clients: List[Task[Q9Trace]] = list.new()
     for case in 0u64 .. 3 {
-        let at = Addr(ip: V4(0x0a000010u32 + int.narrow(case)), port: 4433)
+        let at = Addr(ip: V4(10, 0, 0, int.narrow(16 + case)), port: 4433)
         let (take socket, _) = result.unwrap(host.udp_bind(vnet, at, SIM_SOCKET))
         list.push(mut clients, task.spawn(tasks, bytes 4194304, Q9Plan(clock, socket: take socket,
             case: case), q9_client))

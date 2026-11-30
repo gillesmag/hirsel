@@ -73,8 +73,7 @@ fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String,
 
 fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     streamed: bool) -> Result[(), String] waits {
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 64u16))
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
     let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
@@ -282,8 +281,7 @@ fn ends(reqs: List[launcher.Request], i: u64) -> bool {
 fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     Result[(), String] waits {
     let _ = parent
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 64u16))
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
     let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",

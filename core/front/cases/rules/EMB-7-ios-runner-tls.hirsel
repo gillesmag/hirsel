@@ -9,7 +9,7 @@ fn probe(n: Net, _caller: runner.Caller, take args: (bool, Bytes)) -> Result[boo
     } else {
         Roots(take roots)
     }
-    let addr = Addr(ip: V4(2130706433u32), port: 443u16)
+    let addr = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
     match host.connect(n, addr, Never) {
         Ok(take socket) => match tls.connect(n, take socket, "localhost", trust, list.new(),
             Never) {

@@ -1,17 +1,17 @@
 // SFU cascade KS4 soundness laws: K1 (`partition_fence_fails_closed`),
 // K2 (`fence_reaches_every_node`), and K9-impostor (`impostor_hello_keeps_fence_waiting`),
 // ported to real `router.Router` + `cascade.CascadeAdapter` + `router.Observer`.
-const K1_HOME_ADDR: Addr = Addr(ip: V4(0x0a050001), port: 4540)
+const K1_HOME_ADDR: Addr = Addr(ip: V4(10, 5, 0, 1), port: 4540)
 
-const K1_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a050002), port: 4541)
+const K1_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 5, 0, 2), port: 4541)
 
-const K1_EDGE_B_ADDR: Addr = Addr(ip: V4(0x0a050003), port: 4542)
+const K1_EDGE_B_ADDR: Addr = Addr(ip: V4(10, 5, 0, 3), port: 4542)
 
-const K2_HOME_ADDR: Addr = Addr(ip: V4(0x0a060001), port: 4550)
+const K2_HOME_ADDR: Addr = Addr(ip: V4(10, 6, 0, 1), port: 4550)
 
-const K2_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a060002), port: 4551)
+const K2_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 6, 0, 2), port: 4551)
 
-const K2_EDGE_B_ADDR: Addr = Addr(ip: V4(0x0a060003), port: 4552)
+const K2_EDGE_B_ADDR: Addr = Addr(ip: V4(10, 6, 0, 3), port: 4552)
 
 // ---- K1: partition_fence_fails_closed ----
 type K1HomePlan: send {
@@ -803,7 +803,7 @@ fn fence_reaches_every_node(tasks: Tasks) -> Result[(), ()] waits {
 }
 
 // ---- K9 (fence case): an impostor's `Hello` cannot take over another edge's grant ledger ----
-const K9F_HOME_ADDR: Addr = Addr(ip: V4(0x0a0a0001), port: 4590)
+const K9F_HOME_ADDR: Addr = Addr(ip: V4(10, 10, 0, 1), port: 4590)
 
 type K9FEdgeCfg: send {
     clock: Clock,
@@ -948,9 +948,9 @@ fn impostor_hello_keeps_fence_waiting(tasks: Tasks) -> Result[(), ()] waits {
     push_node_pin(mut pins, a_id, take a_pin)
     push_node_pin(mut pins, b_id, take b_pin)
     let (take s_home, _) = result.unwrap(host.udp_bind(vnet, K9F_HOME_ADDR, K_SOCKET))
-    let (take s_a, _) = result.unwrap(host.udp_bind(vnet, Addr(ip: V4(0x0a0a0002), port: 4591),
+    let (take s_a, _) = result.unwrap(host.udp_bind(vnet, Addr(ip: V4(10, 10, 0, 2), port: 4591),
         K_SOCKET))
-    let (take s_b, _) = result.unwrap(host.udp_bind(vnet, Addr(ip: V4(0x0a0a0003), port: 4592),
+    let (take s_b, _) = result.unwrap(host.udp_bind(vnet, Addr(ip: V4(10, 10, 0, 3), port: 4592),
         K_SOCKET))
     let t_home = task.spawn(tasks, bytes 14680064, K3HomeCfg(clock: clock, socket: take s_home,
         node_id: home_id, key: take hk, cert: take hc, pins: take pins), k9f_home_task)

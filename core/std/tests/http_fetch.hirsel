@@ -109,7 +109,7 @@ fn serve(take job: Peer) -> bool waits {
 }
 
 fn bind_fixture(n: Net) -> (Listener, Addr) waits {
-    result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    result.unwrap(host.listen(n, net.localhost(0), 4))
 }
 
 fn reply(status: u16, fields: String, body: Bytes) -> Bytes {
@@ -734,32 +734,32 @@ fn untouched(take trap: Listener, c: Clock) -> bool waits {
 // 169.254.169.254:80 is ever connected.
 // expect: run public_fetch_rebinding(tasks) = true
 fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
-    let loopback = V4(2130706433)
-    let metadata = V4(2852039166)
+    let loopback = net.LOCALHOST_V4
+    let metadata = V4(169, 254, 169, 254)
     let (world, c) = sim.world.new(1, 0, 0)
     let (root, port) = provide.net(bytes 65536)
     let mut network = sim.net.new(sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768,
         latency_ns: 0))
     let mut answers: List[List[Ip]] = list.new()
-    list.push(mut answers, ips(V4(134744072), None))
+    list.push(mut answers, ips(V4(8, 8, 8, 8), None))
     list.push(mut answers, ips(loopback, None))
     sim.net.resolve_sequence(mut network, "rebind.test", take answers)
-    sim.net.resolve_as(mut network, "hop.test", ips(V4(151587081), None))
+    sim.net.resolve_as(mut network, "hop.test", ips(V4(9, 9, 9, 9), None))
     sim.net.resolve_as(mut network, "meta.test", ips(metadata, None))
-    sim.net.resolve_as(mut network, "mixed.test", ips(loopback, Some(V4(16843009))))
-    sim.net.resolve_as(mut network, "dark.test", ips(V4(134743044), Some(loopback)))
+    sim.net.resolve_as(mut network, "mixed.test", ips(loopback, Some(V4(1, 1, 1, 1))))
+    sim.net.resolve_as(mut network, "dark.test", ips(V4(8, 8, 4, 4), Some(loopback)))
     let driver = task.spawn(tasks, bytes 65536, take world, rebind_clock)
     let link = task.spawn(tasks, bytes 4194304, RebindLink(port: take port, clock: c,
         network: take network), rebind_link)
-    let first_site = site_peer(tasks, root, c, V4(134744072), reply(200, "Connection: close\r\n",
+    let first_site = site_peer(tasks, root, c, V4(8, 8, 8, 8), reply(200, "Connection: close\r\n",
         b"one"), false)
-    let hop_site = site_peer(tasks, root, c, V4(151587081), reply(302,
+    let hop_site = site_peer(tasks, root, c, V4(9, 9, 9, 9), reply(302,
         "Location: http://meta.test/\r\n", b""), true)
-    let mixed_site = site_peer(tasks, root, c, V4(16843009), reply(200, "", b"two"), false)
+    let mixed_site = site_peer(tasks, root, c, V4(1, 1, 1, 1), reply(200, "", b"two"), false)
     let (trap_a, _) = result.unwrap(host.listen(root, Addr(ip: loopback, port: 80), 1))
     let (trap_b, _) = result.unwrap(host.listen(root, Addr(ip: metadata, port: 80), 1))
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: Connect, prefix: V4(0), bits: 0, ports: (1, 65535),
+    list.push(mut rules, Rule(dir: Connect, prefix: net.UNSPECIFIED_V4, bits: 0, ports: (1, 65535),
         reach: Public))
     list.push(mut rules, Resolve(names: "*"))
     let n = result.unwrap(net.narrow(root, rules))

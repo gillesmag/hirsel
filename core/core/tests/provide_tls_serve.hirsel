@@ -58,7 +58,7 @@ fn script_listen(mut s: Served[NetOp]) -> bool waits {
                 Listen(addr, ..) => addr.port == 443,
                 _ => false
             }
-            op && net_answer(mut s, take call, Listener(7, Addr(ip: V4(2130706433), port: 443)))
+            op && net_answer(mut s, take call, Listener(7, Addr(ip: V4(127, 0, 0, 1), port: 443)))
         },
         None => false
     }
@@ -72,7 +72,7 @@ fn script_accept(mut s: Served[NetOp], id: u64) -> bool waits {
                 Accept(listener) => listener == 7,
                 _ => false
             }
-            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(2130706433), port: 5000)))
+            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: 5000)))
         },
         None => false
     }
@@ -152,7 +152,7 @@ fn serving_key() -> Secret {
 }
 
 fn listen(n: Net) -> Listener waits {
-    let (listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 443), 4))
+    let (listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 443), 4))
     listener
 }
 

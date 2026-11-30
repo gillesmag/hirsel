@@ -206,7 +206,7 @@ fn serve_api(take job: ServerJob) waits {
 
 @test
 fn routes_user_json(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), ()] waits {
-  let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+  let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
   let server = task.spawn(tasks, bytes 16777216, ServerJob(listener: take listener, clock: c, tasks: tasks, errors), serve_api)
   let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
   let req = std.http_client.Request(method: "GET", target: "/users/ada", headers: list.new(), body: Fixed(0))
@@ -464,7 +464,7 @@ fn simulated_network_round_trip(tasks: Tasks, env: Env) -> Result[(), ()] waits 
   let clock_task = task.spawn(tasks, bytes 65536, take world, drive_clock)
   let net_task = task.spawn(tasks, bytes 262144, SimLink(port: take port, clock: c, plan: take plan), serve_net)
 
-  let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+  let (listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 4))
   let peer = task.spawn(tasks, bytes 65536, take listener, echo_once)
 
   let client = result.unwrap(host.connect(n, addr, Never))

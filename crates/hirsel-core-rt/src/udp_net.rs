@@ -301,57 +301,23 @@ impl From<SocketAddr> for Address {
     }
 }
 
-// The flattened Address used by host calls stores V4 in lo, while Core's Ip
-// case stores its u32 at the first payload offset. Read only that case's bytes.
-#[repr(C)]
-#[derive(Clone, Copy)]
-union IpPayload {
-    v4: u32,
-    v6: [u64; 2],
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CoreAddr {
-    family: u8,
-    ip: IpPayload,
+    ip: hirsel_core_net::Ip,
     port: u16,
 }
 
 impl From<CoreAddr> for SocketAddr {
     fn from(address: CoreAddr) -> Self {
-        // SAFETY: a typed Addr initializes the union member indicated by its case.
-        let ip = unsafe {
-            match address.family {
-                0 => IpAddr::V4(Ipv4Addr::from(address.ip.v4)),
-                1 => {
-                    let [hi, lo] = address.ip.v6;
-                    IpAddr::V6(Ipv6Addr::from(u128::from(hi) << 64 | u128::from(lo)))
-                }
-                _ => unreachable!("invalid Core Ip case"),
-            }
-        };
-        SocketAddr::new(ip, address.port)
+        SocketAddr::new(address.ip.into(), address.port)
     }
 }
 
 impl From<SocketAddr> for CoreAddr {
     fn from(address: SocketAddr) -> Self {
-        let (family, ip) = match address.ip() {
-            IpAddr::V4(ip) => (0, IpPayload { v4: u32::from(ip) }),
-            IpAddr::V6(ip) => {
-                let n = u128::from(ip);
-                (
-                    1,
-                    IpPayload {
-                        v6: [(n >> 64) as u64, n as u64],
-                    },
-                )
-            }
-        };
         Self {
-            family,
-            ip,
+            ip: address.ip().into(),
             port: address.port(),
         }
     }
@@ -362,9 +328,9 @@ impl From<SocketAddr> for CoreAddr {
 #[derive(Clone, Copy)]
 struct TxCarrier {
     case: u8,
-    to: CoreAddr,
     at: u64,
     len: u64,
+    to: CoreAddr,
     ecn: u8,
 }
 
@@ -382,9 +348,9 @@ impl From<TxCarrier> for TxPacket {
 #[repr(C)]
 struct PacketCarrier {
     case: u8,
-    peer: CoreAddr,
     at: u64,
     len: u64,
+    peer: CoreAddr,
     truncated: bool,
     ecn: u8,
 }

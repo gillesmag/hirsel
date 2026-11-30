@@ -25,14 +25,13 @@ fn copy_key(id: quic.handshake.Identity) -> quic.handshake.Identity {
     }
 }
 
-fn bind_host(network: Net, ip: u32) -> (UdpSocket, Addr) waits {
+fn bind_host(network: Net, ip: Ip) -> (UdpSocket, Addr) waits {
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: UdpBind, prefix: V4(ip), bits: 32, ports: (0, 65535),
-        reach: Any))
-    list.push(mut rules, Rule(dir: UdpSend, prefix: V4(0x7f000000), bits: 8, ports: (0, 65535),
+    list.push(mut rules, Rule(dir: UdpBind, prefix: ip, bits: 32, ports: (0, 65535), reach: Any))
+    list.push(mut rules, Rule(dir: UdpSend, prefix: V4(127, 0, 0, 0), bits: 8, ports: (0, 65535),
         reach: Any))
     let local_net = result.unwrap(net.narrow(network, rules))
-    result.unwrap(host.udp_bind(local_net, Addr(ip: V4(ip), port: 0), UdpOptions(slots: 64,
+    result.unwrap(host.udp_bind(local_net, Addr(ip: ip, port: 0), UdpOptions(slots: 64,
         slot_bytes: 1536)))
 }
 
@@ -163,8 +162,8 @@ fn timed_value(out: Stdout, key: String, ns: u64) waits {
 /// oracle: NET-16 delivers each queued datagram once, even when no receive waits for network readiness.
 @test
 fn fleet_expired_udp_polls_keep_draining(network: Net, clock: Clock) -> Result[(), ()] waits {
-    let (take s, _) = bind_host(network, 0x7f000001)
-    let (take r, addr) = bind_host(network, 0x7f000002)
+    let (take s, _) = bind_host(network, std.net.LOCALHOST_V4)
+    let (take r, addr) = bind_host(network, V4(127, 0, 0, 2))
     let mut sender = take s
     let mut receiver = take r
     let mut data: Bytes = list.with_capacity(1024)
@@ -278,9 +277,9 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
 @test
 fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout) -> Result[(),
     ()] waits {
-    let (take s0, a0) = bind_host(network, 0x7f000001)
-    let (take s1, a1) = bind_host(network, 0x7f000002)
-    let (take s2, a2) = bind_host(network, 0x7f000003)
+    let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
+    let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
+    let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
     let k0 = cluster_key(random)
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)
@@ -309,7 +308,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let co: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
     let mut original: Bytes = list.new()
     result.unwrap(std.codec.encode(co, before, mut original))
-    let (take wrong_socket, _) = bind_host(network, 0x7f000004)
+    let (take wrong_socket, _) = bind_host(network, V4(127, 0, 0, 4))
     let mut wrong = test_host(clock, random, 2, 7, cluster_key(random), take wrong_socket, clone(
         initial))
     let began = host.mono_ns(clock)
@@ -331,7 +330,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     if list.compare_bytes(original, after) != Equal {
         fail("unpinned join changed durable state")
     }
-    let (take mislabeled_socket, _) = bind_host(network, 0x7f000004)
+    let (take mislabeled_socket, _) = bind_host(network, V4(127, 0, 0, 4))
     let mut mislabeled = test_host(clock, random, 2, 7, copy_key(k1), take mislabeled_socket, clone(
         initial))
     refused = false
@@ -439,7 +438,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         tick(mut root, clock)
         check_time(clock, stopping, "old session stayed connected")
     }
-    let (take old_socket, _) = bind_host(network, 0x7f000003)
+    let (take old_socket, _) = bind_host(network, V4(127, 0, 0, 3))
     let mut old = test_host(clock, random, 2, 6, take old_key, take old_socket, take initial)
     refused = false
     let retry_start = host.mono_ns(clock)

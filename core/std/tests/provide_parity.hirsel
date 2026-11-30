@@ -193,7 +193,7 @@ type Dial: send {
 fn dial_client(take d: Dial) -> u64 waits {
     let Dial(n, steps: limit) = take d
     let run = bound steps limit {
-        match host.listen(n, Addr(ip: V4(2130706433), port: 0), 1) {
+        match host.listen(n, net.localhost(0), 1) {
             Ok(take pair) => {
                 let (take listener, at) = take pair
                 let mut l = take listener
@@ -266,7 +266,7 @@ fn loopback(take s: Served[NetOp]) -> u64 waits {
             Some(take call) => {
                 let mut c = take call
                 let op = provide.net_op(c)
-                let here = Addr(ip: V4(2130706433), port: 4000)
+                let here = net.localhost(4000)
                 let reply: Option[NetReply] = match op {
                     Listen(addr, backlog) => {
                         id = id + 4
@@ -278,10 +278,10 @@ fn loopback(take s: Served[NetOp]) -> u64 waits {
                     },
                     Accept(listener) => {
                         id = id + 4
-                        Some(Socket(id, Addr(ip: V4(2130706433), port: 5000)))
+                        Some(Socket(id, net.localhost(5000)))
                     },
-                    LocalAddr(id: _) => Some(Address(Addr(ip: V4(2130706433), port: 5000))),
-                    PeerAddr(socket: _) => Some(Address(Addr(ip: V4(2130706433), port: 5000))),
+                    LocalAddr(id: _) => Some(Address(net.localhost(5000))),
+                    PeerAddr(socket: _) => Some(Address(net.localhost(5000))),
                     Send(socket, prefix, tail) => {
                         list.clear(mut data)
                         provide.payload(c, 1, mut data)
@@ -623,14 +623,13 @@ fn sim_read_withdrawal(tasks: Tasks, cancel: bool, seed: u64) -> bool waits {
     let driver = task.spawn(tasks, bytes 65536, take world, drive_sim_clock)
     let server = task.spawn(tasks, bytes 65536, SimLink(clock: c, port: take port, seed),
         serve_sim_link)
-    let (listener, address) = result.unwrap(host.listen(network, Addr(ip: V4(2130706433), port: 0),
-        1))
+    let (listener, address) = result.unwrap(host.listen(network, net.localhost(0), 1))
     let mut l = take listener
     let client = result.unwrap(host.connect(network, address, Never))
     let peer = result.unwrap(net.local_addr(client))
     let accepted = result.unwrap(net.accept_from(mut l, peer, Never))
     let peer_is_local = match peer.ip {
-        V4(2130706433) => true,
+        V4(127, 0, 0, 1) => true,
         _ => false
     }
     let (client_read, writer) = net.split(take client)

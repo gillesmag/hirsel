@@ -33,9 +33,9 @@ fn proxy_v2_header(tasks: Tasks) -> u64 waits {
     list.append(mut stream, b"\x16\x03\x01")
     for (frame, source, destination, length) in[
     // TCP4 without TLVs, then TCP6 with CRC32C and an unknown empty TLV.
-    (tcp4, Addr(ip: V4(0xc0000201), port: 50000), Addr(ip: V4(0xcb007102), port: 5353), 28u64), (
-        tcp6, Addr(ip: V6(0x20010db812345678, 0x9abcdef000000001), port: 443), Addr(ip: V6(
-        0x20010db8a1b2c3d4, 0xe5f6102000000002), port: 8443), 62u64)] {
+    (tcp4, Addr(ip: V4(192, 0, 2, 1), port: 50000), Addr(ip: V4(203, 0, 113, 2), port: 5353),
+        28u64), (tcp6, Addr(ip: V6(0x2001, 0xdb8, 0x1234, 0x5678, 0x9abc, 0xdef0, 0, 1), port: 443),
+        Addr(ip: V6(0x2001, 0xdb8, 0xa1b2, 0xc3d4, 0xe5f6, 0x1020, 0, 2), port: 8443), 62u64)] {
         let mut buffer: Bytes = list.with_capacity(length + 3)
         for i in 0u64 .. length {
             let expected = if i < 16 {
@@ -176,7 +176,7 @@ fn proxy_clock(take input: sim.world.World) waits {
 }
 
 fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
-    let trusted_ip = V4(0x7f000001)
+    let trusted_ip = net.LOCALHOST_V4
     let mut trusted: List[net.Prefix] = list.with_capacity(1)
     list.push(mut trusted, option.unwrap(ingress_policy.parse_prefix("127.0.0.1/32")))
     let cap = proxy.DEFAULT_HEADER_MAX
@@ -196,11 +196,11 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
     let (world, time) = sim.world.new(0, 0, 0)
     let driver = task.spawn(tasks, bytes 65536, take world, proxy_clock)
     let mut cases: List[(Ip, Bytes, Inline[(u64, u64), 4], u64)] = list.with_capacity(5)
-    list.push(mut cases, (V4(0x7f000002), b"",[(0u64, 0u64); 4], 0u64))
+    list.push(mut cases, (V4(127, 0, 0, 2), b"",[(0u64, 0u64); 4], 0u64))
     list.push(mut cases, (trusted_ip, b"PROXY TCP4 192.0.2.1",[(16u64, 12u64), (0u64, 0u64), (0u64,
         0u64), (0u64, 0u64)], 1u64))
-    list.push(mut cases, (V6(0, 0x0000ffff7f000001), take stream,[(16u64, 1u64), (15u64, 15u64), (
-        12u64, 12u64), (8u64, 3u64)], 4u64))
+    list.push(mut cases, (V6(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1), take stream,[(16u64, 1u64), (15u64,
+        15u64), (12u64, 12u64), (8u64, 3u64)], 4u64))
     list.push(mut cases, (trusted_ip, b"",[(16u64, 0u64), (0u64, 0u64), (0u64, 0u64), (0u64, 0u64)],
         1u64))
     list.push(mut cases, (trusted_ip, b"\r\n\r\n",[(16u64, 4u64), (12u64, 0u64), (0u64, 0u64), (
@@ -234,8 +234,8 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
                     Error(Denied) => true,
                     _ => false
                 }
-                i == 2 && count == 3 && data == b"\x16\x03\x01" && header.source == Addr(ip: V4(
-                    0xc0000201), port: 50000) && header.destination == Addr(ip: V4(0xcb007102),
+                i == 2 && count == 3 && data == b"\x16\x03\x01" && header.source == Addr(ip: V4(192,
+                    0, 2, 1), port: 50000) && header.destination == Addr(ip: V4(203, 0, 113, 2),
                     port: 5353) && denied
             },
             Error(Silent) => i == 3 && at == accepted_ns + 3000000,

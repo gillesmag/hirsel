@@ -19,7 +19,7 @@ fn party(seed: u64) -> Party {
 }
 
 fn address(n: u32) -> Addr {
-    Addr(ip: V4(0x0a000000 + n), port: 5000)
+    Addr(ip: V4(10, 0, 0, int.narrow(n)), port: 5000)
 }
 
 /// RFC 8122 section 5: the SHA-256 of the whole certificate DER.

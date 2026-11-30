@@ -276,8 +276,7 @@ fn start_server(clock: Clock, random: Random, tasks: Tasks, net: Net) -> TestSer
     let (read, reads): (Sender[http.ReadJob[String]], Receiver[http.ReadJob[String]]) = channel.new(
         2)
     let reader = task.spawn(tasks, bytes 1048576, (take reads, tasks), serve_reads)
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0),
-        8))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 8))
     let (stop, stopped): (Sender[u64], Receiver[u64]) = channel.new(1)
     let state = ServerState(blobs: take blobs, store: take commands, reads: take read, random)
     let server = task.spawn(tasks, bytes 16777216, ListenerJob(listener: take listener, clock,

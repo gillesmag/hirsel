@@ -1,17 +1,17 @@
 // TURN-7 laws (slice U3): the relay driven directly, its requests built with stun_ice alone.
-const POOL_1: Addr = Addr(ip: V4(0xc0000264), port: 50000)
+const POOL_1: Addr = Addr(ip: V4(192, 0, 2, 100), port: 50000)
 
-const POOL_2: Addr = Addr(ip: V4(0xc0000264), port: 50002)
+const POOL_2: Addr = Addr(ip: V4(192, 0, 2, 100), port: 50002)
 
-const HOST_C: Addr = Addr(ip: V4(0xcb007106), port: 40000)
+const HOST_C: Addr = Addr(ip: V4(203, 0, 113, 6), port: 40000)
 
-const HOST_D: Addr = Addr(ip: V4(0xcb007107), port: 40000)
+const HOST_D: Addr = Addr(ip: V4(203, 0, 113, 7), port: 40000)
 
-const PEER_1: Addr = Addr(ip: V4(0xc6336401), port: 9000)
+const PEER_1: Addr = Addr(ip: V4(198, 51, 100, 1), port: 9000)
 
-const PEER_2: Addr = Addr(ip: V4(0xc6336402), port: 9000)
+const PEER_2: Addr = Addr(ip: V4(198, 51, 100, 2), port: 9000)
 
-const PEER_3: Addr = Addr(ip: V4(0xc6336403), port: 9000)
+const PEER_3: Addr = Addr(ip: V4(198, 51, 100, 3), port: 9000)
 
 type Extra = Raw(u16, Bytes) | Xor(u16, Addr)
 
@@ -52,12 +52,12 @@ fn relay_config() -> turn.RelayConfig {
     c.challenge_per_s = 1000
     c.derive_per_source_s = 1000
     // The peers here are in RFC 5737's documentation ranges, which TURN-7 denies unless allowed.
-    c.policy.allow = list_of2(documentation(0xc0000200), documentation(0xc6336400))
+    c.policy.allow = list_of2(documentation(V4(192, 0, 2, 0)), documentation(V4(198, 51, 100, 0)))
     c
 }
 
-fn documentation(net: u32) -> turn.Allow {
-    turn.Allow(prefix: turn.Prefix(ip: V4(net), bits: 24), ports_lo: 0, ports_hi: 65535)
+fn documentation(ip: Ip) -> turn.Allow {
+    turn.Allow(prefix: turn.Prefix(ip, bits: 24), ports_lo: 0, ports_hi: 65535)
 }
 
 fn new_relay(take c: turn.RelayConfig, take pool: List[Addr], seed: u64) -> turn.Relay {
@@ -550,9 +550,9 @@ fn unsupported_row(i: u64) -> List[Extra] {
 @test
 fn unsupported_answers() -> Result[(), turn.TurnError] {
     let rnd = provide.random(111)
-    let odd_1 = Addr(ip: V4(0xc0000264), port: 50001)
-    let odd_2 = Addr(ip: V4(0xc0000264), port: 50003)
-    let odd_3 = Addr(ip: V4(0xc0000264), port: 50005)
+    let odd_1 = Addr(ip: V4(192, 0, 2, 100), port: 50001)
+    let odd_2 = Addr(ip: V4(192, 0, 2, 100), port: 50003)
+    let odd_3 = Addr(ip: V4(192, 0, 2, 100), port: 50005)
     let mut rl = new_relay(relay_config(), list_of5(odd_1, odd_2, odd_3, POOL_2, POOL_1), 112)
     let a = nonce_for(mut rl, at(1000), rnd, udp(HOST_A))
     let b = nonce_for(mut rl, at(1000), rnd, udp(HOST_B))
@@ -583,7 +583,7 @@ fn unsupported_answers() -> Result[(), turn.TurnError] {
         b"\x02\x00\x04\x28") != Equal {
         fail("dual-family request not the partial success")
     }
-    if let V6(_, _) = relayed_in(partial).ip {
+    if let V6(_, _, _, _, _, _, _, _) = relayed_in(partial).ip {
         fail("partial success relayed over IPv6")
     }
     // SOFTWARE, ICMP and ACCESS-TOKEN are ignored.
@@ -608,14 +608,14 @@ fn permissions_by_ip() -> Result[(), turn.TurnError] {
     let allocated = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n),
         list_of1(udp_transport())))
     let relayed = relayed_in(allocated)
-    let granted = Addr(ip: V4(0xc0000201), port: 5000)
+    let granted = Addr(ip: V4(192, 0, 2, 1), port: 5000)
     if code_of(exchange(mut rl, at(1000), rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(n),
         list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, granted))))) != 0 {
         fail("CreatePermission refused")
     }
-    let port_a = Addr(ip: V4(0xc0000201), port: 6000)
-    let port_b = Addr(ip: V4(0xc0000201), port: 7000)
-    let stranger = Addr(ip: V4(0xc0000202), port: 6000)
+    let port_a = Addr(ip: V4(192, 0, 2, 1), port: 6000)
+    let port_b = Addr(ip: V4(192, 0, 2, 1), port: 7000)
+    let stranger = Addr(ip: V4(192, 0, 2, 2), port: 6000)
     let ports =[port_a, port_b]
     for k in 0u64 .. 2 {
         let p = ports[k]

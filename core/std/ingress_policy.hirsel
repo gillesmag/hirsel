@@ -2,12 +2,9 @@
 // admission uses. Independent of Net authority; `wsock` and `http` apply it.
 fn normalize(ip: Ip) -> Ip {
     match ip {
-        V6(0, lo) => if lo >> 32 == 65535 {
-            V4(int.truncate(lo))
-        } else {
-            ip
-        },
-        _ => ip
+        V6(0, 0, 0, 0, 0, 0xffff, hi, lo) => V4(int.truncate(hi >> 8), int.truncate(hi),
+            int.truncate(lo >> 8), int.truncate(lo)),
+        _ => ip,
     }
 }
 

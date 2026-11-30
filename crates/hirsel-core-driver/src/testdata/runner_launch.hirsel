@@ -84,13 +84,13 @@ fn plain_reply(_req: std.http.Request, _scratch: Region, mut _out: std.http.Resp
 
 pub fn plain_http(net: Net, clock: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {
     let _ = result.unwrap(client.entry_keys(code.describe(place)))
-    let (credential, take owner) = result.unwrap(credential.source(tasks,
-        client.worker_cost(CredentialSource), b"seed", fn(seed: Bytes) -> Option[Bytes] {
-            Some(clone(seed))
-        }))
+    let (credential, take owner) = result.unwrap(credential.source(tasks, client.worker_cost(
+        CredentialSource), b"seed", fn(seed: Bytes) -> Option[Bytes] {
+        Some(clone(seed))
+    }))
     let _ = credential
-    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0u16),
+        8u16))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: std.router.Builder[()] = std.router.builder()

@@ -102,9 +102,9 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.
-fn plan_of(media_ip: u32, lo: u16, hi: u16, turn_ip: Ip) -> webrtc_sfu.signal.RelayPlan {
+fn plan_of(media_ip: Ip, lo: u16, hi: u16, turn_ip: Ip) -> webrtc_sfu.signal.RelayPlan {
     let mut media: List[turn.Allow] = list.new()
-    list.push(mut media, turn.Allow(prefix: turn.Prefix(ip: V4(media_ip), bits: 32), ports_lo: lo,
+    list.push(mut media, turn.Allow(prefix: turn.Prefix(ip: media_ip, bits: 32), ports_lo: lo,
         ports_hi: hi))
     let mut host_ips: List[Ip] = list.new()
     list.push(mut host_ips, turn_ip)
@@ -207,7 +207,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     // for another `idle_ms`.
     let mut binds: List[Addr] = list.new()
     for k in 0u16 .. c.pool.units {
-        list.push(mut binds, Addr(ip: V4(c.media_ip), port: c.media_lo + k))
+        list.push(mut binds, Addr(ip: c.media_ip, port: c.media_lo + k))
     }
     let (order_to, orders): (Sender[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]],
         Receiver[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]]) = channel.new(int.widen(

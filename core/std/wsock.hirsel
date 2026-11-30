@@ -1000,7 +1000,7 @@ pub fn local_upgrade(take input: In, take output: Out, take slot: Pending, confi
     clock: Clock) -> Upgraded {
     Upgraded(read_ahead: 0, reader: Reader(half: take input, input: list.new(), cursor: 0,
         decoder: websocket.decoder(Server, config.max_frame), clock, message_end: None),
-        writer: Writer(half: take output, buffer: write_buffer()), source: V4(0x7f000001),
+        writer: Writer(half: take output, buffer: write_buffer()), source: net.LOCALHOST_V4,
         timers: timers(config, host.mono_ns(clock)), pending: take slot)
 }
 

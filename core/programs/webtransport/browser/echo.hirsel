@@ -124,8 +124,8 @@ fn pump(mut wt: webtransport.Endpoint, mut q: quic.Endpoint, mut echoes: List[Ec
 pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Result[(),
     Exit] waits {
     let origin = option.unwrap(args.get(a, 0))
-    let (sock, addr) = result.unwrap(host.udp_bind(net, Addr(ip: V4(0x7f000001u32), port: 0),
-        UdpOptions(slots: 64, slot_bytes: 2048)))
+    let (sock, addr) = result.unwrap(host.udp_bind(net, std.net.localhost(0), UdpOptions(slots: 64,
+        slot_bytes: 2048)))
     let mut socket = take sock
     let second: i64 = int.narrow(host.wall_ms(clock) / 1000)
     let not_before = option.unwrap(std.time.from_unix(second - 60, 0))

@@ -34,16 +34,20 @@ pub type Listen: codec + key + send {
 }
 
 pub fn listen_addr(a: Addr) -> Listen {
-    Listen(ip: match a.ip {
-        V4(v) => Ip4(v),
-        V6(h, l) => Ip6(h, l)
-    }, port: a.port)
+    let ip = match std.net.v4_bits(a.ip) {
+        Some(bits) => Ip4(bits),
+        None => {
+            let (hi, lo) = option.unwrap(std.net.v6_bits(a.ip))
+            Ip6(hi, lo)
+        },
+    }
+    Listen(ip, port: a.port)
 }
 
 pub fn socket_addr(a: Listen) -> Addr {
     Addr(ip: match a.ip {
-        Ip4(v) => V4(v),
-        Ip6(h, l) => V6(h, l)
+        Ip4(v) => std.net.from_v4_bits(v),
+        Ip6(h, l) => std.net.from_v6_bits(h, l),
     }, port: a.port)
 }
 

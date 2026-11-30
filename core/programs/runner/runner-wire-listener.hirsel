@@ -62,7 +62,7 @@ fn accept_session[C: send, K: send](take x: WireAccept[C], take ingress: K) -> R
             }
             take result
         },
-        FrontDial(take exchange) => if admission(V4(0x7f000001u32)) {
+        FrontDial(take exchange) => if admission(std.net.LOCALHOST_V4) {
             let FrontLocalExchange(stream: take stream, target: take target, ..) = take exchange
             if !std.http_front.front_decided(target.notice, Switched) {
                 Error(Eof)

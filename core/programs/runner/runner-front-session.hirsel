@@ -77,8 +77,8 @@ type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) 
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
-        Peer4(ip, port) => Some(Addr(ip: V4(ip), port)),
-        Peer6(hi, lo, port) => Some(Addr(ip: V6(hi, lo), port)),
+        Peer4(ip, port) => Some(Addr(ip: std.net.from_v4_bits(ip), port)),
+        Peer6(hi, lo, port) => Some(Addr(ip: std.net.from_v6_bits(hi, lo), port)),
         Local => None,
     }
 }
@@ -143,7 +143,7 @@ fn front_service_input(network: Net) -> Result[WriteHalf, NetError] waits {
 // Every session opens at the same private provider endpoint. The Open record
 // supplies the transport peer independently of this internal designation.
 fn front_virtual_socket(network: Net) -> Result[Socket, NetError] waits {
-    host.connect(network, Addr(ip: V4(2130706433u32), port: 1u16), Never)
+    host.connect(network, std.net.localhost(1u16), Never)
 }
 
 pub type FrontLocalExchange: send {

@@ -30,8 +30,11 @@ fn ip_literal(b: Bytes) -> bool {
         }
         return true
     }
-    match net.parse_ip(b) {
-        Ok(V6(_, _)) => true,
+    let Some(text) = string.view_utf8(b) else {
+        return false
+    }
+    match net.parse_ip(text) {
+        Ok(V6(_, _, _, _, _, _, _, _)) => true,
         _ => false,
     }
 }

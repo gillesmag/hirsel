@@ -12,9 +12,9 @@ const VOPR_END: u64 = 100000000000
 
 const VOPR_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
 
-const VOPR_CLIENT: Addr = Addr(ip: V4(0x0a000001), port: 5000)
+const VOPR_CLIENT: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5000)
 
-const VOPR_SERVER: Addr = Addr(ip: V4(0x0a000002), port: 5000)
+const VOPR_SERVER: Addr = Addr(ip: V4(10, 0, 0, 2), port: 5000)
 
 // The server withholds `expect` this long after the client's ChangeCipherSpec,
 // so injected copies reach it past that ChangeCipherSpec and before Connected.

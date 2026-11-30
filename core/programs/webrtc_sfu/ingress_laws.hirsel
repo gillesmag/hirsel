@@ -391,11 +391,11 @@ fn below_window_arrival_requests_no_keyframe() -> Result[(), peer.PeerError] {
 }
 
 fn peer_a_addr() -> Addr {
-    Addr(ip: V4(0xc0000215u32), port: 41001u16)
+    Addr(ip: V4(192, 0, 2, 21), port: 41001u16)
 }
 
 fn peer_b_addr() -> Addr {
-    Addr(ip: V4(0xc0000216u32), port: 41002u16)
+    Addr(ip: V4(192, 0, 2, 22), port: 41002u16)
 }
 
 type PeerSnapshot {

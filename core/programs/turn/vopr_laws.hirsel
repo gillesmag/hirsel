@@ -10,26 +10,25 @@ const VT_PEERS: u64 = 6
 /// The five client sides: two sharing an IP, two sharing a port, and HOST_A again on the
 /// server's second listening port.
 fn vt_origin(i: u64) -> turn.Origin {
-    let other = Addr(ip: V4(0xc0000264), port: 3479)
+    let other = Addr(ip: V4(192, 0, 2, 100), port: 3479)
     match i {
-        0 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(0xc0000201), port: 40000)),
-        1 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(0xc0000201), port: 40001)),
-        2 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(0xcb007105), port: 40000)),
-        3 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(0xcb007106), port: 40000)),
-        _ => turn.Origin(ingress: Udp(other), client: Addr(ip: V4(0xc0000201), port: 40000)),
+        0 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(192, 0, 2, 1), port: 40000)),
+        1 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(192, 0, 2, 1), port: 40001)),
+        2 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(203, 0, 113, 5), port: 40000)),
+        3 => turn.Origin(ingress: Udp(SERVER), client: Addr(ip: V4(203, 0, 113, 6), port: 40000)),
+        _ => turn.Origin(ingress: Udp(other), client: Addr(ip: V4(192, 0, 2, 1), port: 40000)),
     }
 }
 
 fn vt_pool_addr(i: u64) -> Addr {
     let port: u16 = int.narrow(50000 + 2 * i)
-    Addr(ip: V4(0xc0000264), port: port)
+    Addr(ip: V4(192, 0, 2, 100), port: port)
 }
 
 /// Three peer IPs, two ports each: a permission is per IP (RFC 8656 section 9).
 fn vt_peer(i: u64) -> Addr {
-    let ip: u32 = int.narrow(0xc6336401 + i / 2)
     let port: u16 = int.narrow(9000 + i % 2)
-    Addr(ip: V4(ip), port: port)
+    Addr(ip: V4(198, 51, 100, int.narrow(1 + i / 2)), port: port)
 }
 
 /// splitmix64 of the seed and a draw counter.

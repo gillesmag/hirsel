@@ -11,7 +11,6 @@
 //   join    answers a PostgreSQL SSLRequest with S, joins, then as sni (TL23)
 // The run prints the listening port, then one line per step, then waits
 // for one byte on stdin before it releases anything (TL7, TL20).
-
 fn failure(e: NetError) -> String {
     let mut s = string.new()
     match e {
@@ -86,7 +85,8 @@ type Keys {
     signer: Secret
 }
 
-fn serve(take h: tls.Hello, keys: Keys, key: String, chain: List[Bytes], alpn: List[String]) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+fn serve(take h: tls.Hello, keys: Keys, key: String, chain: List[Bytes], alpn: List[String]) ->
+    Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits {
     if key == "beta" {
         tls.accept(take h, chain, keys.beta, alpn, Never)
     } else if key == "ed" {
@@ -112,13 +112,14 @@ fn half(out: Stdout, mut w: WriteHalf, send: Secret) waits {
     let mut one: List[Secret] = list.new()
     list.push(mut one, secret.share(send))
     let mut marks: List[u64] = list.new()
-    for m in [0u64, 0u64, 0u64, 0u64] {
+    for m in[0u64, 0u64, 0u64, 0u64] {
         list.push(mut marks, m)
     }
     let none: List[Secret] = list.new()
     let empty: List[u64] = list.new()
     let first = string.into_bytes(string.from("n,,n=user,r=rOprNGfwEbeRWgbNEkqO"))
-    let server = string.into_bytes(string.from("r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"))
+    let server = string.into_bytes(string.from(
+        "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"))
     let nothing: Bytes = list.new()
     let a = match tls.send_secret(mut w, wire, one, marks, Never) {
         Error(Denied) => "denied",
@@ -137,15 +138,19 @@ fn half(out: Stdout, mut w: WriteHalf, send: Secret) waits {
         _ => "allowed",
     }
     let mut line = string.from(a)
-    for word in [b, c, d] {
+    for word in[b, c, d] {
         string.push_char(mut line, ' ')
         string.push(mut line, word)
     }
     say(out, "half ", line)
 }
 
-pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, beta: Secret, ed: Secret, rsa: Secret, p384: Secret, rsa1024: Secret, raw: Secret, signer: Secret, send: Secret) -> Result[(), Exit] waits {
-    let keys = Keys(alpha: secret.share(alpha), beta: secret.share(beta), ed: secret.share(ed), rsa: secret.share(rsa), p384: secret.share(p384), rsa1024: secret.share(rsa1024), raw: secret.share(raw), signer: secret.share(signer))
+pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, beta: Secret,
+    ed: Secret, rsa: Secret, p384: Secret, rsa1024: Secret, raw: Secret, signer: Secret,
+    send: Secret) -> Result[(), Exit] waits {
+    let keys = Keys(alpha: secret.share(alpha), beta: secret.share(beta), ed: secret.share(ed),
+        rsa: secret.share(rsa), p384: secret.share(p384), rsa1024: secret.share(rsa1024),
+        raw: secret.share(raw), signer: secret.share(signer))
     let first = option.unwrap(args.get(argv, 0))
     let mode = string.from(first)
     let second = option.unwrap(args.get(argv, 1))
@@ -166,7 +171,7 @@ pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, be
         list.push(mut chain, file(d, string.from(path)))
         at = at + 1
     }
-    let ip = V4(2130706433)
+    let ip = V4(127, 0, 0, 1)
     if mode == "client" {
         // client <port> <name>: tls.connect with the test CA as roots.
         let mut port: u64 = 0
@@ -181,7 +186,7 @@ pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, be
             Ok((_, _, shake)) => {
                 let (a, b, c, e) = shake.peer
                 let mut line = string.new()
-                for word in [a, b, c, e] {
+                for word in[a, b, c, e] {
                     string.push_char(mut line, ' ')
                     string.push_u64(mut line, word)
                 }
@@ -228,12 +233,14 @@ pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, be
         let mut write = take w
         let mut request: Bytes = list.with_capacity(8)
         while list.len(request) < 8 {
-            if result.unwrap(host.recv_bounded(mut read, mut request, 8 - list.len(request), Never)) == 0 {
+            if result.unwrap(host.recv_bounded(mut read, mut request, 8 - list.len(request),
+                Never)) == 0 {
                 break
             }
         }
         let empty: Bytes = list.new()
-        let _ = result.unwrap(host.send_pair(mut write, string.into_bytes(string.from("S")), empty, Never))
+        let _ = result.unwrap(host.send_pair(mut write, string.into_bytes(string.from("S")), empty,
+            Never))
         match net.join(take read, take write) {
             Ok(s) => take s,
             Error(_) => return Error(Exit(status: 3)),
@@ -292,7 +299,11 @@ pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, be
     }
     // Echo one line, then hold the halves until stdin says go (TL20).
     // In mode control the program also holds beta.p8 read through its Dir.
-    let held: Bytes = if mode == "control" { file(d, "beta.p8") } else { list.new() }
+    let held: Bytes = if mode == "control" {
+        file(d, "beta.p8")
+    } else {
+        list.new()
+    }
     let mut got: Bytes = list.with_capacity(256)
     while !ended(got) {
         if result.unwrap(host.recv_bounded(mut read, mut got, 256 - list.len(got), Never)) == 0 {

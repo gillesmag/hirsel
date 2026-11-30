@@ -7,10 +7,10 @@ const FRESH_WINDOW: u64 = 12000
 
 const FRESH_RTT: u64 = 333 * MS
 
-const MOVED_CLIENT: Addr = Addr(ip: V4(0x7f000009u32), port: 24101)
+const MOVED_CLIENT: Addr = Addr(ip: V4(127, 0, 0, 9), port: 24101)
 
 /// The client's second sim.udp socket, on an IP the server has not seen.
-const MOVED_SIM: Addr = Addr(ip: V4(0x0a000003), port: 4433)
+const MOVED_SIM: Addr = Addr(ip: V4(10, 0, 0, 3), port: 4433)
 
 /// Rounds the server's datagrams to the new address are held before the client sees one.
 const HELD_ROUNDS: u64 = 8

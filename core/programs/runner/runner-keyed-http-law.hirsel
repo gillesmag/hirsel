@@ -176,8 +176,7 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, head, pub_to, clock, tasks,
         RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
@@ -442,8 +441,7 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
@@ -538,8 +536,7 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
@@ -667,8 +664,7 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
@@ -789,9 +785,9 @@ fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> Plac
         0u64), place: code.describe(keyed_http_place), n_place: HTTP_LAW_PLACE_BYTES,
         on_migrate: None, schema: code.describe(http_law_schema), session: wire_defaults(262144u64,
         std.http_origin.native_origin()), max_sessions: 4u64, proxies: list.new(),
-        publisher_bytes: Some(4194304u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None)
+        publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
+        clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None,
+        triggers: None, idle: None)
 }
 
 @test

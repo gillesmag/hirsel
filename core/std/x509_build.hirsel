@@ -275,17 +275,17 @@ fn alternative_names(names: List[San]) -> Result[Bytes, BuildError] {
                 }
                 field(mut general, 0x82, encoded)
             },
-            Address(V4(word)) => {
+            Address(V4(a, b, c, d)) => {
                 list.append(mut general, b"\x87\x04")
-                list.push(mut general, int.truncate(word >> 24))
-                list.push(mut general, int.truncate(word >> 16))
-                list.push(mut general, int.truncate(word >> 8))
-                list.push(mut general, int.truncate(word))
+                for octet in[a, b, c, d] {
+                    list.push(mut general, octet)
+                }
             },
-            Address(V6(high, low)) => {
+            Address(V6(a, b, c, d, e, f, g, h)) => {
                 list.append(mut general, b"\x87\x10")
-                list.put_word_be(mut general, high)
-                list.put_word_be(mut general, low)
+                for word in[a, b, c, d, e, f, g, h] {
+                    list.put_word_be(mut general, word)
+                }
             },
         }
     }

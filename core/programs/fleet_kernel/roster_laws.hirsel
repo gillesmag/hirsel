@@ -3,7 +3,7 @@
 @test
 fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
-    let a = roster.listen_addr(Addr(ip: V4(0x7f000001), port: 9101))
+    let a = roster.listen_addr(std.net.localhost(9101))
     let pin = roster.spki([1u8; 32])
     let permitted = result.unwrap(roster.enroll(mut r, 1, pin, a))
     if let Ok(_) = roster.enroll(mut r, 2, pin, a) {

@@ -15,6 +15,7 @@ mod flow;
 mod held;
 mod host;
 mod media;
+mod net_addr;
 mod net_class;
 mod net_error;
 mod provide;
@@ -2185,122 +2186,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         tag
-    }
-    fn net_ip(&mut self, at: AddressId, n: NodeId) -> Option<[ValueId; 3]> {
-        let u = Ty::Scalar(Scalar::U64);
-        let tag = self.net_case(at, n);
-        let family = self.value(Ty::Scalar(Scalar::U8));
-        self.inst(
-            Inst::Convert {
-                result: family,
-                flag: None,
-                operand: tag,
-                mode: ConvertMode::Truncate,
-            },
-            n,
-        );
-        let v4 = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
-        let yes = self.new_block(&[]);
-        let no = self.new_block(&[]);
-        let join = self.new_block(&[u, u]);
-        self.runtime_branch(v4, yes, no, n);
-        self.start(yes);
-        let at4 = self.address(
-            AddressBase::Address(at),
-            &[Step::CaseField { case: 0, field: 0 }],
-            PlaceTy::Value(Ty::Scalar(Scalar::U32)),
-            n,
-        );
-        let lo4 = self.read_bits(at4, Ty::Scalar(Scalar::U32), n);
-        let lo = self.value(u);
-        self.inst(
-            Inst::Convert {
-                result: lo,
-                flag: None,
-                operand: lo4,
-                mode: ConvertMode::Widen,
-            },
-            n,
-        );
-        let zero = self.konst(u, 0, n)?;
-        self.jump(join, &[zero, lo], n);
-        self.start(no);
-        let hi_at = self.address(
-            AddressBase::Address(at),
-            &[Step::CaseField { case: 1, field: 0 }],
-            PlaceTy::Value(u),
-            n,
-        );
-        let lo_at = self.address(
-            AddressBase::Address(at),
-            &[Step::CaseField { case: 1, field: 1 }],
-            PlaceTy::Value(u),
-            n,
-        );
-        let hi = self.read_bits(hi_at, u, n);
-        let lo = self.read_bits(lo_at, u, n);
-        self.jump(join, &[hi, lo], n);
-        self.start(join);
-        let values = self.block_params(join);
-        Some([family, values[0], values[1]])
-    }
-    fn net_store_address(&mut self, to: AddressId, ty: TyId, values: &[ValueId], n: NodeId) {
-        let Some((_, ip)) = self.net_field(ty, to, 0, n) else {
-            return;
-        };
-        let v4 = self
-            .runtime_compare(Ty::Scalar(Scalar::U8), values[0], 0, n)
-            .unwrap();
-        let yes = self.new_block(&[]);
-        let no = self.new_block(&[]);
-        let join = self.new_block(&[]);
-        self.runtime_branch(v4, yes, no, n);
-        self.start(yes);
-        self.inst(
-            Inst::SetCase {
-                address: ip,
-                case: 0,
-            },
-            n,
-        );
-        let lo = self.value(Ty::Scalar(Scalar::U32));
-        self.inst(
-            Inst::Convert {
-                result: lo,
-                flag: None,
-                operand: values[2],
-                mode: ConvertMode::Truncate,
-            },
-            n,
-        );
-        self.runtime_store(
-            ip,
-            &[Step::CaseField { case: 0, field: 0 }],
-            Ty::Scalar(Scalar::U32),
-            lo,
-            n,
-        );
-        self.jump(join, &[], n);
-        self.start(no);
-        self.inst(
-            Inst::SetCase {
-                address: ip,
-                case: 1,
-            },
-            n,
-        );
-        for field in 0..2 {
-            self.runtime_store(
-                ip,
-                &[Step::CaseField { case: 1, field }],
-                Ty::Scalar(Scalar::U64),
-                values[field as usize + 1],
-                n,
-            );
-        }
-        self.jump(join, &[], n);
-        self.start(join);
-        self.runtime_store(to, &[Step::Field(1)], Ty::Scalar(Scalar::U16), values[3], n);
     }
     fn exec_tag(&mut self, at: AddressId, n: NodeId) -> ValueId {
         let tag = self.net_case(at, n);

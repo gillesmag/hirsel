@@ -152,8 +152,9 @@ fn known_candidate(c: Candidate) -> bool {
 
 fn same_family(a: Ip, b: Ip) -> bool {
     match (a, b) {
-        (V4(_), V4(_)) => true,
-        (V6(ah, _), V6(bh, _)) => (ah >> 54 == 0x3fa) == (bh >> 54 == 0x3fa),
+        (V4(_, _, _, _), V4(_, _, _, _)) => true,
+        (V6(ah, _, _, _, _, _, _, _), V6(bh, _, _, _, _, _, _, _)) => (ah >> 6 == 0x3fa) == (bh >>
+            6 == 0x3fa),
         _ => false,
     }
 }

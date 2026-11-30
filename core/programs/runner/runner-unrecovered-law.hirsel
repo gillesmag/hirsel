@@ -18,8 +18,8 @@ fn unrecovered_place(mut r: Calls) -> Result[(), runner.RegisterError] {
 
 fn unrecovered_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> (Task[
     Result[runner.Ended, runner.StartError]], Sender[()], Addr) waits {
-    let mut settings = managed_settings(dir, clock, random, tasks, net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+    let mut settings = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
     settings.place = code.describe(unrecovered_place)
     settings.selection = Reopen
     settings.max_sessions = 2u64

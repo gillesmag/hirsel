@@ -159,7 +159,7 @@ fn place_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runne
 
 fn loopback_any(a: Addr) -> bool {
     match a.ip {
-        V4(ip) => ip == 0x7f000001u32 && a.port == 0u16,
+        V4(127, 0, 0, 1) => a.port == 0u16,
         _ => false
     }
 }
@@ -773,8 +773,7 @@ pub opaque type Relay {
 
 pub fn relay(tasks: Tasks, network: Net, upstream: Addr, clock: Clock, random: Random) -> Result[
     Relay, NetError] waits {
-    let (take listener, address) = host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16),
-        1u16)?
+    let (take listener, address) = host.listen(network, std.net.localhost(0u16), 1u16)?
     let (cut, cutting): (Sender[()], Receiver[()]) = channel.new(1u64)
     let running = task.spawn(tasks, bytes 2097152u64, RelayJob(listener: take listener,
         upstream: upstream, network: network, tasks: tasks, clock: clock, random: random,

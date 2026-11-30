@@ -30,7 +30,7 @@ fn serve_link(take input: Link) waits {
     let config = std.sim.net.Config(queue_bytes: 64, fragment_bytes: 4, latency_ns: 0)
     let mut link = std.sim.net.new(config)
     let mut addresses: List[Ip] = list.new()
-    list.push(mut addresses, V4(2130706433))
+    list.push(mut addresses, std.net.LOCALHOST_V4)
     std.sim.net.resolve_as(mut link, string.from(HOSTNAME), take addresses)
     std.sim.net.handshake_as(mut link, string.from(HOSTNAME), Ok(Handshake(protocol: Some(0),
         peer: (0, 0, 0, 0))))
@@ -432,7 +432,7 @@ fn simulate(tasks: Tasks, seed: u64, script: Script, own_deadline: bool) waits {
     let (net, port) = provide.net(bytes 4096)
     let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
         plan: take plan), serve_link)
-    let (listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0), 1))
+    let (listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 1))
     let server = task.spawn(tasks, bytes 262144, Peer(listener: take listener, script: script,
         own_deadline: own_deadline), peer)
     client(net, address, clock, script, own_deadline)

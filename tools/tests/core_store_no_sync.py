@@ -291,7 +291,7 @@ class StoreNoSync(unittest.TestCase):
         with Server(("127.0.0.1", 0), Peer) as server:
             port = server.server_address[1]
             (app / "main.hirsel").write_text(f"""pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {{
-    let peer = Addr(ip: V4(2130706433u32), port: {port}u16)
+    let peer = Addr(ip: V4(127, 0, 0, 1), port: {port}u16)
     let socket = result.unwrap(host.connect(n, peer, Never))
     let (reader, _) = net.split(take socket)
     let mut read = take reader

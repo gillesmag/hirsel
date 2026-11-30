@@ -16,7 +16,7 @@ fn holder(take n: Net) -> u64 {
 }
 
 pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let ip = V4(2130706433)
+    let ip = V4(127, 0, 0, 1)
     let mut rules: List[Rule] = list.new()
     list.push(mut rules, Rule(dir: Listen, prefix: ip, bits: 32, ports: (0, 65535), reach: Any))
     let narrowed = result.unwrap(net.narrow(n, rules))

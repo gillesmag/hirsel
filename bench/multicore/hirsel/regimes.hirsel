@@ -501,8 +501,7 @@ fn serve(take job: Connection) -> u64 waits {
 
 fn sockets(tasks: Tasks, net: Net, err: Stderr, port: u16, connections: u64, count: u64,
     grain: u64) -> u64 waits {
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001),
-        port: port), 128))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(port), 128))
     let mut line = string.new()
     append(mut line, "listening=", int.widen(address.port))
     result.unwrap(stderr.write(err, line))
@@ -511,7 +510,7 @@ fn sockets(tasks: Tasks, net: Net, err: Stderr, port: u16, connections: u64, cou
     while list.len(jobs) < connections {
         let (take socket, peer) = result.unwrap(host.accept(mut input, Never))
         let expected = match peer.ip {
-            V4(ip) => ip == 0x7f000002u32,
+            V4(127, 0, 0, 2) => true,
             _ => false
         }
         if expected {

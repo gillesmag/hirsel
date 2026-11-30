@@ -132,37 +132,26 @@ pub fn handshake_as(mut n: Network, take hostname: String, outcome: Result[Hands
     map.insert(mut n.tls_outcomes, take key, outcome)
 }
 
-fn same(a: Ip, b: Ip) -> bool {
-    match (a, b) {
-        (V4(x), V4(y)) => x == y,
-        (V6(x, y), V6(z, w)) => x == z && y == w,
-        _ => false
-    }
-}
-
 fn family(a: Ip) -> u64 {
     match a {
-        V4(_) => 4,
-        V6(_, _) => 6
+        V4(_, _, _, _) => 4,
+        V6(_, _, _, _, _, _, _, _) => 6
     }
 }
 
 fn unspecified(a: Ip) -> bool {
-    match a {
-        V4(x) => x == 0,
-        V6(x, y) => x == 0 && y == 0
-    }
+    a == net.UNSPECIFIED_V4 || a == net.UNSPECIFIED_V6
 }
 
 fn covers(a: Ip, b: Ip) -> bool {
-    same(a, b) || (family(a) == family(b) && unspecified(a))
+    (a == b) || (family(a) == family(b) && unspecified(a))
 }
 
 // Whether bytes sent from `from` to `to` are interrupted at `now`.
 fn disrupted(n: Network, from: Ip, to: Ip, now: u64) -> Option[Partition] {
     for link in n.partitions {
-        if now >= link.starts && ((same(link.from, from) && same(link.to, to)) || (link.both &&
-            same(link.to, from) && same(link.from, to))) {
+        if now >= link.starts && (((link.from == from) && (link.to == to)) || (link.both &&
+            (link.to == from) && (link.from == to))) {
             return Some(link.action)
         }
     }
@@ -240,7 +229,7 @@ fn connect(n: Network, mut state: State, addr: Addr, public: bool, now: u64, mut
     take c: Call[NetOp]) -> Option[Call[NetOp]] {
     if public {
         for own in n.local {
-            if same(own, addr.ip) {
+            if (own == addr.ip) {
                 return reject(mut s, take c, Denied)
             }
         }
@@ -485,12 +474,13 @@ fn payload_name(c: Call[NetOp], field: u64, len: u64) -> Option[String] {
 }
 
 fn record_ip(mut out: Bytes, a: Ip) {
-    match a {
-        V4(addr) => {
+    match net.v4_bits(a) {
+        Some(addr) => {
             list.fill(mut out, 13, 0u8)
             list.put_word_be(mut out, addr)
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(a))
             list.push(mut out, 1u8)
             list.put_word_be(mut out, hi)
             list.put_word_be(mut out, lo)
@@ -528,7 +518,7 @@ fn resolve(n: Network, mut resolves: Map[String, u64], counted: bool, len: u64, 
             }
             let mut duplicate = false
             for previous in selected {
-                if same(previous, addr) {
+                if (previous == addr) {
                     duplicate = true;
                     break
                 }
@@ -538,7 +528,7 @@ fn resolve(n: Network, mut resolves: Map[String, u64], counted: bool, len: u64, 
             }
         }
     } else if room >= 17 {
-        if let Ok(addr) = net.parse_ip(string.as_bytes(name)) {
+        if let Ok(addr) = net.parse_ip(name) {
             list.push(mut selected, addr)
         }
     }
@@ -755,9 +745,9 @@ fn numbers(text: String) -> Option[List[u64]] {
 
 fn ip_at(words: List[u64], at: u64) -> Option[Ip] {
     if words[at] == 4 && words[at + 1] <= 0xffffffff && words[at + 2] == 0 {
-        Some(V4(int.truncate(words[at + 1])))
+        Some(net.from_v4_bits(int.truncate(words[at + 1])))
     } else if words[at] == 6 {
-        Some(V6(words[at + 1], words[at + 2]))
+        Some(net.from_v6_bits(words[at + 1], words[at + 2]))
     } else {
         None
     }
@@ -768,12 +758,12 @@ fn ip_at(words: List[u64], at: u64) -> Option[Ip] {
 fn lift(mut n: Network, from: Ip, to: Ip) {
     let mut kept: List[Link] = list.with_capacity(list.len(n.partitions))
     for link in n.partitions {
-        if same(link.from, from) && same(link.to, to) {
+        if (link.from == from) && (link.to == to) {
             if link.both {
                 list.push(mut kept, Link(from: to, to: from, both: false, starts: link.starts,
                     action: link.action))
             }
-        } else if link.both && same(link.from, to) && same(link.to, from) {
+        } else if link.both && (link.from == to) && (link.to == from) {
             list.push(mut kept, Link(from: link.from, to: link.to, both: false, starts: link.starts,
                 action: link.action))
         } else {
@@ -821,13 +811,14 @@ fn control(mut n: Network, mut port: Served[NetOp], take call: Call[NetOp], root
 }
 
 fn push_ip(mut text: String, ip: Ip) {
-    match ip {
-        V4(bits) => {
+    match net.v4_bits(ip) {
+        Some(bits) => {
             string.push(mut text, " 4 ")
             string.push_u64(mut text, int.widen(bits))
             string.push(mut text, " 0")
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(ip))
             string.push(mut text, " 6 ")
             string.push_u64(mut text, hi)
             string.push(mut text, " ")

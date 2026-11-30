@@ -152,10 +152,13 @@ fn local_connection(local: LocalEnd) -> Result[Bytes, SdpError] {
         fields[7], b"host") {
         return Error(Malformed(0))
     }
-    let ip = std.net.parse_ip(fields[4])
+    let Some(text) = string.view_utf8(fields[4]) else {
+        return Error(Malformed(0))
+    }
+    let ip = std.net.parse_ip(text)
     let mut b: Bytes = match ip {
-        Ok(V4(_)) => b"IN IP4 ",
-        Ok(V6(_, _)) => b"IN IP6 ",
+        Ok(V4(_, _, _, _)) => b"IN IP4 ",
+        Ok(V6(_, _, _, _, _, _, _, _)) => b"IN IP6 ",
         Error(_) => {
             return Error(Malformed(0))
         },

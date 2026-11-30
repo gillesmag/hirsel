@@ -361,7 +361,7 @@ fn discard_listener(take l: Listener) {
 
 fn cross_served_listener(take args: (Net, Tasks)) waits {
     let (n, tasks) = args
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = Addr(ip: V4(127, 0, 0, 1), port: 8080)
     let (l, _) = result.unwrap(host.listen(n, address, 4))
     let _ = task.spawn_unit(tasks, bytes 0, take l, discard_listener)
 }

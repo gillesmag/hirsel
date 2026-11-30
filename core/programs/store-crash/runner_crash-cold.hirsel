@@ -80,12 +80,12 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(cold_place),
             n_place: N_PLACE, on_migrate: None, schema: code.describe(cold_schema), session: wire,
             max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
-            Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(
-            runner.Grants(attempt: Some(runner.Mint(seed: (), mint: cold_grants,
-            mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-            bind: None)), triggers: Some(runner.TriggerConfig(entries: cold_entries(),
-            author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None)
+            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+            lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(runner.Grants(attempt: Some(
+            runner.Mint(seed: (), mint: cold_grants, mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)),
+            triggers: Some(runner.TriggerConfig(entries: cold_entries(), author: store.Caller(
+            issuer: 0u8, subject: list.new()))), idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)

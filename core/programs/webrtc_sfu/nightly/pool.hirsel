@@ -70,7 +70,7 @@ fn n3_units(net: Net, clock: Clock, mut homes: List[Addr]) -> List[N3Unit] waits
     let mut binds: List[N3Bind] = list.with_capacity(N3_UNITS)
     let mut doors: List[units.Doors] = list.with_capacity(N3_UNITS)
     for k in 0u64 .. N3_UNITS {
-        let addr = Addr(ip: V4(0x7f000001), port: int.narrow(6000 + k))
+        let addr = std.net.localhost(int.narrow(6000 + k))
         let (take sock, home) = result.unwrap(host.udp_bind(net, addr, SOCK))
         let (take door, take control, take inbox) = result.unwrap(units.inboxes(home, int.narrow(k),
             int.narrow(N3_UNITS), plane))
@@ -114,7 +114,7 @@ fn n3_room(mut pool: List[N3Unit], net: Net, home: Addr, k: u64, r: u64) -> N3Ro
     let _ = n3_setup_call(mut pool, Open(room: room, limits: N3_ROOM))
     let mut clients: List[N3Peer] = list.with_capacity(4)
     for i in 1u64 .. 5 {
-        let addr = Addr(ip: V4(0x7f000002), port: int.narrow(10000 + r * 4 + i))
+        let addr = Addr(ip: V4(127, 0, 0, 2), port: int.narrow(10000 + r * 4 + i))
         let (take sock, at) = result.unwrap(host.udp_bind(net, addr, UdpOptions(slots: 64,
             slot_bytes: 1536)))
         let who = peer.Participant(gen: gen_of(i), room: room)

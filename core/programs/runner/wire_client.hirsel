@@ -623,7 +623,7 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]], keys: List[
     Bytes], take token: Option[Bytes], config: runner.WireConfig, n_session: u64) -> Result[(Conn,
     Task[Result[(), std.wsock.Error]]), ConnectError] waits {
-    let (l, address) = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 16u16) {
+    let (l, address) = match host.listen(n, std.net.localhost(0u16), 16u16) {
         Ok(take sockets) => take sockets,
         Error(e) => return Error(Transport(Network(e)))
     }

@@ -50,10 +50,10 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
     runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
         selection: Install(runner.fate.none()), place: place_fn, n_place: N_PLACE, on_migrate: None,
         schema: schema_fn, session: local_wire(), max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net: supplied.net, tasks: supplied.tasks, clock: supplied.clock, random: supplied.random,
-        stop: stop, wire: Some(local_test_wire()), grants: Some(local_test_bind_grants()),
-        triggers: None, idle: None)
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: supplied.net,
+        tasks: supplied.tasks, clock: supplied.clock, random: supplied.random, stop: stop,
+        wire: Some(local_test_wire()), grants: Some(local_test_bind_grants()), triggers: None,
+        idle: None)
 }
 
 // A place that stops at once.
@@ -792,9 +792,9 @@ fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks:
     runner.PlaceConfig(backing: take backing, sizes: store.default_settings(), selection: Reopen,
         place: code.describe(budget_place), n_place: 262144u64, on_migrate: None,
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
-        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
-        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
 }
 
 type ServeReady: send {

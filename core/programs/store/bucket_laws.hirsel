@@ -52,7 +52,7 @@ fn bucket_law_signing_key() -> Secret {
 }
 
 fn bucket_law_spare() -> Addr {
-    Addr(ip: V4(2130706434), port: 8080)
+    Addr(ip: V4(127, 0, 0, 2), port: 8080)
 }
 
 // Requests to s3.test may be cut. Requests to spare.test never are.
@@ -89,7 +89,7 @@ fn bucket_law_server_sized(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut
     take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
     take plan: std.sim.world.Plan, server_room: u64) -> (std.sim.s3.Endpoint, Task[
     std.sim.s3.Report]) {
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = std.net.localhost(8080)
     let mut net_model = std.sim.net.new(std.sim.net.defaults())
     let mut primary: List[Ip] = list.with_capacity(1)
     list.push(mut primary, address.ip)

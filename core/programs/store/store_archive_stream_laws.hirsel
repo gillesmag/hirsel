@@ -115,7 +115,7 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     }
     // Commit row 5 on live stream tail, then run a bound cut (must settle live tail BEFORE cutting!).
     let _ = archive_drain(mut pA3, 32)?
-    let link = Addr(ip: V4(2130706433), port: 8080)
+    let link = std.net.localhost(8080)
     result.unwrap(std.sim.s3_node.cut(sim.network, link))
     if let Ok(_) = archive_step(mut pA3) {
         fail("disconnected archive completed a publication")
@@ -357,7 +357,7 @@ fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool,
     durable(mut db, initial)?
     let _ = archive_drain(mut db, 32)?
     let (a, _) = df_head_attach_live(sim, tasks, "spare.test", 43, "hold-place/")?
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = std.net.localhost(8080)
     result.unwrap(std.sim.s3_node.cut(sim.network, address))
     let upload = blob_law_begin(mut db, files)?
     df_marker(sim, tasks, "spare.test", "direct-begin")?

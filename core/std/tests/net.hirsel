@@ -1,8 +1,14 @@
-fn ip_bits(address: Result[Ip, net.ParseIpError]) -> (u8, u64, u64) {
-    match address {
-        Ok(V4(v)) => (4, 0, int.widen(v)),
-        Ok(V6(hi, lo)) => (6, hi, lo),
-        Error(_) => (0, 0, 0),
+fn ip_in_network_order(address: Result[Ip, net.ParseIpError], family: u8, hi: u64, lo: u64) ->
+    bool {
+    let Ok(ip) = address else {
+        return false
+    }
+    if family == 4 {
+        let bits: u32 = int.narrow(lo)
+        net.v4_bits(ip) == Some(bits) && net.v6_bits(ip) == None && net.from_v4_bits(bits) == ip
+    } else {
+        net.v6_bits(ip) == Some((hi, lo)) && net.v4_bits(ip) == None && net.from_v6_bits(hi, lo) ==
+            ip
     }
 }
 
@@ -17,7 +23,7 @@ fn upstream_ip_values() -> bool {
     for (text, family, hi, lo) in[
         // Go ParseIP, IPv4 and IPv4-mapped IPv6.
         ("127.0.1.2", 4u8, 0u64, 0x7f000102u64),
-        ("127.0.0.1", 4u8, 0u64, 0x7f000001u64),
+        ("127.0.0.1", 4u8, 0u64, 127u64 << 24 | 1),
         ("::ffff:127.1.2.3", 6u8, 0u64, 0xffff7f010203u64),
         ("::ffff:7f01:0203", 6u8, 0u64, 0xffff7f010203u64),
         ("0:0:0:0:0000:ffff:127.1.2.3", 6u8, 0u64, 0xffff7f010203u64),
@@ -49,7 +55,7 @@ fn upstream_ip_values() -> bool {
         ("::1:192.168.0.1", 6u8, 0u64, 0x0001c0a80001u64),
         ("1:1:1:1:1:1:192.168.0.1", 6u8, 0x0001000100010001u64, 0x00010001c0a80001u64),
     ] {
-        if ip_bits(net.parse_ip(string.as_bytes(text))) != (family, hi, lo) {
+        if !ip_in_network_order(net.parse_ip(text), family, hi, lo) {
             return false
         }
     }
@@ -123,11 +129,42 @@ fn upstream_invalid_ip_literals() -> bool {
         "1:1:1:1::1:1:1:1",
         "1:1:1:1:1:1:1:1:8080",
     ] {
-        if let Ok(_) = net.parse_ip(string.as_bytes(input)) {
+        if let Ok(_) = net.parse_ip(input) {
             return false
         }
     }
     true
+}
+
+// RFC 4291 §2.2 and RFC 5952. Compression or mixed notation must preserve
+// the address family and every group, and formatting must preserve the value.
+// expect: run numeric_endpoints() = true
+fn numeric_endpoints() -> bool {
+    for (input, expected, canonical) in[
+        ("::", V6(0, 0, 0, 0, 0, 0, 0, 0), "::"),
+        ("::1", V6(0, 0, 0, 0, 0, 0, 0, 1), "::1"),
+        ("::ffff:1.2.3.4", V6(0, 0, 0, 0, 0, 0xffff, 0x0102, 0x0304), "::ffff:1.2.3.4"),
+        ("2001:0DB8:0000:0000:1234:0056:ABCD:0007", V6(0x2001, 0xdb8, 0, 0, 0x1234, 0x56, 0xabcd,
+            7), "2001:db8::1234:56:abcd:7"),
+        ("192.0.2.255", V4(192, 0, 2, 255), "192.0.2.255"),
+    ] {
+        if net.parse_ip(input) != Ok(expected) {
+            return false
+        }
+        let mut text = string.from("")
+        net.push_ip(mut text, expected)
+        if text != canonical || net.parse_ip(text) != Ok(expected) {
+            return false
+        }
+    }
+    // The port is decimal and independent of the address. Unbracketed IPv6,
+    // misplaced brackets, malformed groups and out-of-range numbers refuse.
+    net.parse_addr("[::ffff:1.2.3.4]:65535") == Ok(Addr(ip: V6(0, 0, 0, 0, 0, 0xffff, 0x0102,
+        0x0304), port: 65535)) && net.parse_addr("192.0.2.255:0") == Ok(Addr(ip: V4(192, 0, 2, 255),
+        port: 0)) && net.parse_addr("::1:80") == Error(Invalid(0)) && net.parse_addr(
+        "[192.0.2.1]:80") == Error(Invalid(1)) && net.parse_addr("[::00001]:80") == Error(Invalid(
+        7)) && net.parse_addr("192.0.2.256:80") == Error(Invalid(10)) && net.parse_addr(
+        "192.0.2.1:65536") == Error(Invalid(14)) && net.parse_addr("[::1]:+80") == Error(Invalid(6))
 }
 
 fn return_listener(take listener: Listener) -> Listener {
@@ -149,7 +186,7 @@ fn serve_crossed_socket(take ready: Client[Client[Socket]]) waits {
 
 // expect: run socket_served_by_receiving_unit(network) = true
 fn socket_served_by_receiving_unit(n: Net, clock: Clock, tasks: Tasks) -> bool waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let owner = result.unwrap(task.spawn_unit(tasks, bytes 4096, take listening, return_listener))
     let mut listener = result.unwrap(task.join(take owner))
     let until = At(clock, host.mono_ns(clock) + 5000000000u64)
@@ -182,7 +219,7 @@ fn socket_served_by_receiving_unit(n: Net, clock: Clock, tasks: Tasks) -> bool w
 // The inbox cleans an unread socket at its seal. A peer sees EOF.
 // expect: run inbox_seal_closes_socket(network) = true
 fn inbox_seal_closes_socket(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut listener = take listening
     let client = result.unwrap(host.connect(n, addr, Never))
     let socket = result.unwrap(net.accept_from(mut listener, result.unwrap(net.local_addr(client)),
@@ -200,7 +237,7 @@ fn inbox_seal_closes_socket(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits 
 // and is told when there is something to take.
 // expect: run shared_receive_takes_each_socket_in_order(network) = true
 fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut listener = take listening
     let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
     let mut shared = result.unwrap(host.shared_receive(notes, 7))
@@ -263,7 +300,7 @@ fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Task
 
 // expect: run udp_gro_first_truncates(network) = true
 fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
-    let target = Addr(ip: V4(0xc0000207), port: 443)
+    let target = Addr(ip: V4(192, 0, 2, 7), port: 443)
     let Error(e) = host.connect(n, target, Never) else {
         return false
     }
@@ -275,7 +312,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
         miss.address) != "Denied: Connect IPv4 192.0.2.7 port 443" {
         return false
     }
-    let loopback = V4(0x7f000001)
+    let loopback = net.LOCALHOST_V4
     let narrow = result.unwrap(net.narrow(n, one_rule(Rule(dir: UdpBind, prefix: loopback, bits: 32,
         ports: (40000u16, 40003u16), reach: Any))))
     let requested = Addr(ip: loopback, port: 0)
@@ -293,8 +330,8 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
         return false
     }
     let _ = take held
-    let (take socket, addr) = result.unwrap(host.udp_bind(n, Addr(ip: V4(0x7f000001), port: 0),
-        UdpOptions(slots: 2, slot_bytes: 65792)))
+    let (take socket, addr) = result.unwrap(host.udp_bind(n, net.localhost(0), UdpOptions(slots: 2,
+        slot_bytes: 65792)))
     let mut receiver = take socket
     let mut sender = result.unwrap(host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536)))
     let mut data: Bytes = list.with_capacity(2400)
@@ -312,7 +349,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
         return false
     }
     let local = result.unwrap(host.udp_local_addr(sender))
-    let peer = Addr(ip: V4(0x7f000001), port: local.port)
+    let peer = net.localhost(local.port)
     let mut prefix: Bytes = list.with_capacity(100)
     let mut packets: List[UdpPacket] = list.with_capacity(2)
     if result.unwrap(host.udp_recv(mut receiver, mut prefix, mut packets, until)) != 1 || list.len(
@@ -354,8 +391,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
 fn udp_group_recycles_a_full_member_capture(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let opts = UdpOptions(slots: 1, slot_bytes: 1536)
     let mut members: List[UdpSocket] = list.with_capacity(2)
-    let addr = result.unwrap(host.udp_bind_group(n, Addr(ip: V4(0x7f000001), port: 0), opts, 2,
-        Quic, mut members))
+    let addr = result.unwrap(host.udp_bind_group(n, net.localhost(0), opts, 2, Quic, mut members))
     let mut one = option.unwrap(list.pop(mut members))
     let mut zero = option.unwrap(list.pop(mut members))
     let mut sender = result.unwrap(host.udp_open(n, false, opts))
@@ -397,7 +433,7 @@ fn udp_room() -> u64 {
 fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let mut members: List[UdpSocket] = list.with_capacity(2)
     let before = udp_room()
-    let endpoint = Addr(ip: V4(0x7f000001), port: 0)
+    let endpoint = net.localhost(0)
     let options = UdpOptions(slots: 1, slot_bytes: 1536)
     result.unwrap(host.udp_bind_group(n, endpoint, options, 2, Hash, mut members))
     let charged = udp_room()
@@ -417,8 +453,8 @@ fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool
 }
 
 fn udp_helper_bind(take n: Net) -> UdpSocket waits {
-    let (take socket, _) = result.unwrap(host.udp_bind(n, Addr(ip: V4(0x7f000001), port: 0),
-        UdpOptions(slots: 1, slot_bytes: 1536)))
+    let (take socket, _) = result.unwrap(host.udp_bind(n, net.localhost(0), UdpOptions(slots: 1,
+        slot_bytes: 1536)))
     take socket
 }
 
@@ -437,7 +473,7 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
     if retired != before {
         fail("retirement did not refund the UDP socket charge")
     }
-    endpoint.ip == V4(0x7f000001) && endpoint.port != 0
+    endpoint.ip == net.LOCALHOST_V4 && endpoint.port != 0
 }
 
 type UdpSettlement = ReplyAndReuse | RoomDebited | RoomFull | InvalidReply | DropAndReuse
@@ -448,8 +484,8 @@ fn udp_staging_server(take job: (Served[NetOp], UdpSettlement, ClockHand, Receiv
     let (take input, settlement, take clock_hand, take ack) = take job
     let mut served = take input
     let mut hand = take clock_hand
-    let sock_addr = Addr(ip: V4(0x7f000001), port: 4000)
-    let peer = Addr(ip: V4(0x7f000001), port: 5000)
+    let sock_addr = net.localhost(4000)
+    let peer = net.localhost(5000)
     let Some(take bind) = provide.next(mut served) else {
         return false
     }
@@ -526,13 +562,13 @@ fn udp_staging_case(tasks: Tasks, settlement: UdpSettlement) -> bool waits {
         RoomFull => 32,
         _ => 80
     }
-    let (net, take served) = provide.net(bytes room)
+    let (network, take served) = provide.net(bytes room)
     let (clock, take hand) = provide.clock(0, 0)
     let (ack, receive): (Sender[()], Receiver[()]) = channel.new(1)
     let server = task.spawn(tasks, bytes 4096, (take served, settlement, take hand, take receive),
         udp_staging_server)
-    let endpoint = Addr(ip: V4(0x7f000001), port: 4000)
-    let (take socket, addr) = result.unwrap(host.udp_bind(net, endpoint, UdpOptions(slots: 1,
+    let endpoint = net.localhost(4000)
+    let (take socket, addr) = result.unwrap(host.udp_bind(network, endpoint, UdpOptions(slots: 1,
         slot_bytes: 1536)))
     let mut receiver = take socket
     let mut same = addr == endpoint
@@ -639,13 +675,13 @@ fn denied(take attempt: Result[Socket, NetError]) -> bool {
 }
 
 fn public_rule() -> Rule {
-    Rule(dir: Connect, prefix: V4(0), bits: 0, ports: (1u16, 65535u16), reach: Public)
+    Rule(dir: Connect, prefix: net.UNSPECIFIED_V4, bits: 0, ports: (1u16, 65535u16), reach: Public)
 }
 
 fn preflight_refused(n: Net) -> bool waits {
     // NET-18 part 1: 127.0.0.1:80, 169.254.169.254:80 and 10.0.0.1:5432.
-    for addr in[Addr(ip: V4(2130706433), port: 80), Addr(ip: V4(2852039166), port: 80), Addr(ip: V4(
-        167772161), port: 5432)] {
+    for addr in[net.localhost(80), Addr(ip: V4(169, 254, 169, 254), port: 80), Addr(ip: V4(10, 0, 0,
+        1), port: 5432)] {
         if !denied(host.connect(n, addr, Never)) {
             return false
         }
@@ -659,7 +695,7 @@ fn preflight_refused(n: Net) -> bool waits {
 fn public_connect_preflight_host(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let refused = preflight_refused(n)
     let until = At(clock, host.mono_ns(clock) + 200000000u64)
-    let fourth = issued(host.connect(n, Addr(ip: V4(167772165), port: 5432), until))
+    let fourth = issued(host.connect(n, Addr(ip: V4(10, 0, 0, 5), port: 5432), until))
     let counts = net.denials(n)
     refused && fourth && counts.not_public == 3 && counts.own_address == 0
 }
@@ -671,11 +707,11 @@ fn public_connect_preflight_host(n: Net, clock: Clock, _tasks: Tasks) -> bool wa
 fn public_connect_preflight(root: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
     let mut rules: List[Rule] = list.new()
     list.push(mut rules, public_rule())
-    list.push(mut rules, Rule(dir: Connect, prefix: V4(167772165), bits: 32, ports: (5432u16,
+    list.push(mut rules, Rule(dir: Connect, prefix: V4(10, 0, 0, 5), bits: 32, ports: (5432u16,
         5432u16), reach: Any))
     let n = result.unwrap(net.narrow(root, rules))
     let refused = preflight_refused(n)
-    let fourth = match host.connect(n, Addr(ip: V4(167772165), port: 5432), Never) {
+    let fourth = match host.connect(n, Addr(ip: V4(10, 0, 0, 5), port: 5432), Never) {
         Error(Refused) => true,
         Error(_) => false,
         Ok(socket) => {
@@ -702,15 +738,15 @@ fn own_address_network(take input: OwnNetwork) waits {
     let OwnNetwork(port: take port, clock) = take input
     let mut network = sim.net.new(sim.net.defaults())
     let mut own: List[Ip] = list.with_capacity(1)
-    list.push(mut own, V4(3223307265))
+    list.push(mut own, V4(192, 31, 196, 1))
     sim.net.local_as(mut network, take own)
     let mut plan = sim.world.plan(1)
     let _ = sim.net.serve(network, mut plan, clock, take port)
 }
 
 fn own_address_phases(n: Net) -> bool waits {
-    let own = Addr(ip: V4(3223307265), port: 7000)
-    let other = Addr(ip: V4(3223307266), port: 7000)
+    let own = Addr(ip: V4(192, 31, 196, 1), port: 7000)
+    let other = Addr(ip: V4(192, 31, 196, 2), port: 7000)
     let (first, _) = result.unwrap(host.listen(n, own, 4))
     let (second, _) = result.unwrap(host.listen(n, other, 4))
     let public = result.unwrap(net.narrow(n, one_rule(public_rule())))
@@ -789,7 +825,7 @@ fn drifting_clocks_diverge(tasks: Tasks) -> bool waits {
     let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: base),
         own_address_network)
     let driver = task.spawn(tasks, bytes 65536, Drive(clocks: take clocks, tasks), drive_clocks)
-    let at = Addr(ip: V4(0x0a000001), port: 80)
+    let at = Addr(ip: V4(10, 0, 0, 1), port: 80)
     let (listener, _) = result.unwrap(host.listen(n, at, 4))
     let sleeper = task.spawn(tasks, bytes 65536, Wake(node: fast, base, n, at), wake_and_dial)
     let (woke, dialed) = result.unwrap(task.join(take sleeper))
@@ -809,7 +845,7 @@ fn one_way_network(take input: OwnNetwork) waits {
     let OwnNetwork(port: take port, clock) = take input
     let mut network = sim.net.new(sim.net.Config(queue_bytes: 64, fragment_bytes: 64,
         latency_ns: 0))
-    sim.net.set_source(mut network, V4(0x0a000001))
+    sim.net.set_source(mut network, V4(10, 0, 0, 1))
     let mut plan = sim.world.plan(1)
     let _ = sim.net.serve(network, mut plan, clock, take port)
 }
@@ -847,8 +883,8 @@ fn one_way_cut_heals_at_its_time(tasks: Tasks) -> bool waits {
     let driver = task.spawn(tasks, bytes 65536, take world, own_address_clock)
     let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c),
         one_way_network)
-    let a = V4(0x0a000001)
-    let b = V4(0x0a000002)
+    let a = V4(10, 0, 0, 1)
+    let b = V4(10, 0, 0, 2)
     let at = Addr(ip: b, port: 80)
     let (take made, _) = result.unwrap(host.listen(n, at, 4))
     let mut listener = take made

@@ -225,7 +225,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, input: Stdin, out: Stdout, arg
     }
     let epoch: u64 = list.word_le(schedule, 0)
     let at: u64 = list.word_le(schedule, 8)
-    let to = Addr(ip: V4(0x7f000001), port)
+    let to = std.net.localhost(port)
     if mode == "tx" {
         let Some(count_text) = args.get(argv, 2) else {
             return Error(Exit(status: 2))

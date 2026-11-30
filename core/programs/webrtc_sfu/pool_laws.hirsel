@@ -309,15 +309,15 @@ fn pool_revoke_waits_for_no_other_room() -> Result[(), router.RouterError] {
 }
 
 // ---- MOQ-8 SFU bridge revocation fence over sim.udp with 20% loss (M12) ----
-const M12_U0: Addr = Addr(ip: V4(0xc0000201), port: 6100)
+const M12_U0: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6100)
 
-const M12_U1: Addr = Addr(ip: V4(0xc0000201), port: 6101)
+const M12_U1: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6101)
 
-const M12_U2: Addr = Addr(ip: V4(0xc0000201), port: 6102)
+const M12_U2: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6102)
 
-const M12_BRIDGE_ADDR: Addr = Addr(ip: V4(0xc0000201), port: 6103)
+const M12_BRIDGE_ADDR: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6103)
 
-const M12_SUB_ADDR: Addr = Addr(ip: V4(0xc0000201), port: 6104)
+const M12_SUB_ADDR: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6104)
 
 fn m12_cert() -> Bytes {
     option.unwrap(std.hex.decode(

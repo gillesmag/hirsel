@@ -88,7 +88,7 @@ fn listen_for_law(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config) -> (Tas
 
 fn listen_with_routes(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
     take routes: router.Router[EchoState]) -> (Task[()], Addr) waits {
-    let addr = Addr(ip: V4(2130706433), port: 0)
+    let addr = net.localhost(0)
     let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
     let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
         cfg: take cfg, routes: take routes)
@@ -636,7 +636,7 @@ fn serve_asset_law(take job: AssetServer) waits {
 
 fn listen_for_assets(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
     take routes: router.Router[assets.Manifest]) -> (Task[()], Addr) waits {
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let job = AssetServer(listener: take listener, c, tasks, entries: asset_manifest(),
         cfg: take cfg, routes: take routes)
     (task.spawn(tasks, bytes 262144, take job, serve_asset_law), addr)
@@ -787,7 +787,7 @@ fn stop_server(take job: StopServer) waits {
 }
 
 fn stop_fixture(n: Net, c: Clock, tasks: Tasks) -> (Task[()], Addr, Sender[u64]) waits {
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (stop, receive_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server = task.spawn(tasks, bytes 262144, StopServer(listener: take listener, c, tasks,
         stop: take receive_stop), stop_server)
@@ -1128,7 +1128,7 @@ fn http_first_phase_refund(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.ip_sockets_max = 1
-    list.push(mut cfg.ingress, option.unwrap(net.prefix(V4(2130706433), 32)))
+    list.push(mut cfg.ingress, option.unwrap(net.prefix(net.LOCALHOST_V4, 32)))
     let (server, addr) = listen_for_law(n, c, tasks, take cfg)
     let left = result.unwrap(host.connect(n, addr, Never))
     let (r, w) = net.split(take left)
@@ -1384,8 +1384,7 @@ fn response_network(take input: ResponseNetwork) waits {
 }
 
 fn read_response_train(n: Net, c: Clock) -> bool waits {
-    let (bound_listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
-        1))
+    let (bound_listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut listener = take bound_listener
     let socket = result.unwrap(host.connect(n, address, Never))
     let (peer, _) = result.unwrap(host.accept(mut listener, Never))
@@ -1592,7 +1591,7 @@ fn listen_with_budget(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config, bud
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{tail...}", router.raw(echo)))
     result.unwrap(router.add(mut routes, "POST", "/{tail...}", router.raw(echo)))
-    let addr = Addr(ip: V4(2130706433), port: 0)
+    let addr = net.localhost(0)
     let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
     let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
         cfg: take cfg, routes: result.unwrap(router.build(take routes)))
@@ -1858,7 +1857,7 @@ fn fetch_pool_peer(take input: FetchPoolPeer) -> bool waits {
 
 fn fetch_pool_fixture(n: Net, c: Clock, tasks: Tasks, count: u64) -> (Task[bool], Sender[()], Addr,
     http_client.Fetch) waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 2))
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 2))
     let (signal, receive): (Sender[()], Receiver[()]) = channel.new(1)
     let server = task.spawn(tasks, bytes 65536, FetchPoolPeer(listener: take listener, clock: c,
         count, stop: take receive), fetch_pool_peer)

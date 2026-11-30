@@ -258,8 +258,8 @@ fn staged_receive(mut peer: StagedOwner, mut socket: WriteHalf, next: Sender[()]
 
 fn staged_open_socket(network: Net, next: Sender[()]) -> WriteHalf waits {
     result.unwrap(channel.send(next, ()))
-    let (_, take writer) = net.split(result.unwrap(host.connect(network, Addr(ip: V4(2130706433u32),
-        port: 1u16), Never)))
+    let (_, take writer) = net.split(result.unwrap(host.connect(network, std.net.localhost(1u16),
+        Never)))
     take writer
 }
 
@@ -414,8 +414,8 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         let marker =
             b"GET /release-l61 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
         let bucket_net = std.sim.s3.endpoint_network(selected.endpoint)
-        let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, Addr(ip: V4(
-            2130706433u32), port: 8080u16), Never)))
+        let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
+            8080u16), Never)))
         let mut marker_socket = take output
         let mut sent = 0u64
         while sent < list.len(marker) {
@@ -492,7 +492,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
 fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool) -> Result[Bytes,
     String] waits {
     let seed = 61u64
-    let address = Addr(ip: V4(2130706433u32), port: 8080u16)
+    let address = std.net.localhost(8080u16)
     let mut network = std.sim.net.new(std.sim.net.defaults())
     let mut peers: List[Ip] = list.with_capacity(1u64)
     list.push(mut peers, address.ip)
@@ -568,7 +568,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     String] waits {
     // --- Arm 1: sim@1 bucket with S3 PUT head #7 latch (E1 + F5) ---
     let seed = 9161u64
-    let address = Addr(ip: V4(2130706433u32), port: 8080u16)
+    let address = std.net.localhost(8080u16)
     let mut network = std.sim.net.new(std.sim.net.defaults())
     let mut peers: List[Ip] = list.with_capacity(1u64)
     list.push(mut peers, address.ip)
@@ -693,8 +693,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let marker =
         b"GET /release-l91 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
     let bucket_net = std.sim.s3.endpoint_network(endpoint)
-    let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, Addr(ip: V4(
-        2130706433u32), port: 8080u16), Never)))
+    let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
+        8080u16), Never)))
     let mut marker_socket = take output
     let mut sent = 0u64
     while sent < list.len(marker) {

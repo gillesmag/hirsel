@@ -190,7 +190,7 @@ pub fn main(
             max_sessions: 4u64,
             proxies: list.new(),
             publisher_bytes: Some(8388608u64),
-            listen: Tcp(Addr(ip: V4(0x7f000001u32), port: listen_port)),
+            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: listen_port)),
             net: n,
             tasks: tasks,
             clock: c,

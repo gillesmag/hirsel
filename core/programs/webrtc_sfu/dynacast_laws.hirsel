@@ -1,5 +1,5 @@
 // ---- RTC-6 dynacast across units (W11) ----
-const U3: Addr = Addr(ip: V4(0xc0000201), port: 6003)
+const U3: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6003)
 
 // The last payload byte of each stream: audio, P's encodings q, h and f, and V.
 const LAYER_AUDIO: u8 = 0xa0

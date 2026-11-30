@@ -1,27 +1,27 @@
 // ---- TURN slice U8: a browser that reaches the SFU only through its sibling relay ----
-const RELAY_LISTEN: Addr = Addr(ip: V4(0xc0000264), port: 3478)
+const RELAY_LISTEN: Addr = Addr(ip: V4(192, 0, 2, 100), port: 3478)
 
-const RELAY_POOL_1: Addr = Addr(ip: V4(0xc0000264), port: 50000)
+const RELAY_POOL_1: Addr = Addr(ip: V4(192, 0, 2, 100), port: 50000)
 
-const RELAY_POOL_2: Addr = Addr(ip: V4(0xc0000264), port: 50002)
+const RELAY_POOL_2: Addr = Addr(ip: V4(192, 0, 2, 100), port: 50002)
 
 // The SFU's media address (server_addr) and the same IP on a port that is not media.
-const SFU_MEDIA: Addr = Addr(ip: V4(0xc0000201), port: 5000)
+const SFU_MEDIA: Addr = Addr(ip: V4(192, 0, 2, 1), port: 5000)
 
-const SFU_OTHER: Addr = Addr(ip: V4(0xc0000201), port: 5001)
+const SFU_OTHER: Addr = Addr(ip: V4(192, 0, 2, 1), port: 5001)
 
 // A public address the relay-only policy must still refuse.
-const OUTSIDE: Addr = Addr(ip: V4(0x5db8d814), port: 9000)
+const OUTSIDE: Addr = Addr(ip: V4(93, 184, 216, 20), port: 9000)
 
 const MINT_UNIX: u64 = 1700000000
 
 fn plan() -> signal.RelayPlan {
     let mut ranges: List[turn.Allow] = list.new()
-    list.push(mut ranges, turn.Allow(prefix: turn.Prefix(ip: V4(0xc0000201), bits: 32),
+    list.push(mut ranges, turn.Allow(prefix: turn.Prefix(ip: V4(192, 0, 2, 1), bits: 32),
         ports_lo: 5000, ports_hi: 5000))
     let mut host: List[Ip] = list.new()
     // Co-located: the SFU's own address is one of the relay host's addresses.
-    list.push(mut host, V4(0xc0000201))
+    list.push(mut host, V4(192, 0, 2, 1))
     signal.RelayPlan(realm: b"sfu.example", lifetime_s: 3600, media: take ranges, host: take host,
         settings: None)
 }
@@ -170,7 +170,7 @@ fn relay_plan_binds_the_seventeenth_allocation(network: Net) -> Result[(), turn.
         let subject = signal.admission_subject(inc, i)
         let creds = signal.mint_session(master("mac"), rnd, subject, MINT_UNIX, plan())?
         let suffix: u32 = int.narrow(i)
-        let origin = Addr(ip: V4(0xc6336400u32 + suffix), port: 50000)
+        let origin = Addr(ip: V4(198, 51, 100, int.narrow(suffix)), port: 50000)
         let mut leg = relay_leg(mut rl, now, false, origin, 0, creds)
         pump(mut rl, mut leg, now, rnd)
         let relayed = relayed_of(leg)
@@ -286,7 +286,7 @@ fn relay_only_over(stream: bool, seed: u64) {
     list.push(mut pool, RELAY_POOL_1)
     list.push(mut pool, RELAY_POOL_2)
     let mut rl = result.unwrap(turn.relay(take c, rnd, master("kdf"), master("mac"), take pool))
-    let browser = Addr(ip: V4(0xc6336401), port: 50000)
+    let browser = Addr(ip: V4(198, 51, 100, 1), port: 50000)
     let mut l = relay_leg(mut rl, tnow(1000), stream, browser, 1, creds)
     let now = tnow(1000)
     pump(mut rl, mut l, now, rnd)
@@ -416,8 +416,8 @@ fn relay_only_over(stream: bool, seed: u64) {
         peer_send(mut rl, mut l, revoked_at, rnd, relayed, SFU_MEDIA, b"after")) != 0 {
         fail("a revoked allocation still relays")
     }
-    let mut again = relay_leg(mut rl, revoked_at, stream, Addr(ip: V4(0xc6336401), port: 50004), 2,
-        creds)
+    let mut again = relay_leg(mut rl, revoked_at, stream, Addr(ip: V4(198, 51, 100, 1),
+        port: 50004), 2, creds)
     pump(mut rl, mut again, revoked_at, rnd)
     let Closed(Credentials) = turn.client_state(again.cl) else {
         fail("a revoked subject allocated again")
@@ -571,7 +571,7 @@ fn relay_net_request(mut net: RelayNet, socket: u64, mut client: turn.Client, rn
 
 fn relay_net_open(mut net: RelayNet, socket: u64, rnd: Random) -> turn.Client waits {
     let accept = relay_net_call(mut net, 4)
-    let from = Addr(ip: V4(0xc6336401), port: int.narrow(50000u64 + socket))
+    let from = Addr(ip: V4(198, 51, 100, 1), port: int.narrow(50000u64 + socket))
     result.unwrap(provide.reply(mut net.port, take accept, provide.net_reply(Socket(socket, from))))
     relay_net_drain(mut net)
     let creds = result.unwrap(signal.mint_session(master("mac"), rnd, b"test", MINT_UNIX, plan()))

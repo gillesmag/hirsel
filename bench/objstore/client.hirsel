@@ -63,7 +63,7 @@ pub fn main(net: Net, clock: Clock, input: Stdin, out: Stdout, argv: Args) -> Re
     }
     let put = method == "put"
     let verify = mode == "verify"
-    let address = Addr(ip: V4(0x7f000001), port: int.truncate(number(argv, 1)))
+    let address = std.net.localhost(int.truncate(number(argv, 1)))
     let count = number(argv, 2)
     let head = std.http_client.Request(method: if put {
         "PUT"

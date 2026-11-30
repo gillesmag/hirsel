@@ -109,7 +109,7 @@ fn abort_put(network: Net, time: Clock, tasks: Tasks, out: Stdout, port: u16, co
     let mut body: Bytes = list.with_capacity(BODY)
     list.fill(mut body, BODY, 165u8)
     let mut ack: Bytes = list.with_capacity(1)
-    let addr = Addr(ip: V4(2130706433), port)
+    let addr = std.net.localhost(port)
     for _ in 0u64 .. count {
         let until = At(time, clock.deadline_after_ms(host.mono_ns(time), 10000))
         let socket = result.unwrap(host.connect(network, addr, until))

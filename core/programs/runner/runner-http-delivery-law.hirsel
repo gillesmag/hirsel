@@ -467,8 +467,7 @@ fn l15_native(take job: L15Drive) waits {
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)
     let (take endpoint, take relay_task, take joined) = l15_start_relay(reg, intercept, pub_to,
         clock, tasks, cfg)
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
         http_op_config())
     let seed = HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to,
@@ -737,8 +736,7 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)
     let (take endpoint, take relay_task, _joined) = l15_start_relay(reg, intercept, pub_to, clock,
         tasks, cfg)
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (stop, stop_from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
         http_op_config())
@@ -887,8 +885,7 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, head, pub_to, clock, tasks,
         RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
@@ -1023,8 +1020,7 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,

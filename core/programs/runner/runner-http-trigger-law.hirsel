@@ -120,8 +120,7 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.htt
 @test
 fn http_trigger_tables_require_drive(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     ()] waits {
-    let (take listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
-        8u16))
+    let (take listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (ack, _): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (take front, take _front_owner) = http_law_front(take listener, tasks, c, http_law_config())
     let mut config = webhook_trigger_config(c, r, tasks, take front, take ack)
@@ -137,8 +136,7 @@ fn http_trigger_tables_require_drive(c: Clock, r: Random, tasks: Tasks, n: Net) 
 @test
 fn webhook_executes_trigger_on_http_head(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (ack, seen): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1)
     let client = WebhookTriggerClient(addr, net: n, clock: c, ack: take seen, stop: take stop)

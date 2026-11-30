@@ -112,7 +112,7 @@ type Settings {
 
 fn settings(a: Args) -> Result[Settings, Exit] {
     let invalid = Exit(status: 2u8)
-    let mut listen = Addr(ip: V4(0x7f000001u32), port: 7700u16)
+    let mut listen = std.net.localhost(7700u16)
     let mut proxies: List[std.net.Prefix] = list.new()
     let mut origins: List[String] = list.new()
     let mut i = 0u64
@@ -217,8 +217,8 @@ pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: T
         if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
             let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
                 take candidate
-            let configured = config(n, directory, web, c, random, tasks, Reopen, Addr(ip: V4(
-                0x7f000001u32), port: 0u16), list.new(), std.http_origin.native_origin())
+            let configured = config(n, directory, web, c, random, tasks, Reopen, std.net.localhost(
+                0u16), list.new(), std.http_origin.native_origin())
             return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates,
                 errors) ?=> Start)
         }

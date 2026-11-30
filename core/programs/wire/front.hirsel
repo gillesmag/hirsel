@@ -2,15 +2,8 @@
 // behind the TLS front, and the HAProxy front written by platform's generator.
 fn push_addr(mut line: String, a: Addr) {
     match a.ip {
-        V4(v) => {
-            for shift in[24u32, 16u32, 8u32, 0u32] {
-                string.push_u64(mut line, int.widen((v >> shift) & 255u32))
-                if shift != 0u32 {
-                    string.push(mut line, ".")
-                }
-            }
-        },
-        V6(_, _) => string.push(mut line, "v6")
+        V4(_, _, _, _) => std.net.push_ip(mut line, a.ip),
+        V6(_, _, _, _, _, _, _, _) => string.push(mut line, "v6"),
     }
     string.push(mut line, ":")
     string.push_u64(mut line, int.widen(a.port))
@@ -76,7 +69,7 @@ pub fn listener(n: Net, clock: Clock, out: Stdout) -> Result[(), ()] waits {
     list.push(mut trusted, option.unwrap(std.ingress_policy.parse_prefix("127.0.0.1/32")))
     let config = std.proxy.config(trusted, std.proxy.DEFAULT_HEADER_MAX,
         std.proxy.DEFAULT_HEADER_MS)?
-    let (take l, address) = match host.listen(n, Addr(ip: V4(0x7f000001), port: 0), 16) {
+    let (take l, address) = match host.listen(n, std.net.localhost(0), 16) {
         Ok(take pair) => take pair,
         Error(_) => return Error(())
     }

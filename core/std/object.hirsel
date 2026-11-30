@@ -1052,17 +1052,9 @@ type Pool: send {
     peers: List[Peer]
 }
 
-fn ip_equal(a: Ip, b: Ip) -> bool {
-    match (a, b) {
-        (V4(x), V4(y)) => x == y,
-        (V6(x, y), V6(v, w)) => x == v && y == w,
-        _ => false,
-    }
-}
-
 fn peer_index(peers: List[Peer], ip: Ip) -> Option[u64] {
     for i in 0u64 .. list.len(peers) {
-        if ip_equal(peers[i].ip, ip) {
+        if (peers[i].ip == ip) {
             return Some(i)
         }
     }
@@ -1151,8 +1143,8 @@ fn rate(p: Peer) -> u64 {
 
 fn family_mask(ip: Ip) -> u8 {
     match ip {
-        V4(_) => 1,
-        V6(_, _) => 2,
+        V4(_, _, _, _) => 1,
+        V6(_, _, _, _, _, _, _, _) => 2,
     }
 }
 

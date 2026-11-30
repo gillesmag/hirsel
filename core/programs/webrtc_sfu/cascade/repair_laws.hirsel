@@ -1,11 +1,11 @@
 // SFU cascade KS3 law: K4 (`repair_is_edge_local`), ported to real `router.Router`
 // + `cascade.CascadeAdapter` (single RTC-6 `router.Keyframes` coalescer, 1-hop
 // `quic.PayloadSlice` NACK repair).
-const K4_HOME_ADDR: Addr = Addr(ip: V4(0x0a040001), port: 4530)
+const K4_HOME_ADDR: Addr = Addr(ip: V4(10, 4, 0, 1), port: 4530)
 
-const K4_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a040002), port: 4531)
+const K4_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 4, 0, 2), port: 4531)
 
-const K4_EDGE_B_ADDR: Addr = Addr(ip: V4(0x0a040003), port: 4532)
+const K4_EDGE_B_ADDR: Addr = Addr(ip: V4(10, 4, 0, 3), port: 4532)
 
 const K4_PACKETS: u16 = 120
 

@@ -5,7 +5,7 @@ pub fn probe(n: Net, c: Clock, a: Args) -> Result[(), std.net.FinishError] waits
     if wide == 0u64 || wide > 65535u64 {
         return Error(Network(Denied))
     }
-    let socket = match host.connect(n, Addr(ip: V4(0x7f000001), port: int.truncate(wide)), Never) {
+    let socket = match host.connect(n, std.net.localhost(int.truncate(wide)), Never) {
         Ok(take s) => take s,
         Error(error) => return Error(Network(error))
     }

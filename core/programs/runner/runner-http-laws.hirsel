@@ -521,8 +521,7 @@ fn http_law_drive(take d: HttpLawDrive) waits {
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, d.head, d.publisher_out,
         d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
         arg_max: HTTP_LAW_ARG_MAX)))
-    let (take listener, addr) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(d.net, std.net.localhost(0u16), 8u16))
     let generated = d.case == GeneratedParity || d.case == BindCodes || d.case == SubjectLengths ||
         d.case == WorkerShortageBinding
     let (take intake, take _owner): (HttpLawIntake, Option[LocalHttpFront]) = if generated {

@@ -15,14 +15,14 @@ pub type Config: send {
     reorder_ns: u64,
     duplicate: u64,
     rebind: u64,
-    source_v4: u32,
+    source_v4: Ip,
     source_v6: Ip
 }
 
 pub fn defaults() -> Config {
     Config(loss: Loss(good_to_bad: 0, bad_to_good: 0, good_loss: 0, bad_loss: 0), delay_ns: 0,
-        jitter_ns: 0, reorder: 0, reorder_ns: 0, duplicate: 0, rebind: 0, source_v4: 0x7f000001,
-        source_v6: V6(0, 1))
+        jitter_ns: 0, reorder: 0, reorder_ns: 0, duplicate: 0, rebind: 0,
+        source_v4: net.LOCALHOST_V4, source_v6: net.LOCALHOST_V6)
 }
 
 const ppm: u64 = 1000000
@@ -47,16 +47,13 @@ fn drop_one(loss: Loss, mut bad: bool, mut plan: sim.world.Plan) -> bool {
 
 fn v6(ip: Ip) -> bool {
     match ip {
-        V6(_, _) => true,
+        V6(_, _, _, _, _, _, _, _) => true,
         _ => false
     }
 }
 
 fn unspecified(ip: Ip) -> bool {
-    match ip {
-        V4(word) => word == 0,
-        V6(hi, lo) => hi == 0 && lo == 0
-    }
+    ip == net.UNSPECIFIED_V4 || ip == net.UNSPECIFIED_V6
 }
 
 fn covers(local: Ip, peer: Ip) -> bool {
@@ -104,12 +101,13 @@ pub fn steer_member(steer: Steer, members: u16, peer: Addr, data: Bytes) -> u16 
 
 fn peer_hash(peer: Addr) -> u64 {
     let mut key: Bytes = list.with_capacity(19)
-    match peer.ip {
-        V4(ip) => {
+    match net.v4_bits(peer.ip) {
+        Some(ip) => {
             list.push(mut key, 4u8)
             list.put_word_be(mut key, ip)
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(peer.ip))
             list.push(mut key, 6u8)
             list.put_word_be(mut key, hi)
             list.put_word_be(mut key, lo)
@@ -316,9 +314,9 @@ fn release(mut state: State, id: u64) {
 fn address(payload: Bytes, at: u64) -> Addr {
     let ip = if payload[at] == 0u8 {
         let low: u64 = list.word_le(payload, at + 9)
-        V4(int.truncate(low))
+        net.from_v4_bits(int.truncate(low))
     } else {
-        V6(list.word_le(payload, at + 1), list.word_le(payload, at + 9))
+        net.from_v6_bits(list.word_le(payload, at + 1), list.word_le(payload, at + 9))
     }
     Addr(ip, port: list.word_le(payload, at + 17))
 }
@@ -392,7 +390,7 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
         } else if v6(to.ip) {
             config.source_v6
         } else {
-            V4(config.source_v4)
+            config.source_v4
         }
         if binding.opened && chance(mut plan, config.rebind) {
             if let Some((outside, following)) = ephemeral(state, peer_ip) {
@@ -591,9 +589,9 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     match provide.net_op(call) {
         UdpOpen(v6: ipv6, slots: slots, slot_bytes: slot_bytes) => {
             let ip = if ipv6 {
-                V6(0, 0)
+                net.UNSPECIFIED_V6
             } else {
-                V4(0)
+                net.UNSPECIFIED_V4
             }
             create(mut state, Addr(ip, port: 0), true, Options(slots, slot_bytes, members: 1,
                 steer: Hash), mut port, take call)
@@ -658,9 +656,9 @@ fn numbers(text: String) -> Option[List[u64]] {
 
 fn ip_at(words: List[u64], at: u64) -> Option[Ip] {
     if words[at] == 4 && words[at + 1] <= 0xffffffff && words[at + 2] == 0 {
-        Some(V4(int.truncate(words[at + 1])))
+        Some(net.from_v4_bits(int.truncate(words[at + 1])))
     } else if words[at] == 6 {
-        Some(V6(words[at + 1], words[at + 2]))
+        Some(net.from_v6_bits(words[at + 1], words[at + 2]))
     } else {
         None
     }
@@ -796,13 +794,14 @@ pub fn start(tasks: Tasks, config: Config, take plan: sim.world.Plan, take world
 }
 
 fn push_ip(mut text: String, ip: Ip) {
-    match ip {
-        V4(a) => {
+    match net.v4_bits(ip) {
+        Some(a) => {
             string.push(mut text, " 4 ")
             string.push_u64(mut text, int.widen(a))
             string.push(mut text, " 0")
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(ip))
             string.push(mut text, " 6 ")
             string.push_u64(mut text, hi)
             string.push(mut text, " ")
@@ -859,7 +858,7 @@ fn run(take server: Server, network: Option[Net]) waits {
     if config.loss.good_to_bad > ppm || config.loss.bad_to_good > ppm || config.loss.good_loss >
         ppm || config.loss.bad_loss > ppm || config.reorder > ppm || config.duplicate > ppm ||
         config.rebind > ppm || config.jitter_ns == 0xffffffffffffffff || !v6(config.source_v6) ||
-        unspecified(config.source_v6) || config.source_v4 == 0 {
+        unspecified(config.source_v6) || v6(config.source_v4) || unspecified(config.source_v4) {
         fail("invalid sim.udp configuration")
     }
     let mut port = take served

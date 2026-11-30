@@ -143,7 +143,7 @@ fn expect_upgrade(peer: WirePeer) waits {
 
 @test
 fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0), 4))
     let end = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
     let mut authority = string.from("127.0.0.1:")
     string.push_u64(mut authority, int.widen(address.port))

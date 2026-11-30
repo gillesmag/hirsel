@@ -224,7 +224,7 @@ pub type UdpStaged = UdpStaged(peer: Addr, len: u64, appended: u64, ecn: u8)
 
 pub type Received = Received(len: u64, truncated: bool)
 
-pub type Ip: key = V4(u32) | V6(u64, u64)
+pub type Ip: key = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)
 
 pub type Addr: key {
     ip: Ip,

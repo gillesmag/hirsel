@@ -18,7 +18,7 @@ with socket.socket() as listener:
     leaf = root / "leaf"
     leaf.mkdir()
     (leaf / "main.hirsel").write_text(f"""pub fn main(n: Net) -> Result[(), Exit] waits {{
-        let peer = result.unwrap(host.connect(n, Addr(ip: V4(2130706433u32), port: {port}u16), Never))
+        let peer = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: {port}u16), Never))
         let (take input, take output) = net.split(take peer)
         let mut read = take input
         let mut write = take output

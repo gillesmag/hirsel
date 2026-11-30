@@ -55,9 +55,9 @@ fn parse(text: String) -> Option[(u64, Addr)] {
         return None
     }
     let ip = if words[1] == 4 && words[2] <= 0xffffffff && words[3] == 0 {
-        V4(int.truncate(words[2]))
+        net.from_v4_bits(int.truncate(words[2]))
     } else if words[1] == 6 {
-        V6(words[2], words[3])
+        net.from_v6_bits(words[2], words[3])
     } else {
         return None
     }
@@ -114,13 +114,14 @@ pub fn command(mut n: Nodes, c: Call[NetOp], root: u64, path: u64) -> Option[Opt
 
 fn send(n: Net, verb: String, address: Addr) -> Result[(), NetError] waits {
     let mut text: String = clone(verb)
-    match address.ip {
-        V4(bits) => {
+    match net.v4_bits(address.ip) {
+        Some(bits) => {
             string.push(mut text, " 4 ")
             string.push_u64(mut text, int.widen(bits))
             string.push(mut text, " 0 ")
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(address.ip))
             string.push(mut text, " 6 ")
             string.push_u64(mut text, hi)
             string.push(mut text, " ")

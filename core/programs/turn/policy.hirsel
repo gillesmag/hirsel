@@ -4,56 +4,32 @@
 const NAT64_HI: u64 = 0x0064ff9b00000000
 
 fn low32(x: u64) -> Ip {
-    V4(int.truncate(x))
+    std.net.from_v4_bits(int.truncate(x))
 }
 
 /// An IPv4-mapped address (::ffff:0:0/96) as its IPv4 address; any other as written.
 fn unmapped(ip: Ip) -> Ip {
     match ip {
-        V6(hi, lo) => if hi == 0 && lo >> 32 == 0xffff {
-            low32(lo)
-        } else {
-            ip
-        },
-        V4(_) => ip,
+        V6(0, 0, 0, 0, 0, 0xffff, hi, lo) => V4(int.truncate(hi >> 8), int.truncate(hi),
+            int.truncate(lo >> 8), int.truncate(lo)),
+        _ => ip,
     }
 }
 
 /// Whether prefix p holds ip; a prefix of the other family holds nothing.
 fn holds(p: Prefix, ip: Ip) -> bool {
-    match (p.ip, ip) {
-        (V4(a), V4(b)) => {
-            let bits: u32 = int.widen(p.bits)
-            bits == 0 || (a ^ b) >> (32 - bits) == 0
-        },
-        (V6(ah, al), V6(bh, bl)) => {
-            let bits: u64 = int.widen(p.bits)
-            if bits <= 64 {
-                bits == 0 || (ah ^ bh) >> (64 - bits) == 0
-            } else {
-                ah == bh && (al ^ bl) >> (128 - bits) == 0
-            }
-        },
-        _ => false,
+    let Some(network) = std.net.prefix(p.ip, p.bits) else {
+        return false
     }
+    std.net.contains(network, ip)
 }
 
 /// A prefix is well formed when its length fits its family and no bit past it is set.
 fn prefix_ok(p: Prefix) -> bool {
-    match p.ip {
-        V4(a) => {
-            let bits: u32 = int.widen(p.bits)
-            bits == 32 || bits < 32 && a << bits == 0
-        },
-        V6(h, l) => {
-            let bits: u64 = int.widen(p.bits)
-            if bits <= 64 {
-                (bits == 64 || h << bits == 0) && l == 0
-            } else {
-                bits == 128 || bits < 128 && l << (bits - 64) == 0
-            }
-        },
+    let Some(network) = std.net.prefix(p.ip, p.bits) else {
+        return false
     }
+    std.net.network(network) == p.ip
 }
 
 /// relay refuses a policy with a malformed prefix or an allow whose ports run backwards.
@@ -93,7 +69,7 @@ fn listed_any(r: Relay, ip: Ip) -> bool {
     if held_back(r, ip) {
         return true
     }
-    let V6(hi, lo) = ip else {
+    let Some((hi, lo)) = std.net.v6_bits(ip) else {
         return false
     }
     if hi == 0 && lo >> 32 == 0xffff || hi == NAT64_HI && lo >> 32 == 0 {

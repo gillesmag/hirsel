@@ -3,7 +3,7 @@
 fn sealed_net() -> bool waits {
     let (network, port) = provide.net(bytes 64)
     let _ = take port
-    let at = Addr(ip: V4(2130706433u32), port: 80u16)
+    let at = Addr(ip: V4(127, 0, 0, 1), port: 80u16)
     match host.connect(network, at, Never) {
         Error(Reset) => true,
         _ => false,

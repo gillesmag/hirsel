@@ -13,9 +13,9 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) 
     PlaceConfig(backing: take disk, sizes: store.default_settings(), selection: Reopen,
         place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
-        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(
-        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
 }
 
 fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, StartError] waits {
@@ -218,8 +218,7 @@ fn refused_bucket_place(take config: PlaceConfig[(), (), ()]) -> Result[Ended, S
 
 fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("bucket fixture")), "kdf"))
-    let (take listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 16u16))
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(address.port))
     // The fixture only writes small activation records and uses a 64 KiB pack.
@@ -465,8 +464,7 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
 fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     Result[(), String] waits {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("bucket restart fixture")), "kdf"))
-    let (take listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 16u16))
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(address.port))
     let server = task.spawn(tasks, bytes 524288u64, (take listener, std.sim.s3.Loopback(

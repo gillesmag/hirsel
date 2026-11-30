@@ -1146,7 +1146,7 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
         StormFront(head: channel.sender(head), publisher: share_post(pub_to),
             limits: channel.sender(limits), tasks, clock: time, random)
     }
-    let address = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let address = std.net.localhost(0u16)
     let (take ws, ws_addr) = result.unwrap(host.listen(net, address, 8u16))
     let (take http, http_addr) = result.unwrap(host.listen(net, address, 8u16))
     let (dialer, dials) = result.unwrap(std.wsock.dials(3u64))
@@ -1272,8 +1272,7 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
 @test
 fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
         operate_http_law_http())
     let mut cfg = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener_front)
@@ -1298,8 +1297,8 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     result.unwrap(channel.send(stop, ()))
     result.unwrap(result.unwrap(task.join(take server)))
     std.http_client.close(take observer)
-    let (take next_listener, next_addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take next_listener, next_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
+        8u16))
     let (take next_listener_front, take _next_listener_owner) = http_law_front(take next_listener,
         tasks, c, operate_http_law_http())
     let mut next = operate_http_law_config(c, r, tasks, operate_http_law_http(),

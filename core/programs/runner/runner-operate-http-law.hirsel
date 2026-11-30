@@ -76,8 +76,7 @@ fn operate_http_law_http() -> std.http.Config {
 @test
 fn operate_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
         operate_http_law_http())
     let config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener_front)
@@ -225,8 +224,7 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
             fail("the removed allowance spelling must refuse")
         }
     }
-    let (take listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
-        8u16))
+    let (take listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let mut cfg = operate_http_law_http()
     cfg.out_cap = 8192u64
     cfg.state_max = 2097152u64
@@ -241,8 +239,7 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     if out_cap != 8192u64 || state_max != 2097152u64 || handler_bytes != 262144u64 {
         fail("the SSE handoff refusal must report the three configured byte counts")
     }
-    let (take other_listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take other_listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take other_listener_front, take _other_listener_owner) = http_law_front(
         take other_listener, tasks, c, operate_http_law_http())
     let mut over = operate_http_law_config(c, r, tasks, operate_http_law_http(),
@@ -290,8 +287,7 @@ fn operate_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Ne
         Ok(value) => value,
         Error(_) => fail("HTTP Place settings refused a binding retry override"),
     }
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
         operate_http_law_http())
     let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(),
@@ -388,8 +384,7 @@ fn operate_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandle
 @test
 fn operate_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
         operate_http_law_http())
     let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(),

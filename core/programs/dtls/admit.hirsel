@@ -100,12 +100,13 @@ pub fn cookie_for(key: Inline[u8, 32], peer: Addr, client_random: Bytes, bucket:
     32] {
     let mut input: Bytes = list.with_capacity(8 + 1 + 16 + 2 + 32)
     list.put_word_be(mut input, bucket)
-    match peer.ip {
-        V4(a) => {
+    match std.net.v4_bits(peer.ip) {
+        Some(a) => {
             list.push(mut input, 4)
             list.put_word_be(mut input, a)
         },
-        V6(high, low) => {
+        None => {
+            let (high, low) = option.unwrap(std.net.v6_bits(peer.ip))
             list.push(mut input, 6)
             list.put_word_be(mut input, high)
             list.put_word_be(mut input, low)

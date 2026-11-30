@@ -108,8 +108,9 @@ fn digits_port(data: Bytes, s: http1.Span) -> Result[u16, Error] {
     }
 }
 
-fn parse_authority(data: Bytes, start: u64, text_end: u64) -> Result[(Option[http1.Span], Host,
+fn parse_authority(text: String, start: u64, text_end: u64) -> Result[(Option[http1.Span], Host,
     Option[http1.Span], u64), Error] {
+    let data = string.as_bytes(text)
     // Until the first @, a colon can belong to userinfo or introduce a port.
     let may_have_user = start < text_end && data[start] != b'['
     let mut first_at: Option[u64] = None
@@ -134,11 +135,11 @@ fn parse_authority(data: Bytes, start: u64, text_end: u64) -> Result[(Option[htt
         while close < end && data[close] != b']' {
             close += 1
         }
-        match net.parse_ip(list.slice(data, literal_start, close)) {
-            Ok(V6(_, _)) => if close == end {
+        match net.parse_ip(string.slice(text, literal_start, close)) {
+            Ok(V6(_, _, _, _, _, _, _, _)) => if close == end {
                 return Error(Invalid(close))
             },
-            Ok(V4(_)) => return Error(Invalid(close)),
+            Ok(V4(_, _, _, _)) => return Error(Invalid(close)),
             Error(Invalid(relative)) => return Error(Invalid(literal_start + relative)),
         }
         i = close + 1
@@ -211,7 +212,7 @@ pub fn parse(text: String) -> Result[Uri, Error] {
     let mut host: Option[Host] = None
     let mut port: Option[http1.Span] = None
     if i == path_start && end - i >= 2 && data[i] == b'/' && data[i + 1] == b'/' {
-        let (user_span, host_span, port_span, path_offset) = parse_authority(data, i + 2, end)?
+        let (user_span, host_span, port_span, path_offset) = parse_authority(text, i + 2, end)?
         i = path_offset
         userinfo = user_span
         host = Some(host_span)

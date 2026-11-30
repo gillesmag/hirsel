@@ -1167,7 +1167,7 @@ fn host_ready_wait_replays_exactly() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let source = r#"pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {
-    let (rh, wh) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 12345), Never)))
+    let (rh, wh) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 12345), Never)))
     let mut r = take rh
     result.unwrap(host.recv_ready(mut r, Never))
     let mut b: Bytes = list.with_capacity(4)
@@ -2019,7 +2019,7 @@ fn run_tape_records_scram_outcome_without_key_material() {
 
     let source = r#"
 pub fn main(n: Net, password: Secret, out: Stdout) -> Result[(), Exit] waits {
-    let peer = Addr(ip: V4(2130706433u32), port: 12345u16)
+    let peer = Addr(ip: V4(127, 0, 0, 1), port: 12345u16)
     let socket = result.unwrap(host.connect(n, peer, Never))
     let alpn: List[String] = list.new()
     let (r, w, _) = result.unwrap(tls.connect(n, take socket, "alpha.test", System, alpn, Never))

@@ -147,10 +147,10 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
     runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(fixture_place), n_place: N_PLACE,
         on_migrate: None, schema: code.describe(schema), session: session, max_sessions: 2u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
-        0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take wire, grants: take grants,
-        triggers: None, idle: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: take wire, grants: take grants, triggers: None,
+        idle: None)
 }
 
 // RUNNER-SPEC §12.3: a fixture's typed Callee names the key registration computes, a
@@ -352,7 +352,7 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
     net: Net) -> u64 waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let ephemeral = std.net.localhost(0u16)
     let bounds = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let mut settings = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
     settings.triggers = Some(runner.TriggerConfig(entries: triggers.empty_entries(),
@@ -490,7 +490,7 @@ pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tas
     bool waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let ephemeral = std.net.localhost(0u16)
     let bounds = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let mut first = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
     first.selection = Reopen
@@ -582,7 +582,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let bounds = runner.Stop(lag_ms: 500u64, grace_ms: 2000u64)
-    let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let ephemeral = std.net.localhost(0u16)
     let settings = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
     let socket: std.wsock.Config = clone(settings.session.socket)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
@@ -755,8 +755,8 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     net: Net) -> bool waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let mut settings = managed_settings(dir, clock, random, tasks, net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+    let mut settings = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
     settings.place = code.describe(ping_place)
     settings.schema = code.describe(ping_schema)
     let (entries, _) = ping_entries()

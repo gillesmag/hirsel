@@ -1,4 +1,4 @@
-const loopback: Ip = V4(0x7f000001)
+const loopback: Ip = net.LOCALHOST_V4
 
 const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536)
 
@@ -251,7 +251,7 @@ fn rebinding(tasks: Tasks) waits {
 
 fn capture_law(tasks: Tasks) waits {
     let destination = Addr(ip: loopback, port: 42000)
-    let source = Addr(ip: V4(0xc0000201), port: 443)
+    let source = Addr(ip: V4(192, 0, 2, 1), port: 443)
     let mut payload: Bytes = list.with_capacity(1800)
     list.fill(mut payload, 600, 65u8)
     list.fill(mut payload, 600, 66u8)
@@ -263,8 +263,8 @@ fn capture_law(tasks: Tasks) waits {
         ecn: 2, capture: UnknownBoundaries))
     list.push(mut captures, sim.udp.Record(at: 1, source, destination, payload: clone(payload),
         ecn: 1, capture: Ordinary))
-    list.push(mut captures, sim.udp.Record(at: 10, source: Addr(ip: V4(0xc6336407), port: 50000),
-        destination, payload: clone(payload), ecn: 1, capture: Ordinary))
+    list.push(mut captures, sim.udp.Record(at: 10, source: Addr(ip: V4(198, 51, 100, 7),
+        port: 50000), destination, payload: clone(payload), ecn: 1, capture: Ordinary))
     let (network, clock, take server) = start(tasks, sim.udp.defaults(), 55, take captures)
     let mut members: List[UdpSocket] = list.with_capacity(8)
     let opts = UdpOptions(slots: 2, slot_bytes: 1536)
@@ -301,8 +301,8 @@ fn udp_network_laws(tasks: Tasks) -> bool waits {
     let first = trace(tasks, 442278)
     let second = trace(tasks, 442278)
     require((first) == (second), "same seed produces byte-identical traces")
-    require((sim.udp.steer_member(Hash, 1024, Addr(ip: V6(0x20010db800000000, 1), port: 4433),
-        string.as_bytes(""))) == (230u16), "NET-16 IPv6 Hash vector")
+    require((sim.udp.steer_member(Hash, 1024, Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1),
+        port: 4433), string.as_bytes(""))) == (230u16), "NET-16 IPv6 Hash vector")
     let long = option.unwrap(hex.decode(string.as_bytes("8000000000088394c8f03e515708")))
     require((sim.udp.steer_member(Quic, 8, Addr(ip: loopback, port: 443), long)) == (0u16),
         "NET-16 QUIC DCID hash vector")
@@ -380,8 +380,8 @@ fn udp_directed_link_changes_mid_run(tasks: Tasks) -> bool waits {
     let (n, take server) = sim.udp.start(tasks, config, sim.world.plan(7), take world, base,
         list.new(), 1048576)
     let driver = task.spawn(tasks, bytes 65536, Drive(clocks: take clocks, tasks), drive_clocks)
-    let a = V4(0x0a000001)
-    let b = V4(0x0a000002)
+    let a = V4(10, 0, 0, 1)
+    let b = V4(10, 0, 0, 2)
     let to_a = Addr(ip: a, port: 5000)
     let to_b = Addr(ip: b, port: 5000)
     let cut = applied(sim.udp.link(n, a, b, Cut))

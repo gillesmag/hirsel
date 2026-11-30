@@ -15,8 +15,6 @@
 // `closed application <code>`, `closed refused <reason>` or `closed idle`.
 const SECOND: u64 = 1000000000
 
-const LOOPBACK: u32 = 0x7f000001
-
 const ALPN: String = "hq-interop"
 
 // The parameters interop.py expects quinn to read from us.
@@ -279,8 +277,8 @@ fn flush(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock) -> Option[u6
 
 pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let client = argument(a, 0) == "client"
-    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
-        port: 0), UdpOptions(slots: 16, slot_bytes: 2048)))
+    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, std.net.localhost(0),
+        UdpOptions(slots: 16, slot_bytes: 2048)))
     let mut socket = take opened_socket
     let mut port_bytes: Bytes = list.with_capacity(2)
     list.put_word_be(mut port_bytes, local.port)
@@ -306,7 +304,7 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
     let mut e = if client {
         let port: u16 = result.unwrap(int.parse(argument(a, 1)))
         let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), None))
-        let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), Addr(ip: V4(LOOPBACK), port),
+        let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
             "localhost", pins(argument(a, 2)), None, transport(None, transfer)))
         if transfer {
             tr.conn = Some(c)

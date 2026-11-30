@@ -7,8 +7,6 @@
 // After DONE it prints COPIED, the payload bytes the connection copied into packets.
 const SECOND: u64 = 1000000000
 
-const LOOPBACK: u32 = 0x7f000001
-
 const ALPN: String = "hq-interop"
 
 const MTU: u16 = 1200
@@ -72,13 +70,13 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         fail("BYTES must be a positive multiple of CHUNK")
     }
     let mut e = result.unwrap(quic.endpoint(r, config(r), None))
-    let mut socket = match host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), UdpOptions(slots: 64,
+    let mut socket = match host.udp_bind(n, std.net.localhost(0), UdpOptions(slots: 64,
         slot_bytes: 2048)) {
         Ok((take socket, _)) => take socket,
         Error(_) => fail("UDP bind failed"),
     }
-    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), Addr(ip: V4(LOOPBACK),
-        port: port), "localhost", pins(pin), None, transport()))
+    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
+        "localhost", pins(pin), None, transport()))
     let mut data: Bytes = list.with_capacity(CHUNK)
     for i in 0u64 .. CHUNK {
         list.push(mut data, int.narrow((i * 31 + 7) & 0xff))

@@ -36,7 +36,7 @@ fn stop_server(take stop: Stop) waits {
 
 pub fn main(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let (budget_log, _) = provide.stderr(bytes 0, None)
-    let ip = V4(2130706433)
+    let ip = V4(127, 0, 0, 1)
     let (control, stop_addr) = result.unwrap(host.listen(n, Addr(ip: ip, port: 0), 1))
     let rule = Rule(dir: Listen, prefix: ip, bits: 32, ports: (0, 65535), reach: Any)
     let rules = one_rule(take rule)
@@ -60,7 +60,7 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] wai
         return Error(Exit(status: 7))
     }
     let parent = result.unwrap(net.narrow(n, rules))
-    let sibling_ip = V4(2130706434)
+    let sibling_ip = V4(127, 0, 0, 2)
     let sibling = Rule(dir: Listen, prefix: sibling_ip, bits: 32, ports: (0, 65535), reach: Any)
     let empty = result.unwrap(net.narrow(parent, one_rule(take sibling)))
     match host.listen(empty, Addr(ip: sibling_ip, port: 0), 1) {

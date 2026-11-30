@@ -149,7 +149,7 @@ fn mapped_address(packet: Bytes, at: u64, len: u64, tx: Transaction, xored: bool
     let ip = match packet[at + 1] {
         1 if len == 8 => {
             let word: u32 = list.word_be(packet, at + 4)
-            V4(word ^ (if xored {
+            std.net.from_v4_bits(word ^ (if xored {
                 COOKIE
             } else {
                 0
@@ -163,7 +163,7 @@ fn mapped_address(packet: Bytes, at: u64, len: u64, tx: Transaction, xored: bool
             } else {
                 0
             }
-            V6(high ^ high_mask, low ^ (if xored {
+            std.net.from_v6_bits(high ^ high_mask, low ^ (if xored {
                 tx.low
             } else {
                 0
@@ -506,8 +506,8 @@ pub fn add_xor_addr(mut b: Builder, kind: u16, a: Addr, mut out: Bytes) -> Resul
 /// The value length of an XOR address attribute: 8 for IPv4, 20 for IPv6.
 pub fn xor_addr_len(a: Addr) -> u64 {
     match a.ip {
-        V4(_) => 8,
-        V6(_, _) => 20,
+        V4(_, _, _, _) => 8,
+        V6(_, _, _, _, _, _, _, _) => 20,
     }
 }
 
@@ -515,12 +515,13 @@ pub fn xor_addr_len(a: Addr) -> u64 {
 pub fn put_xor_addr(mut out: Bytes, at: u64, a: Addr, tx: Transaction) {
     out[at] = 0
     list.set_word_be(mut out, at + 2, a.port ^ 0x2112)
-    match a.ip {
-        V4(ip) => {
+    match std.net.v4_bits(a.ip) {
+        Some(ip) => {
             out[at + 1] = 1
             list.set_word_be(mut out, at + 4, ip ^ COOKIE)
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(std.net.v6_bits(a.ip))
             out[at + 1] = 2
             let cookie: u64 = int.widen(COOKIE)
             let mask = (cookie << 32) | int.widen(tx.high)
@@ -663,8 +664,8 @@ pub fn binding_request(tx: Transaction, username: Bytes, check: Option[Check], i
 pub fn binding_success(tx: Transaction, mapped: Addr, integrity: Integrity, fingerprint: bool,
     key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
     let at = HEADER + match mapped.ip {
-        V4(_) => 12u64,
-        V6(_, _) => 24u64
+        V4(_, _, _, _) => 12u64,
+        V6(_, _, _, _, _, _, _, _) => 24u64
     }
     let end = finish_size(at, integrity, fingerprint, false, out, scratch)?
     let mut b = start(1, Success, tx, mut out)?
@@ -685,12 +686,5 @@ pub fn binding_error(tx: Transaction, code: u16, integrity: Integrity, fingerpri
 }
 
 fn same_address(a: Addr, b: Addr) -> bool {
-    if a.port != b.port {
-        return false
-    }
-    match (a.ip, b.ip) {
-        (V4(x), V4(y)) => x == y,
-        (V6(xh, xl), V6(yh, yl)) => xh == yh && xl == yl,
-        _ => false,
-    }
+    a == b
 }

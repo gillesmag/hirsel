@@ -194,7 +194,7 @@ fn pooled_session(take l: Profile) {
 }
 
 fn distinct_clients() {
-    let second_addr = Addr(ip: V4(0x7f000001u32), port: 24203)
+    let second_addr = std.net.localhost(24203)
     let l = small_windows()
     let mut server = server_side(clone(l), true)
     let mut client_a = client_side_seed(clone(l), true, 39)

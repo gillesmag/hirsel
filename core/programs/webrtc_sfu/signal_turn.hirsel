@@ -98,8 +98,8 @@ pub type RelayRevoke: codec + send {
 /// TURN-7's relay-only policy: deny 0.0.0.0/0 and ::/0, allow only the SFU's media.
 pub fn relay_policy(plan: RelayPlan) -> turn.PeerPolicy {
     let mut deny: List[turn.Prefix] = list.new()
-    list.push(mut deny, turn.Prefix(ip: V4(0), bits: 0))
-    list.push(mut deny, turn.Prefix(ip: V6(0, 0), bits: 0))
+    list.push(mut deny, turn.Prefix(ip: std.net.UNSPECIFIED_V4, bits: 0))
+    list.push(mut deny, turn.Prefix(ip: std.net.UNSPECIFIED_V6, bits: 0))
     let mut allow: List[turn.Allow] = list.new()
     list.append(mut allow, plan.media)
     let mut local: List[Ip] = list.new()

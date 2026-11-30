@@ -504,7 +504,7 @@ fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Resul
     if host.mono_ns(c) >= deadline {
         return Error(Http(Deadline))
     }
-    if let Ok(ip) = net.parse_ip(string.as_bytes(site.host)) {
+    if let Ok(ip) = net.parse_ip(site.host) {
         return result.map_err(connect_ip(n, c, trust, site, ip, deadline), http_error)
     }
     let peers = resolve_peers(n, c, site.host, deadline)?

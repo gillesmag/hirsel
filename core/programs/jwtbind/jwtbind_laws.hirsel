@@ -573,10 +573,10 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(mac_place), n_place: 1048576u64, on_migrate: None,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES,
-        BIND_STEPS)), grants: Some(take given), triggers: None, idle: None)
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
+        take given), triggers: None, idle: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
@@ -664,8 +664,7 @@ fn serve_keys(take job: KeyServer) -> u64 waits {
 
 fn key_server(n: Net, tasks: Tasks, take documents: List[String]) -> (String, Task[u64], Receiver[
     u64]) waits {
-    let (site, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433u32), port: 0u16),
-        4u16))
+    let (site, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
     let (to, from): (Sender[u64], Receiver[u64]) = channel.new(8u64)
     let server = task.spawn(tasks, bytes 1048576u64, KeyServer(listener: take site,
         documents: take documents, seen: take to), serve_keys)
@@ -740,8 +739,7 @@ fn jwt_rotation(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 fn jwt_unavailable_remote(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take h) = provide.clock(0u64, BEFORE_MS)
     let mut hand = take h
-    let (closed, gone) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433u32), port: 0u16),
-        1u16))
+    let (closed, gone) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
     let mut down = string.from("http://127.0.0.1:")
     string.push_u64(mut down, int.widen(gone.port))
     string.push(mut down, "/jwks")
@@ -831,10 +829,10 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(default_place), n_place: 1048576u64, on_migrate: None,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net: n, tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(default_bound), BIND_BYTES,
-        BIND_STEPS)), grants: Some(take given), triggers: None, idle: None)
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(default_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
+        take given), triggers: None, idle: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("the default place did not start")
     }

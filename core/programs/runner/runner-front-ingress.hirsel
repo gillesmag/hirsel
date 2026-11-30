@@ -13,9 +13,12 @@ type FrontClient {
 type FrontRead = Part(Bytes) | EndOfRequest | Gone
 
 fn host_front_peer(peer: Addr) -> FrontPeer {
-    match peer.ip {
-        V4(ip) => Peer4(ip, peer.port),
-        V6(hi, lo) => Peer6(hi, lo, peer.port),
+    match std.net.v4_bits(peer.ip) {
+        Some(ip) => Peer4(ip, peer.port),
+        None => {
+            let (hi, lo) = option.unwrap(std.net.v6_bits(peer.ip))
+            Peer6(hi, lo, peer.port)
+        },
     }
 }
 

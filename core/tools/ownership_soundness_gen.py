@@ -427,7 +427,7 @@ def valid_capability_stmt(stream: Stream, k: int) -> str:
     return (
         f'let (n{k}, _ns{k}) = provide.net(bytes 4096)\n'
         f'let dn{k} = net.denials(n{k})\n'
-        f'let _cls{k} = net.class(V4(2130706433u32))\n'
+        f'let _cls{k} = net.class(V4(127, 0, 0, 1))\n'
         f'acc = mix(acc, dn{k}.not_public + dn{k}.own_address + {v}u64)'
     )
 

@@ -191,7 +191,7 @@ fn write_pending(mut e: quic.Endpoint, mut exchanges: List[Exchange]) {
 
 /// Bind UDP: the server on 443, the client on any port.
 fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
-    match host.udp_bind(n, Addr(ip: V4(0), port), UdpOptions(slots: 64, slot_bytes: 2048)) {
+    match host.udp_bind(n, std.net.unspecified(port), UdpOptions(slots: 64, slot_bytes: 2048)) {
         Ok((take socket, _)) => take socket,
         Error(err) => {
             let mut line = string.from("UDP bind failed: ")
@@ -368,7 +368,7 @@ fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout,
 
 fn client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir,
     testcase: String) -> Result[(), Exit] waits {
-    let ip = match std.net.parse_ip(string.as_bytes(argument(a, 2))) {
+    let ip = match std.net.parse_ip(argument(a, 2)) {
         Ok(ip) => ip,
         Error(_) => fail("bad server address"),
     }

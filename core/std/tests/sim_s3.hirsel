@@ -59,11 +59,11 @@ fn fixture(tasks: Tasks, seed: u64, choices: List[u64], dialect: u16) -> (Wire, 
 
 fn wire_fixture(tasks: Tasks, seed: u64, choices: List[u64], dialect: u16, take holds: List[
     sim.s3.Hold]) -> (Wire, sim.s3.Endpoint, Task[sim.s3.Report], Task[()]) {
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = net.localhost(8080)
     let mut first = sim.net.new(sim.net.defaults())
     let mut second = sim.net.new(sim.net.defaults())
     let mut ips: List[Ip] = list.new()
-    list.push(mut ips, V4(2130706434))
+    list.push(mut ips, V4(127, 0, 0, 2))
     sim.net.resolve_as(mut first, string.from(host_name), take ips)
     let mut real_ips: List[Ip] = list.new()
     list.push(mut real_ips, address.ip)
@@ -236,13 +236,13 @@ fn wire_semantics(tasks: Tasks) -> bool waits {
     let until = At(w.time, 1000)
     let first = result.unwrap(host.resolve(w.network, host_name, mut addresses, until))
     let old = match addresses[0] {
-        V4(ip) => ip == 2130706434,
+        V4(127, 0, 0, 2) => true,
         _ => false
     }
     list.clear(mut addresses)
     let second = result.unwrap(host.resolve(w.network, host_name, mut addresses, until))
     let new_address = match addresses[0] {
-        V4(ip) => ip == 2130706433,
+        V4(127, 0, 0, 1) => true,
         _ => false
     }
     let req = signed_request(w, "HEAD", "/match", list.new(), string.as_bytes(""))
@@ -510,7 +510,7 @@ fn l4(tasks: Tasks, writer: fn(Wire, u64, ManifestMode) -> Progress waits, recov
 
 fn object_fixture(tasks: Tasks, seed: u64, tape: String, dialect: u16) -> (object.Client, Clock,
     Task[sim.s3.Report], Task[()]) waits {
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = net.localhost(8080)
     let mut net_model = sim.net.new(sim.net.defaults())
     let mut ips: List[Ip] = list.with_capacity(1)
     list.push(mut ips, address.ip)
@@ -573,12 +573,12 @@ fn object_service_fixture(tasks: Tasks, seed: u64, tape: String, dialect: u16, a
 
 // expect: run object_peer_fallback(tasks) = true
 fn object_peer_fallback(tasks: Tasks) -> bool waits {
-    let address = Addr(ip: V4(2130706433), port: 8080)
-    let spare = Addr(ip: V4(2130706434), port: 8080)
+    let address = net.localhost(8080)
+    let spare = Addr(ip: V4(127, 0, 0, 2), port: 8080)
     let mut network = sim.net.new(sim.net.defaults())
     let mut ips: List[Ip] = list.with_capacity(5)
     for peer in 1u64 .. 4 {
-        list.push(mut ips, V6(0x20010db800000000, peer))
+        list.push(mut ips, net.from_v6_bits(0x20010db800000000, peer))
     }
     list.push(mut ips, address.ip)
     list.push(mut ips, spare.ip)
@@ -609,14 +609,15 @@ fn object_peer_fallback(tasks: Tasks) -> bool waits {
     let mut trace = string.from("connects")
     for (addr, at) in seen.connects {
         let peer = match addr.ip {
-            V6(_, peer) => {
+            V6(_, _, _, _, _, _, _, peer_word) => {
+                let peer: u64 = int.widen(peer_word)
                 for previous in failed {
                     repeated = repeated || previous == peer
                 }
                 list.push(mut failed, peer)
                 peer
             },
-            V4(_) => {
+            V4(_, _, _, _) => {
                 reached = true
                 if addr == address {
                     4u64
@@ -968,8 +969,8 @@ fn object_register_reads_on_worker(tasks: Tasks) -> bool waits {
 }
 
 fn node_wire(wire: Wire, port: u16) -> Wire {
-    Wire(network: wire.network, time: wire.time, key: secret.share(wire.key), address: Addr(ip: V4(
-        2130706433), port: port))
+    Wire(network: wire.network, time: wire.time, key: secret.share(wire.key),
+        address: net.localhost(port))
 }
 
 // expect: run node_cut_from_bucket(tasks) = true
@@ -1055,7 +1056,7 @@ fn stale_reply_child(take input: StaleReplyChild) waits {
 // b's bytes, never with the cancelled call's reply.
 // expect: run cancelled_call_keeps_its_reply(tasks) = true
 fn cancelled_call_keeps_its_reply(tasks: Tasks) -> bool waits {
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = net.localhost(8080)
     let mut net_model = sim.net.new(sim.net.defaults())
     let mut ips: List[Ip] = list.with_capacity(1)
     list.push(mut ips, address.ip)

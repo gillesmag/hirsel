@@ -3,10 +3,16 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+union Payload {
+    octets: [u8; 4],
+    segments: [u16; 8],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Ip {
     tag: u8,
-    hi: u64,
-    lo: u64,
+    payload: Payload,
 }
 
 impl From<IpAddr> for Ip {
@@ -14,27 +20,29 @@ impl From<IpAddr> for Ip {
         match address {
             IpAddr::V4(address) => Self {
                 tag: 0,
-                hi: u64::from(u32::from(address)),
-                lo: 0,
+                payload: Payload {
+                    octets: address.octets(),
+                },
             },
-            IpAddr::V6(address) => {
-                let number = u128::from(address);
-                Self {
-                    tag: 1,
-                    hi: (number >> 64) as u64,
-                    lo: number as u64,
-                }
-            }
+            IpAddr::V6(address) => Self {
+                tag: 1,
+                payload: Payload {
+                    segments: address.segments(),
+                },
+            },
         }
     }
 }
 
 impl From<Ip> for IpAddr {
     fn from(ip: Ip) -> Self {
-        match ip.tag {
-            0 => Ipv4Addr::from(ip.hi as u32).into(),
-            1 => Ipv6Addr::from((u128::from(ip.hi) << 64) | u128::from(ip.lo)).into(),
-            _ => unreachable!("invalid core Ip tag"),
+        // SAFETY: a typed Core Ip and the constructor initialize the field named by the tag.
+        unsafe {
+            match ip.tag {
+                0 => Ipv4Addr::from(ip.payload.octets).into(),
+                1 => Ipv6Addr::from(ip.payload.segments).into(),
+                _ => unreachable!("invalid core Ip tag"),
+            }
         }
     }
 }
@@ -46,8 +54,19 @@ impl Ip {
     pub fn layout_bytes(self) -> [u8; Self::SIZE] {
         let mut bytes = [0; Self::SIZE];
         bytes[0] = self.tag;
-        bytes[8..16].copy_from_slice(&self.hi.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.lo.to_le_bytes());
+        let start = std::mem::offset_of!(Self, payload);
+        match IpAddr::from(self) {
+            IpAddr::V4(address) => bytes[start..start + 4].copy_from_slice(&address.octets()),
+            IpAddr::V6(address) => {
+                for (word, slot) in address
+                    .segments()
+                    .into_iter()
+                    .zip(bytes[start..].chunks_exact_mut(2))
+                {
+                    slot.copy_from_slice(&word.to_le_bytes());
+                }
+            }
+        }
         bytes
     }
 }

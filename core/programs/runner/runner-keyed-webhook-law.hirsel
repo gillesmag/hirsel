@@ -294,8 +294,7 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
     let (take relay, take relaying) = result.unwrap(start_relay(reg, head, pub_to, time, tasks,
         RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 1024)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (trace, observed): (Sender[WebhookLawEvent], Receiver[WebhookLawEvent]) = channel.new(32)
     let (claim_clock, take freshness_hand) = provide.clock(0u64, WEBHOOK_TIME)

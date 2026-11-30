@@ -46,7 +46,7 @@ fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Byt
         }
     } else {
         let mut local: List[Ip] = list.with_capacity(1u64)
-        list.push(mut local, V4(2130706433u32))
+        list.push(mut local, V4(127, 0, 0, 1))
         take local
     }
     for ip in addresses {
@@ -76,11 +76,15 @@ fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Byte
 
 fn swift_connect(mut _tx: store.Tx, _h: Handles, caller: runner.Caller, _id: runner.SessionId) ->
     Result[(), runner.ConnectRefusal] {
-    if caller.subject == b"deny" { Error(Denied) } else { Ok(()) }
+    if caller.subject == b"deny" {
+        Error(Denied)
+    } else {
+        Ok(())
+    }
 }
 
-fn swift_events(_tx: store.Tx, h: Handles, caller: runner.Caller, take topic: u8) ->
-    Result[runner.Access[()], Capacity] {
+fn swift_events(_tx: store.Tx, h: Handles, caller: runner.Caller, take topic: u8) -> Result[
+    runner.Access[()], Capacity] {
     if caller.subject != b"allow" || topic != 7u8 {
         return Ok(Deny)
     }
@@ -120,7 +124,8 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
 }
 
 fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    if credential == b"allow" || credential == b"deny" || list.len(credential) > runner.SUBJECT_MAX {
+    if credential == b"allow" || credential == b"deny" || list.len(credential) >
+        runner.SUBJECT_MAX {
         return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
             expires_at_ms: None))
     }
@@ -156,7 +161,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             max_sessions: 4u64,
             proxies: list.new(),
             publisher_bytes: Some(8388608u64),
-            listen: Tcp(Addr(ip: V4(2130706433u32), port: 0u16)),
+            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
             net: net,
             tasks: tasks,
             clock: clock,

@@ -259,7 +259,7 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
         Some(value) => value,
         None => 56u64
     }
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = std.net.localhost(8080)
     let mut network = std.sim.net.new(std.sim.net.defaults())
     let mut peers: List[Ip] = list.with_capacity(1)
     list.push(mut peers, address.ip)

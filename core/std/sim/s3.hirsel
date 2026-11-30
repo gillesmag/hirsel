@@ -1398,8 +1398,8 @@ pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, cl
                     let _ = answer(mut port, take call, Failed(Reset))
                 } else if !spare && addr != n.address && !sim.s3_node.joined(nodes, addr) {
                     let refusal: NetError = match (addr.ip, n.address.ip) {
-                        (V4(_), V6(_, _)) => Unreachable,
-                        (V6(_, _), V4(_)) => Unreachable,
+                        (V4(_, _, _, _), V6(_, _, _, _, _, _, _, _)) => Unreachable,
+                        (V6(_, _, _, _, _, _, _, _), V4(_, _, _, _)) => Unreachable,
                         _ => Refused,
                     }
                     let _ = answer(mut port, take call, Failed(refusal))

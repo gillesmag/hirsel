@@ -109,7 +109,7 @@ fn origin_response(take socket: Socket, request: Bytes, deadline: Until) -> Byte
 
 fn wsock_origin(n: Net, c: Clock, tasks: Tasks, take policy: std.http_origin.OriginPolicy,
     request: Bytes, allowed: bool) waits {
-    let loopback = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let loopback = std.net.localhost(0u16)
     let deadline = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 1u16))
     let mut accepting = take listener
@@ -133,7 +133,7 @@ fn wsock_origin(n: Net, c: Clock, tasks: Tasks, take policy: std.http_origin.Ori
 
 fn managed_origin(n: Net, c: Clock, tasks: Tasks, take policy: std.http_origin.OriginPolicy,
     request: Bytes, allowed: bool) waits {
-    let loopback = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let loopback = std.net.localhost(0u16)
     let deadline = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 1u16))
     let job = OriginListener(listener: take listener, clock: c, tasks, policy: take policy)

@@ -1,21 +1,21 @@
 // SFU cascade KS2 laws: K3 (`one_copy_per_layer_per_node`),
 // K7 (`congested_link_costs_its_rooms`), and K8 (`attach_cost_is_exact`),
 // wired through real `router.Router` + `cascade.CascadeAdapter` + `router.Observer`.
-const K3_HOME_ADDR: Addr = Addr(ip: V4(0x0a020001), port: 4510)
+const K3_HOME_ADDR: Addr = Addr(ip: V4(10, 2, 0, 1), port: 4510)
 
-const K3_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a020002), port: 4511)
+const K3_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 2, 0, 2), port: 4511)
 
-const K3_EDGE_B_ADDR: Addr = Addr(ip: V4(0x0a020003), port: 4512)
+const K3_EDGE_B_ADDR: Addr = Addr(ip: V4(10, 2, 0, 3), port: 4512)
 
-const K7_HOME_ADDR: Addr = Addr(ip: V4(0x0a030001), port: 4520)
+const K7_HOME_ADDR: Addr = Addr(ip: V4(10, 3, 0, 1), port: 4520)
 
-const K7_SHAPER_HOME_ADDR: Addr = Addr(ip: V4(0x0a030004), port: 4523)
+const K7_SHAPER_HOME_ADDR: Addr = Addr(ip: V4(10, 3, 0, 4), port: 4523)
 
-const K7_SHAPER_EDGE_ADDR: Addr = Addr(ip: V4(0x0a030005), port: 4524)
+const K7_SHAPER_EDGE_ADDR: Addr = Addr(ip: V4(10, 3, 0, 5), port: 4524)
 
-const K7_EDGE_A_ADDR: Addr = Addr(ip: V4(0x0a030002), port: 4521)
+const K7_EDGE_A_ADDR: Addr = Addr(ip: V4(10, 3, 0, 2), port: 4521)
 
-const K7_EDGE_B_ADDR: Addr = Addr(ip: V4(0x0a030003), port: 4522)
+const K7_EDGE_B_ADDR: Addr = Addr(ip: V4(10, 3, 0, 3), port: 4522)
 
 const K2_END: u64 = 8000 * MS
 

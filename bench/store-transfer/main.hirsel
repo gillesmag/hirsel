@@ -116,7 +116,7 @@ type Settings {
 
 fn settings(a: Args) -> Result[Settings, Exit] {
     let invalid = Exit(status: 2u8)
-    let mut listen = Addr(ip: V4(0x7f000001u32), port: 4110u16)
+    let mut listen = std.net.localhost(4110u16)
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
@@ -201,8 +201,7 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
         if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
             let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
                 take candidate
-            let configured = config(n, directory, c, random, tasks, Reopen, Addr(ip: V4(
-                0x7f000001u32), port: 0u16))
+            let configured = config(n, directory, c, random, tasks, Reopen, std.net.localhost(0u16))
             return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates,
                 errors) ?=> Start)
         }

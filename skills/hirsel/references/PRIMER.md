@@ -490,14 +490,14 @@ fn serve(take job: Server) waits {
 }
 
 pub fn main(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {
-    let (take listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 8080), 8))
+    let (take listener, _) = result.unwrap(host.listen(n, std.net.localhost(8080), 8))
     serve(Server(listener: take listener, clock: c, tasks, errors))
     Ok(())
 }
 
 @test
 fn get_hello(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let server = task.spawn(tasks, bytes 16777216, Server(listener: take listener, clock: c, tasks, errors), serve)
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
     let req = std.http_client.Request(method: "GET", target: "/", headers: list.new(), body: Fixed(0))

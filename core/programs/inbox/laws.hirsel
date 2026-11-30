@@ -197,8 +197,7 @@ fn post(n: Net, c: Clock, addr: Addr, key: Bytes, data: Bytes) -> (u16, Bytes, b
 @test
 fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (budget_log, _) = provide.stderr(bytes 0, None)
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
-        8))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let (seen, events): (Sender[Notice], Receiver[Notice]) = channel.new(8)
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let (peer_net, peer_port) = provide.net(bytes 65536)

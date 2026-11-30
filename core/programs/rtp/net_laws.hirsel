@@ -8,9 +8,9 @@ const RTX_SSRC: u32 = 0x22222222
 
 const SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
 
-const SENDER: Addr = Addr(ip: V4(0x0a000001), port: 5004)
+const SENDER: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5004)
 
-const RECEIVER: Addr = Addr(ip: V4(0x0a000002), port: 5004)
+const RECEIVER: Addr = Addr(ip: V4(10, 0, 0, 2), port: 5004)
 
 // Fifty media packets, then two sentinels, one every 20 ms.
 const PACKETS: u64 = 52
@@ -373,7 +373,7 @@ fn nack_recovery_under_loss(tasks: Tasks) -> Result[(), ()] waits {
     Ok(())
 }
 
-const RELAY: Addr = Addr(ip: V4(0x0a000003), port: 5004)
+const RELAY: Addr = Addr(ip: V4(10, 0, 0, 3), port: 5004)
 
 const RUN_NS: u64 = 20000000000
 

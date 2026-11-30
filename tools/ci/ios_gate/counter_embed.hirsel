@@ -33,7 +33,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             max_sessions: 1u64,
             proxies: list.new(),
             publisher_bytes: Some(1048576u64),
-            listen: Tcp(Addr(ip: V4(2130706433u32), port: 0u16)),
+            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
             net: net,
             tasks: tasks,
             clock: clock,

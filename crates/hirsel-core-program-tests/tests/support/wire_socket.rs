@@ -1,7 +1,7 @@
 pub const SOURCE: &str = r#"
 fn release_write(take w: WriteHalf) {}
 fn wire(n: Net, c: Clock) -> u64 waits {
-    let (listener0, local_address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433u32), port: 0), 16))
+    let (listener0, local_address) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 16))
     let mut listener = listener0
     let client = result.unwrap(host.connect(n, local_address, Never))
     let (server, peer) = result.unwrap(host.accept(mut listener, Never))
@@ -13,7 +13,7 @@ fn wire(n: Net, c: Clock) -> u64 waits {
     let mut input: Bytes = list.with_capacity(3)
     let first = result.unwrap(host.recv_bounded(mut sr, mut input, 2, At(c, 0)))
     let tail = result.unwrap(host.recv_bounded(mut sr, mut input, 1, At(c, 0)))
-    let address_ok = match peer.ip { V4(2130706433u32) => 1u64, _ => 0u64 }
+    let address_ok = match peer.ip { V4(127, 0, 0, 1) => 1u64, _ => 0u64 }
     let mut empty: Bytes = list.with_capacity(1)
     let timed_out = match host.recv_bounded(mut sr, mut empty, 1, At(c, 0)) { Error(TimedOut) => 1u64, _ => 0u64 }
     release_write(take cw)
@@ -42,4 +42,3 @@ static const HirselCoreProcessConfig *wire_config(void) {
     return hirsel_core_os_process_config(wire_process);
 }
 "#;
-

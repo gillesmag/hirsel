@@ -349,7 +349,7 @@ fn serve(take tasks: Tasks) -> bool waits {
                 UdpOpen(..) => (),
                 _ => fail("expected a UDP open"),
             }
-            let addr = Addr(ip: V4(0), port: 0)
+            let addr = Addr(ip: V4(0, 0, 0, 0), port: 0)
             result.unwrap(provide.reply(mut served, take call,
                 provide.net_reply(UdpSockets(first: 1, count: 1, addr))))
             true

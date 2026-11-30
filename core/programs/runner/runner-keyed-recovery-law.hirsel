@@ -349,8 +349,7 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
-        port: 0u16), 8u16))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (take http_front, take front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,

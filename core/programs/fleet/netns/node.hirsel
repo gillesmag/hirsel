@@ -5,7 +5,7 @@ const BASE: u32 = 0x0a4d0001
 const PORT: u16 = 7339
 
 fn address(node: u64) -> Addr {
-    Addr(ip: V4(BASE + int.narrow(node)), port: PORT)
+    Addr(ip: std.net.from_v4_bits(BASE + int.narrow(node)), port: PORT)
 }
 
 fn read_pin(dir: Dir, n: u64) -> fleet_kernel.roster.Pin waits {

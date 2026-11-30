@@ -56,8 +56,25 @@ of `lookup` do not mistake an empty list for success. That is how Go's `LookupIP
 
 ## Numeric addresses and prefixes
 
-`net.parse_ip` accepts IPv4 and IPv6 literals. `net.push_ip` appends
-dotted IPv4 or RFC 5952 IPv6 spelling, including dotted mapped IPv6.
+`net.parse_ip(text: String) -> Result[Ip, ParseIpError]` accepts IPv4 dotted
+quads and the IPv6 text forms in RFC 4291 §2.2. IPv4 octets are decimal and
+forbid leading zeroes. IPv6 allows leading zeroes within a group, one `::` for
+one or more zero groups, and a final dotted quad in place of two groups.
+`net.parse_addr(text: String) -> Result[Addr, ParseIpError]` accepts `v4:port`
+and `[v6]:port` with a decimal port in `0..=65535`. Both parsers require the
+whole input to match and report `Invalid(byte_offset)` on refusal.
+
+`LOCALHOST_V4`, `LOCALHOST_V6`, `UNSPECIFIED_V4`, and `UNSPECIFIED_V6` name
+the loopback and wildcard addresses. `localhost(port)`, `localhost_v6(port)`,
+`unspecified(port)`, and `unspecified_v6(port)` pair them with a `u16` port.
+
+`v4_bits(ip)` and `v6_bits(ip)` return `Option[u32]` and
+`Option[(u64, u64)]`, respectively. Each returns `None` for the other family.
+`from_v4_bits(bits)` and `from_v6_bits(high, low)` construct the matching
+address. The numbers are in network order, with the high IPv6 half first.
+
+`net.push_ip` appends dotted IPv4 or RFC 5952 IPv6 spelling, including dotted
+mapped IPv6.
 `net.parse_canonical_ip` also accepts mapped IPv6 in canonical all-hex
 spelling and performs no heap allocation.
 

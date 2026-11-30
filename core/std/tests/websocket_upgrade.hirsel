@@ -225,12 +225,12 @@ fn ingress_request(extra: String) -> Bytes {
 // Mutants: trust_any_xff, fallback_to_peer, take_rightmost_of_list.
 // expect: run ingress_sanitized() = true
 fn ingress_sanitized() -> bool {
-    let peer = V4(0x7f000001)
+    let peer = net.LOCALHOST_V4
     let mut trusted: List[net.Prefix] = list.new()
     list.push(mut trusted, option.unwrap(net.prefix(peer, 32)))
     let a = ingress_request("X-Forwarded-For: 1.1.1.1\r\n")
     let b = ingress_request("X-Forwarded-For: 2.2.2.2\r\n")
-    let outside = V4(0x03030303)
+    let outside = V4(3, 3, 3, 3)
     let canonical_mapped = ingress_value(ingress_request(
         "X-Forwarded-For: 0:0:0:0:0:ffff:1.1.1.1\r\n"), peer, trusted) == (400u16, 0u64, 0u64)
     let mixed_ipv6 = ingress_value(ingress_request("X-Forwarded-For: 2001:db8::1.1.1.1\r\n"), peer,
@@ -258,8 +258,13 @@ fn ingress_sanitized() -> bool {
 
 fn ingress_value(b: Bytes, peer: Ip, trusted: List[net.Prefix]) -> (u16, u64, u64) {
     match ingress_policy.source(b, peer, trusted) {
-        Ok(V4(v)) => (4, 0, int.widen(v)),
-        Ok(V6(hi, lo)) => (6, hi, lo),
+        Ok(ip) => match net.v4_bits(ip) {
+            Some(v) => (4, 0, int.widen(v)),
+            None => {
+                let (hi, lo) = option.unwrap(net.v6_bits(ip))
+                (6, hi, lo)
+            },
+        },
         Error(code) => (code, 0, 0)
     }
 }
@@ -274,8 +279,8 @@ fn served_upgraded(take a: ServedReader) -> wsock.Upgraded waits {
     let config = wsock.defaults(http_origin.native_origin())
     let pool = result.unwrap(wsock.pending(config))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 80), Never))
-    result.unwrap(wsock.server(take socket, take slot, V4(2130706433), list.new(), config, c,
+    let socket = result.unwrap(host.connect(n, net.localhost(80), Never))
+    result.unwrap(wsock.server(take socket, take slot, net.LOCALHOST_V4, list.new(), config, c,
         host.mono_ns(c)))
 }
 
@@ -319,7 +324,7 @@ fn served_upgrade_reply(mut s: Served[NetOp], head: Bytes, expected: Bytes) -> b
         Connect(addr: addr, ..) => addr.port == 80,
         _ => false
     }
-    if !dialed || !answered(mut s, take connect, Socket(8, Addr(ip: V4(2130706433), port: 80))) {
+    if !dialed || !answered(mut s, take connect, Socket(8, net.localhost(80))) {
         return false
     }
     let Some(take request) = provide.next(mut s) else {
@@ -395,9 +400,9 @@ fn served_origin(take job: (Net, Clock, bool)) -> u16 waits {
     let config = wsock.defaults(result.unwrap(http_origin.origin_policy(take origins, required)))
     let pool = result.unwrap(wsock.pending(config))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
-    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 80), Never))
-    match wsock.server(take socket, take slot, V4(2130706433), list.new(), config, c, host.mono_ns(
-        c)) {
+    let socket = result.unwrap(host.connect(n, net.localhost(80), Never))
+    match wsock.server(take socket, take slot, net.LOCALHOST_V4, list.new(), config, c,
+        host.mono_ns(c)) {
         Ok(_) => 101,
         Error(Http(code)) => code,
         Error(_) => 0,
@@ -632,7 +637,7 @@ fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) wai
 pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     let (world, requests): (Sender[Sender[Bytes]], Receiver[Sender[Bytes]]) = channel.new(1)
     let owner = task.spawn(tasks, bytes 512, take requests, world_reply)
-    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let _server = task.spawn(tasks, bytes 1048576, (take listener, c, tasks, take world),
         world_listener)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))

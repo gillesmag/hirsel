@@ -49,12 +49,13 @@ type TokenVerdict = NoToken | Retried(Bytes) | Invalid
 
 /// The address a Retry token binds: the IP and port.
 fn put_address(a: Addr, mut out: Bytes) {
-    match a.ip {
-        V4(x) => {
+    match std.net.v4_bits(a.ip) {
+        Some(x) => {
             list.push(mut out, 4u8)
             list.put_word_be(mut out, x)
         },
-        V6(hi, lo) => {
+        None => {
+            let (hi, lo) = option.unwrap(std.net.v6_bits(a.ip))
             list.push(mut out, 6u8)
             list.put_word_be(mut out, hi)
             list.put_word_be(mut out, lo)

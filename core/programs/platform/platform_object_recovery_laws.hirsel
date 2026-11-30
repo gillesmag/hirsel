@@ -32,7 +32,7 @@ fn recovery_bucket(tasks: Tasks, real: Clock) -> RecoveryBucket {
 
 fn recovery_bucket_with(tasks: Tasks, real: Clock, seed: u64, take request_holds: List[
     std.sim.s3.Hold]) -> RecoveryBucket {
-    let address = Addr(ip: V4(2130706433), port: 8080)
+    let address = std.net.localhost(8080)
     let mut network = std.sim.net.new(std.sim.net.defaults())
     let mut peers: List[Ip] = list.with_capacity(1)
     list.push(mut peers, address.ip)

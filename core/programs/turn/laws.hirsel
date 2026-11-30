@@ -8,13 +8,13 @@ const UNIX: u64 = 1699990000
 
 const NEVER: u64 = 0xffffffffffffffff
 
-const SERVER: Addr = Addr(ip: V4(0xc0000264), port: 3478)
+const SERVER: Addr = Addr(ip: V4(192, 0, 2, 100), port: 3478)
 
-const RELAYED: Addr = Addr(ip: V4(0xc0000264), port: 50000)
+const RELAYED: Addr = Addr(ip: V4(192, 0, 2, 100), port: 50000)
 
-const HOST_A: Addr = Addr(ip: V4(0xc0000201), port: 40000)
+const HOST_A: Addr = Addr(ip: V4(192, 0, 2, 1), port: 40000)
 
-const HOST_B: Addr = Addr(ip: V4(0xcb007105), port: 40000)
+const HOST_B: Addr = Addr(ip: V4(203, 0, 113, 5), port: 40000)
 
 const USERNAME: u16 = 0x0006
 
@@ -898,8 +898,8 @@ fn lifetimes_exact() -> Result[(), turn.TurnError] {
     let mut rl = relay_for(take c, 92)
     let mut cl = turn.client(turn.client_defaults(), SERVER, username(), user_password())?
     let _ = drive(mut cl, mut rl, at(1000), rnd)?
-    let peer = Addr(ip: V4(0xc6336401), port: 9000)
-    let other = Addr(ip: V4(0xc6336402), port: 9000)
+    let peer = Addr(ip: V4(198, 51, 100, 1), port: 9000)
+    let other = Addr(ip: V4(198, 51, 100, 2), port: 9000)
     turn.permit(mut cl, peer, at(2000))?
     let _ = drive(mut cl, mut rl, at(2000), rnd)?
     if turn.bind(mut cl, other, at(3000))? != 0x4000 {
@@ -929,8 +929,8 @@ fn lifetimes_exact() -> Result[(), turn.TurnError] {
     if expires(cl) != 1141 * S || turn.client_discards(cl).refused != 1 {
         fail("allocation refresh not granted, or the refused channel not counted")
     }
-    let third = Addr(ip: V4(0xc6336403), port: 9000)
-    let fourth = Addr(ip: V4(0xc6336404), port: 9000)
+    let third = Addr(ip: V4(198, 51, 100, 3), port: 9000)
+    let fourth = Addr(ip: V4(198, 51, 100, 4), port: 9000)
     if turn.bind(mut cl, third, at(544000))? != 0x4001 {
         fail("lapsed channel number reused within 300 s")
     }
@@ -1193,16 +1193,17 @@ fn swept_flow(mut cl: turn.Client, rnd: Random, extra: u64, mut k: SweepCalls) -
     c.nonce_s = 86400
     let mut rl = relay_for(take c, 81)
     sweep_settle(mut cl, mut rl, at(1000), rnd, mut k)?
-    let _ = sweep_ask(mut cl, Addr(ip: V4(0xc6336401), port: 9000), false, at(40000), mut k)?
+    let _ = sweep_ask(mut cl, Addr(ip: V4(198, 51, 100, 1), port: 9000), false, at(40000), mut k)?
     sweep_settle(mut cl, mut rl, at(40000), rnd, mut k)?
-    let channel = sweep_ask(mut cl, Addr(ip: V4(0xc6336402), port: 9000), true, at(80000), mut k)?
+    let channel = sweep_ask(mut cl, Addr(ip: V4(198, 51, 100, 2), port: 9000), true, at(80000),
+        mut k)?
     sweep_settle(mut cl, mut rl, at(80000), rnd, mut k)?
     // 560 s: the allocation (granted at 1 s for 600 s) and the permission (240 s cycle) are
     // due; 640 s: the channel (540 s cycle) is.
     for i in 0u64 .. extra {
         let low: u32 = int.narrow(i)
-        let _ = sweep_ask(mut cl, Addr(ip: V4(0xc6336410 + low), port: 9000), false, at(560000),
-            mut k)?
+        let _ = sweep_ask(mut cl, Addr(ip: V4(198, 51, 100, int.narrow(16 + low)), port: 9000),
+            false, at(560000), mut k)?
     }
     sweep_settle(mut cl, mut rl, at(560000), rnd, mut k)?
     sweep_settle(mut cl, mut rl, at(640000), rnd, mut k)?

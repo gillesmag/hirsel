@@ -1,6 +1,6 @@
 // TURN-8 laws (slice U5): the framer at both ends over std.sim.net, stream connections,
 // and client, relay and an echoing peer over std.sim.udp under loss and rebinding.
-const LOOPBACK: Ip = V4(0x7f000001)
+const LOOPBACK: Ip = std.net.LOCALHOST_V4
 
 const CONN: u64 = 1
 

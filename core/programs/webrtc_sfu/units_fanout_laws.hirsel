@@ -401,7 +401,7 @@ fn av1_across_units(tasks: Tasks) -> Result[(), router.RouterError] waits {
 }
 
 // ---- RTC-5 the unit loop on real sockets ----
-const LOOPBACK: Addr = Addr(ip: V4(0x7f000001), port: 0)
+const LOOPBACK: Addr = std.net.localhost(0)
 
 // Everything waiting at browser `i`'s socket: each datagram's source and bytes.
 fn socket_drain(mut h: Hall, i: u64) -> List[(Addr, Bytes)] waits {

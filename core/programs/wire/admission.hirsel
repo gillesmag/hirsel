@@ -170,7 +170,7 @@ fn random_grant(r: Random, _h: (), _bind: ()) -> Result[Random, Capacity] {
 fn server(take seed: Server) -> () waits {
     let Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out, head: take head,
         post: take post) = take seed
-    let listener = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 128u16) {
+    let listener = match host.listen(n, std.net.localhost(0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
             string.push_u64(mut line, int.widen(address.port))
@@ -225,7 +225,7 @@ fn fault_service() -> runner.Service[()] {
 
 fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> Result[(),
     Exit] waits {
-    let listener = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 128u16) {
+    let listener = match host.listen(n, std.net.localhost(0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
             string.push_u64(mut line, int.widen(address.port))

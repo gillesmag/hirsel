@@ -1,6 +1,6 @@
-const CLIENT_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24101)
+const CLIENT_ADDR: Addr = std.net.localhost(24101)
 
-const SERVER_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24102)
+const SERVER_ADDR: Addr = std.net.localhost(24102)
 
 fn endpoint_config() -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"QS3 reset key", "mac"))

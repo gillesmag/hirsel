@@ -122,7 +122,7 @@ fn wake(mut w: WriteHalf) waits {
 }
 
 pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 8))
     let mut listener = take listening
     let free_client = result.unwrap(host.connect(n, addr, Never))
     let free_socket = result.unwrap(std.net.accept_from(mut listener, result.unwrap(net.local_addr(free_client)), Never))
@@ -360,7 +360,7 @@ fn wake(take client: Socket) waits {
 }
 
 pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 8))
     let mut listener = take listening
     let drain_client = result.unwrap(host.connect(n, addr, Never))
     let drain_socket = result.unwrap(std.net.accept_from(mut listener, result.unwrap(net.local_addr(drain_client)), Never))

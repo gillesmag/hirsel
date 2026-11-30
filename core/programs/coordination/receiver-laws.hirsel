@@ -140,8 +140,7 @@ fn http_config() -> std.http.Config {
 
 fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbind.Grant) ->
     Server waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
-        8))
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let http = http_config()
     let (take session_front, take front_owner) = result.unwrap(runner.local_http_front(
         take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
