@@ -351,7 +351,7 @@ impl Code<'_> {
             )
             .unwrap(),
             Inst::LimitExit => writeln!(self.out, "leave_bytes();").unwrap(),
-            Inst::Drop { ty, address, fail } => self.drop_value(ty, address, fail)?,
+            Inst::Drop { ty, address, fail } => self.drop_value(i, ty, address, fail, &at)?,
             Inst::Call { call } => {
                 let call = &self.body.calls[call.index()];
                 let args = call.args.get(&self.body.pools.args).unwrap();

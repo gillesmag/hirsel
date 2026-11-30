@@ -1,0 +1,131 @@
+//! Permanent wasm32 pure-compute parity sweep across Eval, Native x86_64, and Wasmtime.
+#[path = "wasm_parity/corpora.rs"]
+mod corpora;
+#[path = "wasm_parity/exec.rs"]
+mod exec;
+#[path = "wasm_parity/programs.rs"]
+mod programs;
+
+use corpora::{CorpusReport, Exclusions, Filter};
+use exec::ParityEnv;
+use hirsel_core_driver::compute::ComputeKit;
+use std::{error::Error, fs, path::PathBuf};
+
+hirsel_guard::install!();
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut checkout: Option<PathBuf> = None;
+    let mut kit_path: Option<PathBuf> = None;
+    let mut runtime_path: Option<PathBuf> = None;
+    let mut cc_path: Option<PathBuf> = None;
+    let mut corpus = String::from("all");
+    let mut filter_sub: Option<String> = None;
+    let mut shard_index = 0usize;
+    let mut shard_total = 1usize;
+    let mut keep_going = false;
+    let mut summary_json: Option<PathBuf> = None;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--checkout" => checkout = Some(PathBuf::from(args.next().ok_or("--checkout value")?)),
+            "--kit" => kit_path = Some(PathBuf::from(args.next().ok_or("--kit value")?)),
+            "--runtime" => {
+                runtime_path = Some(PathBuf::from(args.next().ok_or("--runtime value")?))
+            }
+            "--cc" => cc_path = Some(PathBuf::from(args.next().ok_or("--cc value")?)),
+            "--corpus" => corpus = args.next().ok_or("--corpus value")?,
+            "--filter" => filter_sub = Some(args.next().ok_or("--filter value")?),
+            "--shard" => {
+                let s = args.next().ok_or("--shard K/N")?;
+                let (i, n) = s.split_once('/').ok_or("--shard expects K/N")?;
+                shard_index = i.parse()?;
+                shard_total = n.parse()?;
+                if shard_total == 0 || shard_index >= shard_total {
+                    return Err(format!("invalid shard {s}").into());
+                }
+            }
+            "--keep-going" => keep_going = true,
+            "--summary-json" => {
+                summary_json = Some(PathBuf::from(args.next().ok_or("--summary-json value")?))
+            }
+            other => return Err(format!("unknown argument {other}").into()),
+        }
+    }
+
+    let checkout = checkout
+        .or_else(|| std::env::var_os("HIRSEL_PARITY_CHECKOUT").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .canonicalize()?;
+    let kit_dir = kit_path
+        .or_else(|| std::env::var_os("HIRSEL_COMPUTE_KIT").map(PathBuf::from))
+        .ok_or("missing --kit or HIRSEL_COMPUTE_KIT")?;
+    let runtime_archive = runtime_path
+        .or_else(|| std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").map(PathBuf::from))
+        .ok_or("missing --runtime or HIRSEL_CORE_RT_ARCHIVE")?
+        .canonicalize()?;
+    let cc = cc_path
+        .or_else(|| std::env::var_os("CC").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("cc"));
+
+    let exclusions_path =
+        checkout.join("crates/hirsel-core-driver/examples/wasm_parity/exclusions.json");
+    let exclusions: Exclusions = serde_json::from_str(&fs::read_to_string(&exclusions_path)?)?;
+
+    let env = ParityEnv {
+        checkout,
+        kit: ComputeKit::open(&kit_dir)?,
+        runtime_archive,
+        cc,
+    };
+    let filter = Filter {
+        substr: filter_sub,
+        shard_index,
+        shard_total,
+        keep_going,
+    };
+
+    let selected: Vec<&str> = if corpus == "all" {
+        vec![
+            "core_ir",
+            "front_cases",
+            "std_laws",
+            "packages",
+            "awfy",
+            "langarena",
+        ]
+    } else {
+        corpus.split(',').collect()
+    };
+
+    let mut reports: Vec<CorpusReport> = Vec::new();
+    for name in selected {
+        let rep = match name {
+            "core_ir" => corpora::run_core_ir(&env, &exclusions, &filter)?,
+            "front_cases" => corpora::run_front_cases(&env, &exclusions, &filter)?,
+            "std_laws" => corpora::run_std_laws(&env, &exclusions, &filter)?,
+            "packages" => programs::run_packages(&env, &exclusions, &filter)?,
+            "awfy" => programs::run_awfy(&env, &exclusions, &filter)?,
+            "langarena" => programs::run_langarena(&env, &exclusions, &filter)?,
+            other => return Err(format!("unknown corpus {other}").into()),
+        };
+        println!(
+            "corpus {:12} enumerated={:4} executed={:4} passed={:4} failed={:4} excluded={:4}",
+            rep.corpus, rep.enumerated, rep.executed, rep.passed, rep.failed, rep.excluded
+        );
+        for f in &rep.failures {
+            eprintln!("  FAIL [{}] {f}", rep.corpus);
+        }
+        reports.push(rep);
+    }
+
+    if let Some(out_path) = summary_json {
+        fs::write(&out_path, serde_json::to_string_pretty(&reports)?)?;
+    }
+
+    let total_failed: usize = reports.iter().map(|r| r.failed).sum();
+    if total_failed > 0 {
+        return Err(format!("wasm32 parity sweep failed ({total_failed} failing items)").into());
+    }
+    Ok(())
+}

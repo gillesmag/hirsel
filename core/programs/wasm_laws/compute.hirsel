@@ -400,3 +400,40 @@ pub fn keyed_map() -> u64 {
     }
     ordered + text_value + tuple_value
 }
+
+type CellMeter {
+    steps: u64,
+}
+
+fn bump_cell_meter(meter: Cell[CellMeter]) {
+    let mut s = cell.get(meter)
+    s.steps += 1
+    cell.set(meter, s)
+}
+
+type BoxChain = End | Link(u64, Box[BoxChain])
+
+pub fn cell_box(n: u64, depth: u64) -> u64 {
+    let meter = cell.new(CellMeter(steps: n))
+    bump_cell_meter(meter)
+    let dropped = cell.new(CellMeter(steps: n + 10))
+    let _ = cell.get(dropped)
+    let mut head: BoxChain = End
+    for i in 0u64 .. depth {
+        let prev = take head
+        head = Link(i, box.new(take prev))
+    }
+    let _ = take head
+    cell.into_inner(take meter).steps
+}
+
+pub fn regex_identity(wrong_cache: bool) -> bool {
+    let re = result.unwrap(std.regex.new("a+"))
+    let other = result.unwrap(std.regex.new("a+"))
+    let mut c = if wrong_cache {
+        std.regex.cache(other, 0)
+    } else {
+        std.regex.cache(re, 0)
+    }
+    std.regex.find(re, mut c, "baab", 0) == Some(std.regex.Match(start: 1, end: 3))
+}

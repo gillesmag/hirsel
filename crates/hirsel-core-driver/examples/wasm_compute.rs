@@ -90,6 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             ],
         ),
         ("captured closure", &["captured"]),
+        ("box and regex", &["cell_box", "regex_identity"]),
     ];
     let mut failures = Vec::new();
     for &(group, names) in groups {
@@ -201,7 +202,16 @@ fn exercise(
         .collect::<Vec<_>>();
     let pkg = roots[0].0.package.clone();
     request.entry = None;
-    let (desc, bytes) = driver.compile_compute(request, &pkg, &roots, kit, PROFILE, &mut meter)?;
+    let profile = if group == "box and regex" {
+        ComputeProfile {
+            memory_pages: 32,
+            stack_bytes: 64 * 1024,
+            cleanup_bytes: 8 * 1024,
+        }
+    } else {
+        PROFILE
+    };
+    let (desc, bytes) = driver.compile_compute(request, &pkg, &roots, kit, profile, &mut meter)?;
     let mut raw = Raw::new(&bytes)?;
     let mut calls = 0;
     let mut run = |name: &str,
@@ -399,6 +409,11 @@ fn exercise(
             calls += 2005;
         }
         "captured closure" => run("captured", &[5], 100, (0, 12))?,
+        "box and regex" => {
+            run("cell_box", &[41, 200], u64::MAX, (0, 42))?;
+            run("regex_identity", &[0], u64::MAX, (0, 1))?;
+            run("regex_identity", &[1], u64::MAX, (1, 4))?;
+        }
         _ => unreachable!(),
     }
     println!(

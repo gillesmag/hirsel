@@ -59,6 +59,19 @@ pub fn cleaned(n: u64) -> u64 {
     let c = result.unwrap(Cleanup(n: n))
     c.n
 }
+type Meter { steps: u64 }
+pub fn cell_meter(n: u64) -> u64 {
+    let meter = cell.new(Meter(steps: n))
+    let mut s = cell.get(meter)
+    s.steps += 1
+    cell.set(meter, s)
+    cell.into_inner(take meter).steps
+}
+pub fn regex_match() -> bool {
+    let re = result.unwrap(std.regex.new("a+"))
+    let mut c = std.regex.cache(re, 0)
+    std.regex.is_match(re, mut c, "baab", 0)
+}
 "#;
 
 #[test]
@@ -109,7 +122,15 @@ fn only_selected_closed_compute_roots_are_admitted() {
             &mut meter,
         )
     };
-    let names = ["selected", "identity", "known_callback", "token", "ledger"];
+    let names = [
+        "selected",
+        "identity",
+        "known_callback",
+        "token",
+        "ledger",
+        "cell_meter",
+        "regex_match",
+    ];
     let good = check(&request, &names, None).unwrap();
     assert_eq!(good.exports.len(), names.len());
     let invoke = Identity::plain(path("invoke")).digest();

@@ -30,7 +30,14 @@ impl Code<'_> {
                 writeln!(self.out, "if (!{}) {{ {} }}", registers.value(results[0]), failure(fail)).unwrap();
             }
             RtOp::Closed(index)
-                if hirsel_core_ir::CLOSED.get(usize::from(index)) == Some(&"code.revision") => {}
+                if matches!(
+                    hirsel_core_ir::CLOSED.get(usize::from(index)),
+                    Some(&"code.revision" | &"unique.new")
+                ) => {}
+            RtOp::DestId => {
+                result(0, "next_dest_id()".into());
+                writeln!(self.out, "if (stopped()) return;").unwrap();
+            }
             RtOp::CauseValue => result(0, arg(0)),
             RtOp::CauseNext => result(
                 0,

@@ -1,0 +1,708 @@
+//! Tree-enumerated pure corpora for the wasm32 parity sweep.
+use super::exec::{
+    CallSpec, Outcome, ParityEnv, SourceCall, cause_code, describe_outcome, run_eval, run_native,
+    run_source_batch, run_wasm_module,
+};
+use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
+use hirsel_core_eval as eval;
+use hirsel_core_ids::DefPath;
+use hirsel_core_ir::{FuncId, Identity, Param, text};
+use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Exclusions {
+    pub core_ir: BTreeMap<String, String>,
+    pub front_cases: BTreeMap<String, String>,
+    pub std_laws: BTreeMap<String, String>,
+    pub packages: BTreeMap<String, String>,
+    pub awfy: BTreeMap<String, String>,
+    pub langarena: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CorpusReport {
+    pub corpus: String,
+    pub enumerated: usize,
+    pub executed: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub excluded: usize,
+    pub failures: Vec<String>,
+    pub excluded_items: Vec<(String, String)>,
+}
+
+pub struct Filter {
+    pub substr: Option<String>,
+    pub shard_index: usize,
+    pub shard_total: usize,
+    pub keep_going: bool,
+}
+
+impl Filter {
+    pub fn matches(&self, key: &str, ordinal: usize) -> bool {
+        if let Some(sub) = &self.substr {
+            if !key.contains(sub.as_str()) {
+                return false;
+            }
+        }
+        ordinal % self.shard_total == self.shard_index
+    }
+}
+
+pub const DEFAULT_PROFILE: ComputeProfile = ComputeProfile {
+    memory_pages: 1024, // 64 MiB
+    stack_bytes: 512 * 1024,
+    cleanup_bytes: 32 * 1024,
+};
+
+pub const LARGE_PROFILE: ComputeProfile = ComputeProfile {
+    memory_pages: 2048, // 128 MiB
+    stack_bytes: 512 * 1024,
+    cleanup_bytes: 32 * 1024,
+};
+
+// ---------------------------------------------------------------------------
+// Corpus 1: crates/hirsel-core-ir/samples/*.core
+// ---------------------------------------------------------------------------
+pub fn run_core_ir(
+    env: &ParityEnv,
+    exclusions: &Exclusions,
+    filter: &Filter,
+) -> Result<CorpusReport, Box<dyn Error>> {
+    let mut report = CorpusReport {
+        corpus: "core_ir".into(),
+        ..Default::default()
+    };
+    let dir = env.checkout.join("crates/hirsel-core-ir/samples");
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "core"))
+        .collect();
+    files.sort();
+
+    for (ord, path) in files.iter().enumerate() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if !filter.matches(&name, ord) {
+            continue;
+        }
+        report.enumerated += 1;
+        if let Some(reason) = exclusions.core_ir.get(&name) {
+            report.excluded += 1;
+            report.excluded_items.push((name, reason.clone()));
+            continue;
+        }
+        let source = fs::read_to_string(path)?;
+        let module = text::parse(&source)
+            .map_err(|e| format!("{name}: parse line {}: {}", e.line, e.message))?;
+
+        let mut calls = Vec::new();
+        let mut export_funcs = BTreeSet::new();
+        for line in source.lines() {
+            let Some(rest) = line.strip_prefix("; run") else {
+                continue;
+            };
+            let Some((head, run)) = rest.split_once(':') else {
+                continue;
+            };
+            let head_trimmed = head.trim();
+            // Skip constant/budget/refuse/args directive lines (not plain pure runs).
+            if head_trimmed.starts_with("constant")
+                || head_trimmed.starts_with("budget")
+                || head_trimmed.contains("refuse")
+                || head_trimmed.contains("args")
+            {
+                continue;
+            }
+            let limit: u64 = if let Some(n) = head_trimmed.strip_prefix("limit") {
+                n.trim().parse().unwrap_or(1_000_000)
+            } else {
+                1_000_000
+            };
+            let run = run.split(';').next().unwrap().trim();
+            let Some((call_str, _expected)) = run.split_once("->") else {
+                continue;
+            };
+            let Some((f_str, args_str)) = call_str.trim().trim_end_matches(')').split_once('(')
+            else {
+                continue;
+            };
+            let f_idx: u32 = f_str.trim_start_matches('f').parse()?;
+            let func = FuncId(f_idx);
+            let sig = &module.signatures[module.functions[func.index()].signature.index()];
+            if sig.dest.is_some() || sig.has_vectors() {
+                continue;
+            }
+            let mut scalar_ok = true;
+            let mut args = Vec::new();
+            for (a, p) in args_str
+                .split(',')
+                .filter(|s| !s.trim().is_empty())
+                .zip(&sig.params)
+            {
+                match p {
+                    Param::Value(t) => args.push(eval::scalar(*t, a.trim())),
+                    Param::Address { .. } => scalar_ok = false,
+                }
+            }
+            if !scalar_ok {
+                continue;
+            }
+            export_funcs.insert(func);
+            calls.push(CallSpec {
+                label: format!("{name}:{call_str}"),
+                func,
+                args,
+                limit,
+            });
+        }
+        if calls.is_empty() {
+            report.excluded += 1;
+            report.excluded_items.push((
+                name,
+                "no plain pure `; run:` rows (directive-only sample)".into(),
+            ));
+            continue;
+        }
+        report.executed += 1;
+        let exports: Vec<Identity> = export_funcs
+            .iter()
+            .map(|&f| module.identity(module.functions[f.index()].instance))
+            .collect();
+        let eval_out = run_eval(&module, &calls);
+        let native_res = run_native(&module, &calls, &env.runtime_archive, &env.cc);
+        let wasm_res = run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
+
+        match (native_res, wasm_res) {
+            (Ok(native_out), Ok(wasm_out)) => {
+                let mut file_ok = true;
+                for ((call, e), (n, w)) in calls
+                    .iter()
+                    .zip(eval_out)
+                    .zip(native_out.into_iter().zip(wasm_out))
+                {
+                    if e != n || e != w {
+                        file_ok = false;
+                        report.failures.push(format!(
+                            "{}: eval {}, native {}, wasm32 {}",
+                            call.label,
+                            describe_outcome(&e),
+                            describe_outcome(&n),
+                            describe_outcome(&w)
+                        ));
+                    }
+                }
+                if file_ok {
+                    report.passed += 1;
+                } else {
+                    report.failed += 1;
+                }
+            }
+            (Err(ne), _) => {
+                report.failed += 1;
+                report.failures.push(format!("{name}: native error: {ne}"));
+            }
+            (_, Err(we)) => {
+                report.failed += 1;
+                report.failures.push(format!("{name}: wasm32 error: {we}"));
+            }
+        }
+        if !filter.keep_going && report.failed > 0 {
+            break;
+        }
+    }
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------
+// Corpus 2: core/front/cases/**/*.hirsel
+// ---------------------------------------------------------------------------
+fn collect_hirsel_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_hirsel_recursive(&path, out)?;
+        } else if path.extension().is_some_and(|e| e == "hirsel") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn parse_expect_outcome(want: &str) -> Option<Outcome> {
+    let want = want.split("//").next().unwrap().trim();
+    if let Some(rest) = want.strip_prefix("fail ") {
+        let kinds = rest
+            .split(',')
+            .map(|k| k.trim().split_whitespace().next().unwrap_or(""))
+            .filter(|k| !k.is_empty())
+            .map(cause_code)
+            .collect();
+        return Some(Outcome::Failed(kinds));
+    }
+    if want.starts_with("stop ") || want.starts_with("fault ") {
+        return None;
+    }
+    let token = want.split_whitespace().next()?;
+    let word = match token {
+        "true" => 1u64,
+        "false" => 0u64,
+        "()" => return Some(Outcome::Returned(vec![])),
+        _ => {
+            if let Ok(v) = token.parse::<u64>() {
+                v
+            } else if let Ok(v) = token.parse::<i64>() {
+                v as u64
+            } else if let Ok(v) = token.parse::<f64>() {
+                v.to_bits()
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(Outcome::Returned(vec![word]))
+}
+
+fn parse_scalar_arg_str(s: &str) -> Option<u64> {
+    let s = s.trim();
+    match s {
+        "true" => Some(1),
+        "false" => Some(0),
+        _ if s.starts_with("0x") || s.starts_with("0X") => u64::from_str_radix(&s[2..], 16).ok(),
+        _ if s.starts_with("-0x") || s.starts_with("-0X") => {
+            i64::from_str_radix(&s[3..], 16).ok().map(|v| (-v) as u64)
+        }
+        _ => s
+            .parse::<u64>()
+            .ok()
+            .or_else(|| s.parse::<i64>().ok().map(|v| v as u64))
+            .or_else(|| s.parse::<f64>().ok().map(|v| v.to_bits())),
+    }
+}
+
+fn make_fn_pub(source: &str, name: &str) -> String {
+    let mut out = String::with_capacity(source.len() + 64);
+    let needle = format!("fn {name}(");
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(&needle) && !trimmed.starts_with("pub ") {
+            let indent = &line[..line.len() - trimmed.len()];
+            out.push_str(indent);
+            out.push_str("pub ");
+            out.push_str(trimmed);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn run_front_cases(
+    env: &ParityEnv,
+    exclusions: &Exclusions,
+    filter: &Filter,
+) -> Result<CorpusReport, Box<dyn Error>> {
+    let mut report = CorpusReport {
+        corpus: "front_cases".into(),
+        ..Default::default()
+    };
+    let root = env.checkout.join("core/front/cases");
+    let mut files = Vec::new();
+    collect_hirsel_recursive(&root, &mut files)?;
+    files.sort();
+
+    let mut runnable = Vec::new();
+    for path in files {
+        let text = fs::read_to_string(&path)?;
+        if text.lines().any(|l| l.starts_with("// expect: run ")) {
+            runnable.push((path, text));
+        }
+    }
+
+    for (ord, (path, orig_source)) in runnable.iter().enumerate() {
+        let rel = path.strip_prefix(&root)?.to_string_lossy().to_string();
+        if !filter.matches(&rel, ord) {
+            continue;
+        }
+        report.enumerated += 1;
+        if let Some(reason) = exclusions.front_cases.get(&rel) {
+            report.excluded += 1;
+            report.excluded_items.push((rel, reason.clone()));
+            continue;
+        }
+        if orig_source.lines().any(|l| l == "// library: runner") {
+            report.excluded += 1;
+            report.excluded_items.push((
+                rel,
+                "depends on runner/store host runtime library (not pure)".into(),
+            ));
+            continue;
+        }
+        let mut names = BTreeSet::new();
+        let mut parsed_calls = Vec::new();
+        let mut non_scalar = false;
+        for line in orig_source
+            .lines()
+            .filter_map(|l| l.strip_prefix("// expect: run "))
+        {
+            let Some((call_str, _want)) = line.split_once(" = ") else {
+                continue;
+            };
+            let Some((fn_name, args_str)) = call_str
+                .trim()
+                .strip_suffix(')')
+                .and_then(|s| s.split_once('('))
+            else {
+                continue;
+            };
+            let mut args = Vec::new();
+            for a in args_str.split(',').filter(|a| !a.trim().is_empty()) {
+                match parse_scalar_arg_str(a) {
+                    Some(v) => args.push(v),
+                    None => {
+                        non_scalar = true;
+                        break;
+                    }
+                }
+            }
+            if non_scalar {
+                break;
+            }
+            names.insert(fn_name.trim().to_owned());
+            parsed_calls.push((call_str.trim().to_owned(), fn_name.trim().to_owned(), args));
+        }
+        if non_scalar || names.is_empty() {
+            report.excluded += 1;
+            report.excluded_items.push((
+                rel,
+                "takes host capability or non-scalar argument in expect: run".into(),
+            ));
+            continue;
+        }
+
+        let mut source = orig_source.clone();
+        for name in &names {
+            source = make_fn_pub(&source, name);
+        }
+
+        let temp = tempfile::tempdir()?;
+        let core_dir = env.checkout.join("core/core");
+        let std_dir = env.checkout.join("core/std");
+        let uses_std = orig_source.lines().any(|l| l == "// library: std");
+        let app_file = temp.path().join("main.hirsel");
+        fs::write(&app_file, &source)?;
+        let mut deps = vec![hirsel_core_driver::package("core")];
+        let mut packages = vec![PackageManifest::directory(
+            &core_dir,
+            hirsel_core_driver::package("core"),
+            true,
+        )?];
+        if uses_std {
+            let mut std_pkg =
+                PackageManifest::directory(&std_dir, hirsel_core_driver::package("std"), false)?;
+            std_pkg
+                .dependencies
+                .push(hirsel_core_driver::package("core"));
+            packages.push(std_pkg);
+            deps.push(hirsel_core_driver::package("std"));
+        }
+        let app_pkg_id = hirsel_core_driver::package("app");
+        packages.push(PackageManifest {
+            namespace: None,
+            package: app_pkg_id.clone(),
+            dependencies: deps,
+            sources: vec![ModuleSource {
+                file: app_file,
+                modules: vec!["main".into()],
+                signatures: false,
+                foreign: None,
+                captured: None,
+            }],
+            toolchain: false,
+        });
+        let request = CheckRequest {
+            inputs: CorpusManifest {
+                core: hirsel_core_driver::package("core"),
+                packages,
+            },
+            store: temp.path().join("store"),
+            library: hirsel_core_driver::LibraryInput::Sources,
+            entry: None,
+            manifest: None,
+        };
+        let roots: Vec<DefPath> = names
+            .iter()
+            .map(|n| DefPath::from_full(&format!("app@1/main/{n}")).unwrap())
+            .collect();
+        let calls: Vec<SourceCall> = parsed_calls
+            .into_iter()
+            .map(|(call_str, fn_name, args)| SourceCall {
+                label: format!("{rel}:{call_str}"),
+                export: DefPath::from_full(&format!("app@1/main/{fn_name}")).unwrap(),
+                args,
+                limit: 1_000_000,
+                expected: None,
+            })
+            .collect();
+
+        report.executed += 1;
+        match run_source_batch(env, request, &app_pkg_id, &roots, &calls, DEFAULT_PROFILE) {
+            Ok(fails) if fails.is_empty() => report.passed += 1,
+            Ok(fails) => {
+                report.failed += 1;
+                for f in fails {
+                    report.failures.push(format!("{}: {}", f.label, f.detail));
+                }
+            }
+            Err(err) => {
+                report.failed += 1;
+                report.failures.push(format!("{rel}: {err}"));
+            }
+        }
+        if !filter.keep_going && report.failed > 0 {
+            break;
+        }
+    }
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------
+// Corpus 3: Pure std@1 laws (core/std/tests/*.hirsel)
+// ---------------------------------------------------------------------------
+fn is_waits_fn(source: &str, name: &str) -> bool {
+    let needle = format!("fn {name}(");
+    for line in source.lines() {
+        if let Some(idx) = line.find(&needle) {
+            let after = &line[idx..];
+            if let Some(brace) = after.find('{') {
+                if after[..brace].contains("waits") {
+                    return true;
+                }
+            } else if after.contains("waits") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn run_std_laws(
+    env: &ParityEnv,
+    exclusions: &Exclusions,
+    filter: &Filter,
+) -> Result<CorpusReport, Box<dyn Error>> {
+    let mut report = CorpusReport {
+        corpus: "std_laws".into(),
+        ..Default::default()
+    };
+    let libraries = env.checkout.join("core");
+    let tests_dir = libraries.join("std/tests");
+    let mut files: Vec<PathBuf> = fs::read_dir(&tests_dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "hirsel"))
+        .collect();
+    files.sort();
+
+    for (ord, path) in files.iter().enumerate() {
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        if !filter.matches(&stem, ord) {
+            continue;
+        }
+        report.enumerated += 1;
+        if let Some(reason) = exclusions.std_laws.get(&stem) {
+            report.excluded += 1;
+            report.excluded_items.push((stem, reason.clone()));
+            continue;
+        }
+        let mut source = fs::read_to_string(path)?;
+        if source
+            .lines()
+            .any(|l| l.starts_with("// test-backend: evaluator"))
+        {
+            report.excluded += 1;
+            report.excluded_items.push((
+                stem,
+                "declared // test-backend: evaluator (evaluator-only memory-misuse law)".into(),
+            ));
+            continue;
+        }
+        let first_line = source.lines().next().unwrap_or("");
+        let test_of = first_line
+            .strip_prefix("// test-of: std.")
+            .map(str::trim)
+            .map(str::to_owned);
+
+        let mut pure_cases = Vec::new();
+        let mut impure_count = 0usize;
+        let mut pending_host = false;
+        let mut pending_schedule = false;
+        let mut pending_stdout = false;
+        let mut pending_stderr = false;
+        let mut pending_native_only = false;
+        let mut pending_argv = false;
+        let mut pending_limit = 64u64 << 20;
+
+        for line in source.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("// host:") {
+                pending_host = true;
+            } else if trimmed.starts_with("// schedule:") {
+                pending_schedule = true;
+            } else if trimmed.starts_with("// expect: stdout ") {
+                pending_stdout = true;
+            } else if trimmed.starts_with("// expect: stderr ") {
+                pending_stderr = true;
+            } else if trimmed.starts_with("// test-native-only:") {
+                pending_native_only = true;
+            } else if trimmed.starts_with("// test-argv:") {
+                pending_argv = true;
+            } else if let Some(n) = trimmed.strip_prefix("// test-limit: ") {
+                if let Ok(v) = n.trim().parse::<u64>() {
+                    pending_limit = v;
+                }
+            } else if let Some(rest) = trimmed
+                .strip_prefix("// expect: run ")
+                .or_else(|| trimmed.strip_prefix("// expect: reference run "))
+            {
+                let is_ref = trimmed.starts_with("// expect: reference run ");
+                let (call_str, want) = rest.split_once(" = ").unwrap_or((rest, ""));
+                let call_str = call_str.trim();
+                let fn_name = call_str.split('(').next().unwrap_or("").trim();
+                let is_pure = !is_ref
+                    && call_str.ends_with("()")
+                    && !pending_host
+                    && !pending_schedule
+                    && !pending_stdout
+                    && !pending_stderr
+                    && !pending_native_only
+                    && !pending_argv
+                    && !want.starts_with("fault ")
+                    && !want.starts_with("stop ")
+                    && !is_waits_fn(&source, fn_name);
+                if is_pure {
+                    pure_cases.push((
+                        fn_name.to_owned(),
+                        pending_limit,
+                        parse_expect_outcome(want),
+                    ));
+                } else {
+                    impure_count += 1;
+                }
+                pending_host = false;
+                pending_schedule = false;
+                pending_stdout = false;
+                pending_stderr = false;
+                pending_native_only = false;
+                pending_argv = false;
+                pending_limit = 64u64 << 20;
+            }
+        }
+
+        if pure_cases.is_empty() {
+            report.excluded += 1;
+            report.excluded_items.push((
+                stem,
+                format!("all {impure_count} contract(s) require host capabilities, waits, schedules, or native-only hooks"),
+            ));
+            continue;
+        }
+
+        if source.starts_with("// test-vectors\n") {
+            let generator = tests_dir.join("vectors").join(&stem).join("generate.py");
+            let output = Command::new("python3").arg(&generator).output()?;
+            if !output.status.success() {
+                report.failed += 1;
+                report.failures.push(format!(
+                    "{stem}: vector generator failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+                continue;
+            }
+            source.push('\n');
+            source.push_str(&String::from_utf8(output.stdout)?);
+        }
+
+        let unique_names: BTreeSet<String> = pure_cases.iter().map(|(n, _, _)| n.clone()).collect();
+        for name in &unique_names {
+            source = make_fn_pub(&source, name);
+        }
+
+        let temp = tempfile::tempdir()?;
+        let mut request = CheckRequest::libraries(&libraries, &temp.path().join("store"))?;
+        let std_pkg = request
+            .inputs
+            .packages
+            .iter_mut()
+            .find(|p| p.package.name == "std")
+            .unwrap();
+        let std_pkg_id = std_pkg.package.clone();
+        let mod_name = if let Some(target_mod) = test_of {
+            let existing = std_pkg
+                .sources
+                .iter_mut()
+                .find(|s| s.modules == vec![target_mod.clone()])
+                .ok_or_else(|| format!("{stem}: missing std.{target_mod} for test-of"))?;
+            let orig = fs::read_to_string(&existing.file)?;
+            let spliced = format!("{orig}\n{source}");
+            let spliced_file = temp.path().join(format!("{target_mod}.hirsel"));
+            fs::write(&spliced_file, spliced)?;
+            existing.file = spliced_file;
+            existing.signatures = false;
+            target_mod
+        } else {
+            let module = format!("wasm_parity_{stem}");
+            let file = temp.path().join(format!("{module}.hirsel"));
+            fs::write(&file, source)?;
+            std_pkg.sources.push(ModuleSource {
+                file,
+                modules: vec![module.clone()],
+                signatures: false,
+                foreign: None,
+                captured: None,
+            });
+            module
+        };
+
+        let roots: Vec<DefPath> = unique_names
+            .iter()
+            .map(|n| DefPath::from_full(&format!("std@1/{mod_name}/{n}")).unwrap())
+            .collect();
+        let calls: Vec<SourceCall> = pure_cases
+            .into_iter()
+            .map(|(n, limit, expected)| SourceCall {
+                label: format!("std.{stem}:{n}"),
+                export: DefPath::from_full(&format!("std@1/{mod_name}/{n}")).unwrap(),
+                args: vec![],
+                limit,
+                expected,
+            })
+            .collect();
+
+        report.executed += 1;
+        match run_source_batch(env, request, &std_pkg_id, &roots, &calls, DEFAULT_PROFILE) {
+            Ok(fails) if fails.is_empty() => report.passed += 1,
+            Ok(fails) => {
+                report.failed += 1;
+                for f in fails {
+                    report.failures.push(format!("{}: {}", f.label, f.detail));
+                }
+            }
+            Err(err) => {
+                report.failed += 1;
+                report.failures.push(format!("std.{stem}: {err}"));
+            }
+        }
+        if !filter.keep_going && report.failed > 0 {
+            break;
+        }
+    }
+    Ok(report)
+}

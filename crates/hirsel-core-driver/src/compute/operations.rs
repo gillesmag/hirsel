@@ -54,7 +54,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Crc32cCombine
         | RtOp::Crc64NvmeCombine
         | RtOp::Xxh3Short
-        | RtOp::Xxh3Stripes => Ok(Runtime::Plain),
+        | RtOp::Xxh3Stripes
+        | RtOp::DestId => Ok(Runtime::Plain),
         RtOp::MapHashBytes
         | RtOp::MapHashWord
         | RtOp::MapHashStart
@@ -71,8 +72,9 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
                 .get(usize::from(index))
                 .copied()
                 .unwrap_or("unknown closed operation");
-            if name == "code.revision" {
-                // StaticFn revisions come from the closed link's PROG-10 rows.
+            if matches!(name, "code.revision" | "unique.new") {
+                // StaticFn revisions come from the closed link's PROG-10 rows, and
+                // unique.new lowers to RtOp::DestId on the compute invocation's counter.
                 Ok(Runtime::Plain)
             } else {
                 Err(format!("unavailable runtime operation {name}"))
@@ -105,7 +107,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::SharedNew { .. }
         | RtOp::SharedShare
         | RtOp::SharedRelease { .. }
-        | RtOp::DestId
         | RtOp::ArgsLen
         | RtOp::ArgsGet
         | RtOp::Host(_)

@@ -1,0 +1,20 @@
+{
+  "core_ir": {
+    "net.core": "uses Socket handles and host network operations (not pure)",
+    "custody.core": "uses HostFile handles and host provider custody operations (not pure)",
+    "providers.core": "uses HostFile/Socket/Task providers and host operations (not pure)",
+    "log.core": "uses Task/Channel/Sender/Receiver concurrency operations (not pure)",
+    "kernel.core": "uses Task/Spawn/Channel/Send/Receive kernel scheduler operations (not pure)",
+    "receiver-chain.core": "uses Receiver channel handles and task scheduler operations (not pure)",
+    "isolate.core": "uses Task/Spawn/Cancel concurrency isolation operations (not pure)"
+  },
+  "front_cases": {},
+  "std_laws": {},
+  "packages": {},
+  "awfy": {},
+  "langarena": {
+    "Matmul::T4": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)",
+    "Matmul::T8": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)",
+    "Matmul::T16": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)"
+  }
+}

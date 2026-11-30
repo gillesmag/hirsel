@@ -38,8 +38,6 @@ struct Code<'a> {
     body: &'a Body,
     registers: &'a Registers,
     out: &'a mut String,
-    drop_resumes: Vec<usize>,
-    drop_loop_depth: usize,
     sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
 
@@ -126,12 +124,7 @@ impl Code<'_> {
     }
     fn body(&mut self) -> Result<()> {
         let n = self.function.0;
-        writeln!(
-            self.out,
-            "typedef struct {{ Frame header; unsigned drop_failed;"
-        )
-        .unwrap();
-        let drop_fields = self.out.len();
+        writeln!(self.out, "typedef struct {{ Frame header;").unwrap();
         self.registers.declare(self.out, self.body, true);
         for obligation in self.body.frame_obligations() {
             writeln!(self.out, "FrameCharge charge{};", obligation.0).unwrap();
@@ -173,13 +166,19 @@ impl Code<'_> {
         self.registers.declare(self.out, self.body, false);
         writeln!(self.out, "switch (frame->pc) {{ case 0: goto b0;").unwrap();
         for (i, inst) in self.body.insts.iter().enumerate() {
-            if let Inst::Call { call } = inst
-                && !matches!(self.body.calls[call.index()].callee, Callee::Runtime(_))
-            {
-                writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
+            match inst {
+                Inst::Call { call }
+                    if !matches!(self.body.calls[call.index()].callee, Callee::Runtime(_)) =>
+                {
+                    writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
+                }
+                Inst::Drop { ty, .. } if cleanup::needs_drop(self.module, self.recipes, *ty) => {
+                    writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
+                }
+                _ => {}
             }
         }
-        writeln!(self.out, "default: goto dispatch_drop; }}").unwrap();
+        writeln!(self.out, "default: __builtin_unreachable(); }}").unwrap();
         for (bi, block) in self.body.blocks.iter().enumerate() {
             writeln!(self.out, "b{bi}: ;").unwrap();
             for (j, inst) in block
@@ -284,17 +283,6 @@ impl Code<'_> {
                 Terminator::Unreachable => writeln!(self.out, "__builtin_unreachable();").unwrap(),
             }
         }
-        if self.drop_loop_depth > 0 {
-            self.out.insert_str(
-                drop_fields,
-                &format!("word drop_index[{}];\n", self.drop_loop_depth),
-            );
-        }
-        writeln!(self.out, "dispatch_drop: switch (frame->pc) {{").unwrap();
-        for label in &self.drop_resumes {
-            writeln!(self.out, "case {label}: goto drop{label};").unwrap();
-        }
-        writeln!(self.out, "default: __builtin_unreachable(); }}").unwrap();
         writeln!(
             self.out,
             "propagate: invocation.failed = 1; pop(frame);\n}}"
@@ -424,6 +412,7 @@ pub(super) fn program(
     }
 
     static_code::emit(module, revisions, &mut out)?;
+    let has_drops = cleanup::emit_worklist(module, &recipes, &mut out)?;
     for (i, fun) in module.functions.iter().enumerate() {
         if let Some(body) = fun.body.as_ref() {
             Code {
@@ -431,8 +420,6 @@ pub(super) fn program(
                 recipes: &recipes,
                 function: FuncId(i as u32),
                 body,
-                drop_resumes: Vec::new(),
-                drop_loop_depth: 0,
                 registers: &Registers::new(body),
                 sites: sites.as_ref(),
                 out: &mut out,
@@ -447,6 +434,9 @@ pub(super) fn program(
         "static _Alignas(16) unsigned char activations[STACK_BYTES + CLEANUP_BYTES"
     )
     .unwrap();
+    if has_drops {
+        writeln!(out, "+ ((sizeof(DropFrame) + 15u) & ~15u)").unwrap();
+    }
     for (i, f) in module
         .functions
         .iter()

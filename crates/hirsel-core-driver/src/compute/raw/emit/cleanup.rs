@@ -1,170 +1,244 @@
-// Fixed recipes expand at link time. A user finalizer suspends and resumes
-// through the ordinary dispatcher, even when cleanup is already unwinding.
+// Constant-stack worklist cleanup. A user finalizer suspends and resumes
+// through the ordinary dispatcher, even when cleanup is already unwinding,
+// and arbitrarily deep Box/Seq/Map/Inline structures drop without stack growth.
 use super::*;
 use hirsel_core_layout::{Encoding, Handle, TypeRef};
+use std::collections::BTreeSet;
 
-impl Code<'_> {
-    pub(super) fn drop_value(
-        &mut self,
-        ty: TypeId,
-        address: AddressId,
-        fail: Option<BlockId>,
-    ) -> Result<()> {
-        if self.module.types[ty.index()].repr != Repr::Resource
-            && self.recipes[ty.index()].drop.is_none()
+const DROP_VALUE: u32 = 0;
+const DROP_FIELDS: u32 = 1;
+const DROP_FREE_RESOURCE: u32 = 2;
+const DROP_FINALIZER_END: u32 = 3;
+const DROP_FREE_SEQ: u32 = 4;
+const DROP_SEQ_START: u32 = 5;
+const DROP_MAP_START: u32 = 6;
+const DROP_RANGE: u32 = 7;
+const DROP_MAP_RANGE: u32 = 8;
+const DROP_BOX: u32 = 9;
+const DROP_COUNTED: u32 = 10;
+const DROP_CAUSES: u32 = 11;
+const DROP_FROZEN_BYTES: u32 = 12;
+const DROP_FREE_BOX: u32 = 13;
+
+pub(super) fn needs_drop(module: &Module, recipes: &[RecipeRow], ty: TypeId) -> bool {
+    module.types[ty.index()].repr == Repr::Resource || recipes[ty.index()].drop.is_some()
+}
+
+struct Plan {
+    types: BTreeSet<TypeRef>,
+    box_types: BTreeSet<TypeRef>,
+    counted_types: BTreeSet<TypeRef>,
+    seq_elems: Vec<FieldTy>,
+    map_entries: Vec<(FieldTy, FieldTy)>,
+}
+
+impl Plan {
+    fn new() -> Self {
+        Self {
+            types: BTreeSet::new(),
+            box_types: BTreeSet::new(),
+            counted_types: BTreeSet::new(),
+            seq_elems: Vec::new(),
+            map_entries: Vec::new(),
+        }
+    }
+
+    fn intern_seq_elem(&mut self, elem: &FieldTy) -> usize {
+        if let Some(i) = self.seq_elems.iter().position(|e| e == elem) {
+            return i;
+        }
+        let i = self.seq_elems.len();
+        self.seq_elems.push(elem.clone());
+        i
+    }
+
+    fn intern_map(&mut self, k: &FieldTy, v: &FieldTy) -> usize {
+        if let Some(i) = self
+            .map_entries
+            .iter()
+            .position(|(ek, ev)| ek == k && ev == v)
         {
+            return i;
+        }
+        let i = self.map_entries.len();
+        self.map_entries.push((k.clone(), v.clone()));
+        i
+    }
+
+    fn visit_type(&mut self, module: &Module, recipes: &[RecipeRow], t: TypeRef) -> Result<()> {
+        if !needs_drop(module, recipes, TypeId(t.0)) || !self.types.insert(t) {
             return Ok(());
         }
-        writeln!(self.out, "f->drop_failed = 0;").unwrap();
-        self.drop_field(
-            &FieldTy::Inline(TypeRef(ty.0)),
-            &self.registers.address(address),
-            &mut Vec::new(),
-            0,
-        )?;
-        writeln!(self.out, "if (f->drop_failed) {{ {} }}", failure(fail)).unwrap();
+        if let Some(drop) = &recipes[t.index()].drop {
+            if !matches!(recipes[t.index()].layout, Layout::Fixed(_)) {
+                return Err(io::Error::other("compact drop recipe"));
+            }
+            for case_fields in &drop.fields {
+                for field in case_fields {
+                    self.visit_field(module, recipes, &field.ty)?;
+                }
+            }
+        }
         Ok(())
     }
 
-    fn drop_field(
+    fn visit_field(
         &mut self,
+        module: &Module,
+        recipes: &[RecipeRow],
         field: &FieldTy,
-        p: &str,
-        active: &mut Vec<TypeRef>,
-        loop_depth: usize,
     ) -> Result<()> {
         match field {
-            FieldTy::Scalar(_) => {}
-            FieldTy::Handle(Handle::Causes) => {
-                writeln!(self.out, "drop_chain((Cell *)(uintptr_t)load({p},4));").unwrap()
+            FieldTy::Scalar(_)
+            | FieldTy::Fn
+            | FieldTy::RegionRef(_)
+            | FieldTy::Locator(_)
+            | FieldTy::Borrow
+            | FieldTy::View(_)
+            | FieldTy::FixedSpan(_)
+            | FieldTy::SeqSpan(_)
+            | FieldTy::IndexedSpan(_)
+            | FieldTy::Link(_)
+            | FieldTy::Text
+            | FieldTy::Handle(Handle::Capability)
+            | FieldTy::Handle(Handle::Causes)
+            | FieldTy::FrozenBytes => Ok(()),
+            FieldTy::Inline(t) => self.visit_type(module, recipes, *t),
+            FieldTy::Box(t) => {
+                self.box_types.insert(*t);
+                self.visit_type(module, recipes, *t)
+            }
+            FieldTy::Rc(t) | FieldTy::Arc(t) => {
+                self.counted_types.insert(*t);
+                self.visit_type(module, recipes, *t)
             }
             FieldTy::Seq(_) | FieldTy::Map(..)
-                if hirsel_core_layout::terminal(&self.module.types, self.recipes, field) =>
+                if hirsel_core_layout::terminal(&module.types, recipes, field) =>
             {
-                writeln!(self.out, "drop_sequence({p});").unwrap()
+                Ok(())
             }
-            FieldTy::Map(key, value) => {
-                let layout = PHYSICAL.map_entry(&self.module.types, self.recipes, key, value);
-                self.drop_loop_depth = self.drop_loop_depth.max(loop_depth + 1);
-                let index = format!("f->drop_index[{loop_depth}]");
-                let entry = format!("(load({p},4) + {index} * {}ull)", layout.stride);
+            FieldTy::Seq(elem) | FieldTy::Array(elem, _) => {
+                self.intern_seq_elem(elem);
+                self.visit_field(module, recipes, elem)
+            }
+            FieldTy::Map(k, v) => {
+                self.intern_map(k, v);
+                self.visit_field(module, recipes, k)?;
+                self.visit_field(module, recipes, v)
+            }
+            _ => Err(io::Error::other(format!(
+                "unavailable compute drop field {field:?}"
+            ))),
+        }
+    }
+
+    fn emit_push_field(
+        &self,
+        module: &Module,
+        recipes: &[RecipeRow],
+        field: &FieldTy,
+        addr_expr: &str,
+        out: &mut String,
+    ) -> Result<()> {
+        match field {
+            FieldTy::Scalar(_)
+            | FieldTy::Fn
+            | FieldTy::RegionRef(_)
+            | FieldTy::Locator(_)
+            | FieldTy::Borrow
+            | FieldTy::View(_)
+            | FieldTy::FixedSpan(_)
+            | FieldTy::SeqSpan(_)
+            | FieldTy::IndexedSpan(_)
+            | FieldTy::Link(_)
+            | FieldTy::Text
+            | FieldTy::Handle(Handle::Capability) => {}
+            FieldTy::Handle(Handle::Causes) => {
                 writeln!(
-                    self.out,
-                    "for ({index}=0; {index}<load(({p}) + 8,8); ++{index}) {{ if (load({entry} + {},8)) {{",
-                    layout.meta
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_CAUSES}u, 0u, (addr)({addr_expr}), 0, 0}});"
                 )
                 .unwrap();
-                for (field, offset) in [(key, layout.key), (value, layout.value)] {
-                    self.drop_field(
-                        field,
-                        &format!("{entry} + {offset}"),
-                        active,
-                        loop_depth + 1,
-                    )?;
-                }
-                writeln!(self.out, "}} }} drop_sequence({p});").unwrap();
             }
-            FieldTy::Array(element, _) | FieldTy::Seq(element) => {
-                let stride = PHYSICAL
-                    .held_size(&self.module.types, self.recipes, Repr::Own, element)
-                    .0;
-                let (base, count) = if let FieldTy::Array(_, count) = field {
-                    (p.to_owned(), format!("{count}ull"))
-                } else {
-                    // A zero-capacity sequence borrows static storage.
-                    writeln!(self.out, "if (load(({p}) + 16, 8)) {{").unwrap();
-                    (format!("load({p},4)"), format!("load(({p}) + 8,8)"))
-                };
-                // The dispatcher may suspend inside a user finalizer.
-                self.drop_loop_depth = self.drop_loop_depth.max(loop_depth + 1);
-                let index = format!("f->drop_index[{loop_depth}]");
-                writeln!(self.out, "for ({index}=0; {index} < {count}; ++{index}) {{").unwrap();
-                self.drop_field(
-                    element,
-                    &format!("(({base}) + {index} * {stride}ull)"),
-                    active,
-                    loop_depth + 1,
-                )?;
-                writeln!(self.out, "}}").unwrap();
-                if matches!(field, FieldTy::Seq(_)) {
-                    writeln!(self.out, "drop_sequence({p}); }}").unwrap();
-                }
+            FieldTy::FrozenBytes => {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_FROZEN_BYTES}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
             }
             FieldTy::Inline(t) => {
-                let row = &self.module.types[t.index()];
-                let resource = row.repr == Repr::Resource;
-                if !resource && self.recipes[t.index()].drop.is_none() {
-                    return Ok(());
+                if self.types.contains(t) {
+                    writeln!(
+                        out,
+                        "drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                        t.0
+                    )
+                    .unwrap();
                 }
-                if active.contains(t) {
-                    return Err(io::Error::other(
-                        "unavailable recursive compute drop recipe",
-                    ));
-                }
-                active.push(*t);
-                let base = if resource {
-                    format!("(addr)load({p},4)")
-                } else {
-                    p.into()
-                };
-                if let Some(hook) = row.finalizer {
-                    let label = self.body.insts.len() + self.drop_resumes.len() + 1;
-                    self.drop_resumes.push(label);
-                    if resource {
-                        writeln!(self.out, "finalizer_begin({base});").unwrap();
-                    }
-                    writeln!(self.out,"exchange[0] = {base}; frame->pc = {label}; enter{}(0); return;\ndrop{label}: f->drop_failed |= invocation.failed;",hook.0).unwrap();
-                    if resource {
-                        writeln!(self.out, "finalizer_end({base});").unwrap();
-                    }
-                }
-                if let Some(drop) = &self.recipes[t.index()].drop {
-                    let Layout::Fixed(layout) = &self.recipes[t.index()].layout else {
-                        return Err(io::Error::other("compact drop recipe"));
-                    };
-                    if drop.fields.len() > 1 {
-                        let tag = layout.tag.unwrap();
-                        writeln!(
-                            self.out,
-                            "{{ word tag = load(({base}) + {}, {});",
-                            tag.offset, tag.width
-                        )
+            }
+            FieldTy::Box(t) => {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_BOX}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                    t.0
+                )
+                .unwrap();
+            }
+            FieldTy::Rc(t) | FieldTy::Arc(t) => {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_COUNTED}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                    t.0
+                )
+                .unwrap();
+            }
+            FieldTy::Seq(_) | FieldTy::Map(..)
+                if hirsel_core_layout::terminal(&module.types, recipes, field) =>
+            {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
+            }
+            FieldTy::Seq(elem) => {
+                let id = self
+                    .seq_elems
+                    .iter()
+                    .position(|e| e == elem.as_ref())
+                    .unwrap();
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_SEQ_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
+            }
+            FieldTy::Array(elem, count) => {
+                if *count > 0 {
+                    let id = self
+                        .seq_elems
+                        .iter()
+                        .position(|e| e == elem.as_ref())
                         .unwrap();
-                        if let Encoding::Niche {
-                            dataful,
-                            first,
-                            last,
-                            start,
-                        } = tag.encoding
-                        {
-                            writeln!(self.out,"word relative = (uint{}_t)(tag - {start}ull); tag = relative <= {}u ? relative + {first}u : {dataful}u;",tag.width*8,last-first).unwrap();
-                        }
-                        writeln!(self.out, "switch(tag) {{").unwrap();
-                    }
-                    for (case, fields) in drop.fields.iter().enumerate() {
-                        if drop.fields.len() > 1 {
-                            writeln!(self.out, "case {case}: ;").unwrap();
-                        }
-                        for field in fields {
-                            self.drop_field(
-                                &field.ty,
-                                &format!("(({base}) + {})", field.offset),
-                                active,
-                                loop_depth,
-                            )?;
-                        }
-                        if drop.fields.len() > 1 {
-                            writeln!(self.out, "break;").unwrap();
-                        }
-                    }
-                    if drop.fields.len() > 1 {
-                        writeln!(self.out, "}} }}").unwrap();
-                    }
+                    writeln!(
+                        out,
+                        "drop_push(d, (DropItem){{{DROP_RANGE}u, {id}u, (addr)({addr_expr}), 0, {count}ull}});"
+                    )
+                    .unwrap();
                 }
-                if resource {
-                    writeln!(self.out, "free_value({base},0);").unwrap();
-                }
-                active.pop();
+            }
+            FieldTy::Map(k, v) => {
+                let id = self
+                    .map_entries
+                    .iter()
+                    .position(|(ek, ev)| ek == k.as_ref() && ev == v.as_ref())
+                    .unwrap();
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_MAP_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
             }
             _ => {
                 return Err(io::Error::other(format!(
@@ -172,6 +246,384 @@ impl Code<'_> {
                 )));
             }
         }
+        Ok(())
+    }
+}
+
+pub(super) fn emit_worklist(
+    module: &Module,
+    recipes: &[RecipeRow],
+    out: &mut String,
+) -> Result<bool> {
+    let mut plan = Plan::new();
+    for fun in &module.functions {
+        let Some(body) = &fun.body else { continue };
+        for inst in &body.insts {
+            if let Inst::Drop { ty, .. } = *inst {
+                plan.visit_type(module, recipes, TypeRef(ty.0))?;
+            }
+        }
+    }
+    if plan.types.is_empty() {
+        return Ok(false);
+    }
+
+    out.push_str(
+        "typedef struct { unsigned kind, aux; addr at; word index, limit; } DropItem;\n\
+         typedef struct {\n\
+             Frame header;\n\
+             unsigned failed;\n\
+             DropItem inline_items[16];\n\
+             DropItem *items;\n\
+             size_t len, cap;\n\
+         } DropFrame;\n\
+         static void drop_push(DropFrame *d, DropItem item) {\n\
+             if (stopped()) return;\n\
+             if (d->len == d->cap) {\n\
+                 size_t next_cap = d->cap * 2;\n\
+                 DropItem *next = physical_alloc((word)next_cap * sizeof(DropItem), _Alignof(DropItem), 0);\n\
+                 if (!next) return;\n\
+                 DropItem *src = d->items ? d->items : d->inline_items;\n\
+                 __builtin_memcpy(next, src, d->len * sizeof(DropItem));\n\
+                 if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
+                 d->items = next;\n\
+                 d->cap = next_cap;\n\
+             }\n\
+             (d->items ? d->items : d->inline_items)[d->len++] = item;\n\
+         }\n\
+         static void drop_step(Frame *frame);\n\
+         static void enter_drop(addr at, unsigned ty, word site) {\n\
+             DropFrame *d = (DropFrame *)push(drop_step, sizeof(DropFrame), site);\n\
+             if (!d) return;\n\
+             d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
+             drop_push(d, (DropItem){0u, ty, at, 0, 0});\n\
+         }\n\
+         static void drop_step(Frame *frame) {\n\
+             DropFrame *d = (DropFrame *)frame;\n\
+             if (frame->pc == 1) { d->failed |= invocation.failed; invocation.failed = 0; frame->pc = 0; }\n\
+             while (d->len > 0 && !stopped()) {\n\
+                 DropItem item = (d->items ? d->items : d->inline_items)[--d->len];\n\
+                 switch (item.kind) {\n",
+    );
+
+    // DROP_VALUE
+    writeln!(out, "case {DROP_VALUE}u: switch (item.aux) {{").unwrap();
+    for &t in &plan.types {
+        let row = &module.types[t.index()];
+        let resource = row.repr == Repr::Resource;
+        writeln!(out, "case {}u: {{", t.0).unwrap();
+        if resource {
+            writeln!(
+                out,
+                "addr blk = (addr)load(item.at, 4); if (stopped()) return;"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "drop_push(d, (DropItem){{{DROP_FREE_RESOURCE}u, 0u, blk, 0, 0}});"
+            )
+            .unwrap();
+            if recipes[t.index()].drop.is_some() {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_FIELDS}u, {}u, blk, 0, 0}});",
+                    t.0
+                )
+                .unwrap();
+            }
+            if let Some(hook) = row.finalizer {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_FINALIZER_END}u, 0u, blk, 0, 0}});\n\
+                     if (stopped()) return;\n\
+                     finalizer_begin(blk); exchange[0] = blk; frame->pc = 1; enter{}(0); return;",
+                    hook.0
+                )
+                .unwrap();
+            }
+        } else {
+            if recipes[t.index()].drop.is_some() {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_FIELDS}u, {}u, item.at, 0, 0}});",
+                    t.0
+                )
+                .unwrap();
+            }
+            if let Some(hook) = row.finalizer {
+                writeln!(
+                    out,
+                    "if (stopped()) return;\n\
+                     exchange[0] = item.at; frame->pc = 1; enter{}(0); return;",
+                    hook.0
+                )
+                .unwrap();
+            }
+        }
+        writeln!(out, "}} break;").unwrap();
+    }
+    writeln!(out, "default: break; }} break;").unwrap();
+
+    // DROP_FIELDS
+    writeln!(out, "case {DROP_FIELDS}u: switch (item.aux) {{").unwrap();
+    for &t in &plan.types {
+        let Some(drop) = &recipes[t.index()].drop else {
+            continue;
+        };
+        let Layout::Fixed(layout) = &recipes[t.index()].layout else {
+            return Err(io::Error::other("compact drop recipe"));
+        };
+        writeln!(out, "case {}u: {{", t.0).unwrap();
+        if drop.fields.len() > 1 {
+            let tag = layout.tag.unwrap();
+            writeln!(
+                out,
+                "word tag = load((item.at) + {}, {}); if (stopped()) return;",
+                tag.offset, tag.width
+            )
+            .unwrap();
+            if let Encoding::Niche {
+                dataful,
+                first,
+                last,
+                start,
+            } = tag.encoding
+            {
+                writeln!(
+                    out,
+                    "word relative = (uint{}_t)(tag - {start}ull); tag = relative <= {}u ? relative + {first}u : {dataful}u;",
+                    tag.width * 8,
+                    last - first
+                )
+                .unwrap();
+            }
+            writeln!(out, "switch (tag) {{").unwrap();
+        }
+        for (case, fields) in drop.fields.iter().enumerate() {
+            if drop.fields.len() > 1 {
+                writeln!(out, "case {case}: ;").unwrap();
+            }
+            for field in fields.iter().rev() {
+                plan.emit_push_field(
+                    module,
+                    recipes,
+                    &field.ty,
+                    &format!("item.at + {}", field.offset),
+                    out,
+                )?;
+            }
+            if drop.fields.len() > 1 {
+                writeln!(out, "break;").unwrap();
+            }
+        }
+        if drop.fields.len() > 1 {
+            writeln!(out, "}}").unwrap();
+        }
+        writeln!(out, "}} break;").unwrap();
+    }
+    writeln!(out, "default: break; }} break;").unwrap();
+
+    // DROP_FREE_RESOURCE / DROP_FINALIZER_END / DROP_FREE_SEQ / DROP_FREE_BOX / DROP_CAUSES / DROP_FROZEN_BYTES
+    writeln!(
+        out,
+        "case {DROP_FREE_RESOURCE}u: free_value(item.at, 0); break;\n\
+         case {DROP_FINALIZER_END}u: finalizer_end(item.at); break;\n\
+         case {DROP_FREE_SEQ}u: drop_sequence(item.at); break;\n\
+         case {DROP_FREE_BOX}u: free_owned(item.at, owned_charge(item.at)); break;\n\
+         case {DROP_CAUSES}u: drop_chain((Cell *)(uintptr_t)load(item.at, 4)); break;\n\
+         case {DROP_FROZEN_BYTES}u: {{\n\
+             if (load(item.at + 16, 8)) {{\n\
+                 word meta = load(item.at + 8, 8);\n\
+                 addr blk = (meta & 1) ? (addr)(meta & ~1ull) : (addr)load(item.at, 4);\n\
+                 if (blk) free_owned(blk, owned_charge(blk));\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_BOX
+    writeln!(
+        out,
+        "case {DROP_BOX}u: {{\n\
+             addr bp = (addr)load(item.at, 4);\n\
+             if (!stopped() && bp) {{\n\
+                 switch (item.aux) {{"
+    )
+    .unwrap();
+    for &t in &plan.box_types {
+        if plan.types.contains(&t) {
+            writeln!(
+                out,
+                "case {}u: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, bp, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, bp, 0, 0}}); break;",
+                t.0, t.0
+            )
+            .unwrap();
+        }
+    }
+    writeln!(
+        out,
+        "default: free_owned(bp, owned_charge(bp)); break;\n\
+                 }}\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_COUNTED (Rc / Arc)
+    writeln!(
+        out,
+        "case {DROP_COUNTED}u: {{\n\
+             addr node = (addr)load(item.at, 4);\n\
+             if (!stopped() && node) {{\n\
+                 word cnt = load(node, 8);\n\
+                 if (!stopped()) {{\n\
+                     cnt -= 1;\n\
+                     store(node, cnt, 8);\n\
+                     if (cnt == 0) {{\n\
+                         switch (item.aux) {{"
+    )
+    .unwrap();
+    for &t in &plan.counted_types {
+        if plan.types.contains(&t) {
+            writeln!(
+                out,
+                "case {}u: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, node, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)(node + 8), 0, 0}}); break;",
+                t.0, t.0
+            )
+            .unwrap();
+        }
+    }
+    writeln!(
+        out,
+        "default: free_owned(node, owned_charge(node)); break;\n\
+                         }}\n\
+                     }}\n\
+                 }}\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_SEQ_START
+    writeln!(
+        out,
+        "case {DROP_SEQ_START}u: {{\n\
+             if (load(item.at + 16, 8)) {{\n\
+                 addr data = (addr)load(item.at, 4);\n\
+                 word len = load(item.at + 8, 8);\n\
+                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
+                 if (len) drop_push(d, (DropItem){{{DROP_RANGE}u, item.aux, data, 0, len}});\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_MAP_START
+    writeln!(
+        out,
+        "case {DROP_MAP_START}u: {{\n\
+             if (load(item.at + 16, 8)) {{\n\
+                 addr data = (addr)load(item.at, 4);\n\
+                 word slots = load(item.at + 8, 8);\n\
+                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
+                 if (slots) drop_push(d, (DropItem){{{DROP_MAP_RANGE}u, item.aux, data, 0, slots}});\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_RANGE
+    writeln!(
+        out,
+        "case {DROP_RANGE}u: {{\n\
+             if (item.index < item.limit) {{\n\
+                 drop_push(d, (DropItem){{{DROP_RANGE}u, item.aux, item.at, item.index + 1, item.limit}});\n\
+                 switch (item.aux) {{"
+    )
+    .unwrap();
+    for (id, elem) in plan.seq_elems.iter().enumerate() {
+        let stride = PHYSICAL
+            .held_size(&module.types, recipes, Repr::Own, elem)
+            .0;
+        writeln!(out, "case {id}u: {{").unwrap();
+        plan.emit_push_field(
+            module,
+            recipes,
+            elem,
+            &format!("item.at + item.index * {stride}ull"),
+            out,
+        )?;
+        writeln!(out, "}} break;").unwrap();
+    }
+    writeln!(
+        out,
+        "default: break; }}\n             }}\n         }} break;"
+    )
+    .unwrap();
+
+    // DROP_MAP_RANGE
+    writeln!(out, "case {DROP_MAP_RANGE}u: switch (item.aux) {{").unwrap();
+    for (id, (k, v)) in plan.map_entries.iter().enumerate() {
+        let layout = PHYSICAL.map_entry(&module.types, recipes, k, v);
+        writeln!(
+            out,
+            "case {id}u: {{\n\
+                 while (item.index < item.limit && !load(item.at + item.index * {}ull + {}, 8)) item.index++;\n\
+                 if (item.index < item.limit) {{\n\
+                     addr entry = (addr)(item.at + item.index * {}ull);\n\
+                     drop_push(d, (DropItem){{{DROP_MAP_RANGE}u, item.aux, item.at, item.index + 1, item.limit}});\n",
+            layout.stride, layout.meta, layout.stride
+        )
+        .unwrap();
+        // Push value first, key second so key drops before value (SEM-9).
+        plan.emit_push_field(
+            module,
+            recipes,
+            v,
+            &format!("entry + {}", layout.value),
+            out,
+        )?;
+        plan.emit_push_field(module, recipes, k, &format!("entry + {}", layout.key), out)?;
+        writeln!(out, "}} }} break;").unwrap();
+    }
+    writeln!(
+        out,
+        "default: break; }} break;\n\
+                 default: __builtin_unreachable();\n\
+                 }}\n\
+             }}\n\
+             if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
+             if (stopped()) return;\n\
+             invocation.failed = d->failed;\n\
+             pop(frame);\n\
+         }}\n"
+    )
+    .unwrap();
+
+    Ok(true)
+}
+
+impl Code<'_> {
+    pub(super) fn drop_value(
+        &mut self,
+        i: usize,
+        ty: TypeId,
+        address: AddressId,
+        fail: Option<BlockId>,
+        site: &str,
+    ) -> Result<()> {
+        if !needs_drop(self.module, self.recipes, ty) {
+            return Ok(());
+        }
+        writeln!(
+            self.out,
+            "frame->pc = {}; enter_drop({}, {}u, {site}); return;\nresume{i}: if (invocation.failed) {{ {} }}",
+            i + 1,
+            self.registers.address(address),
+            ty.0,
+            failure(fail)
+        )
+        .unwrap();
         Ok(())
     }
 }

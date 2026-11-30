@@ -27,6 +27,7 @@ typedef struct {
     unsigned stack_limit;
     unsigned status;
     unsigned failed;
+    word next_dest_id;
 #if USES_MAP_KEY
     MapHash map_hash;
     MapHash map_strong;
@@ -37,6 +38,13 @@ static Invocation invocation;
 static unsigned char *activation_storage(void);
 static size_t activation_capacity(void);
 static unsigned stopped(void) { return invocation.status >= 2; }
+static word next_dest_id(void) {
+    if (invocation.next_dest_id == UINT64_MAX) {
+        invocation.status = 5;
+        return 0;
+    }
+    return ++invocation.next_dest_id;
+}
 static __attribute__((noinline)) Frame *push(Resume resume, size_t size, word caller_site) {
     size = (size + 15) & ~(size_t)15;
     if (size > activation_capacity() - invocation.stack_used) {
