@@ -14,6 +14,9 @@ use std::{borrow::Cow, collections::HashMap};
 
 #[path = "../../../core/front/support/cases.rs"]
 mod case_source;
+#[path = "../../../core/front/support/refusals.rs"]
+#[allow(dead_code)]
+mod refusal_match;
 mod engines;
 mod inference;
 mod numeric_cost;
@@ -370,14 +373,9 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
     if path.file_stem().is_some_and(|x| x == "ordered-cost") {
         ordered_cost::check(&unit_modules);
     }
-    let mut want_refusals = vec![];
-    // PROG-7: every refusal with causal sites, or with compared facts, states them.
-    let mut want_causes = vec![];
-    let mut want_compared = vec![];
     let mut want_gaps = vec![];
     let mut want_resources = vec![];
     let mut failures = vec![];
-    let mut expects = 0;
     if all_emitted && let Err(e) = wf::module(module) {
         failures.push(format!("emitted CoreIR is not well formed: {e:?}"));
     } else if all_emitted {
@@ -401,36 +399,33 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
             "CoreIR with shared slots is not well formed: {e:?}"
         ));
     }
-    for e in case_source::expectations(&source) {
-        expects += 1;
-        let words: Vec<&str> = e.split_whitespace().collect();
-        if let Some(expectation) = DiagnosticExpectation::parse(e, &words) {
-            match expectation {
-                DiagnosticExpectation::Refuse { rule, at } => {
-                    want_refusals.push(format!("{rule} at {at}"));
-                }
-                DiagnosticExpectation::Cause { rule, at, from } => {
-                    want_causes.push(format!("{rule} at {at} from {from}"));
-                }
-                DiagnosticExpectation::Compared {
-                    head,
-                    declared,
-                    required,
-                } => {
-                    want_compared.push(format!("{head} | {declared} | {required}"));
-                }
-                DiagnosticExpectation::Message { rule, at, text } => {
-                    if !refusals.iter().any(|r| {
-                        r.rule == rule
-                            && line_col(&modules, &r.primary) == at
-                            && r.message.contains(&text)
-                    }) {
-                        failures.push(format!("missing message {rule} at {at}: {text}"));
+    // A cause in the case's own file is its line:column; one in a library module
+    // is that module, whose lines the case does not own.
+    let found: Vec<_> = refusals
+        .iter()
+        .map(|r| refusal_match::Found {
+            rule: r.rule.clone(),
+            at: line_col(&modules, &r.primary),
+            message: r.message.clone(),
+            causes: r
+                .causal
+                .iter()
+                .map(|c| {
+                    if c.site.module == main {
+                        line_col(&modules, &c.site)
+                    } else {
+                        let m = index.module_path(c.site.module);
+                        format!("{}/{}", m.package.name, m.modules.join("/"))
                     }
-                }
-            }
-            continue;
-        }
+                })
+                .collect(),
+            declared: r.declared.clone(),
+            required: r.required.clone(),
+        })
+        .collect();
+    let compared = refusal_match::compare(&source, &found, true);
+    for e in compared.rest.iter().copied() {
+        let words: Vec<&str> = e.split_whitespace().collect();
         match words.as_slice() {
             ["accept"] => {}
             ["cached"] => {
@@ -719,81 +714,11 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
             _ => failures.push(format!("unreadable expectation `{e}`")),
         }
     }
-    if expects == 0 {
+    if compared.expectations == 0 {
         failures.push("no expectations".into());
     }
     failures.extend(on.refusals());
-    let mut got_refusals: Vec<String> = refusals
-        .iter()
-        .map(|r| format!("{} at {}", r.rule, line_col(&modules, &r.primary)))
-        .collect();
-    got_refusals.sort();
-    want_refusals.sort();
-    if got_refusals != want_refusals {
-        let detail: Vec<_> = refusals
-            .iter()
-            .map(|r| {
-                format!(
-                    "{} at {}: {}",
-                    r.rule,
-                    line_col(&modules, &r.primary),
-                    r.message
-                )
-            })
-            .collect();
-        failures.push(format!("refusals: want {want_refusals:?}, got {detail:?}"));
-    }
-    let mut got_causes: Vec<String> = refusals
-        .iter()
-        .filter(|r| !r.causal.is_empty())
-        .map(|r| {
-            // A cause in the case's own file is its line:column; one in a library module
-            // is that module, whose lines the case does not own.
-            let from: Vec<String> = r
-                .causal
-                .iter()
-                .map(|c| {
-                    if c.site.module == main {
-                        line_col(&modules, &c.site)
-                    } else {
-                        let m = index.module_path(c.site.module);
-                        format!("{}/{}", m.package.name, m.modules.join("/"))
-                    }
-                })
-                .collect();
-            format!(
-                "{} at {} from {}",
-                r.rule,
-                line_col(&modules, &r.primary),
-                from.join(" ")
-            )
-        })
-        .collect();
-    got_causes.sort();
-    want_causes.sort();
-    if got_causes != want_causes {
-        failures.push(format!("causes: want {want_causes:?}, got {got_causes:?}"));
-    }
-    let mut got_compared: Vec<String> = refusals
-        .iter()
-        .filter(|r| r.declared.is_some() || r.required.is_some())
-        .map(|r| {
-            format!(
-                "{} at {} | {} | {}",
-                r.rule,
-                line_col(&modules, &r.primary),
-                r.declared.as_deref().unwrap_or("-"),
-                r.required.as_deref().unwrap_or("-")
-            )
-        })
-        .collect();
-    got_compared.sort();
-    want_compared.sort();
-    if got_compared != want_compared {
-        failures.push(format!(
-            "compared: want {want_compared:?}, got {got_compared:?}"
-        ));
-    }
+    failures.extend(compared.failures);
     let mut got_resources: Vec<String> = resources
         .iter()
         .map(|r| line_col(&modules, &r.primary))

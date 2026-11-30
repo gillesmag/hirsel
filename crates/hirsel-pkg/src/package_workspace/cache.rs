@@ -158,7 +158,7 @@ impl WorkspaceCache {
             let mut inputs = BTreeSet::new();
             let mut members = BTreeMap::new();
             for (id, plan) in &layout.members {
-                let (content, tests) =
+                let (content, tests, refusal_cases) =
                     capture_member(&dirs[&plan.id], &plan.manifest, &plan.package, &mut inputs)?;
                 members.insert(
                     id.clone(),
@@ -171,6 +171,7 @@ impl WorkspaceCache {
                         ceilings: plan.ceilings.clone(),
                         content,
                         tests,
+                        refusal_cases,
                     },
                 );
             }

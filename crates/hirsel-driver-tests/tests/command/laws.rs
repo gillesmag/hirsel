@@ -286,6 +286,93 @@ fn c3() -> Result[(), ()] {
     );
 }
 
+#[test]
+fn refusal_cases_keep_their_corpus_rules() {
+    // bug: a matcher that passes every case, or reads the wrong line, would let a
+    // package's refusal promise break unnoticed. The runner's cases moved from the
+    // compiler corpus, whose rules and sites (one line up, without the old header)
+    // are the oracle.
+    let law = PackageLaw::new();
+    let programs = law.libraries.join("programs");
+    for package in ["store", "runner"] {
+        copy_tree(&programs.join(package), &law.path(&format!("work/{package}")));
+    }
+    law.write(
+        "work/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"store\", \"runner\"])\n",
+    );
+    let cases = [
+        ("refusals/ctx-escape.hirsel", "OWN-20", "3:49"),
+        ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
+        ("refusals/ctx-store.hirsel", "OWN-19", "4:13"),
+    ];
+    let rows = |expect: Option<i32>| {
+        let (status, text, stderr) = law.run(&[
+            "test",
+            "work/runner",
+            "--filter",
+            "no test has this name",
+            "--json",
+        ]);
+        assert_eq!(status, expect, "{text}\n{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut rows: Vec<(String, bool)> = report["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["refusal"] == true)
+            .map(|row| {
+                (
+                    row["definition"].as_str().unwrap().to_owned(),
+                    row["passed"] == true,
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let all = |passed: bool| -> Vec<(String, bool)> {
+        cases
+            .iter()
+            .map(|(path, ..)| ((*path).to_owned(), passed))
+            .collect()
+    };
+    assert_eq!(rows(Some(0)), all(true));
+    let originals: Vec<String> = cases
+        .iter()
+        .map(|(path, ..)| std::fs::read_to_string(law.path(&format!("work/runner/{path}"))).unwrap())
+        .collect();
+    let edit = |change: &dyn Fn(&str, &str) -> String| {
+        for ((path, rule, at), source) in cases.iter().zip(&originals) {
+            let file = format!("work/runner/{path}");
+            let line = format!("// expect: refuse {rule} at {at}");
+            assert!(source.contains(&line), "{path}");
+            law.write(&file, source.replacen(&line, &change(rule, at), 1));
+        }
+    };
+    edit(&|_, at| format!("// expect: refuse PROG-2 at {at}"));
+    assert_eq!(rows(Some(1)), all(false));
+    edit(&|rule, at| {
+        let (line, column) = at.split_once(':').unwrap();
+        let line: u32 = line.parse().unwrap();
+        format!("// expect: refuse {rule} at {}:{column}", line + 1)
+    });
+    assert_eq!(rows(Some(1)), all(false));
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn run_std_contract(selector: &str, timeout: &str) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let status = std::process::Command::new("python3")

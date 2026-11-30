@@ -33,6 +33,14 @@ pub struct Member {
     pub aliases: BTreeMap<String, Id>,
     pub content: Content,
     pub tests: BTreeMap<String, Source>,
+    pub refusal_cases: Vec<RefusalCase>,
+}
+
+/// A refusal case file (PROG-4) and its bytes.
+#[derive(Clone)]
+pub struct RefusalCase {
+    pub path: String,
+    pub bytes: bytes::Bytes,
 }
 
 pub struct Workspace {
@@ -675,7 +683,8 @@ impl Workspace {
         let mut members = BTreeMap::new();
         let mut plans = BTreeMap::new();
         for (id, (dir, directory, manifest_path, package)) in drafts {
-            let (content, tests) = capture_member(&dir, &manifest_path, &package, &mut inputs)?;
+            let (content, tests, refusal_cases) =
+                capture_member(&dir, &manifest_path, &package, &mut inputs)?;
             if packed_members.contains(&id) {
                 content.inventory()?;
             }
@@ -690,6 +699,7 @@ impl Workspace {
                 ceilings,
                 content,
                 tests,
+                refusal_cases,
             };
             if cache.is_some() {
                 plans.insert(id.clone(), MemberPlan::new(identity(&dir)?, &member));
@@ -758,7 +768,7 @@ fn capture_member(
     manifest_path: &Path,
     package: &Package,
     inputs: &mut BTreeSet<FileId>,
-) -> Result<(Content, BTreeMap<String, Source>), String> {
+) -> Result<(Content, BTreeMap<String, Source>, Vec<RefusalCase>), String> {
     let id = &package.id;
     let mut read = |file: &str, field: &str| {
         let result = walk(dir, Path::new(file))
@@ -783,6 +793,16 @@ fn capture_member(
     };
     let files = sources(&package.sources, "sources:")?;
     let tests = sources(&package.test_sources, "tests.sources:")?;
+    let refusal_cases = package
+        .refusal_cases
+        .iter()
+        .map(|path| {
+            Ok(RefusalCase {
+                path: path.clone(),
+                bytes: bytes::Bytes::from_owner(read(path, "tests.refusals:")?),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let mut foreign = BTreeMap::new();
     for (module, spec) in &package.foreign {
         let field = format!("foreign.{}", module.join("."));
@@ -818,7 +838,7 @@ fn capture_member(
         files,
         foreign,
     };
-    Ok((content, tests))
+    Ok((content, tests, refusal_cases))
 }
 
 impl Member {

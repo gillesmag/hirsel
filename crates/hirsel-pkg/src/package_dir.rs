@@ -307,6 +307,8 @@ pub struct PackageDir {
     pub entry: DefPath,
     pub manifest: Option<PathBuf>,
     pub tests: Option<TestRuns>,
+    /// The selected package's refusal cases, when its tests are requested.
+    pub refusal_cases: Vec<crate::package_workspace::RefusalCase>,
     pub program: Option<ProgramGrants>,
     pub launch: crate::package_manifest::ManifestLaunch,
     /// The directory of each workspace member whose identity is a toolchain
@@ -326,6 +328,7 @@ impl PackageDir {
             entry: DefPath::from_full("local/app@1/main/main").unwrap(),
             manifest: None,
             tests: None,
+            refusal_cases: Vec::new(),
             program: None,
             launch: Default::default(),
             toolchain_members: Vec::new(),
@@ -413,6 +416,7 @@ impl PackageDir {
             entry: Self::archive_entry(&head.id),
             manifest: None,
             tests: None,
+            refusal_cases: Vec::new(),
             program: None,
             launch: Default::default(),
             toolchain_members: Vec::new(),
@@ -688,6 +692,10 @@ impl crate::package_resolve::Resolution {
                 |member| member.manifest_path.parent().unwrap().to_owned(),
             )),
             tests,
+            refusal_cases: selected_member
+                .filter(|_| include_tests)
+                .map(|member| member.refusal_cases.clone())
+                .unwrap_or_default(),
             program,
             launch: selected_member
                 .map(|member| member.package.launch.clone())

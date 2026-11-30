@@ -589,6 +589,7 @@ impl Graph<'_> {
                     aliases,
                     content,
                     tests: BTreeMap::new(),
+                    refusal_cases: Vec::new(),
                 },
             );
         }

@@ -140,6 +140,8 @@ pub struct Package {
     pub inherit_charge: bool,
     pub sources: BTreeMap<String, Vec<String>>,
     pub test_sources: BTreeMap<String, Vec<String>>,
+    /// PROG-4: the package's refusal case files, each outside its modules.
+    pub refusal_cases: Vec<String>,
     pub dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
     pub compute_exports: Vec<DefPath>,
@@ -385,6 +387,15 @@ impl Manifest {
             .map(|t| source_paths(std::mem::take(&mut t.sources), "tests.sources"))
             .transpose()?
             .unwrap_or_default();
+        // PROG-4: each refusal case is one file, outside the package's modules.
+        let refusal_cases = tests
+            .as_mut()
+            .and_then(|t| t.refusals.take())
+            .unwrap_or_default();
+        for path in &refusal_cases {
+            path_rule(path, ".hirsel")
+                .map_err(|rule| format!("tests.refusals: {path:?} breaks the path rules: {rule}"))?;
+        }
         let mut prefixes = BTreeSet::new();
         let mut archive_paths = BTreeSet::new();
         let mut foreign = BTreeMap::new();
@@ -394,6 +405,11 @@ impl Manifest {
             test_sources
                 .keys()
                 .map(|p| (p.as_str(), "tests.sources".to_owned())),
+        );
+        listed.extend(
+            refusal_cases
+                .iter()
+                .map(|p| (p.as_str(), "tests.refusals".to_owned())),
         );
         let mut guest_archives = BTreeMap::new();
         for (module, alias) in package.guest_archives.unwrap_or_default() {
@@ -513,6 +529,7 @@ impl Manifest {
             inherit_charge,
             sources,
             test_sources,
+            refusal_cases,
             dependencies,
             entry,
             compute_exports,

@@ -365,6 +365,8 @@ pub struct Prepare {
     pub options: NativeOptions,
     pub runs: hirsel_pkg::package_dir::TestRuns,
     pub tests: Vec<DefPath>,
+    /// The report rows of the package's refusal cases (PROG-4), decided before any test runs.
+    pub refusals: Vec<serde_json::Value>,
     pub owner: Option<PackageId>,
     pub explain: bool,
     pub corpus: Option<Corpus>,
@@ -496,7 +498,7 @@ impl TestSession {
         let coverage = prepare
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
-        let no_tests = prepare.tests.is_empty();
+        let no_tests = prepare.tests.is_empty() && prepare.refusals.is_empty();
         prepare.meter.finish("test planning");
         Self {
             product: prepare.product,
@@ -515,7 +517,7 @@ impl TestSession {
             snapshot,
             ended: BTreeMap::new(),
             reported: 0,
-            rows: Vec::new(),
+            rows: prepare.refusals,
             coverage,
             no_tests,
             reporter: prepare.reporter,

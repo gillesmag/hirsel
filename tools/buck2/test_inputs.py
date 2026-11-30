@@ -102,7 +102,7 @@ TEST_DATA = {
     "hirsel-driver-tests-test-command": [
         "core/core/**", "core/std/**", "core/tools/std_native.py", "core/tools/std_native_owners.json",
         "core/tools/std_contracts.py", "core/tools/case_progress.py", "core/tools/contract_exec.py",
-        "tools/loopback_peer.py",
+        "tools/loopback_peer.py", "core/programs/runner/**", "core/programs/store/**",
     ],
     "hirsel-driver-tests-test-record": ["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-sdk-unittest": ["sdk/client/protocol/**"],

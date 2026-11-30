@@ -96,6 +96,10 @@ fn write_terminal(
     )?;
     for row in rows.iter().filter(|row| row["passed"] == false) {
         let definition = row["definition"].as_str().unwrap();
+        if row["refusal"] == true {
+            writeln!(out, "  refusal case {definition}")?;
+            continue;
+        }
         write!(out, "  --exact {definition}")?;
         if let Some(seed) = row["seed"].as_u64() {
             write!(out, " --seed {seed}")?;

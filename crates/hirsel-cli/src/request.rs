@@ -536,6 +536,7 @@ fn run_compiler_request(
         return Err("image production takes sources, not an image".into());
     }
     let mut manifest_runs = None;
+    let mut refusal_cases = Vec::new();
     let mut test_owner = None;
     let mut request = if let Some(manifest) = manifest {
         CheckRequest {
@@ -563,6 +564,7 @@ fn run_compiler_request(
         };
         test_owner = Some(app.package.package.clone());
         manifest_runs = app.tests.take();
+        refusal_cases = std::mem::take(&mut app.refusal_cases);
         app.program_grants(command, &mut grants)?;
         if let Some(root) = libraries {
             app.trust_library_root(root);
@@ -600,30 +602,9 @@ fn run_compiler_request(
         print!("{text}");
         return conclude(Outcome::Exit(0));
     }
-    // PROG-4: each test's run configuration, from the package's manifest
-    // when it declares one, else from the command line.
     let test_runs = if test_command {
         request.entry = None;
-        Some(match manifest_runs {
-            Some(runs) => {
-                let mut configured = grants.clone();
-                configured.foreign.clear();
-                configured.exec.clear();
-                if root_limit.is_some() || !configured.is_empty() {
-                    return Err("this package declares tests in hirsel.hcfg. Set tests.root_limit, dirs and grants there".into());
-                }
-                runs
-            }
-            None => {
-                if test_command && root_limit.is_none() {
-                    settings::root_limit(root_limit, settings::RootLimit::AdHocTest)?;
-                }
-                hirsel_pkg::package_dir::TestRuns::given(
-                    root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT),
-                    grants.clone(),
-                )
-            }
-        })
+        Some(test_command::runs(manifest_runs, &grants, root_limit, test_command)?)
     } else {
         None
     };
@@ -765,6 +746,7 @@ fn run_compiler_request(
     };
     let record = request_key.as_ref().filter(|_| recordable);
     driver.schema_limits = schema_limits.unwrap_or_default();
+    let mut case_base = None;
     let (checked, image) = if command == "image" {
         let (product, image) = driver.produce_image(request, &mut meter)?;
         (
@@ -780,6 +762,9 @@ fn run_compiler_request(
         let product_root = use_product
             .then(|| environment::core_product(core_product))
             .transpose()?;
+        if test_command && !test_explain && !link_only && !refusal_cases.is_empty() {
+            case_base = Some((request.clone(), product_root.clone(), refusal_cases));
+        }
         let request = if let Some(root) = product_root {
             let mode = (native_command && roots.is_empty(), libraries);
             Driver::prepare_package_product(driver.compiler, request, &root, &mut meter, mode)
@@ -904,7 +889,11 @@ fn run_compiler_request(
         None
     };
     if test_command && accepted {
+        let libraries = || ProductLibraries::for_request(source_tree, source_std);
+        let refusals =
+            test_command::refusal_rows(&mut driver, case_base, libraries, &test_owner, json)?;
         let request = test_command::Request {
+            refusals,
             product,
             runs: test_runs.expect("test run configuration"),
             owner: test_owner,

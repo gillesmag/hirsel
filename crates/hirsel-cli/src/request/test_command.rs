@@ -2,6 +2,8 @@ use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::installation::{Flavour, Installed};
 use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_pkg::package_dir::{Grants, TestRuns};
+use hirsel_pkg::package_workspace::RefusalCase;
 use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -9,7 +11,8 @@ use std::time::Duration;
 
 pub(super) struct Request<'a> {
     pub product: Arc<CheckProduct>,
-    pub runs: hirsel_pkg::package_dir::TestRuns,
+    pub refusals: Vec<serde_json::Value>,
+    pub runs: TestRuns,
     pub owner: Option<PackageId>,
     pub filter: Option<String>,
     pub exact: Vec<DefPath>,
@@ -48,6 +51,7 @@ impl Request<'_> {
         let _timing = hirsel_core_driver::meter::law_report::span("test_planning");
         let Self {
             product,
+            refusals,
             runs,
             owner,
             filter,
@@ -99,6 +103,7 @@ impl Request<'_> {
                 options,
                 runs,
                 tests,
+                refusals,
                 owner,
                 explain: test_explain,
                 // The server reads the pass cache; the process that runs a test writes it.
@@ -160,6 +165,79 @@ impl Request<'_> {
         }
         Ok(Outcome::Test(Box::new(session)))
     }
+}
+
+/// PROG-4: check each refusal case as a dependent of the package under test and decide it
+/// with the corpus's matcher, before any test runs.
+pub(super) fn refusal_rows(
+    driver: &mut hirsel_core_driver::Driver,
+    cases: Option<(hirsel_core_driver::CheckRequest, Option<PathBuf>, Vec<RefusalCase>)>,
+    libraries: impl Fn() -> hirsel_core_driver::product::ProductLibraries,
+    owner: &Option<PackageId>,
+    json: bool,
+) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+    use hirsel_test_runner::refusal_cases;
+    let Some((base, product_root, cases)) = cases else {
+        return Ok(Vec::new());
+    };
+    let owner = owner.as_ref().expect("a package declares refusal cases");
+    let _timing = hirsel_core_driver::meter::law_report::span("refusal_cases");
+    let mut rows = Vec::with_capacity(cases.len());
+    for case in &cases {
+        let mut meter = Meter::new(false);
+        let mut request = refusal_cases::request(&base, owner, case);
+        if let Some(root) = &product_root {
+            request = hirsel_core_driver::Driver::prepare_package_product(
+                driver.compiler,
+                request,
+                root,
+                &mut meter,
+                (false, libraries()),
+            )?;
+        }
+        let product = driver.check(request, &mut meter)?;
+        let row = refusal_cases::row(&product, case)?;
+        if !json {
+            if row["passed"] == true {
+                println!("pass checked refusal {}", case.path);
+            } else {
+                println!("fail checked refusal {}", case.path);
+                for failure in row["failures"].as_array().into_iter().flatten() {
+                    println!("  {}", failure.as_str().unwrap_or_default());
+                }
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// PROG-4: each test's run configuration, from the package's manifest when it declares
+/// one, else from the command line.
+pub(super) fn runs(
+    manifest: Option<TestRuns>,
+    grants: &Grants,
+    root_limit: Option<u64>,
+    test_command: bool,
+) -> Result<TestRuns, Box<dyn std::error::Error>> {
+    use crate::launch_settings as settings;
+    Ok(match manifest {
+        Some(runs) => {
+            let mut configured = grants.clone();
+            configured.foreign.clear();
+            configured.exec.clear();
+            if root_limit.is_some() || !configured.is_empty() {
+                return Err("this package declares tests in hirsel.hcfg. Set tests.root_limit, dirs and grants there".into());
+            }
+            runs
+        }
+        None => {
+            if test_command && root_limit.is_none() {
+                settings::root_limit(root_limit, settings::RootLimit::AdHocTest)?;
+            }
+            TestRuns::given(root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT), grants.clone())
+        }
+    })
 }
 
 pub(super) fn rounds(

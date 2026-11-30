@@ -182,14 +182,6 @@ mod cases;
 #[cfg(test)]
 mod float_simd;
 
-#[test]
-fn steps_ctx_confinement_fixtures() {
-    let fixtures = repo().join("core/front/cases/steps");
-    for case in ["ctx-escape", "ctx-store", "ctx-send"] {
-        let failures = cases::run_case(&fixtures.join(format!("{case}.hirsel")));
-        assert!(failures.is_empty(), "{case}: {failures:?}");
-    }
-}
 #[cfg(test)]
 mod spec_tests;
 #[cfg(test)]
