@@ -25,5 +25,5 @@ dtls@1/laws/refusals src=89dee623c4da492d sig=56f8ff154a488653 run=c2c0c6612d4cb
 dtls@1/laws/reviewed_dtls_record src=03bac8cac2605d95 sig=8b3401f0cb1976cf run=c2c0c6612d4cbb79 bug=360a1eabd8ac55d6 oracle=bd01bd26f16da3b6 rows=pending
 dtls@1/laws/setup_roles src=7de8597eb9c2b5cf sig=acdbc8bd66e74a41 run=c2c0c6612d4cbb79 bug=6fea91f438e18822 oracle=c4f02c85cf20cb2e rows=pending
 dtls@1/laws/transport_settings_bind_before_flight src=4521ecf9c9b41903 sig=5c0203604d66324f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-dtls@1/laws/vopr_attacker_never_interferes src=e27a620e1c05254c sig=82eb38e27bc49de2 run=4e2c39d888a20f27 bug=48d1899beff9707a oracle=5f4b645284408f47 rows=pending
-dtls@1/laws/vopr_handshake_under_loss src=20965d70cc621425 sig=77b009a11f5dd873 run=4e2c39d888a20f27 bug=ac51100699e780b5 oracle=16b46a876b74bcef rows=pending
+dtls@1/laws/vopr_attacker_never_interferes src=e27a620e1c05254c sig=aa54f2e34f22c172 run=4e2c39d888a20f27 bug=48d1899beff9707a oracle=5f4b645284408f47 rows=pending
+dtls@1/laws/vopr_handshake_under_loss src=20965d70cc621425 sig=9bbbca138c612b4f run=4e2c39d888a20f27 bug=ac51100699e780b5 oracle=16b46a876b74bcef rows=pending

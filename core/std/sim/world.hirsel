@@ -14,6 +14,7 @@ pub opaque type Plan: send {
     state: u64,
     faults: Map[u64, Fault],
     writes: WriteFaults,
+    rest: RestFaults,
     scripted: Option[Draws]
 }
 
@@ -28,15 +29,18 @@ pub type Script: send {
     streams: List[List[u64]]
 }
 
-/// SyncUnknown may commit a barrier before reporting EIO. The three storage
-/// faults acknowledge the write while changing the bytes the disk presents.
-pub type Fault = Eio | SyncUnknown | Corrupt | Misdirect | LostWrite
+/// SyncUnknown may commit a barrier before reporting EIO. Corrupt, Misdirect
+/// and LostWrite acknowledge the write while changing the bytes the disk
+/// presents. Rot flips one bit of a durable file byte before the request at
+/// its site is served, and the request is then served as usual.
+pub type Fault = Eio | SyncUnknown | Corrupt | Misdirect | LostWrite | Rot
 
 /// What a tapped std.sim.fs server did at one fault or one damaged read, for
 /// test oracles; nothing in the provider reads it back. `mount` counts the
 /// image's serves and `site` is the request's fault site in that serve. `node`
 /// is the stable inode and `path` its name when served (`/s/j-1`), `[at, at +
-/// len)` the requested range and `landed` where a write's bytes went.
+/// len)` the requested range and `landed` where a write's bytes went. A rot
+/// has `op` "rot", the byte it damaged as `at` and `landed`, and `len` 1.
 /// `sequence` (the image's operation count) and `crashes` order it against
 /// barriers and power cuts.
 pub type Receipt: send {
@@ -61,9 +65,11 @@ pub type Receipt: send {
 /// `Persisted`: a delivered reply made write damage durable, either a
 /// damaging write on a Durable or Direct handle or a sync of a file holding
 /// damage. `Torn`: a power cut reached a durable write whose success was
-/// never delivered, and kept the sectors the `Tear` names.
+/// never delivered, and kept the sectors the `Tear` names. `Rotted`: a
+/// durable byte changed at rest, before the request at that site was served
+/// and whatever became of its reply.
 pub type Outcome: send = Refused | Barrier(bool) | Acknowledged | DamagedRead | Undelivered
-    | Persisted | Torn(Tear)
+    | Persisted | Torn(Tear) | Rotted
 
 /// What a power cut kept of one pending durable write. `candidates` are the
 /// write's sectors (`sim.fs_disk.SECTOR` bytes, the last one cut short by
@@ -88,6 +94,12 @@ fn no_write_faults() -> WriteFaults {
     WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
 }
 
+/// The chance per 10,000 served filesystem requests that one durable file
+/// byte rots before the request is served.
+pub type RestFaults: send {
+    rot: u64
+}
+
 /// Starts a virtual clock and seeds the decision stream.
 pub fn new(seed: u64, start_mono_ns: u64, start_wall_ms: u64) -> (World, Clock) {
     let (c, h) = provide.clock(start_mono_ns, start_wall_ms)
@@ -100,7 +112,8 @@ pub fn initial_seed(w: World) -> u64 {
 
 /// An independent decision stream beginning at seed.
 pub fn plan(seed: u64) -> Plan {
-    Plan(state: seed, faults: map.new(), writes: no_write_faults(), scripted: None)
+    Plan(state: seed, faults: map.new(), writes: no_write_faults(), rest: RestFaults(rot: 0),
+        scripted: None)
 }
 
 fn mix(state: u64) -> u64 {
@@ -123,7 +136,7 @@ pub fn plan_from(s: Script, provider: u64) -> Plan {
         list.new()
     }
     Plan(state: mix(s.tail_seed ^ provider), faults: map.new(), writes: no_write_faults(),
-        scripted: Some(Draws(words: take words, next: 0)))
+        rest: RestFaults(rot: 0), scripted: Some(Draws(words: take words, next: 0)))
 }
 
 fn show_word(word: u64, mut out: String) {
@@ -228,6 +241,20 @@ pub fn write_fault(mut p: Plan) -> Option[Fault] {
     } else {
         None
     }
+}
+
+pub fn set_rest_faults(mut p: Plan, rates: RestFaults) {
+    if rates.rot > 10000 {
+        fail("sim.world: the rot chance must be at most 10000")
+    }
+    p.rest = rates
+}
+
+/// Draws whether a durable byte rots before the next filesystem request. A
+/// zero chance consumes no draws, preserving scripts and crash cuts that
+/// predate rest faults.
+pub fn rest_fault(mut p: Plan) -> bool {
+    p.rest.rot != 0 && pick(mut p, 10000) < p.rest.rot
 }
 
 /// Moves the decision stream and its faults to a server. Future world draws

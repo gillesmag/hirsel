@@ -23,6 +23,19 @@ Reads and stats see the damaged version. The image keeps the intended
 bytes separately, and sync and crash retain the damage with its version.
 Later successful writes update both versions.
 
+`Rot` damages bytes at rest. Before serving a request, the server draws
+`sim.world.rest_fault` once if the plan's rot chance is nonzero and the site
+has no scripted fault; a scripted `Rot` at the site needs no draw. On a rot
+it picks one byte uniformly from the durable bytes of the files that have a
+name, then one of its bits, and flips that bit in the bytes the disk
+presents. The request is then served as usual. The flip is in the durable
+version, so every later read sees it and `crash` keeps it; only a later write
+of that byte hides it. A newer, unsynced version of the file presents the
+flip too unless it has rewritten the byte. An image with no durable file byte
+draws no byte and does not rot. A rot sends one receipt: `op` `"rot"`, the
+inode and path, the byte offset as `at` and `landed`, `len` 1, `fault`
+`Some(Rot)` and outcome `Rotted`. No `Undelivered` receipt withdraws it.
+
 A write on a `Durable` or `Direct` handle has two events (docs/spec/core.md,
 Host files). Its bytes are readable once the server takes it. They are
 durable once its success is delivered, and a crash then keeps the whole

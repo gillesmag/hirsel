@@ -100,6 +100,27 @@ pub fn write(mut v: Version, at: u64, input: Bytes, fault: Option[sim.world.Faul
     landed
 }
 
+/// Flips bit `bit` of the byte the disk presents at `at`, if that byte is
+/// still `old`. A version that has rewritten the byte keeps its own.
+pub fn rot(mut v: Version, at: u64, old: u8, bit: u8) {
+    if at >= list.len(visible(v)) || visible(v)[at] != old {
+        return
+    }
+    if let None = v.overlay {
+        v.overlay = Some(clone(v.data))
+    }
+    if let Some(mut disk) = v.overlay {
+        disk[at] = old ^ (1u8 << bit)
+    }
+    let repaired = match v.overlay {
+        Some(disk) => disk == v.data,
+        None => false,
+    }
+    if repaired {
+        v.overlay = None
+    }
+}
+
 // Appends the sector `[at, at + len)` to ascending runs, joining it to the
 // last run when they touch.
 fn extend(mut runs: List[(u64, u64)], at: u64, len: u64) {

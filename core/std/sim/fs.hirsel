@@ -113,6 +113,43 @@ fn damaged_read(mut fs: Fs, mut session: Session, node: u64, op: String, at: u64
     }
 }
 
+// Flips one seeded bit of one byte drawn uniformly from the durable bytes of
+// the named files, and reports it. The flip is in the bytes the disk
+// presents, so a crash keeps it and only a later write of that byte hides
+// it. A newer version of the file that has not rewritten the byte, as far
+// as its bytes tell, presents the flip too. Draws nothing and reports
+// nothing when no named file has a durable byte.
+fn rot(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan) {
+    let mut total: u64 = 0
+    for id in 0u64 .. list.len(fs.nodes) {
+        if !fs.nodes[id].directory && string.byte_len(node_path(fs, id)) != 0 {
+            total += list.len(sim.fs_disk.visible(fs.nodes[id].history[0]))
+        }
+    }
+    if total == 0 {
+        return
+    }
+    let mut at = sim.world.pick(mut plan, total)
+    let bit: u8 = int.truncate(sim.world.pick(mut plan, 8))
+    for id in 0u64 .. list.len(fs.nodes) {
+        if fs.nodes[id].directory || string.byte_len(node_path(fs, id)) == 0 {
+            continue
+        }
+        let size = list.len(sim.fs_disk.visible(fs.nodes[id].history[0]))
+        if at >= size {
+            at -= size
+            continue
+        }
+        let old = sim.fs_disk.visible(fs.nodes[id].history[0])[at]
+        for i in 0u64 .. list.len(fs.nodes[id].history) {
+            sim.fs_disk.rot(mut fs.nodes[id].history[i], at, old, bit)
+        }
+        let _ = map.remove(mut session.reported, id)
+        emit(mut fs, session, "rot", id, (at, 1, at), Some(Rot), Rotted)
+        return
+    }
+}
+
 // Withdraws the receipt of the current site: its reply never arrived.
 fn undelivered(mut fs: Fs, mut session: Session, node: u64, op: String) {
     let _ = map.remove(mut session.reported, node)
@@ -840,7 +877,19 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
     }
     let site = session.site
     session.site += 1
-    let fault = sim.world.take_fault(mut plan, site)
+    let fault: Option[sim.world.Fault] = match sim.world.take_fault(mut plan, site) {
+        Some(Rot) => {
+            rot(mut fs, mut session, mut plan)
+            None
+        },
+        Some(scripted) => Some(scripted),
+        None => {
+            if sim.world.rest_fault(mut plan) {
+                rot(mut fs, mut session, mut plan)
+            }
+            None
+        }
+    }
     let barrier = match op {
         Sync(..) => true,
         SyncDir(..) => true,

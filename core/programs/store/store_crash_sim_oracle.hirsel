@@ -220,6 +220,7 @@ fn csim_show_evidence(ev: CsimEvidence, mut text: String) {
             Undelivered => " undelivered",
             Persisted => " persisted",
             Torn(_) => " torn",
+            Rotted => " rotted",
         })
         string.push(mut text, "@\(r.site)")
         if let Torn(t) = r.outcome {

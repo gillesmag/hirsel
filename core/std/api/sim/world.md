@@ -86,6 +86,12 @@ are mutually exclusive and measured per 10,000 nonempty writes. Their sum
 must be at most 10,000. With all three chances zero, writes consume no draws.
 A one-shot fault takes precedence over the distribution at its site.
 
+`set_rest_faults(mut plan, rates)` sets `RestFaults.rot`, the chance per
+10,000 served filesystem requests that one durable file byte rots before the
+request is served. It must be at most 10,000. `rest_fault(mut plan)` draws
+it; with a zero chance it consumes no draws. `Rot` can also be scripted at a
+site, where it rots once without a draw.
+
 ## Script campaigns
 
 `campaign` accepts a seed-to-`Script` function and a law that consumes a

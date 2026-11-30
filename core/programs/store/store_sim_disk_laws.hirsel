@@ -138,3 +138,72 @@ fn disk_test_seeded_write_faults(tasks: Tasks, c: Clock) -> Result[(), Error] wa
     scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 0, misdirect: 0,
         lost_write: 10000), 2)
 }
+
+// Rot is damage at rest: no write is involved, so only a receipt and the
+// bytes themselves show it. The frame fills the file, so the one flipped
+// bit must lie inside it.
+@test
+fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
+    let name = "pack"
+    let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 3, seq: 7)
+    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 0, 0x0021, 0,
+        string.as_bytes("payload"))))?
+    let width = list.len(frame)
+    let (clean, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
+    failure_result_from_rep(manifest.disk_write_synced(clean, name, frame))?
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(clean)))?
+    let image = sim_disk_unmount(take clean, take server)
+    let mut plan = std.sim.world.plan(2)
+    std.sim.world.set_rest_faults(mut plan, std.sim.world.RestFaults(rot: 10000))
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(8)
+    let (d, rotting) = sim_disk_mount_tapped(tasks, c, take image, take plan, 1048576, Some(
+        take tx))
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+    let mut crashed = sim_disk_unmount(take d, take rotting)
+    let Ok(take receipt) = channel.try_receive(rx) else {
+        fail("a certain rot sent no receipt")
+    }
+    if let Ok(_) = channel.try_receive(rx) {
+        fail("one request with no write produced a second receipt")
+    }
+    let mut cut = std.sim.world.plan(3)
+    std.sim.fs.crash(mut crashed, mut cut)
+    let (after, recovered) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(4), 1048576)
+    let raw = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width))?
+    let mut changed = 0u64
+    let mut flipped = width
+    for i in 0u64 .. width {
+        let diff = raw[i] ^ frame[i]
+        if diff != 0 {
+            if diff & (diff - 1u8) != 0 {
+                fail("rot flipped more than one bit in a byte")
+            }
+            changed += 1
+            flipped = i
+        }
+    }
+    if changed != 1 {
+        fail("rot must leave exactly one flipped bit in the durable file after a power cut")
+    }
+    let named = match receipt.fault {
+        Some(Rot) => receipt.op == "rot" && receipt.path == "/pack" && receipt.at == flipped &&
+            receipt.len == 1,
+        _ => false,
+    }
+    if !named {
+        fail("the rot receipt must name the damaged file and byte")
+    }
+    match failure_result_from_rep(manifest.disk_read_frame(name, ctx, raw, 0)) {
+        Error(Corrupt(_)) => (),
+        _ => fail("the store accepted a rotted frame"),
+    }
+    // Only a later write of the byte hides the rot.
+    let mut repair_file = failure_result_from_rep(manifest.disk_io(host.open(after, name,
+        ReadWrite)))?
+    host.write_at(mut repair_file, 0, frame) ?=> |e| Io(e.error)
+    failure_result_from_rep(manifest.disk_io(host.close(take repair_file)))?
+    let repaired = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width))?
+    let _ = failure_result_from_rep(manifest.disk_read_frame(name, ctx, repaired, 0))?
+    let _ = sim_disk_unmount(take after, take recovered)
+    Ok(())
+}
