@@ -257,12 +257,14 @@ pub struct Port {
     head: AtomicPtr<Arrival>,
     fwd: AtomicPtr<Port>,
     /// The pool unit to wake when a publish replaces `WAITING`.
-    // A tagged unit id for a ledger port, or one Arc count of the
-    // language scheduler's waiter. Null means no wake target.
-    wake: AtomicPtr<crate::readiness::Readies>,
-    /// The last publisher that woke this port, a hint for waits with many
-    /// possible senders. Pool unit records outlive their port references.
-    last_waker: AtomicPtr<()>,
+    wake: std::sync::OnceLock<PortWake>,
+    /// The most recent publishing Unit, used only to bound a receiver's spin.
+    last_waker: AtomicU64,
+}
+
+enum PortWake {
+    Unit(crate::unit::UnitKey),
+    Scheduler(Arc<crate::readiness::Readies>),
 }
 
 // SAFETY: the port's fields are atomics; the arrivals it owns are Send.
@@ -284,18 +286,15 @@ impl Port {
         Arc::new(Port {
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
-            wake: AtomicPtr::new(ptr::null_mut()),
-            last_waker: AtomicPtr::new(ptr::null_mut()),
+            wake: std::sync::OnceLock::new(),
+            last_waker: AtomicU64::new(crate::unit::UnitKey::NONE.0),
         })
     }
 
     /// Ready this scheduler waiter (one count of it moves into the port)
     /// when a publish replaces `WAITING`. Set once, before the port is armed.
     pub fn set_waker(&self, waker: &Arc<crate::readiness::Readies>) {
-        let waker = Arc::into_raw(waker.clone()).cast_mut();
-        debug_assert_eq!(waker.addr() & 1, 0);
-        let old = self.wake.swap(waker, Ordering::AcqRel);
-        debug_assert!(old.is_null());
+        assert!(self.wake.set(PortWake::Scheduler(waker.clone())).is_ok());
     }
 
     /// Whether anything is published and not yet drained.
@@ -303,40 +302,30 @@ impl Port {
         !marker(self.head.load(Ordering::Acquire))
     }
 
-    pub(crate) fn set_wake(&self, unit: u32) {
-        let tag = ptr::without_provenance_mut((unit as usize) << 1 | 1);
-        self.wake.store(tag, Ordering::Release);
+    pub(crate) fn set_wake(&self, unit: crate::unit::UnitKey) {
+        assert!(self.wake.set(PortWake::Unit(unit)).is_ok());
     }
 
-    fn receiver(&self) -> Option<NonNull<()>> {
-        let wake = self.wake.load(Ordering::Acquire);
-        let id = if wake.addr() & 1 != 0 {
-            (wake.addr() >> 1) as u32
-        } else if wake.is_null() {
-            return None;
-        } else {
-            // SAFETY: the port pins its scheduler's waiter.
-            unsafe { &*wake }.unit_id()
-        };
-        crate::unit::receiver(id)
+    fn receiver(&self) -> crate::unit::UnitKey {
+        match self.wake.get() {
+            Some(PortWake::Unit(key)) => *key,
+            Some(PortWake::Scheduler(waiter)) => waiter.unit_key(),
+            None => crate::unit::UnitKey::NONE,
+        }
     }
 
     pub fn spin_before_park(&self, settling_on: Option<&Self>) -> bool {
         let peer = match settling_on {
             Some(port) => port.receiver(),
-            // SAFETY: the publisher stores a leaked pool unit record.
-            None => NonNull::new(self.last_waker.load(Ordering::Acquire)),
+            None => crate::unit::UnitKey(self.last_waker.load(Ordering::Acquire)),
         };
-        let Some(peer) = peer else { return false };
         // A language wait normally leaves the port armed. Disarm only when
         // about to spin so a publication caught here needs no scheduler wake.
         let mut armed = None;
-        let ready = unsafe {
-            crate::unit::spin_peer(peer, &mut || {
-                armed.get_or_insert_with(|| self.disarm());
-                self.pending()
-            })
-        };
+        let ready = crate::unit::spin_peer(peer, &mut || {
+            armed.get_or_insert_with(|| self.disarm());
+            self.pending()
+        });
         if !ready && armed == Some(true) {
             // A publish that skipped the wake won the race with rearming.
             return !self.arm();
@@ -400,20 +389,16 @@ impl Port {
             {
                 Ok(_) => {
                     if h == WAITING {
-                        let sender = if crate::unit::untied() {
-                            crate::unit::current()
-                        } else {
-                            ptr::null_mut()
-                        };
-                        if !sender.is_null() && sender != self.last_waker.load(Ordering::Relaxed) {
-                            self.last_waker.store(sender, Ordering::Release);
+                        let sender = crate::unit::current_key();
+                        if sender != crate::unit::UnitKey::NONE
+                            && sender.0 != self.last_waker.load(Ordering::Relaxed)
+                        {
+                            self.last_waker.store(sender.0, Ordering::Release);
                         }
-                        let wake = self.wake.load(Ordering::Acquire);
-                        if wake.addr() & 1 != 0 {
-                            crate::unit::wake_id((wake.addr() >> 1) as u32);
-                        } else if !wake.is_null() {
-                            // SAFETY: the port pins its scheduler's waiter.
-                            unsafe { &*wake }.ready_port();
+                        match self.wake.get() {
+                            Some(PortWake::Unit(key)) => crate::unit::wake_key(*key),
+                            Some(PortWake::Scheduler(waiter)) => waiter.ready_port(),
+                            None => {}
                         }
                     }
                     return;
@@ -515,11 +500,6 @@ impl Drop for Port {
     fn drop(&mut self) {
         let mut rest = VecDeque::new();
         self.close_with(DEAD, &mut rest);
-        let wake = self.wake.load(Ordering::Acquire);
-        if !wake.is_null() && wake.addr() & 1 == 0 {
-            // SAFETY: set_waker transferred exactly one count to the port.
-            drop(unsafe { Arc::from_raw(wake) });
-        }
         let f = self.fwd.load(Ordering::Acquire);
         if !f.is_null() {
             // SAFETY: stored from Arc::into_raw in `forward_to`.

@@ -180,7 +180,10 @@ impl UnitDirectory {
         } else {
             None
         };
-        claims.spare.push(up);
+        // At the last generation the directory leaves this slot permanently retired.
+        if unsafe { &*up.0 }.key().generation() != u32::MAX {
+            claims.spare.push(up);
+        }
         let stop = LIVE.fetch_sub(1, Ordering::SeqCst) == 1 && !claims.admitting;
         drop(claims);
         if let Some(owner) = owner {
@@ -272,7 +275,7 @@ fn publish_job(p: &'static Pool, claim: Claim, execution: &crate::run_stop::Exec
     match claim {
         Claim::Reuse(up) => {
             // SAFETY: this ended record was removed from the free list.
-            // A late wake of its old run is a spurious turn of the new one.
+            // The retired slot cannot be claimed by an old generation.
             let u = unsafe { &*up.0 };
             u.execution
                 .store(ptr::from_ref(execution).cast_mut(), Ordering::Release);
@@ -285,7 +288,10 @@ fn publish_job(p: &'static Pool, claim: Claim, execution: &crate::run_stop::Exec
             u.timer_at.store(u64::MAX, Ordering::Relaxed);
             u.alone_depth.set(0);
             u.job.set(Some(job));
-            u.state.store(QUEUED, Ordering::SeqCst);
+            // SAFETY: only the new owner can access the scheduler-less waiter.
+            unsafe { (*u.alone.get()).take() };
+            let generation = u64::from(u.key().generation()) + 1;
+            u.state.store(generation << 32 | QUEUED, Ordering::Release);
             bump(S_CREATED);
             enqueue(p, u);
         }
@@ -343,7 +349,7 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         host: UnsafeCell::new(std::ptr::null_mut()),
         stack: UnsafeCell::new(None),
         heap: UnsafeCell::new(std::cell::OnceCell::new()),
-        state: AtomicU8::new(QUEUED),
+        state: AtomicU64::new(QUEUED),
         inside: AtomicBool::new(false),
         after: Cell::new(After::Run),
         xready: Mutex::new(Vec::new()),
@@ -357,7 +363,7 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         timer_at: AtomicU64::new(u64::MAX),
         timer_slot: AtomicU32::new(0),
         timer_next: AtomicU32::new(NONE),
-        alone: std::sync::OnceLock::new(),
+        alone: UnsafeCell::new(std::cell::OnceCell::new()),
         alone_depth: Cell::new(0),
         #[cfg(any(test, feature = "charge-observation"))]
         observations: Default::default(),

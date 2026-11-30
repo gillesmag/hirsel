@@ -1071,7 +1071,7 @@ pub(crate) fn operation_token() -> u64 {
 thread_local! {
     /// This thread's scheduler-less waiter, in WAITERS only while an
     /// operation alone waits (`alone`; depth counts nested callers).
-    static ALONE: (Arc<Readies>, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::NONE), std::cell::Cell::new(0));
+    static ALONE: (Arc<Readies>, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE), std::cell::Cell::new(0));
 }
 /// The scheduler-less waiter's registration for one `alone` operation.
 struct AloneWait(Arc<Readies>);
@@ -1117,9 +1117,9 @@ impl Drop for AloneWait {
 /// this thread's.
 fn alone_waiter() -> Arc<Readies> {
     if let Some(u) = crate::units::running() {
-        return u
-            .alone
-            .get_or_init(|| Readies::for_unit(crate::units::unit_id(u)))
+        // SAFETY: the running worker has exclusive custody of this Unit.
+        return unsafe { &*u.alone.get() }
+            .get_or_init(|| Readies::for_unit(hirsel_rt_kernel::unit::current_key()))
             .clone();
     }
     ALONE.with(|(r, _)| r.clone())

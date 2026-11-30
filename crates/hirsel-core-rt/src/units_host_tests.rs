@@ -207,6 +207,9 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
     use std::sync::OnceLock;
     static FIRST: OnceLock<&Execution> = OnceLock::new();
     static SECOND: OnceLock<&Execution> = OnceLock::new();
+    static STALE_POST_QUEUED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static OLD_WAITER: OnceLock<Arc<hirsel_rt_kernel::readiness::Readies>> = OnceLock::new();
     static OLD_ID: OnceLock<u32> = OnceLock::new();
     static LIVE_ID: OnceLock<u32> = OnceLock::new();
     static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);
@@ -220,6 +223,13 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
                     current_execution().unwrap(),
                     *FIRST.get().unwrap()
                 ));
+                assert!(
+                    OLD_WAITER
+                        .set(hirsel_rt_kernel::readiness::Readies::for_unit(
+                            hirsel_rt_kernel::unit::current_key()
+                        ))
+                        .is_ok()
+                );
                 OLD_ID.set(running().unwrap().id).unwrap();
             });
         }
@@ -250,7 +260,12 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
         until(|| LIVE_ID.get().is_some());
         assert!(FIRST.get().unwrap().request_host_stop());
         let helper = pool().units.get(*LIVE_ID.get().unwrap()).unwrap();
-        assert_eq!(helper.state.load(Ordering::Acquire), crate::units::PARKED);
+        assert_eq!(helper.phase(), crate::units::PARKED);
+        if reuse {
+            // This worker owns the only slot. Inspect the wake before it can dispatch.
+            OLD_WAITER.get().unwrap().ready_port();
+            STALE_POST_QUEUED.store(helper.phase() != crate::units::PARKED, Ordering::Relaxed);
+        }
         until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);
         assert!(
             !pool().stop.load(Ordering::Acquire),
@@ -266,6 +281,10 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
     assert!(FIRST.set(first).is_ok() && SECOND.set(second).is_ok());
     crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
     assert_eq!(SECOND_ENDED.load(Ordering::Acquire), 1);
+    assert!(
+        !STALE_POST_QUEUED.load(Ordering::Relaxed),
+        "retired waiter queued a sibling"
+    );
 }
 
 fn check_host_case(case: &str) {
@@ -316,9 +335,8 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
             park(None);
         });
         until(|| {
-            HELD.get().is_some_and(|&id| {
-                pool().units.get(id).unwrap().state.load(Ordering::Acquire) == crate::units::PARKED
-            })
+            HELD.get()
+                .is_some_and(|&id| pool().units.get(id).unwrap().phase() == crate::units::PARKED)
         });
         assert_eq!(owner.end_reason(), None);
         spawn(move || {

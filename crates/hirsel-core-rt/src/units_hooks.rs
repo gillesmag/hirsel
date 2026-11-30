@@ -2,7 +2,7 @@
 //! these, so an executable that never enables the pool keeps none of it.
 use super::host_calls::{HostCall, run_off_slot};
 use super::{
-    POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, wake_unit_by_id,
+    POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, wake_unit,
     yield_unit_if_needed,
 };
 use std::sync::OnceLock;
@@ -33,12 +33,8 @@ pub(super) fn install_pool(pool: Pool) -> Result<(), String> {
         pool_memory().map(|memory| memory as &dyn hirsel_rt_kernel::extent::HeapStock)
     });
     hirsel_rt_kernel::unit::install_wake(hirsel_rt_kernel::unit::Wake {
-        unit: wake_unit_by_id,
-        receiver: |id| super::unit_ref(id).map(|unit| std::ptr::NonNull::from(unit).cast()),
-        spin_peer: |peer, ready| {
-            // SAFETY: port wake targets are run-pinned records in this pool.
-            super::spin_connection(unsafe { peer.cast::<super::Unit>().as_ref() }, ready)
-        },
+        unit: wake_unit,
+        spin_peer: |key, ready| super::spin_connection(key, ready),
         park_receiver: || park_unit(None),
         stop: super::host_calls::wake_execution,
     });

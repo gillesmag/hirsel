@@ -75,7 +75,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             provider: SchedulerProvider::default(),
             test_chooser: None,
             script: None,
-            readies: Readies::for_unit(crate::units::current()),
+            readies: Readies::for_unit(hirsel_rt_kernel::unit::current_key()),
             cancels: Vec::new(),
             #[cfg(feature = "record")]
             outside_cancels: Vec::new(),

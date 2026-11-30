@@ -15,11 +15,11 @@
 //!   observations; two seeds whose streams first differ at anything but an
 //!   input break the law. A room's balance is left out: it moves with other
 //!   units' sends, and no limit sees it apart from those send decisions.
-use super::{FLAG, PARAM, compute_until, draw, now, param, served, this_unit, wait_flag};
+use super::wake_id;
+use super::{FLAG, PARAM, compute_until, draw, now, param, served, wait_flag};
 use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
 use hirsel_rt_kernel::unit::ledger::{NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
 use hirsel_rt_kernel::unit::packing::CrossSend;
-use hirsel_rt_kernel::unit::wake_id;
 use std::sync::atomic::Ordering;
 
 /// Each unit's stream of inputs (`I`) and observations (`O`), by unit index.
@@ -129,7 +129,7 @@ impl Cx {
         )
     }
     fn on(ix: usize, u: Box<UnitCtx>) -> Cx {
-        u.bind(this_unit());
+        u.bind(hirsel_rt_kernel::unit::current_key());
         Cx { u, ix }
     }
     fn ev(&self, s: String) {

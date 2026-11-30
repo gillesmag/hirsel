@@ -51,7 +51,7 @@ impl UnitCtx {
     }
 
     /// Bind the unit to the pool unit `id`: a publish to a parked port wakes it.
-    pub fn bind(&self, id: u32) {
+    pub fn bind(&self, id: crate::unit::UnitKey) {
         self.port.set_wake(id);
     }
 
@@ -248,12 +248,7 @@ impl UnitCtx {
         let owner = info.owner.clone();
         #[cfg(feature = "unit-check")]
         let label = self.label.clone();
-        // Retire a directly bound unit id. A language scheduler's waiter
-        // remains pinned until the port drops, as a publish may already own
-        // a reference to it.
-        if self.port.wake.load(Ordering::Relaxed).addr() & 1 != 0 {
-            self.port.wake.store(ptr::null_mut(), Ordering::Release);
-        }
+        // A publisher that already won the arm retains this generation's wake key.
         self.port.disarm();
         let p = NonNull::from(Box::leak(self));
         let a = named!(

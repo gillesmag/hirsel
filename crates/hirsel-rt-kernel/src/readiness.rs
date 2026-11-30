@@ -18,13 +18,13 @@ pub struct Readies {
     /// pool checker schedules that drop against the waiter's park.
     outside: crate::unit::atomics::AtomicUsize,
     /// mc-units-untied: the unit this waiter belongs to, or units::NONE.
-    unit: u32,
+    unit: crate::unit::UnitKey,
     /// A scheduler's run (tasks/quiet.rs), and whether it idles quiet.
     pub run: Option<Arc<RunView>>,
     pub quiet: quiescence::Quiet,
 }
 impl Readies {
-    pub fn for_unit(unit: u32) -> Arc<Self> {
+    pub fn for_unit(unit: crate::unit::UnitKey) -> Arc<Self> {
         Arc::new(Self {
             posted: Default::default(),
             worker: std::thread::current(),
@@ -47,7 +47,7 @@ impl Readies {
     pub fn outside(&self) -> bool {
         self.outside.load(Ordering::SeqCst) != 0
     }
-    pub fn unit_id(&self) -> u32 {
+    pub fn unit_key(&self) -> crate::unit::UnitKey {
         self.unit
     }
     /// The port head carries its own arrivals. There is no operation token
@@ -65,8 +65,8 @@ impl Readies {
     }
     pub fn notify(&self) {
         self.wake_member();
-        if self.unit != crate::unit::NONE && crate::unit::untied() {
-            crate::unit::wake_id(self.unit);
+        if self.unit != crate::unit::UnitKey::NONE {
+            crate::unit::wake_key(self.unit);
             return;
         }
         self.worker.unpark();
@@ -125,7 +125,7 @@ pub fn unregister(waiter: &Arc<Readies>) {
 impl Readies {
     /// A scheduler's waiter in `view`, whose activity its `Member` counts:
     /// the helper's, or one its root run holds.
-    pub fn in_run(unit: u32, view: Arc<RunView>) -> Arc<Self> {
+    pub fn in_run(unit: crate::unit::UnitKey, view: Arc<RunView>) -> Arc<Self> {
         let mut readies = Self::for_unit(unit);
         Arc::get_mut(&mut readies).expect("new waiter").run = Some(view);
         readies

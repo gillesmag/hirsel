@@ -180,7 +180,8 @@ fn run_io_loop(
     cmds: Arc<Mutex<VecDeque<TransportCmd>>>,
     handler: TransportHandler,
 ) {
-    let _readies = hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::NONE);
+    let _readies =
+        hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
     unit.port.set_waker(&_readies);
     let wake_key = Arc::as_ptr(&wake_inbox.0) as usize;
     let mut sessions: BTreeMap<u64, SessionIo> = BTreeMap::new();
@@ -656,7 +657,8 @@ impl DialServer {
     /// Open `Inbox[Dial]` and offer its client to `launch::maybe_capture_dialer`.
     pub fn bind_and_capture() -> Self {
         let mut unit = UnitCtx::unfunded();
-        let readies = hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::NONE);
+        let readies =
+            hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
         unit.port.set_waker(&readies);
         let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
         super::launch::maybe_capture_dialer(&dial_client);

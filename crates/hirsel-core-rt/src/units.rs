@@ -77,6 +77,7 @@ use std::{
 };
 
 /// The running pool unit's id, or NONE outside the pool.
+#[cfg(any(test, feature = "testing"))]
 #[inline(never)]
 pub(crate) fn current() -> u32 {
     let u = if untied() {
@@ -132,17 +133,17 @@ use hirsel_rt_kernel::unit::atomics::AtomicPtr;
 use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
 
-use hirsel_rt_kernel::unit::{NONE, wake_id};
+use hirsel_rt_kernel::unit::{NONE, UnitKey};
 const WAKE_TAG: u64 = u64::MAX;
 const CONNECTION_SPINS: u64 = 16;
 const SLICE_NS: u64 = 500_000;
 const POLL_EVERY_NS: u64 = 100_000;
 
-const PARKED: u8 = 0;
-const QUEUED: u8 = 1;
-const RUNNING: u8 = 2;
-const NOTIFIED: u8 = 3;
-const DONE: u8 = 4;
+const PARKED: u64 = 0;
+const QUEUED: u64 = 1;
+const RUNNING: u64 = 2;
+const NOTIFIED: u64 = 3;
+const DONE: u64 = 4;
 
 #[derive(Clone, Copy)]
 enum After {
@@ -167,7 +168,8 @@ pub(crate) struct Unit {
     stack: UnsafeCell<Option<UnitStack>>,
     /// Only the running unit reads or changes this heap owner.
     heap: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::task_heap::Heap>>>,
-    state: AtomicU8,
+    /// High word identifies the occupant. Wake claims both words with one CAS.
+    state: AtomicU64,
     inside: AtomicBool,
     after: Cell<After>,
     /// Readiness for this unit's keys, as (reactor identity, conditions):
@@ -193,7 +195,7 @@ pub(crate) struct Unit {
     /// The next unit in the slot's list, under that slot's timer lock.
     timer_next: AtomicU32,
     /// The unit's scheduler-less waiter (replaces the thread's ALONE).
-    pub(crate) alone: std::sync::OnceLock<Arc<hirsel_rt_kernel::readiness::Readies>>,
+    pub(crate) alone: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::readiness::Readies>>>,
     pub(crate) alone_depth: Cell<usize>,
     #[cfg(any(test, feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
@@ -449,8 +451,15 @@ pub(crate) fn heap_for_context() -> Option<Arc<hirsel_rt_kernel::task_heap::Heap
     Some(heap.get_or_init(crate::task_heap::new_heap).clone())
 }
 
-pub(crate) fn unit_id(u: &Unit) -> u32 {
-    u.id
+impl Unit {
+    #[cfg(test)]
+    fn phase(&self) -> u64 {
+        self.state.load(Ordering::Acquire) & u64::from(u32::MAX)
+    }
+
+    fn key(&self) -> UnitKey {
+        UnitKey::new(self.id, (self.state.load(Ordering::Acquire) >> 32) as u32)
+    }
 }
 
 fn work_waiting(p: &Pool, ix: usize) -> bool {
@@ -469,12 +478,17 @@ pub(crate) fn connection_spinner() -> *mut Unit {
 
 /// Spin only while a peer can make progress on another worker. Check work
 /// on every iteration, including the private slot that queued excludes.
-pub(crate) fn spin_connection(peer: &Unit, mut ready: impl FnMut() -> bool) -> bool {
+pub(crate) fn spin_connection(key: UnitKey, mut ready: impl FnMut() -> bool) -> bool {
+    let Some(peer) = unit_ref(key.slot()) else {
+        return false;
+    };
+    let generation = u64::from(key.generation()) << 32;
+    let running = || {
+        let word = peer.state.load(Ordering::Relaxed);
+        word == generation | RUNNING || word == generation | NOTIFIED
+    };
     let p = pool();
-    if p.w == 1
-        || !matches!(peer.state.load(Ordering::Relaxed), RUNNING | NOTIFIED)
-        || ptr::eq(peer, cur())
-    {
+    if p.w == 1 || !running() || ptr::eq(peer, cur()) {
         return false;
     }
     let ix = worker_ix();
@@ -482,8 +496,7 @@ pub(crate) fn spin_connection(peer: &Unit, mut ready: impl FnMut() -> bool) -> b
         return false;
     }
     for _ in 0..CONNECTION_SPINS {
-        if work_waiting(p, ix) || !matches!(peer.state.load(Ordering::Relaxed), RUNNING | NOTIFIED)
-        {
+        if work_waiting(p, ix) || !running() {
             break;
         }
         if ready() {
@@ -541,27 +554,38 @@ fn requeue_detached() {
 }
 
 /// Publish readiness to the next entry. Only a parked unit needs a queue item.
-fn mark_ready(u: &Unit) -> bool {
+fn mark_ready(u: &Unit, key: UnitKey) -> bool {
+    let generation = u64::from(key.generation()) << 32;
     u.state
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| match state {
-            PARKED => Some(QUEUED),
-            RUNNING => Some(NOTIFIED),
-            QUEUED | NOTIFIED => Some(state),
-            _ => None,
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+            match word ^ generation {
+                PARKED => Some(generation | QUEUED),
+                RUNNING => Some(generation | NOTIFIED),
+                QUEUED | NOTIFIED => Some(word),
+                _ => None,
+            }
         })
-        == Ok(PARKED)
+        == Ok(generation | PARKED)
 }
 
+// The caller holds the current occupant live, e.g. under timer or directory custody.
 pub(crate) fn wake(u: &Unit) {
-    if mark_ready(u) {
+    if mark_ready(u, u.key()) {
         enqueue(pool(), u);
     }
 }
 
-fn wake_unit_by_id(id: u32) {
-    if let Some(u) = unit_ref(id) {
-        wake(u);
+fn wake_unit(key: UnitKey) {
+    if let Some(u) = unit_ref(key.slot())
+        && mark_ready(u, key)
+    {
+        enqueue(pool(), u);
     }
+}
+
+#[cfg(test)]
+fn wake_id(id: u32) {
+    wake_unit(UnitKey::new(id, 0));
 }
 
 /// The running unit and the slot its registrations go to, for the slot
@@ -685,9 +709,11 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             start_turn(p, ix, u);
         }
         // Acquire readiness published while this entry was already queued.
-        let _prior = u.state.swap(RUNNING, Ordering::SeqCst);
+        let key = u.key();
+        let generation = u64::from(key.generation()) << 32;
+        let _prior = u.state.swap(generation | RUNNING, Ordering::SeqCst);
         #[cfg(test)]
-        assert_eq!(_prior, QUEUED, "unit {} dequeued twice", u.id);
+        assert_eq!(_prior, generation | QUEUED, "unit {} dequeued twice", u.id);
         // Law 1: never two workers inside one unit.
         if u.inside.swap(true, Ordering::Acquire) {
             eprintln!("untied: law 1 violated: unit {} entered twice", u.id);
@@ -700,7 +726,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         }
         // Any park this entry ends is over: its deadline no longer applies.
         clear_timer(p, u);
-        hirsel_rt_kernel::unit::bind(up.0.cast_mut().cast());
+        hirsel_rt_kernel::unit::bind(up.0.cast_mut().cast(), key);
         // The worker's host stack does not move threads.
         let prev_fd = hirsel_rt_kernel::process::set_stop_fd_here(u.stop_fd.get());
         *u.host.get() = host as *mut *mut u8;
@@ -713,7 +739,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         );
         u.stop_fd
             .set(hirsel_rt_kernel::process::set_stop_fd_here(prev_fd));
-        hirsel_rt_kernel::unit::bind(std::ptr::null_mut());
+        hirsel_rt_kernel::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
         let after = u.after.replace(After::Run);
         let after = match after {
             After::Run if u.execution().is_ended() => After::Done,
@@ -738,7 +764,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                 u.execution()
                     .worst
                     .fetch_max(u.status.load(Ordering::Relaxed), Ordering::Relaxed);
-                u.state.store(DONE, Ordering::SeqCst);
+                u.state.store(generation | DONE, Ordering::SeqCst);
                 if p.units.retire(up) {
                     host_calls::stop_pool(p);
                 }
@@ -746,7 +772,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             After::Yield => {
                 #[cfg(feature = "testing")]
                 observe::queued(u);
-                u.state.swap(QUEUED, Ordering::SeqCst);
+                u.state.swap(generation | QUEUED, Ordering::SeqCst);
                 p.work.push(None, up);
                 notify_worker(p, 0);
             }
@@ -755,14 +781,19 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     add_timer(p, ix, at, u);
                 }
                 if u.state
-                    .compare_exchange(RUNNING, PARKED, Ordering::AcqRel, Ordering::Acquire)
+                    .compare_exchange(
+                        generation | RUNNING,
+                        generation | PARKED,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
                     .is_err()
                 {
                     // Woken while it ran: run it again.
                     bump_host(S_NOTIFIED_REQUEUE);
                     #[cfg(feature = "testing")]
                     observe::queued(u);
-                    u.state.swap(QUEUED, Ordering::SeqCst);
+                    u.state.swap(generation | QUEUED, Ordering::SeqCst);
                     p.work.push(Some(ix), up);
                     notify_worker(p, 0);
                 }

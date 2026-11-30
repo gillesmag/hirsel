@@ -1,5 +1,5 @@
 //! Park a unit until its host operation publishes a completion.
-use super::{Unit, cur, in_unit, park_unit, pool, pool_hooks, untied, wake, worker_ix};
+use super::{UnitKey, in_unit, park_unit, pool, pool_hooks, untied, wake_unit, worker_ix};
 use std::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
@@ -76,18 +76,15 @@ pub(crate) unsafe fn file_request(entry: hirsel_core_net::FileEntry) -> std::io:
 /// A completion a unit parks on while another thread works for it.
 pub(crate) struct Reply {
     done: AtomicBool,
-    unit: *const Unit,
+    unit: UnitKey,
 }
-// SAFETY: `unit` names a leaked record; `done` is atomic.
-unsafe impl Send for Reply {}
-unsafe impl Sync for Reply {}
 
 impl Reply {
     /// For the running unit, which must be inside the pool.
     pub(crate) fn new() -> Self {
         Self {
             done: AtomicBool::new(false),
-            unit: cur(),
+            unit: hirsel_rt_kernel::unit::current_key(),
         }
     }
 
@@ -98,9 +95,9 @@ impl Reply {
     pub(crate) unsafe fn complete(this: *const Reply) {
         // SAFETY: by the contract; the record outlives the reply.
         unsafe {
-            let u = &*(*this).unit;
+            let key = (*this).unit;
             (*this).done.store(true, Ordering::Release);
-            wake(u);
+            wake_unit(key);
         }
     }
 

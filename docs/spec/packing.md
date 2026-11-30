@@ -1124,6 +1124,11 @@ stack of its own, while it waits inside a host call, or when it is a root Unit. 
 plan charges a Unit its record and its run's heap state, and no stack. The record is
 at most 256 bytes, which the runtime asserts when it is compiled.
 
+A pool wake identifies a directory slot and its generation. A port publication or host
+completion can queue only that occupant. The worker claims the wake and checks the
+generation in the same atomic transition. Retirement excludes a slot from reuse
+when it reaches its last generation.
+
 A pooled helper borrows its allocator's size-class lists for one turn. Each Place keeps
 up to one unused heap per worker. A parked helper retains its live slots at their
 original addresses. Each slot records its payer, and a worker that resumes the

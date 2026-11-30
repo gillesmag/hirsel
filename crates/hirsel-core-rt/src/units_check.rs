@@ -67,9 +67,10 @@
 //! every thread waits with no timeout pending while a goal is unmet (stuck
 //! for ever), or when the bound passes.
 use super::{
-    USTATS, create_unit, cur, install_pool, maybe_yield, park as unit_park, pool, take_xready,
-    wake_id, worker_main,
+    USTATS, create_unit, current as this_unit, install_pool, maybe_yield, park as unit_park, pool,
+    take_xready, wake_id, worker_main,
 };
+use hirsel_rt_kernel::{readiness::Readies, unit::current_key};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 #[path = "units_conn_check.rs"]
@@ -494,7 +495,7 @@ fn pool_state() -> String {
     for id in 0..16u32 {
         if let Some(u) = unit_raw(id) {
             let state = ["PARKED", "QUEUED", "RUNNING", "NOTIFIED", "DONE"]
-                .get(u.state.raw() as usize)
+                .get(u.state.raw() as u32 as usize)
                 .copied()
                 .unwrap_or("?");
             let _ = writeln!(
@@ -532,10 +533,6 @@ static FLAG: [hirsel_rt_kernel::unit::atomics::AtomicBool; 4] =
 
 fn now() -> u64 {
     seam::monotonic_ns()
-}
-fn this_unit() -> u32 {
-    // SAFETY: called by a running unit.
-    unsafe { (*cur()).id }
 }
 /// A computing unit: it reaches a cooperative switch point on every step.
 fn compute_until(t: u64) {
@@ -811,7 +808,7 @@ pub(super) static CASES: &[Case] = &[
                     FLAG[0].store(true, Ordering::SeqCst);
                     wake_id(1);
                     // Hand over the unit's outside-work count.
-                    let readies = hirsel_rt_kernel::readiness::Readies::for_unit(0);
+                    let readies = Readies::for_unit(current_key());
                     let outside = crate::tasks::Outside::for_readies(readies.clone());
                     name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
                     SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
@@ -857,7 +854,7 @@ pub(super) static CASES: &[Case] = &[
         workers: 1,
         units: 1,
         body: |_| {
-            let readies = hirsel_rt_kernel::readiness::Readies::for_unit(0);
+            let readies = Readies::for_unit(current_key());
             let outside = crate::tasks::Outside::for_readies(readies.clone());
             name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
             SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
@@ -928,7 +925,7 @@ pub(super) static CASES: &[Case] = &[
                         let _ = now();
                     }
                     // These two units occupy the workers; unit 2 is queued.
-                    assert!(!super::spin_connection(super::unit_ref(1).unwrap(), || {
+                    assert!(!super::spin_connection(super::UnitKey::new(1, 0), || {
                         panic!("checked the port while unit 2 was runnable");
                     }));
                     wait_flag(1);

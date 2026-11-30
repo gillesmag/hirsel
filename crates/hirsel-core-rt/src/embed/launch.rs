@@ -751,7 +751,7 @@ impl LaunchedPlace {
 fn stopping_a_place_posts_process_tokens_only_to_its_execution() {
     use hirsel_rt_kernel::readiness::{Readies, Registered};
     let register = |execution: &Execution| {
-        let waiter = Readies::for_unit(hirsel_rt_kernel::unit::NONE);
+        let waiter = Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
         // SAFETY: the caller holds both executions until both registrations drop.
         let _scope = unsafe { crate::run_stop::ExecutionScope::enter(execution) };
         let registered = Registered::new(waiter.clone());

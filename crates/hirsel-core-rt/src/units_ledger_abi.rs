@@ -102,7 +102,7 @@ fn took_code(u: &UnitCtx, t: &Took, ident: *mut usize) -> u32 {
 pub(crate) unsafe extern "C" fn hirsel_unit_root(limit: u64) -> *mut UnitCtx {
     let u = Box::new(UnitCtx::root(|| crate::limit::Scheduler::root(limit)));
     // SAFETY: called by a running pool unit (the contract).
-    u.bind(unsafe { (*super::super::cur()).id });
+    u.bind(hirsel_rt_kernel::unit::current_key());
     Box::into_raw(u)
 }
 
