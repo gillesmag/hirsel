@@ -91,7 +91,8 @@ pub(super) struct Prepared {
 /// Prepare a captured root before handing it to the unit scheduler.
 /// # Safety
 /// Config and the context's grant registry remain pinned through the run.
-pub(crate) unsafe fn prepare_root(
+#[unsafe(export_name = "hirsel_rt_recording_prepare_root")]
+unsafe fn prepare_root(
     context: *mut Context,
     config: *const Config,
     entry: Entry,
@@ -201,7 +202,8 @@ pub(crate) unsafe fn prepare_root(
 /// Check END after the root task has finished its final scheduler event.
 /// # Safety
 /// Config keeps its original state through completion.
-pub(crate) unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8) -> u8 {
+#[unsafe(export_name = "hirsel_rt_recording_finish_root")]
+unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8) -> u8 {
     if !std::ptr::fn_addr_eq(entry, invoke as Entry) {
         return failed;
     }

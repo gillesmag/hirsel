@@ -2,11 +2,12 @@ use super::*;
 use crate::host_input::Due;
 use format::{Deadline, Observation, Phase, TakePoint};
 
-pub(crate) fn observe_handles(
+#[unsafe(export_name = "hirsel_rt_recording_observe_handles")]
+fn observe_handles(
     op: u8,
     count: u64,
-    reserve: impl FnOnce() -> Option<u64>,
-    private: impl FnOnce() -> u64,
+    reserve: &dyn Fn() -> Option<u64>,
+    private: &dyn Fn() -> u64,
 ) -> Option<u64> {
     let Some(group) = crate::tasks::provider_group() else {
         return reserve();

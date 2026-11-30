@@ -54,11 +54,11 @@ impl UdpHandles {
     #[inline]
     pub(crate) fn served(&self, _operation: u8, count: u64) -> Option<u64> {
         #[cfg(feature = "record")]
-        return crate::tape::observe_handles(
+        return hirsel_rt_kernel::recording::observe_handles(
             _operation,
             count,
-            || self.native(count),
-            || self.replayed(count),
+            &|| self.native(count),
+            &|| self.replayed(count),
         );
         #[cfg(not(feature = "record"))]
         self.native(count)

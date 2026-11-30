@@ -34,7 +34,6 @@ use std::{
 
 mod startup;
 use startup::Prepared;
-pub(crate) use startup::{finish_root, prepare_root};
 
 type DescribeOutput = unsafe extern "C" fn(*mut u8, *const u8, usize) -> bool;
 

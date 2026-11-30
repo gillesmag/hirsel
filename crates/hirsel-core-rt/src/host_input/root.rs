@@ -36,7 +36,7 @@ pub(crate) unsafe fn enter_root(
         }
         let mut call = RootCall { entry, config };
         #[cfg(feature = "record")]
-        let tape = match crate::tape::run::prepare_root(context, config, entry) {
+        let tape = match hirsel_rt_kernel::recording::prepare_root(context, config, entry) {
             Ok(tape) => tape,
             Err(status) => return Ok(status),
         };
@@ -54,7 +54,7 @@ pub(crate) unsafe fn enter_root(
             #[cfg(not(feature = "record"))]
             (),
             #[cfg(feature = "record")]
-            Some(&mut |failed| crate::tape::run::finish_root(config, entry, failed)),
+            Some(&mut |failed| hirsel_rt_kernel::recording::finish_root(config, entry, failed)),
         )
     }
 }

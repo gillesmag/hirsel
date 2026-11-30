@@ -23,6 +23,39 @@ pub const C_WRITER_CALLS: usize = 7;
 pub const C_WRITE_FAILED: usize = 8;
 
 unsafe extern "Rust" {
+    /// Prepare a captured root before handing it to the unit scheduler: its
+    /// tape group, None for an entry no tape captures, or the exit status of
+    /// a run that ends before guest entry.
+    /// # Safety
+    /// Config and the context's grant registry remain pinned through the run.
+    #[link_name = "hirsel_rt_recording_prepare_root"]
+    pub unsafe fn prepare_root(
+        context: *mut crate::Context,
+        config: *const crate::process::Config,
+        entry: crate::process::Entry,
+    ) -> Result<Option<group::Group>, u8>;
+
+    /// Check END after the root task has finished its final scheduler event.
+    /// # Safety
+    /// Config keeps its original state through completion.
+    #[link_name = "hirsel_rt_recording_finish_root"]
+    pub unsafe fn finish_root(
+        config: *const crate::process::Config,
+        entry: crate::process::Entry,
+        failed: u8,
+    ) -> u8;
+
+    /// Decide a served port's handle reservation through the running task's
+    /// tape: `reserve` when it records or has no tape, the taped decision
+    /// with `private` carriers when it replays.
+    #[link_name = "hirsel_rt_recording_observe_handles"]
+    pub safe fn observe_handles(
+        op: u8,
+        count: u64,
+        reserve: &dyn Fn() -> Option<u64>,
+        private: &dyn Fn() -> u64,
+    ) -> Option<u64>;
+
     /// Whether `provider` is a tape's: a capability the recording substituted.
     #[link_name = "hirsel_rt_recording_owns"]
     pub safe fn owns(provider: &crate::provider::Provider) -> bool;
