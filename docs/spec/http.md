@@ -443,6 +443,10 @@ a compressible file. The connection streams the selected span under the read-onl
 with bounded memory. Select a representation with `Accept-Encoding`,
 send `Vary: Accept-Encoding` and use its quoted SHA-256 hex digest as a strong ETag.
 
+A directory manifest has a mount prefix of decoded path segments. Match the prefix segment by
+segment after HTTP-4 target validation, then look up the remaining segments relative to the
+directory. A path outside the mount or without an asset match receives an empty 404.
+
 A matching `If-None-Match` gives 304 before range processing. Advertise `Accept-Ranges: bytes`.
 For GET, resolve a single byte range against the selected representation. A satisfiable range
 gives 206 and its inclusive `Content-Range`. An unsatisfiable range gives 416 and

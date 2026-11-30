@@ -344,8 +344,8 @@ fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
         list.push(mut headers, http_client.Header(name: "Range", value: Public(
             b"bytes=32773-92000")))
     }
-    let req = http_client.Request(method: "GET", target: "/film.mp4", headers: take headers,
-        body: Fixed(0))
+    let req = http_client.Request(method: "GET", target: "/vm/assets/r1/film.mp4",
+        headers: take headers, body: Fixed(0))
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 100000)
     let mut client = result.unwrap(http_client.dial(n, address, "example.test", c, req, deadline))
     result.unwrap(http_client.finish_request(mut client, 2056192))
@@ -383,21 +383,63 @@ fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
     })
 }
 
+fn asset_request(n: Net, c: Clock, addr: Addr, target: Bytes) -> (u16, Bytes) waits {
+    let mut request = b"GET "
+    list.append(mut request, target)
+    list.append(mut request, b" HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    let wire = exchange(n, c, addr, request, b"")
+    let mut reply = http1.head()
+    if http1.response(wire, mut reply) != Complete {
+        fail("missing asset response")
+    }
+    (reply.status, clone(list.slice(wire, reply.end, list.len(wire))))
+}
+
+fn asset_mount_wire(n: Net, c: Clock, addr: Addr) -> bool waits {
+    let (mounted, body) = asset_request(n, c, addr, b"/vm/assets/r1/x")
+    let (outside, outside_body) = asset_request(n, c, addr, b"/other/x")
+    let (parent, _) = asset_request(n, c, addr, b"/vm/assets/r1/../x")
+    let (encoded, _) = asset_request(n, c, addr, b"/vm/assets/r1/%2e%2E/x")
+    let (mixed, _) = asset_request(n, c, addr, b"/vm/assets/r1/.%2e/x")
+    let (slash, _) = asset_request(n, c, addr, b"/vm/assets/r1/..%2fx")
+    if parent != 400 || encoded != 400 || mixed != 400 || slash != 404 {
+        fail("asset traversal refusal changed")
+    }
+    if mounted != 200 || outside != 404 {
+        let mut detail = string.from("mounted asset returned HTTP ")
+        string.push_u64(mut detail, int.widen(mounted))
+        string.push(mut detail, ", outside asset returned HTTP ")
+        string.push_u64(mut detail, int.widen(outside))
+        fail(take detail)
+    }
+    body == b"mounted" && outside_body == b"" && asset_request(n, c, addr, b"/vm/assets/r10/x") == (
+        404u16, b"") && asset_request(n, c, addr, b"/vm/assets/r1/missing") == (404u16, b"")
+}
+
 fn serve_disk_fixture(d: Dir, n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut mount: List[String] = list.with_capacity(3)
+    list.push(mut mount, "vm")
+    list.push(mut mount, "assets")
+    list.push(mut mount, "r1")
     let manifest = result.unwrap(bound bytes 65536 {
-        result.unwrap(assets.from_dir(d))
+        result.unwrap(assets.from_dir(d, take mount))
     })
     let mut routes: router.Builder[assets.Manifest] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{path...}", router.raw(disk_asset_handler)))
     let (_server, address) = listen_requests(n, c, tasks, discard_diagnostics(), request_config(),
         take routes, take manifest)
-    receive_asset(n, c, address, false) && receive_asset(n, c, address, true)
+    asset_mount_wire(n, c, address) && receive_asset(n, c, address, false) && receive_asset(n, c,
+        address, true)
 }
 
 // The file is 502 times the 4096-byte handler budget. The 64 KiB startup budget also rules
 // out preloading. The client verifies every byte of the full response and an unaligned range.
+// The mount law checks that only the requested URL subtree reaches directory-relative assets.
 // expect: run http_disk_asset_budget(dir, tasks) = true
 fn http_disk_asset_budget(d: Dir, tasks: Tasks) -> bool waits {
+    result.unwrap(file.write(d, "x", b"mounted"))
+    result.unwrap(dir.create_dir(d, "other"))
+    result.unwrap(file.write(d, "other/x", b"outside"))
     let mut chunk: Bytes = list.with_capacity(8032)
     for i in 0u64 .. 8032 {
         list.push(mut chunk, int.narrow(i % 251))

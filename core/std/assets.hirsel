@@ -22,11 +22,12 @@ pub type Entry: shareable + send {
 }
 
 pub opaque type Manifest: shareable + send {
+    mount: List[String],
     entries: List[Entry]
 }
 
 pub fn manifest(take entries: List[Entry]) -> Manifest {
-    Manifest(entries: take entries)
+    Manifest(mount: list.new(), entries: take entries)
 }
 
 fn file_type(name: String) -> (String, bool) {
@@ -164,9 +165,10 @@ fn gzip_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
     }
 }
 
-/// Indexes an immutable release directory. A compressible file's optional .gz sibling
-/// supplies its gzip representation. Files are hashed at startup and streamed on demand.
-pub fn from_dir(directory: Dir) -> Result[Manifest, BuildError] waits {
+/// Indexes an immutable release directory at the given decoded URL path segments.
+/// An empty mount places the files at the root. An optional .gz sibling supplies
+/// a compressible file's gzip representation. Files are hashed at startup and streamed on demand.
+pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, BuildError] waits {
     let root = host.read_only(directory)
     let mut walk = dir.walk(root, None)
     let mut entries: List[Entry] = list.new()
@@ -226,7 +228,7 @@ pub fn from_dir(directory: Dir) -> Result[Manifest, BuildError] waits {
         list.push(mut entries, Entry(path: take parts, fingerprint: take alias,
             media_type: take media_type, formats: take formats))
     }
-    Ok(manifest(take entries))
+    Ok(Manifest(mount: take mount, entries: take entries))
 }
 
 fn name_kind(item: Entry, requested: List[String]) -> u8 {
@@ -533,14 +535,20 @@ fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Re
     Ok(take reply)
 }
 
-/// Serves a single GET byte range of the negotiated representation. Multi-range requests
-/// receive the full 200. If-Range must match the selected strong ETag.
+/// Serves assets under the manifest's mount. Unknown assets and paths outside the mount
+/// receive 404. GET accepts a single byte range of the negotiated representation.
+/// Multi-range requests receive the full 200. If-Range must match the selected strong ETag.
 pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response, http.HandlerError] {
     let path = http.segments(req)
-    for item in files.entries {
-        let kind = name_kind(item, path)
-        if kind != 0 {
-            return file_reply(req, item, kind == 2)
+    let prefix_len = list.len(files.mount)
+    let end = list.len(path)
+    if prefix_len < end && list.slice(path, 0, prefix_len) == files.mount {
+        let relative = list.slice(path, prefix_len, end)
+        for item in files.entries {
+            let kind = name_kind(item, relative)
+            if kind != 0 {
+                return file_reply(req, item, kind == 2)
+            }
         }
     }
     http.response(404, list.new(), false)

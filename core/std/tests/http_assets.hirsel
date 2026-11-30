@@ -79,7 +79,7 @@ fn http_dir_asset_ranges(d: Dir) -> bool waits {
     list.fill(mut text, 512, b'x')
     result.unwrap(file.write(d, "style.css", text))
     result.unwrap(file.write(d, "style.css.gz", flate.encode(Gzip, text, 6)))
-    let files = result.unwrap(assets.from_dir(d))
+    let files = result.unwrap(assets.from_dir(d, list.new()))
     let song = b"/music/demo.MP3"
     let zipped = dir_asset(files, b"/style.css", b"Accept-Encoding: gzip\r\n")
     if zipped.status != 200 || !asset_has(zipped, b"Content-Encoding", b"gzip") || !asset_has(

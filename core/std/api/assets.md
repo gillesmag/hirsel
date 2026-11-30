@@ -1,8 +1,15 @@
 # Static HTTP assets
 
-Call `assets.from_dir(web)` at startup with a `Dir` rooted at the public files.
+Call `assets.from_dir(web, take mount)` at startup with a `Dir` rooted at the
+public files and a `List[String]` of decoded URL path segments. For `/vm/assets/r1/`,
+pass the three segments `vm`, `assets` and `r1`. A file named `x` directly in `web`
+then serves at `/vm/assets/r1/x`. Pass `list.new()` to mount at `/`.
 Store the returned `assets.Manifest` in the router state. A GET handler can then
 return `Ok(Reply(assets.respond(req, files)?))` using only that manifest.
+
+`respond` matches whole decoded segments and looks up the suffix relative to
+`web`. A request outside the mount gets the same empty 404 as an unknown asset.
+HTTP rejects raw and percent-encoded dot segments before the handler runs.
 
 The builder walks subdirectories and assigns a media type by file extension,
 ignoring ASCII case. Unknown extensions use `application/octet-stream`.
