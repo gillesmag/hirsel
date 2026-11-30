@@ -35,7 +35,7 @@ impl Scheduler {
                             && task.running.group.is_some_and(|owner| owner.task == id)
                     }) {
                         tape.consume_input();
-                        self.runnable.remove(&mut self.tasks, (*selected).key);
+                        self.runnable.remove(&mut *self.tasks, (*selected).key);
                         return selected;
                     }
                     tape.fail();
@@ -49,18 +49,18 @@ impl Scheduler {
         };
         #[cfg(feature = "testing")]
         if crate::units::observe::sample_depth() {
-            crate::units::observe::depth(self.runnable.depth(&self.tasks));
+            crate::units::observe::depth(self.runnable.depth(&*self.tasks));
         }
         #[cfg(any(test, feature = "testing"))]
         if let Some(script) = self.script.clone() {
             let selected = self.scripted_task(&script, first);
-            self.runnable.remove(&mut self.tasks, selected);
+            self.runnable.remove(&mut *self.tasks, selected);
             return self.tasks.resolve(selected).unwrap().as_ptr();
         }
         let key = if let Some(chooser) = self.test_chooser.as_mut() {
-            self.runnable.choose(&mut self.tasks, chooser)
+            self.runnable.choose(&mut *self.tasks, chooser)
         } else {
-            self.runnable.remove(&mut self.tasks, first);
+            self.runnable.remove(&mut *self.tasks, first);
             first
         };
         self.tasks.resolve(key).unwrap().as_ptr()

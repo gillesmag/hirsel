@@ -163,6 +163,21 @@ impl Continuations {
         }
     }
 
+    /// Visit live children while their dispatcher's lease is changing.
+    /// This walk uses only the directory, even with every run pointer unbound.
+    pub(super) fn children(&self, mut visit: impl FnMut(*mut Task)) {
+        let mut next = self.children.as_ref().and_then(|children| children.newest);
+        while let Some(key) = next.filter(|key| *key != TaskKey::ROOT) {
+            let slot = self.slot(key).expect("child in creation order");
+            // SAFETY: the worker owns this Unit. The visitor only changes the
+            // mounted task or its heap, and never removes a slot.
+            unsafe {
+                next = (*slot.as_ptr()).older;
+                visit((*slot.as_ptr()).task.0);
+            }
+        }
+    }
+
     fn newest(&self) -> Option<TaskKey> {
         self.children
             .as_ref()
@@ -288,7 +303,7 @@ impl Waiters {
         // SAFETY: the active task owns the queue. An occupied queue belongs to this run.
         unsafe {
             let key = (*task).key;
-            (*queue).directory = &raw const (*(*task).run).tasks;
+            (*queue).directory = &raw const *(*(*task).run).tasks;
             let record = Task::continuation(task);
             (*record).waiting_on = queue;
             let last = (*queue).last.replace(key).unwrap_or(key);

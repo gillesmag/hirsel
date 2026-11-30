@@ -1,9 +1,12 @@
 //! A root run held between dispatcher turns (PACK-18).
 use super::*;
+#[path = "run_state.rs"]
+mod state;
+use state::RunState;
 
 /// The root owns its storage and wait identity across worker turns.
 pub(crate) struct RootRun {
-    run: Box<Scheduler>,
+    run: Option<RunState>,
     root: Option<RootPhase>,
     _registered: hirsel_rt_kernel::readiness::Registered,
     input_storage: Storage,
@@ -55,20 +58,12 @@ impl RootRun {
         use hirsel_rt_kernel::run_stop::EndReason;
         let view = unit.as_ref().and_then(|u| u.run_view());
         let root_member = view.is_none().then(|| Member::of(RunView::new()));
-        let mut run = Box::new(Scheduler {
+        let mut run = RunState {
             #[cfg(feature = "prof")]
             prof_id: prof::run_id(),
-            share_heap: true,
-            runnable: ReadyQueues::new(),
-            stacks: Default::default(),
-            spare_task: None,
-            idle: ptr::null_mut(),
-            mounted: 1,
-            vacates: false,
 
             timers: TimerHeap::default(),
             next: 1,
-            warm: ptr::null_mut(),
             test_chooser: if unit.is_none() {
                 #[cfg(feature = "record")]
                 let unrecorded = group.is_none();
@@ -94,11 +89,11 @@ impl RootRun {
             net: ptr::null_mut(),
             shared: Default::default(),
             probes_left: LIVE_PROBE_INTERVAL,
-            tasks: Continuations::default(),
+            tasks: Box::default(),
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
-        });
+        };
         if let Some(unit) = unit {
             unit.attach(&run.readies);
             run.lang = unit;
@@ -114,11 +109,13 @@ impl RootRun {
         let registered = Registered::new(run.readies.clone());
         let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
         let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
-        let root_stack = run.stacks.try_take().map_err(EndReason::RunStop)?;
+        let root_stack = crate::units::Stock::default()
+            .try_take()
+            .map_err(EndReason::RunStop)?;
         // SAFETY: the input is pinned by the caller through this copy.
         unsafe { ptr::copy_nonoverlapping(argument, input_storage.as_ptr(), input_bytes) };
         let owner = Box::new(Self {
-            run,
+            run: Some(run),
             root: Some(RootPhase::Start(body, root_stack)),
             _registered: registered,
             input_storage,
@@ -149,11 +146,9 @@ impl RootRun {
         // SAFETY: the dispatcher keeps all listed tasks and contexts pinned.
         unsafe {
             self.bind_context(self.context, heap);
-            let mut task = self.run.tasks.first_task();
-            while !task.is_null() {
-                self.bind_context((*task).running.context, heap);
-                task = Task::older_task(task);
-            }
+            let run = self.run.as_ref().expect("between dispatcher turns");
+            run.tasks
+                .children(|task| self.bind_context((*task).running.context, heap));
         }
     }
 
@@ -203,7 +198,12 @@ impl RootRun {
             logical: 0,
             clean: None,
         };
-        let run = &mut *self.run;
+        let mut worker = self.run.take().expect("claimed run").mount(first, vacate);
+        let run = &mut worker;
+        let dispatcher = &raw mut *run;
+        // SAFETY: these children are off CPU and the Unit owns their descriptors.
+        run.tasks
+            .children(|task| unsafe { (*task).run = dispatcher });
         let mut root = Task {
             running: continuation.running,
             run,
@@ -243,7 +243,6 @@ impl RootRun {
         let pointer = &raw mut root;
         root.running.context = self.context;
         run.tasks.mount_root(pointer);
-        run.vacates = vacate;
         // SAFETY: the Unit's claim pins this descriptor throughout dispatch.
         // The directory, host events and Unit forget it before this call returns.
         unsafe {
@@ -306,6 +305,11 @@ impl RootRun {
                     crate::units_lang::LangUnit::end_root(run.lang);
                     run.lang = ptr::null_mut();
                 }
+            }
+            if matches!(turn, Turn::Parked(_)) {
+                debug_assert!(run.runnable.is_empty() && run.mounted == 0 && run.warm.is_null());
+                run.tasks.children(|task| (*task).run = ptr::null_mut());
+                self.run = Some(RunState::park(worker));
             }
             turn
         }
