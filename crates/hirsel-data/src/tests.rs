@@ -142,6 +142,8 @@ const REVIEWED_LIMITS: Limits = Limits {
     decoded_bytes: 1024,
     comparison_bytes: 4096,
     diagnostics: 1,
+    validation_steps: 1 << 22,
+    validation_bytes: 1 << 22,
 };
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -174,7 +176,7 @@ fn observe(schema: &Descriptor, bytes: &[u8]) -> Observed {
     match host {
         Ok(value) => Observed::Decoded(value),
         Err(error) => match error.outcome {
-            Outcome::Invalid => Observed::Invalid(error.issues[0].message.into()),
+            Outcome::Invalid => Observed::Invalid(error.issues[0].message.clone()),
             Outcome::Limit(limit) => Observed::Limit(limit.into()),
             resource => panic!("the reader ran out of {resource:?}"),
         },
@@ -241,6 +243,8 @@ fn reviewed_hcfg() {
             budget.decoded_bytes,
             budget.comparison_bytes,
             budget.diagnostics,
+            REVIEWED_LIMITS.validation_steps,
+            REVIEWED_LIMITS.validation_bytes,
         ]);
         assert_eq!(
             format!("{limits:?}"),
@@ -375,7 +379,7 @@ fn occurrence_reports_admit_only_complete_values() {
             .iter()
             .map(|issue| {
                 (
-                    issue.code,
+                    issue.code.as_str(),
                     issue.path.first().map_or("", String::as_str),
                     issue.primary.role,
                     slice(issue.primary.span),
@@ -409,7 +413,7 @@ fn occurrence_reports_admit_only_complete_values() {
     assert_eq!(
         hard.issues
             .iter()
-            .map(|i| (i.message, i.path.as_slice()))
+            .map(|i| (i.message.as_str(), i.path.as_slice()))
             .collect::<Vec<_>>(),
         [("expected scalar literal", ["n".to_owned()].as_slice())]
     );
