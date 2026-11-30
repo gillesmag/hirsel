@@ -21,7 +21,7 @@ impl Completion {
     pub(super) fn open(plan: ReactorPlan, zc: bool) -> io::Result<Self> {
         let ring = Ring::new(plan.sq_entries, plan.completion_cq, false)?;
         ring.iowq_max_workers(plan.iowq_bounded, plan.iowq_unbounded)?;
-        let sparse = zc && ring.buffers_sparse(super::sendzc::REGISTERED).is_ok();
+        let sparse = zc && ring.buffers_sparse(super::transmit::REGISTERED).is_ok();
         Ok(Self {
             ring,
             sparse,
@@ -49,6 +49,23 @@ impl Completion {
         push_entry(&self.sq, entry, fd);
     }
 
+    /// Withdraw an entry the owner has not published to the kernel. The
+    /// prefix already in the SQ can only be retired by its result CQE.
+    pub(in crate::reactor) fn withdraw(&self, id: u64) -> bool {
+        let mut sq = self.sq.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(index) = (sq.published..sq.entries.len())
+            .find(|&index| sq.entries[index].entry.get_user_data() == id)
+        else {
+            return false;
+        };
+        sq.entries.remove(index);
+        true
+    }
+
+    pub(in crate::reactor) fn wait_for_result(&self) -> io::Result<usize> {
+        enter_queue(&self.ring, &self.sq, None, false)
+    }
+
     /// Posted or overflowed completions, or entries to submit.
     pub(super) fn due(&self) -> bool {
         queue_due(&self.ring, &self.sq)
@@ -63,7 +80,7 @@ impl Completion {
     /// Every completion on this ring is the sole record of its operation, so
     /// one the kernel dropped (no memory for an overflow entry) fails the
     /// poller instead of leaving its waiter parked.
-    pub(super) fn check_dropped(&self) -> io::Result<()> {
+    pub(in crate::reactor) fn check_dropped(&self) -> io::Result<()> {
         if self.ring.dropped() != 0 {
             return Err(io::Error::from_raw_os_error(libc::ENOMEM));
         }

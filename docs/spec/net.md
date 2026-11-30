@@ -1452,8 +1452,12 @@ or a retirement, and a UDP socket adds one readiness watch to its ring and nothi
   unbounded in what it is offered. It can therefore drop a completion (below), and every
   loss is recovered.
 - The **completion ring** carries every operation whose completion is the only record of
-  its state. That includes one-shot file operations, a TCP zero-copy send and its
-  buffer notification. Its queue is sized to one submission batch, and its overflow is
+  its state. Ordinary SEND and SEND_ZC share the transmit completion table. Each send
+  owns its bytes through the CQE that reports the accepted prefix or error. SEND_ZC
+  keeps them through any promised buffer notification. Cancellation withdraws an
+  unpublished entry or names the in-flight send by its unique id. Only the send's
+  result can report accepted bytes. A late result for a detached send releases the
+  ring's claim without waking a replacement writer. Its queue is sized to one submission batch, and its overflow is
   kept rather than dropped. Each io_uring poller opens it at the submission depth (64
   entries) times the most completions one entry posts: two, a zero-copy send's result and
   its notification. That is 128 entries, 2 KiB of queue. A file operation and a send's

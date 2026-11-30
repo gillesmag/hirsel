@@ -1,8 +1,8 @@
 //! The io_uring backend of a [`Poller`](super::Poller): one ring per owner,
 //! its mailbox, and the multishot polls of its watched descriptors.
 use super::{
-    Backend, PollEvents, Poller, REGISTER_SEND_MSG_RING, ReactorPlan, Turn, WAKE, sendzc,
-    sys::INTEREST,
+    Backend, PollEvents, Poller, REGISTER_SEND_MSG_RING, ReactorPlan, Turn, WAKE, sys::INTEREST,
+    transmit,
 };
 use super::{COMPLETION_READY, FILE_READY};
 use crate::ready::{Event, Ready};
@@ -69,7 +69,7 @@ pub(super) struct Uring {
     /// Lock before `tx` and `sq`.
     pub(super) watched: Mutex<Watches>,
     /// Transmit slots and their zero-copy sends. Lock before `sq`.
-    pub(super) tx: Mutex<sendzc::Table>,
+    pub(super) tx: Mutex<transmit::Table>,
     /// The kernel runs SEND_ZC.
     pub(super) zc: bool,
     pub(super) completion: Completion,
@@ -197,6 +197,8 @@ impl Uring {
         let unsupported = || io::Error::from(io::ErrorKind::Unsupported);
         let ring = Ring::new(plan.sq_entries, plan.readiness_cq, true)?;
         if !ring.supports(&[
+            opcode::Send::CODE,
+            opcode::AsyncCancel::CODE,
             opcode::PollAdd::CODE,
             opcode::PollRemove::CODE,
             opcode::MsgRingData::CODE,
@@ -209,7 +211,7 @@ impl Uring {
         ])? {
             return Err(unsupported());
         }
-        let zc = ring.supports(&[opcode::SendZc::CODE, opcode::AsyncCancel::CODE])?;
+        let zc = ring.supports(&[opcode::SendZc::CODE])?;
         let completion = Completion::open(plan, zc)?;
         // SAFETY: the completion ring owns this fd and pins it through the clone.
         let completion_fd = unsafe { BorrowedFd::borrow_raw(completion.ring.as_raw_fd()) };
@@ -304,7 +306,7 @@ impl Uring {
         self.trim();
         // Kept transmit slots are freed by a later turn, so do not sleep
         // past their trim.
-        let trim_ns = sendzc::TRIM.as_nanos() as u64;
+        let trim_ns = transmit::TRIM.as_nanos() as u64;
         let timeout_ns = if n != 0
             || completed_files != 0
             || remaining < limit

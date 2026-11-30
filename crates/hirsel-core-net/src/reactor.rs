@@ -19,7 +19,7 @@ pub(crate) mod epoll;
 #[cfg(target_vendor = "apple")]
 pub(crate) mod kqueue;
 #[cfg(target_os = "linux")]
-mod sendzc;
+mod transmit;
 #[cfg(target_os = "linux")]
 pub(crate) use epoll as sys;
 #[cfg(target_vendor = "apple")]
@@ -33,10 +33,10 @@ mod udp_group;
 #[cfg(target_os = "linux")]
 mod uring;
 use crate::ready::{Event, Handle, Waker};
-#[cfg(target_os = "linux")]
-pub use sendzc::TxSlot;
 #[cfg(target_vendor = "apple")]
 pub use sys::{FileEntry, FileRequest, TxSlot};
+#[cfg(target_os = "linux")]
+pub use transmit::TxSlot;
 pub use udp_group::UdpMember;
 #[cfg(target_os = "linux")]
 pub use uring::{FileEntry, FileRequest};

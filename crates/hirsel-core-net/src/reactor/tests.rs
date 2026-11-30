@@ -491,7 +491,7 @@ fn stuck_peer() -> Option<(Sockets, u64, Arc<Poller>, u64, std::net::TcpStream)>
 
 /// A registered loopback client whose writes back up after a few
 /// 16 KiB buffers, and its peer.
-fn small_pair() -> (Sockets, u64, std::net::TcpStream) {
+pub(super) fn small_pair() -> (Sockets, u64, std::net::TcpStream) {
     use std::net::{TcpListener, TcpStream};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -770,13 +770,13 @@ fn a_ring_that_stopped_sending_frees_its_slots() {
     read_all_a(&mut peer, 1024);
     assert!(ring.tx_kept());
     let start = std::time::Instant::now();
-    let long = (3 * sendzc::TRIM).as_millis() as i32;
-    while ring.tx_kept() && start.elapsed() < 3 * sendzc::TRIM {
+    let long = (3 * transmit::TRIM).as_millis() as i32;
+    while ring.tx_kept() && start.elapsed() < 3 * transmit::TRIM {
         sockets.poll(long, |_| {}).unwrap();
     }
     let took = start.elapsed();
     assert!(
-        (sendzc::TRIM / 2..2 * sendzc::TRIM).contains(&took) && !ring.tx_kept(),
+        (transmit::TRIM / 2..2 * transmit::TRIM).contains(&took) && !ring.tx_kept(),
         "idle slots freed after {took:?}, kept: {}",
         ring.tx_kept()
     );

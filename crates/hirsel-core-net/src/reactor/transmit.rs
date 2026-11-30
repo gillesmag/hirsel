@@ -1,4 +1,8 @@
-//! io_uring SEND_ZC from runtime-owned transmit slots.
+//! Ordinary SEND and SEND_ZC share one operation-id table and CQE dispatcher.
+//! A SEND result owns the exact accepted prefix. In particular a one-byte
+//! WebSocket send commits its public opcode only on a result of one. An
+//! ordinary slot is released after the result and the caller's claim. A
+//! cancelled operation keeps its slot until the original CQE arrives.
 //!
 //! The ring owns every slot whose bytes the kernel may still read. A slot
 //! counts the sends it has in the kernel (`outstanding`) and the zero-copy
@@ -9,7 +13,7 @@
 //! notification. A ring dropped with notifications owed leaks those slots'
 //! bytes rather than free memory the kernel may still read.
 //!
-//! Each slot is registered as a fixed buffer while it holds bytes, at its own
+//! A zero-copy slot is registered as a fixed buffer while it holds bytes, at its own
 //! index of a sparse table, so a send pins no pages per call. A slot that
 //! ends idle keeps its bytes for the next send while sends continue, as many
 //! as the busiest moment needed (a stalled peer holds a socket buffer's worth
@@ -43,6 +47,7 @@ pub(super) const TRIM: std::time::Duration = std::time::Duration::from_secs(1);
 struct Entry {
     bytes: Box<[u8]>,
     registered: bool,
+    keep: bool,
     outstanding: u8,
     notifs: usize,
     held: bool,
@@ -60,11 +65,17 @@ impl Entry {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Flight {
+    index: u32,
+    zero_copy: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Table {
     entries: Vec<Entry>,
     next_send: u64,
-    sends: HashMap<u64, u32>,
+    sends: HashMap<u64, Flight>,
     /// Entries with no bytes and nothing in the kernel.
     free: Vec<u32>,
     /// Idle entries that keep their (registered) bytes.
@@ -80,8 +91,8 @@ pub(super) struct Table {
 
 impl Drop for Table {
     fn drop(&mut self) {
-        // The ring is already closed; its requests may still be read by the
-        // kernel's exit work until their notifications, so never free them.
+        // Uring drained ordinary sends. Zero-copy pages may still be read
+        // by the kernel after close until their notifications.
         for entry in &mut self.entries {
             if entry.busy() {
                 std::mem::forget(std::mem::take(&mut entry.bytes));
@@ -109,17 +120,21 @@ impl Poller {
     /// A transmit slot of `len` bytes, when this poller is an io_uring ring
     /// that sends zero-copy. None under epoll.
     pub fn tx_slot(self: &Arc<Self>, len: usize) -> Option<TxSlot> {
+        self.allocate_tx(len, true)
+    }
+
+    fn allocate_tx(self: &Arc<Self>, len: usize, zero_copy: bool) -> Option<TxSlot> {
         let Backend::Uring(ring) = &self.backend else {
             return None;
         };
-        if !ring.zc {
+        if zero_copy && !ring.zc {
             return None;
         }
         let mut table = ring.tx();
         let index = match table
             .idle
             .iter()
-            .position(|&i| table.entries[i as usize].bytes.len() == len)
+            .position(|&i| zero_copy && table.entries[i as usize].bytes.len() == len)
         {
             Some(at) => table.idle.swap_remove(at),
             None => {
@@ -135,7 +150,9 @@ impl Poller {
                 };
                 let entry = &mut table.entries[index as usize];
                 entry.bytes = vec![0; len].into_boxed_slice();
-                entry.registered = index < REGISTERED && ring.register(index, &mut entry.bytes);
+                entry.keep = zero_copy;
+                entry.registered =
+                    zero_copy && index < REGISTERED && ring.register(index, &mut entry.bytes);
                 index
             }
         };
@@ -153,6 +170,33 @@ impl Poller {
             submitted: false,
             exposed_end: 0,
         })
+    }
+
+    /// Queue one ordinary SEND on the watched socket. The owner flushes all
+    /// ready sends together on its next turn. Other threads wake that owner.
+    pub fn queue_send(
+        self: &Arc<Self>,
+        tag: u64,
+        prefix: &[u8],
+        tail: &[u8],
+        owner: bool,
+    ) -> io::Result<TxSlot> {
+        let len = prefix
+            .len()
+            .saturating_add(tail.len())
+            .min(i32::MAX as usize);
+        let mut slot = self
+            .allocate_tx(len, false)
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOBUFS))?;
+        let first = prefix.len().min(len);
+        let bytes = slot.bytes();
+        bytes[..first].copy_from_slice(&prefix[..first]);
+        bytes[first..].copy_from_slice(&tail[..len - first]);
+        slot.queue(tag, 0..len, false)?;
+        if !owner {
+            self.wake();
+        }
+        Ok(slot)
     }
 
     /// Notifications so far, and how many of them report a copy.
@@ -206,6 +250,12 @@ impl TxSlot {
     /// Send `range` of the slot on the watched socket, readying `tag`'s writer when the
     /// kernel answers. One send at a time: the previous must have answered.
     pub fn send(&mut self, tag: u64, range: Range<usize>) -> io::Result<()> {
+        self.queue(tag, range, true)?;
+        self.poller.submit_or_wake(true);
+        Ok(())
+    }
+
+    fn queue(&mut self, tag: u64, range: Range<usize>, prefer_zc: bool) -> io::Result<()> {
         use io_uring::{opcode, types};
         assert!(range.start <= range.end && range.end <= self.len);
         let len =
@@ -224,51 +274,42 @@ impl TxSlot {
             "one send per slot at a time"
         );
         let send_id = table.next_send + 1;
-        let zero_copy = send_id < SEND_ID_LIMIT && ring.completion.reserve_send();
-        if zero_copy {
-            table.next_send = send_id;
-            table.sends.insert(send_id, self.index);
+        if send_id >= SEND_ID_LIMIT {
+            return Err(io::Error::from_raw_os_error(libc::ENOSPC));
         }
+        let zero_copy = prefer_zc && ring.zc && ring.completion.reserve_send();
+        table.next_send = send_id;
+        table.sends.insert(
+            send_id,
+            Flight {
+                index: self.index,
+                zero_copy,
+            },
+        );
         let entry = &mut table.entries[self.index as usize];
-        if !zero_copy {
-            // SAFETY: this slot pins the bytes and the watch pins the descriptor.
-            let n = unsafe {
-                libc::send(
-                    watch.fd.as_raw_fd(),
-                    start.cast(),
-                    range.len(),
-                    libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
-                )
-            };
-            entry.result = Some(if n < 0 {
-                -io::Error::last_os_error().raw_os_error().unwrap()
-            } else {
-                n as i32
-            });
-            drop(table);
-            drop(watched);
-            self.submitted = true;
-            return Ok(());
-        }
-        let registered = entry.registered;
         entry.tag = tag;
         entry.result = None;
         entry.outstanding += 1;
-        entry.notifs += 1;
+        entry.notifs += usize::from(zero_copy);
         entry.send_id = send_id;
         entry.cancel_queued = false;
-        let send = opcode::SendZc::new(types::Fd(watch.fd.as_raw_fd()), start, len)
-            .buf_index(registered.then_some(self.index as u16))
-            .flags(libc::MSG_NOSIGNAL | libc::MSG_WAITALL)
-            .zc_flags(REPORT_USAGE)
-            .build()
-            .user_data(send_id);
-        ring.completion.push(send, Some(watch.fd.clone()));
+        let fd = types::Fd(watch.fd.as_raw_fd());
+        let send = if zero_copy {
+            opcode::SendZc::new(fd, start, len)
+                .buf_index(entry.registered.then_some(self.index as u16))
+                .flags(libc::MSG_NOSIGNAL | libc::MSG_WAITALL)
+                .zc_flags(REPORT_USAGE)
+                .build()
+        } else {
+            opcode::Send::new(fd, start, len)
+                .flags(libc::MSG_NOSIGNAL)
+                .build()
+        };
+        ring.completion
+            .push(send.user_data(send_id), Some(watch.fd.clone()));
         drop(table);
         drop(watched);
         self.submitted = true;
-        // Only the poller's owner holds a send target, so it submits now.
-        self.poller.submit_or_wake(true);
         Ok(())
     }
 
@@ -282,6 +323,11 @@ impl TxSlot {
         }
     }
 
+    /// Consume the accepted count or negative errno exactly once.
+    pub fn take_result(&mut self) -> Option<i32> {
+        self.ring().tx().entries[self.index as usize].result.take()
+    }
+
     /// Ask the kernel to end this slot's send now. Its answer (a partial
     /// count or `-ECANCELED`) arrives as any other.
     pub fn cancel(&self) {
@@ -291,6 +337,12 @@ impl TxSlot {
         if entry.outstanding != 0 && !entry.cancel_queued {
             // A queued cancel targets this send even if its answer is reaped
             // and another send on the same slot is queued before the cancel enters.
+            let id = entry.send_id;
+            if ring.completion.withdraw(id) {
+                drop(table);
+                ring.tx_complete(id, -libc::ECANCELED, 0);
+                return;
+            }
             entry.cancel_queued = true;
             ring.completion.push(
                 io_uring::opcode::AsyncCancel::new(entry.send_id)
@@ -312,7 +364,7 @@ impl Drop for TxSlot {
         if table.entries[self.index as usize].busy() {
             return;
         }
-        let first = table.idle.is_empty();
+        let first = table.entries[self.index as usize].keep && table.idle.is_empty();
         ring.recycle(&mut table, self.index);
         drop(table);
         // A turn already blocked on another thread chose its timeout with no
@@ -361,8 +413,14 @@ impl Uring {
 
     /// An entry neither held nor busy keeps its bytes for the next send.
     fn recycle(&self, table: &mut Table, index: u32) {
-        table.entries[index as usize].result = None;
-        table.idle.push(index);
+        let entry = &mut table.entries[index as usize];
+        entry.result = None;
+        if entry.keep {
+            table.idle.push(index);
+        } else {
+            entry.bytes = Box::default();
+            table.free.push(index);
+        }
     }
 
     /// Whether idle slots wait for a trim, so a blocking turn must wake for it.
@@ -411,7 +469,7 @@ impl Uring {
         let mut table = self.tx();
         let notif = cqueue::notif(flags);
         let more = cqueue::more(flags);
-        let index = if notif || !more {
+        let Flight { index, zero_copy } = if notif || !more {
             table.sends.remove(&user_data)?
         } else {
             *table.sends.get(&user_data)?
@@ -431,8 +489,10 @@ impl Uring {
         }
         entry.outstanding -= 1;
         entry.result = Some(result);
-        self.completion.release_send(1 + usize::from(!more));
-        if !more {
+        if zero_copy {
+            self.completion.release_send(1 + usize::from(!more));
+        }
+        if zero_copy && !more {
             // No notification follows a send that failed before taking data.
             entry.notifs -= 1;
         }
@@ -441,5 +501,178 @@ impl Uring {
             self.recycle(&mut table, index);
         }
         held.then_some(tag)
+    }
+}
+
+impl Drop for Uring {
+    fn drop(&mut self) {
+        // With the last poller gone no producer or CQ reader remains. A
+        // detached ordinary SEND may still be blocked on an unread socket.
+        let pending: Vec<_> = self
+            .tx()
+            .sends
+            .iter()
+            .filter_map(|(&id, flight)| (!flight.zero_copy).then_some(id))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        for id in pending {
+            if self.completion.withdraw(id) {
+                self.tx_complete(id, -libc::ECANCELED, 0);
+            } else {
+                self.completion.push(
+                    io_uring::opcode::AsyncCancel::new(id)
+                        .build()
+                        .user_data(super::REMOVED),
+                    None,
+                );
+            }
+        }
+        while self.tx().sends.values().any(|flight| !flight.zero_copy) {
+            if self.completion.check_dropped().is_err() {
+                std::process::abort();
+            }
+            // SAFETY: exclusive teardown is the last CQ reader.
+            if let Some(cqe) = unsafe { self.completion.ring.next() } {
+                self.tx_complete(cqe.user_data(), cqe.result(), cqe.flags());
+            } else if self
+                .completion
+                .wait_for_result()
+                .is_err_and(|error| error.kind() != io::ErrorKind::Interrupted)
+            {
+                std::process::abort();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Complete,
+        Partial,
+        Error,
+        CancelBeforeSubmit,
+        CancelAfterSubmit,
+        LateAfterDrop,
+    }
+
+    #[test]
+    fn owned_buffer_completion_law() {
+        use End::*;
+        let poller = Poller::from_uring(Uring::open().unwrap());
+        let Backend::Uring(ring) = &poller.backend else {
+            unreachable!()
+        };
+        assert!(ring.zc);
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let tag = 7;
+        poller.add(&Arc::new(socket.into()), tag, true).unwrap();
+        for zc in [false, true] {
+            for end in [
+                Complete,
+                Partial,
+                Error,
+                CancelBeforeSubmit,
+                CancelAfterSubmit,
+                LateAfterDrop,
+            ] {
+                let mut slot = poller.allocate_tx(8, zc).unwrap();
+                slot.bytes().copy_from_slice(b"abcdefgh");
+                slot.queue(tag, 0..8, zc).unwrap();
+                let index = slot.index;
+                let id = ring.tx().entries[index as usize].send_id;
+                // Stand in for the kernel consuming this entry. No kernel
+                // request can race the prescribed CQE and cancellation order.
+                let result = match end {
+                    Complete | LateAfterDrop => 8,
+                    Partial => 3,
+                    Error => -libc::EPIPE,
+                    CancelBeforeSubmit | CancelAfterSubmit => -libc::ECANCELED,
+                };
+                if matches!(end, CancelBeforeSubmit) {
+                    slot.cancel();
+                    assert!(!ring.completion.withdraw(id));
+                } else {
+                    assert!(ring.completion.withdraw(id));
+                    if matches!(end, CancelAfterSubmit | LateAfterDrop) {
+                        slot.cancel();
+                    }
+                }
+                let mut claim = Some(slot);
+                let detached = matches!(end, LateAfterDrop);
+                if detached {
+                    drop(claim.take());
+                }
+                let more = zc && result > 0;
+                if !matches!(end, CancelBeforeSubmit) {
+                    assert_eq!(
+                        ring.tx_complete(id, result, if more { 2 } else { 0 }),
+                        (!detached).then_some(tag)
+                    );
+                }
+                if let Some(mut claim) = claim {
+                    assert_eq!(claim.take_result(), Some(result));
+                    assert_eq!(claim.take_result(), None);
+                }
+                let released = || {
+                    let table = ring.tx();
+                    table
+                        .free
+                        .iter()
+                        .chain(&table.idle)
+                        .filter(|&&i| i == index)
+                        .count()
+                };
+                // A copy has one kernel reference. Zero-copy adds one only
+                // when the result promises a notification.
+                assert_eq!(released(), usize::from(!more), "{zc} {end:?}");
+                if more {
+                    assert_eq!(ring.tx_complete(id, 0, 8), None);
+                }
+                assert_eq!(released(), 1, "{zc} {end:?}");
+                let mut next = poller.allocate_tx(8, zc).unwrap();
+                assert_eq!(next.index, index);
+                next.bytes().fill(0xaa);
+                assert_eq!(ring.tx_complete(id, 8, 0), None);
+                assert_eq!(next.take_result(), None);
+                assert_eq!(next.bytes(), &[0xaa; 8]);
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_send_resubmits_only_the_unaccepted_suffix() {
+        let (mut sockets, key, mut peer) = super::super::tests::small_pair();
+        let poller = Poller::from_uring(Uring::open().unwrap());
+        sockets.poller = Some(poller.clone());
+        let tag = sockets.arm(key, true, 1).unwrap();
+        let message: Vec<_> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+        let mut sent = 0;
+        let mut received = vec![0; message.len()];
+        while sent < message.len() {
+            let mut slot = poller
+                .queue_send(tag, &message[sent..sent + 1], &message[sent + 1..], true)
+                .unwrap();
+            let count = loop {
+                sockets.poll(10, |_| {}).unwrap();
+                if let Some(count) = slot.take_result() {
+                    break count;
+                }
+            };
+            assert!(count > 0);
+            if sent == 0 {
+                assert!((count as usize) < message.len());
+            }
+            let next = sent + count as usize;
+            peer.read_exact(&mut received[sent..next]).unwrap();
+            sent = next;
+        }
+        assert_eq!(received, message);
     }
 }
