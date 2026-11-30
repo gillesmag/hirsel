@@ -151,9 +151,8 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
         .spawn(move || {
             // SAFETY: the parent scheduler joins this worker before its execution leaves.
             let _scope = generation.map(|g| unsafe { crate::run_stop::ExecutionScope::enter(g) });
-            let mut job = job;
             // A thread's own run never leaves its dispatcher on a park.
-            let _ = job();
+            let _ = job.turn();
         })
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::raise(Stop::from_static(b"HostThreads")));
     UNIT_THREADS.with_borrow_mut(|threads| {

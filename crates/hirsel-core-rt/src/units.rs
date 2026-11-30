@@ -225,17 +225,31 @@ impl Unit {
         unsafe { &*self.execution.load(Ordering::Acquire) }
     }
 }
-/// A helper unit's body: each call is one turn of its run.
-pub(crate) type Job = Box<dyn FnMut() -> crate::tasks::Turn + Send>;
-/// A job whose whole body is one turn.
-pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
-    let mut body = Some(body);
-    Box::new(move || {
-        if let Some(body) = body.take() {
-            body();
+pub(crate) enum Job {
+    Host(Box<dyn FnOnce() + Send>),
+    Helper(crate::units_lang::HelperJob),
+    #[cfg(test)]
+    Turns(Box<dyn FnMut() -> crate::tasks::Turn + Send>),
+}
+impl Job {
+    pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
+        match self {
+            Self::Host(body) => {
+                body();
+                None
+            }
+            Self::Helper(helper) => helper.turn().map(|(job, at)| (Self::Helper(job), at)),
+            #[cfg(test)]
+            Self::Turns(mut body) => match body() {
+                crate::tasks::Turn::Parked(at) => Some((Self::Turns(body), at)),
+                crate::tasks::Turn::Done => None,
+            },
         }
-        crate::tasks::Turn::Done
-    })
+    }
+}
+
+pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
+    Job::Host(Box::new(body))
 }
 // SAFETY: the Cells are touched only by the one worker inside the unit;
 // entry and exit are ordered by the state word and the queue locks.
@@ -363,8 +377,8 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
         let u = &*(a as *const Unit);
         let _ = u.sanitizer.entered();
         let status = match u.job.take() {
-            Some(mut job) => {
-                if let crate::tasks::Turn::Parked(deadline) = job() {
+            Some(job) => {
+                if let Some((job, deadline)) = job.turn() {
                     // The run holds nothing on this stack: the worker takes
                     // it back and the next entry calls the job again.
                     u.job.set(Some(job));

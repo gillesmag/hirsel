@@ -690,10 +690,6 @@ fn helper_of(task: *mut tasks::Task) -> *mut HelperH {
     (task as usize & !1) as *mut HelperH
 }
 
-struct SendPtr<T>(T);
-// SAFETY: moved whole to the helper's thread.
-unsafe impl<T> Send for SendPtr<T> {}
-
 #[repr(C)]
 pub struct SpawnUnit {
     /// Null when refused: `Capacity { requested, available }`, x still the caller's.
@@ -812,7 +808,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
                 unit_pins.push(pin);
             }
         }
-        let mut job = helper_job(
+        let job = helper_job(
             spawn_payer.helper_pool(),
             hctx,
             data,
@@ -831,18 +827,9 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             steps,
             shared,
             tape,
+            unit_pins,
         );
-        let mut unit_pins = SendPtr(unit_pins);
-        // On the pool the helper is a unit beside its owner; without one it
-        // has a thread of its own.
-        let start: crate::units::Job = Box::new(move || {
-            let turn = job();
-            if matches!(turn, tasks::Turn::Done) {
-                unit_pins.0.clear();
-            }
-            turn
-        });
-        crate::units::spawn_language_job(start);
+        crate::units::spawn_language_job(job);
         SpawnUnit {
             task,
             requested: 0,
@@ -853,6 +840,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
 }
 
 mod helper;
+pub(crate) use helper::HelperJob;
 use helper::helper_job;
 
 /// Consume an ended helper. A join delivers the result or the cause chain.

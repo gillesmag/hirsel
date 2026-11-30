@@ -72,7 +72,7 @@ fn run_directory_case() {
             );
         }
         assert!(matches!(
-            spawn_job(Box::new(|| panic!("the refused helper ran"))),
+            spawn_job(crate::units::one_turn(|| panic!("the refused helper ran"))),
             Err(SpawnErr::Exhausted { live, max_units, physical })
                 if live == capacity as usize && max_units == capacity && physical == (capacity == 64)
         ));

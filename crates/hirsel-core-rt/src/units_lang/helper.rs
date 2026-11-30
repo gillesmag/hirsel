@@ -3,7 +3,8 @@ use super::*;
 
 /// A helper Unit between turns: everything its run points into, at fixed
 /// addresses, so the Unit holds no stack while its run waits (PACK-18).
-pub(super) struct Helper {
+pub(crate) struct Helper {
+    _pins: Vec<hirsel_rt_kernel::code::CodePin>,
     context: Box<Context>,
     files: *mut hirsel_core_net::Sockets,
     lu: Box<LangUnit>,
@@ -15,8 +16,37 @@ pub(super) struct Helper {
     tape: TapeHelper,
 }
 
-/// A helper's body as a pooled Unit's job: the first turn makes the run, and
-/// each turn dispatches it until it ends or waits with no stack held.
+pub(crate) struct Launch {
+    pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
+    hctx: Box<UnitCtx>,
+    data: Vec<u8>,
+    sockets: Option<CrossingSockets>,
+    xb: u64,
+    xo: Vec<[u64; 4]>,
+    rb: u64,
+    ro: Vec<[u64; 4]>,
+    run: *const hirsel_rt_kernel::process::Config,
+    foreign: *const std::ffi::c_void,
+    map_keys: hirsel_rt_kernel::MapKeys,
+    registry: hirsel_rt_kernel::unit::files::Grants,
+    body: Body,
+    layout: TaskLayout,
+    n: u64,
+    steps: Option<u64>,
+    shared: Arc<HelperShared>,
+    tape: TapeHelper,
+    pins: Vec<hirsel_rt_kernel::code::CodePin>,
+}
+
+pub(crate) enum HelperJob {
+    Launch(Box<Launch>),
+    Running(Box<Helper>),
+}
+
+// SAFETY: a launch transfers its captures to one worker; the Unit's claim
+// grants that worker exclusive access to its run across a turn.
+unsafe impl Send for HelperJob {}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn helper_job(
     pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
@@ -37,95 +67,99 @@ pub(super) fn helper_job(
     steps: Option<u64>,
     shared: Arc<HelperShared>,
     tape: TapeHelper,
-) -> impl FnMut() -> tasks::Turn + Send {
-    // The launch inputs live only until the first turn copies them into the root.
-    let mut start = Some(Box::new(SendPtr((
-        pool, hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body, layout,
-        n, steps, shared, tape,
-    ))));
-    let mut live: Option<SendPtr<Helper>> = None;
-    let mut turn = move |vacate, heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>| {
-        if let Some(start) = start.take() {
-            let SendPtr((
-                pool,
-                hctx,
-                data,
-                sockets,
-                xb,
-                xo,
-                rb,
-                ro,
-                run,
-                foreign,
-                map_keys,
-                registry,
-                body,
-                layout,
-                n,
-                steps,
-                shared,
-                tape,
-            )) = *start;
-            let Some(helper) = helper_begin(
-                pool, hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
-                layout, n, steps, shared, tape, heap,
-            ) else {
-                return tasks::Turn::Done;
-            };
-            live = Some(SendPtr(helper));
-        } else if let Some(heap) = heap {
-            // SAFETY: the previous turn detached all contexts before returning.
-            unsafe { live.as_mut().unwrap().0.run.bind_helper_heap(Some(heap)) };
-        }
-        // SAFETY: only the worker inside this Unit runs its job.
-        let turn = unsafe { live.as_mut().unwrap().0.run.turn(vacate) };
-        match turn {
-            tasks::Turn::Parked(_) => unsafe {
-                live.as_mut().unwrap().0.run.bind_helper_heap(None);
-            },
-            tasks::Turn::Done => helper_end(live.take().unwrap().0),
-        }
-        turn
-    };
-    move || {
+    pins: Vec<hirsel_rt_kernel::code::CodePin>,
+) -> crate::units::Job {
+    crate::units::Job::Helper(HelperJob::Launch(Box::new(Launch {
+        pool,
+        hctx,
+        data,
+        sockets,
+        xb,
+        xo,
+        rb,
+        ro,
+        run,
+        foreign,
+        map_keys,
+        registry,
+        body,
+        layout,
+        n,
+        steps,
+        shared,
+        tape,
+        pins,
+    })))
+}
+
+impl HelperJob {
+    pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
         if crate::units::running().is_some() {
             let stock = &crate::run_stop::current_execution().unwrap().helper_heaps;
-            // SAFETY: the helper detaches every context or finishes it before returning.
-            unsafe { stock.with_heap(crate::units::pool().w, |heap| turn(true, Some(heap))) }
+            // SAFETY: this turn detaches every context or finishes the run.
+            unsafe { stock.with_heap(crate::units::pool().w, |heap| self.dispatch(Some(heap))) }
         } else {
             match tasks::OwnThread::enter() {
-                Ok(_thread) => turn(false, None),
+                Ok(_thread) => self.dispatch(None),
                 Err(stop) => {
                     hirsel_rt_kernel::run_stop::record(stop);
-                    tasks::Turn::Done
+                    None
                 }
+            }
+        }
+    }
+
+    fn dispatch(
+        self,
+        heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
+    ) -> Option<(Self, Option<u64>)> {
+        let mut helper = match self {
+            Self::Launch(launch) => Box::new(helper_begin(*launch, heap)?),
+            Self::Running(mut helper) => {
+                // SAFETY: the previous worker released the Unit after detaching its heap.
+                unsafe { helper.run.bind_helper_heap(heap) };
+                helper
+            }
+        };
+        // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
+        match unsafe { helper.run.turn(heap.is_some()) } {
+            tasks::Turn::Parked(deadline) => {
+                unsafe { helper.run.bind_helper_heap(None) };
+                Some((Self::Running(helper), deadline))
+            }
+            tasks::Turn::Done => {
+                helper_end(*helper);
+                None
             }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn helper_begin(
-    pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
-    hctx: Box<UnitCtx>,
-    data: Vec<u8>,
-    sockets: Option<CrossingSockets>,
-    xb: u64,
-    xo: Vec<[u64; 4]>,
-    rb: u64,
-    ro: Vec<[u64; 4]>,
-    run: *const hirsel_rt_kernel::process::Config,
-    foreign: *const std::ffi::c_void,
-    map_keys: hirsel_rt_kernel::MapKeys,
-    registry: hirsel_rt_kernel::unit::files::Grants,
-    body: Body,
-    layout: TaskLayout,
-    n: u64,
-    steps: Option<u64>,
-    shared: Arc<HelperShared>,
-    tape: TapeHelper,
+fn helper_begin(
+    launch: Launch,
     heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
 ) -> Option<Helper> {
+    let Launch {
+        pool,
+        hctx,
+        data,
+        sockets,
+        xb,
+        xo,
+        rb,
+        ro,
+        run,
+        foreign,
+        map_keys,
+        registry,
+        body,
+        layout,
+        n,
+        steps,
+        shared,
+        tape,
+        pins,
+    } = launch;
     // SAFETY: this Unit owns the helper's context and run for its life.
     unsafe {
         // The task record and primary cell are the owner's (outside n).
@@ -195,6 +229,7 @@ pub(super) fn helper_begin(
             }
         };
         Some(Helper {
+            _pins: pins,
             context,
             files,
             lu,
@@ -210,6 +245,7 @@ pub(super) fn helper_begin(
 
 pub(super) fn helper_end(helper: Helper) {
     let Helper {
+        _pins,
         mut context,
         files,
         mut lu,
