@@ -474,7 +474,6 @@ def _rust_test_impl(ctx):
     inputs += list(tools.values())
     env = {
         "HIRSEL_TEST_CWD": ctx.attrs.cwd,
-        "HIRSEL_VALIDATE_STAGES": "1",
         "HIRSEL_TEST_TMPDIR": TEST_TMPDIR,
         "HIRSEL_SCRATCH_OWNER": cmd_args(ctx.attrs._scratch_owner),
         # The same effective request as the executor, including focus mode.
@@ -512,11 +511,6 @@ def _rust_test_impl(ctx):
         env["HIRSEL_TEST_POOL"] = "1"
         env["HIRSEL_TEST_REPORTER"] = cmd_args(ctx.attrs._test_reporter)
     command = cmd_args(ctx.attrs._launcher, ctx.attrs.harness[RunInfo], ctx.attrs.args, hidden = inputs)
-    if ctx.attrs.fixture_output:
-        fixture = ctx.actions.declare_output("fixture", dir = True)
-        env["HIRSEL_REPLAY_FIXTURE_OUT"] = cmd_args(fixture.as_output())
-        ctx.actions.run(command, env = env, category = "deadline_replay_fixture")
-        return [DefaultInfo(default_output = fixture)]
     # Inputs can be built independently of running the test.
     sub_targets = {"inputs": [DefaultInfo(default_output = ctx.attrs.harness[DefaultInfo].default_outputs[0],
                                           other_outputs = inputs)]}
@@ -550,7 +544,6 @@ _rust_test = rule(
         # Environment variables naming input files.
         "files_env": attrs.dict(attrs.string(), attrs.source(), default = {}),
         "extra_env": attrs.dict(attrs.string(), attrs.string(), default = {}),
-        "fixture_output": attrs.bool(default = False),
         "data": attrs.list(attrs.source(), default = []),
         "harness": attrs.transition_dep(cfg = "root//tools/buck2:test_tool_transition", providers = [RunInfo]),
         "labels": attrs.list(attrs.string(), default = []),

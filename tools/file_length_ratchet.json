@@ -120,11 +120,6 @@
   "crates/hirsel-core-driver/src/reach.rs": {
     "lines": 1136
   },
-  "crates/hirsel-core-driver/src/recipe_native.rs": {
-    "lines": 1702,
-    "raise_revision": 10,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
-  },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
     "lines": 2678,
     "raise_revision": 5,
