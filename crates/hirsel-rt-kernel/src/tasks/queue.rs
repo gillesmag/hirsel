@@ -33,6 +33,8 @@ impl TestChooser {
 pub trait ReadyLinks<K> {
     fn next(&self, key: K) -> Option<K>;
     fn set_next(&mut self, key: K, next: Option<K>);
+    /// Read and clear `key`'s next link with one lookup.
+    fn take_next(&mut self, key: K) -> Option<K>;
 }
 
 struct Fifo<K> {
@@ -45,6 +47,31 @@ impl<K> Fifo<K> {
         head: None,
         tail: None,
     };
+}
+
+impl<K: Copy + Eq> Fifo<K> {
+    /// Unlink `selected` if this FIFO holds it.
+    fn unlink(&mut self, links: &mut impl ReadyLinks<K>, selected: K) -> bool {
+        let mut previous = None;
+        let mut key = self.head;
+        while let Some(current) = key {
+            if current == selected {
+                let next = links.take_next(current);
+                if let Some(before) = previous {
+                    links.set_next(before, next);
+                } else {
+                    self.head = next;
+                }
+                if next.is_none() {
+                    self.tail = previous;
+                }
+                return true;
+            }
+            previous = key;
+            key = links.next(current);
+        }
+        false
+    }
 }
 
 pub struct ReadyQueues<K> {
@@ -110,27 +137,8 @@ impl<K: Copy + Eq> ReadyQueues<K> {
     }
 
     pub fn remove(&mut self, links: &mut impl ReadyLinks<K>, selected: K) {
-        for queue in [&mut self.current, &mut self.deferred] {
-            let mut previous = None;
-            let mut key = queue.head;
-            while let Some(current) = key {
-                let next = links.next(current);
-                if current == selected {
-                    if let Some(before) = previous {
-                        links.set_next(before, next);
-                    } else {
-                        queue.head = next;
-                    }
-                    if next.is_none() {
-                        queue.tail = previous;
-                    }
-                    links.set_next(current, None);
-                    return;
-                }
-                previous = key;
-                key = next;
-            }
+        if !self.current.unlink(links, selected) && !self.deferred.unlink(links, selected) {
+            unreachable!("ready task has lost its queue");
         }
-        unreachable!("ready task has lost its queue");
     }
 }

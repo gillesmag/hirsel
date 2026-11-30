@@ -388,6 +388,11 @@ impl crate::tasks::queue::ReadyLinks<TaskKey> for MountedDirectory {
             debug_assert!(next.is_none());
         }
     }
+    fn take_next(&mut self, key: TaskKey) -> Option<TaskKey> {
+        // SAFETY: only the dispatcher changes scheduling links.
+        self.links(key)
+            .and_then(|mut links| unsafe { links.as_mut().ready_next.take() })
+    }
 }
 
 impl Task {
