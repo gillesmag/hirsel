@@ -136,7 +136,7 @@ fn linux_c_results_execute_with_mixed_fields_padding_and_hfas() -> std::result::
                 &mut text,
                 &mut items,
             );
-            let incoming = e.native_call(&format!("produce_{i}"), &fields, &[ptr(CONTEXT)]);
+            let incoming = e.call_c_symbol(&format!("produce_{i}"), &fields, &[ptr(CONTEXT)]);
             let values = incoming
                 .iter()
                 .zip(&fields)

@@ -67,7 +67,15 @@ impl FunctionEmitter<'_> {
         results: &[Ty],
         args: &[CArg],
     ) -> Vec<Value> {
-        let name = name.name();
+        self.call_c_symbol(name.name(), results, args)
+    }
+
+    pub(super) fn call_c_symbol(
+        &mut self,
+        name: &str,
+        results: &[Ty],
+        args: &[CArg],
+    ) -> Vec<Value> {
         let abi = abi::Return::on_target(self.abi.target, results);
         let args: Vec<CArg> = args
             .iter()
