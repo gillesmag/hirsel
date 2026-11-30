@@ -1,5 +1,7 @@
 // Fixture client over the same wsock machines as the server. The HTTP challenge,
 // response checks, read-ahead tail and fresh client masks belong to std.wsock.
+pub type ConnectError: send = Transport(std.wsock.Error) | SubjectTooLong(u64, u64)
+
 pub type RoomState: shareable + send {
     value: Option[Bytes]
 }
@@ -243,7 +245,7 @@ pub fn wants(keys: List[Bytes]) -> List[runner.Want] {
 }
 
 pub fn connect(tasks: Tasks, n: Net, address: Addr, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn, std.wsock.Error] waits {
+    take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn, ConnectError] waits {
     connect_for(tasks, n, address, c, random, keys, take token, config, 5000u64, 5000u64)
 }
 
@@ -323,23 +325,25 @@ type Greeting {
 }
 
 fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], within_ms: u64,
-    mut greeting: Greeting) -> Result[Opened, std.wsock.Error] waits {
+    mut greeting: Greeting) -> Result[Opened, ConnectError] waits {
     let (take connected, until) = match d.route {
         Tcp(n, address, authority) => {
             let until = within(d.clock, within_ms)
-            let socket = host.connect(n, address, until) ?=> Network
+            let socket = host.connect(n, address, until) ?=> |e| Transport(Network(e))
             let mut config: std.wsock.Config = clone(d.socket)
             config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
-            (std.wsock.client(take socket, authority, config, d.clock, d.random)?, until)
+            (std.wsock.client(take socket, authority, config, d.clock, d.random) ?=> Transport,
+                until)
         },
-        InProcess(dialer) => (std.wsock.local_client(dialer, d.socket, d.clock, d.random)?, Never),
+        InProcess(dialer) => (std.wsock.local_client(dialer, d.socket, d.clock,
+            d.random) ?=> Transport, Never),
     }
     greet(take connected, d.clock, d.random, keys, take token, until, mut greeting)
 }
 
 pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[Opened,
-    std.wsock.Error] waits {
+    ConnectError] waits {
     let dest = Destination(route: Tcp(n, address, clone(authority)), clock: c, random,
         socket: clone(config), within_ms, idle_ms: config.idle_ms)
     let mut greeting = Greeting(welcomed: false, close_code: None)
@@ -348,14 +352,14 @@ pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, k
 
 fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
-    std.wsock.Error] waits {
-    let connected = std.wsock.client(take socket, authority, config, c, random)?
+    ConnectError] waits {
+    let connected = std.wsock.client(take socket, authority, config, c, random) ?=> Transport
     let mut greeting = Greeting(welcomed: false, close_code: None)
     greet(take connected, c, random, keys, take token, until, mut greeting)
 }
 
 pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, std.wsock.Error] waits {
+    take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, ConnectError] waits {
     let dest = Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock: c, random,
         socket: clone(config), within_ms: config.hello_ms, idle_ms: NO_IDLE_MS)
     let mut greeting = Greeting(welcomed: false, close_code: None)
@@ -364,7 +368,7 @@ pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[
 
 fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], until: Until, mut greeting: Greeting) -> Result[Opened,
-    std.wsock.Error] waits {
+    ConnectError] waits {
     let std.wsock.Connected(reader: take input, writer: take output, outgoing: take outgoing,
         timers: _) = take connected
     let mut r = take input
@@ -374,18 +378,19 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let hello: runner.Frame = Hello(take token, wants(keys), IDLE_WINDOW)
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, hello, mut b))
-    send(mut w, mut out, 2u8, b, c)?
+    send(mut w, mut out, 2u8, b, c) ?=> Transport
     let (take who, keyed_ms, wire_epoch, initial_grant, maximum) = match read_frame(mut r, mut w,
-        mut out, c, until, mut greeting.close_code)? {
+        mut out, c, until, mut greeting.close_code) ?=> Transport {
         Welcome(take p, epoch, credit, frame_bound, _, _, _, _, now_ms, _) => (take p, now_ms,
             epoch, credit, frame_bound),
-        _ => return Error(Protocol(1008u16))
+        SubjectTooLong(limit, actual) => return Error(SubjectTooLong(limit, actual)),
+        _ => return Error(Transport(Protocol(1008u16)))
     }
     greeting.welcomed = true
     for _ in keys {
-        match read_frame(mut r, mut w, mut out, c, until, mut greeting.close_code)? {
+        match read_frame(mut r, mut w, mut out, c, until, mut greeting.close_code) ?=> Transport {
             Placed(_) => (),
-            _ => return Error(Protocol(1008u16))
+            _ => return Error(Transport(Protocol(1008u16)))
         }
     }
     Ok((take r, take w, take out, take who, mint_stream(random, keyed_ms), ClientWindow(
@@ -395,32 +400,32 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
 
 pub fn connect_for(tasks: Tasks, n: Net, address: Addr, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config, within_ms: u64, idle_ms: u64) -> Result[
-    Conn, std.wsock.Error] waits {
+    Conn, ConnectError] waits {
     let until = within(c, within_ms)
     let socket = match host.connect(n, address, until) {
         Ok(take s) => take s,
-        Error(e) => return Error(Network(e))
+        Error(e) => return Error(Transport(Network(e)))
     }
     connect_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
 }
 
 pub fn connect_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Random, keys: List[
     Bytes], take token: Option[Bytes], config: std.wsock.Config, until: Until, idle_ms: u64) ->
-    Result[Conn, std.wsock.Error] waits {
+    Result[Conn, ConnectError] waits {
     let made = open_socket(take socket, string.as_bytes("127.0.0.1"), c, random, keys, take token,
         config, until)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
-    conn_over(tasks, take made, c, idle_ms, false, mut mailbox)
+    Ok(conn_over(tasks, take made, c, idle_ms, false, mut mailbox) ?=> Transport)
 }
 
 /// `connect_socket` on an in-process place, through its dial client. Its reads have no
 /// idle bound (`open_dial`), so it takes none.
 pub fn connect_dial(tasks: Tasks, dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[
     Bytes], take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn,
-    std.wsock.Error] waits {
+    ConnectError] waits {
     let made = open_dial(dialer, c, random, keys, take token, config)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
-    conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox)
+    Ok(conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox) ?=> Transport)
 }
 
 // The idle bound of an in-process connection's reads: none, as CONC-17 has no timed receive.
@@ -584,7 +589,7 @@ pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock
     take session_wire: Option[runner.BindGrant[G]], head: Sender[runner.HeadInput],
     post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
     runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64, n_session: u64) ->
-    Result[(Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
+    Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
@@ -600,19 +605,19 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
     runner.CallGrant[G]], head: Sender[runner.HeadInput], post: runner.PublisherPost,
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]], keys: List[
     Bytes], take token: Option[Bytes], config: runner.WireConfig, n_session: u64) -> Result[(Conn,
-    Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
+    Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let (l, address) = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 16u16) {
         Ok(take sockets) => take sockets,
-        Error(e) => return Error(Network(e))
+        Error(e) => return Error(Transport(Network(e)))
     }
     let until = deadline(c)
     let client = match host.connect(n, address, until) {
         Ok(take s) => take s,
-        Error(e) => return Error(Network(e))
+        Error(e) => return Error(Transport(Network(e)))
     }
     let peer = match net.local_addr(client) {
         Ok(a) => a,
-        Error(e) => return Error(Network(e))
+        Error(e) => return Error(Transport(Network(e)))
     }
     let seed = Server(listener: take l, peer: peer, tasks: tasks, clock: c, random: random,
         wire: take session_wire, grants: take grants, head: channel.sender(head),
@@ -624,9 +629,9 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
         Ok(take cn) => Ok((take cn, take h)),
         Error(e) => {
             task.cancel(mut h);
-            match task.join(take h) {
-                Ok(Error(take server_error)) => Error(take server_error),
-                _ => Error(e),
+            match (e, task.join(take h)) {
+                (Transport(_), Ok(Error(take server_error))) => Error(Transport(take server_error)),
+                (problem, _) => Error(problem),
             }
         },
     }

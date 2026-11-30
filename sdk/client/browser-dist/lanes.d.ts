@@ -46,6 +46,7 @@ export interface Completion {
     http?: HttpReply;
     deliveryVersion?: bigint;
 }
+export declare function rejectLaneCall(lane: Lane, error: Error): void;
 export declare function resolveBinding(wants: readonly Want[], kinds: readonly EntryKind[], want: Want): Binding | undefined;
 export declare function loadLanes(options: Options, wants: Want[], kinds: readonly EntryKind[], leased: Array<[string, Lease]>): Promise<{
     state: Installation;

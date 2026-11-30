@@ -534,9 +534,10 @@ pub fn bind(g: Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.Bi
         return Error(Rejected)
     }
     let size = string.byte_len(sub)
-    if size == 0u64 || size > runner.SUBJECT_MAX {
+    if size == 0u64 {
         return Error(Rejected)
     }
+    runner.check_subject_length(size)?
     let Some(end_s) = int.checked_add(exp, s.issuer.leeway_s) else {
         return Error(Rejected)
     }

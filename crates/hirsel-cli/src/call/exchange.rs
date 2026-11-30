@@ -48,6 +48,24 @@ pub(super) struct Placed<'a> {
     timeout: Duration,
 }
 
+#[derive(Debug)]
+struct SubjectTooLong {
+    limit: u64,
+    actual: u64,
+}
+
+impl std::fmt::Display for SubjectTooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Caller subject is {} bytes, limit is {}",
+            self.actual, self.limit
+        )
+    }
+}
+
+impl std::error::Error for SubjectTooLong {}
+
 impl<'a> EntryRequest<'a> {
     pub fn place(&self, item_bytes: u32) -> Result<Placed<'a>, Error> {
         let entry = self.entry;
@@ -70,6 +88,14 @@ impl<'a> EntryRequest<'a> {
         }
         session.send(0x2, &encode(self.frame, &hello)?)?;
         let welcome = receive(&mut session, self.frame)?;
+        if welcome["tag"] == "SubjectTooLong" {
+            let counts = &welcome["values"];
+            return Err(SubjectTooLong {
+                limit: counts[0].as_u64().ok_or("missing subject limit")?,
+                actual: counts[1].as_u64().ok_or("missing subject length")?,
+            }
+            .into());
+        }
         if welcome["tag"] != "Welcome" {
             return Err(format!("expected Welcome, received {}", welcome["tag"]).into());
         }

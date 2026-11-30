@@ -125,6 +125,8 @@ def vectors():
           'Credit tag, epoch and cumulative grant')
     frame('window_refused', 'WindowRefused(9u64, 513u32, 512u32)', pack('<IQII', 14, 9, 513, 512),
           'WindowRefused tag, epoch, head bytes and maximum bytes')
+    frame('subject_too_long', 'SubjectTooLong(64u64, 71u64)', pack('<IQQ', 15, 64, 71),
+          'SubjectTooLong tag, limit and actual byte count', True)
     for name, value, payload in entries:
         frame('placed_' + name, f'Placed({value})', u32(5) + payload, 'Placed tag and Entry bytes')
 

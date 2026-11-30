@@ -264,6 +264,15 @@ pub fn law_frame_vectors() -> bool {
         "82140e00000009000000000000000102000000020000")) {
         return false
     }
+    // subject_too_long: SubjectTooLong tag, limit and actual byte count
+    let c_subject_too_long: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_subject_too_long, SubjectTooLong(64u64, 71u64), b(
+        "0f00000040000000000000004700000000000000")) {
+        return false
+    }
+    if !wire(out, SubjectTooLong(64u64, 71u64), b("82140f00000040000000000000004700000000000000")) {
+        return false
+    }
     // placed_ready: Placed tag and Entry bytes
     let c_placed_ready: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_placed_ready, Placed(Ready(0x01020304u32)), b("050000000000000004030201")) {

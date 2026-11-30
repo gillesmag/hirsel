@@ -15,7 +15,7 @@ fn expiring_caller(_seed: (), credential: Bytes) -> Result[runner.BoundCaller, r
 }
 
 fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
-    std.wsock.Error] waits {
+    wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
     let binding = runner.grant_binds_of(binds, runner.wire(code.describe(expiring_caller), 4096u64,
         65536u64))
@@ -38,10 +38,10 @@ fn expiring_hold_caller(_g: ExpiryHold, credential: Bytes) -> Result[runner.Boun
 // Hello with 1008; one a millisecond later binds.
 fn drive_expiry_at_bind(take job: Expiring) -> () waits {
     let Expiring(d: take d, hand: _) = take job
-    if let Error(Protocol(1008u16)) = expiring_pair(d, 9u8) {} else {
+    if let Error(Transport(Protocol(1008u16))) = expiring_pair(d, 9u8) {} else {
         fail("bind_expiry: an expired binding was accepted")
     }
-    if let Error(Protocol(1008u16)) = expiring_pair(d, 10u8) {} else {
+    if let Error(Transport(Protocol(1008u16))) = expiring_pair(d, 10u8) {} else {
         fail("bind_expiry: a binding expiring at the wall was accepted")
     }
     let (take wire, take session) = paired(expiring_pair(d, 11u8))

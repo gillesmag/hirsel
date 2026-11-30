@@ -1,6 +1,6 @@
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
     | LocallyUnknown | Decode(std.codec.DecodeError) | Full(Capacity) | ConnectDenied
-    | ConnectUnavailable | Unbound | CallerChanged
+    | ConnectUnavailable | Unbound | CallerChanged | SubjectTooLong(u64, u64)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -203,6 +203,7 @@ fn open_error(take e: wire_client.OpenError) -> CallError {
     match e {
         Unbound => Unbound,
         Fenced => CallerChanged,
+        SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
         Transport(Protocol(4403u16)) => ConnectDenied,
         Transport(Protocol(1013u16)) => ConnectUnavailable,
         Transport(Http(503u16)) => ConnectUnavailable,

@@ -336,6 +336,32 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.notDeepEqual(h.server.calls[0].frame.stream,reopened.server.calls[0].frame.stream);
     assert.deepEqual(store.byValue,new Map([[21,1],[22,1]]));
   };
+  tests.subject_length_refused_over_http=async()=>{
+    let posts=0, refuse=true;
+    const http={url:'https://scripted.invalid',fetch:async(_url,request)=>{
+      posts++;
+      if (!refuse) return new Response('{"saved":true}',{status:200,headers:{'Idempotent-Outcome':'committed'}});
+      const key=request.headers.get('Idempotency-Key');
+      return new Response('{"refused":"subject_too_long","limit":64,"actual":65}',{
+        status:400,headers:{'Hirsel-Refused':`subject_too_long;key=${key}`},
+      });
+    }};
+    const h=await setup(new Memory(),{http});await ready(h);
+    const refused=error=>error instanceof runtime.SubjectTooLong && error.limit===64n && error.actual===65n;
+    await assert.rejects(h.client.callHttp(want,{path:'/.hirsel/op/put',body:'"X"'}),refused);
+    const sub=h.client.httpSubscribe(http,{method:'GET',okStatus:200},{path:'/subscribe'},{});
+    await assert.rejects(sub.done,refused);
+    await h.time.advance(120000);
+    assert.equal(posts,2);
+    refuse=false;
+    const fresh=await h.client.callHttp(want,{path:'/.hirsel/op/put',body:'"Y"'});
+    assert.equal(fresh.tag,'Returned');
+    assert.equal(posts,3);
+    await h.client.close();
+    const reopened=await setup(h.storage,{http});await ready(reopened);
+    await reopened.time.advance(120000);
+    assert.equal(posts,3,'reopening storage must not resend a subject length refusal');
+  };
   tests.first_marked_410_can_hide_an_upstream_retry=async()=>{
     let posts=0,effects=0;
     const http={url:'https://scripted.invalid',fetch:async(_url,request)=>{
@@ -669,6 +695,21 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       h.server.onHello=undefined;h.client.reconnect();await ready(h);
       assert.equal(h.client.state,'Ready');h.server.check();
     }
+  };
+  tests.subject_length_refused_before_welcome=async()=>{
+    const h=await setup(undefined,{prepare:server=>{
+      server.welcome=false;
+    }});
+    const socket=h.server.sockets[0];
+    h.server.emit(socket,{tag:'SubjectTooLong',values:[64n,71n]});
+    queueMicrotask(()=>h.server.close(socket,1008));
+    const refused=error=>error instanceof runtime.SubjectTooLong && error.limit===64n && error.actual===71n;
+    await assert.rejects(h.client.whenReady(),refused);
+    await assert.rejects(h.client.call(want,bytes(7),x=>x),refused);
+    await h.time.advance(120000);
+    assert.equal(h.server.sockets.length,1);
+    assert.equal(h.server.calls.length,0);
+    h.server.check();
   };
   tests.connect_denied_before_welcome=async()=>{
     const c=source();

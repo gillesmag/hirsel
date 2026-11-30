@@ -156,7 +156,7 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
     let context = match bind_http(state.wire, http_credential(req), list.new(), state.random,
         state.clock, state.tasks, deadline, state.budget, route.arg_max) {
         Ok(take identity) => take identity,
-        Error(take problem) => return Ok(Reply(http_binding_error(take problem,
+        Error(take problem) => return Ok(Reply(http_binding_error(req, false, take problem,
             state.routes.policy)?)),
     }
     let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {

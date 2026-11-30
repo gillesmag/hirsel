@@ -32,6 +32,15 @@ export class ClientError extends Error {
         this.name = 'ClientError';
     }
 }
+export class SubjectTooLong extends ClientError {
+    limit;
+    actual;
+    constructor(limit, actual) {
+        super('SubjectTooLong');
+        this.limit = limit;
+        this.actual = actual;
+    }
+}
 export class WindowRefused extends ClientError {
     head;
     max;
@@ -40,6 +49,11 @@ export class WindowRefused extends ClientError {
         this.head = head;
         this.max = max;
     }
+}
+export function connectionError(phase, code) {
+    return phase.tag === 'SubjectTooLong'
+        ? new SubjectTooLong(phase.limit, phase.actual)
+        : new ClientError(code);
 }
 export function compareIdentity(options, actual) {
     const expected = options.identity;

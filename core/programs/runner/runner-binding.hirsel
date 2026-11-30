@@ -80,7 +80,10 @@ fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64
         }
     }
     match take result {
-        Ok(Ok(take given)) if given.binding.caller.issuer != 1u8 => Ok(take given),
+        Ok(Ok(take given)) if given.binding.caller.issuer != 1u8 => {
+            check_subject_length(list.len(given.binding.caller.subject))?
+            Ok(take given)
+        },
         Ok(Error(why)) => Error(why),
         _ => Error(Rejected),
     }
@@ -449,8 +452,8 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made:
     embed_on_result(launch, take funded)
 }
 
-pub type HttpBindError: send = RejectedCredential | BindingUnavailable | BindingDeadline
-    | BindingCapacity | BindMintFailed(Fault)
+pub type HttpBindError: send = BindingRefused(BindRefusal) | BindingDeadline | BindingCapacity
+    | BindMintFailed(Fault)
 
 type HttpBindingResult: send = Bound(Result[LiveBinding, BindRefusal]) | BindingExpired
 
@@ -514,11 +517,10 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
                 context.guard = take guard
                 Ok(take context)
             },
-            Error(Rejected) => Error(RejectedCredential),
-            Error(Unavailable) => Error(BindingUnavailable),
+            Error(why) => Error(BindingRefused(why)),
         },
         Ok(BindingExpired) => Error(BindingDeadline),
-        _ => Error(RejectedCredential),
+        _ => Error(BindingRefused(Rejected)),
     }
 }
 
@@ -670,10 +672,6 @@ fn validate_admitted_call[G: send, H: shareable + inert + send](r: Registry[G, H
             return Error(take why)
         }
     }
-    let subject_size = list.len(a.caller.subject)
-    if subject_size > SUBJECT_MAX {
-        return Error(Budget(Room(requested: subject_size, available: SUBJECT_MAX)))
-    }
     Ok(end)
 }
 
@@ -751,7 +749,14 @@ pub type LiveBinding: send {
 type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller,
     BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits])
 
-pub type BindRefusal: codec + send = Rejected | Unavailable
+pub type BindRefusal: codec + send = Rejected | Unavailable | SubjectTooLong(u64, u64)
+
+pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
+    if actual > SUBJECT_MAX {
+        return Error(SubjectTooLong(SUBJECT_MAX, actual))
+    }
+    Ok(())
+}
 
 // A wire only binds. Its binding takes a view of a G that the place's bind
 // mint makes for each bind (RUNNER-SPEC v2.70 F4).

@@ -148,6 +148,10 @@ export function transition(phase, event, ctx) {
             if (!connected(phase))
                 break;
             const { frame } = event;
+            if (phase.tag === 'AwaitWelcome' && frame.tag === 'SubjectTooLong') {
+                const [limit, actual] = frame.values;
+                return change({ tag: 'SubjectTooLong', epoch: phase.epoch + 1, limit, actual }, ...teardown, { tag: 'State', state: 'SubjectTooLong' }, { tag: 'RejectReady', code: 'SubjectTooLong' }, { tag: 'RejectCalls', code: 'SubjectTooLong' });
+            }
             if (phase.tag === 'AwaitWelcome' && frame.tag === 'Welcome')
                 return change({ ...phase, tag: 'Binding' }, { tag: 'BindWelcome', frame });
             if ((phase.tag === 'Placing' || phase.tag === 'Ready') && frame.tag === 'Credit')

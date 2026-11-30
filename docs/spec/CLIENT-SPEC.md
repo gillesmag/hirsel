@@ -75,7 +75,7 @@ Runner rule 9 keeps a session's frame versions from decreasing. Several units ca
 
 A host that waits for repaired rows must match four things: the Place, its history, the principal and the live handle. It must also set a deadline. A successful Fate alone does not satisfy the wait.
 
-Recovery resends with the original authorized identity, position and arguments. A request mismatch has one form, Runner's `Refused(RequestMismatch)`, and the step has no local variant for it. A received `InDoubt` for a stored call is a protocol error. The step reports `LocallyUnknown` for sent work whose outcome can no longer be recovered. A new submission is a new intent.
+Recovery resends with the original authorized identity, position and arguments. A request mismatch has one form, Runner's `Refused(RequestMismatch)`, and the step has no local variant for it. A received `InDoubt` for a stored call is a protocol error. Before Welcome, `SubjectTooLong(limit, actual)` ends the attempt and reports both byte counts. The client keeps this refusal when the accompanying Close arrives and does not retry. The step reports `LocallyUnknown` for sent work whose outcome can no longer be recovered. A new submission is a new intent.
 
 ## 5. Room
 

@@ -1,6 +1,6 @@
 import {resolveSettings, type BoundSettings} from './client-api.js';
-import {ClientError, WindowRefused, compareIdentity, type EntryKind, type EventTransport, type Options, type State} from './client-api.js';
-export {ClientError, WindowRefused} from './client-api.js';
+import {ClientError, WindowRefused, compareIdentity, connectionError, type EntryKind, type EventTransport, type Options, type State} from './client-api.js';
+export {ClientError, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {CallTiming, EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
 import {defaultClock, listenForBrowserWake, type Clock, type Socket} from './browser.js';
 import {claimStream, recover, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream,
@@ -32,9 +32,9 @@ import type {Outcome, SubscriptionEnd} from './outcome.js';
 export type {Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want} from './protocol/frame.js';
 export type {Option, Codec} from './protocol/codec.js';
 export type {Outcome, SubscriptionEnd} from './outcome.js';
-import {armDeadline, buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, loadLanes, resolveBinding, settle, storedAnswers, takeCalls, timeCall, inspectOutcomes, waitingHttp,
+import {armDeadline, buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, loadLanes, rejectLaneCall, resolveBinding, settle, storedAnswers, takeCalls, timeCall, inspectOutcomes, waitingHttp,
   type Binding, type Completion, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
-import {credentialUsable, HttpAuthority, httpVerdict, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
+import {credentialUsable, HttpAuthority, httpVerdict, recordHttpRefusal, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
 const futureSlackMs = 300000n;
 const gone: Outcome<Uint8Array> = {tag: 'Failed', value: {tag: 'Gone'}};
@@ -177,7 +177,7 @@ export class Client implements EventTransport {
     this.state = state;
     this.httpAuthority.stateChanged(state);
     if (state !== 'CredentialNeeded' && !credentialUsable(state)) {
-      for (const call of this.calls) this.publications.reject(call, new ClientError(state));
+      for (const call of this.calls) this.publications.reject(call, connectionError(this.phase, state));
       this.calls.clear();
     }
     this.options.onState?.(state);
@@ -324,14 +324,9 @@ export class Client implements EventTransport {
         case 'ContinueFrame': this.subscriptions.flushRooms(); this.schedulePump(); break;
         case 'RejectReady':
           this.publications.end(scope);
-          this.readyReject(new ClientError(action.code)); break;
+          this.readyReject(connectionError(this.phase, action.code)); break;
         case 'RejectCalls':
-          for (const lane of this.lanes.values()) {
-            const call = lane.call;
-            if (!call) continue;
-            lane.call = undefined;
-                call.reject(new ClientError(action.code));
-          }
+          for (const lane of this.lanes.values()) rejectLaneCall(lane, connectionError(this.phase, action.code));
           break;
         case 'Finish':
           for (const lane of this.lanes.values()) if (lane.record.pending) this.finish(lane, {tag: action.outcome});
@@ -357,7 +352,9 @@ export class Client implements EventTransport {
       settle: frames => this.publications.receiveAdjacent(frames, epoch),
     });
     socket.onmessage = event => { if (current(this.phase, {epoch})) receive(event); };
-    socket.onclose = ({code}) => { void this.apply({tag: 'Lost', values: [attempt, code]}); };
+    socket.onclose = ({code}) => {
+      void this.enqueue(() => this.apply({tag: 'Lost', values: [attempt, code]}));
+    };
     // The Close event supplies the peer code, including 1006 for a refused handshake.
     socket.onerror = () => {};
   }
@@ -365,7 +362,7 @@ export class Client implements EventTransport {
     return this.run({tag: 'Incompatible', code, epoch});
   }
   reconnect(): void {
-    if (!canReconnect(this.phase)) throw new ClientError(this.state);
+    if (!canReconnect(this.phase)) throw connectionError(this.phase, this.state);
     void this.apply({tag: 'Host', value: {tag: 'Reconnect'}});
   }
   private async bindWelcome(frame: Extract<Frame, {tag: 'Welcome'}>, epoch: number, acquire: bigint): Promise<void> {
@@ -465,7 +462,7 @@ export class Client implements EventTransport {
     const {signal} = options ?? {};
     const intent = this.intentPrefix | ++this.nextIntent;
     if (signal?.aborted) return Object.assign(Promise.reject(signal.reason), {intent});
-    if (!credentialUsable(this.state)) return Object.assign(Promise.reject(new ClientError(this.state)), {intent});
+    if (!credentialUsable(this.state)) return Object.assign(Promise.reject(connectionError(this.phase, this.state)), {intent});
     const binding = http ? undefined : resolveBinding(this.wants, this.kinds, want);
     if (!http && !binding) return Object.assign(Promise.reject(new ClientError('UnknownWant')), {intent});
     const deadlineMs = options?.deadlineMs ?? (this.state === 'Ready' ? undefined : this.settings.deadlineMs);
@@ -816,15 +813,14 @@ export class Client implements EventTransport {
         await this.edit(lane, record => { record.pending = {...record.pending!, inflight: false}; });
         if (current(this.phase, {epoch})) await this.run({tag: 'CredentialLost', cause: 'HTTP 401'});
         return;
+      case 'SubjectTooLong':
       case 'ConnectDenied': {
-        // This request never reached dispatch. Leave the durable key available
-        // for an explicit new request, including when an older attempt is uncertain.
-        if (!await this.edit(lane, record => { record.pending = {...record.pending!, inflight: false}; })) return;
-        lane.connectDenied = true;
+        // Binding refused this delivery before dispatch. The subject refusal ends recovery.
+        if (!await this.edit(lane, record => recordHttpRefusal(record, verdict.tag === 'SubjectTooLong'))) return;
+        lane.connectDenied = verdict.tag === 'ConnectDenied';
         await this.run({tag: 'CallFinished', epoch, lane: lane.id});
-        const call = lane.call;
-        lane.call = undefined;
-        call?.reject(new ClientError('ConnectDenied'));
+        rejectLaneCall(lane, verdict.tag === 'SubjectTooLong' ? verdict.error : new ClientError('ConnectDenied'));
+        if (verdict.tag === 'SubjectTooLong' && lane.record.retired) await this.dropLane(lane);
         break;
       }
       case 'Committed': {

@@ -363,3 +363,67 @@ fn saw_lost(into: List[room_client.RoomIn[List[Bytes], Bytes]]) -> bool {
     }
     false
 }
+
+fn subject_law_source(size: u64) -> credential.Credential {
+    Provider(fn() -> Option[Bytes] {
+        Some(subject_law_token(size))
+    })
+}
+
+fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
+    let mut settings = room_law_settings(c, r, tasks, n, true)
+    settings.wire = Some(wire(code.describe(http_law_binding), 4096u64, 65536u64))
+    settings.grants = Some(ingress_fixture.bind_grants())
+    settings.max_sessions = 16u64
+    let socket: std.wsock.Config = clone(settings.session.socket)
+    let running = result.unwrap(fixture.start(take settings, 5000u64))
+    let address = option.unwrap(fixture.status(running).addr)
+    let keys = result.unwrap(fixture.entry_keys(code.describe(room_law_large_entries)))
+    for size in[0u64, 64u64, 65u64, 71u64, 255u64] {
+        let attempt = client.client_at(tasks, n, c, r, keys, socket, address, b"localhost",
+            subject_law_source(size), None, 5000u64)
+        match take attempt {
+            Ok(take attached) if size <= 64u64 => {
+                if list.len(client.bound_caller(attached).subject) != size {
+                    fail("native attach changed the Caller subject")
+                }
+                client.close(take attached)
+            },
+            Error(SubjectTooLong(64u64, actual)) if size > 64u64 && actual == size => (),
+            _ => fail("native attach did not return the expected subject length verdict"),
+        }
+        let mut dial = client_dial(tasks, n, c, r, running)
+        dial.credential = subject_law_source(size)
+        let attempt_room: Result[room_client.Membership[List[Bytes], Bytes],
+            room_client.RoomError] = room_client.join(take dial)
+        match take attempt_room {
+            Ok(take joined) if size <= 64u64 => {
+                let mut member = take joined
+                let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+                let mut seated = false
+                for _ in 0u64 .. 12u64 {
+                    if let Ok(true) = room_client.next(mut member, mut into) {} else {
+                        break
+                    }
+                    let roster = room_client.member(member)
+                    if let (Some(you), Some(_)) = (roster.you, roster.roster.revision) {
+                        for peer in roster.roster.peers {
+                            if peer.id == you && peer.caller.issuer == 2u8 && list.len(
+                                peer.caller.subject) == size {
+                                seated = true
+                            }
+                        }
+                        break
+                    }
+                }
+                if !seated {
+                    fail("Room did not seat the Caller with its original subject")
+                }
+                let _ = room_client.leave(take member)
+            },
+            Error(SubjectTooLong(64u64, actual)) if size > 64u64 && actual == size => (),
+            _ => fail("Room attach did not return the expected subject length verdict"),
+        }
+    }
+    let _ = result.unwrap(fixture.end(take running, 5000u64))
+}

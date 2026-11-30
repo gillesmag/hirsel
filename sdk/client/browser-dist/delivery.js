@@ -1,4 +1,4 @@
-import { ClientError } from './client-api.js';
+import { ClientError, SubjectTooLong } from './client-api.js';
 import { decimalU64, streamHex } from './persistence.js';
 export const authorization = (credential) => credential && Array.from(credential, b => String.fromCharCode(b)).join('');
 // One delivery of a pending HTTP operation under its idempotency key.
@@ -47,12 +47,37 @@ export function httpVerdict(reply, refusal) {
         return { tag: 'Refused', refusal: { tag: 'NoEntry' } };
     if (reply.status === 403 && refusal === 'not_allowed')
         return { tag: 'Refused', refusal: { tag: 'NotAllowed' } };
+    if (reply.status === 400 && refusal === 'subject_too_long') {
+        const error = subjectLengthError(reply.body);
+        if (error)
+            return { tag: 'SubjectTooLong', error };
+    }
     if (reply.status === 400 && refusal === 'malformed') {
         const kind = Number(/^\{"refused":"malformed","kind":([0-9]{1,10})\}$/.exec(reply.body)?.[1]);
         if (kind <= 0xffffffff)
             return { tag: 'Refused', refusal: { tag: 'Malformed', value: { kind, at: 0n } } };
     }
     return { tag: 'Retry', proven: false };
+}
+export function recordHttpRefusal(record, terminal) {
+    const pending = record.pending;
+    if (!pending)
+        return;
+    if (terminal && pending.untouched) {
+        delete record.pending;
+        return;
+    }
+    record.pending = { ...pending, inflight: false };
+    if (terminal)
+        record.retired = true;
+}
+export function subjectLengthError(body) {
+    const counts = /^\{"refused":"subject_too_long","limit":([0-9]+),"actual":([0-9]+)\}$/.exec(body);
+    if (!counts)
+        return;
+    const limit = decimalU64(counts[1]), actual = decimalU64(counts[2]);
+    if (limit !== undefined && actual !== undefined && actual > limit)
+        return new SubjectTooLong(limit, actual);
 }
 export const credentialUsable = (state) => state === 'Ready' || state === 'Connecting' || state === 'Backoff';
 export class HttpAuthority {

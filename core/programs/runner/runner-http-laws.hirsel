@@ -108,7 +108,51 @@ fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRef
         expired.expires_at_ms = Some(1000u64)
         return Ok(take expired)
     }
+    if let Some(subject) = subject_law_credential(credential) {
+        return Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+            expires_at_ms: None))
+    }
     ingress_fixture.caller((), credential)
+}
+
+fn subject_law_credential(credential: Bytes) -> Option[Bytes] {
+    if list.len(credential) == 0u64 || credential[0u64] != 0x3au8 {
+        return None
+    }
+    Some(clone(list.slice(credential, 1u64, list.len(credential))))
+}
+
+fn subject_law_token(size: u64) -> Bytes {
+    let mut token: Bytes = list.with_capacity(size + 1u64)
+    list.push(mut token, 0x3au8)
+    list.fill(mut token, size, 0x61u8)
+    take token
+}
+
+fn subject_law_claim(_seed: (), req: ClaimRequest) -> Result[Claimed, ()] {
+    let Some(header) = list.get(req.headers, 0u64) else {
+        return Error(())
+    }
+    let Some(take subject) = subject_law_credential(header.1) else {
+        return Error(())
+    }
+    Ok(Claimed(caller: store.Caller(issuer: 2u8, subject: take subject), key: b"subject"))
+}
+
+fn subject_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    http_law_place(mut reg)?
+    let mut fields: List[FieldSource] = list.new()
+    list.push(mut fields, FieldSource(field: "request", source: Body))
+    let mut headers: List[String] = list.new()
+    list.push(mut headers, "authorization")
+    let claim = Claim(f: code.describe(subject_law_claim), headers: take headers,
+        claim_bytes: 8192u64, claim_steps: DEFAULT_STEPS)
+    let key = http_law_key(reg.t.exported[0u64])
+    let binding = HttpBinding(op: "webhook", method: Post, path: "/webhook", entry: take key,
+        fields: take fields, mode: Keyed, ok_status: 200u16, error_status: 422u16,
+        body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
+    bind_keyed(mut reg, take binding, KeyedRule(claim: take claim, retention_ms: 10000u64,
+        keys_max: 4u64, principal_keys_max: 4u64))
 }
 
 // The law's binding with the unit bind mint `running` serves.
@@ -236,7 +280,7 @@ fn http_law_raw(req: std.http.Request, _scratch: Region, mut resp: std.http.Resp
     stop_grants(Some(take binds))
     let admit = match take bound_http {
         Ok(take context) => take context,
-        Error(RejectedCredential) => return http_law_reply(401u16, list.new(), false),
+        Error(BindingRefused(Rejected)) => return http_law_reply(401u16, list.new(), false),
         Error(_) => return http_law_reply(503u16, list.new(), false),
     }
     if ms == 0u32 {
@@ -276,28 +320,38 @@ type HttpLawIntake: send = Managed(std.http_front.Front) | Raw(Listener)
 type HttpLawServer: send {
     relay: Relay,
     intake: HttpLawIntake,
+    place: HttpOpPlace,
+    claim_mint: bool,
     clock: Clock,
     random: Random,
     tasks: Tasks
 }
 
 fn http_law_serve(take job: HttpLawServer) waits {
-    let HttpLawServer(relay: take endpoint, intake: take intake, clock, random, tasks) = take job
+    let HttpLawServer(relay: take endpoint, intake: take intake, place: definition, claim_mint,
+        clock, random, tasks) = take job
     let listener = match take intake {
         Raw(take listener) => take listener,
         Managed(take http_front) => {
-            let binds = ingress_fixture.bind_task(tasks)
-            let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
+            let mut grants: Grants[(), (), ()] = ingress_fixture.bind_grants()
+            if claim_mint {
+                grants.claim = Some(ingress_fixture.bind_mint())
+            }
+            let binds = grant_task(tasks, (), take grants)
+            let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
             let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
                 std.router.builder()
             let (take router, take prepared_routes) = result.unwrap(http_router(reg, None,
                 take builder))
             let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() ->
                 HttpConnection[(), HttpLawHandles] {
-                let registry_copy = result.unwrap(placed(code.describe(http_law_place),
-                    HTTP_LAW_PLACE_BYTES))
-                http_connection(take registry_copy, arc.share(prepared_routes), http_law_bind(
-                    binds), relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+                let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
+                let mut conn = http_connection(take registry_copy, arc.share(prepared_routes),
+                    http_law_bind(binds), relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+                if let Some(take claims) = grant_claims_of(binds) {
+                    http_grant_claims(mut conn, take claims)
+                }
+                take conn
             }
             result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_config(),
                 take router, 2097152u64, connection, None))
@@ -437,6 +491,7 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
 }
 
 type HttpLawCase: key + send = RawParity | RawRefusals | GeneratedParity | BindCodes
+    | SubjectLengths
 
 type HttpLawDrive: send {
     head: Sender[HeadInput],
@@ -450,13 +505,14 @@ type HttpLawDrive: send {
 }
 
 fn http_law_drive(take d: HttpLawDrive) waits {
-    let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
+    let definition = http_law_definition(d.case)
+    let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     let (take relay, take relay_task) = result.unwrap(start_relay(reg, d.head, d.publisher_out,
         d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
         arg_max: HTTP_LAW_ARG_MAX)))
     let (take listener, addr) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let generated = d.case == GeneratedParity || d.case == BindCodes
+    let generated = d.case == GeneratedParity || d.case == BindCodes || d.case == SubjectLengths
     let (take intake, take _owner): (HttpLawIntake, Option[LocalHttpFront]) = if generated {
         let (take http_front, take owner) = http_law_front(take listener, d.tasks, d.clock,
             http_law_config())
@@ -464,13 +520,15 @@ fn http_law_drive(take d: HttpLawDrive) waits {
     } else {
         (Raw(take listener), None)
     }
-    let job = HttpLawServer(relay: take relay, intake: take intake, clock: d.clock,
-        random: d.random, tasks: d.tasks)
+    let job = HttpLawServer(relay: take relay, intake: take intake, place: definition,
+        claim_mint: d.case == SubjectLengths, clock: d.clock, random: d.random, tasks: d.tasks)
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
     if d.case == BindCodes {
         // Each refusal case opens and closes its own socket.
         http_law_binding_codes(d, addr, keys)
+    } else if d.case == SubjectLengths {
+        subject_law_http(d, addr)
     } else {
         let (take socket, take wire_task) = result.unwrap(http_law_socket(d, keys,
             http_law_credential()))
@@ -479,6 +537,7 @@ fn http_law_drive(take d: HttpLawDrive) waits {
             RawRefusals => http_law_refusals(d, addr, socket, keys),
             GeneratedParity => http_law_lexical(d, addr, socket),
             BindCodes => (),
+            SubjectLengths => (),
         }
         let _ = wire_client.close(take socket)
         let _ = std.task.cancel_join(take wire_task)
@@ -496,7 +555,7 @@ fn http_law_keys(reg: Registry[(), HttpLawHandles]) -> List[Bytes] {
 }
 
 fn http_law_socket(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes) -> Result[(
-    wire_client.Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
+    wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
     let paired = wire_client.pair(d.tasks, d.net, d.clock, d.random, http_law_bind(binds), d.head,
         d.publisher_out, code.describe(http_law_place), keys, Some(take credential), 2u64,
@@ -595,7 +654,7 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
     ]
     for (credential, close_code, status, retry_after) in refusals {
         match http_law_socket(d, keys, std.http.copy_bytes(credential)) {
-            Error(Protocol(code)) if code == close_code => (),
+            Error(Transport(Protocol(code))) if code == close_code => (),
             _ => fail("L67 the Hello got the wrong binding close code"),
         }
         let reply = http_law_post(d.net, d.clock, address, "/generated", credential,
@@ -675,7 +734,7 @@ fn http_law_lexical(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits
 fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys: List[
     Bytes]) waits {
     let credential = http_law_credential()
-    if let Error(Protocol(1008u16)) = http_law_socket(d, keys, std.http.copy_bytes(
+    if let Error(Transport(Protocol(1008u16))) = http_law_socket(d, keys, std.http.copy_bytes(
         b"bad")) {} else {
         fail("L11 the wire binding did not refuse the credential")
     }
@@ -723,6 +782,14 @@ fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys
     }
 }
 
+fn http_law_definition(case: HttpLawCase) -> HttpOpPlace {
+    if case == SubjectLengths {
+        code.describe(subject_law_place)
+    } else {
+        code.describe(http_law_place)
+    }
+}
+
 fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) -> Result[(),
     ()] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
@@ -732,12 +799,71 @@ fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) ->
     let drive = HttpLawDrive(head: take head, publisher_out: post(mail), net: n, clock: c,
         random: r, tasks: tasks, case: case, birth: host.wall_ms(c))
     let work = task.spawn(tasks, bytes 16777216u64, take drive, http_law_drive)
-    result.unwrap(place_head(take db, code.describe(http_law_place), HTTP_LAW_PLACE_BYTES, None,
+    result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES, None,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
         Error(Cancelled(causes)) => fail(http_law_cause(causes)),
+    }
+}
+
+fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
+    for size in[0u64, 64u64, 65u64, 255u64] {
+        let token = subject_law_token(size)
+        let body = b"{\"request\":\"Unit\"}"
+        let stream = http_law_stream(d.birth, int.narrow(size))
+        let mut key: Bytes = list.with_capacity(size + 2u64)
+        list.push(mut key, 2u8)
+        list.push(mut key, int.narrow(size))
+        list.append(mut key, list.slice(token, 1u64, size + 1u64))
+        let mut caller_header: Bytes = list.new()
+        std.base64.encode(key, mut caller_header)
+        let auth = http_law_post(d.net, d.clock, addr, "/generated", token, stream, 0u64, body,
+            1000u32)
+        let expected = http_law_post_with_caller(d.net, d.clock, addr, "/generated", if size <=
+            64u64 {
+            clone(token)
+        } else {
+            subject_law_token(64u64)
+        }, stream, 0u64, body, 1000u32, Some(result.unwrap(string.from_utf8(take caller_header))))
+        let claim = http_law_post(d.net, d.clock, addr, "/webhook", token, stream, 0u64, body,
+            1000u32)
+        if size <= 64u64 {
+            if auth.status != 200u16 || !auth.committed || expected.status != 200u16 ||
+                !expected.replayed || claim.status != 200u16 || !claim.committed {
+                fail("Caller subject boundary did not admit on HTTP")
+            }
+        } else {
+            let oracle = if size == 65u64 {
+                b"{\"refused\":\"subject_too_long\",\"limit\":64,\"actual\":65}"
+            } else {
+                b"{\"refused\":\"subject_too_long\",\"limit\":64,\"actual\":255}"
+            }
+            for reply in[take auth, take expected, take claim] {
+                if reply.status != 400u16 || reply.body != oracle || reply.committed || !none(
+                    reply.retry_after) {
+                    fail("Caller subject length did not give the same terminal HTTP 400")
+                }
+            }
+        }
+    }
+}
+
+pub fn law_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+    subject_law_attaches(c, r, tasks, n)
+    match http_law_run(c, r, tasks, n, SubjectLengths) {
+        Ok(()) => true,
+        Error(()) => false
+    }
+}
+
+@test
+fn test_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    if law_subject_length_ingress(c, r, tasks, n) {
+        Ok(())
+    } else {
+        Error(())
     }
 }
 

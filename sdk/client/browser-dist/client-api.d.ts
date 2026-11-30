@@ -8,6 +8,7 @@ import type { Codec } from './protocol/codec.js';
 import type { Frame, Want } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
 import type { Open } from './protocol/step.js';
+import type { Phase } from './state.js';
 import type { PendingCall, Publications, Publication } from './publication.js';
 export interface Transport extends Publications {
     call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>;
@@ -17,7 +18,7 @@ export interface Transport extends Publications {
 export interface EventTransport extends Transport {
     subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array, payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
 }
-export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'Closed';
+export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Closed';
 export interface Identity {
     digest: Uint8Array;
     target: string;
@@ -65,10 +66,16 @@ export declare class ClientError extends Error {
     readonly code: string;
     constructor(code: string);
 }
+export declare class SubjectTooLong extends ClientError {
+    readonly limit: bigint;
+    readonly actual: bigint;
+    constructor(limit: bigint, actual: bigint);
+}
 export declare class WindowRefused extends ClientError {
     readonly head: number;
     readonly max: number;
     constructor(head: number, max: number);
 }
+export declare function connectionError(phase: Phase, code: string): ClientError;
 export declare function compareIdentity(options: Options, actual: Identity): void;
 export {};

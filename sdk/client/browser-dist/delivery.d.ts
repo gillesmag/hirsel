@@ -1,5 +1,5 @@
-import { type State } from './client-api.js';
-import { type Caller, type HttpRequest, type StreamId } from './persistence.js';
+import { SubjectTooLong, type State } from './client-api.js';
+import { type Caller, type HttpRequest, type StreamId, type StreamRecord } from './persistence.js';
 import type { Refusal } from './protocol/frame.js';
 export interface HttpReply {
     status: number;
@@ -21,6 +21,9 @@ export declare function sendHttp(options: HttpOptions, credential: Uint8Array | 
 export type HttpVerdict = {
     tag: 'Committed' | 'CredentialLost' | 'ConnectDenied' | 'Fenced' | 'RequestMismatch' | 'HistoryUnavailable';
 } | {
+    tag: 'SubjectTooLong';
+    error: SubjectTooLong;
+} | {
     tag: 'Retry';
     proven: boolean;
 } | {
@@ -28,6 +31,8 @@ export type HttpVerdict = {
     refusal: Refusal;
 };
 export declare function httpVerdict(reply: HttpReply, refusal: string | undefined): HttpVerdict;
+export declare function recordHttpRefusal(record: StreamRecord, terminal: boolean): void;
+export declare function subjectLengthError(body: string): SubjectTooLong | undefined;
 export declare const credentialUsable: (state: State) => state is "Ready" | "Connecting" | "Backoff";
 export declare class HttpAuthority {
     private readonly state;

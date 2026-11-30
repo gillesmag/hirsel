@@ -145,8 +145,8 @@ type WirePool[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]
 }
 
-pub type ServiceAllocation: send = AcceptHello(Option[Caller]) | PlanCall | ValidateSubscribe(u32,
-    u32, Bytes, Option[Bytes]) | DeliverUpdate(DeliveryJob)
+pub type ServiceAllocation: send = AcceptHello(Caller) | PlanCall | ValidateSubscribe(u32, u32,
+    Bytes, Option[Bytes]) | DeliverUpdate(DeliveryJob)
 
 pub opaque type DeliveryJob: send {
     updates: List[Update],

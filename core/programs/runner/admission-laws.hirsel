@@ -1175,8 +1175,8 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
         random) {} else {
         fail("dial bypassed the shared burst")
     }
-    if let Error(Http(503u16)) = wire_client.connect(tasks, net, ws_addr, time, random, keys, Some(
-        http_law_credential()), config.socket) {} else {
+    if let Error(Transport(Http(503u16))) = wire_client.connect(tasks, net, ws_addr, time, random,
+        keys, Some(http_law_credential()), config.socket) {} else {
         fail("socket bypassed the shared burst")
     }
     if http_law_count(http_law_wire(client, http_law_stream(birth, 9u32), 0u64, 0u32, 1000u32,

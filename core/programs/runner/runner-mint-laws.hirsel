@@ -487,7 +487,7 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
         let closed = match wire_client.connect_for(tasks, net, address, clock, random, clone(
             mn_keys), Some(b"\x02"), std.wsock.defaults(std.http_origin.native_origin()), 5000u64,
             5000u64) {
-            Error(Protocol(1013u16)) => {
+            Error(Transport(Protocol(1013u16))) => {
                 let record = next_report(clock, reports)
                 list.push(mut log, MintStart(record))
                 list.push(mut log, MintAnswer(record, SawClosed))

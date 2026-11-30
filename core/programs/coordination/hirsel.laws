@@ -1,5 +1,5 @@
 hirsel.laws 1
-coordination@1/laws/checkout_persistence src=df783fbc789c34d2 sig=aa46008b47e8555c run=187babd0c26a7c43 bug=df83983014a07ce3 oracle=80f18fc8bca4a8a5 rows=pending
+coordination@1/laws/checkout_persistence src=df783fbc789c34d2 sig=4324aa1da77a15b1 run=187babd0c26a7c43 bug=df83983014a07ce3 oracle=80f18fc8bca4a8a5 rows=pending
 coordination@1/laws/derived_reads src=969230b26bebf67c sig=caaa14e95221b1ff run=0fbf0f9c200aa0aa bug=81648e5be1a7fbed oracle=f7b274b9618cc4cb rows=pending
 coordination@1/laws/fanout_publication src=681be8a33b7a2f9a sig=6b52d087bddc0f87 run=187babd0c26a7c43 bug=278dc701b0a4d9da oracle=7712918e7b936ff2 rows=pending
 coordination@1/laws/participant_persistence src=ad6339a75e5c0cf6 sig=4f38dcb4039db9a7 run=187babd0c26a7c43 bug=d91ad2b525dea175 oracle=df1da7f99bfcd432 rows=pending

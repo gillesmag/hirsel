@@ -28,6 +28,12 @@ export interface Lane {
 }
 export interface Completion { lane: Lane; outcome: Outcome<Uint8Array>; advance: boolean; retire?: boolean; http?: HttpReply; deliveryVersion?: bigint }
 
+export function rejectLaneCall(lane: Lane, error: Error): void {
+  const call = lane.call;
+  lane.call = undefined;
+  call?.reject(error);
+}
+
 export function resolveBinding(wants: readonly Want[], kinds: readonly EntryKind[], want: Want): Binding | undefined {
   const slot = wants.findIndex(w => sameWant(w, want));
   const kind = kinds[slot];

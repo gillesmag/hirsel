@@ -3,6 +3,11 @@ import { sameWant } from './bindings.js';
 export { copyWant, sameWant } from './bindings.js';
 import { CorruptState, fresh, intact, leaseStreams, maxU64, recover, replaceRecords } from './persistence.js';
 import { callHeader, callItemBytes, callsMax, localItemBytes } from './credit.js';
+export function rejectLaneCall(lane, error) {
+    const call = lane.call;
+    lane.call = undefined;
+    call?.reject(error);
+}
 export function resolveBinding(wants, kinds, want) {
     const slot = wants.findIndex(w => sameWant(w, want));
     const kind = kinds[slot];

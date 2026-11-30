@@ -75,6 +75,10 @@ export type Phase = Connection | Reconnectable | (Dormant & {
     tag: 'Losing';
     loss: Loss;
 }) | (Epoch & {
+    tag: 'SubjectTooLong';
+    limit: bigint;
+    actual: bigint;
+}) | (Epoch & {
     tag: Stopped;
 });
 export type Event = {
@@ -137,7 +141,7 @@ export type Action = {
     tag: 'Begin' | 'SendPending';
 } | {
     tag: 'State';
-    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | Stopped;
+    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped;
 } | {
     tag: 'RefreshCredential';
 } | {

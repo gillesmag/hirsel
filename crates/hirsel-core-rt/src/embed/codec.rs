@@ -530,6 +530,10 @@ pub enum Frame {
     Window(u64, WindowWant, u64, u64),
     Credit(u64, CallCredit),
     WindowRefused(u64, u32, u32),
+    SubjectTooLong {
+        limit: u64,
+        actual: u64,
+    },
 }
 
 impl Frame {
@@ -768,6 +772,11 @@ impl Frame {
                 w.put_u32(*head);
                 w.put_u32(*max);
             }
+            Self::SubjectTooLong { limit, actual } => {
+                w.put_u32(15);
+                w.put_u64(*limit);
+                w.put_u64(*actual);
+            }
         }
         w.out
     }
@@ -940,6 +949,10 @@ impl Frame {
             ),
             13 => Self::Credit(r.take_u64()?, CallCredit::decode(&mut r)?),
             14 => Self::WindowRefused(r.take_u64()?, r.take_u32()?, r.take_u32()?),
+            15 => Self::SubjectTooLong {
+                limit: r.take_u64()?,
+                actual: r.take_u64()?,
+            },
             _ => return Err(DecodeErr("invalid frame tag")),
         };
         r.done()?;

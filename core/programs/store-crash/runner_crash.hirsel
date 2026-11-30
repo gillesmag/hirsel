@@ -290,9 +290,9 @@ fn secret_client(take d: SecretClient) -> String waits {
         Some(take token), 1u64, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
-        Error(Allocation(_)) => return "L31: client allocation refused",
-        Error(Network(Denied)) => return "L31: loopback grant refused",
-        Error(Network(_)) => return "L31: loopback connection failed",
+        Error(Transport(Allocation(_))) => return "L31: client allocation refused",
+        Error(Transport(Network(Denied))) => return "L31: loopback grant refused",
+        Error(Transport(Network(_))) => return "L31: loopback connection failed",
         Error(_) => return "L31: handshake failed",
     }
     let _ = take head

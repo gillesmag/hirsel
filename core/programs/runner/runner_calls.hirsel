@@ -369,11 +369,12 @@ fn conn_at(d: Drive, head: Sender[runner.HeadInput], q: u64) -> Conn waits {
 }
 
 // A fixture connection, or the law's failure naming why it could not be made.
-fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error]) ->
-    (wire_client.Conn, Task[Result[(), std.wsock.Error]]) {
+fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
+    wire_client.ConnectError]) -> (wire_client.Conn, Task[Result[(), std.wsock.Error]]) {
     match take r {
         Ok(take pair) => take pair,
-        Error(e) => fail(wsock_text("calls: connect: ", e)),
+        Error(Transport(e)) => fail(wsock_text("calls: connect: ", e)),
+        Error(SubjectTooLong(..)) => fail("calls: fixture Caller subject too long"),
     }
 }
 

@@ -14,14 +14,14 @@ const REFUSED_CLOSE: u64 = 2000u64
 
 // 0 for a connection the place admitted (it is closed again), else the refusal's code
 // offset by its kind, so both transports' answers compare as numbers.
-fn attempt_code(take attempt: Result[wire_client.Conn, std.wsock.Error]) -> u64 waits {
+fn attempt_code(take attempt: Result[wire_client.Conn, wire_client.ConnectError]) -> u64 waits {
     match take attempt {
         Ok(take c) => {
             let _ = wire_client.close(take c)
             0u64
         },
-        Error(Http(code)) => REFUSED_HTTP + int.widen(code),
-        Error(Protocol(code)) => REFUSED_CLOSE + int.widen(code),
+        Error(Transport(Http(code))) => REFUSED_HTTP + int.widen(code),
+        Error(Transport(Protocol(code))) => REFUSED_CLOSE + int.widen(code),
         Error(_) => 1u64,
     }
 }

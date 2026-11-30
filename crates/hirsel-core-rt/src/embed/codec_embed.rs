@@ -240,6 +240,7 @@ pub enum SessionEnd {
     RuntimeEnded(u32, Vec<u8>),
     DialRefused(u16),
     ClosedByPlace(u16),
+    SubjectTooLong { limit: u64, actual: u64 },
 }
 
 impl SessionEnd {
@@ -261,6 +262,11 @@ impl SessionEnd {
                 w.put_u32(4);
                 w.put_u16(*code);
             }
+            Self::SubjectTooLong { limit, actual } => {
+                w.put_u32(5);
+                w.put_u64(*limit);
+                w.put_u64(*actual);
+            }
         }
         w.out
     }
@@ -273,6 +279,10 @@ impl SessionEnd {
             2 => Self::RuntimeEnded(r.take_u32()?, r.take_bytes()?),
             3 => Self::DialRefused(r.take_u16()?),
             4 => Self::ClosedByPlace(r.take_u16()?),
+            5 => Self::SubjectTooLong {
+                limit: r.take_u64()?,
+                actual: r.take_u64()?,
+            },
             _ => return Err(DecodeErr("invalid SessionEnd tag")),
         };
         r.done()?;
@@ -377,6 +387,13 @@ mod tests {
                     lost: 12,
                 }]),
                 "0b000000 01000000 07000000 00000000 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000",
+            ),
+            (
+                Frame::SubjectTooLong {
+                    limit: 64,
+                    actual: 71,
+                },
+                "0f000000 4000000000000000 4700000000000000",
             ),
             // frame-vectors.json `window_refused`: tag 14, epoch, head bytes, maximum bytes.
             (

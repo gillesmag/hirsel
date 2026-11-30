@@ -109,6 +109,14 @@
       "derivation": "WindowRefused tag, epoch, head bytes and maximum bytes"
     },
     {
+      "name": "subject_too_long",
+      "type": "Frame",
+      "value": "SubjectTooLong(64u64, 71u64)",
+      "hex": "0f00000040000000000000004700000000000000",
+      "derivation": "SubjectTooLong tag, limit and actual byte count",
+      "wire_bytes": 22
+    },
+    {
       "name": "placed_ready",
       "type": "Frame",
       "value": "Placed(Ready(0x01020304u32))",

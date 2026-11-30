@@ -92,6 +92,9 @@ const MS: u64 = 1000000u64
 const H_K1: String =
     "eyJhbGciOiJIUzI1NiIsImtpZCI6ImsxIn0.eyJpc3MiOiJoaXJzZWwtdGVzdCIsImF1ZCI6InBsYWNlIiwic3ViIjoidXNlci00MiIsImV4cCI6MTc2NzIyNTY2MH0.LdbCkFINZa3F4NeSz9V4L8HnYS4W8bKr5KI3tUWsm3w"
 
+const H_SUB_255: String =
+    "eyJhbGciOiJIUzI1NiIsImtpZCI6ImsxIn0.eyJpc3MiOiJoaXJzZWwtdGVzdCIsImF1ZCI6InBsYWNlIiwic3ViIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiZXhwIjoxNzY3MjI1NjYwfQ.TG3vRIiNGSGsRkUtCfURrR639nfNxLrRHv-p531Ugwk"
+
 const H_K1_BY_K2: String =
     "eyJhbGciOiJIUzI1NiIsImtpZCI6ImsxIn0.eyJpc3MiOiJoaXJzZWwtdGVzdCIsImF1ZCI6InBsYWNlIiwic3ViIjoidXNlci00MiIsImV4cCI6MTc2NzIyNTY2MH0.p6AewfwR-iWW5kT5qW6BMe9u8BKek8hLNeMSDPfwUfk"
 
@@ -251,8 +254,8 @@ fn jwt_expiry_instant(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 }
 
 // L65 jwt_caller_map: the configured issuer byte and the verbatim sub, bare or after
-// "Bearer " in any case; sub absent, empty or over 64 bytes, another iss or aud, and a typ
-// other than the configured one are refused.
+// "Bearer " in any case. Absent or empty sub, another iss or aud, and an unexpected typ
+// give Rejected. An oversized sub reports both lengths.
 @test
 fn jwt_caller_map(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
@@ -271,7 +274,10 @@ fn jwt_caller_map(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         "L65: a later token with the same sub binds the same Caller")
     check(rejected(try_bind(s, T_NO_SUB)), "L65: no sub is refused")
     check(rejected(try_bind(s, T_EMPTY_SUB)), "L65: an empty sub is refused")
-    check(rejected(try_bind(s, T_LONG_SUB)), "L65: a 65-byte sub is refused")
+    match try_bind(s, T_LONG_SUB) {
+        Error(SubjectTooLong(64u64, 65u64)) => (),
+        _ => fail("L65: a 65-byte sub did not name the limit and actual length"),
+    }
     check(binds_as(try_bind(s, T_MAX_SUB), a_times(64u64), BASE_END_MS),
         "L65: a 64-byte sub binds verbatim")
     check(rejected(try_bind(s, T_OTHER_ISS)), "L65: another iss is refused")
@@ -535,6 +541,10 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         "L71: a Python-hmac HS256 token binds Caller(9, user-42) as a Hello credential")
     check(binds_as(bind(g, with_prefix("Bearer ", H_K1)), b"user-42", HMAC_END_MS),
         "L71: the same token binds the same Caller after Bearer, as over HTTP")
+    match try_bind(g, H_SUB_255) {
+        Error(SubjectTooLong(64u64, 255u64)) => (),
+        _ => fail("L71: a 255-byte sub did not name the limit and actual length"),
+    }
     check(rejected(try_bind(g, H_K1_BY_K2)),
         "L71: the same claims tagged with another key are Rejected")
     check(rejected(try_bind(g, H_RS256)), "L71: an RS256 header at a Mac issuer is Rejected")

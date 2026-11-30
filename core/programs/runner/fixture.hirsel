@@ -348,14 +348,14 @@ pub fn client(f: Fixture, take token: Option[Bytes], within_ms: u64) -> Result[C
 // transport's own error when it is refused. `within_ms` bounds a TCP open; a dial has no
 // deadline (RUNNER-SPEC §14.11), and the place's Hello alarm ends a session it never binds.
 pub fn connect(f: Fixture, take token: Option[Bytes], within_ms: u64) -> Result[wire_client.Conn,
-    std.wsock.Error] waits {
+    wire_client.ConnectError] waits {
     match f.dialer {
         Some(d) => wire_client.connect_dial(f.tasks, std.wsock.copy_dialer(d), f.clock, f.random,
             f.keys, take token, f.socket),
         None => match latest.read(f.status).addr {
             Some(a) => wire_client.connect_for(f.tasks, f.net, a, f.clock, f.random, f.keys,
                 take token, f.socket, within_ms, IDLE_MS),
-            None => Error(Eof),
+            None => Error(Transport(Eof)),
         },
     }
 }

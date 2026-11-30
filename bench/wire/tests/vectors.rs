@@ -102,6 +102,7 @@ fn frame(name: &str) -> Frame {
         "window" => Frame::Window(9, DEMAND, 3, 66),
         "credit" => Frame::Credit(9, GRANT),
         "window_refused" => Frame::WindowRefused(9, 513, 512),
+        "subject_too_long" => Frame::SubjectTooLong(64, 71),
         "local_update" => Frame::Batch(
             V,
             vec![],

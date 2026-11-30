@@ -771,6 +771,7 @@ type SessionEnd: codec =
   | RuntimeEnded(u32, Bytes)    // the runtime ended by itself: hirsel_end_code and reason
   | DialRefused(u16)            // the place answered the dial with this HTTP code (503)
   | ClosedByPlace(u16)          // the place closed the session with this close code
+  | SubjectTooLong(u64, u64)    // the limit and actual Caller subject length in bytes
 ```
 
 Some semantics are pinned beyond the types:
@@ -952,7 +953,8 @@ gets `HIRSEL_FULL` rather than blocking, so a reentrant producer cannot deadlock
 submitted before the session is ready wait in the client.
 
 A refused dial or failed Hello ends the session with `session_ended`, carrying
-`DialRefused(503)` or `ClosedByPlace(code)`, and so ends every call queued on it.
+`DialRefused(503)`, `ClosedByPlace(code)` or `SubjectTooLong(limit, actual)`, and so ends
+every call queued on it.
 
 The session keeps its client state in memory. Stopping the runtime ends its sessions.
 

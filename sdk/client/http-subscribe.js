@@ -1,4 +1,5 @@
 import {defaultClock} from './browser.js';
+import {subjectLengthError} from './delivery.js';
 import {commitImage, foldGroups, freezeDecoded, invalidation, stageImageValue, subscriptionHandle} from './image.js';
 import {eventCallback} from './event.js';
 
@@ -192,6 +193,10 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
           // (RUNNER-SPEC §15.6) or transport capacity. It is not a credential failure, so
           // the same bytes re-request after jittered backoff, as after a lost stream.
           // A 503 with a body is the subscription's own refusal (budget, reset).
+          if (response.status === 400) {
+            const problem = subjectLengthError(body);
+            if (problem) throw problem;
+          }
           if (response.status === 403 && body === '') return {tag: 'ConnectDenied'};
           if (response.status === 503 && body === '') return {tag: 'Unavailable'};
           return {tag: 'Refused', status: response.status, body};

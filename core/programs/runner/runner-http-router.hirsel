@@ -364,7 +364,7 @@ fn http_identity_decimal(raw: Bytes) -> Option[u64] {
     Some(number)
 }
 
-type HttpCallerCheck = MatchCaller | BadCaller | FencedCaller
+type HttpCallerCheck = MatchCaller | BadCaller | FencedCaller | CallerRefused(BindRefusal)
 
 fn http_check_caller(req: std.http.Request, caller: Caller) -> HttpCallerCheck {
     if let Some(_) = std.http.field_at(req, b"hirsel-expected-caller", 1u64) {
@@ -373,20 +373,23 @@ fn http_check_caller(req: std.http.Request, caller: Caller) -> HttpCallerCheck {
     let Some(raw) = std.http.field(req, b"hirsel-expected-caller") else {
         return MatchCaller
     }
-    // 66 bytes is the maximum Caller key, which encodes to 88 base64 bytes.
-    if list.len(raw) > 88u64 {
+    // A Caller key's length byte describes at most 255 subject bytes.
+    if list.len(raw) > 344u64 {
         return BadCaller
     }
     let Some(expected) = std.base64.decode(raw) else {
         return BadCaller
     }
     let n = list.len(expected)
-    if n < 2u64 || n > SUBJECT_MAX + 2u64 {
+    if n < 2u64 {
         return BadCaller
     }
     let subject_size: u64 = int.widen(expected[1u64])
     if subject_size != n - 2u64 {
         return BadCaller
+    }
+    if let Error(why) = check_subject_length(subject_size) {
+        return CallerRefused(why)
     }
     if expected[0u64] == caller.issuer && list.slice(expected, 2u64, n) == caller.subject {
         MatchCaller
@@ -402,11 +405,10 @@ fn http_credential(req: std.http.Request) -> Option[Bytes] {
     }
 }
 
-fn http_binding_error(take problem: HttpBindError, policy: operator.HttpPolicy) -> Result[
-    std.http.Response, std.http.HandlerError] {
+fn http_binding_error(req: std.http.Request, stream: bool, take problem: HttpBindError,
+    policy: operator.HttpPolicy) -> Result[std.http.Response, std.http.HandlerError] {
     match take problem {
-        RejectedCredential => http_reply(401u16, "", false, None, false),
-        BindingUnavailable => http_reply(503u16, "", false, Some(policy.binding_retry_s), false),
+        BindingRefused(why) => http_binding_reply(req, stream, why, policy),
         BindMintFailed(OutOfBytes(_)) => http_reply(503u16, "", false, Some(policy.binding_retry_s),
             false),
         BindMintFailed(fault) => http_fault(fault, false),
@@ -477,8 +479,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
     let context = match bind_http(state.wire, http_credential(req), take entries, state.random,
         state.clock, state.tasks, deadline, state.budget, binding.arg_max) {
         Ok(take admit) => take admit,
-        Error(take problem) => return Ok(Reply(http_binding_error(take problem,
-            state.routes.policy)?)),
+        Error(take problem) => return Ok(Reply(http_binding_error(req, binding.mode == Stream,
+            take problem, state.routes.policy)?)),
     }
     let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {
         Ok(take tag) => take tag,
@@ -495,6 +497,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         match http_check_caller(req, context.caller) {
             MatchCaller => (),
             BadCaller => return Ok(Reply(http_reply(400u16, "", false, None, false)?)),
+            CallerRefused(why) => return Ok(Reply(http_binding_reply(req, true, why,
+                state.routes.policy)?)),
             FencedCaller => return Ok(Reply(http_reply(403u16, "{\"refused\":\"fenced\"}", false,
                 None, false)?)),
         }
@@ -566,24 +570,26 @@ type ClaimJob[G: send]: send {
 }
 
 resource type ClaimCompletionSignal: send {
-    to: Sender[Option[Claimed]],
+    to: Sender[Result[Claimed, BindRefusal]],
     sent: bool
 } drop(completion) {
     if !completion.sent {
-        let _ = channel.try_send(completion.to, None)
+        let _ = channel.try_send(completion.to, Error(Rejected))
     }
 }
 
-fn run_http_claim[G: send](take job: ClaimJob[G]) -> Option[Claimed] waits {
+fn run_http_claim[G: send](take job: ClaimJob[G]) -> Result[Claimed, BindRefusal] waits {
     let ClaimJob(seed: take seed, derive, request: take request, steps) = take job
     let invoke = code.callable(derive)
     let attempted = bound steps steps {
         invoke(seed, request)
     }
     match take attempted {
-        Ok(Ok(take claimed)) if claimed.caller.issuer != 1u8 && list.len(claimed.caller.subject) <=
-            SUBJECT_MAX => Some(take claimed),
-        _ => None,
+        Ok(Ok(take claimed)) if claimed.caller.issuer != 1u8 => {
+            check_subject_length(list.len(claimed.caller.subject))?
+            Ok(take claimed)
+        },
+        _ => Error(Rejected),
     }
 }
 
@@ -597,8 +603,8 @@ fn claim_job_reply[G: send](take work: (ClaimJob[G], ClaimCompletionSignal)) wai
 
 // Error is the claim mint's failure, which is not an authentication failure.
 fn derive_http_claim[G: send](req: std.http.Request, body: Bytes, mint: Sender[MintRequest[(), G]],
-    claim: Claim[G], tasks: Tasks, clock: Clock, deadline: u64) -> Result[Option[Claimed],
-    Fault] waits {
+    claim: Claim[G], tasks: Tasks, clock: Clock, deadline: u64) -> Result[Result[Claimed,
+    BindRefusal], Fault] waits {
     let seed = ask_mint(mint, ())?
     let copied = bound bytes claim.claim_bytes {
         isolate(scoped fn() -> ClaimRequest {
@@ -617,27 +623,28 @@ fn derive_http_claim[G: send](req: std.http.Request, body: Bytes, mint: Sender[M
         })
     }
     let Ok(Ok(Ok(take request))) = take copied else {
-        return Ok(None)
+        return Ok(Error(Rejected))
     }
     let job = ClaimJob(seed: take seed, derive: claim.f, request: take request,
         steps: claim.claim_steps)
-    let (to, from): (Sender[Option[Claimed]], Receiver[Option[Claimed]]) = channel.new(1u64)
+    let (to, from): (Sender[Result[Claimed, BindRefusal]], Receiver[Result[Claimed, BindRefusal]]) =
+        channel.new(1u64)
     let Ok(take completion) = ClaimCompletionSignal(to: channel.sender(to), sent: false) else {
-        return Ok(None)
+        return Ok(Error(Rejected))
     }
-    let alarm = std.clock.alarm(tasks, clock, deadline, to, None)
+    let alarm = std.clock.alarm(tasks, clock, deadline, to, Error(Rejected))
     let runner: fn(take (ClaimJob[G], ClaimCompletionSignal)) -> () waits = claim_job_reply
     let Ok(take child) = task.try_spawn(tasks, bytes claim.claim_bytes, (take job, take completion),
         runner) else {
         let _ = std.task.cancel_join(take alarm)
-        return Ok(None)
+        return Ok(Error(Rejected))
     }
     let result = channel.receive(from)
     let _ = std.task.cancel_join(take child)
     let _ = std.task.cancel_join(take alarm)
     match take result {
         Ok(take value) => Ok(take value),
-        Error(_) => Ok(None)
+        Error(_) => Ok(Error(Rejected))
     }
 }
 
@@ -675,8 +682,9 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
     if host.mono_ns(state.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
-    let Some(take derived) = take classified else {
-        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
+    let derived = match take classified {
+        Ok(take claim) => take claim,
+        Error(why) => return Ok(Reply(http_bind_refusal(why, state.routes.policy)?)),
     }
     let Claimed(caller: take caller, key: take claim_key) = take derived
     if list.len(claim_key) == 0 || list.len(claim_key) > 255 {

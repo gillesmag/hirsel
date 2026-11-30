@@ -11,7 +11,7 @@ pub type Destination {
 
 pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
-pub type OpenError = Transport(std.wsock.Error) | Unbound | Fenced
+pub type OpenError = Transport(std.wsock.Error) | Unbound | Fenced | SubjectTooLong(u64, u64)
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
@@ -35,11 +35,12 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
             credential.welcomed(mut auth) ?=> |_| Unbound
         }
         match take made {
-            Error(_) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
+            Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
+            Error(Transport(_)) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
                 greeting.close_code == Some(4401u16) => {
                 bytes_out = credential.refused(mut auth) ?=> |_| Unbound
             },
-            Error(e) => return Error(Transport(e)),
+            Error(Transport(e)) => return Error(Transport(e)),
             Ok(take opened) => {
                 if !credential.accepts(mut auth, opened.3) {
                     return Error(Fenced)

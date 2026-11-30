@@ -107,6 +107,7 @@ type WireLoop[C: send] {
     deferred: List[(Frame, u64, Deque[CreditParts], Option[WireScratch])],
     busy: bool,
     control: Option[Bytes],
+    hello_refusal: Option[(u64, u64)],
     closing: bool,
     alarm: Option[Task[()]],
     room_pass: Option[u64],
@@ -224,9 +225,9 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
         encoder: encoder, rh: take rh, wh: None, lease: take lease, hello_at: hello_at,
         hello_seen: false, hello_alarm: take hello_alarm, auth_end: None, auth_guard: None,
         auth_alarm: None, run: 0u64, held: None, held_credit: false, deferred: list.new(),
-        busy: false, control: None, closing: false, alarm: None, room_pass: None, read_back: None,
-        writer: Some(box.new(take writer)), read_closed: false, write_closed: false, close_at: None,
-        expired: false)
+        busy: false, control: None, hello_refusal: None, closing: false, alarm: None,
+        room_pass: None, read_back: None, writer: Some(box.new(take writer)), read_closed: false,
+        write_closed: false, close_at: None, expired: false)
     Ok((take st, take service))
 }
 
@@ -359,22 +360,18 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
                         fail("hooked ingress needs an owner")
                     }
                     if let Ok(caller) = view identity_result {
-                        if list.len(caller.subject) > SUBJECT_MAX {
-                            wire_owner_refuse(mut st, 1008u16)
-                        } else {
-                            match session_wire_decision(control, caller, st.clock, st.hello_at) {
-                                Ok(take tag) => {
-                                    session_work = Some(take tag)
-                                },
-                                Error(code) => {
-                                    if code == 1008u16 {
-                                        let _ = channel.send(control.to, SessionEnding(control.id,
-                                            TimedOut))
-                                        end_reported = true
-                                    }
-                                    wire_owner_refuse(mut st, code)
-                                },
-                            }
+                        match session_wire_decision(control, caller, st.clock, st.hello_at) {
+                            Ok(take tag) => {
+                                session_work = Some(take tag)
+                            },
+                            Error(code) => {
+                                if code == 1008u16 {
+                                    let _ = channel.send(control.to, SessionEnding(control.id,
+                                        TimedOut))
+                                    end_reported = true
+                                }
+                                wire_owner_refuse(mut st, code)
+                            },
                         }
                         if !st.closing {
                             let reason: Option[(u16, CloseCause)] = if wire_admission_closed(
@@ -851,25 +848,31 @@ fn wire_take_queued(inbox: Receiver[WireEvent], mut run: u64, capacity: u64, mut
 // Installs the Hello binding's result through the allocation pool.
 fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], pool: Sender[
     WireAllocation[C]], take result: Result[Caller, BindRefusal]) -> Option[Box[Service[C]]] waits {
-    let identity = match take result {
-        Ok(take caller) => Some(take caller),
-        Error(Rejected) => None,
+    let caller = match take result {
+        Ok(take caller) => take caller,
+        Error(SubjectTooLong(limit, actual)) => {
+            st.hello_refusal = Some((limit, actual))
+            st.closing = true
+            return Some(take held)
+        },
+        Error(Rejected) => {
+            wire_owner_refuse(mut st, 1008u16)
+            return Some(take held)
+        },
         Error(Unavailable) => {
-            if !st.closing {
-                wire_owner_refuse(mut st, 1013u16)
-            }
+            wire_owner_refuse(mut st, 1013u16)
             return Some(take held)
         },
     }
-    let for_window: Option[Caller] = clone(identity)
+    let for_window: Caller = clone(caller)
     let AllocatedState(service: take restored, status: take status) = match wire_allocate(pool,
-        st.allocation_to, st.allocation_from, take held, AcceptHello(take identity)) {
+        st.allocation_to, st.allocation_from, take held, AcceptHello(take caller)) {
         Some(take returned) => take returned,
         None => return None,
     }
     if let Error(code) = status {
         wire_owner_refuse(mut st, code)
-    } else if let Some(take caller) = take for_window {
+    } else {
         let Some(sample) = st.work.state.stream_time else {
             return None
         }
@@ -884,7 +887,7 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], po
         }
         let (to, from): (Sender[Result[CreditEpoch, u16]], Receiver[Result[CreditEpoch, u16]]) =
             channel.new(1u64)
-        if let Error(_) = channel.send(pool, CreditJoin(take owner, take caller, need, sample,
+        if let Error(_) = channel.send(pool, CreditJoin(take owner, take for_window, need, sample,
             channel.sender(st.credit_returns), take to)) {
             return None
         }
@@ -1180,6 +1183,18 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], p
         st.alarm = Some(take h)
     }
     if wire_ready(st.busy) && !st.write_closed {
+        if let Some((limit, actual)) = replace(mut st.hello_refusal, None) {
+            let frame: Frame = SubjectTooLong(limit, actual)
+            let codec: std.codec.Codec[Frame] = std.codec.of()
+            let packet = match std.wsock.try_encode_with(st.encoder, codec, frame, wire_output_size(
+                frame)) {
+                Ok(take bytes_out) => take bytes_out,
+                Error(e) => return Stop(Error(e)),
+            }
+            wire_owner_refuse(mut st, 1008u16)
+            wire_owner_write(mut st, WireUnit(frame: take packet, check: None, write_ack: false))
+            return Again
+        }
         if let Some(take b) = replace(mut st.control, None) {
             st.room_pass = None
             wire_owner_write(mut st, WireUnit(frame: take b, check: None, write_ack: false))

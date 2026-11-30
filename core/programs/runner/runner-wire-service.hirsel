@@ -737,8 +737,8 @@ fn wire_finish_owed[G: send](mut s: WireSession[G], mut work: WireWork, tick: Ti
 fn wire_service_allocate[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G,
     H], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
     match take allocation {
-        AcceptHello(take identity_result) => {
-            wire_accept_hello(mut s, r, take identity_result)?;
+        AcceptHello(take caller) => {
+            wire_accept_hello(mut s, r, take caller)?;
             Ok(NoAction)
         },
         PlanCall => {
@@ -786,14 +786,7 @@ fn wire_known_entry[G: send, H: shareable + inert + send](r: Registry[G, H], tak
 }
 
 fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
-    take identity_result: Option[Caller]) -> Result[(), u16] {
-    let caller = match take identity_result {
-        Some(take value) => take value,
-        None => return Error(1008u16)
-    }
-    if list.len(caller.subject) > SUBJECT_MAX {
-        return Error(1008u16)
-    }
+    take caller: Caller) -> Result[(), u16] {
     let prior = replace(mut s.handshake, AwaitHello)
     let wanted = match take prior {
         Binding(take wanted) => take wanted,

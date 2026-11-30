@@ -134,9 +134,7 @@ fn sse_law_raw(req: std.http.Request, _scratch: Region, mut _out: std.http.Respo
     let identity = match bind_credential(state.tasks, state.clock, (), code.describe(sse_law_bind),
         std.http.copy_bytes(auth), 8192u64, DEFAULT_STEPS) {
         Ok(take caller) => take caller,
-        Error(Rejected) => return Ok(Reply(http_reply(401u16, "", false, None, false)?)),
-        Error(Unavailable) => return Ok(Reply(http_reply(503u16, "", false, Some(
-            operator.http_defaults().binding_retry_s), false)?)),
+        Error(why) => return Ok(Reply(http_bind_refusal(why, operator.http_defaults())?)),
     }
     let bounds = std.stream.Bounds(event_max: 128u64, producer_bytes: 16384u64,
         producer_steps: 256u64)

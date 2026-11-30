@@ -1,5 +1,5 @@
 import { type EventTransport, type Options, type State } from './client-api.js';
-export { ClientError, WindowRefused } from './client-api.js';
+export { ClientError, SubjectTooLong, WindowRefused } from './client-api.js';
 export type { CallTiming, EntryKind, EventTransport, Identity, Options, State, Transport } from './client-api.js';
 import { type HttpRequest } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';

@@ -25,6 +25,7 @@ export type Phase =
   | (Epoch & {tag: 'Initial'; backoff: number})
   | (Dormant & {tag: 'Acquiring'; backoff: number; request: {tag: 'Initial'} | {tag: 'Refresh'; refused?: Uint8Array}})
   | (Dormant & {tag: 'Losing'; loss: Loss})
+  | (Epoch & {tag: 'SubjectTooLong'; limit: bigint; actual: bigint})
   | (Epoch & {tag: Stopped});
 
 export type Event =
@@ -48,7 +49,7 @@ export type Event =
 export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'RecordLoss' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'Diagnostic'; message: string}
   | {tag: 'BindWelcome'; frame: Welcome}
@@ -238,6 +239,12 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
     case 'Frame': {
       if (!connected(phase)) break;
       const {frame} = event;
+      if (phase.tag === 'AwaitWelcome' && frame.tag === 'SubjectTooLong') {
+        const [limit, actual] = frame.values;
+        return change({tag: 'SubjectTooLong', epoch: phase.epoch + 1, limit, actual}, ...teardown,
+          {tag: 'State', state: 'SubjectTooLong'}, {tag: 'RejectReady', code: 'SubjectTooLong'},
+          {tag: 'RejectCalls', code: 'SubjectTooLong'});
+      }
       if (phase.tag === 'AwaitWelcome' && frame.tag === 'Welcome')
         return change({...phase, tag: 'Binding'}, {tag: 'BindWelcome', frame});
       if ((phase.tag === 'Placing' || phase.tag === 'Ready') && frame.tag === 'Credit')

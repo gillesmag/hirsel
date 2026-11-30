@@ -918,6 +918,7 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | `Refused(NoEntry)` | 404 |
 | `Refused(Malformed(Bad))` | 400 `{"refused":"malformed","kind":<Bad.kind>}` |
 | `Refused(NotAllowed)` | 403 without body |
+| `SubjectTooLong(limit, actual)` | 400 `{"refused":"subject_too_long","limit":64,"actual":N}`. No retry delay. On a generated Stream attempt the refusal marker is `subject_too_long`. |
 | `Refused(Overloaded)`, `Refused(Budget(_))` | 503 with the refusal retry delay, subject to B-9's initial-result rule |
 | `Refused(Deadline)` | 504 |
 | `Refused(RequestMismatch)` | 422 `{"refused":"request_mismatch"}` |
@@ -1177,7 +1178,7 @@ independently of wire and trigger mints. Admitted HTTP requests bound pending mi
 function under `claim_bytes` and `claim_steps`.
 
 `Ok(Claimed{caller, key})` supplies the Caller (runner issuer and subject rules) and K-3
-key. A rejected claim, fault or exhausted function bound gives 401 without admission. A mint
+key. A rejected claim, fault or exhausted function bound gives 401 without admission. A claim that returns a Caller with an oversized subject gives `SubjectTooLong` and HTTP 400 under B-7. A mint
 capacity or byte failure gives 503 with the binding unavailable retry delay. Mint fault or
 step exhaustion gives B-7's 500 fault. Neither runs the function or admits a claim.
 

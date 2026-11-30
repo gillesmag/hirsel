@@ -55,7 +55,7 @@ impl ClientEngine {
     fn handle_inbound_bytes(&self, session: u64, bytes: &[u8]) -> bool {
         let mut outbound_raw: Vec<Vec<u8>> = Vec::new();
         let mut outbound_frames: Vec<Frame> = Vec::new();
-        let mut close_code: Option<u16> = None;
+        let mut end = None;
         let mut pause_reads = false;
 
         {
@@ -74,14 +74,22 @@ impl ClientEngine {
                     }
                     WsEvent::Pong(_) => {}
                     WsEvent::Close(code) => {
-                        close_code = Some(code);
+                        end = Some(SessionEnd::ClosedByPlace(code));
                         break;
                     }
                     WsEvent::ProtocolError(code) => {
-                        close_code = Some(code);
+                        end = Some(SessionEnd::ClosedByPlace(code));
                         break;
                     }
                     WsEvent::Binary(payload) => match Frame::decode(&payload) {
+                        Ok(Frame::SubjectTooLong { limit, actual }) => {
+                            end = Some(if matches!(st.phase, Phase::AwaitWelcome { .. }) {
+                                SessionEnd::SubjectTooLong { limit, actual }
+                            } else {
+                                SessionEnd::ClosedByPlace(1008)
+                            });
+                            break;
+                        }
                         Ok(frame) => {
                             let (more, paused) = self.handle_frame_locked(st, frame);
                             outbound_frames.extend(more);
@@ -90,7 +98,7 @@ impl ClientEngine {
                             }
                         }
                         Err(_) => {
-                            close_code = Some(1007);
+                            end = Some(SessionEnd::ClosedByPlace(1007));
                             break;
                         }
                     },
@@ -103,8 +111,8 @@ impl ClientEngine {
             }
             self.send_frames(st, outbound_frames);
         }
-        if let Some(code) = close_code {
-            self.end_session_from_place(session, SessionEnd::ClosedByPlace(code));
+        if let Some(end) = end {
+            self.end_session_from_place(session, end);
         }
         pause_reads
     }

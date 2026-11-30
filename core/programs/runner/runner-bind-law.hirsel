@@ -215,8 +215,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     let address = option.unwrap(fixture.status(wired).addr)
     let rejected = match wire_client.connect_for(tasks, net, address, clock, random, probe_keys,
         Some(b"\x02\x02"), std.wsock.defaults(std.http_origin.native_origin()), 5000u64, 5000u64) {
-        Error(Protocol(1008u16)) => logged_bind(mut log, clock, reports) == 302u64 && quiet(
-            reports),
+        Error(Transport(Protocol(1008u16))) => logged_bind(mut log, clock, reports) == 302u64 &&
+            quiet(reports),
         _ => false,
     }
     fixture.close(take c)
@@ -554,7 +554,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let _ = take writer
     let bad = wire_client.connect_dial(tasks, dialer, time, random, entry_keys, Some(b"bad"),
         base.session.socket)
-    if let Error(Protocol(1008u16)) = take bad {} else {
+    if let Error(Transport(Protocol(1008u16))) = take bad {} else {
         return Error("bind refusal must precede hooks")
     }
     held_admission(dialer, time, random, entry_keys, base.session.socket, gates, tasks)?

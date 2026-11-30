@@ -224,6 +224,7 @@ pub enum Frame {
     Credit(u64, CallCredit),
     /// Epoch, head bytes and the largest admissible item.
     WindowRefused(u64, u32, u32),
+    SubjectTooLong(u64, u64),
 }
 
 impl Frame {
@@ -437,6 +438,7 @@ sum!(Frame {
     9 => Set(sub, state), 10 => Send(sub, to, message), 11 => Live(parts),
     12 => Window(epoch, demand, spent_calls, spent_bytes), 13 => Credit(epoch, credit),
     14 => WindowRefused(epoch, head_bytes, maximum),
+    15 => SubjectTooLong(limit, actual),
 });
 
 pub fn encode(frame: &Frame) -> Vec<u8> {
