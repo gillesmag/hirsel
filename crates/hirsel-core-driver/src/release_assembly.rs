@@ -193,13 +193,6 @@ impl Publication {
         entry_index: usize,
     ) -> Self {
         let export = release.project(entry_index, |body| body.module);
-        Self::from_export(release, export)
-    }
-
-    pub(super) fn from_export(
-        mut release: VerifiedRelease,
-        export: crate::code_admission::ExportClosure<Module>,
-    ) -> Self {
         let units = export
             .units
             .into_iter()

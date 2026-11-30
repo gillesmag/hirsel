@@ -79,47 +79,17 @@ impl VerifiedRelease {
         let export = self
             .place_image(|b| b.module)
             .expect("verified Place projection");
-        let mut publication = Publication::from_export(self, export);
+        let root = self.root();
         let target = hirsel_core_layout::Target::from_triple(&options.target)
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
-        let bindings = bind_annexes(
-            &mut publication.units,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            true,
-            None,
-        )?;
-        let mut table = module_link::Binding {
-            schema,
-            ..Default::default()
-        };
-        let mut objects = Vec::with_capacity(publication.units.len());
-        let mut glue = super::super::glue::Transient::default();
-        for (identity, unit) in &publication.units {
-            let module = unit.module();
-            activation::collect_bindings(module, &mut table)?;
-            let object = super::super::emit_unit(
-                module,
-                || module.link_symbols(),
-                &options,
-                unit.code.body.hash,
-                identity,
-                &mut glue,
-            )
-            .map_err(|message| NativeStop::Emit {
-                definition: identity.definition.clone(),
-                message,
-            })?;
-            objects.push(object.bytes);
-        }
         let entry = &placement.factory.identity;
-        let factory_unit = &publication.units[entry];
+        let factory_unit = &export.units[entry];
         let declaration = factory_unit
             .annex
             .3
             .as_ref()
             .expect("admitted factory declaration");
-        let factory = factory_unit.module();
+        let factory = &factory_unit.module;
         let (abi, cleanup) =
             super::super::bound_entry_abi(&decl, &entry.definition, factory, FuncId(0))
                 .map_err(NativeStop::Entry)?;
@@ -140,33 +110,13 @@ impl VerifiedRelease {
         let wrapper = plan
             .emit_serving_factory(target)
             .map_err(|e| error(e.to_string()))?;
-        let revisions = publication
-            .addresses
-            .iter()
-            .map(|(id, address)| {
-                (
-                    hirsel_core_ir::revision_symbol(id.digest()),
-                    hirsel_core_ir::code_revision(*address).0,
-                )
-            })
-            .collect::<Vec<_>>();
-        let support = crate::native_entry::emit_module_support_with_sites(
-            target,
-            &bindings.sources,
-            &[],
-            &revisions,
-        )
-        .map_err(|e| error(e.to_string()))?;
-        let sites = crate::native_entry::encode_module_sources(&bindings.sources)
-            .map_err(|e| error(e.to_string()))?;
-        let server_adapter =
-            publication.units[&crate::program_exports::adapter_identity(entry)].module();
+        let server_adapter = &export.units[&crate::program_exports::adapter_identity(entry)].module;
         let server_descriptor =
             server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
-        let binder = publication.units[&placement.activation.identity].module();
+        let binder = &export.units[&placement.activation.identity].module;
         let registration = crate::placement::activation_registration(
             binder,
-            |p| publication.recipe.toolchain.binary_search(p).is_ok(),
+            |p| self.recipe().toolchain.binary_search(p).is_ok(),
             &Debit::unlimited(),
         )
         .map_err(AdmissionError::from)?
@@ -203,10 +153,56 @@ impl VerifiedRelease {
             policy: u64::from(options.recording),
             abi: hirsel_mod::abi(),
             compiler: options.compiler.0,
-            coreir: publication.root,
+            coreir: root,
             text_align: 64,
             data_align: 64,
         };
+        drop(self);
+        let mut bound = BTreeMap::new();
+        let mut table = module_link::Binding {
+            schema,
+            ..Default::default()
+        };
+        let mut objects = Vec::with_capacity(export.units.len());
+        let mut glue = super::super::glue::Transient::default();
+        for (identity, unit) in export.units {
+            let mut module = unit.module;
+            let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
+            bound.insert(
+                identity.clone(),
+                binding::Bound::of(&unit.annex, Some(added)),
+            );
+            activation::collect_bindings(&module, &mut table)?;
+            let object = super::super::emit_unit(
+                &module,
+                || module.link_symbols(),
+                &options,
+                unit.code.body.hash,
+                &identity,
+                &mut glue,
+            )
+            .map_err(|message| NativeStop::Emit {
+                definition: identity.definition.clone(),
+                message,
+            })?;
+            objects.push(object.bytes);
+        }
+        let revisions = export
+            .addresses
+            .iter()
+            .map(|(id, address)| {
+                (
+                    hirsel_core_ir::revision_symbol(id.digest()),
+                    hirsel_core_ir::code_revision(*address).0,
+                )
+            })
+            .collect::<Vec<_>>();
+        let sources = binding::projected_sources(&bound)?;
+        let support =
+            crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
+                .map_err(|e| error(e.to_string()))?;
+        let sites = crate::native_entry::encode_module_sources(&sources)
+            .map_err(|e| error(e.to_string()))?;
         let mut inputs = vec![support.as_slice(), wrapper.as_slice()];
         inputs.extend(baseline_fma(target));
         inputs.extend(objects.iter().map(Vec::as_slice));
@@ -217,13 +213,13 @@ impl VerifiedRelease {
         let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
         let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
         let identity = hirsel_mod::digest(&image);
-        counters.source_map_rebased = u64::from(bindings.rebased);
+        counters.source_map_rebased = 0;
         let product = BuildProduct {
             private_variants: 0,
             executable: options.output.clone(),
             identity,
             address: placement.activation.address,
-            recipe: Some(publication.root),
+            recipe: Some(root),
             assembly: None,
             placement: Some(summary),
             revision: hirsel_core_ir::code_revision(placement.activation.address),

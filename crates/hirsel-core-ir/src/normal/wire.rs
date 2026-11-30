@@ -118,6 +118,7 @@ pub(crate) struct Read<'a, 'b> {
     depth: usize,
     bytes: &'a [u8],
     pub(super) pools: Pools,
+    last_file: Option<std::sync::Arc<str>>,
     pub(super) instance_closures: Vec<Vec<ContentHash>>,
     global_refs: [Option<u32>; 5],
     local_refs: [Option<u32>; 6],
@@ -160,6 +161,7 @@ impl<'a, 'b> Read<'a, 'b> {
             depth: 1,
             bytes,
             pools: Pools::default(),
+            last_file: None,
             instance_closures: Vec::new(),
             global_refs: [None; 5],
             local_refs: [None; 6],
@@ -437,9 +439,16 @@ impl Wire for std::sync::Arc<str> {
         let n = input.count()?;
         let bytes = input.take(n)?;
         let value = std::str::from_utf8(bytes).map_err(|_| invalid("invalid UTF-8"))?;
+        if let Some(file) = &input.last_file
+            && file.as_ref() == value
+        {
+            return Ok(file.clone());
+        }
         input.budget.charge_bytes(n)?;
         input.budget.allocation::<[usize; 2]>(1)?;
-        Ok(Self::from(value))
+        let file = Self::from(value);
+        input.last_file = Some(file.clone());
+        Ok(file)
     }
 }
 

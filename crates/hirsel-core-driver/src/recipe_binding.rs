@@ -136,7 +136,15 @@ pub(in crate::native) fn bind_annexes(
         .collect();
     let (sources, made) =
         crate::source_delta::map(key, remember.flatten(), extra, &contributions, || {
-            source_map(units, &bound, memos, extra)
+            source_map(
+                units
+                    .values()
+                    .flat_map(|unit| annex_sites(&unit.annex))
+                    .map(|s| (s.file.as_ref(), s.line, s.column)),
+                &bound,
+                memos,
+                extra,
+            )
         })?;
     Ok(Bindings {
         sources,
@@ -144,6 +152,17 @@ pub(in crate::native) fn bind_annexes(
         rebased: made == crate::source_delta::Made::Rebased,
         bound,
     })
+}
+
+/// Assemble the source map after emitting and releasing the projected bodies.
+pub(super) fn projected_sources(
+    bound: &BTreeMap<Identity, Bound>,
+) -> Result<SourceMap, NativeStop> {
+    let points = bound
+        .values()
+        .flat_map(|row| row.points.iter())
+        .map(|(file, line, column)| (file.as_str(), *line, *column));
+    source_map(points, bound, &BTreeMap::new(), &BTreeMap::new())
 }
 
 /// A program's bound source map, and its key when it is remembered
@@ -159,8 +178,8 @@ pub(in crate::native) struct Bindings {
 /// The source map of every site `units`, `memos` and `extra` name, with the
 /// items of each unit's binding in `bound` and of each memo bound as their
 /// sites.
-fn source_map(
-    units: &BTreeMap<Identity, Unit>,
+fn source_map<'a>(
+    sites: impl Iterator<Item = (&'a str, u32, u32)>,
     bound: &BTreeMap<Identity, Bound>,
     memos: &Hits,
     extra: &BTreeMap<String, Vec<(u32, u32)>>,
@@ -180,10 +199,8 @@ fn source_map(
             points.insert(file.to_owned(), BTreeSet::from([at]));
         }
     };
-    for unit in units.values() {
-        for site in annex_sites(&unit.annex) {
-            add(&site.file, (site.line, site.column));
-        }
+    for (file, line, column) in sites {
+        add(file, (line, column));
     }
     for (_, memo) in memos.values() {
         for (file, line, column) in &memo.points {
@@ -282,7 +299,7 @@ pub(in crate::native) struct Bound {
 }
 
 impl Bound {
-    fn of(annex: &Annex, added: Option<Vec<(ItemId, &Site)>>) -> Self {
+    pub(super) fn of(annex: &Annex, added: Option<Vec<(ItemId, &Site)>>) -> Self {
         let mut index = HashMap::new();
         let mut points = Vec::new();
         for site in annex_sites(annex) {

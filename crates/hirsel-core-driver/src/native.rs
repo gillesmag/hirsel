@@ -284,6 +284,7 @@ impl CheckProduct {
         if let Some(records) = &inputs.records {
             let prior = reach.and_then(|r| r.prior.as_ref());
             let mut table = reach
+                .filter(|_| options.output_kind != OutputKind::Module)
                 .and_then(|r| r.draft.as_ref())
                 .map(|_| Table::default());
             // A hit's instances are its record's, in order.
@@ -382,17 +383,17 @@ impl CheckProduct {
                     schema: crate::native_object::INSTANCE_SCHEMA,
                     identity: instance.clone(),
                     own: fields.own,
-                    body: fields.body,
+                    body: materialized_body.body,
                     pass: Arc::clone(&materialized_body.pass),
                     env: records.digest,
                     object: Default::default(),
                     debug: None,
                     definitions: glue.definitions.clone(),
                     children: fields.children.clone(),
-                    slots: fields.slots.clone(),
-                    signatures: fields.signatures.clone(),
-                    adapters: fields.adapters.clone(),
-                    described: fields.described.clone(),
+                    slots: materialized_body.slots.clone(),
+                    signatures: materialized_body.signatures.clone(),
+                    adapters: materialized_body.adapters.clone(),
+                    described: materialized_body.described.clone(),
                     items: module.items.clone(),
                     closures: fields.closures.clone(),
                 };
@@ -403,17 +404,17 @@ impl CheckProduct {
                         &materialized.foreign,
                         instance,
                         fields.own,
-                        fields.body,
+                        materialized_body.body,
                         &materialized_body.pass,
                         location,
                         bare,
                         debug,
                         &glue.definitions,
                         fields.children.iter().map(|c| (None, c)),
-                        &fields.slots,
-                        &fields.signatures,
-                        &fields.adapters,
-                        fields.described.iter().map(|c| (None, c)),
+                        &materialized_body.slots,
+                        &materialized_body.signatures,
+                        &materialized_body.adapters,
+                        materialized_body.described.iter().map(|c| (None, c)),
                         module.items.clone(),
                         &fields.closures,
                     );
@@ -447,16 +448,10 @@ impl CheckProduct {
                 &store
             };
             let instance_body = materialized.get(instance);
-            let module = instance_body.ir()?;
-            let object_key = environment_key(
-                "hirsel.core-object.v4",
-                &env,
-                &(
-                    &instance,
-                    instance_body.product.as_ref().map(|p| &p.key),
-                    instance_body.ir_hash(&mut scratch)?,
-                ),
-            )?;
+            let (module, hash) = instance_body.hashed_ir(&mut scratch)?;
+            let body_key = instance_body.product.as_ref().map(|product| &product.key);
+            let object_key =
+                environment_key("hirsel.core-object.v4", &env, &(instance, body_key, hash))?;
             if let Some((bare, debug, bytes, definitions)) =
                 crate::native_object::read_shared(store, object_key)?
             {
@@ -476,8 +471,8 @@ impl CheckProduct {
                     ContentHash::of_bytes(&env),
                     options::optimized(options, instance),
                 );
-                let symbols = materialized.result_symbols(instance, module, &mut names);
-                let object = emit_bound(module, symbols, options, object_key, instance, &mut glue)
+                let symbols = materialized.result_symbols(instance, &module, &mut names);
+                let object = emit_bound(&module, symbols, options, object_key, instance, &mut glue)
                     .map_err(|message| NativeStop::Emit {
                         definition: instance.definition.clone(),
                         message,

@@ -11,7 +11,7 @@ NATIVE_RUNTIME_FIXTURES = {
 }
 
 
-def core_gates(out, call, Raw, fixture_deps):
+def core_gates(out, call, Raw, fixture_deps, test_sizes):
     out.append("\n" + call(
         "hirsel_binary", name="foreign-kit-key", bin_name="foreign-kit-key", crate="foreign_kit",
         crate_root="core/tools/foreign_kit.rs",
@@ -57,6 +57,16 @@ def core_gates(out, call, Raw, fixture_deps):
         cmd='mkdir -p "$OUT" && tar -C "$OUT" -xf "$(location :hirsel-toolchain-base)" '
             './hirsel-core-toolchain.json ./core-packages/prepared',
     ))
+
+    for backend in ("llvm", "cranelift"):
+        name = "hirsel-starter-module-" + backend
+        out.append("\n" + call(
+            "hirsel_script_test", name=name, script="core/tools/starter_module.py",
+            args=[backend, str(test_sizes[name]["memory_kb"])], data=[], needs_llvm=False,
+            files_env={"HIRSEL_TOOLCHAIN_BASE": "//:hirsel-toolchain-base",
+                       "HIRSEL_PLACE_PACKAGES": "//:place-starter-packages"},
+        ))
+
     # Native assembly for each root is independent. The law compares both installed images.
     mixed = "crates/hirsel-pack/tests/pack_export_abi/mixed_place"
     for backend in ("cranelift", "llvm"):

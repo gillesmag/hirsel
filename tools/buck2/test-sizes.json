@@ -78,6 +78,24 @@
       1792529542
     ]
   },
+  "hirsel-starter-module-cranelift": {
+    "cpu_class": "",
+    "cpu_count": 1,
+    "memory_kb": 1048576,
+    "memory_kills": 0,
+    "peak_rss_kib": 1007500,
+    "pss_runs": 0,
+    "runs": 1
+  },
+  "hirsel-starter-module-llvm": {
+    "cpu_class": "",
+    "cpu_count": 1,
+    "memory_kb": 1179648,
+    "memory_kills": 0,
+    "peak_rss_kib": 1123256,
+    "pss_runs": 0,
+    "runs": 1
+  },
   "hirsel-test-tool-profile": {
     "cpu_class": "",
     "cpu_count": 1,

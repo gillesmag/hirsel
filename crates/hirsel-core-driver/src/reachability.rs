@@ -398,7 +398,7 @@ impl CheckProduct {
         self.reachable_rebuilding(entry, options, &BTreeSet::new(), false)
     }
     /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
-    /// Plans and Cranelift object builds retain compact bodies for per-instance decoding.
+    /// Plans, modules and Cranelift object builds decode compact bodies per instance.
     pub fn reachable_rebuilding(
         &self,
         entry: &DefPath,
@@ -408,7 +408,9 @@ impl CheckProduct {
     ) -> io::Result<Reachable<'_>> {
         let _phase = crate::meter::trace::span("reach");
         let inputs = crate::native::native_inputs(self, options)?;
-        let compact = compact || inputs.records.is_some();
+        let compact = compact
+            || inputs.records.is_some()
+            || options.output_kind == hirsel_core_layout::OutputKind::Module;
         let target = Some(build_target(options)?);
         let (lim, td) = (options.instance_limit, options.store_teardown);
         let mut reached = hirsel_core_ids::published::catch_io(|| {

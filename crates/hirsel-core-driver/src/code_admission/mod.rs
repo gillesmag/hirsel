@@ -538,15 +538,26 @@ fn verify_release(
         Ok(Group::decode(&raw, budget)?)
     })?;
     let decode = crate::meter::trace::span("admission decode bodies and contracts");
+    let row_memory = budget.scratch();
+    let mut rows = std::collections::HashSet::new();
     let bodies = decode_rows(&recipe.bodies, budget, |pair, budget| {
         let raw = load(ObjectKind::Body, &pair.body, budget)?;
-        let body = normal::decode(&raw, budget)?;
+        let mut body = normal::decode(&raw, budget)?;
         drop(raw);
+        for row in &mut body.module.types {
+            budget.check()?;
+            if let Some(shared) = rows.get(row) {
+                *row = std::sync::Arc::clone(shared);
+            } else {
+                charge_map::<hirsel_core_layout::Row, ()>(&row_memory, 1)?;
+                rows.insert(row.clone());
+            }
+        }
         let raw = load(ObjectKind::Annex, &pair.annex, budget)?;
         let annex = Annex::decode(&raw, &body.module, budget)?;
         Body::new(body, annex, budget)
     })?;
-    drop(decode);
+    drop((rows, row_memory, decode));
     let bindings = crate::meter::trace::span("admission check bindings");
     check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)?;
     let export_groups = closure::check_bindings(
@@ -965,6 +976,11 @@ fn check_hash(actual: ContentHash, expected: ContentHash) -> Result<(), Admissio
         return Err(AdmissionError::Hash(expected));
     }
     Ok(())
+}
+
+fn charge_map<K, V>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError> {
+    // Bound hash-table growth and its control bytes as well as the entries.
+    charge_rows::<(K, V, u8)>(budget, count.saturating_mul(4))
 }
 
 fn charge_rows<T>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError> {

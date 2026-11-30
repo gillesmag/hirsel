@@ -57,6 +57,7 @@ impl Report {
     pub(super) fn assemble(
         &mut self,
         publication: Publication,
+        place_store: Option<&hirsel_core_driver::code_store::CodeStore>,
         options: &NativeOptions,
         counters: ReachCounters,
         library: Option<&Path>,
@@ -65,18 +66,30 @@ impl Report {
         place_timeout: Duration,
         meter: &mut Meter,
     ) -> Result<Output<'_>, Box<dyn std::error::Error>> {
-        let root = publication.root();
-        let recipe = (manifest.is_some() || grant_lines).then(|| publication.recipe().clone());
-        let built = publication.assemble_with(options, counters, library);
-        if let (Ok(built), Some(path), Some(recipe)) = (&built, manifest, &recipe) {
-            crate::release_manifest::write(path, &built.executable, root, recipe, place_timeout)?;
-        }
-        if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
-            for line in hirsel_core_driver::native::recipe_build::foreign_grant_lines(recipe, root)
-            {
-                eprintln!("{line}");
+        let built = if let Some(store) = place_store {
+            publication.assemble_place(store, options, counters)
+        } else {
+            let root = publication.root();
+            let recipe = (manifest.is_some() || grant_lines).then(|| publication.recipe().clone());
+            let built = publication.assemble_with(options, counters, library);
+            if let (Ok(built), Some(path), Some(recipe)) = (&built, manifest, &recipe) {
+                crate::release_manifest::write(
+                    path,
+                    &built.executable,
+                    root,
+                    recipe,
+                    place_timeout,
+                )?;
             }
-        }
+            if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
+                for line in
+                    hirsel_core_driver::native::recipe_build::foreign_grant_lines(recipe, root)
+                {
+                    eprintln!("{line}");
+                }
+            }
+            built
+        };
         let module_unsupported = match &built {
             Err(NativeStop::Module(reason)) => Some(reason.clone()),
             _ => None,
@@ -92,7 +105,7 @@ impl Report {
                 if let NativeStop::ForeignRecording { site, .. } = &error {
                     eprintln!("{site}: recording refusal site");
                 }
-                (None, None, Some(error.to_string()))
+                (None, None, Some(crate::toolchain::diagnostic(&error)))
             }
         };
         let build = native.as_ref().or(undelivered.as_ref());

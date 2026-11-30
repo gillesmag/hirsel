@@ -177,14 +177,7 @@ type GroupRows<'a> = BTreeMap<&'a Identity, (ContentHash, &'a Vec<Identity>, &'a
 /// The fields of an instance record that are read from its module.
 pub(crate) struct Fields {
     pub own: Option<ContentHash>,
-    /// The module's PROG-10 body hash.
-    pub body: ContentHash,
     pub children: Vec<Identity>,
-    pub slots: Vec<Identity>,
-    pub signatures: CodeSignatures,
-    pub adapters: Vec<Adapter>,
-    /// The instances the module describes (`revision::described`).
-    pub described: Vec<Identity>,
     pub closures: Vec<Arc<hirsel_core_ir::Closure>>,
 }
 /// A walk over Cranelift development instance records: the encoded
@@ -314,14 +307,18 @@ impl InstanceBody {
             _ => Ok(normal::prepare_retained_assembly(self.ir()?, sources)),
         }
     }
-    /// A published body's module is hashed in its record; a materialized
-    /// one is hashed here, by the same rule, through the caller's `scratch`.
-    pub fn ir_hash(&self, scratch: &mut Vec<u8>) -> io::Result<ContentHash> {
-        match (&self.module, &self.product) {
-            (Some(module), _) => crate::body::ir_hash(module.ir(&self.code, &self.values), scratch),
-            (None, Some(product)) => Ok(product.ir_hash()),
+    /// The module and the digest used by its development object key.
+    pub(crate) fn hashed_ir(
+        &self,
+        scratch: &mut Vec<u8>,
+    ) -> io::Result<(std::borrow::Cow<'_, Module>, ContentHash)> {
+        let module = self.transient_ir()?;
+        let hash = match (&self.module, &self.product) {
+            (Some(_), _) => crate::body::ir_hash(&module, scratch)?,
+            (None, Some(product)) => product.ir_hash(),
             (None, None) => unreachable!("a glue instance is materialised"),
-        }
+        };
+        Ok((module, hash))
     }
 }
 impl InstanceSet {
@@ -947,17 +944,12 @@ impl CheckProduct {
                     key.clone(),
                     Fields {
                         own,
-                        body,
                         children: children
                             .iter()
                             .map(|c| c.identity.clone())
                             .collect::<BTreeSet<_>>()
                             .into_iter()
                             .collect(),
-                        slots: slots.clone(),
-                        signatures: signatures.clone(),
-                        adapters: adapters.clone(),
-                        described: described.clone(),
                         closures: closures.into_values().collect(),
                     },
                 );

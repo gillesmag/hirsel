@@ -237,7 +237,9 @@ impl CheckProduct {
             .map(crate::entry_show::ErrorShown::encode);
         let index = Memos::open(options, &entry, store)?;
         // Keep the canonical bytes through publication for deferred assembly.
-        let defer_modules = matches!(options.backend, Backend::Cranelift) || options.optimize;
+        let defer_modules = options.output_kind == OutputKind::Module
+            || matches!(options.backend, Backend::Cranelift)
+            || options.optimize;
         let Released {
             mut units,
             mut memos,

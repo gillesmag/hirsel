@@ -1,5 +1,5 @@
 use super::{
-    AdmissionError, BackendSemantics, Body, Limit, ObjectKey, ObjectKind, SlotContract,
+    AdmissionError, BackendSemantics, Body, Limit, ObjectKey, ObjectKind, SlotContract, charge_map,
     charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
@@ -803,11 +803,6 @@ fn check_launch(
         ));
     }
     Ok(())
-}
-
-fn charge_map<K, V>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError> {
-    // Bound hash-table growth and its control bytes as well as the entries.
-    charge_rows::<(K, V, u8)>(budget, count.saturating_mul(4))
 }
 
 // Record each internal edge when resolving the member's slots. The forward and

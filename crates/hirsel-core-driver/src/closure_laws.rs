@@ -36,7 +36,7 @@ fn snapshot(product: &CheckProduct, root: &str) -> BTreeMap<Identity, ContentHas
         .unwrap()
         .iter()
         .map(|k| {
-            let hash = reached.materialized.get(k).ir_hash(&mut scratch).unwrap();
+            let (_, hash) = reached.materialized.get(k).hashed_ir(&mut scratch).unwrap();
             (k.clone(), hash)
         })
         .collect()

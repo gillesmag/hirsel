@@ -1033,9 +1033,6 @@ fn run_compiler_request(
                 local_code.as_ref().unwrap_or(&code_store),
                 n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
             ) {
-                Ok(publication) if place_module => {
-                    publication.assemble_place(&code_store, options, reached.finish())
-                }
                 Ok(publication) => {
                     if command == "build" && !emit_recipe && output_kind == OutputKind::Executable {
                         release::warn_ungranted(&publication.ungranted());
@@ -1058,7 +1055,7 @@ fn run_compiler_request(
                         }
                         return conclude(Outcome::Exit(0));
                     }
-                    if options.llvm_release() {
+                    if options.llvm_release() || place_module {
                         let mut report = release::Report::new(&product, reached, key, json);
                         let counters = reached.counters;
                         let library = product.image.as_ref().map(|image| image.store_root());
@@ -1066,6 +1063,7 @@ fn run_compiler_request(
                         drop(product);
                         let output = report.assemble(
                             publication,
+                            place_module.then_some(&code_store),
                             options,
                             counters,
                             library.as_deref(),

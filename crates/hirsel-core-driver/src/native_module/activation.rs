@@ -80,7 +80,7 @@ fn binding(
 ) -> Result<link::Binding, NativeStop> {
     let mut found = link::Binding::default();
     for id in ids {
-        collect_bindings(materialized.get(id).ir()?, &mut found)?;
+        collect_bindings(materialized.get(id).transient_ir()?.as_ref(), &mut found)?;
     }
     Ok(found)
 }
@@ -146,7 +146,7 @@ pub(super) fn dependencies(
     let mut resolver = Resolver::default();
     resolver.add(&children);
     let inputs = crate::native::native_inputs(product, options)?;
-    let instances = crate::instances::InstanceSet::default().for_target(Some(target));
+    let instances = crate::instances::InstanceSet::compact().for_target(Some(target));
     // Building the activation directory reads the closed adapters' layouts even
     // when their object code was already published.
     let mut materialized = if decl.activation.is_some() {
