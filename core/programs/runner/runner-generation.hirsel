@@ -302,7 +302,7 @@ fn stage_installed[G: send, H: shareable + inert + send](take job: StageJob[G, H
     let StageRequest(image: take image, store: expected, activation: version,
         predecessor: take predecessor, pause_ms: pause_ms, published: take published,
         answer: take answer) = box.unbox(take asked)
-    let activation: ServingActivation[G, H] = installed_bindings(bound_adapter(bound_handoff))
+    let activation: ServingActivation[G, H] = installed_activation()
     let reply = stage_candidate(take activation, take image, expected, version, take predecessor,
         pause_ms, take published, take ports)
     let _ = channel.send(answer, take reply)

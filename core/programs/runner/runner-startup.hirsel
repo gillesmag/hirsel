@@ -121,15 +121,21 @@ fn installed_bindings[G: send, H: shareable + inert + send](_transfer: StaticFn[
     fail("NoEntry")
 }
 
+// The one owner of the handoff adapter. A factory links one handoff identity, so
+// the serving start and a later stage both take their registration here.
+fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActivation[G, H] {
+    let transfer: StaticFn[fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H]] =
+        bound_adapter(bound_handoff)
+    installed_bindings(transfer)
+}
+
 pub fn serve_installed[G: send, H: shareable + inert + send, S: send](a: Args,
     take cfg: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
     errors: Stderr) -> Result[Ended, StartError] waits {
     let Some(take startup) = serving_startup(a)? else {
         return Error(Missing("serving startup"))
     }
-    let transfer: StaticFn[fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H]] =
-        bound_adapter(bound_handoff)
-    let activation: ServingActivation[G, H] = installed_bindings(transfer)
+    let activation: ServingActivation[G, H] = installed_activation()
     serve_registration(take activation, take startup, take cfg, take stop, status, errors)
 }
 
