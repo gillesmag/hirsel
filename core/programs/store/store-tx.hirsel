@@ -174,7 +174,7 @@ fn pop_table_edge[K, V](mut tx: Tx, t: Table[K, V], reverse: bool) -> Result[Opt
     }
     let Some((take key, take raw)) = take row else {
         if let Some(take cached) = take candidate {
-            txn.set_tx_view(tx.inner, Some(take cached))
+            cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
         }
         failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take high)))?
         return Ok(None)
@@ -194,7 +194,7 @@ fn pop_table_edge[K, V](mut tx: Tx, t: Table[K, V], reverse: bool) -> Result[Opt
     let plan = failure_result_from_rep((ops.plan_remove)(tx.inner, ops.rows, t.id,
         t.readers.current, indexes, key, raw))?
     let popped = if let Some(take cached) = take candidate {
-        txn.set_tx_view(tx.inner, Some(take cached))
+        cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
         true
     } else {
         false
@@ -202,7 +202,7 @@ fn pop_table_edge[K, V](mut tx: Tx, t: Table[K, V], reverse: bool) -> Result[Opt
     if let Error(take e) = failure_result_from_rep(txn.apply_delete_plan(mut tx.inner, take key,
         take plan, popped, point_event)) {
         if popped {
-            txn.set_tx_view(tx.inner, None)
+            cell.set(txn.tx_view_tree(tx.inner), None)
         }
         return Error(take e)
     }

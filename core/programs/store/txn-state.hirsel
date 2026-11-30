@@ -47,7 +47,7 @@ pub opaque scoped type TxState[Event: inert + shareable + send] {
     wrote: bool,
     ops: pages.DataOps,
     tiered_writes: Option[TieredWrites],
-    view_tree: core.Cell[TxCache],
+    view_tree: core.Cell[Option[TxView]],
     // The streams section's ops (§1.8). `extra_bytes` is that section with
     // its 5-byte head, when it has ops, plus the CALL section's bytes.
     stream_ops: pages.DataOps,
@@ -82,107 +82,9 @@ pub type TxViewDirty: shareable + send {
     slots: Map[u64, ()]
 }
 
-// The Tx's working view, and the last two base rows a read resolved (S4
-// throughput). A put of one of those keys takes its prior and route from here
-// instead of searching the base again. Both are recorded and used only while
-// the Tx reads its base, which nothing edits while the Tx holds it.
-pub type TxCache {
-    working: Option[TxView],
-    recent: Option[Fetched],
-    older: Option[Fetched]
-}
-
-// A key of 8 or 12 bytes, as its collection id and length (`head`) and the
-// word after the id (`inner`).
-type Fetched {
-    head: u64,
-    inner: u64,
-    prior: u32,
-    path: Option[head_directory.Location]
-}
-
-fn fetched_key(key: Bytes) -> Option[(u64, u64)] {
-    let len = list.len(key)
-    if len != 8 && len != 12 {
-        return None
-    }
-    let id: u32 = list.word_be(key, 0)
-    let wide: u64 = int.widen(id)
-    let head = (wide << 32) | len
-    if len == 12 {
-        let inner: u64 = list.word_be(key, 4)
-        return Some((head, inner))
-    }
-    let inner: u32 = list.word_be(key, 4)
-    Some((head, int.widen(inner)))
-}
-
-fn remember_fetched(cache: core.Cell[TxCache], key: Bytes, prior: u32, path: Option[
-    head_directory.Location]) {
-    let Some((head, inner)) = fetched_key(key) else {
-        return
-    }
-    cell.with(cache, Fetched(head: head, inner: inner, prior: prior, path: path), fn(
-        mut state: TxCache, take row: Fetched) -> () {
-        if let Some(held) = view state.recent {
-            if held.head == row.head && held.inner == row.inner {
-                return
-            }
-        }
-        state.older = replace(mut state.recent, Some(take row))
-    })
-}
-
-fn recall_fetched(cache: core.Cell[TxCache], key: Bytes) -> Option[(u32, Option[
-    head_directory.Location])] {
-    let Some(wanted) = fetched_key(key) else {
-        return None
-    }
-    cell.with(cache, wanted, fn(mut state: TxCache, take probe: (u64, u64)) -> Option[(u32, Option[
-        head_directory.Location])] {
-        if let Some(held) = view state.recent {
-            if held.head == probe.0 && held.inner == probe.1 {
-                return Some((held.prior, held.path))
-            }
-        }
-        if let Some(held) = view state.older {
-            if held.head == probe.0 && held.inner == probe.1 {
-                return Some((held.prior, held.path))
-            }
-        }
-        None
-    })
-}
-
-// The base's prior and route for `key` from a read, when the Tx still reads
-// its base.
-pub fn note_fetched[Event: inert + shareable + send](tx: TxState[Event], key: Bytes, prior: u32,
-    path: Option[head_directory.Location]) {
-    if let None = view tx.roots {
-        remember_fetched(tx.view_tree, key, prior, path)
-    }
-}
-
-pub fn set_tx_view[Event: inert + shareable + send](tx: TxState[Event], take ready: Option[
-    TxView]) {
-    set_cached_view(tx.view_tree, take ready)
-}
-
-fn set_cached_view(cache: core.Cell[TxCache], take ready: Option[TxView]) {
-    cell.with(cache, take ready, fn(mut state: TxCache, take next: Option[TxView]) -> () {
-        state.working = take next
-    })
-}
-
-fn take_cached_view(cache: core.Cell[TxCache]) -> Option[TxView] {
-    cell.with(cache, (), fn(mut state: TxCache, take _unit: ()) -> Option[TxView] {
-        replace(mut state.working, None)
-    })
-}
-
-fn share_tx_view(cache: core.Cell[TxCache]) -> Option[TxView] {
-    cell.with(cache, (), fn(mut state: TxCache, take _unit: ()) -> Option[TxView] {
-        let Some(v) = view state.working else {
+fn share_tx_view(cache: core.Cell[Option[TxView]]) -> Option[TxView] {
+    cell.with(cache, (), fn(mut state: Option[TxView], take _unit: ()) -> Option[TxView] {
+        let Some(v) = view state else {
             return None
         }
         Some(TxView(tree: pages.share_page_tree(v.tree), first: v.first, draw: v.draw,
@@ -202,12 +104,12 @@ fn completed_tx_view(take state: Option[TxView], layers: u64, rows: u64) -> Opti
     None
 }
 
-fn mark_tx_view_slot(cache: core.Cell[TxCache], layer: u64, slot: Option[u64]) {
+fn mark_tx_view_slot(cache: core.Cell[Option[TxView]], layer: u64, slot: Option[u64]) {
     let Some(at) = slot else {
         return
     }
-    cell.with(cache, (layer, at), fn(mut state: TxCache, take edit: (u64, u64)) -> () {
-        let Some(take held) = replace(mut state.working, None) else {
+    cell.with(cache, (layer, at), fn(mut state: Option[TxView], take edit: (u64, u64)) -> () {
+        let Some(take held) = replace(mut state, None) else {
             return
         }
         let mut v = take held
@@ -231,7 +133,7 @@ fn mark_tx_view_slot(cache: core.Cell[TxCache], layer: u64, slot: Option[u64]) {
                 v.dirty = Some(arc.new(TxViewDirty(slots: take slots)))
             }
         }
-        state.working = Some(take v)
+        state = Some(take v)
     })
 }
 
@@ -247,7 +149,7 @@ pub fn transaction_collection_pages[Event: inert + shareable + send](tx: TxState
     pages.PageTree, types.Failure] {
     let ready = current_tx_view(tx)?
     let share = pages.share_page_tree(ready.tree)
-    set_cached_view(tx.view_tree, Some(take ready))
+    cell.set(tx.view_tree, Some(take ready))
     Ok(take share)
 }
 
@@ -255,7 +157,7 @@ pub fn current_tx_view[Event: inert + shareable + send](tx: TxState[Event]) -> R
     types.Failure] {
     // Take the cache out while editing it. An error or an interrupted bound
     // can discard the working tree without leaving a partially applied view.
-    let mut v = match take_cached_view(tx.view_tree) {
+    let mut v = match cell.replace(tx.view_tree, None) {
         Some(take ready) => take ready,
         None => {
             let Some(first) = int.checked_add(tx.ids, 1) else {
@@ -313,7 +215,7 @@ pub type Drafted[R, E] {
     wrote: bool,
     ops: pages.DataOps,
     tiered_writes: Option[TieredWrites],
-    view_tree: core.Cell[TxCache],
+    view_tree: core.Cell[Option[TxView]],
     stream_ops: pages.DataOps,
     extra_bytes: u64,
     rows: u64,
@@ -399,7 +301,7 @@ fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
 
 // Stages `newer`'s rows over `ops` in their first-write order.
 fn fold_ops(mut ops: pages.DataOps, below: List[Arc[pages.Staged]], streams: bool, cache: Option[
-    View[core.Cell[TxCache]]], take newer: pages.DataOps) {
+    View[core.Cell[Option[TxView]]]], take newer: pages.DataOps) {
     let pages.DataOps(rows: take rows, cells: take cells, logs: take logs, ..) = take newer
     fold_cell_edits(mut ops.cells, below, cells)
     for (id, state) in logs {
@@ -456,14 +358,14 @@ pub fn install[Event: inert + shareable + send, R, E](mut tx: TxState[Event], ta
             tx.roots = Some(take revised)
         }
         let layers = list.len(tx.below)
-        let TxCache(working: take finished, ..) = cell.into_inner(take cached)
-        let complete = completed_tx_view(take finished, layers + 1, pages.data_row_count(ops.rows))
+        let complete = completed_tx_view(cell.into_inner(take cached), layers + 1,
+            pages.data_row_count(ops.rows))
         if let Some(take ready) = take complete {
             fold_ops(mut tx.ops, tx.below, false, None, take ops)
             let mut view_tree = take ready
             view_tree.layer = layers
             view_tree.row = pages.data_row_count(tx.ops.rows)
-            set_cached_view(tx.view_tree, Some(take view_tree))
+            cell.set(tx.view_tree, Some(take view_tree))
         } else {
             fold_ops(mut tx.ops, tx.below, false, Some(view tx.view_tree), take ops)
         }
@@ -665,23 +567,13 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
             None => 0u64,
         }, op.prior, None),
         None => {
-            let recalled = if let None = view tx.roots {
-                recall_fetched(tx.view_tree, key)
-            } else {
-                None
-            }
-            let lookup: (u32, Option[head_directory.Location]) = if let Some(
-                take hit) = take recalled {
-                take hit
-            } else {
-                match tx.bank {
-                    Some(bank) => match head_directory.lookup(bank, held.root, held.id, inner) {
-                        Some((leaf, slot, path)) => (std.page.slot_prior(std.page.image_of(leaf),
-                            slot), Some(path)),
-                        None => (0u32, None),
-                    },
-                    None => (format.stored_prior(std.page.lookup(held.root, inner)), None),
-                }
+            let lookup: (u32, Option[head_directory.Location]) = match tx.bank {
+                Some(bank) => match head_directory.lookup(bank, held.root, held.id, inner) {
+                    Some((leaf, slot, path)) => (std.page.slot_prior(std.page.image_of(leaf), slot),
+                        Some(path)),
+                    None => (0u32, None),
+                },
+                None => (format.stored_prior(std.page.lookup(held.root, inner)), None),
             }
             let (stored, route) = take lookup
             let price = if stored == 0 {
@@ -782,9 +674,9 @@ fn stage_delete[Event: inert + shareable + send](mut tx: TxState[Event], take p:
         if let None = replaced {
             // The primary is already absent from the working tree. Index
             // removals staged before it may still need to be applied.
-            cell.with(tx.view_tree, pages.data_row_count(tx.ops.rows) - 1, fn(mut state: TxCache,
-                take slot: u64) -> () {
-                if let Some(mut cached) = state.working {
+            cell.with(tx.view_tree, pages.data_row_count(tx.ops.rows) - 1, fn(mut state: Option[
+                TxView], take slot: u64) -> () {
+                if let Some(mut cached) = state {
                     if cached.row == slot {
                         cached.row += 1
                     } else {
@@ -990,9 +882,8 @@ pub fn begin_tx[Event: inert + shareable + send](scope: TxViews[Event], bases: p
         issued: scope.issued, observed_info: scope.observed_info, attempt: scope.attempt,
         pins: scope.pins, refusal: None, index_conflict: None, drift: None,
         frame_bytes: frame_bytes, limits: start.limits, wrote: false, ops: pages.empty_ops(),
-        tiered_writes: None, view_tree: cell.new(TxCache(working: None, recent: None, older: None)),
-        stream_ops: pages.empty_ops(), keyed: None, extra_bytes: 0, below: list.new(), own: 0,
-        rows: 0, cell_rows: 0, trim_rows: 0, streams: 0)
+        tiered_writes: None, view_tree: cell.new(None), stream_ops: pages.empty_ops(), keyed: None,
+        extra_bytes: 0, below: list.new(), own: 0, rows: 0, cell_rows: 0, trim_rows: 0, streams: 0)
 }
 
 pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[Event] in tx {
@@ -1006,10 +897,10 @@ pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[E
         reads: tx.reads, issued: tx.issued, observed_info: tx.observed_info, attempt: tx.attempt,
         pins: tx.pins, refusal: tx.refusal, index_conflict: clone(tx.index_conflict), drift: None,
         frame_bytes: tx.frame_bytes, limits: tx.limits, wrote: tx.wrote, ops: pages.empty_ops(),
-        tiered_writes: take tiered_writes, view_tree: cell.new(TxCache(working: share_tx_view(
-        tx.view_tree), recent: None, older: None)), stream_ops: pages.empty_ops(), keyed: None,
-        extra_bytes: tx.extra_bytes, below: clone(tx.below), own: 0, rows: tx.rows,
-        cell_rows: tx.cell_rows, trim_rows: tx.trim_rows, streams: tx.streams)
+        tiered_writes: take tiered_writes, view_tree: cell.new(share_tx_view(tx.view_tree)),
+        stream_ops: pages.empty_ops(), keyed: None, extra_bytes: tx.extra_bytes, below: clone(
+        tx.below), own: 0, rows: tx.rows, cell_rows: tx.cell_rows, trim_rows: tx.trim_rows,
+        streams: tx.streams)
 }
 
 pub fn tx_roots[Event: inert + shareable + send](tx: TxState[Event]) -> View[pages.Roots] in tx {
@@ -1094,6 +985,11 @@ pub fn tx_limits[Event: inert + shareable + send](tx: TxState[Event]) -> types.L
 pub fn tx_index_conflict[Event: inert + shareable + send](tx: TxState[Event]) -> View[Option[
     IndexStop]] in tx {
     view tx.index_conflict
+}
+
+pub fn tx_view_tree[Event: inert + shareable + send](tx: TxState[Event]) -> View[core.Cell[Option[
+    TxView]]] in tx {
+    view tx.view_tree
 }
 
 pub fn tx_observed_info[Event: inert + shareable + send](tx: TxState[Event]) -> View[core.Cell[
