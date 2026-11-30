@@ -159,6 +159,7 @@ pub struct CheckProduct {
         BTreeMap<PackageId, BTreeMap<Vec<String>, hirsel_core_resolve::ForeignModuleCapture>>,
     pub(crate) foreign_headers: BTreeMap<DefPath, (DefPath, String)>,
     pub image: Option<Arc<CoreImage>>,
+    prepared_image: Option<ContentHash>,
     pub(crate) library: Option<Arc<hirsel_core_front::Library>>,
     native_entry: Option<native::EntryBinding>,
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
@@ -222,6 +223,7 @@ impl Driver {
             LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(Arc::clone(i)),
             _ => None,
         };
+        let prepared_image = request.prepared_image()?;
         let image_directory = image.as_ref().map(|i| i.directory()).transpose()?;
 
         let resolution_inputs =
@@ -239,6 +241,7 @@ impl Driver {
             environment,
             source_stamps,
             image.as_ref().map(|i| i.identity),
+            prepared_image,
             produce,
             reachable_only,
             &request.entry,
@@ -390,6 +393,7 @@ impl Driver {
         let mut result = CheckProduct::empty(self.compiler, Arc::clone(&index));
         result.bytes = bytes_total;
         result.image = image.clone();
+        result.prepared_image = prepared_image;
         if let Some(directory) = &image_directory
             && !reachable_only
         {

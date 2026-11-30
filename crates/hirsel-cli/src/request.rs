@@ -150,7 +150,7 @@ fn run_compiler_request(
         json,
     } = flags;
     use hirsel_core_driver::code_store::CodeStore;
-    use hirsel_core_driver::installation::{Flavour, Observation};
+    use hirsel_core_driver::installation::Flavour;
     let law_baseline = law_baseline
         .as_deref()
         .map(hirsel_test_runner::law_lock::Baseline::read)
@@ -350,17 +350,7 @@ fn run_compiler_request(
         .as_ref()
         .is_some_and(crate::prof_command::Run::observes);
     let charge_observation = logical_charge_report.is_some();
-    let flavour = Flavour {
-        observation: if observe {
-            Observation::Prof
-        } else if charge_observation {
-            Observation::Observed
-        } else {
-            Observation::None
-        },
-        record: needs_recording,
-        embedded: output_kind == OutputKind::StaticLibrary,
-    };
+    let flavour = output::flavour(observe, charge_observation, needs_recording, output_kind);
     let env_recording_runtime = installed
         .as_ref()
         .and_then(|installed| installed.runtime(&target, Flavour::RECORDING));
@@ -842,7 +832,7 @@ fn run_compiler_request(
                 (native_command && roots.is_empty(), libraries),
             )
         } else {
-            Ok(request)
+            output::source_installation(request, installed.as_ref().filter(|_| source_libraries && recipe_command), dev.as_deref_mut())
         };
         if !roots.is_empty() {
             let options = prepared.expect("module worker has native options")?;

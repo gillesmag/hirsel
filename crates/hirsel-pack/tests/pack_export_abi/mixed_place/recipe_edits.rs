@@ -50,27 +50,39 @@ fn run(sources: bool) {
     let fixture = package_fixture(work, &prefix);
     let driver = prefix.join("hirsel");
     let installed = Installed::at(&prefix).unwrap().unwrap();
-    let caller =
-        std::fs::read(input("HIRSEL_MIXED_CRANELIFT_CALLERS").join("callers.mod")).unwrap();
-    let loader = place_installer().loader();
-    loader.admit_module(&caller).unwrap();
-    let compute = caller_entry(loader, &caller, "exercise_compute");
-    let (client, server) = UnixStream::pair().unwrap();
-    let mut client = BufReader::new(client);
-    let log = work.join("worker.log");
-    let mut child = Command::new(&driver)
-        .arg("--dev-build-worker")
-        .env("XDG_CACHE_HOME", work.join("dev-cache"))
-        .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
-        .stdin(Stdio::from(OwnedFd::from(server)))
-        .stderr(std::fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
-    let mut diagnostics = BufReader::new(std::fs::File::open(&log).unwrap());
     let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
-    let mut previous = BTreeMap::new();
-    let mut leaves = Vec::new();
-    let mut hashes = Vec::new();
+    let args = |code: Option<&Path>, output: &Path| {
+        let mut args = vec![
+            "build".into(),
+            fixture.to_str().unwrap().into(),
+            "--locked".into(),
+            "--backend".into(),
+            "cranelift".into(),
+            "--emit".into(),
+            "module".into(),
+            "--entry".into(),
+            "local/mixed@1/main/main".into(),
+            "-o".into(),
+            output.to_str().unwrap().into(),
+        ];
+        if let Some(code) = code {
+            args.extend(["--code-store".into(), code.to_str().unwrap().into()]);
+        }
+        if sources {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../core")
+                .canonicalize()
+                .unwrap();
+            args.extend([
+                "--source-core".into(),
+                "--source-std".into(),
+                "--libraries".into(),
+                root.to_str().unwrap().to_owned(),
+            ]);
+        }
+        args
+    };
+    let mut references = Vec::new();
     for edit in 0..8 {
         let text = match edit {
             0 | 7 => original.clone(),
@@ -80,41 +92,10 @@ fn run(sources: bool) {
             }
             n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
         };
-        std::fs::write(fixture.join("main.hirsel"), text).unwrap();
-        let args = |code: Option<&Path>, output: &Path| {
-            let mut args = vec![
-                "build".into(),
-                fixture.to_str().unwrap().into(),
-                "--locked".into(),
-                "--backend".into(),
-                "cranelift".into(),
-                "--emit".into(),
-                "module".into(),
-                "--entry".into(),
-                "local/mixed@1/main/main".into(),
-                "-o".into(),
-                output.to_str().unwrap().into(),
-            ];
-            if let Some(code) = code {
-                args.extend(["--code-store".into(), code.to_str().unwrap().into()]);
-            }
-            if sources {
-                let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../core")
-                    .canonicalize()
-                    .unwrap();
-                args.extend([
-                    "--source-core".into(),
-                    "--source-std".into(),
-                    "--libraries".into(),
-                    root.to_str().unwrap().to_owned(),
-                ]);
-            }
-            args
-        };
+        std::fs::write(fixture.join("main.hirsel"), &text).unwrap();
         let oracle = tempfile::tempdir_in(work).unwrap();
         let code = oracle.path().join("release");
-        let expected_path = oracle.path().join("expected.mod");
+        let expected_path = work.join(format!("reference-{edit}.mod"));
         let clean = Command::new(&driver)
             .args(args(Some(&code), &expected_path))
             .env("XDG_CACHE_HOME", oracle.path().join("cache"))
@@ -122,9 +103,12 @@ fn run(sources: bool) {
             .output()
             .unwrap();
         let clean_log = String::from_utf8(clean.stderr).unwrap();
-        assert!(clean.status.success(), "clean build: {clean_log}");
+        assert!(
+            clean.status.success(),
+            "clean build {}: {clean_log}",
+            clean.status
+        );
         let clean_reads = reads(&clean_log);
-        let expected = std::fs::read(expected_path).unwrap();
         // Read the independently published root from the oracle's code store.
         let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
             .unwrap()
@@ -143,11 +127,36 @@ fn run(sources: bool) {
             &installed,
         )
         .unwrap();
-        if !sources {
-            assert!(!release.recipe().prepared.is_empty());
-        }
+        assert!(
+            !release.recipe().prepared.is_empty(),
+            "selected library record"
+        );
         let recipe = release.serving_recipe().unwrap().unwrap();
-        drop(release);
+        references.push((text, expected_path, clean_reads, recipe));
+    }
+    let caller =
+        std::fs::read(input("HIRSEL_MIXED_CRANELIFT_CALLERS").join("callers.mod")).unwrap();
+    let loader = place_installer().loader();
+    loader.admit_module(&caller).unwrap();
+    let compute = caller_entry(loader, &caller, "exercise_compute");
+    let (client, server) = UnixStream::pair().unwrap();
+    let mut client = BufReader::new(client);
+    let log = work.join("worker.log");
+    let mut child = Command::new(&driver)
+        .arg("--dev-build-worker")
+        .env("XDG_CACHE_HOME", work.join("dev-cache"))
+        .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
+        .stdin(Stdio::from(OwnedFd::from(server)))
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut diagnostics = BufReader::new(std::fs::File::open(&log).unwrap());
+    let mut previous = BTreeMap::new();
+    let mut leaves = Vec::new();
+    let mut hashes = Vec::new();
+    for (edit, (text, expected_path, clean_reads, recipe)) in references.into_iter().enumerate() {
+        let expected = std::fs::read(expected_path).unwrap();
+        std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
         let request = (args(None, &output), Value::Null);
         let position = diagnostics.seek(SeekFrom::End(0)).unwrap();
@@ -207,7 +216,11 @@ fn run(sources: bool) {
             );
             assert_eq!(
                 result,
-                Ok(if (1..=5).contains(&edit) { 7 + edit } else { 7 })
+                Ok(if (1..=5).contains(&edit) {
+                    7 + edit as u64
+                } else {
+                    7
+                })
             );
             place.retire(runtime).unwrap();
         })

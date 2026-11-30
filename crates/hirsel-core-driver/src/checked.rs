@@ -45,6 +45,7 @@ impl CheckProduct {
             foreign_inputs: BTreeMap::new(),
             foreign_headers: BTreeMap::new(),
             image: None,
+            prepared_image: None,
             library: None,
             native_entry: None,
             test_entries: BTreeMap::new(),

@@ -1,9 +1,9 @@
 use super::flags::CompilerFlags;
 use super::{Meter, Outcome, PathBuf};
-use hirsel_core_driver::installation::Flavour;
+use hirsel_core_driver::installation::{Flavour, Observation};
 use hirsel_core_layout::OutputKind;
 
-use hirsel_core_driver::BuildProduct;
+use hirsel_core_driver::{BuildProduct, CheckRequest, LibraryInput};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -233,6 +233,37 @@ pub(super) fn answer_hit(
         metrics,
         remote,
     )
+}
+
+pub(super) fn flavour(observe: bool, charge_observation: bool, needs_recording: bool, output_kind: OutputKind) -> Flavour {
+    Flavour {
+        observation: if observe {
+            Observation::Prof
+        } else if charge_observation {
+            Observation::Observed
+        } else {
+            Observation::None
+        },
+        record: needs_recording,
+        embedded: output_kind == OutputKind::StaticLibrary,
+    }
+}
+
+pub(super) fn source_installation(
+    mut request: CheckRequest,
+    installed: Option<&hirsel_core_driver::installation::Installed>,
+    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+) -> std::io::Result<CheckRequest> {
+    if let Some(install) = installed && matches!(request.library, LibraryInput::Sources) {
+        let image = match dev {
+            Some(build) => build.installed_product(install, hirsel_compiler_id::IDENTITY, "std")?,
+            None => install.product(hirsel_compiler_id::IDENTITY, "std")?,
+        };
+        if let Some(image) = image {
+            request.library = LibraryInput::SourcesWithInstallation(image);
+        }
+    }
+    Ok(request)
 }
 
 pub(super) fn installed_std_image(

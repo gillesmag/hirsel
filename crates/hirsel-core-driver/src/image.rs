@@ -42,9 +42,39 @@ impl CheckRequest {
     pub fn use_image(&mut self, image: Arc<CoreImage>) -> io::Result<bool> {
         self.capture_sources()?;
         self.inputs.normalise(self.manifest.as_deref());
+        if !self.includes_packages(&image)? {
+            return Ok(false);
+        }
         let directory = image.directory()?;
         let supplied = &directory.inputs.packages;
-        for in_image in supplied {
+        self.inputs.packages.retain_mut(|package| {
+            if !supplied.iter().any(|row| row.package == package.package) {
+                return true;
+            }
+            // Keep this request's native archive captures for assembly.
+            package.sources.clear();
+            package.namespace.is_some()
+        });
+        self.library = LibraryInput::Image(image);
+        Ok(true)
+    }
+
+    pub(crate) fn prepared_image(&self) -> io::Result<Option<ContentHash>> {
+        Ok(match &self.library {
+            LibraryInput::SourcesWithInstallation(installed)
+                if self.includes_packages(installed)? =>
+            {
+                Some(installed.identity)
+            }
+            LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(i.identity),
+            _ => None,
+        })
+    }
+
+    /// Match the normalized captured sources without changing checker provenance.
+    fn includes_packages(&self, image: &CoreImage) -> io::Result<bool> {
+        let directory = image.directory()?;
+        for in_image in &directory.inputs.packages {
             let Some(requested) = self
                 .inputs
                 .packages
@@ -60,15 +90,6 @@ impl CheckRequest {
                 return Ok(false);
             }
         }
-        self.inputs.packages.retain_mut(|package| {
-            if !supplied.iter().any(|row| row.package == package.package) {
-                return true;
-            }
-            // Keep this request's native archive captures for assembly.
-            package.sources.clear();
-            package.namespace.is_some()
-        });
-        self.library = LibraryInput::Image(image);
         Ok(true)
     }
 
@@ -94,6 +115,8 @@ impl CheckRequest {
 pub enum LibraryInput {
     #[default]
     Sources,
+    /// Check the sources and match their stamps to an installed verification record.
+    SourcesWithInstallation(Arc<CoreImage>),
     Image(Arc<CoreImage>),
     ReachableImage(Arc<CoreImage>),
     Produce,

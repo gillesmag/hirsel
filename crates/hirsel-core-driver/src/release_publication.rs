@@ -388,9 +388,9 @@ impl CheckProduct {
         let installed =
             crate::installation::Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
         let mut prepared = Vec::new();
-        if let Some(image) = &self.image
+        if let Some(image) = self.prepared_image
             && let Some(installed) = installed
-            && let Some(digest) = installed.prepared_digest(&launch.target, image.identity)
+            && let Some(digest) = installed.prepared_digest(&launch.target, image)
         {
             let library = installed.prepared_objects(
                 &launch.target,
