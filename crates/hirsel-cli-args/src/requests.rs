@@ -173,6 +173,15 @@ pub enum LeanOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FleetOption {
+    FleetState(String),
+    FleetNode(String),
+    FleetListen(String),
+    Wait(Option<std::time::Duration>),
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostOption {
     Setting(String),
     Admission(String),

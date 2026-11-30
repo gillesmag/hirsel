@@ -149,6 +149,9 @@ flags! {
     Sim ["--sim"] => "Run fresh simulations and grant their seed through Env as HIRSEL_TEST_SIM_SEED.";
     SimSeeds ["--seeds"] "N" => "With --sim, run once per seed starting at zero.";
     SimSeed ["--seed"] "S" => "Run exactly simulation seed S.";
+    FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der, identity/cert.der and the operator socket fleet.sock.";
+    FleetNode ["--node"] "N" => "The controller's own node number in the roster.";
+    FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";
     FleetPlaces ["--places"] "P" => "Number of simulated durable Places.";

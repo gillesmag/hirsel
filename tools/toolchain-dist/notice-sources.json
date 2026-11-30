@@ -45,6 +45,12 @@
     "libexec/hirsel/fleet_sim": {
       "contents": "the Hirsel Fleet simulator, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/fleet_control": {
+      "contents": "the Hirsel Fleet controller, linked with the shipped runtime archive"
+    },
+    "libexec/hirsel/fleet_ask": {
+      "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/bucket_tool": {
       "contents": "the Hirsel Bucket restore tool, linked with the shipped runtime archive"
     },

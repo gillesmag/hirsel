@@ -1,0 +1,495 @@
+// Module fleet_control (package fleet): the Fleet controller as a process, and the client
+// that asks it (docs/spec/fleet.md FLT-4 "The controller process").
+//
+// `main` is `hirsel fleet control`. Its working directory is the controller's state
+// directory: `store` holds the durable roster, the control table and the controller
+// incarnation, `identity` holds `key.der` and `cert.der`, and `fleet.sock` is the operator
+// socket. Each start commits the next controller incarnation before it opens a link, so a
+// receipt an earlier process issued never names the process that answers now.
+//
+// `ask` is `hirsel fleet status` and `hirsel fleet drain`. Every exchange is one
+// connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
+const FRAME: u64 = 1048576u64
+
+// One controller turn drives the links this long before it reads operator requests.
+const TURN_NS: u64 = 5000000u64
+
+const EXCHANGE_MS: u64 = 5000u64
+
+const POLL_NS: u64 = 200000000u64
+
+// A wait gives up after this many polls in a row found no controller.
+const POLL_MISSES: u64 = 25u64
+
+type Request: send {
+    ask: live.OperatorAsk,
+    output: WriteHalf
+}
+
+type Accepter: send {
+    listener: UnixListener,
+    clock: Clock,
+    to: Sender[Request]
+}
+
+fn within(c: Clock, ms: u64) -> Until {
+    At(c, std.clock.deadline_after_ms(host.mono_ns(c), ms))
+}
+
+// Posts each connection's one request with the half its answer goes out on. A connection
+// that sends no whole request in time is dropped; the listener admits only the owner's UID.
+fn accept_operators(take seed: Accepter) -> () waits {
+    let Accepter(listener: take listener, clock: clock, to: take to) = take seed
+    let mut l = take listener
+    while let Ok(take s) = host.accept_unix(mut l, Never) {
+        let (take input, take output) = net.split(take s)
+        let mut r = take input
+        let Some(take body) = runner.read_frame(mut r, FRAME, within(clock, EXCHANGE_MS)) else {
+            continue
+        }
+        let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
+        let Ok(take asked) = std.codec.decode(co, body) else {
+            continue
+        }
+        if let Error(_) = channel.send(to, Request(ask: take asked, output: take output)) {
+            return
+        }
+    }
+}
+
+fn reply(mut output: WriteHalf, answer: live.OperatorAnswer, c: Clock) waits {
+    let co: std.codec.Codec[live.OperatorAnswer] = std.codec.of()
+    let mut body: Bytes = list.new()
+    if let Ok(_) = std.codec.encode(co, answer, mut body) {
+        let _ = runner.send_frame(mut output, body, FRAME, within(c, EXCHANGE_MS))
+    }
+}
+
+// Commits the next controller incarnation and returns it once it is durable.
+fn next_incarnation(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
+    let Ok(take ran) = store.run(mut db, None, store.copy_env(cell), fn(mut tx, input) -> Result[
+        u64, store.Error] {
+        let next = match store.cell_fetch(tx, input)? {
+            Some(n) => n + 1u64,
+            None => 1u64,
+        }
+        store.cell_set(mut tx, input, next)?
+        Ok(next)
+    }) else {
+        return None
+    }
+    match take ran {
+        Committed(take done) => match store.durable(mut db, done.ticket) {
+            Ok(()) => Some(done.value),
+            Error(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn refuse(err: Stderr, command: String, text: String, status: u8) -> Exit waits {
+    let mut line = string.from("hirsel fleet ")
+    string.push(mut line, command)
+    string.push(mut line, ": ")
+    string.push(mut line, text)
+    string.push(mut line, "\n")
+    let _ = stderr.write(err, line)
+    Exit(status: status)
+}
+
+fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
+    let Ok(take raw) = std.file.read(d, "key.der") else {
+        return None
+    }
+    let Ok(take cert) = std.file.read(d, "cert.der") else {
+        return None
+    }
+    let Ok(take key) = secret.seal(take raw, "sign(p256)") else {
+        return None
+    }
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take cert)
+    Some(Identity(chain: take chain, key: take key, alg: P256))
+}
+
+pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args,
+    err: Stderr) -> Result[(), Exit] waits {
+    let (Some(node_text), Some(listen_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
+        return Error(refuse(err, "control", "expected NODE and LISTEN", 64u8))
+    }
+    let Ok(node) = int.parse_uint(node_text, 10u32) else {
+        return Error(refuse(err, "control", "--node expects an unsigned integer", 64u8))
+    }
+    let Ok(listen) = std.net.parse_addr(listen_text) else {
+        return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
+    }
+    let Some(take identity) = read_identity(keys) else {
+        return Error(refuse(err, "control",
+            "STATE/identity needs key.der (PKCS#8 P-256) and cert.der", 66u8))
+    }
+    let Ok(pin) = host_links.identity_pin(identity) else {
+        return Error(refuse(err, "control", "STATE/identity/cert.der has no usable public key",
+            66u8))
+    }
+    let Ok(take opened) = store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
+        store.default_settings())) else {
+        return Error(refuse(err, "control", "cannot open STATE/store", 74u8))
+    }
+    let mut db = take opened
+    let Ok(take first) = store.declare(db, Migrate) else {
+        return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
+    }
+    let mut decl = take first
+    let words: std.codec.Codec[u64] = std.codec.of()
+    let (Ok(take cell), Ok(take table), Ok(take epoch)) = (host_links.declare(mut decl),
+        live.control_declare(mut decl), store.declare_cell(mut decl, "fleet.controller_incarnation",
+        take words)) else {
+        return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
+    }
+    if let Error(_) = store.seal(mut db, take decl) {
+        return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
+    }
+    let Some(incarnation) = next_incarnation(mut db, epoch) else {
+        return Error(refuse(err, "control", "cannot commit the controller incarnation", 74u8))
+    }
+    let Ok(take known) = host_links.load(db, cell) else {
+        return Error(refuse(err, "control", "cannot read the roster", 74u8))
+    }
+    if fleet_kernel.roster.lookup(known, node) == None {
+        if let Error(_) = host_links.commit(mut db, cell, Invite(node: node, pin: pin,
+            listen: fleet_kernel.roster.listen_addr(listen), compute_egress_bps: None,
+            compute_ingress_bps: None)) {
+            return Error(refuse(err, "control", "the roster refuses this node number", 65u8))
+        }
+    }
+    let Ok(take roster) = host_links.load(db, cell) else {
+        return Error(refuse(err, "control", "cannot read the roster", 74u8))
+    }
+    let Ok(take links) = host_links.open_links(c, r, node, incarnation, node, take identity,
+        take roster, host_links.transport_defaults()) else {
+        return Error(refuse(err, "control", "cannot open the Fleet links", 70u8))
+    }
+    let mut hub = take links
+    let Ok(own) = host_links.bootstrap(hub) else {
+        return Error(refuse(err, "control", "cannot admit the controller", 70u8))
+    }
+    // The roster keeps one identity per node: another key or an older incarnation refuses.
+    if let Error(_) = host_links.admit(mut hub, mut db, cell, own) {
+        return Error(refuse(err, "control",
+            "the roster holds this node under another identity or as revoked", 65u8))
+    }
+    let Ok(take opened_control) = live.control_open(db, node, take table,
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None)) else {
+        return Error(refuse(err, "control", "cannot read the control table", 74u8))
+    }
+    let mut control = take opened_control
+    let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536)) else {
+        return Error(refuse(err, "control", "cannot bind --listen", 75u8))
+    }
+    let mut socket = take udp
+    let Ok(take listener) = host.listen_unix(n, "fleet", "fleet.sock", 16u16) else {
+        return Error(refuse(err, "control", "cannot listen on STATE/fleet.sock", 75u8))
+    }
+    let (to, from): (Sender[Request], Receiver[Request]) = channel.new(16u64)
+    let _accepting = task.spawn(tasks, bytes 4194304u64, Accepter(listener: take listener, clock: c,
+        to: take to), accept_operators)
+    let mut incoming: List[host_links.Incoming] = list.new()
+    loop {
+        if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
+            mut incoming) {
+            return Error(refuse(err, "control", "the Fleet links failed", 75u8))
+        }
+        for e in incoming {
+            match e {
+                Admission(req) => {
+                    let _ = host_links.admit(mut hub, mut db, cell, req)
+                },
+                Message(node: from_node, incarnation: inc, nonce: id, data: data) => {
+                    if let Error(Storage) = live.control_message(mut control, mut db, mut hub,
+                        from_node, inc, id, data) {
+                        return Error(refuse(err, "control", "the control table failed", 74u8))
+                    }
+                },
+                PlaceMessage(..) => (),
+                Refused(_) => (),
+            }
+        }
+        if let Error(Storage) = live.control_pump(mut control, mut db, mut hub, c) {
+            return Error(refuse(err, "control", "the control table failed", 74u8))
+        }
+        while let Ok(take req) = channel.try_receive(from) {
+            let Request(ask: take asked, output: take output) = take req
+            let mut w = take output
+            reply(mut w, live.operator(control, mut db, mut hub, cell, asked), c)
+        }
+    }
+}
+
+fn exchange(n: Net, c: Clock, question: live.OperatorAsk) -> Option[live.OperatorAnswer] waits {
+    let Ok(take s) = host.connect_unix(n, "fleet", "fleet.sock", within(c, EXCHANGE_MS)) else {
+        return None
+    }
+    let (take input, take output) = net.split(take s)
+    let mut r = take input
+    let mut w = take output
+    let asks: std.codec.Codec[live.OperatorAsk] = std.codec.of()
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.codec.encode(asks, question, mut body) {
+        return None
+    }
+    if !runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS)) {
+        return None
+    }
+    let raw = runner.read_frame(mut r, FRAME, within(c, EXCHANGE_MS))?
+    let answers: std.codec.Codec[live.OperatorAnswer] = std.codec.of()
+    match std.codec.decode(answers, raw) {
+        Ok(take a) => Some(take a),
+        Error(_) => None,
+    }
+}
+
+fn state_word(s: live.DrainStatus) -> String {
+    if s.completed {
+        "drained"
+    } else if s.accepted {
+        "draining"
+    } else {
+        "serving"
+    }
+}
+
+fn disposition_word(d: live.Disposition) -> String {
+    match d {
+        OnNode => "on_node",
+        MovingOut(_) => "moving_out",
+        MovingIn(_) => "moving_in",
+        ReleasePending(_) => "release_pending",
+        ReleaseSettled(_) => "release_settled",
+        ReleaseWaived(_) => "release_waived",
+    }
+}
+
+fn push_field(mut out: String, name: String, value: u64) {
+    string.push(mut out, "\"")
+    string.push(mut out, name)
+    string.push(mut out, "\":")
+    string.push_u64(mut out, value)
+}
+
+fn push_flag(mut out: String, name: String, value: bool) {
+    string.push(mut out, "\"")
+    string.push(mut out, name)
+    string.push(mut out, if value {
+        "\":true"
+    } else {
+        "\":false"
+    })
+}
+
+fn push_node_json(mut out: String, s: live.DrainStatus) {
+    string.push(mut out, "{")
+    push_field(mut out, "node", s.node)
+    string.push(mut out, ",")
+    push_field(mut out, "incarnation", s.incarnation)
+    string.push(mut out, ",\"state\":\"")
+    string.push(mut out, state_word(s))
+    string.push(mut out, "\",")
+    push_flag(mut out, "accepted", s.accepted)
+    string.push(mut out, ",")
+    push_flag(mut out, "completed", s.completed)
+    string.push(mut out, ",")
+    push_field(mut out, "held", s.held)
+    string.push(mut out, ",")
+    push_field(mut out, "incoming_permits", s.incoming_permits)
+    string.push(mut out, ",")
+    push_field(mut out, "owed_releases", s.owed_releases)
+    string.push(mut out, ",\"places\":[")
+    for i in 0u64 .. list.len(s.places) {
+        if i > 0u64 {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, "{")
+        push_field(mut out, "place", s.places[i].place)
+        string.push(mut out, ",\"disposition\":\"")
+        string.push(mut out, disposition_word(s.places[i].disposition))
+        string.push(mut out, "\"}")
+    }
+    string.push(mut out, "],")
+    push_field(mut out, "as_of_ns", s.as_of_ns)
+    string.push(mut out, "}")
+}
+
+fn push_node_text(mut out: String, s: live.DrainStatus) {
+    string.push(mut out, "node ")
+    string.push_u64(mut out, s.node)
+    string.push(mut out, "  incarnation ")
+    string.push_u64(mut out, s.incarnation)
+    string.push(mut out, "  ")
+    string.push(mut out, state_word(s))
+    string.push(mut out, "  places ")
+    string.push_u64(mut out, s.held)
+    string.push(mut out, "  incoming ")
+    string.push_u64(mut out, s.incoming_permits)
+    string.push(mut out, "  owed ")
+    string.push_u64(mut out, s.owed_releases)
+    string.push(mut out, "\n")
+}
+
+fn push_controller_json(mut out: String, controller: u64, incarnation: u64) {
+    push_field(mut out, "controller", controller)
+    string.push(mut out, ",")
+    push_field(mut out, "controller_incarnation", incarnation)
+}
+
+fn status_text(all: List[live.DrainStatus], json: bool) -> String {
+    let mut out = string.from("")
+    if json {
+        string.push(mut out, "{")
+        if list.len(all) > 0u64 {
+            push_controller_json(mut out, all[0].controller, all[0].controller_incarnation)
+            string.push(mut out, ",")
+        }
+        string.push(mut out, "\"nodes\":[")
+        for i in 0u64 .. list.len(all) {
+            if i > 0u64 {
+                string.push(mut out, ",")
+            }
+            push_node_json(mut out, all[i])
+        }
+        string.push(mut out, "]}\n")
+        return take out
+    }
+    if list.len(all) > 0u64 {
+        string.push(mut out, "controller ")
+        string.push_u64(mut out, all[0].controller)
+        string.push(mut out, "  incarnation ")
+        string.push_u64(mut out, all[0].controller_incarnation)
+        string.push(mut out, "\n")
+    }
+    for s in all {
+        push_node_text(mut out, s)
+    }
+    take out
+}
+
+// One drain line. `accepted` and `completed` are the record's own facts, so a caller that
+// stops waiting still holds the receipt that rereads it.
+fn drain_text(receipt: live.DrainReceipt, s: live.DrainStatus, json: bool) -> String {
+    let mut out = string.from("")
+    if json {
+        string.push(mut out, "{\"receipt\":{")
+        push_field(mut out, "node", receipt.node)
+        string.push(mut out, ",")
+        push_controller_json(mut out, receipt.controller, receipt.controller_incarnation)
+        string.push(mut out, "},\"record\":")
+        push_node_json(mut out, s)
+        string.push(mut out, "}\n")
+        return take out
+    }
+    string.push(mut out, if s.completed {
+        "drain completed"
+    } else {
+        "drain accepted"
+    })
+    string.push(mut out, "  receipt controller ")
+    string.push_u64(mut out, receipt.controller)
+    string.push(mut out, " incarnation ")
+    string.push_u64(mut out, receipt.controller_incarnation)
+    string.push(mut out, "\n")
+    push_node_text(mut out, s)
+    take out
+}
+
+fn refusal(a: live.OperatorAnswer) -> String {
+    let mut out = string.from("")
+    match a {
+        StaleController(controller, incarnation) => {
+            string.push(mut out, "the receipt is stale: the controller is now node ")
+            string.push_u64(mut out, controller)
+            string.push(mut out, " incarnation ")
+            string.push_u64(mut out, incarnation)
+            string.push(mut out, "; run the drain again to take its receipt")
+        },
+        UnknownNode(node) => {
+            string.push(mut out, "the roster has no node ")
+            string.push_u64(mut out, node)
+        },
+        NotDrainable(node) => {
+            string.push(mut out, "node ")
+            string.push_u64(mut out, node)
+            string.push(mut out, " cannot drain: it is invited or revoked")
+        },
+        NotController => string.push(mut out, "this process does not hold the controller pin"),
+        _ => string.push(mut out, "the controller sent an answer of another request"),
+    }
+    take out
+}
+
+// `status FORMAT` or `drain FORMAT NODE MODE LIMIT_MS`, as `hirsel fleet` passes them: FORMAT
+// is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
+// prints its acceptance at once. A wait then rereads the record by its receipt, one
+// connection per read, until the record is completed, so a lost connection costs one poll
+// and a restarted controller refuses the old receipt instead of answering for it.
+pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
+        return Error(refuse(err, "status", "expected status or drain and a format", 64u8))
+    }
+    let json = format == "json"
+    if verb == "status" {
+        return match exchange(n, c, FleetStatus) {
+            Some(FleetRecord(all)) => {
+                let _ = stdout.write(out, status_text(all, json))
+                Ok(())
+            },
+            Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
+            None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
+        }
+    }
+    let (Some(node_text), Some(mode), Some(limit_text)) = (args.get(argv, 2u64), args.get(argv,
+        3u64), args.get(argv, 4u64)) else {
+        return Error(refuse(err, verb, "expected NODE, a mode and a limit", 64u8))
+    }
+    let (Ok(node), Ok(limit_ms)) = (int.parse_uint(node_text, 10u32), int.parse_uint(limit_text,
+        10u32)) else {
+        return Error(refuse(err, verb, "NODE and the limit expect unsigned integers", 64u8))
+    }
+    let started = host.mono_ns(c)
+    let (receipt, completed) = match exchange(n, c, DrainNode(node)) {
+        Some(DrainAccepted(receipt, status)) => {
+            let _ = stdout.write(out, drain_text(receipt, status, json))
+            (receipt, status.completed)
+        },
+        Some(other) => return Error(refuse(err, verb, refusal(other), 1u8)),
+        None => return Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
+    }
+    if completed || mode != "wait" {
+        return Ok(())
+    }
+    let mut misses = 0u64
+    loop {
+        if limit_ms > 0u64 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
+            return Error(refuse(err, verb,
+                "the drain is accepted and not yet completed; the same command rereads it", 75u8))
+        }
+        std.clock.sleep_ns(c, POLL_NS)
+        match exchange(n, c, DrainRecord(receipt)) {
+            Some(DrainRecorded(status)) => {
+                misses = 0u64
+                if status.completed {
+                    let _ = stdout.write(out, drain_text(receipt, status, json))
+                    return Ok(())
+                }
+            },
+            Some(other) => return Error(refuse(err, verb, refusal(other), 75u8)),
+            None => {
+                misses += 1u64
+                if misses == POLL_MISSES {
+                    return Error(refuse(err, verb,
+                        "the controller stopped answering; the drain stays accepted, and the same command rereads it",
+                        75u8))
+                }
+            },
+        }
+    }
+}

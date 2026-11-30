@@ -255,6 +255,23 @@ window:
   is refused with the answering controller's identity, and the operator must issue the
   drain again. A drain of a node that has stopped answering is accepted and stays
   incomplete while the node holds a Place.
+- **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
+  runs the controller in the foreground (`fleet_control/main`, installed as
+  `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table and the
+  controller incarnation. `DIR/identity` holds `key.der` (PKCS#8 P-256) and `cert.der`,
+  which the operator supplies. `DIR/fleet.sock` is the operator socket, open to the
+  owner's UID. Each start commits the next controller incarnation before it opens a link,
+  so a receipt from an earlier process is stale. A first start enrolls node N under the
+  identity's pin and `--listen`. A later start with another key refuses. The process
+  admits invited nodes, drives the links, runs the moves a drain needs, and answers one
+  operator request per connection, as one length-prefixed request frame and one answer
+  frame. `hirsel fleet status --state DIR [--json]` prints the record of every roster
+  member. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` prints the
+  acceptance and its receipt and exits 0. With `--wait` it then asks for the receipt's
+  record every 200 ms on a new connection and prints the record once it is completed. It
+  exits 75 when the receipt is refused as stale, when the controller stops answering for
+  5 seconds, or when DURATION passes first; the same command then rereads the drain.
+  A node the roster does not hold exits 1.
 - **Routing.** Durable intent travels over scoped `CoverSet` subscriptions; volatile placement
   snapshots and deltas carry `(issuer_epoch, seq)` plus per-key monotone range generations
   (`merge = max(parent_a, parent_b) + 1`), bounded redirect hops and full snapshot repair on

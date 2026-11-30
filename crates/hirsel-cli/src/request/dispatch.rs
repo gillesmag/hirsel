@@ -197,6 +197,9 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Adopt(request) => conclude(Outcome::Exit(operator_cli::adopt::run(request))),
         Invocation::Retire(request) => conclude(Outcome::Exit(operator_cli::retire::run(request))),
         Invocation::Host(request) => match operator_cli::host(request)? {},
+        Invocation::Fleet(request) => {
+            conclude(Outcome::Launch(launch::fleet_cli::controller(request)?))
+        }
         Invocation::Observe(request) => {
             conclude(Outcome::Exit(operator_cli::observe::run(request)))
         }

@@ -1,7 +1,8 @@
-//! Run the installed simulator or build an explicitly selected Fleet package.
+//! Run the installed controller, its operator client or the simulator, or build an
+//! explicitly selected Fleet package.
 use crate::request::Launch;
 use crate::toolchain;
-use hirsel_cli_args::{CompilerOption as Opt, Request};
+use hirsel_cli_args::{CompilerOption as Opt, FleetOption, Request};
 use hirsel_host_tools::compiler_executable;
 
 pub(crate) fn prepare(
@@ -94,4 +95,106 @@ pub(crate) fn prepare(
     }
     invocation.options = kept;
     Ok(None)
+}
+
+/// `fleet control`, `fleet status` and `fleet drain`: enter the state directory, which
+/// the installed helpers' grants name as their working directory, and run the helper.
+pub(crate) fn controller(
+    invocation: Request<FleetOption>,
+) -> Result<Launch, Box<dyn std::error::Error>> {
+    if hirsel_core_driver::working_sets::serving() {
+        return Err("a resident compiler serves build and run requests only".into());
+    }
+    let name = invocation.command.name;
+    let (mut state, mut node, mut listen, mut wait, mut json) = (None, None, None, None, false);
+    for option in invocation.options {
+        match option {
+            FleetOption::FleetState(dir) => state = Some(dir),
+            FleetOption::FleetNode(n) => node = Some(n),
+            FleetOption::FleetListen(addr) => listen = Some(addr),
+            FleetOption::Wait(limit) => wait = Some(limit),
+            FleetOption::Json => json = true,
+        }
+    }
+    let state = state.ok_or_else(|| format!("{name} requires --state DIR"))?;
+    let (helper, input, arguments) = match name {
+        "fleet control" => {
+            let node = node.ok_or("fleet control requires --node N")?;
+            node.parse::<u64>()
+                .map_err(|_| "--node expects an unsigned integer")?;
+            let listen = listen.ok_or("fleet control requires --listen IP:PORT")?;
+            listen
+                .parse::<std::net::SocketAddr>()
+                .map_err(|_| "--listen expects IP:PORT")?;
+            ("fleet_control", "fleet controller", vec![node, listen])
+        }
+        "fleet status" => {
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec!["status".to_owned(), format.to_owned()],
+            )
+        }
+        _ => {
+            let target = invocation.positional.ok_or("fleet drain requires NODE")?;
+            target
+                .parse::<u64>()
+                .map_err(|_| "NODE expects an unsigned integer")?;
+            // Zero waits without limit; a drain without --wait returns its acceptance.
+            let (mode, limit) = match wait {
+                None => ("once", 0u128),
+                Some(None) => ("wait", 0u128),
+                Some(Some(limit)) => ("wait", limit.as_millis().max(1)),
+            };
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec![
+                    "drain".to_owned(),
+                    format.to_owned(),
+                    target,
+                    mode.to_owned(),
+                    limit.to_string(),
+                ],
+            )
+        }
+    };
+    let installed = toolchain::require_installation(&compiler_executable()?, name, "")?;
+    let helper = toolchain::installed_input(installed.libexec(helper), input)?;
+    std::env::set_current_dir(&state).map_err(|e| format!("--state {state}: {e}"))?;
+    if name == "fleet control" {
+        for dir in ["store", "identity"] {
+            match std::fs::create_dir(dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(format!("--state {state}/{dir}: {e}").into());
+                }
+                _ => {}
+            }
+        }
+        // A listener binds an empty slot. A socket no process accepts on is a stopped
+        // controller's; one that accepts is a running controller, which keeps the slot.
+        match std::os::unix::net::UnixStream::connect("fleet.sock") {
+            Ok(_) => {
+                return Err(
+                    format!("a Fleet controller already runs on {state}/fleet.sock").into(),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                std::fs::remove_file("fleet.sock")
+                    .map_err(|e| format!("--state {state}/fleet.sock: {e}"))?;
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(Launch {
+        image: helper.clone(),
+        argv: std::iter::once(helper.into_os_string())
+            .chain(arguments.into_iter().map(Into::into))
+            .collect(),
+        env: Vec::new(),
+        mode: crate::tape_cli::outputs::Mode::Run,
+        keep: None,
+    })
 }

@@ -754,6 +754,15 @@ incarnation took it. `hirsel host enroll NODE` records the node ID the Fleet enr
 this host as and prints the same ledger. A host that already has another node ID
 refuses.
 
+`hirsel fleet control --state DIR --node N --listen IP:PORT` runs the Fleet controller
+([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)).
+`hirsel fleet status --state DIR [--json]` prints the controller and one record per roster
+node: incarnation, `serving`, `draining` or `drained`, Places held, incoming permits and
+owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
+admission to NODE and prints `drain accepted` with the receipt. `--wait` returns once the
+record is completed, and exits 75 if the receipt went stale, the controller stopped
+answering or DURATION passed. All three need an installed toolchain.
+
 `hirsel status --group NAME[@INCARNATION] [--ready] [--json]` reads one host snapshot.
 Plain status exits 0 for a readable group. Readiness exits 0 for serving evidence whose
 monotonic age is fresh, 1 for a known unready state and 75 when evidence is missing or
