@@ -516,7 +516,7 @@ pub(crate) fn unknown(path: &Path, detail: String) -> Failure {
     }
 }
 
-fn install_command(prefix: &Path) -> String {
+pub(crate) fn install_command(prefix: &Path) -> String {
     format!(
         "curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR={} sh",
         shell_quote(&display_path(prefix))

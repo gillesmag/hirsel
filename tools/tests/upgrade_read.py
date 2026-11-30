@@ -526,6 +526,7 @@ def zero_network_laws(run, proxy, driver, source):
 
 
 def main():
+    os.umask(0o022)
     source = Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]).resolve()
     with tempfile.TemporaryDirectory(prefix="hirsel-upgrade-read-") as temp:
         root = Path(temp).resolve()

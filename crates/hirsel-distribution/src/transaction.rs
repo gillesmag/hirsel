@@ -3,7 +3,10 @@
 //! Commit is one same-filesystem `renameat` of `current`. Everything before it
 //! is discarded by recovery and everything after it is completed by recovery,
 //! decided by comparing the durable intent with the actual `current` link.
+pub(crate) mod legacy;
 mod maintenance;
+
+use legacy::Legacy;
 
 pub use maintenance::{Pruned, Removed};
 
@@ -94,6 +97,7 @@ impl Hooks for () {}
 #[serde(rename_all = "kebab-case")]
 enum Operation {
     Install,
+    Enroll,
     Upgrade,
     Uninstall,
 }
@@ -114,6 +118,7 @@ struct Pending {
     reuse: bool,
     inventory_sha256: Option<Digest>,
     path: Option<PathPolicy>,
+    legacy: Option<Legacy>,
 }
 
 pub struct Request<'a> {
@@ -144,6 +149,12 @@ pub struct Applied {
 pub enum Recovery {
     RolledBack,
     Completed(Tag),
+}
+
+pub(crate) enum Bootstrap {
+    Fresh,
+    Managed(Active),
+    Legacy(Legacy),
 }
 
 enum Occupancy {
@@ -179,23 +190,7 @@ impl Locked {
             None if !create => return Ok(None),
             None => fsx::owned_dir(&dir, STATE, Some(0o700))?.expect("created state"),
         };
-        let lock = openat(
-            &state,
-            "lock",
-            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        )
-        .map_err(fs("open install lock"))?;
-        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
-            Err(Errno::WOULDBLOCK) => {
-                return Err(Failure::new(
-                    Code::Busy,
-                    format!("another installer is changing {}", display_path(&prefix)),
-                ));
-            }
-            Err(error) => return Err(Failure::filesystem("lock install prefix", error.into())),
-        }
+        let lock = Self::lock_state(&state, &prefix, true)?;
         Ok(Some(Self {
             prefix,
             dir,
@@ -205,26 +200,57 @@ impl Locked {
         }))
     }
 
+    fn lock_state(state: &OwnedFd, prefix: &Path, create: bool) -> Result<OwnedFd> {
+        let mut flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        if create {
+            flags |= OFlags::CREATE;
+        }
+        let lock = openat(state, "lock", flags, Mode::from_raw_mode(0o600))
+            .map_err(fs("open install lock"))?;
+        fsx::check_owned(&lock, "installer lock")?;
+        let stat = rustix::fs::fstat(&lock).map_err(fs("inspect install lock"))?;
+        if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile
+            || stat.st_nlink != 1
+        {
+            return Err(unknown(
+                prefix,
+                "installer lock is not a regular private file".into(),
+            ));
+        }
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(lock),
+            Err(Errno::WOULDBLOCK) => Err(Failure::new(
+                Code::Busy,
+                format!("another installer is changing {}", display_path(prefix)),
+            )),
+            Err(error) => Err(Failure::filesystem("lock install prefix", error.into())),
+        }
+    }
+
     pub fn prefix(&self) -> &Path {
         &self.prefix
     }
 
-    /// Classify `prefix` without locking, recovering or writing. `Ok(None)`
-    /// means a fresh install is admissible there.
-    pub fn inspect(prefix: &Path, target: &str) -> Result<(PathBuf, Option<Active>)> {
+    /// Classify the bootstrap destination without locking, recovering or writing.
+    pub(crate) fn inspect(prefix: &Path, target: &str) -> Result<(PathBuf, Bootstrap)> {
         let (physical, parent) = physical(prefix)?;
+        let preflight = |error| legacy::with_alternative(&physical, error);
         let name = physical
             .file_name()
             .and_then(OsStr::to_str)
             .ok_or_else(|| Failure::input("prefix", "install prefix must be UTF-8"))?;
-        let Some(dir) = fsx::owned_dir(&parent, name, None)? else {
-            return Ok((physical, None));
+        let Some(dir) = fsx::owned_dir(&parent, name, None).map_err(preflight)? else {
+            return Ok((physical, Bootstrap::Fresh));
         };
-        let Some(state) = fsx::owned_dir(&dir, STATE, None)? else {
-            if !fsx::entries(&dir)?.is_empty() {
+        let Some(state) = fsx::owned_dir(&dir, STATE, None).map_err(preflight)? else {
+            let occupancy = if fsx::entries(&dir)?.is_empty() {
+                Bootstrap::Fresh
+            } else if fsx::exists(&dir, "current")? {
+                Bootstrap::Legacy(legacy::probe(&dir).map_err(preflight)?)
+            } else {
                 return Err(nonempty(&physical));
-            }
-            return Ok((physical, None));
+            };
+            return Ok((physical, occupancy));
         };
         let view = Self {
             prefix: physical,
@@ -233,8 +259,22 @@ impl Locked {
             _lock: None,
             target: target.into(),
         };
-        let active = view.active()?;
-        Ok((view.prefix, active))
+        if let Some(pending) = fsx::read_record::<Pending>(&view.state, PENDING)?
+            .filter(|pending| pending.operation == Operation::Enroll)
+        {
+            let legacy = pending
+                .legacy
+                .as_ref()
+                .ok_or_else(|| nonempty(&view.prefix))?;
+            let digest = pending
+                .archive_sha256
+                .ok_or_else(|| nonempty(&view.prefix))?;
+            view.check_enrollment(&pending, legacy, digest)
+                .map_err(|error| legacy::with_alternative(&view.prefix, error))?;
+            return Ok((view.prefix, Bootstrap::Legacy(legacy.clone())));
+        }
+        let occupancy = view.active()?.map_or(Bootstrap::Fresh, Bootstrap::Managed);
+        Ok((view.prefix, occupancy))
     }
 
     /// Complete or roll back an interrupted transaction.
@@ -253,6 +293,11 @@ impl Locked {
                 Code::StaleInstall,
                 "an uninstall is pending; rerun install.sh --uninstall --quiesced",
             ));
+        }
+        if pending.operation == Operation::Enroll {
+            return self
+                .recover_enrollment(&pending)
+                .map(|tag| tag.map(Recovery::Completed));
         }
         let current = fsx::link(&self.dir, "current")?;
         let as_path = |value: &Option<String>| value.as_ref().map(PathBuf::from);
@@ -493,6 +538,7 @@ impl Locked {
             reuse,
             inventory_sha256: None,
             path: (operation == Operation::Install).then_some(request.path),
+            legacy: None,
         };
         let receipt = Receipt {
             v: 1,

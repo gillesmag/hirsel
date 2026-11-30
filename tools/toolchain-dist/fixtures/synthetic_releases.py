@@ -95,6 +95,12 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             member("hirsel-core-toolchain.json", json.dumps(registration).encode())
             for name in ("core", "std"):
                 member(f"products/{name}/SYNTHETIC", b"Test product.\n")
+            # The original installer checks these bundle paths before laying out v0.
+            for name in ("bin/ld.lld", "compute/bin/clang", "compute/bin/wasm-ld"):
+                member(name, b"#!/bin/sh\nexit 0\n", 0o755)
+            for name in ("link/kit/SYNTHETIC", "compute/compute-rt.a",
+                         "lib/libLLVM.so.23.1", "lib/libLLVM.23.1.dylib"):
+                member(name, b"SYNTHETIC old-installer fixture\n")
             member("lib/libLLVM.so.23", b"SYNTHETIC LLVM\n")
             _link(archive, "lib/libLLVM.so", "libLLVM.so.23")
             if target == "aarch64-apple-darwin":
@@ -109,6 +115,25 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
     sums = "".join(rows).encode()
     (directory / "SHA256SUMS").write_bytes(sums)
     return sums
+
+
+def write_v0_tree(prefix, release, version, target):
+    """Create the original installer's on-disk layout from the original tar bytes."""
+    tree = prefix / "versions" / version
+    tree.mkdir(parents=True)
+    with tarfile.open(release / f"hirsel-v{version}-{target}.tar.gz", "r:gz") as archive:
+        archive.extractall(tree, filter="data")
+    (prefix / "bin").mkdir()
+    (prefix / "bin/hirsel").symlink_to("../current/hirsel")
+    (prefix / "current").symlink_to(f"versions/{version}")
+    bin_path = "'" + str(prefix / "bin").replace("'", "'\\''") + "'"
+    (prefix / "env").write_text(
+        'case ":${PATH:-}:" in\n'
+        f"    *:{bin_path}:*) ;;\n"
+        f'    *) export PATH={bin_path}${{PATH:+":$PATH"}} ;;\n'
+        "esac\n"
+    )
+    return tree
 
 
 def main():

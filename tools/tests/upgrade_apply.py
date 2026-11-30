@@ -22,7 +22,7 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolchain-dist/fixtures"))
-from synthetic_releases import TARGETS, write_release
+from synthetic_releases import RESOURCE, TARGETS, write_release, write_v0_tree
 from upgrade_read import (ASSET_PREFIX, ASSETS, ReleaseProxy, make_install, openssl_ca,
                           serving, snapshot, sums_path)
 
@@ -436,6 +436,133 @@ def fault_laws(fx):
     fx.install(prefix, A, home=home, expect=f"Installed Hirsel {A} (was {B}).\n")
 
 
+def legacy_laws(fx):
+    old = fx.release(A)
+    old_installer = os.environ.get("HIRSEL_UPGRADE_TEST_V0_INSTALLER")
+
+    def setup(label):
+        prefix = fx.root / label
+        home = fx.root / f"{label} home"
+        home.mkdir()
+        if old_installer:
+            args = ["/bin/sh", old_installer]
+            env = fx.env(home, HIRSEL_INSTALL_DIR=str(prefix), HIRSEL_VERSION=A,
+                         HIRSEL_DOWNLOAD_BASE=f"file://{old}")
+            result = subprocess.run(args, env=env, input=b"", capture_output=True)
+            assert result.returncode == 0, result
+            tree = prefix / "versions" / A
+        else:
+            tree = write_v0_tree(prefix, old, A, fx.target)
+            (home / ".bashrc").write_text(f'[ -f "{prefix}/env" ] && . "{prefix}/env"\n')
+        return prefix, home, tree
+
+    prefix, home, tree = setup("legacy 'prefix")
+    before = snapshot(prefix)
+    rc = snapshot(home)
+    metadata = fx.root / "metadata only"
+    metadata.mkdir()
+    shutil.copyfile(old / "SHA256SUMS", metadata / "SHA256SUMS")
+    directory, checked = fx.prepare(prefix, A, "--check", home=home, base=metadata)
+    assert checked.returncode == 1 and not checked.stderr, checked
+    assert checked.stdout.decode() == f"Hirsel {A} requires legacy enrollment.\n", checked
+    assert not list(directory.iterdir()) and snapshot(prefix) == before
+
+    enrolled = fx.install(prefix, A, home=home)
+    assert enrolled.startswith(f"Enrolled legacy Hirsel {A} in {prefix}.\n"), enrolled
+    assert "To change versions with a historical CLI, run curl" in enrolled
+    assert {key: value for key, value in snapshot(prefix).items()
+            if not key.startswith(".install") and not key.endswith("/install-receipt.json")} == before
+    assert snapshot(home) == rc and public_version(prefix) == A
+    record = receipt(prefix, A)
+    ledger = history(prefix)
+    archive = sha256((old / f"hirsel-v{A}-{fx.target}.tar.gz").read_bytes()).hexdigest()
+    inventory = prefix / ".install/inventories" / (archive + ".json")
+    assert record["path"] == dict(policy="preserve", status="preexisting")
+    assert record["archive_sha256"] == archive and ledger["tags"] == {"v" + A: archive}
+    assert ledger["inventory_sha256"] == {"v" + A: sha256(inventory.read_bytes()).hexdigest()}
+    assert_quiet(prefix)
+    _, current = fx.prepare(prefix, A, "--check", home=home, base=metadata)
+    assert current.returncode == 0 and current.stdout.decode() == f"Hirsel {A} is up to date.\n", current
+
+    removed = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
+    assert removed.returncode == 0 and removed.stdout.decode() == f"Removed Hirsel from {prefix}.\n", removed
+    assert snapshot(home) == rc and not (prefix / "env").exists()
+    again = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
+    assert again.returncode == 0 and "is not installed" in again.stdout.decode(), again
+
+    def refused(label, modify, code, named):
+        prefix, home, tree = setup(label)
+        modify(prefix, tree)
+        before = snapshot(prefix)
+        directory, result = fx.prepare(prefix, A, home=home)
+        if result.returncode == 0:
+            result = fx.call("apply", "--dir", directory, home=home)
+        assert result.returncode == code and named.encode() in result.stderr, result
+        assert b"next curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR=" in result.stderr
+        assert snapshot(prefix) == before and public_version(prefix) == A
+
+    refused("legacy modified", lambda _, tree: (tree / RESOURCE).write_text("tampered"), 1, RESOURCE)
+    refused("legacy extra link", lambda _, tree: (tree / "extra").symlink_to("hirsel"), 1, "extra")
+    refused("legacy extra bin link", lambda prefix, _: (prefix / "bin/extra").symlink_to("hirsel"),
+            1, "bin/extra")
+    refused("legacy foreign state", lambda prefix, _: (prefix / ".install").mkdir(), 1, "no Hirsel installer records")
+    refused("legacy reserved receipt", lambda _, tree: (tree / "install-receipt.json").write_text("{}"),
+            1, "reserved install-receipt.json")
+
+    if os.geteuid() == 0 or os.environ.get("HIRSEL_UPGRADE_TEST_FOREIGN_UID"):
+        prefix, home, tree = setup("legacy foreign uid")
+        file = tree / RESOURCE
+        owner = file.stat()
+        use_sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        def chown(uid):
+            subprocess.run([*use_sudo, "chown", f"{uid}:{owner.st_gid}", str(file)], check=True)
+        chown(65534)
+        try:
+            directory, prepared = fx.prepare(prefix, A, home=home)
+            assert prepared.returncode == 0, prepared
+            refused_uid = fx.call("apply", "--dir", directory, home=home)
+            assert refused_uid.returncode == 1 and RESOURCE.encode() in refused_uid.stderr, refused_uid
+            assert not (tree / "install-receipt.json").exists() and public_version(prefix) == A
+        finally:
+            chown(owner.st_uid)
+
+    prefix, home, tree = setup("legacy interrupted")
+    directory, prepared = fx.prepare(prefix, A, home=home)
+    assert prepared.returncode == 0, prepared
+    killed = fx.call("apply", "--dir", directory, home=home, fault="kill-after:commit")
+    assert killed.returncode == -9 and public_version(prefix) == A, killed
+    assert (tree / "install-receipt.json").exists()
+    resumed = fx.call("apply", "--dir", directory, home=home)
+    assert resumed.returncode == 0 and not resumed.stderr, resumed
+    assert_quiet(prefix)
+
+    prefix, home, _ = setup("legacy uninstall interrupted")
+    fx.install(prefix, A, home=home)
+    env = prefix / "env"
+    edited_script = env.read_bytes() + b"# user edit\n"
+    env.write_bytes(edited_script)
+    killed = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home,
+                     fault="kill-after:path")
+    assert killed.returncode == -9 and env.read_bytes() == edited_script, killed
+    removed = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
+    assert removed.returncode == 0 and env.read_bytes() == edited_script, removed
+
+    prefix, home, _ = setup("legacy upgrade")
+    combined = fx.root / "two local releases"
+    sums_a = write_release(combined, A, (fx.target,))
+    sums_b = write_release(combined, B, (fx.target,))
+    (combined / "SHA256SUMS").write_bytes(sums_a + sums_b)
+    directory, prepared = fx.prepare(prefix, B, home=home, base=combined)
+    assert prepared.returncode == 0 and (directory / "legacy-archive.tar.gz").is_file(), prepared
+    applied = fx.call("apply", "--dir", directory, home=home)
+    assert applied.returncode == 0 and not applied.stderr, applied
+    assert applied.stdout.decode().splitlines() == [
+        f"Enrolled legacy Hirsel {A} in {prefix}.",
+        f"Upgraded Hirsel {A} to {B}.",
+    ], applied
+    assert public_version(prefix) == B and history(prefix)["previous"] == "v" + A
+
+
 def prune_laws(fx, home):
     prefix = fx.root / "prune prefix"
     for version in (A, B, C, T):
@@ -528,6 +655,7 @@ def ownership_laws(fx, prefix, home):
 
 
 def main():
+    os.umask(0o022)
     source = Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]).resolve()
     worker = Path(os.environ["HIRSEL_UPGRADE_TEST_WORKER"]).resolve()
     fault = Path(os.environ["HIRSEL_UPGRADE_TEST_FAULT_WORKER"]).resolve()
@@ -554,6 +682,7 @@ def main():
         large_inventory_law(fx, worker_home)
         kill_laws(fx)
         fault_laws(fx)
+        legacy_laws(fx)
         prune_laws(fx, worker_home)
         ownership_laws(fx, prefix, worker_home)
         shutil.rmtree(root / "work")

@@ -5,14 +5,20 @@
 //! `apply` reopens those private inputs, rehashes the archive descriptor and
 //! runs the prefix transaction. `uninstall` removes an owned installation.
 use crate::{
-    Applied, Change, Channel, Code, Digest, Failure, Hooks, Locked, PathPolicy, Plan, Receipt,
-    ReleaseSource, Request, Result, Status, Tag, display_path, fsx, install::shell_quote,
-    release::checksum, transaction::Recovery,
+    Applied, ArchiveLimits, Change, Channel, Code, Digest, Effect, Failure, Hooks, Locked,
+    PathPolicy, Plan, Receipt, ReleaseSource, Request, Result, Status, Tag, display_path, fsx,
+    install::shell_quote,
+    release::checksum,
+    transaction::{
+        Bootstrap, Recovery,
+        legacy::{Legacy, with_alternative},
+    },
+    tree::{check_contents, smoke},
 };
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::File,
     io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -24,6 +30,8 @@ use crate::host::HOST;
 const PLAN: &str = "plan.json";
 const SUMS: &str = "SHA256SUMS";
 const ARCHIVE: &str = "archive.tar.gz";
+const LEGACY_SUMS: &str = "legacy-SHA256SUMS";
+const LEGACY_ARCHIVE: &str = "legacy-archive.tar.gz";
 const EXPECTED: &str = "expected-sha256";
 const READY: &str = "ready";
 const USAGE: &str = "usage: hirsel-install prepare|apply|prune|uninstall [options]
@@ -42,6 +50,14 @@ struct Prepared {
     sha256: Digest,
     path: PathPolicy,
     expect: Option<Receipt>,
+    legacy: Option<PreparedLegacy>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreparedLegacy {
+    installation: Legacy,
+    sha256: Digest,
 }
 
 /// Download `plan` privately and run the transaction against the receipt the
@@ -232,9 +248,71 @@ fn prepare(options: Options) -> Result<i32> {
         (None, true) => Channel::Prerelease,
         (None, false) => Channel::Default,
     };
-    let (prefix, active) = Locked::inspect(&prefix(&options)?, HOST)?;
-    let source = source(&options)?;
-    let plan = source.resolve(&channel, HOST)?;
+    let (prefix, bootstrap) = Locked::inspect(&prefix(&options)?, HOST)?;
+    let (active, legacy) = match bootstrap {
+        Bootstrap::Fresh => (None, None),
+        Bootstrap::Managed(active) => (Some(active), None),
+        Bootstrap::Legacy(legacy) => (None, Some(legacy)),
+    };
+    let prepared = prepare_selection(&options, &dir, &prefix, &channel, active, legacy.as_ref());
+    if legacy.is_some() {
+        prepared.map_err(|error| with_alternative(&prefix, error))
+    } else {
+        prepared
+    }
+}
+
+fn prepare_selection(
+    options: &Options,
+    dir: &Path,
+    prefix: &Path,
+    channel: &Channel,
+    active: Option<crate::Active>,
+    legacy: Option<&Legacy>,
+) -> Result<i32> {
+    let source = source(options)?;
+    let mut plan = source.resolve(channel, HOST)?;
+    if let Some(legacy) = legacy {
+        let current = legacy.tag.version();
+        let keep = plan.selected != legacy.tag
+            && !matches!(channel, Channel::Exact(_))
+            && !plan.selected.cmp_precedence(&legacy.tag).is_gt();
+        if options.check {
+            println!("Hirsel {current} requires legacy enrollment.");
+            if keep {
+                println!(
+                    "Keeping Hirsel {current} (selected {}).",
+                    plan.selected.version()
+                );
+            } else if plan.selected != legacy.tag {
+                println!(
+                    "Hirsel {current} → {} is available.",
+                    plan.selected.version()
+                );
+            }
+            return Ok(1);
+        }
+        if options.dry_run {
+            println!(
+                "Would enroll legacy Hirsel {current} in {}.",
+                display_path(prefix)
+            );
+        }
+        if keep {
+            println!(
+                "Keeping Hirsel {current} (selected {}).",
+                plan.selected.version()
+            );
+            if options.dry_run {
+                return Ok(0);
+            }
+            plan = source.resolve(&Channel::Exact(legacy.tag.clone()), HOST)?;
+        } else if options.dry_run && plan.selected == legacy.tag {
+            println!("asset {}", plan.asset);
+            println!("sha256 {}", plan.sha256);
+            return Ok(0);
+        }
+    }
     let current = active
         .as_ref()
         .map(|active| (&active.tag, active.receipt.archive_sha256));
@@ -242,15 +320,16 @@ fn prepare(options: Options) -> Result<i32> {
         .as_ref()
         .map(|active| active.history.clone())
         .unwrap_or_default();
-    let status = plan.status(&channel, current, &history, options.dry_run)?;
+    let status = plan.status(channel, current, &history, options.dry_run)?;
     if let Some(active) = &active {
         active.check_retained(&plan)?;
     }
     let selected = plan.selected.version();
-    let shown = display_path(&prefix);
+    let shown = display_path(prefix);
     let was = active
         .as_ref()
-        .map(|active| active.tag.version().to_string());
+        .map(|active| active.tag.version().to_string())
+        .or_else(|| legacy.map(|legacy| legacy.tag.version().to_string()));
     match (status, &was) {
         (Status::Current, Some(current)) => {
             println!("Hirsel {current} is up to date.");
@@ -283,19 +362,33 @@ fn prepare(options: Options) -> Result<i32> {
         (None, true) => PathPolicy::NoModify,
         (None, false) => PathPolicy::Manage,
     };
-    let archive = source.download(&plan, &dir, Default::default())?;
-    archive
-        .persist_noclobber(dir.join(ARCHIVE))
-        .map_err(|error| Failure::filesystem("keep downloaded archive", error.error))?;
+    let legacy = legacy
+        .map(|legacy| {
+            let sha256 = if legacy.tag == plan.selected {
+                plan.sha256
+            } else {
+                let old = source.resolve(&Channel::Exact(legacy.tag.clone()), HOST)?;
+                download_input(&source, &old, dir, LEGACY_ARCHIVE)?;
+                private_file(&dir.join(LEGACY_SUMS), &old.sums)?;
+                old.sha256
+            };
+            Ok(PreparedLegacy {
+                installation: legacy.clone(),
+                sha256,
+            })
+        })
+        .transpose()?;
+    download_input(&source, &plan, dir, ARCHIVE)?;
     let prepared = Prepared {
         v: 1,
-        prefix,
+        prefix: prefix.to_owned(),
         target: HOST.into(),
         tag: plan.selected.clone(),
         asset: plan.asset.clone(),
         sha256: plan.sha256,
         path,
         expect: active.map(|active| active.receipt),
+        legacy,
     };
     let mut record = serde_json::to_vec(&prepared).expect("plan serializes");
     record.push(b'\n');
@@ -308,6 +401,14 @@ fn prepare(options: Options) -> Result<i32> {
         private_file(&dir.join(name), &bytes)?;
     }
     Ok(0)
+}
+
+fn download_input(source: &ReleaseSource, plan: &Plan, dir: &Path, name: &str) -> Result<()> {
+    source
+        .download(plan, dir, ArchiveLimits::default())?
+        .persist_noclobber(dir.join(name))
+        .map_err(|error| Failure::filesystem("keep downloaded archive", error.error))?;
+    Ok(())
 }
 
 fn private_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -376,6 +477,15 @@ fn apply(options: Options, hooks: &dyn Hooks) -> Result<i32> {
             "prepared plan is for a different worker",
         ));
     }
+    let outcome = apply_prepared(dir, &prepared, hooks);
+    if prepared.legacy.is_some() {
+        outcome.map_err(|error| with_alternative(&prepared.prefix, error))
+    } else {
+        outcome
+    }
+}
+
+fn apply_prepared(dir: &Path, prepared: &Prepared, hooks: &dyn Hooks) -> Result<i32> {
     let sums = read_input(dir, SUMS)?;
     if checksum(&sums, &prepared.asset, &prepared.tag, HOST)? != prepared.sha256 {
         return Err(Failure::integrity("prepared sums disagree with the plan"));
@@ -388,20 +498,106 @@ fn apply(options: Options, hooks: &dyn Hooks) -> Result<i32> {
         sums,
     };
     let mut archive = private_input(dir, ARCHIVE)?;
-    let locked = Locked::open(&prepared.prefix, HOST, prepared.expect.is_none())?
-        .ok_or_else(|| Failure::new(Code::StaleInstall, "the installation disappeared"))?;
-    let applied = locked.apply(
-        Request {
-            plan: &plan,
-            archive: &mut archive,
-            installed_by: "install.sh",
-            path: prepared.path,
-            expect: prepared.expect.as_ref(),
-        },
-        hooks,
-    )?;
+    let (locked, enrolled_receipt) = if let Some(legacy) = &prepared.legacy {
+        if prepared.expect.is_some() {
+            return Err(Failure::input("dir", "legacy plan has an existing receipt"));
+        }
+        let (locked, receipt) = enroll(dir, &prepared.prefix, &plan, &mut archive, legacy, hooks)?;
+        println!(
+            "Enrolled legacy Hirsel {} in {}.",
+            receipt.version,
+            display_path(locked.prefix())
+        );
+        if legacy.installation.tag == plan.selected {
+            println!(
+                "To change versions with a historical CLI, run {}",
+                crate::install::install_command(locked.prefix())
+            );
+            return Ok(0);
+        }
+        (locked, Some(receipt))
+    } else {
+        let locked = Locked::open(&prepared.prefix, HOST, prepared.expect.is_none())?
+            .ok_or_else(|| Failure::new(Code::StaleInstall, "the installation disappeared"))?;
+        (locked, None)
+    };
+    let applied = locked
+        .apply(
+            Request {
+                plan: &plan,
+                archive: &mut archive,
+                installed_by: "install.sh",
+                path: prepared.path,
+                expect: enrolled_receipt.as_ref().or(prepared.expect.as_ref()),
+            },
+            hooks,
+        )
+        .map_err(|error| {
+            if enrolled_receipt.is_some() && error.effect == Effect::None {
+                error.with_effect(Effect::Committed)
+            } else {
+                error
+            }
+        })?;
     report(&applied, &plan.selected, locked.prefix());
     Ok(0)
+}
+
+fn enroll(
+    dir: &Path,
+    prefix: &Path,
+    plan: &Plan,
+    archive: &mut File,
+    legacy: &PreparedLegacy,
+    hooks: &dyn Hooks,
+) -> Result<(Locked, Receipt)> {
+    let original = &legacy.installation;
+    let limits = ArchiveLimits::default();
+    let scratch = tempfile::Builder::new()
+        .prefix("enrollment-")
+        .tempdir_in(dir)
+        .map_err(fsx::io_failure("create legacy verification stage"))?;
+    let scratch_fd = open(scratch.path(), fsx::DIR, Mode::empty())
+        .map_err(fsx::fs("open legacy verification stage"))?;
+    let mut oldest;
+    let legacy_archive = if original.tag == plan.selected {
+        if legacy.sha256 != plan.sha256 {
+            return Err(Failure::integrity(
+                "legacy and selected archive digests disagree",
+            ));
+        }
+        archive
+    } else {
+        crate::verify_archive(archive, plan.sha256, limits)?;
+        let sums = read_input(dir, LEGACY_SUMS)?;
+        if checksum(&sums, &original.tag.asset(HOST), &original.tag, HOST)? != legacy.sha256 {
+            return Err(Failure::integrity(
+                "legacy sums disagree with the prepared plan",
+            ));
+        }
+        oldest = private_input(dir, LEGACY_ARCHIVE)?;
+        &mut oldest
+    };
+    let members = crate::extract(
+        legacy_archive,
+        legacy.sha256,
+        &scratch_fd,
+        OsStr::new("tree"),
+        limits,
+    )?;
+    let candidate =
+        fsx::open_dir(&scratch_fd, "tree").map_err(fsx::fs("open verified legacy candidate"))?;
+    check_contents(&candidate, &members)?;
+    original.verify(prefix, &members)?;
+    smoke(
+        &scratch.path().join("tree"),
+        &original.tag.version().to_string(),
+        HOST,
+    )?;
+
+    let locked = Locked::open_enrollment(prefix, HOST, original, legacy.sha256, hooks)?;
+    let receipt = locked.enroll(original, legacy.sha256, &members, hooks)?;
+    Ok((locked, receipt))
 }
 
 /// Human outcome lines shared by the worker and `hirsel upgrade`.

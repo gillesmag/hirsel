@@ -125,14 +125,23 @@ impl Locked {
         if let Some(pending) = fsx::read_record::<Pending>(&self.state, PENDING)?
             .filter(|pending| pending.operation == Operation::Uninstall)
         {
-            let keep = pending.path == Some(PathPolicy::NoModify);
-            return self.remove_all(&pending.install_id, keep, hooks).map(Some);
+            return self
+                .remove_all(&pending.install_id, pending.path, hooks)
+                .map(Some);
         }
         self.recover(hooks)?;
-        let install_id = match self.classify()? {
-            Occupancy::Active(active) => active.receipt.install_id,
-            Occupancy::Fresh(Some(id)) => id,
+        let (install_id, preserve_legacy) = match self.classify()? {
+            Occupancy::Active(active) => (
+                active.receipt.install_id,
+                active.receipt.path.policy == PathPolicy::Preserve,
+            ),
+            Occupancy::Fresh(Some(id)) => (id, false),
             Occupancy::Fresh(None) => return Ok(None),
+        };
+        let path = if preserve_legacy {
+            Some(PathPolicy::Preserve)
+        } else {
+            keep_startup.then_some(PathPolicy::NoModify)
         };
         let pending = Pending {
             v: 1,
@@ -147,18 +156,19 @@ impl Locked {
             link: None,
             reuse: false,
             inventory_sha256: None,
-            path: keep_startup.then_some(PathPolicy::NoModify),
+            path,
+            legacy: None,
         };
         step(hooks, Barrier::Journal, || {
             fsx::write_record(&self.state, PENDING, &pending)
         })?;
-        self.remove_all(&install_id, keep_startup, hooks).map(Some)
+        self.remove_all(&install_id, path, hooks).map(Some)
     }
 
     fn remove_all(
         &self,
         install_id: &str,
-        keep_startup: bool,
+        policy: Option<PathPolicy>,
         hooks: &dyn Hooks,
     ) -> Result<Removed> {
         let mut kept = Vec::new();
@@ -206,7 +216,7 @@ impl Locked {
             fsx::remove_dir(&self.dir, "versions").map_err(fs("remove versions"))?;
         }
         let notes = step(hooks, Barrier::Path, || {
-            path::remove(&self.dir, &self.state, keep_startup)
+            path::remove(&self.dir, &self.state, &self.prefix, policy)
         })?;
         if let Some(inventories) = fsx::owned_dir(&self.state, INVENTORIES, None)? {
             for (name, _) in fsx::entries(&inventories)? {
