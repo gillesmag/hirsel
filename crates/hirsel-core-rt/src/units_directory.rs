@@ -1,9 +1,41 @@
 //! Unit identity publication and reuse. Records outlive their registrations.
 use super::*;
 
-const CHUNK: usize = 1024;
-const CHUNKS_PER_GROUP: usize = 64;
-type Chunk = [AtomicPtr<Unit>; CHUNK];
+const CHUNK: usize = 256;
+const CHUNKS_PER_GROUP: usize = 256;
+/// The directory owns each record in place. Claims reserve fresh identifiers
+/// under its lock; the bitmap publishes initialized slots to concurrent readers.
+struct Chunk {
+    records: Box<[UnsafeCell<std::mem::MaybeUninit<Unit>>]>,
+    occupied: [AtomicU64; CHUNK / 64],
+}
+
+impl Chunk {
+    fn new() -> Self {
+        Self {
+            records: (0..CHUNK)
+                .map(|_| UnsafeCell::new(std::mem::MaybeUninit::uninit()))
+                .collect(),
+            occupied: [const { AtomicU64::new(0) }; CHUNK / 64],
+        }
+    }
+    fn position(&self, id: u32) -> (&AtomicU64, u64) {
+        let index = id as usize % CHUNK;
+        (&self.occupied[index / 64], 1 << (index % 64))
+    }
+    fn get(&self, id: u32, bits: u64) -> Option<&Unit> {
+        let (_, bit) = self.position(id);
+        // SAFETY: only an acquire observation of this slot's published bit is
+        // supplied. The record remains in place for the directory's lifetime.
+        (bits & bit != 0)
+            .then(|| unsafe { (&*self.records[id as usize % CHUNK].get()).assume_init_ref() })
+    }
+}
+
+// SAFETY: a fresh claim has the only writer until the release publication.
+// Once published a slot is accessed through Unit's own synchronization.
+unsafe impl Sync for Chunk {}
+
 type Group = [OnceLock<Box<Chunk>>; CHUNKS_PER_GROUP];
 
 pub(super) struct UnitDirectory {
@@ -62,7 +94,7 @@ impl UnitDirectory {
         }
     }
 
-    pub(super) fn slot(&self, id: u32) -> Option<&AtomicPtr<Unit>> {
+    fn chunk(&self, id: u32) -> Option<&Chunk> {
         if id >= self.capacity {
             return None;
         }
@@ -72,16 +104,21 @@ impl UnitDirectory {
         } else {
             self.overflow[group - 1].get()?.as_ref()
         };
-        Some(&pointers[chunk].get()?[id as usize % CHUNK])
+        pointers[chunk].get().map(Box::as_ref)
     }
 
     pub(super) fn get(&self, id: u32) -> Option<&Unit> {
-        let p = self.slot(id)?.load(Ordering::Acquire);
-        // SAFETY: once published, the leaked record outlives the directory.
-        unsafe { p.as_ref() }
+        let chunk = self.chunk(id)?;
+        chunk.get(id, chunk.position(id).0.load(Ordering::Acquire))
     }
 
-    fn install(&self, unit: &'static Unit) {
+    #[cfg(test)]
+    pub(super) fn raw(&self, id: u32) -> Option<&Unit> {
+        let chunk = self.chunk(id)?;
+        chunk.get(id, chunk.position(id).0.raw())
+    }
+
+    fn install(&self, unit: Unit) -> &Unit {
         let index = unit.id as usize;
         let (group, chunk) = self.chunk_position(unit.id);
         let pointers: &[OnceLock<Box<Chunk>>] = if group == 0 {
@@ -92,19 +129,17 @@ impl UnitDirectory {
                 .get_or_init(|| Box::new([const { OnceLock::new() }; CHUNKS_PER_GROUP]))
                 .as_ref()
         };
-        let slots = pointers[chunk]
-            .get_or_init(|| Box::new([const { AtomicPtr::new(ptr::null_mut()) }; CHUNK]));
-        if slots[index % CHUNK]
-            .compare_exchange(
-                ptr::null_mut(),
-                ptr::from_ref(unit).cast_mut(),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
-        {
-            hirsel_rt_kernel::run_stop::stop_static(b"UnitIdTaken");
-        }
+        let chunk = pointers[chunk].get_or_init(|| Box::new(Chunk::new()));
+        let id = unit.id;
+        let (word, bit) = chunk.position(id);
+        let slot = chunk.records[index % CHUNK].get();
+        // SAFETY: only the directory's fresh claim for this ID reaches
+        // install. Reuse goes through the initialized record in publish_job.
+        unsafe { (*slot).write(unit) };
+        let previous = word.fetch_or(bit, Ordering::Release);
+        debug_assert_eq!(previous & bit, 0);
+        // SAFETY: this caller initialized the record above.
+        unsafe { (*slot).assume_init_ref() }
     }
 
     pub(super) fn open_admission(&self) {
@@ -279,7 +314,6 @@ fn publish_job(p: &'static Pool, claim: Claim, execution: &crate::run_stop::Exec
             let u = unsafe { &*up.0 };
             u.execution
                 .store(ptr::from_ref(execution).cast_mut(), Ordering::Release);
-            u.after.set(After::Run);
             u.status.store(0, Ordering::Relaxed);
             u.stop_fd.set(2);
             if xstats_enabled() {
@@ -337,27 +371,24 @@ pub(super) fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
 
 // A helper's job is set by its spawner before publication. Keeping the job
 // out of the shared constructor also keeps its vtable out of the root path.
-fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
+fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Unit {
     let t0 = if xstats_enabled() { now() } else { 0 };
-    Box::new(Unit {
+    Unit {
         id,
         #[cfg(feature = "testing")]
         observed_queue_ns: AtomicU64::new(0),
         #[cfg(feature = "testing")]
         observed_queue_cpu: AtomicU32::new(u32::MAX),
         sp: UnsafeCell::new(std::ptr::null_mut()),
-        host: UnsafeCell::new(std::ptr::null_mut()),
+        turn: Cell::new(ptr::null()),
         stack: UnsafeCell::new(None),
         heap: UnsafeCell::new(std::cell::OnceCell::new()),
         state: AtomicU64::new(QUEUED),
         inside: AtomicBool::new(false),
-        after: Cell::new(After::Run),
-        xready: Mutex::new(Vec::new()),
+        xready: Mutex::new(None),
         xpending: AtomicBool::new(false),
-        xspare: UnsafeCell::new(Vec::new()),
         status: AtomicU8::new(0),
         stop_fd: Cell::new(2),
-        slice_start: Cell::new(None),
         created_ns: t0,
         first_park: Cell::new(false),
         timer_at: AtomicU64::new(u64::MAX),
@@ -371,12 +402,11 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         job: Cell::new(None),
         stackful: Cell::new(false),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
-    })
+    }
 }
 
-fn publish_unit(unit: Box<Unit>) {
-    let unit: &'static Unit = Box::leak(unit);
-    pool().units.install(unit);
+fn publish_unit(unit: Unit) {
+    let unit = pool().units.install(unit);
     if xstats_enabled() {
         add_stat(S_CREATED, 1);
         add_stat(S_CREATE_NS, now() - unit.created_ns);

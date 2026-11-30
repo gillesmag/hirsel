@@ -55,7 +55,7 @@ fn run_directory_case() {
         let highest = Arc::new(AtomicU32::new(0));
         let directory = &pool().units;
         assert!(
-            directory.slot(1024).is_none(),
+            directory.chunk(1024).is_none(),
             "only the root's chunk is live"
         );
         for _ in 1..capacity {
@@ -77,7 +77,7 @@ fn run_directory_case() {
                 if live == capacity as usize && max_units == capacity && physical == (capacity == 64)
         ));
         assert_eq!(LIVE.load(Ordering::SeqCst), capacity as usize);
-        assert!(directory.slot(capacity).is_none());
+        assert!(directory.chunk(capacity).is_none());
         while remain.load(Ordering::Acquire) != 0 {
             park(None);
         }

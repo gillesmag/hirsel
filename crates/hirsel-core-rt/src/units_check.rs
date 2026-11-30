@@ -439,8 +439,7 @@ pub(crate) mod seam;
 /// A unit record read without a scheduling point, for the checker's own
 /// trace and dumps (which run while the scheduler lock is held).
 fn unit_raw(id: u32) -> Option<&'static super::Unit> {
-    // SAFETY: unit records are leaked; a published pointer stays valid.
-    unsafe { pool().units.slot(id)?.raw().as_ref() }
+    pool().units.raw(id)
 }
 fn unit_name(addr: usize) -> String {
     if addr == 0 {
@@ -1185,7 +1184,6 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     }
     for id in 0..case.units {
         let u = unit_raw(id).unwrap();
-        n(addr(p.units.slot(id).unwrap()), format!("unit table {id}"));
         n(addr(&u.state), format!("unit {id} state"));
         n(addr(&u.status), format!("unit {id} exit status"));
         n(addr(&u.xpending), format!("unit {id} xpending"));

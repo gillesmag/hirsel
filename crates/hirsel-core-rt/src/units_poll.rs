@@ -145,7 +145,7 @@ pub(super) fn check_slot(p: &Pool, ix: usize) {
 
 pub(super) fn push_arrival(u: &Unit, id: u64, flags: Ready) {
     let mut q = u.xready.lock().unwrap();
-    q.push((id, flags));
+    q.get_or_insert_with(Box::default).queued.push((id, flags));
     u.xpending.store(true, Ordering::Release);
 }
 
@@ -164,17 +164,17 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
     if !u.xpending.load(Ordering::Acquire) {
         return;
     }
-    // SAFETY: only the running unit touches its spare buffer.
-    let batch = unsafe { &mut *u.xspare.get() };
-    {
-        let mut q = u.xready.lock().unwrap();
+    let mut batch = {
+        let mut ready = u.xready.lock().unwrap();
+        let ready = ready.as_mut().expect("pending socket arrivals");
         u.xpending.store(false, Ordering::Relaxed);
-        std::mem::swap(&mut *q, batch);
-    }
+        std::mem::swap(&mut ready.queued, &mut ready.spare);
+        std::mem::take(&mut ready.spare)
+    };
     for (id, flags) in batch.drain(..) {
         each(id, flags);
     }
-    if batch.capacity() > p.plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
-        *batch = Vec::new();
+    if batch.capacity() <= p.plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
+        u.xready.lock().unwrap().as_mut().unwrap().spare = batch;
     }
 }

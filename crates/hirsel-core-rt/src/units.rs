@@ -155,6 +155,19 @@ enum After {
     Done,
 }
 
+/// Bound on the worker's host stack from claim until the Unit gives up its turn.
+struct WorkerTurn {
+    host: *mut *mut u8,
+    after: Cell<After>,
+    slice_start: Cell<Option<u64>>,
+}
+
+#[derive(Default)]
+struct SocketArrivals {
+    queued: Vec<(u64, Ready)>,
+    spare: Vec<(u64, Ready)>,
+}
+
 pub(crate) struct Unit {
     id: u32,
     #[cfg(feature = "testing")]
@@ -162,8 +175,7 @@ pub(crate) struct Unit {
     #[cfg(feature = "testing")]
     observed_queue_cpu: AtomicU32,
     sp: UnsafeCell<*mut u8>,
-    /// The running worker's host stack slot.
-    host: UnsafeCell<*mut *mut u8>,
+    turn: Cell<*const WorkerTurn>,
     /// The stock stack this unit's turn is on, while one is.
     stack: UnsafeCell<Option<UnitStack>>,
     /// Only the running unit reads or changes this heap owner.
@@ -171,19 +183,15 @@ pub(crate) struct Unit {
     /// High word identifies the occupant. Wake claims both words with one CAS.
     state: AtomicU64,
     inside: AtomicBool,
-    after: Cell<After>,
     /// Readiness for this unit's keys, as (reactor identity, conditions):
     /// crossing events and the shared poller's socket edges. The unit's
     /// scheduler takes them at its next turn, in this order.
-    xready: Mutex<Vec<(u64, Ready)>>,
+    xready: Mutex<Option<Box<SocketArrivals>>>,
     /// Set with the lock held whenever `xready` gains an entry, so an empty
     /// take costs one load.
     xpending: AtomicBool,
-    /// The running unit's batch buffer, swapped with `xready` at a take.
-    xspare: UnsafeCell<Vec<(u64, Ready)>>,
     status: AtomicU8,
     stop_fd: Cell<i32>,
-    slice_start: Cell<Option<u64>>,
     created_ns: u64,
     first_park: Cell<bool>,
     /// The deadline of this unit's one live timer registration, or
@@ -217,8 +225,14 @@ pub(crate) struct Unit {
     feature = "sanitizer-asan",
     feature = "sanitizer-tsan"
 )))]
-const _: () = assert!(size_of::<Unit>() <= 256);
+const _: () = assert!(size_of::<Unit>() <= 160);
 impl Unit {
+    /// Only the current Unit may consult this binding. Every stackful return
+    /// resolves it again, since a different worker may resume the Unit.
+    fn active_turn(&self) -> &WorkerTurn {
+        // SAFETY: run_unit pins the binding through its host-side switch.
+        unsafe { &*self.turn.get() }
+    }
     // Only the worker running this Unit borrows its owner. A pool launch joins
     // its workers before dropping its executions, and retirement clears the slot.
     fn execution(&self) -> &crate::run_stop::Execution {
@@ -389,8 +403,8 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
                         }
                     }
                     crate::tasks::check_idle_tls();
-                    u.after.set(After::Vacate(deadline));
-                    u.sanitizer.switch_exit(u.sp.get(), **u.host.get());
+                    u.active_turn().after.set(After::Vacate(deadline));
+                    u.sanitizer.switch_exit(u.sp.get(), *u.active_turn().host);
                     std::process::abort()
                 }
                 0
@@ -403,8 +417,8 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
             heap.close();
         }
         u.status.store(status, Ordering::Relaxed);
-        u.after.set(After::Done);
-        u.sanitizer.switch_exit(u.sp.get(), **u.host.get());
+        u.active_turn().after.set(After::Done);
+        u.sanitizer.switch_exit(u.sp.get(), *u.active_turn().host);
         std::process::abort()
     }
 }
@@ -414,8 +428,8 @@ fn leave(u: &Unit, after: After) {
     // SAFETY: called on the unit's own stack while it runs.
     unsafe {
         crate::tasks::check_idle_tls();
-        u.after.set(after);
-        let _ = u.sanitizer.switch_out(u.sp.get(), **u.host.get());
+        u.active_turn().after.set(after);
+        let _ = u.sanitizer.switch_out(u.sp.get(), *u.active_turn().host);
     }
 }
 
@@ -540,7 +554,8 @@ fn yield_unit_if_needed() {
     let u = unsafe { &*cur() };
     // A turn that started without competition did not claim a timed slice.
     // If work has arrived since then, yield at this checkpoint.
-    if u.slice_start
+    if u.active_turn()
+        .slice_start
         .get()
         .is_some_and(|start| now().saturating_sub(start) < SLICE_NS)
     {
@@ -632,7 +647,7 @@ fn enqueue(p: &Pool, u: &Unit) {
         // A local publication starts competition. Give the sender its normal
         // bounded slice so a following guest wait can park it in this turn.
         // SAFETY: only this worker executes the bound sender.
-        let start = unsafe { &(*sender).slice_start };
+        let start = unsafe { &(*sender).active_turn().slice_start };
         if start.get().is_none() {
             start.set(Some(now()));
         }
@@ -764,9 +779,13 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         hirsel_rt_kernel::unit::bind(up.0.cast_mut().cast(), key);
         // The worker's host stack does not move threads.
         let prev_fd = hirsel_rt_kernel::process::set_stop_fd_here(u.stop_fd.get());
-        *u.host.get() = host as *mut *mut u8;
         let timed = has_poll_sources(p, ix) || work_waiting(p, ix);
-        u.slice_start.set(timed.then(now));
+        let turn = WorkerTurn {
+            host,
+            after: Cell::new(After::Run),
+            slice_start: Cell::new(timed.then(now)),
+        };
+        u.turn.set(&raw const turn);
         u.sanitizer.switch_in(
             host as *mut *mut u8,
             *u.sp.get(),
@@ -775,7 +794,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         u.stop_fd
             .set(hirsel_rt_kernel::process::set_stop_fd_here(prev_fd));
         hirsel_rt_kernel::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
-        let after = u.after.replace(After::Run);
+        u.turn.set(ptr::null());
+        let after = turn.after.get();
         let after = match after {
             After::Run if u.execution().is_ended() => After::Done,
             other => other,

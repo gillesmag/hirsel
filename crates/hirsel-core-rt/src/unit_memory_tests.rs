@@ -165,10 +165,10 @@ fn ready_scratch_uses_byte_bounds() {
         push_arrival(unit, 1_001, Ready::READABLE);
         take_xready(|token, _| assert_eq!(token, 1_001));
         let entry = size_of::<(u64, Ready)>();
-        // SAFETY: this is the running unit's spare.
-        let spare = unsafe { &*unit.xspare.get() };
-        assert!(spare.capacity() * entry <= 4096);
-        assert!(unit.xready.lock().unwrap().capacity() * entry <= 4096);
+        let arrivals = unit.xready.lock().unwrap();
+        let arrivals = arrivals.as_ref().unwrap();
+        assert!(arrivals.spare.capacity() * entry <= 4096);
+        assert!(arrivals.queued.capacity() * entry <= 4096);
         crate::tasks::check_ready_scratch();
     });
 }
