@@ -338,6 +338,28 @@ uses the selected host context. Select a group with the context or `--group NAME
 `--create` reads a `host_v1.Group` document. Creation requires a decision on the proposed name, listener, store and group policy. The first release shows its grants against empty authority.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 
+A group that holds `Places` grants lists one class per grant in the `places` field of its `host_v1.Group` document ([Place classes](launch.md#place-classes)). Each entry names the entry parameter it binds, the template recipe, the child's grant bindings in full, the child bound, each child's memory allowance and the removal disposition. The field is empty for a group with no `Places` parameter. An entry with no matching `Places` parameter, a `Places` parameter with no entry, and two entries for one parameter each refuse the document. A document cannot create a class child: its name, store and listener are never written by hand.
+
+```hcfg unbuilt
+host_v1.Group(
+    name: "ci",
+    tenant: "ci",
+    listen: "127.0.0.1:8400",
+    store: "/srv/ci/store",
+    workdir: "/srv/ci",
+    trusted: true,
+    memory_bytes: Some(268435456),
+    grants: [Clock, Random, Tasks],
+    package_roots: [],
+    args: [],
+    front: Some(Http(["ci.example"])),
+    places: [Class(param: "repos", template: "<64 hex digits>", grants: [Clock, Random, Tasks],
+        children: 5000, memory_bytes: Some(67108864), retire: Keep)],
+)
+```
+
+The plan of a deploy that adds or changes a class shows its class line, with the child's whole grant set and its executor, and holds for a decision. A deploy that drops a class, and a retirement of a group that holds one, hold for a decision that states the class and its count of registered children.
+
 Before submission the client saves the request identity, original precondition, input digest and local input coordinates in a private file under `$XDG_STATE_HOME/hirsel/operations` (default `~/.local/state/hirsel/operations`). It flushes the qualified operation ID on stderr. Resubmission takes the original bytes and request ID.
 
 `hirsel op decide OP [--decision FILE] [--wait[=DURATION]]` reads a `host_v1.Decision`. Use `--decision -` for standard input. Without a decision option the command reads an explicit verdict and any held fates from the controlling terminal. The digest identifies the exact plan returned by the host. For example, a decision with no held entries supplies `verdict: Approve, entries: []` and the plan's `plan_digest`. A refusal has no fates. An approval covers every held path or supplies a single `all: Some(Release)` or `all: Some(Cancel)`.

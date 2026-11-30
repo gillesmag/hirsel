@@ -1111,6 +1111,7 @@ pub type WakeRow: codec + send { wake: Wake, gen: u64 }
 - `gen` counts the serving launches of the place. It only grows, and each serving launch, a cutover's candidate included, gets the next value.
 - **A child's identity** is (group, incarnation, gen, role). `incarnation` is a value of a host-wide counter, written in the group's `groups` row when the group is added and never reused, so a group that is removed and added again under the same name shares no identity with its earlier self, and no late command or report of the earlier one can match it. `role` is the child's mode (launch.md "Child modes"). A `serving` and an `install` child hold the store, so each takes the next `gen` and the one-launch rule of §14.3; other children open no store and are keyed by their deploy attempt in place of `gen`. An install child (genesis, or an operator's standalone install) is the authoritative child while it runs, but it sends no clean report, so its end always leaves the row `Dirty(g)`; the host then starts the serving child at `gen + 1` as a relaunch, or retries the install under §14.5's backoff.
 - **A new group.** Adding a group writes `Clean(None)` with `gen` 0 and a new `incarnation`, in the transaction that adds its `groups` row: its store does not exist yet, so it has no trigger. Its genesis is an operator launch and goes through `Dirty` like any other (§14.3).
+- **A class child** (launch.md "Place classes") is added by `places.ensure` in the same way, in the one transaction that also charges its class and tenant and writes its class index entry and route. Its genesis is its first wake, not an operator launch, and goes through `Dirty` like any other.
 
 Every change of a wake row is a transaction of the host's own store. The host waits for that commit to be durable before it acts on it (it launches nothing on a `Dirty` that could still be lost). So every argument below is about the order of the host's commits and of the facts the launcher reports, never about the order of tasks in one run (CONC-10, SEM-8 and CAP-8 promise none that this needs).
 
@@ -1123,12 +1124,14 @@ The host's `config` row holds `max_places`, and the `wake` table keeps a count `
 - **Lowering the bound.** A `config` change that sets `max_places` below the current `dirty` is refused `Busy(dirty)`. The operator stops places first. So the invariant holds across changes, and no rule reads a historical bound.
 - **No eviction.** A full host refuses or queues a start. It never stops a live place to make room.
 - Each tenant's live-group quota is checked in the same transaction, the same way.
+- **Class children.** A registered cold class child has a `Clean` row and is not counted in `dirty`. It counts against its class's `children` bound and its tenant's group quota from the commit that creates it until the commit that marks it retiring, and neither count reads `max_places`. A class child that wakes takes a slot by the check above, as any group does, and is refused `Full` or queued the same way. A cold child holds no listener, so the number of registered children is bounded by those two counts and by catalog storage.
 - **The host's own group** is not counted in `dirty` or in any tenant's quota, and it has no idle stop: it owns the wake timer and the queue, so it runs for as long as the platform does.
 
 ### 14.3 Waking
 
 - **Arrival.** The launcher reports `Arrived(group)` when a cold group's listener becomes readable. The connection waits in the backlog, and the new process accepts it from the inherited listener (launch.md "Routing").
 - **Due time.** The host keeps an index of `Clean(Some(t))` rows by `t`. It waits for the earliest `t` with an absolute wall-time wait on its `Clock`, and wakes that place when the wall clock reads `t` or later. A trigger is due when the next commit's `at` is at least its due time (ENDSTATE T1), and that `at` is at least the wall clock, so the trigger is due when the woken head reads it. A wake that comes early because the clock stepped back is harmless: the head arms its timer for the trigger as at any open, and the idle rule (§14.4) keeps the place up until it runs.
+- **Place route.** A request on the Front's Place route for a registered cold class child is an arrival for that child. A class child has no listener, so the Front reports the arrival to the host itself, holds the request and serves it once the child serves (launch.md "Place classes").
 - **Operator or deploy.** A deploy, an install, a genesis or an operator request to a cold place first wakes it. Every launch that opens the place's store goes through `Dirty`, so `next_due` is never stale after one of them.
 
 **What a wake does, by the group's state.** The host knows a group's state from its own records and the launcher's events (§14.5), never from the child's phase. A serving launch is **outstanding** from the host's request until the launcher reports its end; between them the group is live, whether its child is not yet started, `Starting`, `Ready` or `Draining`.
@@ -1278,6 +1281,10 @@ During genesis the group stays Dirty. Before install a probe at zero can initial
 3. The host then removes the group's rows, lowers `dirty` and releases its tenant slot in one transaction, and records the store's disposition that the operator's request named: `keep`, where the store directory stays, detached from every group, and its pending triggers never run; or `delete`. The launcher closes the listener.
 
 Retirement never writes `Clean` and runs no trigger. Until `Retired` is answered, the group keeps its slot.
+
+**Removing a class child.** `places.remove` retires a class child whatever its row. Its first commit writes the retiring mark, removes the child's route and class index entry and releases its tenant group charge and its class charge, so both counts fall before the child has drained. A `Clean` child has no process and skips step 2. A `Dirty` child is retired by step 2 and keeps its `max_places` slot until `Retired` is answered. Step 3 removes the rows and records the disposition the class line names in place of an operator's request. No listener is closed, because a class child has none. The name's last generation stays, and `places.ensure` reads it as `Gone`.
+
+**Removing a class.** Retiring a Hub, or a deploy that drops a class, is a held decision. On approval the host retires every child of the class by the rule above and only then removes the class row, and for a Hub retirement only then retires the Hub. A host restart resumes from the class index.
 
 ### 14.6 Deploys and pending triggers
 

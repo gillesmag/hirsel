@@ -83,6 +83,17 @@ program code and has no host effect, and reports as
 [PROG-3](programs.md#prog-3-entry) says. Nothing else in a program receives authority from
 the host. A configuration is refused if it supplies a grant with no matching entry parameter.
 
+A `Places` parameter is granted one **Place class**
+([Place classes](launch.md#place-classes)): the right to register Places of one approved
+template, up to the class's bound. Only a platform host grants it. The grant is one entry of
+the `places` list in the group's `host_v1.Group` document, and the operator approves it in
+the group's deploy decision. A `places.Seed` parameter is granted only to a class child,
+by its host, at every start. It carries the seed bytes of the first `ensure` for the
+child, the child's application key and its `PlaceKey`. No configuration a person writes
+grants a `Seed`, so a program that declares one and is not a class child does not start.
+Both grants need the launcher's `places` service
+([launcher services](launch.md#launcher-services)).
+
 A `Dir` parameter is granted a writable path (`Dir`), a read-only path
 (`ReadOnlyDir`), or a writable directory relative to an XDG base (`ScopedDir`).
 The launcher creates missing writable directories after checking the other entry
@@ -207,6 +218,40 @@ handlers before entering a program that receives `Process`. A second SIGTERM
 or SIGINT takes its default action and ends the process immediately. A launch
 without `Process` leaves the host's signal dispositions untouched.
 
+`places.ensure`, `places.remove` and `places.list` are the provider operations of a
+`Places` grant. Their provider is the platform host that granted the class, reached
+through the launcher's `places` service. Each waits, and its issue and delivery pass the
+replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
+states what each one answers.
+
+```hirsel unbuilt
+// Declared by core. Module `places`.
+pub opaque type Places
+pub opaque type Seed
+pub opaque type PlaceKey
+pub type Reach: codec + send { place: PlaceKey, base: String }
+pub type Child: codec + send { key: Bytes, reach: Reach }
+pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
+pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
+pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
+
+pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
+pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
+pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits
+
+pub fn seed_bytes(s: Seed) -> Bytes
+pub fn seed_key(s: Seed) -> Bytes
+pub fn seed_place(s: Seed) -> PlaceKey
+```
+
+`Places` and `Seed` are plain and `send`. `PlaceKey` is `codec + key + send` and has no
+constructor: a program gets one only inside a `Reach` or from its own `Seed`
+([CAP-2](#cap-2-capabilities-are-opaque)). No operation takes a group name, a recipe, a
+grant, a store path, a listener, a tenant or a memory size, so a `Places` reaches only
+children of its own class. `Denied` means the grant was narrowed past this call
+([CAP-7](#cap-7-attenuation)). `Unavailable` means the host gave no answer. The call changed
+the catalog or it did not, and calling again with the same arguments is safe.
+
 ### CAP-6: No ambient input
 
 No operation without a capability argument observes anything outside its arguments: there
@@ -229,6 +274,18 @@ capability never permits more than its source. No operation widens a capability 
 combines two into more than either.
 
 `host.read_only(d: Dir) -> Dir` narrows a directory to read-only access without a host effect.
+
+A `Places` narrows in two ways. `ensure_only` drops `remove`, which then answers
+`Error(Denied)` without a host effect. `within` keeps only application keys that
+start with `prefix`. On the narrowed value `ensure` and `remove` of any other key answer
+`Error(Denied)` without a host effect, and `list` returns only children whose key
+has the prefix. Narrowing twice keeps both limits: the prefixes must both match, and
+`remove` stays dropped. A `Seed` has no narrowing.
+
+```hirsel unbuilt
+pub fn ensure_only(p: Places) -> Places
+pub fn within(p: Places, prefix: Bytes) -> Places
+```
 
 ### CAP-8: The replay point
 

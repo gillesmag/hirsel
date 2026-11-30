@@ -1479,6 +1479,10 @@ tables of that store:
   `now < expiry`; an absent row, an expired one and one an operator removed are all `Gone`.
   A store error is an error, never `Gone`;
 - `quotas`: per tenant, its limits on groups, live groups, bytes and deploy rate;
+- `classes`: per Place class, its Hub group and entry parameter, its approved template
+  assembly and child grant bindings, its child bound and count, its per-child memory, its
+  removal disposition and its 32-byte secret, with an index of the class's children by
+  `PlaceKey` ("Place classes" below);
 - `config`: the host's `max_places` and its other bounds.
 
 The host does routing, quotas, wake scheduling and deploy orchestration. It decides which
@@ -1737,7 +1741,8 @@ builds it; the agent or person who proposed the release holds no deploy authorit
   `removed`). A line is one value of a `Dir`, `Net`, `Env` or `Foreign` grant (`Dir=/data`,
   `Net=RULE`), one whole `Exec`, `Secret` or `Cred` binding with its policy digest when it
   has one (a `Secret` line names its source and patterns, never a secret's value), or one
-  other capability by name (`Clock`). The program's own arguments (`Args`) are not
+  other capability by name (`Clock`), or one whole `Places` class ("Place classes" below).
+  The program's own arguments (`Args`) are not
   authority and make no line. A registration has no OLD, so its diff is empty.
 - **The entries.** Every entry OLD or NEW exports, by code identity and sorted by it:
   `added` (OLD lacks it), `removed` (NEW lacks it), and for an entry both export `changed`
@@ -2306,6 +2311,229 @@ Uncompiled if a key or kind is missing or has changed. This precedes OLD's expor
 import. NEW's handlers must enforce the app's Caller policy and keep the proposal
 tables so the publisher can read and settle after activation.
 
+### Place classes
+
+*Specified 2026-12-01. Nothing in this section is built.*
+
+A **Place class** lets one group, the **Hub**, register Places from code. The operator
+approves the class once, in the Hub's deploy decision. Each Place of the class is a
+**class child**: an authority group like any other, with its own store, its own process
+while live and no grant shared with the Hub or with another child ("Authority groups").
+The Hub holds the class as a `Places` entry grant and uses it through `places.ensure`,
+`places.remove` and `places.list` ([CAP-5](capabilities.md#cap-5-provider-operations)).
+
+#### The class line
+
+The Hub's recipe declares a `Places` entry parameter. The Hub's `host_v1.Group` document
+binds it with one entry of its `places` list ([CLI](cli.md#submitting-a-release)). The
+entry states:
+
+- `param`: the Hub's entry parameter.
+- `template`: the release recipe every child runs.
+- `grants`: the child's grant bindings, written out in full. A child's store is not in
+  this list. The host derives it (below).
+- `children`: how many children the class may hold.
+- `memory_bytes`: the release memory allowance of each child, as for any group.
+- `retire`: `Keep` or `Delete`, what `remove` does with a child's store.
+
+The deploy preview shows the class as one grant line of the Hub, with the child's whole
+grant set beneath it:
+
+```text
++ Places `repos`: up to 5000 Places of <template>, charged to tenant `ci`
+    each child holds: Clock, Random, Tasks, Dir(own store)        (packed)
+    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader
+    store: <host prefix>/<PlaceKey>/      retire: Keep
+```
+
+- **The line is authority.** It is one line of the grant diff ("Deploy preview"), so the
+  hold of "Activation" applies to it. A registration's first decision covers the line
+  with the group's other initial bindings. On a later deploy the line holds for a decision
+  only if any of its facts changed: the template, a child grant, the bound, the memory,
+  the disposition or the executor. A deploy that leaves the line alone needs no decision
+  for it.
+- **Approval assembles the template.** The host admits the template as it admits a
+  release of the Hub's group, under that group's author class and admission limits, and
+  assembles it when the class is approved. It runs the template's describe check once.
+  A child then names an assembled image by hash. Registering a child needs no compile,
+  no install child and no launcher request.
+- **The executor is decided once.** Executor selection ("The launcher") runs on the
+  template's launch plan at approval. The line states the result: `(packed)` or
+  `(dedicated: reaches Secret)`, naming the grant that selects a dedicated process. A
+  packed class gives children with no process and no listener of their own.
+- **No nesting.** A template that itself declares a `Places` parameter is refused at
+  class approval, as `Error(Invalid)` naming the parameter.
+- **`retire`.** With `Keep`, a removed child's store stays where it is, detached from
+  every group, until the operator clears it. `Delete` is held pending Sam's F1 ruling,
+  and until then a class line that names it is refused.
+
+The operator still approves every grant that any process ever holds, before it is held.
+The unit of approval is a class of identical Places in place of each one.
+
+#### What `ensure` supplies
+
+`ensure(p, key, seed)` supplies data only: an application key and seed bytes. Every child
+of a class runs the same code under the same grants. The only facts that differ between
+two children are the key, the seed and the store.
+
+- **The seed.** A template declares a `places.Seed` entry parameter
+  ([CAP-4](capabilities.md#cap-4-entry-grants)). The host grants it at every start of the
+  child, not only at genesis, with the seed bytes of the first `ensure`, the child's
+  application key and its `PlaceKey`. A template registered by hand as an ordinary group
+  has no seed to grant and does not start.
+- **The bound and the charge.** `children` bounds the class. Each child is also one group
+  against the Hub's tenant group quota. Both are checked and charged in the transaction
+  that creates the child. At either bound `ensure` answers `Error(Full(limit))` and
+  changes nothing: `Class(n)` for the class bound and `Tenant(n)` for the tenant quota,
+  with `n` the bound.
+- **Sizes.** The longest key and the longest seed are the named settings
+  `host.places.key_bytes` and `host.places.seed_bytes`. A longer key or seed answers
+  `Error(Full(KeyBytes(n)))` or `Error(Full(SeedBytes(n)))`, with `n` the setting, and changes
+  nothing. An empty key is a key like any other.
+
+#### Identity
+
+At approval the host draws a 32-byte class secret `S` from its `Random` and stores it in
+the class row. The operator does not supply it and no operation returns it. For an
+application key `key`:
+
+```text
+PlaceKey = "c" ‖ base32lower( HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20] )
+```
+
+`len32` is the key's byte length as a little-endian u32. `base32lower` is RFC 4648
+base32 in lowercase without padding, so a `PlaceKey` is 33 ASCII bytes. The `PlaceKey` is
+the child's group name in the catalog, its store location (`<host prefix>/<PlaceKey>/`,
+by the rule for any group) and its Front route key. The Hub never sees `S` and cannot
+compute a `PlaceKey`. It receives one in `Reach`. A `PlaceKey` reveals nothing about its
+application key, so the Front cannot be used to test which keys exist.
+
+A deploy that changes a class line keeps `S`. A class that is dropped and declared again
+gets a fresh `S`, so no child of the new class shares a name with a child of the old one.
+
+#### `ensure`
+
+`ensure(p, key, seed)` is one transaction of the host's catalog:
+
+| The catalog has | Answer | Effect |
+|---|---|---|
+| no row and no name generation for the `PlaceKey` | `Ok(Created(reach))` | the group row, a wake row `Clean(None)`, the tenant and class charges, the class index entry and the route, in one commit |
+| a row with the same seed digest | `Ok(Exists(reach))` | none |
+| a row with a different seed digest | `Error(Conflict)` | none |
+| a name generation but no row, or a retiring row | `Error(Gone)` | none |
+| no row, and the class or the tenant at its bound | `Error(Full(limit))` | none |
+
+The seed digest is SHA-256 of the seed bytes. A key or seed over its size setting is
+refused before the catalog is read.
+
+- **One child per key.** Two concurrent calls for one key compute the same `PlaceKey`.
+  The catalog has one writer, so one transaction commits the row and the other reads it
+  and answers `Exists` with the same `Reach`. There is no lookup followed by a write.
+- **No half-created child.** The template is assembled, a class child has no listener to
+  bind, and genesis is the child's first serving start at activation 0 on its empty store
+  ("Place activation"). Creation is therefore exactly one commit, and a crash leaves the
+  row or nothing. A child has its wake row from that commit and is never *registering*.
+- **No in-doubt creation.** A caller that lost its answer calls again and gets `Exists`
+  with the same `Reach`.
+- **The seed binds once.** The first `ensure` fixes the seed. No operation replaces it.
+- **No table maps a key to a store.** A Hub restored to an earlier state, or a Hub with a
+  wrong directory of its own, reaches only the child its key derives.
+
+**A removed key is gone for good.** The catalog keeps the last generation of a removed
+name ("The operator CLI"). For a class child that generation is the tombstone: `ensure`
+of its key answers `Error(Gone)` in every later state, including after a host restart and
+a catalog recovery, and no later child opens its store location. A Hub that takes a
+tenant on again uses a new key.
+
+`list(p, after, limit)` answers up to `limit` children of the class in ascending
+`PlaceKey` order, starting after `after`. It names registered children only, never a
+retiring or removed one. It reads one committed catalog state and wakes no child.
+
+#### Front route
+
+A class child has no listener and no SNI name. Its only way in is the Front's Place
+route, `/place/<PlaceKey>/hirsel*`, and `Reach.base` is that URL. `Reach` is data: no
+code branches on its shape. The route exists from the commit that creates the child and
+ends at the commit that marks it retiring. The Place route meets three requirements for
+a class child:
+
+1. **A request for a registered cold child is a wake cause.** The Front asks the host to
+   wake the child and serves the request once the child serves, under the wake rules of
+   RUNNER-SPEC §14.3. A cold child is never answered 404, and never 503 for being cold.
+   It answers 503 only when the wake itself is refused or fails.
+2. **The Front resolves a class child's key by asking the host.** It keeps route state
+   only for live children. A registered cold child costs the Front no memory, so the
+   number of registered children is bounded by catalog storage and not by the Front.
+3. **A removed or retiring child answers 404**, the same answer as a key that was never
+   registered. It never answers 503, which would invite a retry.
+
+The owner of the Place route agreed these three on 2026-12-01. They change one earlier
+rule of that route: a registered cold Place used to answer 404 or 503.
+
+The Front does not authorize. The Hub calls a child by an ordinary wire call to
+`Reach.base` under the child's own `Caller` policy, dialled with the Hub's `Net` grant.
+The platform attests nothing about the caller. There is no host-local path from a Hub to
+its children.
+
+#### Cold children
+
+A cold class child has a group row, a wake row and a class index entry, and nothing in
+memory: no process, no Unit, no socket and no timer. It is in no pack host. The number of
+registered children is bounded by the class bound, the tenant quota and catalog storage,
+and not by `max_places`, which bounds live groups (RUNNER-SPEC §14.2). A live child is an
+ordinary group of its executor.
+
+#### `remove`
+
+`remove(p, key)` retires one child:
+
+1. One commit marks the child retiring, removes its route and its class index entry and
+   releases its tenant and class charges. From this commit `ensure` of the key answers
+   `Error(Gone)` and the Front answers 404.
+2. The host drains a live child through `Retire(group, incarnation)`
+   (RUNNER-SPEC §14.5).
+3. The store's disposition is the class line's `retire`. With `Keep` the store stays,
+   detached from every group, and its pending triggers never run.
+4. The row is removed. The name generation stays as the tombstone.
+
+`remove` answers `Ok(())` after step 1. A host restart that finds the retiring mark goes
+on from step 2. `remove` of a key that is already gone answers `Ok(())`. `remove` of a
+key that was never ensured answers `Ok(())` and changes nothing.
+
+#### Retiring the Hub or a class
+
+A class is part of the Hub's authority and ends with it. Two requests end a class: an
+operator retirement of the Hub, and a deploy whose group document drops the class. Each
+is held for a decision
+(`AwaitDecision`) that states the class and its count of registered children. No deploy
+removes a class without that decision. On approval the host:
+
+1. marks the class ending in one commit, from which every operation on it answers
+   `Error(Gone)`;
+2. retires each child by the steps of `remove`, resuming after a restart, until the class
+   index is empty;
+3. removes the class row, and for a Hub retirement then retires the Hub.
+
+The children end before the Hub does. A refusal leaves the class, its children and the
+Hub as they were.
+
+#### A new template
+
+The class pins a template. Changing it is a deploy of the Hub's group document. The Hub
+and the template can change in one submission under one decision.
+
+- A template whose grants or executor differ from the approved line holds for a decision.
+  One that keeps them proceeds.
+- After approval each child moves to the new template by the ordinary deploy steps of a
+  group: a live child now, a cold child at its next wake and before it serves. No fleet
+  of cold children is woken for a rollout.
+- A child whose install fails stays on the old template, keeps serving and is reported.
+  The class reports how many children have moved.
+- **No child ever starts under a recipe or grants that no decision approved for its
+  class**, and none starts under a superseded template after it has moved.
+- The Hub tolerates children on both templates during a rollout. Wire answers a call to
+  an entry the child lacks with `Placed(Gone)`.
+
 ### The launcher
 
 The **launcher** is a thin Rust program. It holds no record of its own that a decision reads
@@ -2684,6 +2912,7 @@ executable these services:
 |---|---|---|
 | resolver | descriptor 4 and `HIRSEL_RESOLVER_INSTANCE` (32 hexadecimal digits) | a `Net` parameter whose grant has a `Resolve` rule; a `Cred` parameter whose STS endpoint is a DNS name |
 | compiler worker | `HIRSEL_LAUNCH_COMPILER` (an absolute path) | a `Compiler` parameter |
+| places | `HIRSEL_PLACES` (the decimal number of an inherited descriptor, a connected Unix stream to the platform host) | a `Places` parameter; a `places.Seed` parameter |
 
 `hirsel run`, `hirsel dev`, `hirsel test`, `hirsel launcher run` and the serving launcher
 supply each service the executable's grants need. Install and prepare children resolve
@@ -2699,7 +2928,7 @@ parameter order and among the other missing grants:
 not started: grant `NAME` needs the launcher's SERVICE; start it with `hirsel run` or `hirsel launcher run`
 ```
 
-`NAME` is the parameter's name and `SERVICE` is `resolver` or `compiler worker`. A
+`NAME` is the parameter's name and `SERVICE` is `resolver`, `compiler worker` or `places service`. A
 service that is present but malformed also refuses startup with status 103, with one line:
 
 ```text
@@ -2708,8 +2937,21 @@ not started: the launcher's SERVICE is malformed: DETAIL; start it with `hirsel 
 
 `DETAIL` is one of: `HIRSEL_RESOLVER_INSTANCE is not 32 hexadecimal digits`, `descriptor 4
 is not open`, `descriptor 4 is not a Unix stream socket`, `HIRSEL_RESOLVER_INSTANCE is
-set, but this program has no grant that uses it`, or `HIRSEL_LAUNCH_COMPILER is not an
-absolute path`. No lookup or compiler call ever runs without its service.
+set, but this program has no grant that uses it`, `HIRSEL_LAUNCH_COMPILER is not an
+absolute path`, `HIRSEL_PLACES is not a descriptor number`, `the places descriptor is not
+open`, `the places descriptor is not a Unix stream socket`, or `HIRSEL_PLACES is set, but
+this program has no grant that uses it`. No lookup, compiler call or `places` operation
+ever runs without its service.
+
+**The `places` service.** Only a platform host serves it. The serving launcher gives a
+dedicated Hub the stream, and a packed Hub reaches the same service through its pack
+host. The stream is bound to one group and incarnation: the host answers each operation
+for the classes of that group only, whatever the request says. A class child's `Seed` is
+read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
+provider that keeps the classes and their children in the session's own process, under
+the rules of "Place classes" below. `hirsel run` and `hirsel launcher run` supply no
+`places` service, so a program with a `Places` or `Seed` parameter does not start there.
+For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 
 The other descriptors a launcher may pass (the serving lifecycle endpoint, socket
 activation, the ingress pair, the dev store and the test runner's inherited directory
