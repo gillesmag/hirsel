@@ -173,6 +173,7 @@ flags! {
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";
     Image ["--image"] "DIRECTORY" => "Load a published library image.";
     Lib ["--lib"] => "Create lib.hirsel and a runnable main that exercises it.";
+    DevMember ["--member"] "NAME" => "Run this workspace dev member. Repeat to select multiple Places.";
     Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
     Admission ["--admission"] "FILE" => "Admission envelope the host declares for uploaded releases.";
     Listen ["--listen"] "ADDR" => "TCP address of the group's inherited listener.";

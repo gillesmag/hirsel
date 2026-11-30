@@ -468,7 +468,7 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--listen ADDR] [--store DIR] [--fresh] [--link ADDR] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the session. In JSON mode it streams edit receipts with attempted, active and superseded identities. |
+| `hirsel dev [DIR] [--member NAME] [--listen ADDR] [--store DIR] [--fresh] [--link ADDR] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
 | `hirsel dev token [DIR] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |

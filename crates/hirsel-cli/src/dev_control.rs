@@ -437,13 +437,22 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
     env.render(!req.options.is_empty())
 }
 
-pub(super) fn record(kind: &str, attempt: Option<u64>, payload: Value) -> io::Result<()> {
+pub(super) fn record(
+    place: Option<&str>,
+    kind: &str,
+    attempt: Option<u64>,
+    payload: Value,
+) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     let observed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|v| v.as_millis().to_string());
-    let record = json!({"v":1,"kind":kind,"subject":{"kind":"dev"},"operation":attempt.map(|v| v.to_string()),"cursor":null,"observed_at":observed_at,"payload":payload});
+    let mut subject = json!({"kind":"dev"});
+    if let Some(place) = place {
+        subject["place"] = place.into();
+    }
+    let record = json!({"v":1,"kind":kind,"subject":subject,"operation":attempt.map(|v| v.to_string()),"cursor":null,"observed_at":observed_at,"payload":payload});
     serde_json::to_writer(&mut stdout, &record)?;
     stdout.write_all(b"\n")?;
     stdout.flush()

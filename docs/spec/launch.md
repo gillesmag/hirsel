@@ -1027,12 +1027,12 @@ inherits it, and every client recovers across a swap by itself, as it does acros
 restart (the SDK client restores its subscriptions).
 
 Dev holds the public listener while it rebuilds and replays each client's Hello and
-Subscribe after the next Place serves. The proposed automatic SDK publication is
-marked separately below.
+Subscribe after the next Place serves. A workspace can declare TS/ESM and Swift outputs
+for each serving Place in its package manifest.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [SERVER] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
+| `hirsel dev [SERVER] [--member NAME] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
 | `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to settle. |
 | `hirsel status [SERVER] --context dev [--json]` | Reads the current session. |
 | `hirsel dev stop [SERVER]` | Stops the loop for the package. |
@@ -1052,8 +1052,43 @@ the store slot.
 | `--listen ADDR` | the address clients connect to; loopback only | `127.0.0.1:7700` |
 | `--store DIR` | use this existing or new store directory; dev never deletes it | the current dev-owned generation |
 | `--fresh`<!-- doc-ref: planned --> | start a new dev-owned store generation; refused with `--store` | off |
-| `--sdk DIR`<!-- doc-ref: planned --> | publish the TypeScript SDK to DIR for every activated generation | none |
 | `--json` | one JSON object per line on stdout and nothing else there | off |
+
+At a workspace root, `pkg_v1.Workspace.dev` declares which members to serve.
+The map keys are member directories. A root package may use the key `.`.
+
+```hcfg
+pkg_v1.Workspace(
+    members: ["api", "chat"],
+    dev: Some([
+        ("api", DevPlace(listen: Some("127.0.0.1:8080"), sdk: Some([Ts("web/sdk/api")]))),
+        ("chat", DevPlace(arguments: Some([Literal("--api"), Peer("api")]),
+            sdk: Some([Swift("swift/Chat")]))),
+    ]),
+)
+```
+
+Dev starts every declared Place. Repeat `--member NAME` to select a subset.
+Each selected peer must also be in the subset. Dev reserves all public loopback
+addresses before it starts the Places. An omitted listener uses an OS-assigned port.
+The inherited listener behind the public proxy defaults to ephemeral loopback. A member
+with a narrow listen grant can declare `backend_listen` with a specific permitted port.
+A `Peer` argument supplies the peer's public socket address. Program arguments
+after `--` follow the member arguments. A member runs in its package directory
+unless `workdir` names another directory relative to the workspace root.
+Explicit `--listen`, `--link` and `--store` apply to a single selected Place.
+
+Each member keeps its own compiler, store, watcher and open subscriptions.
+TS/ESM and remote Swift packages are written to workspace-relative output
+directories on first activation and when the serving image changes. The remote client
+validates the image digest during its handshake, including after a body-only edit.
+A rejected edit leaves the preceding generation and its SDK serving.
+If a child exits, dev reports `PlaceCrashed` and reopens its serving image
+on the same listener and store. Successful recovery reports `Restarted`.
+JSON snapshots and events name the member in `subject.place`. Each member
+numbers its own edit attempts. The terminal end record covers the session.
+Use a member directory for status, edit receipts and control. Stopping any
+member stops the session.
 
 The control forms use a private, UID-checked Unix socket in the operator's runtime
 directory. Its name is derived from the selected package directory's identity.
@@ -1193,8 +1228,9 @@ Rules:
    install to resolve an uncertain one. The persistent-store guarantee covers a local directory
    backing; on an objects@1 backing dev reports the backing at start and the probe rules of
    "Hot deploy" apply.
-9. **A place that exits by itself** puts dev in `Broken(crashed)`. The next cycle still needs a
-   live child and rule 6a before dev reports `Serving`.
+9. **A Place that exits by itself** produces a named crash event. Dev reaps the child and
+   reopens the same image with its expected store and activation. A successful restart requires
+   the serving proof in rule 6a. A refused reopen reports `RestartFailed`.
 10. **Listener.** Exactly one acceptor per phase. Dev's parent keeps the public listener open
     continuously. Only a serving child inherits it, as FD 3 with `LISTEN_FDS`, and a child is
     spawned only after its predecessor is reaped. A connection that arrives between OLD's reap
@@ -1242,7 +1278,7 @@ the WebSocket upgrade to `--listen` keeping its own `Host` (Vite's `server.proxy
 `ws: true` and `changeOrigin: false`), so `Origin == http://` + `Host` holds. A page that
 connects from the bundler's port directly to `--listen` is refused. There is no allow-list.
 
-**SDK publication.** `--sdk DIR`<!-- doc-ref: planned --> and `hirsel sdk ts` publish through one procedure, which
+**Proposed single-package SDK option.** `--sdk DIR`<!-- doc-ref: planned --> and `hirsel sdk ts` publish through one procedure, which
 defends DIR's parent against an externally supplied directory holding user files:
 
 1. **Lock.** Take a publisher `flock` on `<parent>/.<name>.hirsel-sdk.lock`, held to the end.

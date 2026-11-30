@@ -14,7 +14,20 @@ pub type Package {
     selections: Option[Map[String, Selection]],
 }
 
+pub type DevSdk = Ts(String) | Swift(String)
+
+pub type DevArgument = Literal(String) | Peer(String)
+
+pub type DevPlace {
+    workdir: Option[String],
+    listen: Option[String],
+    backend_listen: Option[String],
+    sdk: Option[List[DevSdk]],
+    arguments: Option[List[DevArgument]],
+}
+
 pub type Workspace {
+    dev: Option[Map[String, DevPlace]],
     members: List[String],
     charge: Option[Charge],
     dependencies: Option[Map[String, Dependency]],

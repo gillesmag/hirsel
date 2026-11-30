@@ -59,191 +59,16 @@ extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
-struct Options {
-    timing: DevTiming,
-    server: PathBuf,
-    listen: SocketAddr,
-    workdir: PathBuf,
-    build: Vec<OsString>,
-    limit: bool,
-    net: bool,
-    arguments: Vec<String>,
-    store: Option<PathBuf>,
-    fresh: bool,
-    n_place: u64,
-    json: bool,
-    link: Option<SocketAddr>,
-}
-
-impl Options {
-    fn read(invocation: Request<Opt>) -> Result<Self, Error> {
-        use crate::launch_settings as settings;
-        let mut settings = settings::Assignments::default();
-        let mut timing_file = None;
-        for option in &invocation.options {
-            match option {
-                Opt::SettingsFile(path) => {
-                    if timing_file.is_some() {
-                        return Err("repeated --settings for dev".into());
-                    }
-                    timing_file = Some(hirsel_config_schema::read_file::<
-                        hirsel_config_schema::host_v1::DevSession,
-                    >(Path::new(path))?);
-                }
-                Opt::Setting(assignment) => settings.insert(assignment)?,
-                _ => {}
-            }
-        }
-        let mut options = Self {
-            timing: DevTiming::resolve(
-                &mut settings,
-                timing_file.as_ref().and_then(|s| s.host.dev.as_ref()),
-            )?,
-            server: fs::canonicalize(invocation.positional.as_deref().unwrap_or("."))?,
-            listen: ([127, 0, 0, 1], 7700).into(),
-            workdir: std::env::current_dir()?,
-            build: Vec::new(),
-            limit: false,
-            net: false,
-            arguments: invocation.arguments,
-            store: None,
-            fresh: false,
-            n_place: settings::PLACE_DEFAULT_BYTES,
-            json: false,
-            link: None,
-        };
-        for option in invocation.options {
-            let (flag, value) = match option {
-                Opt::SettingsFile(_) | Opt::Setting(_) => continue,
-                Opt::Json => {
-                    options.json = true;
-                    continue;
-                }
-                Opt::Listen(value) => {
-                    options.listen = value.parse()?;
-                    continue;
-                }
-                Opt::Store(value) => {
-                    options.store = Some(PathBuf::from(value));
-                    continue;
-                }
-                Opt::Link(value) => {
-                    options.link = Some(value.parse()?);
-                    continue;
-                }
-                Opt::Fresh => {
-                    options.fresh = true;
-                    continue;
-                }
-                Opt::Grant(value) => {
-                    options.net |= value.starts_with("Net");
-                    ("--grant", Some(value))
-                }
-                Opt::Dir(value) => ("--dir", Some(value)),
-                Opt::Backend(value) => ("--backend", Some(value)),
-                Opt::Libraries(value) => ("--libraries", Some(value)),
-                Opt::Runtime(value) => ("--runtime", Some(value)),
-                Opt::SourceCore => ("--source-core", None),
-                Opt::SourceStd => ("--source-std", None),
-            };
-            options.build.push(flag.into());
-            options.build.extend(value.map(OsString::from));
-        }
-        let manifest = hirsel_pkg::package_workspace::launch_settings(&options.server)?;
-        let place = settings.number(settings::PLACE_BYTES)?;
-        options.n_place = settings::merge(settings::PLACE_BYTES.key, place, manifest.n_place)?
-            .unwrap_or(settings::PLACE_DEFAULT_BYTES);
-        let root = settings.number(settings::BUILD_ROOT)?;
-        settings.finish()?;
-        options.limit = root.is_some();
-        if let Some(bytes) = place {
-            options.build.extend([
-                "--set".into(),
-                format!("{}={bytes}", settings::PLACE_BYTES.key).into(),
-            ]);
-        }
-        if let Some(root) = root {
-            options.build.extend([
-                "--set".into(),
-                format!("{}={root}", settings::BUILD_ROOT.key).into(),
-            ]);
-        }
-        settings::check_place_budget(
-            options.n_place,
-            root.or(manifest.root_limit)
-                .unwrap_or(settings::DEV_PLACE_ROOT),
-        )?;
-        if options.fresh && options.store.is_some() {
-            return Err(
-                "--fresh starts a dev-owned store; it cannot be combined with --store".into(),
-            );
-        }
-        if options.arguments.iter().any(|arg| {
-            arg == "--hirsel-install"
-                || arg.starts_with("--hirsel-activation=")
-                || arg.starts_with("--hirsel-held")
-        }) {
-            return Err("dev chooses the store activation; remove the launch selection from the program arguments".into());
-        }
-        if !options.listen.ip().is_loopback() {
-            return Err("dev listens on a loopback address".into());
-        }
-        if options.link.is_some_and(|link| !link.ip().is_loopback()) {
-            return Err("dev link listens on a loopback address".into());
-        }
-        Ok(options)
-    }
-
-    /// Use the package's grants when it supplies them, or grant the dev
-    /// listener and store. Read the package's root setting at each build.
-    fn grants(&self, store: &Path, inputs: &Sources) -> Vec<OsString> {
-        if inputs.has_grants {
-            return self.build.clone();
-        }
-        let mut build = vec!["--dir".into(), store.into()];
-        build.extend(self.build.iter().cloned());
-        if !self.limit && !inputs.has_root {
-            use crate::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
-            build.extend([
-                "--set".into(),
-                format!("{}={DEV_PLACE_ROOT}", BUILD_ROOT.key).into(),
-            ]);
-        }
-        for grant in ["Clock", "Random", "Tasks", "Process", "Stderr"] {
-            build.extend(["--grant".into(), grant.into()]);
-        }
-        if !self.net {
-            build.extend(["--grant".into(), "Net=Listen 127.0.0.1/32 0-65535".into()]);
-        }
-        build
-    }
-
-    fn build_args(
-        &self,
-        directory: &directory::Directory,
-        output: &Path,
-        inputs: &Sources,
-    ) -> Result<Vec<String>, Error> {
-        [
-            OsString::from("build"),
-            self.server.clone().into(),
-            "--store".into(),
-            directory.root.join("compiler").into(),
-        ]
-        .into_iter()
-        .chain(self.grants(&directory.store, inputs))
-        .chain(["--output".into(), output.into()])
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|_| "dev build arguments must be UTF-8".into())
-        })
-        .collect()
-    }
-}
+#[path = "dev_options.rs"]
+mod options;
+use options::Options;
+#[path = "dev_workspace.rs"]
+mod workspace;
 
 #[derive(Clone, PartialEq)]
 struct Sources {
     files: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
     has_grants: bool,
     has_root: bool,
 }
@@ -251,37 +76,60 @@ struct Sources {
 fn sources(server: &Path) -> Result<Sources, Error> {
     let workspace = Workspace::discover(server)?.ok_or("dev requires a Hirsel package")?;
     let mut files = vec![workspace.directory.join(hirsel_pkg::package_dir::MANIFEST)];
-    for member in workspace.members.values() {
-        files.push(member.manifest_path.clone());
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pending = vec![workspace.selected()?];
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let member = &workspace.members[id];
+        pending.extend(
+            member
+                .edges
+                .keys()
+                .filter(|id| workspace.members.contains_key(*id)),
+        );
+    }
+    let mut protected = files.clone();
+    for (id, member) in &workspace.members {
+        let mut paths = Vec::new();
+        paths.push(member.manifest_path.clone());
         let directory = workspace.directory.join(&member.directory);
-        files.extend(member.content.files.keys().map(|path| directory.join(path)));
-        files.extend(member.tests.keys().map(|path| directory.join(path)));
+        paths.extend(member.content.files.keys().map(|path| directory.join(path)));
+        paths.extend(member.tests.keys().map(|path| directory.join(path)));
         for foreign in member.content.foreign.values() {
             match &foreign.code {
-                hirsel_core_resolve::ForeignCode::Native(archives) => files.extend(
+                hirsel_core_resolve::ForeignCode::Native(archives) => paths.extend(
                     archives
                         .values()
                         .map(|archive| directory.join(&archive.path)),
                 ),
                 hirsel_core_resolve::ForeignCode::Wasm(module) => {
-                    files.push(directory.join(&module.path));
+                    paths.push(directory.join(&module.path));
                 }
             }
         }
+        let canonical: Vec<_> = paths
+            .iter()
+            .filter_map(|path| path.canonicalize().ok())
+            .collect();
+        paths.extend(canonical);
+        if visited.contains(id) {
+            files.extend_from_slice(&paths);
+        }
+        protected.extend(paths);
     }
-    let canonical: Vec<_> = files
-        .iter()
-        .filter_map(|path| path.canonicalize().ok())
-        .collect();
-    files.extend(canonical);
     files.sort();
     files.dedup();
+    protected.sort();
+    protected.dedup();
     let selected = workspace
         .selected()
         .ok()
         .and_then(|id| workspace.members.get(id));
     Ok(Sources {
         files,
+        protected,
         has_grants: selected.is_some_and(|m| m.package.program.is_some()),
         has_root: selected.is_some_and(|m| m.package.launch.root_limit.is_some()),
     })
@@ -358,8 +206,13 @@ impl CurrentStore {
     }
 }
 
-fn describe(path: &Path, n_place: u64, number: u64) -> Result<Image, Error> {
-    let response = crate::sdk_command::describe(path, n_place, Duration::from_secs(10))?;
+fn describe(path: &Path, options: &Options, number: u64) -> Result<Image, Error> {
+    let response = crate::sdk_command::describe_at(
+        path,
+        options.n_place,
+        Duration::from_secs(10),
+        Some(&options.workdir),
+    )?;
     let (describe, identity) = Describe::read_with_identity(&response)?;
     Ok(Image {
         reference: ImageRef { number, identity },
@@ -381,6 +234,7 @@ struct Supervisor<'a> {
     active: Option<Serving>,
     locator: directory::Locator,
     announced: bool,
+    sdk_image: Option<Vec<u8>>,
     control: control::State,
     compiler: Option<compiler::Compiler>,
     link: Option<SocketAddr>,
@@ -428,7 +282,6 @@ impl Supervisor<'_> {
         self.directory.save(&self.locator)?;
         let number = image.reference.number;
         *self.current.lock().unwrap() = Some(Arc::new(session::Release {
-            generation: number,
             describe: Arc::clone(&image.describe),
         }));
         eprintln!(
@@ -437,6 +290,7 @@ impl Supervisor<'_> {
             self.directory.store.display(),
             self.options.n_place,
         );
+        let pid = child.pid();
         self.active = Some(Serving {
             image,
             child,
@@ -445,9 +299,21 @@ impl Supervisor<'_> {
         self.control.active(Some(image_ref_json(
             self.active.as_ref().unwrap().image.reference,
         )));
+        self.publish_sdk()?;
+        self.lifecycle(
+            "Serving",
+            serde_json::json!({"pid":pid,"generation":number.to_string()}),
+        )?;
         if !self.announced {
             if !self.options.json {
-                println!("hirsel dev listening on {}", self.public);
+                if self.options.workspace {
+                    println!(
+                        "hirsel dev {} listening on {}",
+                        self.options.name, self.public
+                    );
+                } else {
+                    println!("hirsel dev listening on {}", self.public);
+                }
                 if let Some(link) = self.link {
                     println!("hirsel dev link listening on {link}");
                 }
@@ -455,6 +321,35 @@ impl Supervisor<'_> {
             }
             self.announced = true;
         }
+        Ok(())
+    }
+
+    fn lifecycle(&self, state: &str, mut payload: serde_json::Value) -> Result<(), Error> {
+        payload["state"] = state.into();
+        payload["listen"] = self.public.to_string().into();
+        if self.options.json {
+            control::record(Some(&self.options.name), "event", None, payload)?;
+        } else if self.options.workspace || state != "Serving" {
+            eprintln!("hirsel dev {}: {payload}", self.options.name);
+        }
+        Ok(())
+    }
+
+    fn publish_sdk(&mut self) -> Result<(), Error> {
+        let active = self.active.as_ref().expect("a serving release");
+        // Both remote clients verify the executable digest during the handshake.
+        if self.options.sdk.is_empty()
+            || self.sdk_image.as_ref() == Some(&active.image.describe.digest)
+        {
+            return Ok(());
+        }
+        for output in &self.options.sdk {
+            if let Err(error) = output.write(&active.image.describe) {
+                self.lifecycle("SdkFailed", serde_json::json!({"error":error.to_string()}))?;
+                return Ok(());
+            }
+        }
+        self.sdk_image = Some(active.image.describe.digest.clone());
         Ok(())
     }
 
@@ -466,7 +361,7 @@ impl Supervisor<'_> {
 
     fn retained(&self, image: ImageRef) -> Result<Image, Error> {
         let executable = self.directory.image(image.number);
-        let found = describe(&executable, self.options.n_place, image.number)?;
+        let found = describe(&executable, self.options, image.number)?;
         if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
         }
@@ -492,12 +387,30 @@ impl Supervisor<'_> {
         );
     }
 
-    fn reap(&mut self) -> io::Result<()> {
+    fn reap(&mut self) -> Result<(), Error> {
         if let Some(active) = self.active.as_mut()
             && let Some(status) = active.child.exited()?
         {
+            let active = self.active.take().expect("exited Place");
+            let version = active.proof.version;
+            let store = (version != 0).then_some((active.proof.store_hi, active.proof.store_lo));
+            drop(active.child);
             self.stop_place();
-            self.broken("place crashed", format_args!("{status:?}"));
+            self.lifecycle(
+                "PlaceCrashed",
+                serde_json::json!({"reason": format!("{status:?}")}),
+            )?;
+            if !stopped() {
+                match self.try_reopen(active.image, store, Some(version))? {
+                    Ok(()) => {
+                        let pid = self.active.as_ref().unwrap().child.pid();
+                        self.lifecycle("Restarted", serde_json::json!({"pid":pid}))?;
+                    }
+                    Err(error) => {
+                        self.lifecycle("RestartFailed", serde_json::json!({"reason":error}))?
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -699,7 +612,7 @@ impl Supervisor<'_> {
     /// Returns whether the candidate and the serving image are the same.
     fn build(&mut self, inputs: &Sources) -> Result<bool, Error> {
         use compiler::ResultKind;
-        if let Err(error) = self.directory.verify(&inputs.files) {
+        if let Err(error) = self.directory.verify(&inputs.protected) {
             self.broken("store refused", error);
             return Ok(false);
         }
@@ -730,7 +643,7 @@ impl Supervisor<'_> {
                 use hirsel_core_driver::meter::trace;
                 let described = {
                     let _phase = trace::span("assemble/admit");
-                    describe(&path, self.options.n_place, number)
+                    describe(&path, self.options, number)
                 };
                 match described {
                     Ok(mut candidate) => {
@@ -747,6 +660,7 @@ impl Supervisor<'_> {
             }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
+                self.publish_sdk()?;
                 Ok(true)
             }
             Ok(ResultKind::Failed) => {
@@ -793,12 +707,11 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         }
         Err(error) => env.fail(Failure::input("dev", error)),
     }
-    control::record("end", None, serde_json::to_value(&env)?)?;
+    control::record(None, "end", None, serde_json::to_value(&env)?)?;
     Ok(env.exit)
 }
 
 fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
-    let options = Options::read(invocation)?;
     if hirsel_core_driver::working_sets::serving() {
         return Err("dev must run in the terminal process".into());
     }
@@ -807,6 +720,10 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
     }
+    workspace::run(invocation)
+}
+
+fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> Result<i32, Error> {
     let discovery = sources(&options.server);
     let directory = directory::Directory::open(
         &options.server,
@@ -815,13 +732,11 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         discovery
             .as_ref()
             .ok()
-            .map(|inputs| inputs.files.as_slice()),
+            .map(|inputs| inputs.protected.as_slice()),
     )?;
     let locator = directory.load()?;
-    let public = TcpListener::bind(options.listen)?;
     public.set_nonblocking(true)?;
     let address = public.local_addr()?;
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let backend = listener.local_addr()?;
     let relay = options
         .link
@@ -844,6 +759,7 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         control,
         compiler: None,
         link: link_address,
+        sdk_image: None,
     };
     let result = watch(&mut dev, discovery);
     dev.stop_place();
@@ -910,7 +826,12 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Sources, Error>) -> Result<
             let attempt = dev.control.begin(edit)?;
             if dev.options.json {
                 let kind = if attempt == 1 { "snapshot" } else { "event" };
-                control::record(kind, Some(attempt), dev.control.snapshot())?;
+                control::record(
+                    Some(&dev.options.name),
+                    kind,
+                    Some(attempt),
+                    dev.control.snapshot(),
+                )?;
             }
             let result = match &inputs {
                 Ok(found) => dev.build(found),
@@ -933,12 +854,15 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Sources, Error>) -> Result<
             } else {
                 "Failed"
             };
+            if dev.options.workspace && !dev.options.json {
+                eprintln!("hirsel dev {}: {outcome}", dev.options.name);
+            }
             let receipt = dev.control.finish(outcome, superseded);
             if tracing {
                 trace::finish();
             }
             if dev.options.json {
-                control::record("event", Some(attempt), receipt)?;
+                control::record(Some(&dev.options.name), "event", Some(attempt), receipt)?;
             }
             result?;
         }

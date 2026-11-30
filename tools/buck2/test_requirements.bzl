@@ -69,6 +69,7 @@ NATIVE_EXEC_TEST_CASES = [
 # even when the fixture's input and content stores come from the pool.
 DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "place_starter::generated_place_serves_authenticated_rows",
+    "place_starter::workspace_serves_edits_and_restarts",
     "package_dev_public_identity_vectors",
     "package_dev_releases_held_runs",
     "package_dev_s1_excludes_conflicting_store_supervisors",

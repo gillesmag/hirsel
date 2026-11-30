@@ -116,7 +116,7 @@ let package = Package(
 
     fs::create_dir_all(parent)?;
     publish(parent, &parent.join(kernel), &kernel_files)?;
-    publish(parent, out, &place_files)
+    crate::publish::place(out, &place_files, &[])
 }
 
 fn publish(parent: &Path, out: &Path, files: &BTreeMap<&str, &str>) -> Result<(), Error> {

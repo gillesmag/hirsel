@@ -1,0 +1,162 @@
+"""Exercise a workspace session through the installed CLI and its public listeners."""
+import json
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+from time import monotonic
+from urllib.request import urlopen
+
+
+def exercise(cli, root):
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
+    (root / "run").mkdir(mode=0o700)
+    names = ("arena", "lobby", "studio")
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        backend_port = reservation.getsockname()[1]
+    for name in names:
+        subprocess.run([cli, "new", name, "--place"], cwd=root, env=env, check=True)
+        manifest = root / name / "hirsel.hcfg"
+        contents = manifest.read_text().replace("local/app", "local/" + name)
+        if name == "studio":
+            contents = contents.replace("first_port: 0, last_port: 65535",
+                                        f"first_port: {backend_port}, last_port: {backend_port}")
+            server = root / name / "main.hirsel"
+            server.write_text(server.read_text().replace("port: 0u16", f"port: {backend_port}u16"))
+        manifest.write_text(contents)
+    (root / "hirsel.hcfg").write_text(f'''pkg_v1.Workspace(
+        members: ["arena", "lobby", "studio"],
+        dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]))),
+                   ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]))),
+                   ("studio", DevPlace(backend_listen: Some("127.0.0.1:{backend_port}"), arguments: Some([Peer("lobby")])))]),
+    )''')
+    missing = subprocess.run([cli, "dev", ".", "--member", "studio", "--json"],
+                             cwd=root, env=env, capture_output=True, text=True, timeout=30)
+    assert missing.returncode != 0 and 'not selected' in missing.stdout, missing
+
+    def start(options, directory=root):
+        process = subprocess.Popen([cli, "dev", ".", *options, "--json", "--", "--origin",
+                                    "http://localhost"], cwd=directory, env=env,
+                                   stdout=subprocess.PIPE, text=True)
+        lines = Queue()
+
+        def read_output():
+            with process.stdout:
+                for line in process.stdout:
+                    lines.put(line)
+            lines.put(None)
+
+        Thread(target=read_output, daemon=True).start()
+        return process, lines
+
+    child, lines = start([])
+    events = []
+
+    def until(predicate):
+        deadline = monotonic() + 300
+        while True:
+            try:
+                line = lines.get(timeout=max(0, deadline - monotonic()))
+            except Empty:
+                raise AssertionError(f"dev did not settle, last records {events[-4:]}")
+            if line is None:
+                raise AssertionError(f"dev exited {child.wait()}, last records {events[-4:]}")
+            event = json.loads(line)
+            events.append(event)
+            if predicate(event):
+                return event["payload"]
+            if event["payload"].get("state") in ("Failed", "SdkFailed", "RestartFailed"):
+                raise AssertionError(f"unexpected dev failure: {event}")
+
+    def is_state(event, name, state):
+        return event["subject"].get("place") == name and event["payload"].get("state") == state
+
+    def ready():
+        return {e["subject"]["place"]: e["payload"] for e in events if e["payload"].get("state") == "Serving"}
+
+    try:
+        until(lambda e: {event["subject"]["place"] for event in events
+                         if event["payload"].get("state") == "Activated"} == set(names))
+        places = ready()
+        for place in places.values():
+            with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
+                assert page.status == 200
+        if sys.platform == "linux":
+            argv = Path(f"/proc/{places['studio']['pid']}/cmdline").read_bytes().split(b"\0")
+            assert places["lobby"]["listen"].encode() in argv
+        ts = root / "sdk/arena/manifest.json"
+        swift = root / "sdk/Lobby/Package.swift"
+        before = ts.read_bytes()
+        stamp = swift.stat().st_mtime_ns
+        source = root / "arena/main.hirsel"
+        original = source.read_text()
+        source.write_text(original + "\nthis is not a declaration\n")
+        until(lambda e: is_state(e, "arena", "Failed"))
+        for place in places.values():
+            with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
+                assert page.status == 200
+        source.write_text(original.replace("write_note", "update_note"))
+        until(lambda e: is_state(e, "arena", "Activated") and e["operation"] != "1")
+        assert b'update_note' in ts.read_bytes() and before != ts.read_bytes()
+        assert swift.stat().st_mtime_ns == stamp
+        assert all(e["operation"] in (None, "1") for e in events if
+                   e["subject"].get("place") in ("lobby", "studio"))
+        swift_source = root / "sdk/Lobby/Sources/Lobby/Place.swift"
+        prior_swift = swift_source.read_bytes()
+        lobby_source = root / "lobby/main.hirsel"
+        lobby_source.write_text(lobby_source.read_text().replace("write_note", "record_note"))
+        ts_stamp = ts.stat().st_mtime_ns
+        until(lambda e: is_state(e, "lobby", "Activated") and e["operation"] != "1")
+        assert prior_swift != swift_source.read_bytes()
+        assert ts.stat().st_mtime_ns == ts_stamp
+        prior = ready()["lobby"]
+        if sys.platform == "linux":
+            status = Path(f"/proc/{prior['pid']}/status").read_text().splitlines()
+            assert f"PPid:\t{child.pid}" in status
+        os.kill(prior["pid"], signal.SIGKILL)
+        until(lambda e: is_state(e, "lobby", "PlaceCrashed"))
+        restarted = until(lambda e: is_state(e, "lobby", "Restarted"))
+        assert restarted["pid"] != prior["pid"] and restarted["listen"] == prior["listen"]
+        with urlopen("http://" + restarted["listen"] + "/", timeout=10) as page:
+            assert page.status == 200
+        pids = {place["pid"] for place in ready().values()}
+        if sys.platform == "linux":
+            for thread in Path(f"/proc/{child.pid}/task").iterdir():
+                pids.update(map(int, (thread / "children").read_text().split()))
+        child.terminate()
+        assert child.wait(timeout=30) == 0
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            raise AssertionError(f"dev child {pid} survived shutdown")
+        child, lines = start(["--member", "arena", "--member", "lobby"])
+        events.clear()
+        until(lambda e: set(ready()) == {"arena", "lobby"})
+        subprocess.run([cli, "dev", "stop", "lobby"], cwd=root, env=env, check=True, timeout=30)
+        assert child.wait(timeout=30) == 0
+        assert all(e["subject"].get("place") != "studio" for e in events)
+        events.clear()
+        child, lines = start(["--listen", "127.0.0.1:0"], directory=root / "arena")
+        serving = until(lambda e: is_state(e, "arena", "Serving"))
+        assert events[0]["kind"] == "snapshot"
+        with urlopen("http://" + serving["listen"] + "/", timeout=10) as page:
+            assert page.status == 200
+        child.terminate()
+        assert child.wait(timeout=30) == 0
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=30)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        exercise(str(Path(sys.argv[1]).resolve()), Path(directory))

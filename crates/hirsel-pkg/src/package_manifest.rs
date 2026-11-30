@@ -152,6 +152,7 @@ pub struct Package {
 }
 
 pub struct Workspace {
+    pub dev: Option<Vec<(String, cfg::DevPlace)>>,
     pub members: Vec<String>,
     pub charge: Option<String>,
     pub dependencies: BTreeMap<String, Dependency>,
@@ -241,6 +242,7 @@ impl Manifest {
                     };
                     Ok(Self {
                         workspace: Some(Workspace {
+                            dev: root.dev,
                             members: root.members,
                             charge,
                             dependencies: dependencies(

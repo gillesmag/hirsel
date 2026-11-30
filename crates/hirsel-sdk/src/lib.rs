@@ -13,6 +13,7 @@ mod browser;
 pub mod compute;
 pub mod contract;
 mod protocol;
+mod publish;
 use binding::{BindingIr, EntryBinding, QueryBinding, RoomBinding};
 pub use binding::{EntryKind, SlotKind};
 mod describe;
@@ -789,7 +790,7 @@ fn write_place(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     browser::write_client(parent)?;
-    write_files(files, out)
+    publish::place(out, files, &["http.js", "http.d.ts"])
 }
 
 /// Generate a source-only Swift Place binding and its shared kernel from Describe.

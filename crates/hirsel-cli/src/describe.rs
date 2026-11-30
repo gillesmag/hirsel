@@ -58,7 +58,16 @@ pub fn describe_child(
     n_place: u64,
     timeout: Duration,
 ) -> Result<Vec<u8>, DescribeError> {
-    child(executable, n_place, timeout, None, None, &[])
+    describe_child_at(executable, n_place, timeout, None)
+}
+
+pub(crate) fn describe_child_at(
+    executable: &Path,
+    n_place: u64,
+    timeout: Duration,
+    workdir: Option<&Path>,
+) -> Result<Vec<u8>, DescribeError> {
+    child(executable, n_place, timeout, None, workdir, &[])
 }
 
 pub fn preview_child(

@@ -17,9 +17,7 @@ fn checked(command: &mut Command) {
     eprint!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
-#[test]
-fn generated_place_serves_authenticated_rows() {
-    let law = PackageLaw::new();
+fn installed(law: &PackageLaw) -> std::path::PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let driver = workspace
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
@@ -52,7 +50,29 @@ fn generated_place_serves_authenticated_rows() {
         )
         .unwrap();
     }
-    let hirsel = prefix.join("hirsel");
+    prefix.join("hirsel")
+}
+
+#[test]
+fn workspace_serves_edits_and_restarts() {
+    let law = PackageLaw::new();
+    let hirsel = installed(&law);
+    law.write(
+        "workspace.py",
+        include_str!("../../testdata/dev_workspace.py"),
+    );
+    checked(
+        Command::new("python3")
+            .arg(law.path("workspace.py"))
+            .arg(hirsel),
+    );
+}
+
+#[test]
+fn generated_place_serves_authenticated_rows() {
+    let law = PackageLaw::new();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hirsel = installed(&law);
     let empty_path = law.path("empty-path");
     fs::create_dir(&empty_path).unwrap();
     let command = |verb: &str| {

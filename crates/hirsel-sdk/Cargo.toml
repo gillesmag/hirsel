@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
+rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

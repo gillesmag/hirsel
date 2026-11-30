@@ -22,6 +22,10 @@ pub(crate) struct DevChild {
 }
 
 impl DevChild {
+    pub(crate) fn pid(&self) -> libc::pid_t {
+        self.child.process.pid()
+    }
+
     pub(crate) fn exited(&mut self) -> io::Result<Option<Status>> {
         if let Some(endpoint) = &mut self.endpoint {
             endpoint.fill();

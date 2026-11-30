@@ -226,6 +226,7 @@ pub enum McpOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevOption {
+    DevMember(String),
     SettingsFile(String),
     Setting(String),
     Json,

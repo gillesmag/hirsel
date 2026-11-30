@@ -15,7 +15,6 @@ use super::{
 };
 
 pub(super) struct Release {
-    pub(super) generation: u64,
     pub(super) describe: Arc<Describe>,
 }
 
@@ -256,14 +255,14 @@ pub(super) fn serve(
     let mut upstream: Option<Socket> = None;
     while !STOP.load(std::sync::atomic::Ordering::Relaxed) {
         let release = current.lock().unwrap().clone();
-        let selected = release.as_ref().map(|release| release.generation);
-        if observed != selected {
+        // A restarted image has the same digest and a new serving process.
+        if observed.as_ref().map(Arc::as_ptr) != release.as_ref().map(Arc::as_ptr) {
             drop(upstream.take());
             session.interrupted(&codec, &client)?;
-            observed = selected;
-            if let Some(release) = release {
+            observed = release;
+            if let Some(release) = &observed {
                 let installed = Socket::open(backend, &path)?;
-                session.rejoin(&codec, &installed, &client, &release)?;
+                session.rejoin(&codec, &installed, &client, release)?;
                 upstream = Some(installed);
             }
         }

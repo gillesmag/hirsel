@@ -145,7 +145,16 @@ pub(crate) fn describe(
     n_place: u64,
     timeout: Duration,
 ) -> Result<Vec<u8>, Error> {
-    match crate::describe::describe_child(executable, n_place, timeout) {
+    describe_at(executable, n_place, timeout, None)
+}
+
+pub(crate) fn describe_at(
+    executable: &Path,
+    n_place: u64,
+    timeout: Duration,
+    workdir: Option<&Path>,
+) -> Result<Vec<u8>, Error> {
+    match crate::describe::describe_child_at(executable, n_place, timeout, workdir) {
         Ok(bytes) => Ok(bytes),
         Err(crate::describe::DescribeError::PlaceError(bytes)) => {
             Err(hirsel_sdk::place_error(&bytes)?.into())
