@@ -2,6 +2,7 @@
 
 mod bundle;
 mod closure;
+pub(crate) mod engine;
 pub use closure::read_stored_recipe;
 #[cfg(test)]
 pub(crate) mod code_store;

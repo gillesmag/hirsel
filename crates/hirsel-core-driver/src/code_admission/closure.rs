@@ -1,5 +1,5 @@
 use super::{
-    AdmissionError, BackendSemantics, Body, EngineTag, Limit, ObjectKey, ObjectKind, SlotContract,
+    AdmissionError, BackendSemantics, Body, Limit, ObjectKey, ObjectKind, SlotContract,
     charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
@@ -7,9 +7,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::Slot;
-use hirsel_core_ir::release_recipe::{
-    Backend, Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role,
-};
+use hirsel_core_ir::release_recipe::{Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role};
 use hirsel_core_ir::{Callee, Identity, Param};
 use hirsel_core_layout::{Scalar, Ty};
 use hirsel_pkg::publication_closure::ExactClosure;
@@ -249,13 +247,70 @@ pub(super) fn check_bindings(
     let mut conflict = None;
     let mut unsupported = None;
 
+    // An installed group is closed over the same content-addressed groups on
+    // every recipe. Its projection supplies their membership in one lookup.
+    // Different app roots may import overlapping projections.
+    let mut imported = Vec::new();
+    budget.reserve(&mut imported, groups.len())?;
+    imported.resize(groups.len(), false);
     while let Some(group) = pending.pop() {
+        if imported[group] {
+            continue;
+        }
+        if let Some(projection) = prepared.and_then(|p| p.projected(recipe.groups[group].hash)) {
+            for hash in projection {
+                budget.check()?;
+                let child = recipe
+                    .groups
+                    .binary_search_by_key(&hash, |g| g.hash)
+                    .map_err(|_| AdmissionError::Missing(hash))?;
+                if std::mem::replace(&mut imported[child], true) {
+                    continue;
+                }
+                require_object(closure, ObjectKind::Group, hash)?;
+                for (row, indexed) in groups[child].members.iter().zip(&members[child]) {
+                    budget.check()?;
+                    let ordinal = indexed.body.ok_or(AdmissionError::Missing(row.body))?;
+                    let body = &bodies[ordinal];
+                    require_object(closure, ObjectKind::Body, row.body)?;
+                    require_object(
+                        closure,
+                        ObjectKind::Annex,
+                        recipe.bodies[ordinal].annex.hash,
+                    )?;
+                    record_identity(
+                        &mut identities,
+                        &body.identity,
+                        BoundIdentity::Member(indexed.address),
+                        &mut conflict,
+                        budget,
+                    )?;
+                    // An embedding engine supplies its own builtin versions.
+                    for (slot, target) in body.slots.iter().zip(&row.slots) {
+                        budget.check()?;
+                        if let Binding::Builtin(version) = target {
+                            record_identity(
+                                &mut identities,
+                                &slot.identity,
+                                BoundIdentity::Builtin(*version),
+                                &mut conflict,
+                                budget,
+                            )?;
+                            if !semantics.supports_builtin(
+                                recipe.launch.backend,
+                                &slot.identity,
+                                *version,
+                            ) {
+                                unsupported.get_or_insert("builtin identity and version");
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let rows = &groups[group].members;
-        let installed = prepared
-            .is_some_and(|library| library.contains(ObjectKind::Group, recipe.groups[group].hash));
-        let mut graph = (!installed)
-            .then(|| InternalEdges::new(rows.len(), budget))
-            .transpose()?;
+        let mut graph = InternalEdges::new(rows.len(), budget)?;
         let mut previous = None;
         for (member, row) in rows.iter().enumerate() {
             budget.check()?;
@@ -296,9 +351,7 @@ pub(super) fn check_bindings(
                             binding.get_or_insert("internal member index is out of range");
                             continue;
                         }
-                        if let Some(graph) = &mut graph {
-                            graph.push(member, target)?;
-                        }
+                        graph.push(member, target)?;
                         MemberIndex {
                             group,
                             member: target,
@@ -375,17 +428,13 @@ pub(super) fn check_bindings(
                         continue;
                     }
                 };
-                if !installed
-                    && let (Some(slot), Some(body)) =
-                        (slot, members[target.group][target.member].body)
+                if let (Some(slot), Some(body)) = (slot, members[target.group][target.member].body)
                 {
                     check_member(slot, &bodies[body], &mut binding, &mut conflict);
                 }
             }
         }
-        if let Some(graph) = graph
-            && !graph.strongly_connected()?
-        {
+        if !graph.strongly_connected()? {
             binding.get_or_insert("group is not strongly connected");
         }
     }
@@ -468,8 +517,16 @@ pub(super) fn check_bindings(
     if let Some(reason) = unsupported {
         return Err(AdmissionError::Unsupported(reason));
     }
-    for body in bodies {
-        check_engine_tags(body, recipe, backend, semantics, budget)?;
+    for (body, refs) in bodies.iter().zip(&recipe.bodies) {
+        let require = |requirement: super::engine::Requirement| {
+            budget.check()?;
+            requirement.check(&body.identity, recipe, semantics)
+        };
+        if let Some(row) = prepared.and_then(|library| library.engine_row(refs.body.hash)) {
+            super::engine::visit_installed(row, require)?;
+        } else {
+            super::engine::visit(&body.decoded.module, require)?;
+        }
     }
     let mut secondary = Vec::new();
     if let Some((activation, factory)) = activation {
@@ -744,71 +801,6 @@ fn check_launch(
         return Err(AdmissionError::Binding(
             "entry error description differs from its result shape",
         ));
-    }
-    Ok(())
-}
-
-fn check_engine_tags(
-    member: &Body,
-    recipe: &Recipe,
-    backend: Backend,
-    semantics: &impl BackendSemantics,
-    budget: &Debit<'_>,
-) -> Result<(), AdmissionError> {
-    use hirsel_core_ir::normal;
-    use hirsel_core_ir::{Callee, RtOp, Wait};
-
-    let check = |tag| {
-        budget.check()?;
-        if semantics.supports_tag(backend, tag) {
-            Ok(())
-        } else {
-            Err(AdmissionError::Unsupported("engine operation tag"))
-        }
-    };
-    let definition = &member.identity.definition.0;
-    for body in member
-        .decoded
-        .module
-        .functions
-        .iter()
-        .filter_map(|f| f.body.as_ref())
-    {
-        for inst in &body.insts {
-            check(EngineTag::Instruction(normal::instruction_tag(inst)))?;
-        }
-        for term in &body.terminators {
-            check(EngineTag::Terminator(normal::terminator_tag(term)))?;
-        }
-        for call in &body.calls {
-            if let Callee::Runtime(operation) = &call.callee {
-                check(EngineTag::Runtime(normal::runtime_tag(operation)))?;
-                match operation {
-                    RtOp::ByteGrant { current: true } | RtOp::FrontSession
-                        if definition.modules != ["runner"]
-                            || !definition.package.is_toolchain_runner(
-                                recipe.toolchain.binary_search(&definition.package).is_ok(),
-                            ) =>
-                    {
-                        return Err(AdmissionError::Binding(
-                            if matches!(operation, RtOp::ByteGrant { .. }) {
-                                "current byte grant requires the toolchain Runner"
-                            } else {
-                                "Front session requires the toolchain Runner"
-                            },
-                        ));
-                    }
-                    RtOp::Returnable(Wait::Host(host)) if host.returnable_symbol().is_none() => {
-                        return Err(AdmissionError::Unsupported("returnable host operation"));
-                    }
-                    RtOp::Host(host) | RtOp::Returnable(Wait::Host(host)) => {
-                        check(EngineTag::Host(normal::host_tag(host)))?;
-                    }
-                    RtOp::Flow(flow) => check(EngineTag::Flow(normal::flow_tag(flow)))?,
-                    _ => {}
-                }
-            }
-        }
     }
     Ok(())
 }

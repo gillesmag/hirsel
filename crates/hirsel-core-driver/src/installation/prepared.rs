@@ -1,5 +1,6 @@
 //! Install-time Core verification for canonical bodies with no app-bound constants.
 use super::*;
+use crate::code_admission::engine;
 use crate::code_admission::{AdmissionError, ObjectKind};
 use crate::code_store::CodeStore;
 use hirsel_core_ir::{FuncId, Identity};
@@ -14,7 +15,7 @@ pub(crate) struct PreparedLibrary {
     compiler: ContentHash,
     image: ContentHash,
     target: String,
-    bodies: BTreeMap<ContentHash, Arc<[u8]>>,
+    bodies: BTreeMap<ContentHash, (Arc<[u8]>, [u8; engine::ROW])>,
     contracts: BTreeMap<Identity, contracts::Contract>,
 }
 
@@ -40,7 +41,12 @@ impl PreparedLibrary {
                 identity,
                 contracts::Contract::read(&mut decoded, hash, &budget)?,
             );
-            self.bodies.insert(hash, Arc::clone(code));
+            let mut requirements = [0; engine::ROW];
+            engine::visit(&decoded.module, |r| {
+                r.insert(&mut requirements);
+                Ok(())
+            })?;
+            self.bodies.insert(hash, (Arc::clone(code), requirements));
         }
         Ok(())
     }
@@ -59,9 +65,12 @@ impl PreparedLibrary {
             install_file(group, &store.path(ObjectKind::Group, *hash), 0o444)?;
             bytes.extend_from_slice(&hash.0);
         }
-        for (&body, code) in &self.bodies {
+        for (&body, (code, _)) in &self.bodies {
             install_file(code, &store.path(ObjectKind::Body, body), 0o444)?;
             bytes.extend_from_slice(&body.0);
+        }
+        for (_, requirements) in self.bodies.values() {
+            bytes.extend_from_slice(requirements);
         }
         projections::write(&groups, &mut bytes)?;
         let digest = digest(self.compiler, &self.target, &bytes);
@@ -72,7 +81,7 @@ impl PreparedLibrary {
 
 fn digest(compiler: ContentHash, target: &str, bytes: &[u8]) -> ContentHash {
     ContentHash::of_parts(
-        "hirsel.prepared-library.v2",
+        "hirsel.prepared-library.v3",
         [compiler.0.as_slice(), target.as_bytes(), bytes],
     )
 }
@@ -92,6 +101,7 @@ fn object_store(root: &Path) -> CodeStore {
 pub(crate) struct PreparedObjects {
     index: Vec<u8>,
     body_offset: usize,
+    engine_offset: usize,
     projection_offset: usize,
     member_offset: usize,
     pub(crate) objects: CodeStore,
@@ -118,6 +128,15 @@ impl PreparedObjects {
         )
     }
 
+    pub(crate) fn engine_row(&self, body: ContentHash) -> Option<&[u8]> {
+        let hashes = self.index[self.body_offset..self.engine_offset]
+            .as_chunks::<32>()
+            .0;
+        let i = hashes.binary_search(&body.0).ok()?;
+        let start = self.engine_offset + i * engine::ROW;
+        Some(&self.index[start..start + engine::ROW])
+    }
+
     pub(crate) fn covers(&self, body: &BodyRef) -> bool {
         self.contains(ObjectKind::Body, body.body.hash)
     }
@@ -125,7 +144,7 @@ impl PreparedObjects {
     pub(crate) fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
         let rows = match kind {
             ObjectKind::Group => &self.index[48..self.body_offset],
-            ObjectKind::Body => &self.index[self.body_offset..self.projection_offset],
+            ObjectKind::Body => &self.index[self.body_offset..self.engine_offset],
             _ => return false,
         };
         rows.as_chunks::<32>().0.binary_search(&hash.0).is_ok()
@@ -182,7 +201,8 @@ impl Installed {
                 .ok_or_else(invalid)
         };
         let body_offset = end(48, groups, 32)?;
-        let projection_offset = end(body_offset, bodies, 32)?;
+        let engine_offset = end(body_offset, bodies, 32)?;
+        let projection_offset = end(engine_offset, bodies, engine::ROW)?;
         let member_offset = end(
             projection_offset,
             groups.checked_add(1).ok_or_else(invalid)?,
@@ -192,6 +212,7 @@ impl Installed {
         Ok(PreparedObjects {
             index: bytes,
             body_offset,
+            engine_offset,
             projection_offset,
             member_offset,
             objects: object_store(&self.root),

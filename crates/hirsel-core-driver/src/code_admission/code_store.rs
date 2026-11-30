@@ -448,9 +448,9 @@ fn m6_requires_canonical_object_frames() {
     );
 }
 
-struct TestSemantics {
-    version: u32,
-    disabled: Option<EngineTag>,
+pub(crate) struct TestSemantics {
+    pub(crate) version: u32,
+    pub(crate) disabled: Option<EngineTag>,
 }
 
 impl BackendSemantics for TestSemantics {

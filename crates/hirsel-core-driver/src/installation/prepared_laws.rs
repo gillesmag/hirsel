@@ -152,6 +152,41 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
     }));
     crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &imported);
 
+    let code = CodeStore::new(dir.path().join("sender"));
+    for (key, bytes) in &fixture.objects {
+        code.put(key.kind, bytes).unwrap();
+    }
+    let root = code
+        .put(ObjectKind::Recipe, &fixture.recipe.encode())
+        .unwrap()
+        .hash;
+    let denied = crate::code_admission::code_store::TestSemantics {
+        version: 0,
+        disabled: Some(crate::code_admission::EngineTag::Terminator(
+            hirsel_core_ir::normal::terminator_tag(&hirsel_core_ir::Terminator::Return(
+                hirsel_core_ir::PoolRange::EMPTY,
+            )),
+        )),
+    };
+    assert!(matches!(
+        admit_local_installed(&code, root, &limits(), &denied, &installed),
+        Err(AdmissionError::Unsupported("engine operation tag"))
+    ));
+    let mut missing = fixture.recipe.clone();
+    let child = missing
+        .groups
+        .iter()
+        .position(|g| hirsel_core_ir::address::Group::member_address(g.hash, 0) == leaf)
+        .unwrap();
+    let omitted = missing.groups.remove(child);
+    let root = code
+        .put(ObjectKind::Recipe, &missing.encode())
+        .unwrap()
+        .hash;
+    assert!(
+        matches!(admit_local_installed(&code, root, &limits(), &NativeSemantics, &installed), Err(AdmissionError::Missing(h)) if h == omitted.hash)
+    );
+
     fixture
         .recipe
         .groups
@@ -163,9 +198,10 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         ],
         0,
     );
-    let code = CodeStore::new(dir.path().join("sender"));
     for (key, bytes) in &fixture.objects {
-        code.put(key.kind, bytes).unwrap();
+        if key.kind == ObjectKind::Group {
+            code.put(key.kind, bytes).unwrap();
+        }
     }
     let root = code
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
