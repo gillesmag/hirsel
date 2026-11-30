@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -45,12 +46,18 @@ def digest(path: pathlib.Path) -> str:
     return result.hexdigest()
 
 
-def load_lock() -> dict:
-    data = json.loads(LOCK.read_text(encoding="utf-8"))
+def load_lock(path=LOCK) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != 1:
         raise SystemExit(f"unsupported toolchain lock schema: {data.get('schema')!r}")
     if data.get("host") != "x86_64-unknown-linux-gnu":
         raise SystemExit(f"unsupported toolchain host: {data.get('host')!r}")
+    host = f"{platform.machine()}-unknown-linux-gnu"
+    variants = data.pop("host_components")
+    if host != data["host"]:
+        replacements = {component["name"]: component for component in variants[host]}
+        data["components"] = [replacements.get(c["name"], c) for c in data["components"]]
+        data["host"] = host
     if not data.get("components"):
         raise SystemExit("toolchain lock has no components")
     return data

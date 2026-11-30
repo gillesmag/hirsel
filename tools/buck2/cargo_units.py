@@ -14,6 +14,8 @@ import fcntl
 import hashlib
 import json
 import os
+import platform
+import re
 from pathlib import Path
 import tempfile
 import tomllib
@@ -43,6 +45,23 @@ def native_deps(package, features):
 class PlatformValue:
     def __init__(self, values):
         self.values = values
+
+
+def reindeer_config(source):
+    """Select the execution platform for the native Cargo and Reindeer processes."""
+    host = platform.machine() + '-unknown-linux-gnu'
+    platforms = tomllib.loads(source)['platform']
+    active = next(name for name, row in platforms.items() if row['target'] == host)
+    section = ''
+    result = []
+    for line in source.splitlines(keepends=True):
+        if header := re.fullmatch(r'\[([^]]+)\]\s*', line):
+            section = header[1]
+        if section.startswith('platform.') and re.match(r'execution-platform\s*=', line):
+            enabled = 'true' if section == 'platform.' + active else 'false'
+            line = f'execution-platform = {enabled}\n'
+        result.append(line)
+    return ''.join(result)
 
 
 def platform_value(values):
@@ -245,7 +264,7 @@ class Resolution:
         self.preferred = {}
         self.test_binaries = {}
         self.runtime_variants = {}
-        platform_source = (root / 'third-party/reindeer.toml').read_text()
+        platform_source = reindeer_config((root / 'third-party/reindeer.toml').read_text())
         self.platforms = tomllib.loads(platform_source)['platform']
         self.host_platform = next(name for name, config in self.platforms.items() if config.get('execution-platform'))
         builds, commands = [], []

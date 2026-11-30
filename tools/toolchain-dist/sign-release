@@ -24,9 +24,13 @@ HOSTNAME = "github.com"
 WORKFLOW = ".github/workflows/release.yml"
 NIGHTLY = ".github/workflows/nightly.yml"
 TRUST = Path(__file__).resolve().parent / "release-trust"
-HOST_JOBS = {"aarch64-apple-darwin": "validate / darwin", "x86_64-unknown-linux-gnu": "validate / linux"}
-# Rebuilds the tag and compares it with the published Linux archive.
-REPRO_JOB = "validate / repro"
+HOST_JOBS = {
+    "aarch64-apple-darwin": "validate / darwin",
+    "x86_64-unknown-linux-gnu": "validate / linux",
+    "aarch64-unknown-linux-gnu": "validate / linux-arm64",
+}
+# Rebuilds the tag on each Linux host and compares it with that host's published archive.
+REPRO_JOB = "validate / repro ({host})"
 
 
 def required_jobs(tag):
@@ -35,7 +39,9 @@ def required_jobs(tag):
     prerelease is signed without waiting for it, and its repro result follows."""
     jobs = {f"{host} qualification": name for host, name in HOST_JOBS.items()}
     if not prerelease(tag):
-        jobs["reproducibility against the published archive"] = REPRO_JOB
+        for host in HOST_JOBS:
+            if "linux" in host:
+                jobs[f"{host} reproducibility against the published archive"] = REPRO_JOB.format(host=host)
     return jobs
 
 

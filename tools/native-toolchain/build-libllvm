@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the compiler's engine libLLVM (`engine_llvm` in llvm-23.lock): PGO + ThinLTO + BOLT.
 #
-#   build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|reference|guard|plain
+#   build-libllvm DIR ARTIFACTS bootstrap|package|profile-runtime|instr|train|opt|bolt-tools|bolt|reference|guard|plain
 #
 # ARTIFACTS is a core/tools/measurement_artifacts.py identity (compiler and runtime
 # archive). For IR train and guard, set HIRSEL_LLVM_PROFILE_SOURCE to the checkout
@@ -10,21 +10,20 @@
 #
 #   bootstrap  each build tool and its stock shared libraries, as DIR/llvm-bootstrap.tar.xz
 #   package    package an already-built bootstrap tree
+#   profile-runtime  install the pinned clang instrumentation runtime for this Linux host
 #   instr  IR-instrumented libLLVM.so.23.1 from the locked source archive
 #   train  every training program of engine_llvm.py through it, merged into DIR/llvm.profdata
 #   opt    the profile-guided ThinLTO libLLVM.so.23.1 with relocations in DIR/opt/lib
 #   bolt-tools  build and package llvm-bolt and merge-fdata from the same source pin
 #   bolt   instrument that library, train on release builds, and write DIR/libLLVM.so.23.1
-#   reference  extract the host's retained guard comparator and its loader dependencies
-#   guard  the locked apt.llvm.org deb against DIR/libLLVM.so.23.1 on the training
+#   reference  unpack the host's retained stock deb and its loader dependencies
+#   guard  compare that reference against DIR/libLLVM.so.23.1 on the training
 #          and held-out programs. Fails unless every .text is byte-identical and the warm build
 #          cost geomean is below the stock library's and no worse than the lock's previous
 #          `engine_llvm_guard` record. Runs on the host and prints the engine_llvm record.
-#   plain  the same configuration without profile or ThinLTO, as DIR/plain/lib/libLLVM.so.23.1:
-#          the fallback when a profile build fails its guard (about 0.88 of the stock library's
-#          warm cost against 0.64 for the profile build)
+#   plain  build a stock comparator without profile tuning at DIR/plain/lib/libLLVM.so.23.1
 #
-# Build in the manylinux_2_28 x86_64 image with the GCC toolset on PATH.
+# Build in the native manylinux_2_28 image with the GCC toolset on PATH.
 # For the engine stages, set CC and CXX to the matching bootstrap clangs and
 # provide their compiler-rt profile runtime. Use the same LLVM snapshot's
 # lld, TableGen and llvm-profdata beside clang. Configuration: Release without
@@ -44,7 +43,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/llvm-23.lock"
 fail() { echo "build-libllvm: $*" >&2; exit 1; }
-(( $# == 3 )) || { echo "usage: build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|reference|guard|plain" >&2; exit 2; }
+(( $# == 3 )) || { echo "usage: build-libllvm DIR ARTIFACTS bootstrap|package|profile-runtime|instr|train|opt|bolt-tools|bolt|reference|guard|plain" >&2; exit 2; }
 lock_value() {
   awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' "$lock" \
     || fail "llvm-23.lock has no '$1' record"
@@ -57,8 +56,8 @@ jobs=${JOBS:-4}
 version="$(lock_value llvm_version)"
 arch=$(uname -m)
 case $arch in
-  x86_64) record_suffix="" ;;
-  aarch64) record_suffix=_aarch64 ;;
+  x86_64) record_suffix=""; bolt_target=X86 ;;
+  aarch64) record_suffix=_aarch64; bolt_target=AArch64 ;;
   *) fail "unsupported Linux architecture $arch" ;;
 esac
 case $3 in
@@ -149,6 +148,28 @@ package() {
   echo "bootstrap_llvm$record_suffix $(sha256sum "$dir/llvm-bootstrap.tar.xz" | cut -d ' ' -f 1) $(stat -c %s "$dir/llvm-bootstrap.tar.xz") llvm-$version-bootstrap-manylinux_2_28-$arch.tar.xz"
 }
 
+profile-runtime() {
+  source_tree
+  local build="$dir/profile-runtime" triple="$arch-unknown-linux-gnu"
+  cmake -G Ninja -S "$dir/src/runtimes" -B "$build" \
+    -DLLVM_ENABLE_RUNTIMES=compiler-rt -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+    -DCMAKE_C_COMPILER_TARGET="$triple" -DCMAKE_CXX_COMPILER_TARGET="$triple" \
+    -DCMAKE_C_FLAGS="--gcc-install-dir=$gcc_install" -DCMAKE_CXX_FLAGS="--gcc-install-dir=$gcc_install" \
+    -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON -DCOMPILER_RT_BUILD_PROFILE=ON \
+    -DCOMPILER_RT_BUILD_SANITIZERS=OFF -DCOMPILER_RT_BUILD_XRAY=OFF \
+    -DCOMPILER_RT_BUILD_LIBFUZZER=OFF -DCOMPILER_RT_BUILD_ORC=OFF > "$build.cmake.log"
+  capped ninja -C "$build" -j "$jobs" "clang_rt.profile-$arch" > "$build.ninja.log"
+  local archive="$build/compiler-rt/lib/linux/libclang_rt.profile-$arch.a" runtime_dir
+  runtime_dir=$("$cc" --print-resource-dir)/lib/$triple
+  mkdir -p "$runtime_dir"
+  cp "$archive" "$runtime_dir/libclang_rt.profile.a"
+  printf 'int main(void) { return 0; }\n' | "$cc" --gcc-install-dir="$gcc_install" \
+    -fuse-ld=lld -fprofile-instr-generate -x c - -o "$build/profile-smoke"
+  LLVM_PROFILE_FILE="$build/smoke.profraw" "$build/profile-smoke"
+  "$tool_bin/llvm-profdata" show "$build/smoke.profraw"
+}
+
 instr() {
   source_tree
   configure_engine "$dir/instr" "" -DLLVM_BUILD_INSTRUMENTED=IR -DLLVM_PROFILE_DATA_DIR="$dir/profiles"
@@ -178,7 +199,7 @@ configure_opt() {
   [[ -f "$dir/llvm.profdata" ]] || fail "no profile: run the train stage"
   source_tree
   configure_engine "$dir/opt" "-Wl,--thinlto-jobs=$jobs -Wl,--emit-relocs" \
-    -DLLVM_ENABLE_PROJECTS=bolt -DBOLT_TARGETS_TO_BUILD=X86 \
+    -DLLVM_ENABLE_PROJECTS=bolt -DBOLT_TARGETS_TO_BUILD="$bolt_target" \
     -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$dir/llvm.profdata" \
     -DLLVM_THINLTO_CACHE_PATH="$dir/opt/thinlto-cache"
 }
@@ -191,7 +212,7 @@ opt() {
 bolt-tools() {
   configure_opt
   local build="$dir/opt" stage="$dir/bolt-install"
-  local archive="$dir/llvm-bolt-$version-manylinux_2_28-x86_64.tar.xz"
+  local archive="$dir/llvm-bolt-$version-manylinux_2_28-$arch.tar.xz"
   # BOLT configures its runtime in a nested CMake project that inherits
   # compiler flags from the environment.
   CFLAGS="${CFLAGS:+$CFLAGS }--gcc-install-dir=$gcc_install" \
@@ -204,7 +225,7 @@ bolt-tools() {
   cp "$build/tools/bolt/bolt_rt-bins/lib/libbolt_rt_instr.a" "$stage/lib/"
   cp "$dir/src/bolt/LICENSE.TXT" "$stage/share/licenses/bolt/"
   tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cJf "$archive" -C "$stage" .
-  echo "bolt_tools $(sha256sum "$archive" | cut -d ' ' -f 1) $(stat -c %s "$archive") ${archive##*/}"
+  echo "bolt_tools$record_suffix $(sha256sum "$archive" | cut -d ' ' -f 1) $(stat -c %s "$archive") ${archive##*/}"
 }
 
 bolt() (
@@ -226,7 +247,7 @@ bolt() (
   local name
   for name in $needed; do
     case "$name" in
-      '[ld-linux-x86-64.so.2]'|'[libc.so.6]'|'[libgcc_s.so.1]'|'[libm.so.6]'|'[libstdc++.so.6]'|'[libz.so.1]'|'[libdl.so.2]'|'[libpthread.so.0]'|'[librt.so.1]') ;;
+      '[ld-linux-x86-64.so.2]'|'[ld-linux-aarch64.so.1]'|'[libc.so.6]'|'[libgcc_s.so.1]'|'[libm.so.6]'|'[libstdc++.so.6]'|'[libz.so.1]'|'[libdl.so.2]'|'[libpthread.so.0]'|'[librt.so.1]') ;;
       *) fail "unexpected library dependency: $name" ;;
     esac
   done
@@ -259,15 +280,20 @@ reference() (
 
 guard() (
   [[ -f "$dir/$soname" ]] || fail "no engine library: run the bolt stage"
-  local benchmark
+  local benchmark previous
+  local previous_args=()
   benchmark=$(benchmark_script)
   reference
   ulimit -Sn "$(ulimit -Hn)"
+  previous=$(awk -v key="engine_llvm_guard$record_suffix" '$1 == key {print $2}' "$lock")
+  if [[ -n "$previous" ]]; then
+    previous_args=(--previous-warm "$previous")
+  fi
   systemd-run --quiet --user --scope -p MemoryMax=2G -p MemorySwapMax=0 \
     python3 "$benchmark" guard "$dir/reference/usr/lib/$arch-linux-gnu" "$dir" "$dir/guard" \
-    --artifacts "$artifacts" --previous-warm "$(lock_value engine_llvm_guard)" \
+    --artifacts "$artifacts" "${previous_args[@]}" \
     || fail "the engine library fails its guard (see $dir/guard/guard.json)"
-  echo "engine_llvm $(sha256sum "$dir/$soname" | cut -d ' ' -f 1) $(stat -c %s "$dir/$soname") libLLVM-$version-engine-bolt-manylinux_2_28-x86_64.so"
+  echo "engine_llvm$record_suffix $(sha256sum "$dir/$soname" | cut -d ' ' -f 1) $(stat -c %s "$dir/$soname") libLLVM-$version-engine-bolt-manylinux_2_28-$arch.so"
 )
 
 plain() {
@@ -277,6 +303,6 @@ plain() {
 }
 
 case $3 in
-  bootstrap | package | instr | train | opt | bolt-tools | bolt | reference | guard | plain) "$3" ;;
+  bootstrap | package | profile-runtime | instr | train | opt | bolt-tools | bolt | reference | guard | plain) "$3" ;;
   *) fail "unknown stage '$3'" ;;
 esac

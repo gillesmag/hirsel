@@ -42,7 +42,7 @@ def extract(archive, output, keep=None):
 
 def llvm_tree(host, pins, version, downloads, stage):
     llvm = stage / 'llvm'
-    if host == 'Linux-x86_64':
+    if host.startswith('Linux-'):
         extract(fetch(pins['bootstrap'], downloads), llvm)
         linker = llvm / 'bin/ld.lld'
         linker.unlink(missing_ok=True)

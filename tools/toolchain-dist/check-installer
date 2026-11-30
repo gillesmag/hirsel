@@ -68,9 +68,12 @@ esac
 SH
 chmod +x "$work/bin/"*
 linux="$work/release/hirsel-install-x86_64-unknown-linux-gnu"
+arm64="$work/release/hirsel-install-aarch64-unknown-linux-gnu"
 darwin="$work/release/hirsel-install-aarch64-apple-darwin"
 cp "$work/bin/worker" "$linux"
+cp "$work/bin/worker" "$arm64"
 cp "$work/bin/worker" "$darwin"
+printf '%s\n' 'printf "%s\\n" "ARM64 worker" >> "$TRACE"' >> "$arm64"
 printf '%s\n' '# Darwin fixture' >> "$darwin"
 python3 "$tools/product.py" installer v2.0.0 "$work/release" > "$work/install.sh"
 "$shell" -n "$work/install.sh"
@@ -104,9 +107,11 @@ expect 2 --prune --quiesced
 (HIRSEL_VERSION='1.2.3/other' expect 2)
 (HIRSEL_VERSION='1.2.3+' expect 2)
 (HIRSEL_VERSION='' expect 2)
-(LIBC='musl' expect 1)
-(LIBC='glibc 2.27' expect 1)
-(HOST_ARCH=aarch64 expect 1)
+for arch in x86_64 aarch64; do
+    (HOST_ARCH=$arch LIBC='musl' expect 1)
+    (HOST_ARCH=$arch LIBC='glibc 2.27' expect 1)
+done
+(HOST_ARCH=riscv64 expect 1)
 (HOST_OS=Darwin MACOS=25.9 expect 1)
 (HOST_OS=Darwin expect 1)
 test ! -e "$TRACE"
@@ -115,6 +120,11 @@ for utility in cat grep; do ln -s "$(command -v "$utility")" "$work/minimal/$uti
 (PATH="$work/bin:$work/minimal" expect 1)
 grep -F 'install sha256sum, shasum or openssl' "$work/stderr"
 test ! -e "$TRACE"
+
+(HOST_ARCH=aarch64 expect 0 --no-modify-path)
+grep -Fx 'ARM64 worker' "$TRACE"
+grep -Fx install "$TRACE"
+: > "$TRACE"
 
 expect 1 --check
 grep -Fx -- '--check' "$TRACE"

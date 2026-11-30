@@ -1,3 +1,4 @@
+load("@toolchains//:llvm.bzl", "llvm_cxx_header_flags")
 genrule(
     name = "http1",
     srcs = ["fixtures.py", "//:reviewed-http1-bundle"],
@@ -89,12 +90,7 @@ cxx_library(
     headers = {header: ":libfuzzer-source[{}]".format(header) for header in LIBFUZZER_HEADERS},
     header_namespace = "",
     compiler_flags = [
-        "-std=c++17", "-O2", "-w", "-fno-omit-frame-pointer", "-nostdinc++",
-        "--sysroot=tools/buck2/toolchains/llvm-files/sysroot",
-        "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/c++/13",
-        "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu/c++/13",
-        "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include",
-        "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu",
+        "-std=c++17", "-O2", "-w", "-fno-omit-frame-pointer",
         # The tree's libstdc++ 13 headers name glibc 2.30's clock-taking lock
         # calls in <mutex>, and its glibc 2.28 headers do not declare them.
         # libFuzzer takes no timed lock, so these only let the headers parse.
@@ -102,7 +98,7 @@ cxx_library(
         "-Dpthread_mutex_clocklock(m,k,t)=pthread_mutex_timedlock(m,t)",
         "-Dpthread_rwlock_clockrdlock(l,k,t)=pthread_rwlock_timedrdlock(l,t)",
         "-Dpthread_rwlock_clockwrlock(l,k,t)=pthread_rwlock_timedwrlock(l,t)",
-    ],
+    ] + llvm_cxx_header_flags(),
     # The pinned tree's hermetic C++ headers; the driver links libLLVM already.
     deps = ["toolchains//:libllvm"],
     exported_linker_flags = ["-l:libstdc++.so.6"],

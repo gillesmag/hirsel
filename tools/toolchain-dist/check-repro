@@ -22,7 +22,7 @@ CHUNK = 1024 * 1024
 # A release std is built once per target and shipped, and programs key their
 # parts on its bytes, so it must not depend on how many jobs built it.
 STD_JOBS = (1, 2, 8)
-STD_TARGET = 'x86_64-unknown-linux-gnu'
+STD_TARGET = f'{os.uname().machine}-unknown-linux-gnu'
 
 
 def build(tag, checkout, threads, arguments):

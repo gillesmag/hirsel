@@ -7,6 +7,7 @@ neither read nor merge newer raw profile versions).
 """
 import hashlib
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -15,24 +16,29 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = '1.99.0'
-SHA256 = 'e61e54b2f90dfb0990dd807df71610abeb50e24c402597e9695c6e390db0b516'
-NAME = f'llvm-tools-{VERSION}-x86_64-unknown-linux-gnu'
+SHA256 = {
+    'x86_64-unknown-linux-gnu': 'e61e54b2f90dfb0990dd807df71610abeb50e24c402597e9695c6e390db0b516',
+    'aarch64-unknown-linux-gnu': '737e26152316b504467a5e964509938df06423862b61ea1dc66059c927fde85f',
+}
 
 
 def main():
     channel = tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())['toolchain']['channel']
     if channel != VERSION:
         raise SystemExit(f'update the profile-tools archive pin for Rust {channel} (currently {VERSION})')
-    destination = ROOT / '.buck2/dist-llvm-tools'
-    tool = destination / NAME / 'llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata'
+    target = f'{platform.machine()}-unknown-linux-gnu'
+    name = f'llvm-tools-{VERSION}-{target}'
+    destination = ROOT / '.buck2/dist-llvm-tools' / target
+    destination.parent.mkdir(exist_ok=True)
+    tool = destination / name / 'llvm-tools-preview/lib/rustlib' / target / 'bin/llvm-profdata'
     if not tool.is_file():
         with tempfile.TemporaryDirectory(dir=ROOT / '.buck2', prefix='profile-tools-') as temporary:
             archive = Path(temporary) / 'tools.tar.zst'
-            url = f'https://github.com/hermeticbuild/rust-redist/releases/download/{VERSION}/{NAME}.tar.zst'
+            url = f'https://github.com/hermeticbuild/rust-redist/releases/download/{VERSION}/{name}.tar.zst'
             with urllib.request.urlopen(url, timeout=60) as source, archive.open('wb') as stream:
                 shutil.copyfileobj(source, stream)
             with archive.open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != SHA256:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != SHA256[target]:
                     raise SystemExit('LLVM tools archive checksum mismatch')
             tree = Path(temporary) / 'tree'
             tree.mkdir()

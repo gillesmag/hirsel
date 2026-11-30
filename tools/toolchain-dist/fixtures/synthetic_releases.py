@@ -13,7 +13,7 @@ from pathlib import Path
 import tarfile
 
 VERSIONS = ("1.0.0", "1.1.0-rc.10")
-TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin")
 RESOURCE = "core-packages/synthetic.txt"
 
 COMPILER = """#!/usr/bin/env python3

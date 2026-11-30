@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 
 
@@ -73,6 +74,14 @@ def read(path, root, compiler=None):
 
 def option(value):
     return value['fields'][0] if value['case'] == 'Some' else None
+
+
+def host_target(hosts):
+    name = f'{platform.system()}-{platform.machine()}'
+    for target, host in hosts.items():
+        if host['platform'] == name:
+            return target
+    raise SystemExit(f'no published Hirsel host for {name}')
 
 
 def product(path, compiler=None):

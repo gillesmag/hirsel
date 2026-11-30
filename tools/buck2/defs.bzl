@@ -12,12 +12,13 @@ names the crate from any package directory, locally or on the pool, and so do
 CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 """
 
-load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
+load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "RUNTIME_TARGETS")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
+load("@toolchains//:llvm.bzl", "linux_llvm_for_target")
 load("@prelude//rust:cargo_package.bzl", "get_reindeer_platforms")
 load("@prelude//utils:selects.bzl", "selects")
 load("@prelude//linking:link_info.bzl", "ArchiveLinkable", "LinkStrategy", "MergedLinkInfo", "ObjectsLinkable")
@@ -93,12 +94,14 @@ def _cargo_env(package_name, crate, version):
 # also when a test runs it with a cleared environment. DT_RPATH, unlike
 # DT_RUNPATH, also serves libLLVM's own dependencies. Tests on the pool carry
 # both directories (toolchains//:llvm-libraries).
-LLVM_HOST = HOSTS[BUCK_HOST]
-LLVM_TREE = "$ORIGIN/../../../../../../tools/buck2/toolchains/llvm-files"
-LLVM_RPATH = [
-    "-Clink-arg=-Wl,--disable-new-dtags",
-    "-Clink-arg=-Wl,-rpath,{}/{}:{}/{}".format(LLVM_TREE, LLVM_HOST["llvm_engine_dir"], LLVM_TREE, LLVM_HOST["llvm_library"].rsplit("/", 1)[0]),
-]
+def _llvm_rpath(tree, host):
+    base = "$ORIGIN/../../../../../../tools/buck2/toolchains/" + tree
+    return [
+        "-Clink-arg=-Wl,--disable-new-dtags",
+        "-Clink-arg=-Wl,-rpath,{}/{}:{}/{}".format(base, host["llvm_engine_dir"], base, host["llvm_library"].rsplit("/", 1)[0]),
+    ]
+
+LLVM_RPATH = linux_llvm_for_target(_llvm_rpath)
 
 # Line tables were 61% of a whole-compiler executable (128 of 210 MB), which
 # every link uploads to the cache and every test run fetches. lld compresses
@@ -107,8 +110,11 @@ LLVM_RPATH = [
 # A resident compiler is named by its linker build ID (reuse.rs
 # executable_identity); without the note it hashes the whole executable on
 # every load. The bootstrap clang does not pass --build-id by default.
-EXECUTABLE_LINK_FLAGS = [
+# The ARM64 bootstrap lld is built without zlib. An ARM64 host builds only
+# releases, without the remote cache, so its executables keep plain sections.
+EXECUTABLE_LINK_FLAGS = ([] if BUCK_HOST == "aarch64-unknown-linux-gnu" else [
     "-Clink-arg=-Wl,--compress-debug-sections=zlib",
+]) + [
     "-Clink-arg=-Wl,--build-id=sha1",
 ]
 
@@ -1093,7 +1099,7 @@ def _workspace_build_script_run_impl(ctx):
             "CARGO_PKG_VERSION": ctx.attrs.version,
             "TARGET": target,
             "CARGO_CFG_TARGET_OS": target_os,
-            "HOST": "x86_64-unknown-linux-gnu",
+            "HOST": BUCK_HOST,
             "PROFILE": "debug",
         } | {"CARGO_FEATURE_" + f.upper().replace("-", "_"): "1" for f in ctx.attrs.features},
         category = "build_script_run",

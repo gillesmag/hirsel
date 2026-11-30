@@ -17,7 +17,12 @@ from wasm32.runtime_archive import build as build_guest_runtime
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-HOSTS = {"x86_64-unknown-linux-gnu": "linux_x86_64", "aarch64-apple-darwin": "macos_aarch64"}
+HOSTS = {
+    "x86_64-unknown-linux-gnu": "linux_x86_64",
+    "aarch64-unknown-linux-gnu": "linux_aarch64",
+    "aarch64-apple-darwin": "macos_aarch64",
+}
+LINUX_LINKERS = {"x86_64-unknown-linux-gnu": "wasm_lld", "aarch64-unknown-linux-gnu": "static_lld_aarch64"}
 BAZEL = {
     "Linux": ("linux-x86_64", "d7606e679b78067c811096fb3d6cf135225b528835ca396e3a4dddf957859544"),
     "Darwin": ("darwin-arm64", "575f20fb23955e02f73519befd180df635b4ed0960c60f0e70fcc8d74014a713"),
@@ -116,9 +121,12 @@ def install(args):
         fetch(archive, source_url, source_sha256)
     else:
         verify(archive, source_sha256)
-    if args.wasm_ld is not None:
-        digest, size, _ = lock["wasm_lld"]
-        verify(args.wasm_ld, digest, int(size))
+    wasm_ld = args.wasm_ld
+    if wasm_ld is None and LINUX_LINKERS.get(args.host) == "static_lld_aarch64":
+        wasm_ld = llvm / "bin/ld.lld"
+    if wasm_ld is not None:
+        digest, size, _ = lock[LINUX_LINKERS[args.host]]
+        verify(wasm_ld, digest, int(size))
     with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         with tarfile.open(archive) as tar:
             tar.extractall(extracted, filter="tar")
@@ -133,7 +141,7 @@ def install(args):
             shutil.copyfile(path, kit / "include" / path.name)
         clang = kit / "bin/clang"
         shutil.copy2(llvm / "bin/clang", clang)
-        if args.host == "x86_64-unknown-linux-gnu":
+        if args.host in LINUX_LINKERS:
             (kit / "lib").mkdir()
             for name in ("libLLVM.so.23.1", "libclang-cpp.so.23.1"):
                 shutil.copy2(library / name, kit / "lib" / name)
@@ -142,8 +150,8 @@ def install(args):
             subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
         build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a")
-        if args.wasm_ld is not None:
-            shutil.copyfile(args.wasm_ld, kit / "bin/wasm-ld")
+        if wasm_ld is not None:
+            shutil.copyfile(wasm_ld, kit / "bin/wasm-ld")
             (kit / "bin/wasm-ld").chmod(0o755)
         else:
             src = linker(tree, args.host, work, args.local, args.jobs)
@@ -171,8 +179,8 @@ def main():
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--wasm-ld", type=Path)
     args = parser.parse_args()
-    if args.wasm_ld is not None and args.host != "x86_64-unknown-linux-gnu":
-        parser.error("the pinned wasm-ld is a Linux x86-64 executable")
+    if args.wasm_ld is not None and args.host not in LINUX_LINKERS:
+        parser.error("the pinned wasm-ld requires a Linux host")
     install(args)
 
 

@@ -63,8 +63,7 @@ select_host() {
     fi
     case "$platform" in
 @HOSTS@
-        Linux-*) fail 'Hirsel requires an x86_64 host' ;;
-        *) fail 'Hirsel requires x86_64 Linux or an Apple silicon Mac' ;;
+        *) fail "no Hirsel toolchain is published for $platform" ;;
     esac
     case "${platform%%-*}" in
         Linux)

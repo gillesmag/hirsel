@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prepare the exact asset list in a directory holding the published host artifacts.
-# Usage: release-assets TAG [PROFDATA FDATA]. A rolling build has no profiles.
+# Usage: release-assets TAG. Each Linux bundle names its own profiles; a rolling build has none.
 set -euo pipefail
 shopt -s dotglob nullglob
 tag=$1
@@ -8,13 +8,12 @@ tools=$(cd "$(dirname "$0")" && pwd)
 manifest=$(python3 "$tools/product.py" assets "$tag")
 mapfile -t checksummed <<< "$manifest"
 checksummed+=(install.sh)
-expected=("${checksummed[@]}")
-if (( $# == 3 )); then
-    expected+=("$2.profdata" "$3.fdata")
-elif (( $# != 1 )); then
-    echo "usage: release-assets TAG [PROFDATA FDATA]" >&2
-    exit 2
+profile_manifest=$(python3 "$tools/product.py" profiles "$tag" "$PWD")
+profiles=()
+if [[ -n "$profile_manifest" ]]; then
+    mapfile -t profiles <<< "$profile_manifest"
 fi
+expected=("${checksummed[@]}" "${profiles[@]}")
 if [[ -e SHA256SUMS || -L SHA256SUMS ]]; then
     expected+=(SHA256SUMS)
 fi
@@ -28,6 +27,9 @@ for asset in "${expected[@]}"; do
         echo "Missing, empty or non-regular release asset: $asset" >&2
         exit 1
     fi
+done
+for profile in "${profiles[@]}"; do
+    printf '%s  %s\n' "${profile%.*}" "$profile" | sha256sum -c --status
 done
 sums=$(sha256sum -- "${checksummed[@]}")
 if [[ ! -e SHA256SUMS ]]; then

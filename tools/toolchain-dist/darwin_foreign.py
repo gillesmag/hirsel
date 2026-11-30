@@ -45,6 +45,7 @@ def install(output, link_kit, llvm_lock, source, triple):
         'link_stubs': {name: hashlib.sha256((stubs / name).read_bytes()).hexdigest() for name in row['libraries']},
         'llvm': {
             'Linux-x86_64': {'bootstrap': llvm('bootstrap_llvm'), 'linker': llvm('static_lld')},
+            'Linux-aarch64': {'bootstrap': llvm('bootstrap_llvm_aarch64'), 'linker': llvm('static_lld_aarch64')},
             'Darwin-arm64': {'tools': llvm('darwin_llvm'), 'compiler': llvm('darwin_clang')},
         },
         'llvm_version': records['llvm_version'][0],

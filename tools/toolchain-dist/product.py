@@ -5,13 +5,14 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import platform
 import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 from urllib.parse import quote
 import hcfg
+from hcfg import host_target
 
 PRODUCT = Path(__file__).with_suffix('.hcfg')
 APPLE_TARGETS = PRODUCT.parents[1] / 'native-toolchain/apple-targets.json'
@@ -19,6 +20,12 @@ ASSET = 'hirsel-{tag}-{target}.tar.gz'
 FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
 WORKER_ASSET = 'hirsel-install-{target}'
 LAUNCHER_ASSET = 'hirsel-launcher-{target}'
+
+# The build and its reproducibility replay use the same floor image.
+LINUX_IMAGES = {
+    'x86_64-unknown-linux-gnu': 'quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53',
+    'aarch64-unknown-linux-gnu': 'quay.io/pypa/manylinux_2_28_aarch64@sha256:e54f92a88be36c7a085264875afa7d21251f20dd9dccc9e2fbddaa554f45ba82',
+}
 
 
 def load():
@@ -72,12 +79,29 @@ def prebuilt_runtimes(directory, slots):
     return archives
 
 
-def host_target(hosts):
-    name = f'{platform.system()}-{platform.machine()}'
-    for target, host in hosts.items():
-        if host['platform'] == name:
-            return target
-    raise SystemExit(f'no published Hirsel host for {name}')
+def linux_matrix(hosts):
+    return {'include': [dict(target=target, runner=host['runner'], image=LINUX_IMAGES[target])
+                        for target, host in hosts.items() if host['platform'].startswith('Linux-')]}
+
+
+def release_profiles(release, tag, target):
+    """Read the profile identities recorded by the compiler's own bundle build."""
+    bundle = release / ASSET.format(tag=tag, target=target)
+    with tarfile.open(bundle, 'r|gz') as archive:
+        for member in archive:
+            if member.name == './hirsel-build.json' and member.isfile():
+                record = json.load(archive.extractfile(member))
+                break
+        else:
+            raise ValueError(f'{bundle} has no build manifest')
+    # A rolling build is built without profiles and records neither digest.
+    if record.get('profdata_sha256') is None and record.get('fdata_sha256') is None:
+        return
+    for suffix in ('profdata', 'fdata'):
+        digest = record.get(suffix + '_sha256')
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError(f'{bundle}: missing or invalid {suffix} digest')
+        yield f'{digest}.{suffix}'
 
 
 def installer(hosts, tag, release):
@@ -112,11 +136,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest='command', required=True)
     subcommands.add_parser('matrix')
+    subcommands.add_parser('linux-matrix')
     render = subcommands.add_parser('installer')
     render.add_argument('tag')
-    render.add_argument('release', type=Path, help='directory holding both finished bootstrap workers')
+    render.add_argument('release', type=Path, help='directory holding every finished bootstrap worker')
     subcommands.add_parser('target')
     subcommands.add_parser('assets').add_argument('tag')
+    profiles = subcommands.add_parser('profiles')
+    profiles.add_argument('tag')
+    profiles.add_argument('release', type=Path)
+    profiles.add_argument('target', nargs='?', choices=[t for t, h in hosts.items() if h['platform'].startswith('Linux-')])
     for name in ('asset', 'fixture-asset'):
         asset = subcommands.add_parser(name)
         asset.add_argument('tag')
@@ -131,6 +160,8 @@ def main():
     args = parser.parse_args()
 
     match args.command:
+        case 'linux-matrix':
+            print(json.dumps(linux_matrix(hosts)))
         case 'matrix':
             print(json.dumps({'include': [dict(target=target, runner=host['runner'])
                                           for target, host in hosts.items()]}))
@@ -141,6 +172,10 @@ def main():
                 raise SystemExit(str(error)) from error
         case 'target':
             print(host_target(hosts))
+        case 'profiles':
+            targets = [args.target] if args.target else [t for t, h in hosts.items() if h['platform'].startswith('Linux-')]
+            for target in targets:
+                print(*release_profiles(args.release, args.tag, target), sep='\n')
         case 'assets':
             for target in hosts:
                 print(ASSET.format(tag=args.tag, target=target))

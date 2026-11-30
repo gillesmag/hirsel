@@ -30,5 +30,16 @@
       "rust/rust_library.bzl": "003f007681eecba0ee6a891d95e535525d60679f761dd077e009fd7745681bc5",
       "tests/re_utils.bzl": "44167e2e321ca87aa53fc9136dcba621919264122876c8dfcaabd13e009fb3cd"
     }
+  },
+  "buck2-aarch64": {
+    "url": "https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-aarch64-unknown-linux-musl.zst",
+    "archive_sha256": "dd4fb864b4bed7cc250214e8e9562741dfdc6cf1bbda62ca39463a6181c2fbe2",
+    "executable_sha256": "e8a027c58315a171ae4798f846284be2d97de956646773da7a8fbceff6f01e73"
+  },
+  "cargo-deny-aarch64": {
+    "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-aarch64-unknown-linux-musl.tar.gz",
+    "member": "cargo-deny-0.22.0-aarch64-unknown-linux-musl/cargo-deny",
+    "archive_sha256": "4818d44cdcac285776336504fca722493ab634d3377b94a462e98aad3f41484a",
+    "executable_sha256": "aa2b7e87b7b8daf04206fffc95ed8697295f01cd1eb352ab9a8aea9116da35e4"
   }
 }

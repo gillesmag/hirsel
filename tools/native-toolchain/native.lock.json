@@ -87,6 +87,11 @@
       "url": "https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/linux-libc-dev_4.19.249-2_arm64.deb",
       "sha256": "e9a92d71d62655f673433c345a03fecaa4292f93c6572b28fd3d16dcfd1cc7f6",
       "size": 1509868
+    },
+    "libgcc:arm64": {
+      "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libgcc1_8.3.0-6_arm64.deb",
+      "sha256": "2851ac25d12958586c035de5ec4f2fc17272dec48f776dd0dd24c62f62674fd9",
+      "size": 34400
     }
   }
 }

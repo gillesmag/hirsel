@@ -1,16 +1,13 @@
-load("@root//tools/toolchain-dist:product.bzl", "HOSTS")
 load("@prelude//toolchains:cxx.bzl", "cxx_tools_info_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
 load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load(":apple.bzl", "APPLE_TARGETS")
-load(":llvm.bzl", "llvm_cxx_tools", "llvm_tree", "source_files")
+load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
+load(":llvm.bzl", "linux_llvm_for_target", "llvm_cxx_tools", "llvm_tree", "source_files")
 load(":rust.bzl", "rust_toolchain", "trace_std")
 
-LLVM_HOST = HOSTS["x86_64-unknown-linux-gnu"]
-LLVM_LIBRARY = LLVM_HOST["llvm_library"]
-LLVM_SONAME = LLVM_LIBRARY.split("/")[-1]
 MACOS = APPLE_TARGETS["macos"]
 MACOS_TRIPLE = MACOS["triple"]
 MACOS_DEPLOYMENT = {MACOS["deployment_env"]: MACOS["floor"]}
@@ -106,8 +103,8 @@ llvm_tree(
         srcs = {p.removeprefix("rust-files/"): p for p in glob([
             "rust-files/bin/rustc",
             "rust-files/lib/*.so*",
-            "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/bin/**",
-            "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/lib/**",
+            "rust-files/lib/rustlib/{}/bin/**".format(BUCK_HOST),
+            "rust-files/lib/rustlib/{}/lib/**".format(BUCK_HOST),
             "rust-files/lib/rustlib/{}/lib/**".format(row["triple"]),
         ])},
         visibility = ["PUBLIC"],
@@ -157,22 +154,39 @@ llvm_tree(
 # source paths.
 source_files(
     name = "llvm-libraries",
-    srcs = glob(["llvm-files/{}/*.so*".format(LLVM_HOST["llvm_engine_dir"]), "llvm-files/{}/*.so*".format(LLVM_LIBRARY.rsplit("/", 1)[0])]),
+    srcs = linux_llvm_for_target(lambda tree, host: glob([
+        tree + "/" + host["llvm_engine_dir"] + "/*.so*",
+        tree + "/" + host["llvm_library"].rsplit("/", 1)[0] + "/*.so*",
+    ])),
     visibility = ["PUBLIC"],
 )
 
 export_file(
     name = "engine-llvm",
-    src = "llvm-files/{}/{}".format(LLVM_HOST["llvm_engine_dir"], LLVM_SONAME),
+    src = linux_llvm_for_target(lambda tree, host: "{}/{}/{}".format(
+        tree, host["llvm_engine_dir"], host["llvm_library"].split("/")[-1],
+    )),
     visibility = ["PUBLIC"],
 )
 
-llvm_cxx_tools(name = "cxx_tools", tree = ":clang", fixed_build_date = "fixed-build-date")
+llvm_cxx_tools(
+    name = "cxx_tools",
+    tree = ":clang",
+    fixed_build_date = "fixed-build-date",
+    x86_cross_sysroot = "llvm-files-x86_64-unknown-linux-gnu/sysroot" if BUCK_HOST == "aarch64-unknown-linux-gnu" else None,
+)
 llvm_cxx_tools(
     name = "cxx_tools_arm",
     tree = ":clang",
     fixed_build_date = "fixed-build-date",
     arm = "root//tools/buck2/native-toolchain:arm",
+)
+llvm_cxx_tools(
+    name = "cxx_tools_arm_dist",
+    tree = ":clang",
+    fixed_build_date = "fixed-build-date",
+    arm = "root//tools/buck2/native-toolchain:arm",
+    arm_sysroot = "root//tools/buck2/native-toolchain:glibc-aarch64-sysroot",
 )
 
 # Darwin C: the pinned clang for the floor, with no SDK. Its only system header
@@ -205,7 +219,12 @@ cxx_tools_info_toolchain(
         "root//tools/buck2:ios_simulator": ":cxx_tools_ios-simulator",
         "prelude//os:macos": ":cxx_tools_darwin",
         "DEFAULT": select({
-            "prelude//cpu:arm64": ":cxx_tools_arm",
+            # An ARM64 host runs its own build scripts and proc macros inside the
+            # glibc 2.28 release container, so every ARM64 link there uses the floor.
+            "prelude//cpu:arm64": ":cxx_tools_arm_dist" if BUCK_HOST == "aarch64-unknown-linux-gnu" else select({
+                "root//tools/buck2:profile_dist": ":cxx_tools_arm_dist",
+                "DEFAULT": ":cxx_tools_arm",
+            }),
             "DEFAULT": ":cxx_tools",
         }),
     }),
@@ -228,9 +247,9 @@ cxx_library(
 # libLLVM and its C headers, for llvm-sys (tools/buck2/fixups/llvm-sys).
 prebuilt_cxx_library(
     name = "libllvm",
-    shared_lib = "llvm-files/" + LLVM_LIBRARY,
-    soname = LLVM_SONAME,
-    header_dirs = ["llvm-files/include", "llvm-files/sysroot"],
+    shared_lib = linux_llvm_for_target(lambda tree, host: tree + "/" + host["llvm_library"]),
+    soname = linux_llvm_for_target(lambda tree, host: host["llvm_library"].split("/")[-1]),
+    header_dirs = linux_llvm_for_target(lambda tree, host: [tree + "/include"] + ([tree + "/sysroot"] if host["platform"] == "Linux-x86_64" else [])),
     preferred_linkage = "shared",
     visibility = ["PUBLIC"],
 )

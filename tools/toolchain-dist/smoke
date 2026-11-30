@@ -29,6 +29,7 @@ cd demo
 hirsel test
 hirsel run
 hirsel build
+./program
 case "$mode" in
     native) ;;
     cross)

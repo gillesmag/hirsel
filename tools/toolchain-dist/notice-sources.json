@@ -159,6 +159,27 @@
       "static_note": "The Mac linker, archive tools and LLVM library use the macOS SDK and load their system libraries dynamically."
     }
   },
+  "host_overrides": {
+    "aarch64-unknown-linux-gnu": {
+      "notice_record": "NOTICES-aarch64.md",
+      "native_suffix": "_aarch64",
+      "components": {
+        "static_lld": {
+          "static": ["arm-gnu-runtime"],
+          "static_note": "Static PIE linked with the glibc, libstdc++ and libgcc from Arm GNU Toolchain 14.3.rel1."
+        }
+      },
+      "host_runtimes": {
+        "arm-gnu-runtime": {
+          "package": "glibc, libstdc++ and libgcc",
+          "version": "14.3.rel1",
+          "distribution": "Arm GNU Toolchain",
+          "source": "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads (14.3.Rel1 source package).",
+          "texts": {"tools/toolchain-dist/licenses/arm-gnu-14.3.rel1/license.txt": "license.txt"}
+        }
+      }
+    }
+  },
   "native_text_rule": "From the locked source archive (source_url, source_sha256): each component's licenses, every file under its source_dirs named LICENSE/COPYING/COPYRIGHT/NOTICE, and every text file there that contains 'copyright', outside test, unittests, docs and utils directories.",
   "host_runtimes": {
     "glibc": {

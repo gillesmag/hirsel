@@ -45,17 +45,17 @@ import product  # noqa: E402
 
 LOCK = ROOT / "tools/native-toolchain/llvm-23.lock"
 CXX_LOCK = pathlib.Path(__file__).with_name("llvm-cxx-headers-lock.json")
+NATIVE_LOCK = LOCK.with_name("native.lock.json")
 DEFAULT_OUTPUT = pathlib.Path(__file__).with_name("toolchains") / "llvm-files"
 RECEIPT = ".hirsel-llvm.json"
-LAYOUT = 10
+LAYOUT = 13
 DARWIN = sys.platform == "darwin"
 HOSTS = product.projected()["hosts"]
-LINUX = HOSTS["x86_64-unknown-linux-gnu"]
+LINUX_TARGET = f"{os.uname().machine}-unknown-linux-gnu" if not DARWIN else "x86_64-unknown-linux-gnu"
+LINUX = HOSTS[LINUX_TARGET]
 MACOS = HOSTS["aarch64-apple-darwin"]
 LINUX_ENGINE = product.llvm_engine(LINUX).as_posix()
 LINUX_REQUIRED = (
-    "sysroot/usr/include/c++/13/vector",
-    "sysroot/usr/include/features.h",
     "bin/clang",
     "bin/clang-23",
     "bin/llvm-config",
@@ -83,7 +83,14 @@ DARWIN_REQUIRED = (
     "lib/clang/23/lib/darwin/libclang_rt.osx.a",
     "include/llvm-c/Core.h",
 )
-REQUIRED = DARWIN_REQUIRED if DARWIN else LINUX_REQUIRED
+
+def required(target):
+    if DARWIN:
+        return DARWIN_REQUIRED
+    arch = target.split("-")[0]
+    return (*LINUX_REQUIRED, "sysroot/usr/include/c++/13/vector", "sysroot/usr/include/features.h",
+            f"sysroot/usr/include/{arch}-linux-gnu/c++/13/bits/c++config.h")
+
 
 WRAPPER = """#!/bin/sh
 tree="$(cd "${0%%/*}/.." && pwd)"
@@ -96,6 +103,8 @@ def identity() -> dict:
     parse_lock(lock.decode("utf-8"))
     return {
         "layout": LAYOUT,
+        "native_lock_sha256": hashlib.sha256(NATIVE_LOCK.read_bytes()).hexdigest(),
+        "target": product.host_target(HOSTS),
         "lock_sha256": hashlib.sha256(lock).hexdigest(),
         "cxx_headers_lock_sha256": hashlib.sha256(CXX_LOCK.read_bytes()).hexdigest(),
     }
@@ -106,7 +115,7 @@ def current(output: pathlib.Path, wanted: dict) -> bool:
         installed = json.loads((output / RECEIPT).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return installed == wanted and all((output / path).exists() for path in REQUIRED) and private(output)
+    return installed == wanted and all((output / path).exists() for path in required(wanted["target"])) and private(output)
 
 
 def private(output: pathlib.Path) -> bool:
@@ -201,37 +210,53 @@ def build_darwin(stage: pathlib.Path) -> None:
         tool_version(stage / "bin" / name)
 
 
-def build_linux(stage: pathlib.Path) -> None:
+def install_headers(stage: pathlib.Path, target: str, scratch: pathlib.Path) -> None:
     sys.path.insert(0, str(pathlib.Path(__file__).with_name("native-toolchain")))
     from deb_unpack import unpack_deb
 
+    headers = scratch / "headers"
+    package_arch = {"aarch64-unknown-linux-gnu": "arm64", "x86_64-unknown-linux-gnu": "amd64"}[target]
+    pins = [json.loads(CXX_LOCK.read_text())[target]]
+    kit = json.loads(NATIVE_LOCK.read_text())["link_kit"]
+    for component in ("glibc-dev", "linux-headers"):
+        pin = kit[f"{component}:{package_arch}"]
+        pins.append(dict(pin, name=pin["url"].rsplit("/", 1)[-1], urls=[pin["url"]]))
+    for pin in pins:
+        unpack_deb(fetch(pin, scratch), headers, rooted_links=True)
+    place_tree(headers / "usr/include", stage / "sysroot/usr/include")
+
+
+def build_linux(stage: pathlib.Path, target: str) -> None:
     with tempfile.TemporaryDirectory(prefix="hirsel-llvm-") as raw:
         scratch = pathlib.Path(raw)
         bootstrap = scratch / "bootstrap"
-        with tarfile.open(fetch_built("bootstrap_llvm", scratch)) as archive:
+        suffix = "" if target.startswith("x86_64-") else "_aarch64"
+        with tarfile.open(fetch_built("bootstrap_llvm" + suffix, scratch)) as archive:
             archive.extractall(bootstrap, filter="data")
         place_tree(bootstrap, stage)
-        linker = fetch_built("static_lld", scratch)
+        linker = fetch_built("static_lld" + suffix, scratch)
         linker.chmod(0o755)
         place(linker, stage / "bin/ld.lld")
         place(linker, stage / "bin/lld")
-        place(fetch_built("engine_llvm", scratch), stage / LINUX_ENGINE)
-        headers = scratch / "cxx-headers"
-        for pin in json.loads(CXX_LOCK.read_text())["debs"]:
-            unpack_deb(fetch(pin, scratch), headers, rooted_links=True)
-        place_tree(headers / "usr/include", stage / "sysroot/usr/include")
+        place(fetch_built("engine_llvm" + suffix, scratch), stage / product.llvm_engine(HOSTS[target]))
+        install_headers(stage, target, scratch)
     for name in ("clang", "clang++", "llvm-ar"):
         wrapper = stage / "bin" / f"hirsel-{name}"
         wrapper.write_text(WRAPPER % name, encoding="utf-8")
         wrapper.chmod(0o755)
+    if target != LINUX_TARGET:
+        return
     for name in ("clang", "llvm-ar", "llvm-objcopy", "llvm-objdump", "llvm-config"):
         tool_version(stage / "bin" / name)
 
 
 def build(stage: pathlib.Path, wanted: dict) -> None:
     stage.mkdir()
-    (build_darwin if DARWIN else build_linux)(stage)
-    missing = [path for path in REQUIRED if not (stage / path).exists()]
+    if DARWIN:
+        build_darwin(stage)
+    else:
+        build_linux(stage, wanted["target"])
+    missing = [path for path in required(wanted["target"]) if not (stage / path).exists()]
     if missing:
         raise SystemExit("LLVM tree omits required paths: " + ", ".join(missing))
     (stage / RECEIPT).write_text(json.dumps(wanted, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -254,24 +279,32 @@ def install(output: pathlib.Path, wanted: dict) -> None:
             shutil.rmtree(old)
 
 
+def trees(output):
+    native = product.host_target(HOSTS)
+    receipt = identity()
+    yield output, receipt
+    if DARWIN or output != DEFAULT_OUTPUT:
+        return
+    for target, host in HOSTS.items():
+        if target != native and host["platform"].startswith("Linux-"):
+            yield output.with_name("llvm-files-" + target), dict(receipt, target=target)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--output", type=pathlib.Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
-    output = args.output.resolve()
-    wanted = identity()
-    if current(output, wanted):
-        print(f"Buck2 LLVM tree is current: {output}")
-        return 0
-    if args.check:
-        print(f"Buck2 LLVM tree is missing or stale: {output}", file=sys.stderr)
-        return 1
-    install(output, wanted)
-    if not current(output, wanted):
-        raise SystemExit("installed LLVM tree did not pass its receipt check")
-    version = tool_version(output / "bin/llvm-config")
-    print(f"installed LLVM {version}: {output}")
+    for output, wanted in trees(args.output):
+        if current(output, wanted):
+            continue
+        if args.check:
+            print(f"Buck2 LLVM tree is missing or stale: {output}", file=sys.stderr)
+            return 1
+        install(output, wanted)
+        if not current(output, wanted):
+            raise SystemExit(f"installed LLVM tree did not pass its receipt check: {output}")
+        print(f"installed LLVM for {wanted['target']}: {output}")
     return 0
 
 

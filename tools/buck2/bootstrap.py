@@ -28,7 +28,7 @@ import bootstrap_store
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS = json.loads(Path(__file__).with_name('pins.json').read_text())
-PIN = PINS['buck2']
+PIN = bootstrap_store.host_pin(PINS, 'buck2')
 OVERLAY = ROOT / 'tools/buck2/prelude_overlay.py'
 
 

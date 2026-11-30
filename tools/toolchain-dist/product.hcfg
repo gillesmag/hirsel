@@ -12,6 +12,12 @@ product_v1.Product(
             llvm_library: "lib/libLLVM.so.23.1",
             llvm_engine_dir: Some("engine"),
         )),
+        ("aarch64-unknown-linux-gnu", Host(
+            platform: "Linux-aarch64",
+            runner: "ubuntu-24.04-arm",
+            llvm_library: "lib/libLLVM.so.23.1",
+            llvm_engine_dir: Some("engine"),
+        )),
         ("aarch64-apple-darwin", Host(platform: "Darwin-arm64", runner: "macos-26", llvm_library: "lib/libLLVM.23.1.dylib")),
     ],
     runtime_targets: [

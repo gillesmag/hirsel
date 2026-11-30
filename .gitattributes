@@ -5,3 +5,6 @@ third-party/NOTICES.md merge=hirsel
 
 # Test module declarations merge as sets, preserving removals and additions.
 crates/*/tests/*/modules.rs merge=hirsel
+
+# Preserve Arm's distributed license text and its original line endings.
+tools/toolchain-dist/licenses/arm-gnu-14.3.rel1/license.txt -text -whitespace

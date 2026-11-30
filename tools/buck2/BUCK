@@ -1,12 +1,22 @@
 load(":platforms.bzl", "declare_platforms")
 load(":host_transition.bzl", "host_transition")
+load("//tools/toolchain-dist:product.bzl", "BUCK_HOST")
+
+HOST_CPU = "arm64" if BUCK_HOST.startswith("aarch64-") else "x86_64"
+
+NODE_ARCH = "arm64" if HOST_CPU == "arm64" else "x64"
+NODE_RELEASE = "node-v22.21.1-linux-" + NODE_ARCH
+CARGO_RELEASE = "cargo-1.99.0-" + BUCK_HOST
 
 # The codec corpus executes the browser ES modules on the pool as well as locally.
 http_archive(
     name = "sdk-node",
-    urls = ["https://nodejs.org/dist/v22.21.1/node-v22.21.1-linux-x64.tar.gz"],
-    sha256 = "219a152ea859861d75adea578bdec3dce8143853c13c5187f40c40e77b0143b2",
-    strip_prefix = "node-v22.21.1-linux-x64",
+    urls = ["https://nodejs.org/dist/v22.21.1/" + NODE_RELEASE + ".tar.gz"],
+    sha256 = {
+        "arm64": "c86830dedf77f8941faa6c5a9c863bdfdd1927a336a46943decc06a38f80bfb2",
+        "x64": "219a152ea859861d75adea578bdec3dce8143853c13c5187f40c40e77b0143b2",
+    }[NODE_ARCH],
+    strip_prefix = NODE_RELEASE,
     sub_targets = ["bin/node"],
     visibility = ["PUBLIC"],
 )
@@ -53,15 +63,18 @@ http_archive(
 
 declare_platforms(
     name = "platforms",
-    constraints = ["prelude//os:linux", "prelude//cpu:x86_64"],
+    constraints = ["prelude//os:linux", "prelude//cpu:" + HOST_CPU],
 )
 
 # The Cargo version matches the Rust toolchain pin (rust-toolchain.toml).
 http_archive(
     name = "cargo-check-tool",
-    urls = ["https://static.rust-lang.org/dist/2026-10-01/cargo-1.99.0-x86_64-unknown-linux-gnu.tar.gz"],
-    sha256 = "c2b8ba1f59e7a230aa5522684f3f7aa620b98e5ad37683a5e5cf9b41f534fa1e",
-    strip_prefix = "cargo-1.99.0-x86_64-unknown-linux-gnu/cargo",
+    urls = ["https://static.rust-lang.org/dist/2026-10-01/" + CARGO_RELEASE + ".tar.gz"],
+    sha256 = {
+        "arm64": "f8b85e84b0514b69e17e3bad1c2dec7526f4a40cec565d233bbdcb66484dd9e0",
+        "x86_64": "c2b8ba1f59e7a230aa5522684f3f7aa620b98e5ad37683a5e5cf9b41f534fa1e",
+    }[HOST_CPU],
+    strip_prefix = CARGO_RELEASE + "/cargo",
     sub_targets = ["bin/cargo"],
     visibility = ["PUBLIC"],
 )
@@ -88,7 +101,17 @@ platform(
     name = "dist",
     constraint_values = [
         "prelude//os/constraints:linux",
-        "prelude//cpu/constraints:x86_64",
+        "prelude//cpu/constraints:" + HOST_CPU,
+        ":profile_dist",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+platform(
+    name = "dist-aarch64",
+    constraint_values = [
+        "prelude//os/constraints:linux",
+        "prelude//cpu/constraints:arm64",
         ":profile_dist",
     ],
     visibility = ["PUBLIC"],
@@ -99,7 +122,7 @@ platform(
     name = "profiling",
     constraint_values = [
         "prelude//os/constraints:linux",
-        "prelude//cpu/constraints:x86_64",
+        "prelude//cpu/constraints:" + HOST_CPU,
         ":profile_profiling",
     ],
     visibility = ["PUBLIC"],
@@ -111,7 +134,7 @@ platform(
     name = "checked",
     constraint_values = [
         "prelude//os/constraints:linux",
-        "prelude//cpu/constraints:x86_64",
+        "prelude//cpu/constraints:" + HOST_CPU,
         ":profile_checked",
     ],
     visibility = ["PUBLIC"],
@@ -123,7 +146,7 @@ host_transition(
     budget = ":budget",
     panic = ":panic",
     profile = ":profile_checked",
-    cpu = "prelude//cpu/constraints:x86_64",
+    cpu = "prelude//cpu/constraints:" + HOST_CPU,
     visibility = ["PUBLIC"],
 )
 
@@ -145,7 +168,7 @@ host_transition(
     budget = ":budget",
     panic = ":panic",
     profile = ":profile_release",
-    cpu = "prelude//cpu/constraints:x86_64",
+    cpu = "prelude//cpu/constraints:" + HOST_CPU,
     visibility = ["PUBLIC"],
 )
 
@@ -156,7 +179,7 @@ platform(name = "front_observer_release", constraint_values = [
     "prelude//os/constraints:linux", "prelude//cpu/constraints:x86_64",
     ":profile_release", ":front_observer_enabled"], visibility = ["PUBLIC"])
 host_transition(name = "front_observer_tool_transition", configuration_name = "root//tools/buck2:front_observer_release",
-    budget = ":budget", panic = ":panic", profile = ":profile_release", cpu = "prelude//cpu/constraints:x86_64",
+    budget = ":budget", panic = ":panic", profile = ":profile_release", cpu = "prelude//cpu/constraints:" + HOST_CPU,
     extra_constraints = [":front_observer_enabled"], visibility = ["PUBLIC"])
 
 constraint_setting(name = "panic")
@@ -223,7 +246,17 @@ platform(
     name = "release",
     constraint_values = [
         "prelude//os/constraints:linux",
-        "prelude//cpu/constraints:x86_64",
+        "prelude//cpu/constraints:" + HOST_CPU,
+        ":profile_release",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+platform(
+    name = "release-aarch64",
+    constraint_values = [
+        "prelude//os/constraints:linux",
+        "prelude//cpu/constraints:arm64",
         ":profile_release",
     ],
     visibility = ["PUBLIC"],
@@ -252,7 +285,7 @@ host_transition(
     budget = ":budget",
     panic = ":panic",
     profile = ":profile_dev",
-    cpu = "prelude//cpu/constraints:x86_64",
+    cpu = "prelude//cpu/constraints:" + HOST_CPU,
     visibility = ["PUBLIC"],
 )
 
@@ -287,6 +320,7 @@ export_file(name = "scratch.py", visibility = ["PUBLIC"])
     "bootstrap.py",
     "bootstrap_config_exporter.py",
     "bootstrap_store.py",
+    "bootstrap_rust_toolchain.py",
     "bootstrap_llvm.py",
     "build_script_inputs.py",
     "compiler_source.py",

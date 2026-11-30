@@ -32,7 +32,7 @@ def load_lock() -> dict:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     if lock.get("schema") != 1 or "asset" not in lock:
         raise SystemExit("unsupported Reindeer lock")
-    return lock
+    return dict(lock, asset=bootstrap_store.host_pin(lock, "asset"))
 
 
 def current(output: pathlib.Path, lock: dict) -> bool:

@@ -49,6 +49,11 @@ class StoreError(RuntimeError):
     pass
 
 
+def host_pin(pins, name):
+    arch = os.uname().machine
+    return pins[name if arch == 'x86_64' else f'{name}-{arch}']
+
+
 def location() -> pathlib.Path | None:
     configured = os.environ.get("HIRSEL_BUCK2_STORE")
     if configured is None:

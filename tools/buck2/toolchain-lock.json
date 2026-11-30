@@ -57,5 +57,27 @@
       "sha256": "9128e68f0cac5c7666a72209cbca8c3f0a6e2e17725350b92ddbdbb9b31ae797",
       "url": "https://github.com/hermeticbuild/rust-redist/releases/download/1.99.0/rust-src-1.99.0.tar.zst"
     }
-  ]
+  ],
+  "host_components": {
+    "aarch64-unknown-linux-gnu": [
+      {
+        "archive_prefix": "rustc-1.99.0-aarch64-unknown-linux-gnu/rustc",
+        "name": "rustc",
+        "sha256": "3831a4777790e9baaf05fc4eac9e64f423fac9e9af8b6c195ca4c523ce2623ce",
+        "url": "https://github.com/hermeticbuild/rust-redist/releases/download/1.99.0/rustc-1.99.0-aarch64-unknown-linux-gnu.tar.zst"
+      },
+      {
+        "archive_prefix": "clippy-1.99.0-aarch64-unknown-linux-gnu/clippy-preview",
+        "name": "clippy",
+        "sha256": "00bdb012f499dc55a2624bbfba94a417a53a52c9ac6ff7dba6bc2aaaeca722f0",
+        "url": "https://github.com/hermeticbuild/rust-redist/releases/download/1.99.0/clippy-1.99.0-aarch64-unknown-linux-gnu.tar.zst"
+      },
+      {
+        "archive_prefix": "rustfmt-1.99.0-aarch64-unknown-linux-gnu/rustfmt-preview",
+        "name": "rustfmt",
+        "sha256": "6980b76e39817b8fa69de6d31a87ae4ca9b0b3a43c93c0f78f468b020948ce57",
+        "url": "https://github.com/hermeticbuild/rust-redist/releases/download/1.99.0/rustfmt-1.99.0-aarch64-unknown-linux-gnu.tar.zst"
+      }
+    ]
+  }
 }

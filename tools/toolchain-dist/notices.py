@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import hcfg
@@ -32,12 +33,24 @@ NATIVE_SKIP = {'test', 'tests', 'unittests', 'docs', 'utils'}
 OPTIONAL_ENTRIES = {'hirsel.profdata'}
 
 
-def notice_sources(target='x86_64-unknown-linux-gnu'):
+def notice_sources(target=None):
     sources = json.loads(SOURCES.read_text())
     product = hcfg.product(SOURCES.with_name('product.hcfg'))
+    if target is None:
+        from product import host_target
+        target = host_target(product['hosts'])
     llvm = product['hosts'][target]['llvm_library']
     files = sources['files']
     files[llvm] = files.pop('@llvm_library@')
+    if host := sources['host_overrides'].get(target):
+        sources['notice_record'] = host['notice_record']
+        sources['host_runtimes'].update(host['host_runtimes'])
+        components = sources['native']
+        for entry in files.values():
+            if name := entry.get('native'):
+                pin = name + host['native_suffix']
+                components[pin] = components[name] | host['components'].get(name, {})
+                entry['native'] = pin
     return sources, llvm
 
 
@@ -409,8 +422,8 @@ def render(recorded, darwin_scope=None):
     return '\n'.join(out)
 
 
-def recorded(root):
-    text = (root / NOTICES).read_text()
+def recorded(root, name=NOTICES):
+    text = (root / name).read_text()
     match = re.search(r'\n```json\n(.*)\n```\n$', text, re.S)
     if not match:
         raise ValueError(f'{NOTICES} has no inventory')
@@ -467,7 +480,7 @@ def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=N
     for row in inventory['native']:
         # Compare members of a pinned tool archive with the verified unpacked tree.
         tree = llvm_tree
-        if row['lock'] == 'bootstrap_llvm':
+        if row['lock'] in ('bootstrap_llvm', 'bootstrap_llvm_aarch64'):
             tree = bootstrap_tree or ROOT / 'tools/buck2/toolchains/llvm-files'
         pinned = tree / row['path'] if tree is not None else None
         digest = sha256(pinned) if pinned else row['sha256']
@@ -486,7 +499,7 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
     if llvm_tree is None:
         linked = {pattern: linked_crates(graph, entry['crates'])
                   for pattern, entry in sources['files'].items() if 'crates' in entry}
-        written, text = recorded(root)
+        written, text = recorded(root, sources.get('notice_record', NOTICES))
         checked = inventory(root, sources, written)
     else:
         linked = {pattern: cargo_linked_crates(metadata, entry['package'])
@@ -541,7 +554,9 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
                        for t in runtime['texts']]))
 
         if llvm_tree is None:
-            rust_lock = json.loads((root / sources['rust_lock']).read_text())
+            sys.path.insert(0, str(ROOT / 'tools/buck2'))
+            from bootstrap_rust_toolchain import load_lock
+            rust_lock = load_lock(root / sources['rust_lock'])
             rust = root / sources['rust_tree']
             if json.loads((rust / '.hirsel-toolchain.json').read_text()) != rust_lock:
                 raise ValueError('Rust license inputs do not match the pinned toolchain')
@@ -656,7 +671,7 @@ def check_crates():
     for host, links, meta in [('Linux', linux, metadata), ('Darwin', darwin, mac_metadata)]:
         counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(links, meta, sources)]
         print(f'{host}: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
-    written, text = recorded(ROOT)
+    written, text = recorded(ROOT, sources.get('notice_record', NOTICES))
     stale = stale_diff(current, written, text)
     if stale:
         print(stale, end='')
@@ -669,7 +684,7 @@ def write(bundle=None):
     _, _, current = bundle_free_inventory(sources=sources)
     if bundle is not None:
         check_bundle(bundle, sources, current)
-    (ROOT / NOTICES).write_text(render(current))
+    (ROOT / sources.get('notice_record', NOTICES)).write_text(render(current))
 
 
 if __name__ == '__main__':

@@ -28,6 +28,7 @@ jobs:
     outputs:
       build: ${{ steps.version.outputs.build }}
       version: ${{ steps.version.outputs.version }}
+      linux: ${{ steps.hosts.outputs.linux }}
       linux_target: ${{ steps.hosts.outputs.linux_target }}
       darwin_target: ${{ steps.hosts.outputs.darwin_target }}
       darwin_runner: ${{ steps.hosts.outputs.darwin_runner }}
@@ -87,7 +88,9 @@ jobs:
           import json, subprocess
           entries = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'matrix'], text=True))['include']
           by_target = {row['target']: row['runner'] for row in entries}
-          linux = next(t for t in by_target if 'linux' in t)
+          # Every Linux host builds; the container smokes and the assembly run on x86-64.
+          linux = 'x86_64-unknown-linux-gnu'
+          print('linux=' + subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'linux-matrix'], text=True).strip())
           darwin = next(t for t in by_target if 'darwin' in t)
           print(f'linux_target={linux}')
           print(f'linux_runner={by_target[linux]}')
@@ -101,11 +104,15 @@ jobs:
   build-linux:
     needs: [plan]
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ needs.plan.outputs.linux_runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
+    runs-on: ${{ matrix.runner }}
     env:
+      IMAGE: ${{ matrix.image }}
       RELEASE_TAG: ${{ needs.plan.outputs.version }}
       DARWIN_TARGET: ${{ needs.plan.outputs.darwin_target }}
-      LINUX_TARGET: ${{ needs.plan.outputs.linux_target }}
+      LINUX_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,18 +137,18 @@ jobs:
             ${{ runner.temp }}/ci-cache/rustup
             ${{ runner.temp }}/ci-cache/bolt-tools
             ${{ runner.temp }}/ci-cache/xdg/hirsel/llvm-source
-          key: linux-release-tools-v1-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
+          key: linux-release-tools-v1-${{ matrix.target }}-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
           restore-keys: |
-            linux-release-tools-v1-
+            linux-release-tools-v1-${{ matrix.target }}-
       - name: Cache Linux Cargo registry
         uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}/ci-cache/cargo/registry/index
             ${{ runner.temp }}/ci-cache/cargo/registry/cache
-          key: linux-release-cargo-v1-${{ hashFiles('Cargo.lock') }}
+          key: linux-release-cargo-v1-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            linux-release-cargo-v1-
+            linux-release-cargo-v1-${{ matrix.target }}-
       - name: Build and qualify the Linux distribution without profiles
         run: |
           mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/darwin" "$RUNNER_TEMP/qualify" \
@@ -172,8 +179,10 @@ jobs:
               tools/toolchain-dist/build --local --num-threads 4 --output /tmp/hirsel-prefix
               tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
                 --release "$RELEASE_TAG" --output /release
-              python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
-                /tmp/hirsel-prefix /darwin/runtime-archives
+              if [[ "$LINUX_TARGET" == x86_64-unknown-linux-gnu ]]; then
+                python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
+                  /tmp/hirsel-prefix /darwin/runtime-archives
+              fi
               # The launcher is the public command. The worker installs it. The
               # fault-worker example qualifies the unsigned candidate and is not shipped.
               .buck2/bin/buck2 build --target-platforms //tools/buck2:dist \
@@ -193,6 +202,7 @@ jobs:
               python3 tools/toolchain-dist/build --check-fresh /tmp/hirsel-prefix
             '
       - name: Upload the Darwin runtime archives
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         uses: actions/upload-artifact@v4
         with:
           name: darwin-runtime-archives
@@ -200,13 +210,13 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ needs.plan.outputs.linux_target }}
+          name: release-${{ matrix.target }}
           path: ${{ runner.temp }}/release
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
+          name: qualify-${{ matrix.target }}
           path: ${{ runner.temp }}/qualify/fault-worker
           if-no-files-found: error
 
@@ -519,8 +529,53 @@ jobs:
           tools/toolchain-dist/smoke-darwin "$HIRSEL_VERSION" "$RUNNER_TEMP/release" \
             "$RUNNER_TEMP/witness" "$RUNNER_TEMP/darwin-runtime-archives"
 
+  smoke-linux-arm64:
+    needs: [plan, assemble]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: inventory-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/validate-candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualify-aarch64-unknown-linux-gnu
+          path: ${{ runner.temp }}/qualify
+      - name: Prepare the product config exporter
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
+      - name: Install the candidate natively and record the Linux ARM64 receipt
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.version }}
+        run: |
+          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
+          export HOME="$RUNNER_TEMP/install-home"
+          mkdir "$HOME" "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
+          export HIRSEL_CANDIDATE="$RUNNER_TEMP/validate-candidate"
+          export HIRSEL_QUALIFIER="$RUNNER_TEMP/qualify/fault-worker"
+          export HIRSEL_RELEASE_DIR="$RUNNER_TEMP/release"
+          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/receipt/receipt-linux-arm64.json"
+          test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
+          cd "$RUNNER_TEMP/smoke"
+          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receipt-aarch64-unknown-linux-gnu
+          path: ${{ runner.temp }}/receipt/receipt-linux-arm64.json
+          if-no-files-found: error
+
   qualified:
-    needs: [plan, assemble, smoke, smoke-darwin]
+    needs: [plan, assemble, smoke, smoke-linux-arm64, smoke-darwin]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -548,12 +603,12 @@ jobs:
           temp = Path(os.environ["RUNNER_TEMP"])
           tag = os.environ["RELEASE_TAG"]
           rows = [json.loads((temp / "receipts" / name).read_text())
-                  for name in ("receipt-linux.json", "receipt-darwin.json")]
+                  for name in ("receipt-linux.json", "receipt-linux-arm64.json", "receipt-darwin.json")]
           if ({row["tag"] for row in rows} != {tag}
-                  or {row["target"] for row in rows} != {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+                  or {row["target"] for row in rows} != {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin"}
                   or len({row["sums_sha256"] for row in rows}) != 1
                   or len({row["record_sha256"] for row in rows}) != 1
-                  or rows[0]["record"] != rows[1]["record"]):
+                  or any(row["record"] != rows[0]["record"] for row in rows)):
               raise SystemExit("The host jobs qualified different releases")
           evidence = dict(v=1, tag=tag, sums_sha256=rows[0]["sums_sha256"],
                           hosts={row["target"]: row["archive_sha256"] for row in rows},

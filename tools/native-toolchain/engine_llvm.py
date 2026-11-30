@@ -54,7 +54,10 @@ _spec = importlib.util.spec_from_file_location('arena_run', ROOT / 'core/langare
 arena_run = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(arena_run)
 
-ENGINE = product.llvm_engine(product.load()['hosts']['x86_64-unknown-linux-gnu'])
+HOSTS = product.load()['hosts']
+TARGET = product.host_target(HOSTS)
+ENGINE = product.llvm_engine(HOSTS[TARGET])
+TREE = Path('tools/buck2/toolchains/llvm-files')
 PIN = ROOT / 'tools/buck2/toolchains/llvm-files/lib'
 CC = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'
 
@@ -129,9 +132,18 @@ def held_out(out):
     return jobs
 
 
+def compiler_tree(compiler):
+    # A Kiln cross build and a native release use different build-tree RPATHs.
+    dynamic = subprocess.check_output(['readelf', '-dW', compiler], text=True)
+    for tree in (TREE, TREE.with_name('llvm-files-' + TARGET)):
+        if f'$ORIGIN/../../../../../../{tree}/{ENGINE.parent}:' in dynamic:
+            return tree
+    raise ValueError(f'{compiler} has no build-tree LLVM RPATH for {TARGET}')
+
+
 def shadow(library, compiler, out):
     """A compiler copy whose build-tree engine is LIBRARY's libLLVM.so.23.1."""
-    tree = out / 'tools/buck2/toolchains/llvm-files'
+    tree = out / compiler_tree(compiler)
     (tree / ENGINE.parent).mkdir(parents=True)
     shutil.copyfile(library / ENGINE.name, tree / ENGINE)
     (tree / 'lib').symlink_to(PIN.resolve())
@@ -142,7 +154,7 @@ def shadow(library, compiler, out):
 
 
 def shadow_engine(compiler):
-    return compiler.parents[6] / 'tools/buck2/toolchains/llvm-files' / ENGINE
+    return compiler.parents[6] / compiler_tree(compiler) / ENGINE
 
 
 def shadow_environment(compiler):

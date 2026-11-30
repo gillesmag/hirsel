@@ -260,6 +260,7 @@ impl<'a> Host<'a> {
     fn cxx(&self) -> Command {
         match self.os {
             Os::Linux => {
+                let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
                 let mut command = Command::new(self.tool("hirsel-clang++"));
                 command
                     .arg("-nostdinc++")
@@ -267,7 +268,10 @@ impl<'a> Host<'a> {
                     .arg("-isystem")
                     .arg(self.sysroot.join("usr/include/c++/13"))
                     .arg("-isystem")
-                    .arg(self.sysroot.join("usr/include/x86_64-linux-gnu/c++/13"));
+                    .arg(
+                        self.sysroot
+                            .join(format!("usr/include/{arch}-linux-gnu/c++/13")),
+                    );
                 command
             }
             Os::Macos => {

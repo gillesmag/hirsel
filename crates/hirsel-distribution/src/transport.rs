@@ -199,7 +199,11 @@ fn invalid_base() -> Failure {
 }
 
 fn supported_host(target: &str) -> Result<()> {
-    const HOST_ASSETS: &[&str] = &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"];
+    const HOST_ASSETS: &[&str] = &[
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ];
     if HOST_ASSETS.contains(&target) {
         Ok(())
     } else {

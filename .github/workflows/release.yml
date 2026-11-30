@@ -19,14 +19,13 @@ env:
     --cap-add SYS_ADMIN --security-opt seccomp=unconfined
     --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     -w /src -e RELEASE_TAG
-  IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53
 jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
-      linux_target: ${{ steps.hosts.outputs.linux_target }}
-      linux_runner: ${{ steps.hosts.outputs.linux_runner }}
+      linux: ${{ steps.hosts.outputs.linux }}
+      smoke: ${{ steps.hosts.outputs.smoke }}
       darwin_target: ${{ steps.hosts.outputs.darwin_target }}
       darwin_runner: ${{ steps.hosts.outputs.darwin_runner }}
     steps:
@@ -59,10 +58,13 @@ jobs:
           import json, subprocess
           entries = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'matrix'], text=True))['include']
           by_target = {row['target']: row['runner'] for row in entries}
-          linux = next(t for t in by_target if 'linux' in t)
+          linux = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'linux-matrix']))
+          smoke = [{'runner': row['runner'], 'target': row['target'], 'image': image}
+                   for row in linux['include']
+                   for image in ('ubuntu:22.04', 'debian:bookworm-slim', 'ubuntu:24.04', 'debian:trixie-slim')]
           darwin = next(t for t in by_target if 'darwin' in t)
-          print(f'linux_target={linux}')
-          print(f'linux_runner={by_target[linux]}')
+          print('linux=' + json.dumps(linux))
+          print('smoke=' + json.dumps({'include': smoke}))
           print(f'darwin_target={darwin}')
           print(f'darwin_runner={by_target[darwin]}')
           PY
@@ -71,14 +73,15 @@ jobs:
 
   build-linux:
     needs: [plan]
-    runs-on: ${{ needs.plan.outputs.linux_runner }}
-    outputs:
-      profdata: ${{ steps.profiles.outputs.profdata }}
-      fdata: ${{ steps.profiles.outputs.fdata }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
+    runs-on: ${{ matrix.runner }}
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.version }}
       DARWIN_TARGET: ${{ needs.plan.outputs.darwin_target }}
-      LINUX_TARGET: ${{ needs.plan.outputs.linux_target }}
+      LINUX_TARGET: ${{ matrix.target }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
       - name: Free runner disk and pull manylinux image
@@ -94,6 +97,15 @@ jobs:
           sudo rm -rf /opt/hostedtoolcache/CodeQL &
           rm4=$!
           wait "$pull_pid" "$rm1" "$rm2" "$rm3" "$rm4"
+          # The instrumented fat-LTO link of the ARM64 compiler exceeds 14 GiB.
+          # The ARM64 runner has 16 GiB, so that link pages to a swap file.
+          if [[ "$LINUX_TARGET" == aarch64-unknown-linux-gnu ]]; then
+            sudo fallocate -l 24G /hirsel-release-swap
+            sudo chmod 600 /hirsel-release-swap
+            sudo mkswap /hirsel-release-swap
+            sudo swapon /hirsel-release-swap
+            echo 'HOST_DOCKER_OPTIONS=--memory-swap 36g' >> "$GITHUB_ENV"
+          fi
       - name: Cache Linux pinned toolchains and bootstrap inputs
         uses: actions/cache@v4
         with:
@@ -102,30 +114,30 @@ jobs:
             .buck2/prelude
             .buck2/dist-llvm-tools
             tools/buck2/toolchains/rust-files
-            tools/buck2/toolchains/llvm-files
+            tools/buck2/toolchains/llvm-files*
             tools/buck2/bin
             ${{ runner.temp }}/ci-cache/rustup
             ${{ runner.temp }}/ci-cache/bolt-tools
             ${{ runner.temp }}/ci-cache/xdg/hirsel/llvm-source
-          key: linux-release-tools-v1-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
+          key: linux-release-tools-v1-${{ matrix.target }}-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/native.lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
           restore-keys: |
-            linux-release-tools-v1-
+            linux-release-tools-v1-${{ matrix.target }}-
       - name: Cache Linux Cargo registry
         uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}/ci-cache/cargo/registry/index
             ${{ runner.temp }}/ci-cache/cargo/registry/cache
-          key: linux-release-cargo-v1-${{ hashFiles('Cargo.lock') }}
+          key: linux-release-cargo-v1-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            linux-release-cargo-v1-
+            linux-release-cargo-v1-${{ matrix.target }}-
       - name: Train profiles, build from pinned profiles, and qualify Linux distribution
         run: |
           mkdir -p "$RUNNER_TEMP/profiles" "$RUNNER_TEMP/release" "$RUNNER_TEMP/darwin" "$RUNNER_TEMP/qualify" \
             "$RUNNER_TEMP/ci-cache/cargo" "$RUNNER_TEMP/ci-cache/rustup" \
             "$RUNNER_TEMP/ci-cache/bolt-tools" "$RUNNER_TEMP/ci-cache/xdg/hirsel/llvm-source"
-          # shellcheck disable=SC2086 # DOCKER_OPTIONS is a word list.
-          docker run $DOCKER_OPTIONS \
+          # shellcheck disable=SC2086 # Both option variables are word lists.
+          docker run $DOCKER_OPTIONS ${HOST_DOCKER_OPTIONS-} \
             -v "$GITHUB_WORKSPACE:/src" \
             -v "$RUNNER_TEMP/profiles:/profiles" \
             -v "$RUNNER_TEMP/release:/release" \
@@ -157,8 +169,10 @@ jobs:
                 --local --num-threads 4 --output /tmp/hirsel-prefix
               tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
                 --release "$RELEASE_TAG" --output /release
-              python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
-                /tmp/hirsel-prefix /darwin/runtime-archives
+              if [[ "$LINUX_TARGET" == x86_64-unknown-linux-gnu ]]; then
+                python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
+                  /tmp/hirsel-prefix /darwin/runtime-archives
+              fi
               # The launcher is the public command. The worker installs it. The
               # fault-worker example qualifies the unsigned candidate and is not shipped.
               .buck2/bin/buck2 build --target-platforms //tools/buck2:dist \
@@ -180,17 +194,8 @@ jobs:
               python3 tools/toolchain-dist/build --check-fresh /tmp/hirsel-prefix
               cp "${profdata[0]}" "${fdata[0]}" /release/
             '
-      - name: Name the profiles by hash
-        id: profiles
-        working-directory: ${{ runner.temp }}/profiles
-        shell: bash
-        run: |
-          profdata=(*.profdata) fdata=(*.fdata)
-          [[ ${#profdata[@]} == 1 && ${#fdata[@]} == 1 ]]
-          ls -l
-          echo "profdata=${profdata%.profdata}" >> "$GITHUB_OUTPUT"
-          echo "fdata=${fdata%.fdata}" >> "$GITHUB_OUTPUT"
       - name: Upload the Darwin runtime archives
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         uses: actions/upload-artifact@v4
         with:
           name: darwin-runtime-archives
@@ -198,13 +203,13 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ needs.plan.outputs.linux_target }}
+          name: release-${{ matrix.target }}
           path: ${{ runner.temp }}/release
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
+          name: qualify-${{ matrix.target }}
           path: ${{ runner.temp }}/qualify/fault-worker
           if-no-files-found: error
 
@@ -322,13 +327,11 @@ jobs:
           path: ${{ runner.temp }}/release
       - uses: actions/download-artifact@v4
         with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
+          name: qualify-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/qualify
       - name: Render the installer and seal the release inventory
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.version }}
-          PROFDATA: ${{ needs.build-linux.outputs.profdata }}
-          FDATA: ${{ needs.build-linux.outputs.fdata }}
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
@@ -338,7 +341,7 @@ jobs:
           tools="$GITHUB_WORKSPACE/tools/toolchain-dist"
           python3 "$tools/product.py" installer "$RELEASE_TAG" "$PWD" > install.sh
           dash -n install.sh
-          "$tools/release-assets" "$RELEASE_TAG" "$PROFDATA" "$FDATA"
+          "$tools/release-assets" "$RELEASE_TAG"
           # The hosts qualify this record before anything is published or signed.
           chmod +x "$RUNNER_TEMP/qualify/fault-worker"
           python3 "$tools/candidate" build "$RELEASE_TAG" "$GITHUB_SHA" "$PWD" \
@@ -358,16 +361,15 @@ jobs:
 
   smoke:
     needs: [plan, build-linux, assemble]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        image: [ubuntu:22.04, debian:bookworm-slim, ubuntu:24.04, debian:trixie-slim]
+      matrix: ${{ fromJSON(needs.plan.outputs.smoke) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: release-${{ needs.plan.outputs.linux_target }}
+          name: release-${{ matrix.target }}
           path: ${{ runner.temp }}/release
       - uses: actions/download-artifact@v4
         with:
@@ -379,7 +381,7 @@ jobs:
           path: ${{ runner.temp }}/candidate
       - uses: actions/download-artifact@v4
         with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
+          name: qualify-${{ matrix.target }}
           path: ${{ runner.temp }}/qualify
       - name: Prepare the product config exporter
         run: |
@@ -391,7 +393,7 @@ jobs:
         env:
           HIRSEL_VERSION: ${{ needs.plan.outputs.version }}
           IMAGE: ${{ matrix.image }}
-          TARGET: ${{ needs.plan.outputs.linux_target }}
+          TARGET: ${{ matrix.target }}
         run: |
           mkdir "$RUNNER_TEMP/witness"
           python3 tools/toolchain-dist/candidate stage "$TARGET" "$RUNNER_TEMP/release" \
@@ -423,7 +425,7 @@ jobs:
           tools/toolchain-dist/check-installer --qualify "$RELEASE_TAG" "$RUNNER_TEMP/release" \
             "$RUNNER_TEMP/candidate"
       - uses: actions/upload-artifact@v4
-        if: matrix.image == 'ubuntu:22.04'
+        if: matrix.image == 'ubuntu:22.04' && matrix.target == 'x86_64-unknown-linux-gnu'
         with:
           name: linux-cross-witness
           path: |
@@ -524,8 +526,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.plan.outputs.version }}
-          PROFDATA: ${{ needs.build-linux.outputs.profdata }}
-          FDATA: ${{ needs.build-linux.outputs.fdata }}
         working-directory: ${{ runner.temp }}/release
         shell: bash
         run: |
@@ -534,7 +534,7 @@ jobs:
           if [[ "$version" == *-* ]]; then
             release_flags+=(--prerelease --latest=false)
           fi
-          manifest=$("$GITHUB_WORKSPACE/tools/toolchain-dist/release-assets" "$RELEASE_TAG" "$PROFDATA" "$FDATA")
+          manifest=$("$GITHUB_WORKSPACE/tools/toolchain-dist/release-assets" "$RELEASE_TAG")
           mapfile -t assets <<< "$manifest"
           gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" -- "${assets[@]}"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"

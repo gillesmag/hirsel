@@ -49,13 +49,14 @@ import tomllib
 
 from action_sizes_from_log import CALIBRATED_CPUS, CPU_CLASSES, MAX_CPUS, compile_cpus
 import apple_records
+import bootstrap_store
 import generated
 from generated import write
 import prepare
 import rust_environment
 import supply_chain
-from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, native_deps, relocate
-from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, runtime_product_bzl
+from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, native_deps, reindeer_config, relocate
+from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, native_toolchain_pins, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
 from test_inputs import REVIEWED_HTTP1, RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV
@@ -66,7 +67,6 @@ from test_sizes_from_usage import requests_bzl
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/native-toolchain"))
-from llvm_lock import parse_lock
 
 HERE = ROOT / "tools/buck2"
 THIRD_PARTY = ROOT / "third-party"
@@ -186,7 +186,7 @@ def write_third_party(meta: dict, out: pathlib.Path, resolution: Resolution,
     reads = generated.Reads(ROOT)
     cargo_reads(reads, meta, layout=False)
     reads.bytes(ROOT / "deny.toml")
-    deny_pin = json.loads(reads.text(HERE / "pins.json"))["cargo-deny"]
+    deny_pin = bootstrap_store.host_pin(json.loads(reads.text(HERE / "pins.json")), "cargo-deny")
     if supply_chain.check(ROOT, deny_pin, ("bans", "licenses", "sources"), env, offline=True):
         raise SystemExit("Cargo dependency policy failed (deny.toml)")
     reads.bytes(HERE / "reindeer-lock.json")  # the Reindeer that bootstrap installed
@@ -197,7 +197,7 @@ def write_third_party(meta: dict, out: pathlib.Path, resolution: Resolution,
                 copy = work / "fixups" / fixup.relative_to(THIRD_PARTY / "fixups")
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 copy.write_bytes(reads.bytes(fixup))
-        (work / "reindeer.toml").write_bytes(reads.bytes(THIRD_PARTY / "reindeer.toml"))
+        (work / "reindeer.toml").write_text(reindeer_config(reads.text(THIRD_PARTY / "reindeer.toml")))
         (work / "Cargo.toml").write_text(third_party_manifest(meta), encoding="utf-8")
         (work / "lib.rs").write_text("// The package Reindeer reads; it has no code (tools/buck2/sync.py).\n", encoding="utf-8")
         # Start from the workspace's own lock so every version stays exactly as
@@ -866,7 +866,7 @@ def write_first_party(meta: dict, out_root: pathlib.Path, resolution: Resolution
         "BUCK": root_buck(meta, resolution),
         "tools/buck2/exec_sizes.bzl": execution_sizes(),
         "tools/buck2/test_sizes.bzl": requests_bzl(json.loads(READS.text(HERE / "test-sizes.json"))),
-        "tools/native-toolchain/pins.bzl": native_toolchain_pins(),
+        "tools/native-toolchain/pins.bzl": native_toolchain_pins(READS, HEADER),
         "tools/toolchain-dist/product.bzl": runtime_product_bzl(READS, starlark, HEADER),
     }
     assert set(contents) == set(generated.PARTS["first-party"])
@@ -948,26 +948,6 @@ def check_production_features(buck: str, policy: dict, strict: bool = False, pla
     if errors:
         raise SystemExit("production feature audit failed:\n" + "\n".join(errors))
     return findings
-
-
-def native_toolchain_pins() -> str:
-    directory = ROOT / "tools/native-toolchain"
-    records = parse_lock(READS.text(directory / "llvm-23.lock"))
-    READS.bytes(directory / "llvm_lock.py")
-    (pool,) = records["asset_pool"]
-    def llvm_asset(name):
-        sha, size, asset = records[name]
-        return {"url": f"{pool}/{asset}", "sha256": sha, "size": int(size)}
-    pins = json.loads(READS.text(directory / "native.lock.json"))
-    valgrind_runtime = pins.pop("valgrind_runtime")
-    link_kit = pins.pop("link_kit")
-    return (HEADER + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm"), indent=4)
-            + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld"), indent=4)
-            + "\nWASM_LLD = " + json.dumps(llvm_asset("wasm_lld"), indent=4)
-            + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
-            + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
-            + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
-            + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k not in {"schema", "arm_aarch64"}}, indent=4) + "\n")
 
 
 def main() -> int:

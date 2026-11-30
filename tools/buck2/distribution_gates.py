@@ -3,9 +3,10 @@
 import ast
 import importlib.util
 import json
+import os
 import tomllib
 
-from cargo_units import calls
+from cargo_units import calls, reindeer_config
 from compiler_source import TOOLCHAIN_MANIFEST, hcfg, toolchain_packages
 
 
@@ -36,16 +37,16 @@ def archive_slots(reads):
 
 
 def buck_host_triple(reads):
-    platforms = tomllib.loads(reads.text(reads.root / "third-party/reindeer.toml"))["platform"]
+    platforms = tomllib.loads(reindeer_config(reads.text(reads.root / "third-party/reindeer.toml")))["platform"]
     (host,) = (row["target"] for row in platforms.values() if row["execution-platform"])
     return host
 
 
-def compute_kit_gate(out, call, Raw):
+def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
     out.append("\n" + call("genrule", name="wasm32-compute-kit", out="compute",
                             srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
-                            cmd='python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" x86_64-unknown-linux-gnu '
+                            cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {host} '
                                 '$(location toolchains//:clang) "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" '
                                 '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
                                 '--wasm-ld $(location //tools/buck2/native-toolchain:wasm-lld)'))
@@ -59,7 +60,7 @@ def compute_kit_gate(out, call, Raw):
                                        "HIRSEL_NATIVE_RUNTIME": "//:core-driver-runtime-pic",
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
-                            extra_env={"HIRSEL_JOBS": "1"}))
+                            extra_env={"HIRSEL_JOBS": "1", "HIRSEL_NATIVE_TARGET": host}))
     return kit
 
 
@@ -129,7 +130,8 @@ def adapted_citations_present(reads):
 
 def distribution_license_paths(reads):
     sources = json.loads(reads.text(reads.root / "tools/toolchain-dist/notice-sources.json"))
-    return sorted({path for runtime in sources["host_runtimes"].values() for path in runtime["texts"]})
+    tables = [sources["host_runtimes"], *(host["host_runtimes"] for host in sources["host_overrides"].values())]
+    return sorted({path for table in tables for runtime in table.values() for path in runtime["texts"]})
 
 
 def fixture_gate(out, call, Raw, reads):
@@ -147,6 +149,32 @@ def fixture_gate(out, call, Raw, reads):
                                        "HIRSEL_FIXTURE_RUNTIMES": "//:hirsel-core-rt-archives-host",
                                        "HIRSEL_FIXTURE_EMBED_RUNTIMES": "//:hirsel-core-rt-embed-archives-host",
                                        "HIRSEL_FIXTURE_EXEC_HELPERS": "//:hirsel-exec-helpers-host"}))
+
+
+def native_toolchain_pins(reads, header) -> str:
+    from llvm_lock import parse_lock
+
+    directory = reads.root / "tools/native-toolchain"
+    records = parse_lock(reads.text(directory / "llvm-23.lock"))
+    reads.bytes(directory / "llvm_lock.py")
+    (pool,) = records["asset_pool"]
+    arm = os.uname().machine == "aarch64"
+    def llvm_asset(name):
+        sha, size, asset = records[name]
+        return {"url": f"{pool}/{asset}", "sha256": sha, "size": int(size)}
+    pins = json.loads(reads.text(directory / "native.lock.json"))
+    native_arm_gcc = pins.pop("arm_aarch64")
+    if arm:
+        pins["arm"] = native_arm_gcc
+    valgrind_runtime = pins.pop("valgrind_runtime")
+    link_kit = pins.pop("link_kit")
+    return (header + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm_aarch64" if arm else "bootstrap_llvm"), indent=4)
+            + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "static_lld"), indent=4)
+            + "\nWASM_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "wasm_lld"), indent=4)
+            + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
+            + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
+            + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
+            + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")
 
 
 def distribution_gates(out, call, Raw, reads, slots):
@@ -224,7 +252,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         std_release[triple] = f"//:{name}"
         out.append("\n" + call("hirsel_std_release", name=name, triple=triple, hirsel="//:hirsel-cli-bin-hirsel"))
     host = buck_host_triple(reads)
-    compute_kit = compute_kit_gate(out, call, Raw)
+    compute_kit = compute_kit_gate(out, call, Raw, host)
     out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-dist-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
@@ -286,7 +314,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "tools/native-toolchain/apple-targets.json",
                                   "//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "//tools/toolchain-dist:product.hcfg",
-                                  "NOTICES.md", "Cargo.lock",
+                                  *(path.name for path in reads.glob(reads.root, "NOTICES*.md")), "Cargo.lock",
+                                  "//tools/buck2:bootstrap_rust_toolchain.py", "//tools/buck2:bootstrap_store.py",
                                   *("tools/tests/fixtures/glibc-gate/" + name for name in ("strong-glibc239", "weak-dynsym", "weak-symtab")),
                                   "//third-party:NOTICES.md", "tools/native-toolchain/llvm-23.lock", "//tools/toolchain-dist:notice-sources.json",
                                   *("//tools/toolchain-dist:" + path.removeprefix("tools/toolchain-dist/") for path in distribution_license_paths(reads))],

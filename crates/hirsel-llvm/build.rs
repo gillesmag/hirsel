@@ -109,6 +109,7 @@ fn cxx(prefix: &Path) -> Command {
                 sysroot.join("usr/include/c++/13/vector").is_file(),
                 "run python3 tools/buck2/prepare.py for hermetic C++ headers"
             );
+            let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
             let mut command = Command::new(prefix.join("bin/hirsel-clang++"));
             command
                 .arg("-nostdinc++")
@@ -116,7 +117,7 @@ fn cxx(prefix: &Path) -> Command {
                 .arg("-isystem")
                 .arg(sysroot.join("usr/include/c++/13"))
                 .arg("-isystem")
-                .arg(sysroot.join("usr/include/x86_64-linux-gnu/c++/13"));
+                .arg(sysroot.join(format!("usr/include/{arch}-linux-gnu/c++/13")));
             command
         }
         "macos" => {

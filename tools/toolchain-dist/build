@@ -40,7 +40,7 @@ import tempfile
 
 import compute_smoke
 import notices
-from product import load, prebuilt_runtimes, runtime_flavour, runtime_slots
+from product import host_target, load, prebuilt_runtimes, runtime_flavour, runtime_slots
 
 ROOT = Path(__file__).resolve().parents[2]
 BUCK = ROOT / '.buck2/bin/buck2'
@@ -49,7 +49,8 @@ BOLT_COMPILER = Path(__file__).with_name('hirsel.bolt')
 COMPILER_TARGET = '//:hirsel-cli-bin-hirsel'
 RUNTIME_TARGET = '//:hirsel-core-rt-archives'
 PRODUCT = load()
-LINUX_LLVM = PRODUCT['hosts']['x86_64-unknown-linux-gnu']['llvm_library']
+HOST_TARGET = host_target(PRODUCT['hosts'])
+LINUX_LLVM = PRODUCT['hosts'][HOST_TARGET]['llvm_library']
 
 
 def glibc_floor():
@@ -148,7 +149,7 @@ def bolt(command, mode, options, work, *arguments):
     """Link the compiler for BOLT, keep that input as `work/bolt/hirsel` and run
     `bolt.py command INPUT RUNTIME *arguments`."""
     compiler, runtimes = build_targets(mode, options, COMPILER_TARGET, RUNTIME_TARGET, bolt='link')
-    runtime = runtimes / 'x86_64-unknown-linux-gnu/libhirsel_core_rt.a'
+    runtime = runtimes / HOST_TARGET / 'libhirsel_core_rt.a'
     kept = work / 'bolt'
     if kept.exists():
         raise SystemExit(f'{kept} exists: use a fresh work directory')
@@ -174,7 +175,7 @@ def build(mode, output, options, work, *, fdata=None, local=False, jobs=None):
     else:
         (bundle,) = build_targets(mode, options, '//:hirsel-toolchain-dist')
     shutil.copytree(bundle, output, dirs_exist_ok=True)
-    compute = [ROOT / 'tools/native-toolchain/build-compute-kit', 'x86_64-unknown-linux-gnu',
+    compute = [ROOT / 'tools/native-toolchain/build-compute-kit', HOST_TARGET,
                ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit']
     if local:
         compute.append('--local')
@@ -367,10 +368,10 @@ def pin(path, output, suffix):
 
 
 def build_training_prefix(output, options, work, jobs):
-    """Install only the x86_64 host compiler, core, and std needed by tools/toolchain-dist/train."""
+    """Install only the host compiler, core, and std needed by tools/toolchain-dist/train."""
     compiler, runtimes, kit = build_targets(
         'generate', options, COMPILER_TARGET, RUNTIME_TARGET, '//tools/buck2/native-toolchain:kit')
-    runtime = runtimes / 'x86_64-unknown-linux-gnu/libhirsel_core_rt.a'
+    runtime = runtimes / HOST_TARGET / 'libhirsel_core_rt.a'
     scratch = work / 'train-install'
     if scratch.exists():
         shutil.rmtree(scratch)
@@ -384,7 +385,7 @@ def build_training_prefix(output, options, work, jobs):
         subprocess.run([compiler, 'core-product', '--install', output],
                        cwd=ROOT, env=install_env, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([compiler, 'std-product', '--install', output,
-                        '--link-kit', kit, '--target', 'x86_64-unknown-linux-gnu', '--runtime', runtime],
+                        '--link-kit', kit, '--target', HOST_TARGET, '--runtime', runtime],
                        cwd=ROOT, env=install_env, stdout=subprocess.DEVNULL, check=True)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

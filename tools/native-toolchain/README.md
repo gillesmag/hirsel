@@ -39,9 +39,12 @@ the installed kit with `test-wasm32-compute-dx`.
 
 To stage the same kit for the raw Wasm laws, run
 `tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
-Choose `x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` for HOST. The
-recipe checks the LLVM source and Bazel against their pins and builds the linker
-for the chosen host. Use the Kiln configuration from `tools/buck2/prepare.py`
+Choose `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` or
+`aarch64-apple-darwin` for HOST. On Linux AArch64 the recipe verifies
+`static_lld_aarch64` and installs that linker's Wasm port as `compute/bin/wasm-ld`.
+The AArch64 compute Clang, headers and stock shared libraries come from
+`bootstrap_llvm_aarch64`. Hosts that build the linker with Bazel verify the
+LLVM source and Bazel pins first. Use the Kiln configuration from `tools/buck2/prepare.py`
 or pass `--local` on a release runner. The Darwin linker targets the deployment
 floor recorded in the link kit.
 
@@ -65,6 +68,11 @@ with its GCC Toolset and glibc-static installed. Upload `DIR/ld.lld` to the
 asset, verifies its SHA-256 and size, and places it as `bin/ld.lld`. Nothing rebuilds
 it per land.
 
+On AArch64 run the producer in the native manylinux_2_28 container. It uses the
+compiler and static PIE startup files from the same Arm GNU archive, pinned in
+`native.lock.json`. Its package check links actual ELF, Mach-O and Wasm objects
+before printing the `static_lld_aarch64` record.
+
 The former LLVM 21 GitHub binary archive was static-only. `check` continues to
 require a shared libLLVM; binary archives are not a fallback.
 
@@ -81,20 +89,26 @@ LangArena builds, then rewrites the original library using rustc's
 x86-64 opt-dist layout options. Both instrumentation and rewriting use the
 linked symbols and relocations. The engine collects counters in 16 MiB text
 regions to fit the 8 GiB cap and uses one merged profile for the rewrite.
+On ARM64 the rewrite adds `-compact-code-model`, which BOLT requires for
+cdsplit there, and leaves `SLPVectorizerPass::vectorizeStores` in its ThinLTO
+layout: BOLT cannot widen the ADR bases of that function's jump tables.
 
 The guard builds the training programs and four held-out ones (the graph and json
 layout families and the M2b table and dispatch_cross_package workloads). It compares
-the locked apt.llvm.org deb with the new engine through the same compiler. It requires
-byte-identical executable `.text` for all cases and a warm instruction geomean at or
-below `engine_llvm_guard`. `engine_llvm_guard_source` pins the compiler and workloads
+the host's retained distribution build with the new engine through the same compiler.
+Every executable must have byte-identical `.text`. The candidate/stock warm
+instruction geomean must be below 1 and at or below the host's previous
+`engine_llvm_guard` ratio when it has one. `engine_llvm_guard_source` pins the compiler and workloads
 that set this ratio. Changes in how Hirsel builds and caches std affect the ratio.
 Before training or running the guard, set `HIRSEL_MEASURE_CPU` to a CPU in
 the process's affinity mask.
 
-Use the manylinux_2_28 x86-64 image with its GCC Toolset to build the engine.
+Build each Linux engine in the manylinux_2_28 image for its architecture.
 `build-libllvm DIR ARTIFACTS bootstrap` builds the stock shared library, headers,
 clang and LLVM tools. For `instr` and `opt`, set `CC` and `CXX` to the bootstrap
-compilers and supply the same snapshot's lld, TableGen and compiler-rt profile runtime.
+compilers and supply the same snapshot's lld and TableGen. The `profile-runtime`
+stage installs the matching compiler-rt archive and verifies that clang can
+generate a profile that llvm-profdata reads.
 `bolt-tools` builds llvm-bolt, its instrumentation runtime and merge-fdata from
 the optimized build tree. Upload the printed archive and update the `bolt_tools`
 record in the lock. These tools are used at build time.
@@ -109,7 +123,13 @@ verified BOLT tools on PATH), and release compiler/runtime artifacts from the
 checkout whose sources will train BOLT. Run `guard` with the historical
 compiler and workloads after the rewrite. It verifies the reference deb and
 enforces a 2 GiB memory cgroup with no swap. Upload the qualified library under
-the printed name and update `engine_llvm` in the lock.
+the printed name and update the engine record in the lock. AArch64 uses the
+`_aarch64` records for its build tools, engine and measured guard ratio. Its
+historical compiler must use the build configuration recorded in
+`guard-arm64.patch`. The workloads emit x86-64 code at that compiler revision.
+The ARM guard loads the retained Debian Snapshot libLLVM 23.1.5-1 with its
+pinned libxml2 and Z3 on Ubuntu 24.04. The x86 guard uses its original retained
+apt.llvm.org package.
 
 The bootstrap places the stock library in the tree's `lib/` and the optimized
 library in its `engine/`. The compiler's RPATH selects the engine while clang

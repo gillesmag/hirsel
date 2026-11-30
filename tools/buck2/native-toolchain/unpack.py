@@ -86,7 +86,13 @@ def unpack(kind, output, archives, linker=None):
         for archive in archives:
             unpack_deb(archive, tree, rooted_links=True)
         normalize_links(tree)
-        if kind == "qemu":
+        if kind == "glibc-sysroot":
+            (unwind,) = (tree / "lib").glob("*-linux-gnu/libgcc_s.so.1")
+            unwind.with_suffix("").symlink_to(unwind.name)
+            copy_tree(tree / "lib", output / "lib")
+            for name in ("include", "lib"):
+                copy_tree(tree / "usr" / name, output / "usr" / name)
+        elif kind == "qemu":
             output.mkdir()
             for name in ("qemu-aarch64", "qemu-x86_64"):
                 shutil.copy2(tree / "usr/bin" / name, output / name)

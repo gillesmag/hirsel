@@ -351,7 +351,7 @@ if __name__ == '__main__':
         runtime = Path(os.environ['HIRSEL_NATIVE_RUNTIME']).resolve()
         link_kit = Path(os.environ['HIRSEL_NATIVE_LINK_KIT']).resolve()
         env = {**os.environ, 'HOME': str(scratch), 'TMPDIR': str(scratch)}
-        subprocess.run([compiler, 'core-product', '--install', root, '--target', 'x86_64-unknown-linux-gnu',
+        subprocess.run([compiler, 'core-product', '--install', root, '--target', os.environ['HIRSEL_NATIVE_TARGET'],
                         '--runtime', runtime, '--link-kit', link_kit], env=env, check=True)
         shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
         shutil.copyfile(os.environ['HIRSEL_RESERVATION_PACKAGE'], root / 'core-packages/reservation-1.hpkg')

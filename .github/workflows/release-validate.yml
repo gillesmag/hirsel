@@ -24,6 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.install.outputs.version }}
       receipt: ${{ steps.install.outputs.receipt }}
+      linux_matrix: ${{ steps.matrix.outputs.hosts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,6 +64,24 @@ jobs:
           if [[ -n "$REQUESTED_TAG" ]]; then
             echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
           fi
+      - name: Read the published Linux host matrix
+        id: matrix
+        env:
+          RELEASE_TAG: ${{ steps.install.outputs.version }}
+        run: |
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          git show 'FETCH_HEAD:tools/toolchain-dist/product.hcfg' > "$RUNNER_TEMP/product.hcfg"
+          PYTHONPATH=tools/toolchain-dist python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          import hcfg
+          from product import linux_matrix
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          compiler = temp / 'install-home/.hirsel/bin/hirsel'
+          product = hcfg.read(temp / 'product.hcfg', 'product_v1.Product', compiler)
+          print('hosts=' + json.dumps(linux_matrix(dict(product['hosts']))))
+          PYTHON
       - name: Run the Linux smoke and cross-build the Mac witness
         env:
           RELEASE_TAG: ${{ steps.install.outputs.version }}
@@ -78,6 +97,51 @@ jobs:
             ${{ runner.temp }}/witness/app-mac
             ${{ runner.temp }}/witness/libhirsel_core_rt.a
           if-no-files-found: error
+
+  linux-arm64:
+    needs: linux
+    if: contains(fromJSON(needs.linux.outputs.linux_matrix).include.*.target, 'aarch64-unknown-linux-gnu')
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      receipt: ${{ steps.install.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: qualify-aarch64-unknown-linux-gnu
+          path: ${{ runner.temp }}/qualify
+      - name: Prepare the product config exporter
+        if: inputs.candidate
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          {
+            echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER"
+            echo "HIRSEL_CANDIDATE=$RUNNER_TEMP/candidate"
+            echo "HIRSEL_QUALIFIER=$RUNNER_TEMP/qualify/fault-worker"
+          } >> "$GITHUB_ENV"
+      - name: Install the same release and run the ARM64 smoke
+        id: install
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.linux.outputs.version }}
+        run: |
+          export HOME="$RUNNER_TEMP/install-home"
+          mkdir "$HOME" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
+          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/linux-arm64-validation.json"
+          test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
+          cd "$RUNNER_TEMP/smoke"
+          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
+          echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
 
   darwin:
     needs: linux
@@ -139,15 +203,19 @@ jobs:
           tools/toolchain-dist/smoke-darwin "$RELEASE_TAG" "" "$RUNNER_TEMP/witness"
 
   qualified:
-    needs: [linux, darwin]
-    if: inputs.tag != '' && inputs.candidate
+    needs: [linux, linux-arm64, darwin]
+    if: >-
+      !cancelled() && inputs.tag != '' && inputs.candidate && needs.linux.result == 'success' &&
+      needs.darwin.result == 'success' && (needs.linux-arm64.result == 'success' || needs.linux-arm64.result == 'skipped')
     runs-on: ubuntu-24.04
     steps:
       - name: Record successful explicit-tag validation
         env:
           RELEASE_TAG: ${{ needs.linux.outputs.version }}
           REQUESTED_TAG: ${{ inputs.tag }}
+          LINUX_MATRIX: ${{ needs.linux.outputs.linux_matrix }}
           LINUX_RECEIPT: ${{ needs.linux.outputs.receipt }}
+          ARM64_RECEIPT: ${{ needs.linux-arm64.outputs.receipt }}
           DARWIN_RECEIPT: ${{ needs.darwin.outputs.receipt }}
         run: |
           python3 - <<'PY'
@@ -156,13 +224,13 @@ jobs:
           from pathlib import Path
 
           tag = "v" + os.environ["REQUESTED_TAG"].removeprefix("v")
-          expected = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
-          rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "DARWIN_RECEIPT")]
+          expected = {row["target"] for row in json.loads(os.environ["LINUX_MATRIX"])["include"]} | {"aarch64-apple-darwin"}
+          rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "ARM64_RECEIPT", "DARWIN_RECEIPT") if os.environ[key]]
           if (tag != os.environ["RELEASE_TAG"] or {row["tag"] for row in rows} != {tag}
                   or {row["target"] for row in rows} != expected
                   or len({row["sums_sha256"] for row in rows}) != 1
                   or len({row["record_sha256"] for row in rows}) != 1
-                  or rows[0].get("record") != rows[1].get("record")):
+                  or any(row.get("record") != rows[0].get("record") for row in rows)):
               raise SystemExit("The validation jobs observed different releases")
           evidence = dict(v=1, tag=tag, sums_sha256=rows[0]["sums_sha256"],
                           hosts={row["target"]: row["archive_sha256"] for row in rows},
@@ -180,15 +248,20 @@ jobs:
           if-no-files-found: error
 
   repro:
+    name: repro (${{ matrix.target }})
     needs: linux
     if: ${{ !cancelled() && needs.linux.outputs.version != '' }}
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.linux.outputs.linux_matrix) }}
+    runs-on: ${{ matrix.runner }}
     env:
+      IMAGE: ${{ matrix.image }}
+      TARGET: ${{ matrix.target }}
       RELEASE_TAG: ${{ needs.linux.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ needs.linux.outputs.version }}
           persist-credentials: false
       - name: Fetch the published Linux archive and profiles
         env:
@@ -196,7 +269,16 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/release"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
-            -p "hirsel-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz" -p '*.profdata' -p '*.fdata'
+            -p "hirsel-$RELEASE_TAG-$TARGET.tar.gz"
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          export HIRSEL_CONFIG_EXPORTER
+          # Each host's bundle names the profiles it was built with.
+          profiles=$(python3 tools/toolchain-dist/product.py profiles "$RELEASE_TAG" "$RUNNER_TEMP/release" "$TARGET")
+          while read -r profile; do
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" -p "$profile"
+          done <<< "$profiles"
       - name: Free runner disk for the reproducibility build
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Rebuild the tag and compare it with the published Linux archive
@@ -205,13 +287,13 @@ jobs:
             --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
             -w /src -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/release:/release:ro" \
-            -e RELEASE_TAG quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53 \
+            -e RELEASE_TAG -e TARGET "$IMAGE" \
             bash -euxo pipefail -c '
               . tools/toolchain-dist/linux-release-setup.sh
               profdata=(/release/*.profdata)
               fdata=(/release/*.fdata)
               [[ ${#profdata[@]} == 1 && ${#fdata[@]} == 1 ]]
               tools/toolchain-dist/check-repro --output /tmp/repro --num-threads 4 --tag "$RELEASE_TAG" \
-                --archive "/release/hirsel-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz" \
+                --archive "/release/hirsel-$RELEASE_TAG-$TARGET.tar.gz" \
                 --pgo "${profdata[0]}" --bolt "${fdata[0]}"
             '

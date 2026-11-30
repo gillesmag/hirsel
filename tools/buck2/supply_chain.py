@@ -64,5 +64,6 @@ if __name__ == '__main__':
     # Advisory DB downloads and Cargo's cache are private to the scheduled run.
     with tempfile.TemporaryDirectory(prefix='hirsel-advisories-') as cargo_home:
         env = rust_environment.environment(ROOT) | {'CARGO_HOME': cargo_home}
-        pin = json.loads(Path(__file__).with_name('pins.json').read_text())['cargo-deny']
+        pins = json.loads(Path(__file__).with_name('pins.json').read_text())
+        pin = bootstrap_store.host_pin(pins, 'cargo-deny')
         raise SystemExit(check(ROOT, pin, ('advisories',), env))

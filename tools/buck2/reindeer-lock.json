@@ -7,5 +7,11 @@
     "executable_sha256": "71d693b1a56947e2b8d43c76f5db16f778878ba2e635951f968bf821985aa00c",
     "sha256": "616a8fc302c3db2b89e72286cf7a5396991163b088f01587c9bf9cfdcb2cdaac",
     "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.09.14.00/reindeer-x86_64-unknown-linux-musl.zst"
+  },
+  "asset-aarch64": {
+    "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.09.14.00/reindeer-aarch64-unknown-linux-musl.zst",
+    "compressed_size": 12393902,
+    "sha256": "8c196ae286a7097922c219a6a7b03f309296c84a654ce685b8edde76c88fcc48",
+    "executable_sha256": "10fcd1523b3e847d0bd92f496683f30d23ef071cc73a97b0c2cc9de9283dd352"
   }
 }

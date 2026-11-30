@@ -21,12 +21,18 @@ lock_value() {
 }
 
 records="$(python3 "$here/llvm_lock.py" "$lock")"
+suffix=""
+case $(uname -sm) in
+  "Linux aarch64") suffix=_aarch64 ;;
+esac
 case "${1:-}" in
   "")
     (( $# == 0 )) || usage
     printf '%q --unpack DIR\n' "$here/install"
-    for key in bootstrap_llvm static_lld wasm_lld engine_llvm bolt_tools; do
-      read -r _ _ asset <<< "$(lock_value "$key")"
+    assets=(bootstrap_llvm static_lld engine_llvm bolt_tools)
+    [[ "$suffix" == _aarch64 ]] || assets+=(wasm_lld)
+    for key in "${assets[@]}"; do
+      read -r _ _ asset <<< "$(lock_value "$key$suffix")"
       echo "# $(lock_value asset_pool)/$asset"
     done
     ;;
@@ -40,9 +46,14 @@ case "${1:-}" in
     printf 'export LLVM_SYS_231_PREFIX=%q\n' "$llvm_prefix"
     printf "export LD_LIBRARY_PATH=%q\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\n" "$llvm_prefix/lib"
     ;;
+  --bolt-tools-sha)
+    (( $# == 1 )) || usage
+    read -r sha _ _ <<< "$(lock_value "bolt_tools$suffix")"
+    echo "$sha"
+    ;;
   --bolt-tools)
     (( $# == 2 )) || usage
-    read -r sha size asset <<< "$(lock_value bolt_tools)"
+    read -r sha size asset <<< "$(lock_value "bolt_tools$suffix")"
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     curl -fsSL "$(lock_value asset_pool)/$asset" -o "$scratch/$asset"
@@ -55,7 +66,7 @@ case "${1:-}" in
     (( $# == 1 )) || usage
     printf '%q DIR ARTIFACTS bootstrap\n' "$here/build-libllvm"
     printf '%q DIR\n' "$here/build-static-lld"
-    for stage in instr train opt bolt-tools bolt guard; do
+    for stage in profile-runtime instr train opt bolt-tools bolt guard; do
       printf '%q DIR ARTIFACTS %s\n' "$here/build-libllvm" "$stage"
     done
     ;;

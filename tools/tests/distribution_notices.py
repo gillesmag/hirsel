@@ -73,10 +73,11 @@ class Notices(unittest.TestCase):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('fixture source input')
-        (self.root / 'rust-pin.json').write_text('{"rust_version":"test"}')
+        pin = dict(schema=1, rust_version='test', host='x86_64-unknown-linux-gnu', components=[{'name': 'rustc'}])
+        (self.root / 'rust-pin.json').write_text(json.dumps(dict(pin, host_components={'aarch64-unknown-linux-gnu': []})))
         rust = self.root / 'rust'
         (rust / 'share/doc/rust/licenses').mkdir(parents=True)
-        (rust / '.hirsel-toolchain.json').write_text((self.root / 'rust-pin.json').read_text())
+        (rust / '.hirsel-toolchain.json').write_text(json.dumps(dict(pin, host=f'{os.uname().machine}-unknown-linux-gnu')))
         for name in ['COPYRIGHT-library.html', 'licenses/MIT.txt', 'licenses/Apache-2.0.txt']:
             (rust / 'share/doc/rust' / name).write_text('actual upstream ' + name)
 
@@ -468,7 +469,7 @@ class Repository(unittest.TestCase):
 
     def test_notices_cover_every_locked_crate_and_shipped_file(self):
         sources, _ = notices.notice_sources()
-        written, text = notices.recorded(ROOT)
+        written, text = notices.recorded(ROOT, sources.get('notice_record', notices.NOTICES))
         derived = notices.inventory(ROOT, sources, written)
         crates = lambda inventory: {(row['crate'], row['checksum']) for row in inventory['crates']}
         self.assertEqual(crates(derived) - crates(written), set(), 'locked crates NOTICES.md does not cover')

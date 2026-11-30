@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 def qualify_release(tag, release, candidate):
     system = platform.system()
     target = {("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+              ("Linux", "aarch64"): "aarch64-unknown-linux-gnu",
               ("Darwin", "arm64"): "aarch64-apple-darwin"}[system, platform.machine()]
     shell = "/bin/sh" if system == "Darwin" else "dash"
     staged = candidate / "release"

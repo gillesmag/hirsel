@@ -22,9 +22,11 @@ unpack_toolchain(
 
 [http_file(name = "link-kit-" + name.replace(":", "-"), urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"]) for name, pin in LINK_KIT.items()]
 
+# libgcc_s is a host link input. Hirsel programs use the kit's LLVM unwind archive.
+RUNTIME_LINK_KIT = {name: pin for name, pin in LINK_KIT.items() if name != "libgcc:arm64"}
 link_kit(
-    name = "kit", llvm = ":llvm", arm = ":arm", pins = dict(LINK_KIT, arm_static = NATIVE["arm"]),
-    sources = {name: ":link-kit-" + name.replace(":", "-") for name in LINK_KIT},
+    name = "kit", llvm = ":llvm", arm = ":arm", pins = dict(RUNTIME_LINK_KIT, arm_static = NATIVE["arm"]),
+    sources = {name: ":link-kit-" + name.replace(":", "-") for name in RUNTIME_LINK_KIT},
     visibility = ["PUBLIC"],
 )
 
@@ -33,6 +35,18 @@ link_kit(
 unpack_toolchain(
     name = "glibc_floor", kind = "glibc-floor",
     archives = [":link-kit-glibc-amd64", ":link-kit-glibc-arm64"],
+    visibility = ["PUBLIC"],
+)
+
+unpack_toolchain(
+    name = "glibc-aarch64-sysroot",
+    kind = "glibc-sysroot",
+    archives = [
+        ":link-kit-glibc-arm64",
+        ":link-kit-glibc-dev-arm64",
+        ":link-kit-linux-headers-arm64",
+        ":link-kit-libgcc-arm64",
+    ],
     visibility = ["PUBLIC"],
 )
 

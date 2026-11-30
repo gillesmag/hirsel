@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import subprocess
@@ -32,7 +33,8 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPILER_TARGET = '//:hirsel-cli-bin-hirsel'
 RUNTIME_TARGET = '//:hirsel-core-rt-archives'
 ALLOCATION_RUNTIME_TARGET = '//:hirsel-core-rt-allocation-count-archives'
-PLATFORM = 'x86_64-unknown-linux-gnu'
+PLATFORM = f'{platform.machine()}-unknown-linux-gnu'
+RELEASE_PLATFORM = {'x86_64-unknown-linux-gnu': 'release', 'aarch64-unknown-linux-gnu': 'release-aarch64'}
 RUNTIME_VIEW = 'buck-out/v2/art/root/*/__hirsel-core-rt-archives__/hirsel-core-rt-archives/' + PLATFORM + '/libhirsel_core_rt.a'
 # Six directories below the checkout, as Buck's buck-out/v2/art/root/<cfg>/__<target>__/.
 PINS = 'buck-out/measurement/pinned/v1/sha256'
@@ -123,7 +125,7 @@ def build_outputs(targets, threads):
     with contextlib.redirect_stdout(sys.stderr):
         wait_load()
     command = [str(ROOT / '.buck2/bin/buck2'), 'build', '--target-platforms',
-               '//tools/buck2:release', *targets, '--show-json-output']
+               f'//tools/buck2:{RELEASE_PLATFORM[PLATFORM]}', *targets, '--show-json-output']
     if threads is not None:
         command += ['--num-threads', str(threads)]
     completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)

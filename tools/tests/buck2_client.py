@@ -38,7 +38,7 @@ class BuckClient(unittest.TestCase):
         state = self.root / '.buck2'
         (state / 'bin').mkdir(parents=True)
         pin = {'executable_sha256': hashlib.sha256(binary.encode()).hexdigest()}
-        (scripts / 'pins.json').write_text(json.dumps({'buck2': pin}))
+        (scripts / 'pins.json').write_text(json.dumps({'buck2': pin, 'buck2-aarch64': pin}))
         # A release left by an earlier pin, which bootstrap removes.
         for name in ('buck2', f"buck2-{pin['executable_sha256']}", 'buck2-real'):
             file = state / 'bin' / name
@@ -62,18 +62,22 @@ class BuckClient(unittest.TestCase):
         # A minimal prepared LLVM tree, using the production receipt check.
         sys.path.insert(0, str(SCRIPTS))
         import bootstrap_llvm
-        llvm = scripts / 'toolchains/llvm-files'
-        for name in bootstrap_llvm.REQUIRED:
-            file = llvm / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.touch()
-        wanted = bootstrap_llvm.identity()
-        self.llvm = llvm
-        self.receipt = llvm / bootstrap_llvm.RECEIPT
-        self.receipt.write_text(json.dumps(wanted))
+        self.llvm = scripts / 'toolchains/llvm-files'
+        self.receipt = self.llvm / bootstrap_llvm.RECEIPT
+        self.required_paths = []
+        for output, wanted in bootstrap_llvm.trees(bootstrap_llvm.DEFAULT_OUTPUT):
+            tree = self.llvm.parent / output.name
+            paths = bootstrap_llvm.required(wanted['target'])
+            self.required_paths.append(tree / paths[0])
+            for name in paths:
+                file = tree / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            (tree / bootstrap_llvm.RECEIPT).write_text(json.dumps(wanted))
         # identity() reads this lock relative to the copied checkout.
         lock = self.root / 'tools/native-toolchain/llvm-23.lock'
         lock.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(bootstrap_llvm.NATIVE_LOCK, lock.parent)
         shutil.copy(bootstrap_llvm.LOCK, lock)
         shutil.copy(bootstrap_llvm.LOCK.with_name('llvm_lock.py'), lock.parent)
 
@@ -112,7 +116,8 @@ class BuckClient(unittest.TestCase):
     def test_a_changed_pin_refuses_the_installed_release(self):
         # An older release with the stale sweep must not run under a config made for the new pin.
         self.assertFalse((self.root / '.buck2/bin/buck2-real').exists())
-        (self.root / 'tools/buck2/pins.json').write_text(json.dumps({'buck2': {'executable_sha256': 'f' * 64}}))
+        stale = {'executable_sha256': 'f' * 64}
+        (self.root / 'tools/buck2/pins.json').write_text(json.dumps({'buck2': stale, 'buck2-aarch64': stale}))
         for command in ('build', 'kill'):
             result = self.run_client(command, '//:target')
             self.assertEqual(result.returncode, 1, result.stderr)
@@ -120,21 +125,23 @@ class BuckClient(unittest.TestCase):
             self.assertFalse(self.called.exists())
 
     def test_bootstrap_failure_names_the_path_or_pin(self):
-        import bootstrap_llvm
-
-        required = self.llvm / bootstrap_llvm.REQUIRED[0]
+        for required in self.required_paths:
+            with self.subTest(required=required):
+                required.unlink()
+                result = self.run_client('test', '//:target')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'missing required LLVM path {required}', result.stderr)
+                self.assertIn('python3 tools/buck2/prepare.py', result.stderr)
+                self.assertFalse(self.called.exists())
+                required.touch()
         wanted = json.loads(self.receipt.read_text())
         actual_hash = '0' * 64
         for problem, diagnostic in (
-            ('missing path', f'missing required LLVM path {required}'),
             ('mismatch', f"lock_sha256 mismatch (expected {wanted['lock_sha256']}, actual {actual_hash})"),
             ('malformed', f'malformed LLVM receipt {self.receipt}'),
         ):
             with self.subTest(problem=problem):
-                if problem == 'missing path':
-                    required.unlink()
-                elif problem == 'mismatch':
-                    required.touch()
+                if problem == 'mismatch':
                     self.receipt.write_text(json.dumps({**wanted, 'lock_sha256': actual_hash}))
                 else:
                     self.receipt.write_text('{')

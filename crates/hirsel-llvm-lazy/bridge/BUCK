@@ -1,8 +1,4 @@
-load("@root//tools/toolchain-dist:product.bzl", "HOSTS")
-
-LLVM_HOST = HOSTS["x86_64-unknown-linux-gnu"]
-LLVM_SONAME = LLVM_HOST["llvm_library"].split("/")[-1]
-
+load("@toolchains//:llvm.bzl", "linux_llvm_for_target", "llvm_cxx_header_flags")
 cxx_library(
     name = "engine",
     srcs = ["engine.c"],
@@ -23,13 +19,8 @@ cxx_library(
 
 COMPOSE_FLAGS = [
     "-std=c++17", "-O2", "-fvisibility=hidden",
-    "-fno-exceptions", "-fno-rtti", "-nostdinc++",
-    "--sysroot=tools/buck2/toolchains/llvm-files/sysroot",
-    "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/c++/13",
-    "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu/c++/13",
-    "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include",
-    "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu",
-]
+    "-fno-exceptions", "-fno-rtti",
+] + llvm_cxx_header_flags()
 
 cxx_library(
     name = "compose",
@@ -65,10 +56,7 @@ cxx_binary(
 
 # Embed the actual shared artifact, with no link edge from the Rust compiler
 # binary to it or libLLVM. include! resolves the adjacent image at compile time.
-genrule(
-    name = "image",
-    out = "OUT_DIR",
-    cmd = """mkdir -p "$OUT"
+IMAGE_COMMAND = """mkdir -p "$OUT"
 cp "$(location :engine[shared])" "$OUT/engine.so"
 id=`readelf -n "$(location toolchains//:engine-llvm)" | awk '/Build ID:/ {print $3}'`
 test -n "$id" || exit 1
@@ -76,8 +64,16 @@ printf '%s\\n' 'static COMPONENT: &[u8] = include_bytes!("engine.so");' \
     'const CARGO_ENGINE: Option<(&str, &str)> = None;' \
     "const LLVM_BUILD_ID: &str = \\"$id\\";" \
     'const LLVM_LIBRARY: &str = "@LLVM_SONAME@";' \
-    'const BUCK_ENGINE: Option<&str> = Some("../../../../../../tools/buck2/toolchains/llvm-files/@ENGINE_DIR@/@LLVM_SONAME@");' > "$OUT/component.rs"
-""".replace("@ENGINE_DIR@", LLVM_HOST["llvm_engine_dir"]).replace("@LLVM_SONAME@", LLVM_SONAME),
+    'const BUCK_ENGINE: Option<&str> = Some("../../../../../../tools/buck2/toolchains/@TREE@/@ENGINE_DIR@/@LLVM_SONAME@");' > "$OUT/component.rs"
+"""
+
+genrule(
+    name = "image",
+    out = "OUT_DIR",
+    cmd = linux_llvm_for_target(lambda tree, host: IMAGE_COMMAND
+        .replace("@TREE@", tree)
+        .replace("@ENGINE_DIR@", host["llvm_engine_dir"])
+        .replace("@LLVM_SONAME@", host["llvm_library"].split("/")[-1])),
     visibility = ["PUBLIC"],
 )
 

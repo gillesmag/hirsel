@@ -137,7 +137,7 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
     product = hcfg.product(product, compiler)
     store_root = store_tool_root(product)
     helpers = product['helpers']
-    target = {'x86_64': 'x86_64-unknown-linux-gnu', 'arm64': 'aarch64-apple-darwin'}[platform.machine()]
+    target = hcfg.host_target(product['hosts'])
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
         directory = Path(directory)

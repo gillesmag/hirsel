@@ -22,8 +22,7 @@ def command(arguments):
     return None
 
 
-def explain_llvm_bootstrap_failure(llvm, wanted):
-    output = llvm.DEFAULT_OUTPUT
+def explain_llvm_bootstrap_failure(llvm, output, wanted):
     receipt = output / llvm.RECEIPT
     try:
         installed = json.loads(receipt.read_text(encoding='utf-8'))
@@ -36,7 +35,7 @@ def explain_llvm_bootstrap_failure(llvm, wanted):
         if actual != expected:
             shown = ascii(actual)[1:-1] if isinstance(actual, str) else repr(actual)
             return f'LLVM receipt {receipt}: {field} mismatch (expected {expected}, actual {shown})'
-    for path in llvm.REQUIRED:
+    for path in llvm.required(wanted['target']):
         required = output / path
         if not required.exists():
             return f'missing required LLVM path {required}'
@@ -52,9 +51,10 @@ def main():
             sys.exit(f'buck2: {error}')
         problem = None
         try:
-            wanted = bootstrap_llvm.identity()
-            if not bootstrap_llvm.current(bootstrap_llvm.DEFAULT_OUTPUT, wanted):
-                problem = explain_llvm_bootstrap_failure(bootstrap_llvm, wanted)
+            for output, wanted in bootstrap_llvm.trees(bootstrap_llvm.DEFAULT_OUTPUT):
+                if not bootstrap_llvm.current(output, wanted):
+                    problem = explain_llvm_bootstrap_failure(bootstrap_llvm, output, wanted)
+                    break
         except FileNotFoundError as error:
             problem = f'missing LLVM bootstrap path {error.filename}'
         except OSError as error:
@@ -65,7 +65,9 @@ def main():
             sys.exit(f'buck2: {problem}; run python3 tools/buck2/prepare.py')
         if generated.stale(ROOT):
             sys.exit('buck2: generated inputs are stale; run python3 tools/buck2/sync.py --if-stale')
-    pin = json.loads((ROOT / 'tools/buck2/pins.json').read_text())['buck2']['executable_sha256']
+    import bootstrap_store
+    pins = json.loads((ROOT / 'tools/buck2/pins.json').read_text())
+    pin = bootstrap_store.host_pin(pins, 'buck2')['executable_sha256']
     executable = ROOT / f'.buck2/bin/buck2-{pin}'
     if not executable.is_file():
         sys.exit('buck2: the pinned Buck2 release is not installed; run python3 tools/buck2/prepare.py')

@@ -1,0 +1,78 @@
+diff --git a/crates/hirsel-llvm-lazy/bridge/BUCK b/crates/hirsel-llvm-lazy/bridge/BUCK
+index 7d88cf71..43167a4b 100644
+--- a/crates/hirsel-llvm-lazy/bridge/BUCK
++++ b/crates/hirsel-llvm-lazy/bridge/BUCK
+@@ -19,13 +19,14 @@ cxx_library(
+     header_namespace = "",
+     compiler_flags = [
+         "-std=c++17", "-O2", "-fvisibility=hidden",
+-        "-fno-exceptions", "-fno-rtti", "-nostdinc++",
++        "-fno-exceptions", "-fno-rtti",
++    ] + select({"prelude//cpu:arm64": [], "DEFAULT": ["-nostdinc++",
+         "--sysroot=tools/buck2/toolchains/llvm-files/sysroot",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/c++/13",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu/c++/13",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu",
+-    ],
++    ]}),
+     deps = ["toolchains//:libllvm"],
+     exported_linker_flags = ["-l:libstdc++.so.6"],
+     preferred_linkage = "static",
+diff --git a/crates/hirsel-llvm/bridge/BUCK b/crates/hirsel-llvm/bridge/BUCK
+index 9532cc27..fc295e6a 100644
+--- a/crates/hirsel-llvm/bridge/BUCK
++++ b/crates/hirsel-llvm/bridge/BUCK
+@@ -1,11 +1,12 @@
+ LLVM_BRIDGE_FLAGS = [
+-        "-std=c++17", "-fno-exceptions", "-fno-rtti", "-nostdinc++",
++        "-std=c++17", "-fno-exceptions", "-fno-rtti",
++    ] + select({"prelude//cpu:arm64": [], "DEFAULT": ["-nostdinc++",
+         "--sysroot=tools/buck2/toolchains/llvm-files/sysroot",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/c++/13",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu/c++/13",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include",
+         "-isystem", "tools/buck2/toolchains/llvm-files/sysroot/usr/include/x86_64-linux-gnu",
+-    ]
++    ]})
+ 
+ cxx_library(
+     name = "bridge",
+diff --git a/tools/buck2/BUCK b/tools/buck2/BUCK
+index f9e4767c..d9b4df12 100644
+--- a/tools/buck2/BUCK
++++ b/tools/buck2/BUCK
+@@ -192,3 +192,7 @@ export_file(name = "scratch.py", visibility = ["PUBLIC"])
+     "llvm-runtime-lock.json",
+     "pins.json",
+ ]]
++
++platform(name = "guard-arm-release", constraint_values = [
++    "prelude//os/constraints:linux", "prelude//cpu/constraints:arm64", ":profile_release",
++], visibility = ["PUBLIC"])
+diff --git a/tools/buck2/cargo_units.py b/tools/buck2/cargo_units.py
+index 760e58b3..c4c3413c 100644
+--- a/tools/buck2/cargo_units.py
++++ b/tools/buck2/cargo_units.py
+@@ -85,7 +85,7 @@ class Resolution:
+             for testing in (False, True):
+                 command = [env['CARGO'], 'test' if testing else 'build', '-p', package['name'],
+                            '--manifest-path', str(root / 'Cargo.toml'), '--locked',
+-                           '--unit-graph', '-Z', 'unstable-options']
++                           '--unit-graph', '-Z', 'unstable-options', '--target', 'aarch64-unknown-linux-gnu']
+                 if testing:
+                     command.append('--no-run')
+                 graph = self.graph(command, env)
+diff --git a/tools/buck2/toolchains/BUCK b/tools/buck2/toolchains/BUCK
+index 3633bc4b..025da398 100644
+--- a/tools/buck2/toolchains/BUCK
++++ b/tools/buck2/toolchains/BUCK
+@@ -82,7 +82,7 @@ noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
+ # libLLVM and its C headers, for llvm-sys (tools/buck2/fixups/llvm-sys).
+ prebuilt_cxx_library(
+     name = "libllvm",
+-    shared_lib = "llvm-files/lib/libLLVM.so.23.1",
++    shared_lib = select({"prelude//cpu:arm64": "guard-arm/libLLVM.so.23.1", "DEFAULT": "llvm-files/lib/libLLVM.so.23.1"}),
+     soname = "libLLVM.so.23.1",
+     header_dirs = ["llvm-files/include", "llvm-files/sysroot"],
+     preferred_linkage = "shared",
