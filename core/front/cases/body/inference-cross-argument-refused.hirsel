@@ -1,0 +1,6 @@
+// library: std
+fn underdetermined() {
+    let _ = std.codec.encoded_len(std.codec.of(), std.codec.of())
+}
+// expect: refuse LANG-12 at 3:13
+// expect: message LANG-12 at 3:13 | cannot infer type parameter `T` of `std.codec.encoded_len`

@@ -23,6 +23,7 @@ enum Node {
     Union(Fact, Fact),
     Field(Component, Fact),
 }
+#[derive(Clone)]
 pub(super) struct Anchors {
     nodes: Vec<Node>,
     declared: HashMap<u32, Fact>,

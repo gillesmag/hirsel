@@ -45,11 +45,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         w: Want,
         place: Option<AddressId>,
         placed: bool,
-    ) -> Option<ValueId> {
+    ) -> (TyId, Option<ValueId>) {
         if place.is_some() || placed {
-            return self.expr_into(e, Some(w), place).1;
+            return self.expr_into(e, Some(w), place);
         }
-        self.scalar_argument(call, w.ty, |cx| cx.expr_into(e, Some(w), None).1)
+        self.scalar_argument(call, w.ty, |cx| cx.expr_into(e, Some(w), None))
     }
     /// Call `call` completes inside a scalar argument: a view argument its result is
     /// anchored to outlives it, so it is compared again with every hold (OWN-9).

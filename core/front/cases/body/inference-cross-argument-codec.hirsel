@@ -1,0 +1,16 @@
+// library: std
+// expect: run codec_first() = 8
+// expect: run value_first() = 8
+fn measure[T](x: T, c: std.codec.Codec[T]) -> u64 {
+    result.unwrap(std.codec.encoded_len(c, x))
+}
+
+fn codec_first() -> u64 {
+    let x = 256u64
+    result.unwrap(std.codec.encoded_len(std.codec.of(), x))
+}
+
+fn value_first() -> u64 {
+    let x = 256u64
+    measure(x, std.codec.of())
+}

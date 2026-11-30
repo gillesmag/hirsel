@@ -1,6 +1,7 @@
 use super::*;
 mod codec;
 mod data_decode;
+mod inference;
 mod numeric;
 mod substitution;
 use substitution::fill_call_type;
@@ -50,55 +51,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             )
     }
 
-    /// LANG-11 step 3 extends the existing literal-operand deferral only to
-    /// tuples and arrays whose leaves are all unsuffixed numeric literals.
-    /// Mixed aggregates and constructor calls still infer left to right.
-    fn defer_call_argument(&mut self, n: NodeId) -> bool {
-        match self.kind(n) {
-            NodeKind::Tuple | NodeKind::Array => self.literal_call_aggregate(n),
-            NodeKind::Group => self.defer_call_argument(self.kids(n)[0]),
-            _ => !self.synthesises(n),
-        }
-    }
-
-    fn literal_call_aggregate(&self, n: NodeId) -> bool {
-        match self.kind(n) {
-            NodeKind::Literal => self.unsuffixed_number(n),
-            NodeKind::Tuple | NodeKind::Array | NodeKind::Group => self
-                .kids(n)
-                .iter()
-                .all(|&child| self.literal_call_aggregate(child)),
-            _ => false,
-        }
-    }
-
-    pub(super) fn step_argument(&mut self, arg: NodeId, mode: Mode) -> NodeId {
-        if self.kind(arg) == NodeKind::StepsArgument {
-            if mode != Mode::Steps {
-                self.refuse_compared(
-                    "OWN-7",
-                    arg,
-                    "steps",
-                    mode.keyword(),
-                    "this parameter takes no `steps` mark",
-                );
-            }
-            self.kids(arg)[0]
-        } else {
-            if mode == Mode::Steps {
-                self.refuse_compared(
-                    "OWN-7",
-                    arg,
-                    self.written_mode(arg),
-                    "steps",
-                    "this parameter needs a `steps` argument",
-                );
-            }
-            arg
-        }
-    }
-
-    // ---- calls
     pub(super) fn call(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         let c = self.kids(n);
@@ -403,8 +355,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.call_seq += 1;
         let call = self.call_seq;
         let holds = self.freezes.len();
-        // One forward visit (LANG-11): the expected result fixes what it can, then each
-        // argument left to right, then the unsuffixed literal arguments.
+        // The expected result fixes what it can before argument inference (LANG-11).
         if let Some(w) = want {
             if let Some(result) = self.expected_part(g.result, w) {
                 self.unify_rooted(result, w.ty, found, roots);
@@ -441,6 +392,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut map_key_at = None;
         let mut map_insertion = None;
         let prior_refusals = self.out.refusals.len();
+        let mut inferred: Option<inference::ArgumentInference> = None;
         for (i, &a) in args.iter().enumerate() {
             let a_mode = g.params[i].mode;
             let a = self.step_argument(a, a_mode);
@@ -502,7 +454,34 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 continue;
             }
             let pt = g.params[i].ty;
-            vals[i] = match self.known_rooted(pt, found, roots) {
+            let mut fixed = self.known_rooted(pt, found, roots);
+            if fixed.is_none()
+                && inferred.as_ref().is_none_or(|plan| i >= plan.through)
+                && i + 1 < args.len()
+                && self.can_wait_for_argument_type(e)
+            {
+                inferred = self.infer_sibling_arguments(g, args, i, e, want, found, roots);
+            }
+            if inferred.as_ref().is_some_and(|inference| inference.stalled) {
+                continue;
+            }
+            let contextual = inferred
+                .as_ref()
+                .filter(|inference| inference.hinted[i])
+                .map(|inference| inference.found.as_slice());
+            let from_discovery = fixed.is_none() && contextual.is_some();
+            if let Some(contextual) = contextual {
+                fixed = fixed.or_else(|| self.known_rooted(pt, contextual, roots));
+            }
+            if from_discovery
+                && self.argument_discovery.is_some()
+                && let Some(ty) = fixed
+            {
+                self.arg_ty_rooted(pt, ty, e, found, roots);
+                self.determined(f, found, checked, e, n);
+                continue;
+            }
+            vals[i] = match fixed {
                 Some(t) => {
                     let view = g.params[i].mode == Mode::View
                         && !matches!(self.t.kind(t), TyKind::View(_));
@@ -555,38 +534,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     } else {
                         None
                     };
-                    self.argument_into(call, e, w, place, map_insertion.is_some())
+                    let (ty, value) =
+                        self.argument_into(call, e, w, place, map_insertion.is_some());
+                    if from_discovery {
+                        let ty = self.inference_operand_type(g, i, ty);
+                        self.arg_ty_rooted(pt, ty, e, found, roots);
+                        self.determined(f, found, checked, e, n);
+                    }
+                    value
                 }
                 None => {
-                    // A call takes the partly known parameter type as its expected type.
-                    let (at, mut v) = if let Some(hint) =
-                        want.and_then(|w| self.payload_argument(g.result, pt, w))
-                    {
-                        self.expr_hinted(e, Some(hint))
-                    } else if self.structured_argument(e, pt)
-                        || matches!(self.kind(e), NodeKind::Closure | NodeKind::ScopedClosure)
-                        || self.kind(e) == NodeKind::Path
-                            && matches!(self.p.target(self.at, e), Some(Target::Definition(id))
-                                if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(_))))
-                    {
-                        let ty = self.partial_rooted(pt, found, roots);
-                        self.expr_hinted(e, expect(ty))
-                    } else if self.kind(e) == NodeKind::Call {
-                        self.out.counts.nodes += 1;
-                        let ty = self.partial_rooted(pt, found, roots);
-                        self.call(e, expect(ty))
-                    } else {
-                        self.expr(e, None)
-                    };
-                    let inferred = match self.t.kind(at) {
-                        TyKind::View(x)
-                            if g.params[i].mode == Mode::View
-                                && !matches!(self.t.kind(pt), TyKind::View(_)) =>
-                        {
-                            *x
-                        }
-                        _ => at,
-                    };
+                    let (at, mut v) =
+                        self.open_argument(e, g, i, want, contextual.unwrap_or(found), roots);
+                    let inferred = self.inference_operand_type(g, i, at);
                     if !self.unify_rooted(pt, inferred, found, roots) {
                         let before = self.partial_rooted(pt, found, roots);
                         let message = if self.holder_payload(inferred).is_some()
@@ -674,7 +634,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // generics are legal PROG-9 headers and are erased by instance formation.
         let open = || super::types::open_type_parameters(g, found);
         let undetermined = open().next().is_some();
-        if undetermined && !self.broken {
+        let discovering = undetermined && self.defer_for_call_context();
+        if undetermined && !discovering && !self.broken {
             self.refuse_open_type_parameters(n, g, found, &open().collect::<Vec<_>>());
         }
         // The call completes: its arguments' holds end, except an argument the scoped
@@ -690,6 +651,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             h => Some(h),
         });
+        if discovering {
+            return (self.partial_rooted(g.result, found, roots), None);
+        }
         let result = if undetermined {
             ERROR
         } else {

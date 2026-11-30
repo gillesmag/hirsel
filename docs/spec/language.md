@@ -265,13 +265,13 @@ are in [OWN-3](ownership.md#own-3-kinds).
 
 Types are checked bidirectionally within one body: an expression is checked against an
 expected type where one exists, and its type is synthesised otherwise. These are the
-**sources of an expected type**, and nothing else is one: no later use, later operand, later
-arm or exit gives an expression its type.
+**sources of an expected type**, and nothing else is one. A sibling argument can
+constrain the parameter type through the signature of the same call, as described below.
 
 - a `let` with a written type: its initializer;
 - an ascription `(e : T)` ([LANG-5](syntax.md#lang-5-grammar)): `e`;
-- a call's parameter types and a constructor's declared field types, with what is fixed so
-  far filled in, in the order below: each argument or field;
+- a call's parameter types and a constructor's declared field types, with type
+  arguments filled in as described below: each argument or field;
 - the declared type of the place `q` in `q = e` ([OWN-12](ownership.md#own-12-assignment)):
   `e`; a compound assignment `q op= e` types as `q op e`;
 - the function's declared result type: each `return e` and the body's tail; a closure's
@@ -303,10 +303,9 @@ expression: type arguments are never written at a call ([LANG-12](#lang-12-gener
 
 A closure omits its parameter types all together or not at all: one that writes some and
 omits others is refused here, at the first parameter without a type. It may omit them only
-where its expected type is a callable type whose every parameter type is fixed at that
-point of the forward visit below, with no hole left in any of them; otherwise it is
-refused here, at the first parameter. Each omitted type is the expected parameter type,
-exactly. Modes are never omitted: the closure writes `take`, `mut` or `bytes` as the
+where its expected type is a callable type with every parameter type fixed.
+An omitted parameter whose type is still open is refused here, at the first parameter.
+Each omitted type is exactly the expected parameter type. Modes are never omitted: the closure writes `take`, `mut` or `bytes` as the
 callable type does, and one whose modes differ does not fit (LANG-13). Omitting the types
 changes nothing else: the closure's kind, captures and fit are checked as if it had
 written them. A top-level function still writes its whole signature (LANG-8).
@@ -317,28 +316,35 @@ expected type is refused, at the innermost expression the expected type reached:
 { x } else { 0 }` checked against `u16` with `x: u8`, at `x`. This one rule covers every
 source above.
 A call has exactly one argument per parameter, in order; a missing argument is refused at
-the call's closing parenthesis, and an extra one at the first extra argument. A call's
-type parameters and regions are found in one forward visit of that call, in this order:
+the call's closing parenthesis, and an extra one at the first extra argument. A call
+finds its type parameters and regions from its signature, expected result and arguments:
 
 1. The expected result type, where there is one, fixes what it can and leaves the rest as
    **holes**.
-2. Each argument, left to right, is checked against its parameter type with what is fixed
-   so far filled in. A hole constrains nothing. Calls use the known parts of their
-   expected result type. Tuples, record constructions and inline arrays pass the known
-   parts of the expected type to their elements. The argument's type may fill holes in
-   the parameter type.
-3. Last, each argument that is an unsuffixed literal, or a tuple or `[..]` array whose
-   every component is such an argument, at any depth, is checked against its now fixed
-   parameter type, so `f(1, x)` with `x: u8` types `1` as `u8`, and `apply((1, 2, 5),
-   transfer)` types the tuple from `transfer`. A tuple or array with any other component is
-   checked at step 2.
+2. Arguments contribute type information in source order. A hole constrains nothing.
+   Calls use the known parts of their expected result type. Tuples, record constructions
+   and inline arrays pass the known parts of their expected type to their components.
+   If an argument needs more context, the call uses the types it can find in the other
+   arguments before checking that argument fully. Newly fixed types can supply context
+   to further arguments. This applies through nested calls, so both `f(of(), x)` and
+   `g(h(of()), x)` can use the type of `x` through the parameter and result types in
+   the signatures.
+3. An unsuffixed literal argument, or a tuple or `[..]` array whose every component
+   is such an argument, takes its type from the resulting parameter type. Thus
+   `f(1, x)` with `x: u8` types `1` as `u8`. Mixed aggregates and constructor
+   fields still need an expected type at each unsuffixed component.
+
+Argument evaluation and ownership checks follow source order ([LANG-6](#lang-6-evaluation-order)).
+A constructor checks fields left to right with the types known so far, then checks its
+unsuffixed literal fields against the resulting types.
 
 So `let n: u16 = result.unwrap(int.parse(s))` fixes `unwrap`'s `T`, then
 `parse`'s `T`, then `unwrap`'s `E` as `ParseError`. A parameter determined twice
-differently is refused at the argument or result that determined it second; a hole still
-open when its call has been visited is refused by
-[LANG-12](#lang-12-generics) at that call. Nothing is inferred across statements, from a
-later use or between definitions. For `fn unit[F: float]() -> F { 1.0 }`, the expected
+differently is refused at the argument or result that determined it second.
+[LANG-12](#lang-12-generics) names a type parameter that stays open after inference.
+When every argument needs more context and none can fix a parameter, the refusal
+names the open parameters of the enclosing call. Nothing is inferred across statements,
+from a later use or between definitions. For `fn unit[F: float]() -> F { 1.0 }`, the expected
 result in `let one: f32 = unit()` fixes `F`. The binding `let one = unit()` leaves it
 open. An unsuffixed number needs an
 expected type ([LANG-3](syntax.md#lang-3-literals)); operands follow

@@ -299,6 +299,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .iter()
             .any(|t| t.is_none_or(|t| has_hole(&self.t, t)))
         {
+            if self.defer_for_call_context() {
+                return (self.partial(ty, &scratch.found), None);
+            }
             self.refuse(
                 "LANG-12",
                 n,
@@ -775,58 +778,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .or(Some(crate::types::Root::Local(slot as u32)))
     }
 
-    /// The forward visit has already substituted arguments that are fixed.
-    /// A caller's own type parameter is a type, while an unset argument is a hole.
-    fn infer_closure_params(
-        &mut self,
-        closure: NodeId,
-        params: &[NodeId],
-        expected: Option<TyId>,
-    ) -> Result<Option<TyId>, ()> {
-        let Some(&first) = params.iter().find(|&&param| self.kids(param).is_empty()) else {
-            return Ok(None);
-        };
-        if params.iter().any(|&param| !self.kids(param).is_empty()) {
-            self.refuse(
-                "LANG-11",
-                first,
-                "write every closure parameter type or omit them all",
-            );
-            return Err(());
-        }
-        let Some((ty, expected_params)) = expected.and_then(|ty| match self.t.kind(ty) {
-            TyKind::Fn(params, ..) => Some((ty, params)),
-            _ => None,
-        }) else {
-            self.refuse(
-                "LANG-11",
-                first,
-                "omitted closure parameter types need an expected callable type",
-            );
-            return Err(());
-        };
-        if expected_params.iter().any(|&(_, ty)| has_hole(&self.t, ty)) {
-            self.refuse(
-                "LANG-11",
-                first,
-                "the expected callable still has an open parameter type",
-            );
-            return Err(());
-        }
-        if expected_params.len() != params.len() {
-            let count = |n| crate::decls::counted(n, "parameter");
-            self.refuse_compared(
-                "LANG-13",
-                closure,
-                count(params.len()),
-                count(expected_params.len()),
-                "the closure's parameter count does not fit the expected callable type",
-            );
-            return Err(());
-        }
-        Ok(Some(ty))
-    }
-
     pub(super) fn closure(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let mut fd = self.fd.as_ref().clone();
         fd.drop_of = None;
@@ -862,7 +813,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         let params = self.kids(self.kids(n)[0]);
         let Ok(inferred) = self.infer_closure_params(n, params, expected) else {
-            return (ERROR, None);
+            let ty = if self.argument_discovery == Some(true) {
+                HOLE
+            } else {
+                ERROR
+            };
+            return (ty, None);
         };
         self.closure_header_params.clear();
         let mut written_result = false;
@@ -1219,6 +1175,7 @@ pub(super) struct EnclosingFrame<'e> {
     parent: Option<&'e EnclosingFrame<'e>>,
 }
 
+#[derive(Clone)]
 pub(super) struct CaptureFrame {
     outer: Vec<Option<Var>>,
     outer_descriptors: Descriptors,
@@ -1242,6 +1199,16 @@ pub(super) struct CaptureFrame {
     send: bool,
 }
 
+impl CaptureFrame {
+    pub(super) fn for_inference(&self) -> Self {
+        Self {
+            environment: None,
+            own_record: None,
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct EnvironmentOrigin {
     site: NodeId,
@@ -1249,7 +1216,7 @@ struct EnvironmentOrigin {
     local: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Descriptors {
     pub(super) captures: Vec<Capture>,
     pub(super) ranges: Vec<PoolRange<Capture>>,

@@ -1,6 +1,6 @@
-// LANG-11 (Q30): a call's type parameters are found in one forward visit. The expected
+// LANG-11 (Q30): a call's result type fixes parameters before its arguments. The expected
 // `List[u64]` fixes unwrap's T, `g` takes `Result[List[u64], _]` as its expected type and
-// fixes its own T, and its result fixes unwrap's E. A hole still open after its call is
+// fixes its own T, and its result fixes unwrap's E. A hole still open after inference is
 // refused LANG-12 at that call, once: the spec's `list.len(list.new())`, at `list.new()`.
 // A type built from it is the refused type, so a compound assignment does not refuse again.
 // expect: refuse LANG-12 at 13:30

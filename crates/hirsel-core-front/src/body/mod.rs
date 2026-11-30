@@ -1,6 +1,5 @@
-//! Bodies: one forward visit per function that types its body against the published
-//! signatures and summaries, checks ownership and emits CoreIR as it goes (LANG-8:
-//! nothing else is read).
+//! Type-check bodies against published signatures and summaries, then check ownership
+//! and emit CoreIR in evaluation order.
 //!
 //! Ownership state is per body and indexed by binder id: the slot table, an undo log of
 //! availability changes (a branch's arms run from one state and join by OWN-16 without
@@ -1191,6 +1190,7 @@ struct Cx<'c, 'a, 'e> {
     /// Reused call workspaces, one for each active nesting level.
     call_scratch: Vec<calls::CallScratch>,
     diagnostic_callee: Option<calls::DiagnosticCallee>,
+    argument_discovery: Option<bool>,
     /// Completed array elements still owned separately during construction.
     array_parts: Vec<ValueId>,
     instance_rows: hashbrown::HashTable<BodyInstance>,
@@ -1253,7 +1253,6 @@ struct Cx<'c, 'a, 'e> {
     frame_string_copies: Vec<(NodeId, u64)>,
 }
 
-/// The gap a body reports when its emission stopped with no refusal or gap to say why.
 pub(crate) const SILENT_HALT: &str = "emission halted without a reported reason";
 
 impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
@@ -1364,6 +1363,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             patterns: patterns::Patterns::default(),
             call_scratch: vec![],
             diagnostic_callee: None,
+            argument_discovery: None,
             array_parts: vec![],
             instance_rows: hashbrown::HashTable::new(),
             instance_args: vec![],

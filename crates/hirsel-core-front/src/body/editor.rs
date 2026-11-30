@@ -15,8 +15,8 @@ impl Program<'_> {
         (check, emitter.editor_types.take().unwrap())
     }
 
-    /// Check function `f`'s body and emit it into `e` (LANG-8: one visit, reading only
-    /// this body, signatures and summaries).
+    /// Check function `f`'s body and emit it into `e`.
+    /// LANG-8 limits the inputs to this body, signatures and summaries.
     pub fn check_lower(&self, f: usize, e: &mut Emitter) -> CoreCheck {
         crate::cost_scope!("body", self.fns[f].path.to_string());
         let fd = &self.fns[f];

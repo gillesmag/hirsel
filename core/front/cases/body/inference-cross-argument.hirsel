@@ -1,0 +1,80 @@
+// expect: run factory_first() = 7
+// expect: run value_first() = 7
+// expect: run nested() = 7
+// expect: run closure_first() = 8
+// expect: run evaluation_order() = 127
+// expect: run shared_constraints() = 7
+type Token[T] {
+    witness: bool,
+}
+
+fn make_token[T]() -> Token[T] {
+    Token(witness: true)
+}
+
+fn wrap_token[T](token: Token[T]) -> (Token[T], bool) {
+    (token, true)
+}
+
+fn with_token[T: plain](token: Token[T], x: T) -> T {
+    x
+}
+
+fn with_value[T: plain](x: T, token: Token[T]) -> T {
+    x
+}
+
+fn with_wrapped[T: plain](token: (Token[T], bool), x: T) -> T {
+    x
+}
+
+fn factory_first() -> u64 {
+    let result = with_token(make_token(), 7u64)
+    result
+}
+
+fn value_first() -> u64 {
+    let result = with_value(7u64, make_token())
+    result
+}
+
+fn nested() -> u64 {
+    let result = with_wrapped(wrap_token(make_token()), 7u64)
+    result
+}
+
+fn apply[T: plain](body: fn(T) -> T, x: T) -> T {
+    body(x)
+}
+
+fn closure_first() -> u64 {
+    let result = apply(fn(x) {
+        x + 1
+    }, 7u64)
+    result
+}
+
+fn mark[T](mut order: u64) -> Token[T] {
+    order = order * 10 + 1
+    Token(witness: true)
+}
+
+fn advance(mut order: u64) -> u64 {
+    order = order * 10 + 2
+    7
+}
+
+fn evaluation_order() -> u64 {
+    let mut order = 0u64
+    let result = with_token(mark(mut order), advance(mut order))
+    result + order * 10
+}
+
+fn share[A: plain, B: plain](left: (Token[A], B), right: (Token[B], A)) -> A {
+    right.1
+}
+
+fn shared_constraints() -> u64 {
+    let result = share((make_token(), true), (make_token(), 7u64))
+    result
+}
