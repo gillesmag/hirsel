@@ -820,8 +820,8 @@
 //!
 //! # Native ABI (FORM v1a)
 //!
-//! **Every function row** uses one convention, the same for direct calls, indirect
-//! calls through a code pointer (`fnref`) and `extern` rows (a FORM function
+//! **Public entries** use one convention, the same for indirect calls through a
+//! code pointer (`fnref`) and `extern` rows (a FORM function
 //! defined in another module, linked by its instance digest; never a C symbol):
 //! - The task context pointer comes first, then the destination pointer when
 //!   `dest` is present, then the parameters as in FORM v0. The context carries the
@@ -836,12 +836,11 @@
 //!   results, nonzero enters the call's failure successor, or propagates (returns
 //!   status 1 itself) when there is none. Results are undefined when it is 1.
 //!
-//! Every function row has the status, whether or not its body can fail: a caller
-//! reads only the callee's signature (LANG-8) and an instance is compiled and
-//! cached alone, so whether a body can fail is not known at the call. A function
-//! whose body cannot fail returns status 0 by a constant; an emitter that has the
-//! callee's body in hand (inlining, or a callee in the same unit with no failing
-//! exit) may drop the test. `main` is entered by the engine the same way.
+//! A body and its direct callers can share a private convention. An emitter
+//! with the callee's body in hand can omit a status that never signals failure.
+//! When a `Result` body can return only `Ok`, its private entry may return the
+//! payload directly. The caller reconstructs `Ok` on success and follows the
+//! failure edge on a raise. The public entry keeps its destination and status.
 //!
 //! **Runtime rows** (`Callee::Runtime`) are the runtime's own declared C entry
 //! points, with the row's parameters and results. Only the rows that can fail
@@ -1138,6 +1137,7 @@ pub mod law;
 pub mod native_layout;
 pub mod normal;
 pub mod release_recipe;
+pub mod result_cases;
 pub mod returnable;
 pub mod roles;
 pub mod source;

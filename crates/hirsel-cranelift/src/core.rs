@@ -124,6 +124,7 @@ pub(super) struct Tables<'a> {
     input: &'a c::Module,
     layouts: &'a [hirsel_core_layout::RecipeRow],
     signatures: &'a [abi::Signature],
+    private: &'a [Option<(abi::Signature, cranelift_module::FuncId)>],
     pack_signatures: &'a [Option<abi::Signature>],
     call_layouts: &'a c::native_layout::CallLayouts,
     functions: &'a [cranelift_module::FuncId],
@@ -632,6 +633,35 @@ fn emit(
                 .map_err(error)?,
         );
     }
+    let result_cases = c::result_cases::ResultCases::new(input, layouts);
+    let mut direct = vec![false; input.functions.len()];
+    for body in input.functions.iter().filter_map(|f| f.body.as_ref()) {
+        for call in &body.calls {
+            if let Callee::Direct(f) = call.callee {
+                direct[f.index()] = true;
+            }
+        }
+    }
+    let private = input
+        .functions
+        .iter()
+        .zip(symbols)
+        .enumerate()
+        .map(|(i, (f, name))| {
+            if !direct[i] || !result_cases.only_ok(c::FuncId(i as u32)) {
+                return Ok(None);
+            }
+            let sig = &input.signatures[f.signature.index()];
+            let Some(ok) = call_layouts.ok_result(sig) else {
+                return Ok(None);
+            };
+            let signature = abi::Signature::private_ok(sig, &object, &call_layouts, c_abi, ok);
+            let id = object
+                .declare_function(&format!("{name}.ok-only"), Linkage::Local, &signature.clif)
+                .map_err(error)?;
+            Ok(Some((signature, id)))
+        })
+        .collect::<Result<Vec<_>>>()?;
     drop(declarations);
     let static_setup = observer.enter("static_setup");
     let mut statics = Vec::new();
@@ -685,6 +715,7 @@ fn emit(
                 input,
                 layouts,
                 signatures: &signatures,
+                private: &private,
                 pack_signatures: &pack_signatures,
                 call_layouts: &call_layouts,
                 functions: $funcs,
@@ -731,10 +762,14 @@ fn emit(
             continue;
         }
         let build = observer.enter("build_clif");
-        let sig = if f.pack_export {
+        let public = if f.pack_export {
             pack_signatures[f.signature.index()].as_ref().unwrap()
         } else {
             &signatures[f.signature.index()]
+        };
+        let (sig, body) = match &private[index] {
+            Some((sig, body)) => (sig, *body),
+            None => (public, functions[index]),
         };
         let context = &mut scratch.codegen;
         let builder_context = &mut scratch.frontend;
@@ -747,15 +782,22 @@ fn emit(
             fragment.add(input, c::FuncId(index as u32), &record.sites);
         }
         drop(build);
-        tables.define(observer, &mut object, functions[index], context)?;
+        tables.define(observer, &mut object, body, context)?;
         if options.debug_lines {
             debug_functions.push(debug::function(
                 input,
                 f,
                 symbols[f.instance.index()].clone(),
-                functions[index],
+                body,
                 context.compiled_code().unwrap(),
             ));
+        }
+        if private[index].is_some() {
+            object.clear_context(context);
+            context.func.signature = public.clif.clone();
+            let builder = FunctionBuilder::new(&mut context.func, builder_context);
+            abi::emit_public_ok(builder, &mut object, body, sig);
+            tables.define(observer, &mut object, functions[index], context)?;
         }
     }
     task_entries.emit(&mut object, &tables, observer, &mut scratch)?;

@@ -62,6 +62,7 @@ impl Keys {
                     &items.versioned,
                     &items.step_dispatch,
                     &analyses.failures.may_fail,
+                    &analyses.result_cases,
                     inline,
                     &analyses.noreturn,
                     &analyses.step_neutral,

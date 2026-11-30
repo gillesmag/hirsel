@@ -38,6 +38,77 @@ fn same_report(what: &str, got: &eval::Report, want: &eval::Report) {
     assert_eq!(got.stderr, want.stderr, "{what}: stderr");
 }
 
+fn check_result_case_reachability(
+    program: &hirsel_core_program_tests::SourceProgram,
+    names: &HashMap<String, FuncId>,
+    cases: &[(&str, Case)],
+    wanted: &[eval::Report],
+) {
+    use hirsel_core_layout::PhysicalLayout;
+    let module: &Module = program;
+    let target = if std::env::consts::OS == "macos" {
+        Target::Aarch64Darwin
+    } else {
+        Target::X86_64Linux
+    };
+    let recipes = PhysicalLayout::Native64.recipes(&module.types).unwrap();
+    let native = native_layout::resolve(std::borrow::Cow::Borrowed(module), &recipes);
+    let result = result_cases::ResultCases::new(&native, &recipes);
+    assert!(
+        result.only_ok(names["left"]) && result.only_ok(names["right"]),
+        "a propagation cycle must get its Error from a reachable constructor"
+    );
+    assert!(
+        !result.only_ok(names["may_error"]),
+        "a reachable Error constructor needs its result case"
+    );
+
+    let runs: Vec<_> = cases
+        .iter()
+        .map(|(_, case)| Case {
+            function: case.function,
+            args: case.args.clone(),
+            limit: case.limit,
+            injection: None,
+        })
+        .collect();
+    let cranelift = hirsel_cranelift::core::emit_object_for_test(
+        module,
+        &recipes,
+        &hirsel_cranelift::core::Options {
+            target: target.triple(),
+            optimize: true,
+            debug_lines: false,
+        },
+        hirsel_core_ids::ContentHash([0; 32]),
+    )
+    .unwrap()
+    .bytes;
+    let mut release = module.clone();
+    step_contexts::specialize(&mut release, names["observe"]);
+    let sites = source::module_sites(module);
+    for (engine, sites, reports) in [
+        (
+            "Cranelift",
+            program.sites.as_slice(),
+            execute_object(program, &runs, "", "", Optimization::None, Some(cranelift)),
+        ),
+        (
+            "LLVM release",
+            sites.as_slice(),
+            execute_optimized(&release, &runs, "", "", Optimization::Speed),
+        ),
+    ] {
+        for (((run, _), want), got) in cases.iter().zip(wanted).zip(reports) {
+            let expected_sites: Vec<_> =
+                want.sites.iter().map(|a| anchor_word(sites, *a)).collect();
+            assert_eq!(got.outcome, want.outcome, "{engine} `{run}`: outcome");
+            assert_eq!(got.sites, expected_sites, "{engine} `{run}`: failure sites");
+            assert_eq!(got.trace, want.trace, "{engine} `{run}`: cleanup");
+        }
+    }
+}
+
 /// The release passes (MEM-30 step contexts, then returnable waits, in the
 /// order `release_native.rs` and `std_release.rs` run them) preserve every
 /// front run case. The oracle is the evaluator on the untransformed module.
@@ -77,6 +148,12 @@ fn every_front_run_case_survives_the_release_passes() {
                 .collect();
             let oracle = |case: &Case| eval::run(module, case.function, &case.args, case.limit);
             let wanted: Vec<eval::Report> = cases.iter().map(|(_, c)| oracle(c)).collect();
+            if path
+                .file_stem()
+                .is_some_and(|name| name == "result-case-reachability")
+            {
+                check_result_case_reachability(&program, &names, &cases, &wanted);
+            }
             let mut entries: Vec<FuncId> = cases.iter().map(|(_, c)| c.function).collect();
             entries.sort();
             entries.dedup();

@@ -1,0 +1,43 @@
+// A recursive component can propagate Error only when a member constructs it.
+// Returning an Ok payload in registers must preserve real Error values and raises.
+// expect: accept
+// expect: run observe(3,0) = 11
+// expect: run observe(3,1) = 71
+// expect: run observe(99,0) = fail Overflow
+// The Error payload has spare tags that the enclosing Result uses for Ok.
+type Problem = Failed(u64) | Closed
+
+fn left(n: u64) -> Result[u64, Problem] {
+    if n == 0 {
+        return Ok(8)
+    }
+    if n == 99 {
+        return Ok(n + 18446744073709551615u64)
+    }
+    let x = right(n - 1)?
+    Ok(x + 1)
+}
+
+fn right(n: u64) -> Result[u64, Problem] {
+    if n == 0 {
+        return Ok(8)
+    }
+    let x = left(n - 1)?
+    Ok(x + 1)
+}
+
+fn may_error(n: u64, mode: u64) -> Result[u64, Problem] {
+    if mode != 0 {
+        return Error(Failed(71))
+    }
+    let x = left(n)?
+    Ok(x)
+}
+
+pub fn observe(n: u64, mode: u64) -> u64 {
+    match may_error(n, mode) {
+        Ok(x) => x,
+        Error(Failed(e)) => e,
+        Error(Closed) => 72
+    }
+}

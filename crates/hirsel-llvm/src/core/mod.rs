@@ -603,8 +603,8 @@ fn emit_prepared(
             &items.function_symbols,
             items.versioned.as_deref(),
             &items.step_dispatch,
-            failures,
-            call_layouts,
+            analyses,
+            target,
             provided.release_sites,
             items
                 .release_sites
@@ -623,22 +623,9 @@ fn emit_prepared(
         .filter(|_| facts);
     for (i, f) in module.functions.iter().enumerate() {
         let sig = &module.signatures[f.signature.index()];
-        let has_status = f.pack_export || failures.may_fail[i];
-        let abi = if f.pack_export {
-            abi::Return::pack_export(target)
-        } else {
-            abi::Return::private(target, sig, call_layouts, has_status, f.body.is_some())
-        };
-        // A body whose convention differs from the public one keeps it under a
-        // suffixed private symbol, behind a public wrapper of the same name.
-        // PACK-15 exports always use their fixed C-ABI signature directly.
-        let ok = abi.ok.is_some();
-        let private = !f.pack_export && (ok || !has_status);
-        let suffix = if f.pack_export {
-            ""
-        } else {
-            abi::private_suffix(has_status, ok)
-        };
+        let (abi, has_status) = analyses.body_abi(module, target, i);
+        let suffix = abi.suffix(has_status);
+        let private = !suffix.is_empty();
         let mut name = items.function_symbols[i].clone();
         let versioned = !f.pack_export && items.is_versioned(FuncId(i as u32));
         let (mut params, locals) = if f.pack_export {
@@ -746,10 +733,7 @@ fn emit_prepared(
             let (signature_abi, signature_params) = if variant + 1 == variants {
                 (abi.take().unwrap(), std::mem::take(&mut params))
             } else {
-                (
-                    abi::Return::private(target, sig, call_layouts, has_status, true),
-                    params.clone(),
-                )
+                (abi.as_ref().unwrap().clone(), params.clone())
             };
             let function_debug = debug.get(i, level);
             let aliases = role_facts.as_ref().and_then(|r| {
@@ -767,7 +751,7 @@ fn emit_prepared(
             let mut e = FunctionEmitter {
                 function: Some(FuncId(i as u32)),
                 level,
-                call_layouts: Some(call_layouts),
+                analyses: Some(analyses),
                 append_fast,
                 shadow_callee,
                 caller_site: if f.pack_export {
@@ -813,7 +797,7 @@ fn emit_prepared(
                 recipes: &recipes,
                 abi: signature_abi,
                 has_status,
-                failures: failures,
+                failures,
                 constants: &failures.constants[i],
                 observe_charge,
                 law: hirsel_core_ir::law::Hooks::pick(module, f, body, &recipes),
@@ -917,12 +901,11 @@ fn emit_prepared(
                     e.literals[result.index()] = Some(e.literal(result, bits));
                 }
             }
-            if let Some(record) = e.abi.record {
-                e.sink.alloca(Local::DEST, &Type::bytes(record.size), 8);
-            }
             if let Some(ok) = e.abi.ok {
                 e.sink
                     .alloca(Local::DEST, &Type::bytes(ok.ok.size), ok.align as u32);
+            } else if let Some(record) = e.abi.record {
+                e.sink.alloca(Local::DEST, &Type::bytes(record.size), 8);
             }
             for (i, v) in body.blocks[0]
                 .params
@@ -1429,7 +1412,7 @@ fn include_exit_liveness(exit_live: &mut Option<Vec<u64>>, live: &Option<Vec<u64
 struct FunctionEmitter<'a> {
     function: Option<FuncId>,
     level: Option<Level>,
-    call_layouts: Option<&'a hirsel_core_ir::native_layout::CallLayouts>,
+    analyses: Option<&'a Analyses>,
     module: &'a Module,
     body: &'a Body,
     recipes: &'a [hirsel_core_layout::RecipeRow],

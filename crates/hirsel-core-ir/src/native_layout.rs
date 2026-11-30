@@ -122,6 +122,13 @@ pub const OUTCOME_RAISED: u8 = 1;
 /// Another case is in the cold slot.
 pub const OUTCOME_OTHER: u8 = 2;
 
+pub(crate) fn is_result(shape: &Row) -> bool {
+    // pub type Result[T, E] = Ok(T) | Error(E) (core/core.hirsel).
+    shape.name.starts_with("core@1/core/Result[")
+        && matches!(&shape.body, Body::Variant(cases)
+            if cases.len() == 2 && cases[0].name == "Ok" && cases[1].name == "Error")
+}
+
 /// Classify native call boundaries using the same recipes as field projection.
 pub struct CallLayouts {
     records: Vec<Option<ScalarRecord>>,
@@ -227,11 +234,7 @@ impl CallLayouts {
                         .filter(|record| record.len != 0);
                 }
                 Body::Variant(cases) => {
-                    // `pub type Result[T, E] = Ok(T) | Error(E)` (core/core.hirsel).
-                    if !shape.name.starts_with("core@1/core/Result[")
-                        || cases.len() != 2
-                        || cases[0].name != "Ok"
-                    {
+                    if !is_result(shape) {
                         continue;
                     }
                     let Some(tag) = layout.tag else {

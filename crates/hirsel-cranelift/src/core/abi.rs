@@ -4,7 +4,7 @@ use super::*;
 use cranelift_codegen::ir::{
     ArgumentPurpose, MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value,
 };
-use hirsel_core_ir::native_layout::{CallLayouts, ScalarRecord};
+use hirsel_core_ir::native_layout::{CallLayouts, OkResult, ScalarRecord};
 
 pub struct Signature {
     pub clif: ir::Signature,
@@ -16,17 +16,27 @@ pub struct Signature {
     homogeneous: bool,
     pub param_records: Vec<Option<ScalarRecord>>,
     pub record: Option<ScalarRecord>,
+    pub ok: Option<OkResult>,
     pub dest: bool,
     pub pack_export: bool,
 }
 impl Signature {
     pub fn new(s: &c::Signature, object: &ObjectModule, layouts: &CallLayouts, abi: CAbi) -> Self {
-        Self::build(s, Some(layouts), object, true, abi)
+        Self::build(s, Some(layouts), object, true, abi, None)
+    }
+    pub fn private_ok(
+        s: &c::Signature,
+        object: &ObjectModule,
+        layouts: &CallLayouts,
+        abi: CAbi,
+        ok: OkResult,
+    ) -> Self {
+        Self::build(s, Some(layouts), object, true, abi, Some(ok))
     }
     /// A Hirsel entry with no scalar-record parameter or result rewrites.
     /// Scalars, pointers and a destination follow the same ABI as unit code.
     pub fn foreign(s: &c::Signature, object: &ObjectModule, abi: CAbi) -> Self {
-        Self::build(s, None, object, true, abi)
+        Self::build(s, None, object, true, abi, None)
     }
     /// PACK-15 typed export ABI: `(ctx, result_place, lowered_args...) -> u8`,
     /// using target C scalar extensions, with no scalar-record rewrites,
@@ -61,6 +71,7 @@ impl Signature {
             homogeneous: false,
             param_records: vec![None; s.params.len()],
             record: None,
+            ok: None,
             dest: s.dest.is_some(),
             pack_export: true,
         }
@@ -76,6 +87,7 @@ impl Signature {
             object,
             false,
             abi,
+            None,
         );
         // Narrow C arguments and a lone narrow result carry the target's
         // extension: the C side of the call relies on the bits it names.
@@ -94,9 +106,12 @@ impl Signature {
         object: &ObjectModule,
         context: bool,
         abi: CAbi,
+        ok: Option<OkResult>,
     ) -> Self {
         let arm = aapcs64(abi);
-        let record = layouts.and_then(|layouts| layouts.result(s));
+        let record = ok
+            .map(|ok| ok.ok)
+            .or_else(|| layouts.and_then(|layouts| layouts.result(s)));
         let dest = s.dest.is_some() && record.is_none();
         let mut results: Vec<Ty> = if let Some(record) = record {
             record.fields().iter().map(|&(_, t)| t).collect()
@@ -205,6 +220,7 @@ impl Signature {
             homogeneous,
             param_records,
             record,
+            ok,
             dest,
             pack_export: false,
         }
@@ -377,11 +393,11 @@ pub fn c_param(abi: CAbi, t: Ty) -> AbiParam {
     extended(AbiParam::new(ty(t)), abi, t)
 }
 
-pub(super) fn record_place(b: &mut FunctionBuilder<'_>, record: ScalarRecord) -> Value {
+pub(super) fn record_place(b: &mut FunctionBuilder<'_>, record: ScalarRecord, align: u64) -> Value {
     let slot = b.create_sized_stack_slot(StackSlotData::new(
         StackSlotKind::ExplicitSlot,
         record.size as u32,
-        3,
+        align.trailing_zeros() as u8,
     ));
     b.ins().stack_addr(types::I64, slot, 0)
 }
@@ -408,6 +424,47 @@ pub(super) fn store_record(
         b.ins()
             .store(MemFlags::trusted(), value, address, offset as i32);
     }
+}
+
+pub(super) fn store_result(
+    b: &mut FunctionBuilder<'_>,
+    signature: &Signature,
+    address: Value,
+    values: &[Value],
+) {
+    if let Some(ok) = signature.ok {
+        super::case::set_case(b, &ok.tag, ok.case, address, MemFlags::trusted());
+    }
+    store_record(b, signature.record.unwrap(), address, values);
+}
+
+/// Preserve the ordinary destination and status ABI for function pointers
+/// and other objects. Same-object direct calls use the payload registers.
+pub(super) fn emit_public_ok(
+    mut b: FunctionBuilder<'_>,
+    object: &mut ObjectModule,
+    body: cranelift_module::FuncId,
+    signature: &Signature,
+) {
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let mut args = b.block_params(entry).to_vec();
+    let dest = args.remove(1);
+    let body = object.declare_func_in_func(body, b.func);
+    let call = b.ins().call(body, &args);
+    let results = b.inst_results(call).to_vec();
+    let (&status, payload) = results.split_last().unwrap();
+    let write = b.create_block();
+    let done = b.create_block();
+    b.ins().brif(status, done, &[], write, &[]);
+    b.switch_to_block(write);
+    store_result(&mut b, signature, dest, payload);
+    b.ins().jump(done, &[]);
+    b.switch_to_block(done);
+    b.ins().return_(&[status]);
+    b.seal_all_blocks();
+    b.finalize(object.target_config());
 }
 
 pub(super) fn op_signature(op: HostOp) -> Vec<Ty> {

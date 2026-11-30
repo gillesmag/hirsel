@@ -140,7 +140,7 @@ pub(crate) fn slot_facts(b: &Body, signatures: &[Signature]) -> SlotFacts {
     let from = provenance(b);
     SlotFacts {
         uses: slots_with(b, &from).uses,
-        escapes: escaping(b, signatures, &from, Loans::Direct),
+        escapes: escaping(b, signatures, &from, Loans::Direct, false),
         from,
     }
 }
@@ -235,7 +235,7 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
         return;
     }
     let from = provenance(b);
-    let mut escapes = escaping(b, signatures, &from, Loans::Escape);
+    let mut escapes = escaping(b, signatures, &from, Loans::Escape, false);
     needed::preserve_guards(b, &from, &mut escapes);
     for address in b.frame_obligations() {
         if let AddressBase::Slot(slot) = b.addresses[address.index()].base {
@@ -347,9 +347,15 @@ enum Loans {
     Scoped,
 }
 
-fn escaping(b: &Body, signatures: &[Signature], from: &[Vec<u32>], loans: Loans) -> Vec<bool> {
+fn escaping(
+    b: &Body,
+    signatures: &[Signature],
+    from: &[Vec<u32>],
+    loans: Loans,
+    result: bool,
+) -> Vec<bool> {
     let n = b.values.len();
-    let mut out = vec![false; b.slots.len()];
+    let mut out = vec![false; b.slots.len() + usize::from(result)];
     let mut mark = |name: usize| {
         for &s in &from[name] {
             out[s as usize] = true;
@@ -441,6 +447,16 @@ fn escaping(b: &Body, signatures: &[Signature], from: &[Vec<u32>], loans: Loans)
     out
 }
 
+pub(crate) fn result_provenance(
+    b: &Body,
+    signatures: &[Signature],
+    dest: ValueId,
+) -> (Vec<Vec<u32>>, Vec<bool>) {
+    let from = provenance_with_result(b, Some(dest));
+    let escapes = escaping(b, signatures, &from, Loans::Direct, true);
+    (from, escapes)
+}
+
 /// Slots whose storage an engine may end at `StorageDead` and begin, unwritten,
 /// at `StorageLive` (LLVM lifetime markers), so that slots never in use at once
 /// share frame bytes whatever their types. A slot qualifies when its address
@@ -480,7 +496,7 @@ pub fn scoped_slots(b: &Body, signatures: &[Signature]) -> ScopedSlots {
         return ScopedSlots::none(k);
     }
     let from = provenance(b);
-    let mut out: Vec<bool> = escaping(b, signatures, &from, Loans::Scoped)
+    let mut out: Vec<bool> = escaping(b, signatures, &from, Loans::Scoped, false)
         .into_iter()
         .map(|e| !e)
         .collect();

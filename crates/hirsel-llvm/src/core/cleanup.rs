@@ -178,7 +178,7 @@ pub(super) fn glue_emitter<'a>(
     FunctionEmitter {
         function: None,
         level: None,
-        call_layouts: None,
+        analyses: None,
         append_fast: false,
         shadow_callee: None,
         module,

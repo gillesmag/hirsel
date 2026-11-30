@@ -9,6 +9,7 @@ use hirsel_core_ir::native_layout::{
 
 mod runtime;
 
+#[derive(Clone)]
 pub(super) struct Return {
     pub target: hirsel_core_layout::Target,
     /// A CoreIR function's own convention, which every caller shares (status
@@ -27,17 +28,6 @@ pub(super) struct Return {
     pub ok: Option<OkResult>,
 }
 
-/// The private symbol suffix of a body: `.ok` for the `Result` register
-/// convention, `.infallible` for a body without status, none for the public form.
-pub(super) fn private_suffix(has_status: bool, ok: bool) -> &'static str {
-    if ok {
-        ".ok"
-    } else if has_status {
-        ""
-    } else {
-        ".infallible"
-    }
-}
 /// The target's C extension of `t` (`hirsel_core_layout::c_extension`).
 pub(super) fn extension(target: hirsel_core_layout::Target, t: Ty) -> Extension {
     match hirsel_core_layout::c_extension(target.c_abi(), t) {
@@ -81,15 +71,30 @@ impl Return {
         layouts: &CallLayouts,
         has_status: bool,
         body: bool,
+        only_ok: bool,
     ) -> Self {
         match layouts.ok_result(sig).filter(|_| body) {
             Some(ok) => Self {
-                record: None,
+                record: only_ok.then_some(ok.ok),
                 ok: Some(ok),
-                ..Self::core_record(target, &[], Some(ok.ok), true)
+                ..Self::core_record(target, &[], Some(ok.ok), has_status || !only_ok)
             },
             None => Self::for_signature(target, sig, layouts, has_status || !body),
         }
+    }
+
+    pub fn suffix(&self, has_status: bool) -> &'static str {
+        match (self.ok.is_some(), self.record.is_some(), has_status) {
+            (true, true, true) => ".ok-only",
+            (true, true, false) => ".ok-only.infallible",
+            (true, false, _) => ".ok",
+            (false, _, false) => ".infallible",
+            (false, _, true) => "",
+        }
+    }
+
+    fn cold_result(&self) -> Option<OkResult> {
+        self.ok.filter(|_| self.record.is_none())
     }
 
     pub fn core_record(
@@ -108,10 +113,10 @@ impl Return {
             .chain(has_status.then_some(Ty::Scalar(Scalar::U8)))
             .collect();
         let regs: Vec<_> = fields.iter().copied().map(ty).collect();
-        let ty = if regs.len() == 1 {
-            regs[0].clone()
-        } else {
-            Type::structure(regs.clone())
+        let ty = match regs.as_slice() {
+            [] => Type::Void,
+            [one] => one.clone(),
+            _ => Type::structure(regs.clone()),
         };
         Self {
             target,
@@ -414,19 +419,20 @@ impl FunctionEmitter<'_> {
     /// A direct call to a body uses the body's private symbol; a declaration, an
     /// indirect call and every export use the public form.
     fn callee_abi(&self, callee: Callee, sig: &Signature, layouts: &CallLayouts) -> (Return, bool) {
-        let (has_status, body) = match callee {
+        let (has_status, body, only_ok) = match callee {
             Callee::Direct(f) => (
                 self.failures.may_fail[f.index()],
                 self.module.functions[f.index()].body.is_some(),
+                self.analyses.is_some_and(|a| a.result_cases.only_ok(f)),
             ),
-            _ => (true, false),
+            _ => (true, false, false),
         };
         (
-            Return::private(self.abi.target, sig, layouts, has_status, body),
+            Return::private(self.abi.target, sig, layouts, has_status, body, only_ok),
             has_status,
         )
     }
-    fn callee(&mut self, callee: Callee, has_status: bool, ok: bool) -> Value {
+    fn callee(&mut self, callee: Callee, suffix: &str) -> Value {
         match callee {
             Callee::Direct(f) => {
                 let name = self.items.function_symbol(f);
@@ -435,7 +441,7 @@ impl FunctionEmitter<'_> {
                     _ if self.items.step_dispatch[f.index()].is_some() => step_free::checked(name),
                     _ => name.to_owned(),
                 };
-                name.push_str(private_suffix(has_status, ok));
+                name.push_str(suffix);
                 Value::global(name)
             }
             Callee::Indirect(v) => self.numeric(v),
@@ -464,17 +470,17 @@ impl FunctionEmitter<'_> {
         // returns this body's outcome and writes any other case to its cold slot.
         // Any other pairing receives the result at an ordinary call.
         if (abi.ok.is_some() || self.abi.ok.is_some())
-            && !(abi.ok.is_some()
-                && self.abi.ok.is_some()
+            && !(abi.cold_result().is_some()
+                && self.abi.cold_result().is_some()
                 && ending.destination
                 && abi.fields == self.abi.fields)
         {
             return false;
         }
-        let cold = abi.ok.map(|_| Value::Local(Local::COLD));
+        let cold = abi.cold_result().map(|_| Value::Local(Local::COLD));
         let (mut args, carrier_shadow) =
             self.call_arguments(site, layouts, abi.record, ending.destination, cold);
-        let callee = self.callee(site.callee, has_status, abi.ok.is_some());
+        let callee = self.callee(site.callee, abi.suffix(has_status));
         let site_word = self.call_site_word(site.callee);
         args.push(word(site_word));
         if carrier_shadow.is_some() || abi.fields != self.abi.fields {
@@ -536,8 +542,12 @@ impl FunctionEmitter<'_> {
         {
             // The caller checks the continuation word before using the
             // result. Return defined register values without reading its place.
-            self.ret(&self.abi.ty.clone(), &Value::Zero);
-        } else if let Some(ok) = self.abi.ok {
+            if self.abi.ty.is_void() {
+                self.ret_void();
+            } else {
+                self.ret(&self.abi.ty.clone(), &Value::Zero);
+            }
+        } else if let Some(ok) = self.abi.cold_result() {
             self.return_ok(ok);
         } else if let Some(record) = self.abi.record {
             let fields = self.load_record(record, &Local::DEST.into());
@@ -667,12 +677,12 @@ impl FunctionEmitter<'_> {
             return self.pack_export_call(v, site);
         }
         let sig = &self.module.signatures[site.signature.index()];
-        let layouts = self.call_layouts.unwrap();
+        let layouts = &self.analyses.unwrap().call_layouts;
         let (abi, has_status) = self.callee_abi(site.callee, sig, layouts);
-        let cold = abi.ok.map(|ok| self.cold_slot(ok));
+        let cold = abi.cold_result().map(|ok| self.cold_slot(ok));
         let (mut args, carrier_shadow) =
             self.call_arguments(site, layouts, abi.record, false, cold.clone());
-        let callee = self.callee(site.callee, has_status, abi.ok.is_some());
+        let callee = self.callee(site.callee, abi.suffix(has_status));
         let site_word = self.call_site_word(site.callee);
         args.push(word(site_word));
         let mut values = self.invoke(&abi, &callee, args, &self.site_attrs(site));
@@ -687,17 +697,13 @@ impl FunctionEmitter<'_> {
             self.receive_ok(ok, values, &cold, &dest, has_status, site.fail);
             return Ok(());
         }
-        if has_status {
-            let status = values.pop().unwrap();
-            let failed = self.cmp(Predicate::Ne, &Type::I8, &status, &int(0));
-            self.branch_failure(&failed, site.fail, None);
-        }
+        self.receive_status(&mut values, has_status, site.fail);
         if let Some(record) = abi.record {
             let Arg::Address(dest) = site.args.get(&self.body.pools.args).unwrap()[0] else {
                 unreachable!()
             };
             let dest = self.address(dest);
-            self.store_record(record, &dest, &values);
+            self.store_result(record, abi.ok, &dest, &values);
         }
         for (v, x) in site
             .results
@@ -710,6 +716,27 @@ impl FunctionEmitter<'_> {
         }
         Ok(())
     }
+    fn receive_status(&mut self, values: &mut Vec<Value>, has_status: bool, fail: Option<BlockId>) {
+        if has_status {
+            let status = values.pop().unwrap();
+            let failed = self.cmp(Predicate::Ne, &Type::I8, &status, &int(0));
+            self.branch_failure(&failed, fail, None);
+        }
+    }
+
+    fn store_result(
+        &mut self,
+        record: ScalarRecord,
+        ok: Option<OkResult>,
+        dest: &Value,
+        values: &[Value],
+    ) {
+        if let Some(ok) = ok {
+            self.set_case(&ok.tag, ok.case, dest);
+        }
+        self.store_record(record, dest, values);
+    }
+
     pub(super) fn invoke(
         &mut self,
         abi: &Return,
@@ -861,6 +888,7 @@ impl FunctionEmitter<'_> {
         self.live = None;
         self.next = 0;
         self.has_status = true;
+        let private = self.abi.clone();
         self.abi = Return::for_signature(self.abi.target, sig, layouts, true);
         let (params, locals) = self
             .abi
@@ -868,37 +896,35 @@ impl FunctionEmitter<'_> {
         let attrs = FnAttrs::public_wrapper(self.level, debug.map(|(scope, _)| scope));
         let signature = self.abi.signature(params);
         self.sink.begin_function(name, &signature, &locals, &attrs);
+        let cold = private.cold_result().map(|ok| self.cold_slot(ok));
         let args = signature
             .params
             .into_iter()
             .zip(locals)
             .skip(usize::from(self.abi.indirect))
-            .map(|(param, local)| (Parameter::extended(param.ty, param.extension), local.into()))
+            .filter_map(|(param, local)| {
+                let value = if local == Local::DEST && private.ok.is_some() {
+                    cold.clone()?
+                } else {
+                    local.into()
+                };
+                Some((Parameter::extended(param.ty, param.extension), value))
+            })
             .collect();
-        let private = Return::private(self.abi.target, sig, layouts, has_status, true);
-        let callee = Value::global(format!(
-            "{name}{}",
-            private_suffix(has_status, private.ok.is_some())
-        ));
+        let callee = Value::global(format!("{name}{}", private.suffix(has_status)));
+        let mut values = self.invoke(&private, &callee, args, &CallAttrs::default());
         let Some(ok) = private.ok else {
-            let values = self.invoke(&private, &callee, args, &CallAttrs::default());
             self.return_values(&values);
             self.sink.end_function();
             return;
         };
-        let cold = self.cold_slot(ok);
-        let args = args
-            .into_iter()
-            .map(|(param, value)| {
-                if value == Value::Local(Local::DEST) {
-                    (param, cold.clone())
-                } else {
-                    (param, value)
-                }
-            })
-            .collect();
-        let values = self.invoke(&private, &callee, args, &CallAttrs::default());
-        self.receive_ok(ok, values, &cold, &Local::DEST.into(), has_status, None);
+        let dest = Local::DEST.into();
+        if let Some(cold) = cold {
+            self.receive_ok(ok, values, &cold, &dest, has_status, None);
+        } else {
+            self.receive_status(&mut values, has_status, None);
+            self.store_result(ok.ok, Some(ok), &dest, &values);
+        }
         self.return_values(&[]);
         self.sink.end_function();
     }

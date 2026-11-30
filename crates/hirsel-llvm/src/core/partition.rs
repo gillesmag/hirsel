@@ -27,6 +27,7 @@ pub(super) struct Analyses {
     /// The unit's symbols, levels, step dispatch and callback sites.
     pub(super) items: Items,
     pub(super) failures: failure::Failures,
+    pub(super) result_cases: hirsel_core_ir::result_cases::ResultCases,
     /// Each defined body's definition-inline decision, read before any
     /// partition body is freed.
     inline: Vec<Option<Inline>>,
@@ -126,6 +127,7 @@ impl Analyses {
         Self {
             items,
             failures,
+            result_cases: hirsel_core_ir::result_cases::ResultCases::new(module, recipes),
             inline,
             noreturn,
             step_neutral: steps::neutral_functions(module, provided.neutral),
@@ -135,6 +137,29 @@ impl Analyses {
             descriptors,
             no_jump_tables: provided.no_jump_tables,
         }
+    }
+
+    pub(super) fn body_abi(
+        &self,
+        module: &Module,
+        target: Target,
+        i: usize,
+    ) -> (abi::Return, bool) {
+        let f = &module.functions[i];
+        let has_status = f.pack_export || self.failures.may_fail[i];
+        let abi = if f.pack_export {
+            abi::Return::pack_export(target)
+        } else {
+            abi::Return::private(
+                target,
+                &module.signatures[f.signature.index()],
+                &self.call_layouts,
+                has_status,
+                f.body.is_some(),
+                self.result_cases.only_ok(FuncId(i as u32)),
+            )
+        };
+        (abi, has_status)
     }
 
     /// A partition's items: the unit's, with nothing pending.

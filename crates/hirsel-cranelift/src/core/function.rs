@@ -46,6 +46,7 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub statics: &'c [cranelift_module::DataId],
     pub descriptors: &'c [Option<cranelift_module::DataId>],
     pub signatures: &'c [abi::Signature],
+    private: &'c [Option<(abi::Signature, cranelift_module::FuncId)>],
     pub pack_signatures: &'c [Option<abi::Signature>],
     pub glues: &'c drop::Glues,
     pub task_entries: &'c task_entry::Glues,
@@ -243,7 +244,7 @@ pub(super) fn emit(
     );
     let record_dest = signature
         .record
-        .map(|record| abi::record_place(&mut b, record));
+        .map(|record| abi::record_place(&mut b, record, signature.ok.map_or(8, |ok| ok.align)));
     let mut physical = params[usize::from(signature.indirect) + 1..]
         .iter()
         .copied();
@@ -267,7 +268,7 @@ pub(super) fn emit(
             for value in &mut incoming[..record.fields().len()] {
                 *value = physical.next().unwrap();
             }
-            let place = abi::record_place(&mut b, record);
+            let place = abi::record_place(&mut b, record, 8);
             abi::store_record(&mut b, record, place, &incoming);
             place
         } else {
@@ -319,6 +320,7 @@ pub(super) fn emit(
         statics,
         descriptors: tables.descriptors,
         signatures,
+        private: tables.private,
         pack_signatures: tables.pack_signatures,
         context,
         caller_site,
@@ -857,7 +859,14 @@ impl Function<'_, '_, '_> {
                     self.call_failure(status, call.fail)?;
                     return Ok(());
                 }
-                let signature = &self.signatures[call.signature.index()];
+                let public = &self.signatures[call.signature.index()];
+                let (signature, direct) = match call.callee {
+                    Callee::Direct(f) => match &self.private[f.index()] {
+                        Some((sig, id)) => (sig, Some(*id)),
+                        None => (public, Some(self.functions[f.index()])),
+                    },
+                    _ => (public, None),
+                };
                 let storage = signature
                     .indirect
                     .then(|| self.calls.storage(&mut self.b, signature.size));
@@ -901,12 +910,10 @@ impl Function<'_, '_, '_> {
                 };
                 args.push(site);
                 let inst = match call.callee {
-                    Callee::Direct(f) => {
-                        let f = self.calls.reference(
-                            self.object,
-                            &mut self.b,
-                            self.functions[f.index()],
-                        );
+                    Callee::Direct(_) => {
+                        let f = self
+                            .calls
+                            .reference(self.object, &mut self.b, direct.unwrap());
                         self.b.ins().call(f, &args)
                     }
                     Callee::Indirect(v) => {
@@ -947,8 +954,8 @@ impl Function<'_, '_, '_> {
                 if !infallible {
                     self.call_failure(status, call.fail)?;
                 }
-                if let Some(record) = signature.record {
-                    abi::store_record(&mut self.b, record, dest.unwrap(), &results);
+                if signature.record.is_some() {
+                    abi::store_result(&mut self.b, signature, dest.unwrap(), &results);
                 }
                 let mut physical = results.iter().copied();
                 for &v in call.results.get(&self.body.pools.values).unwrap() {

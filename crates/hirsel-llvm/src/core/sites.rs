@@ -301,8 +301,8 @@ pub(super) fn debug_plan(
     function_symbols: &[String],
     versioned: Option<&[bool]>,
     step_dispatch: &[Option<FuncId>],
-    failures: &failure::Failures,
-    call_layouts: &hirsel_core_ir::native_layout::CallLayouts,
+    analyses: &Analyses,
+    target: Target,
     release: bool,
     partition: Option<u32>,
     members: Option<&[bool]>,
@@ -399,11 +399,9 @@ pub(super) fn debug_plan(
         } else {
             base.to_owned()
         };
-        let has_status = failures.may_fail[i];
-        let ok = call_layouts
-            .ok_result(&module.signatures[function.signature.index()])
-            .is_some();
-        let linkage = format!("{body_base}{}", super::abi::private_suffix(has_status, ok));
+        let (abi, has_status) = analyses.body_abi(module, target, i);
+        let suffix = abi.suffix(has_status);
+        let linkage = format!("{body_base}{suffix}");
         let scope = node(subprogram(linkage));
         let fallback = node(Metadata::Location {
             line: 0,
@@ -440,7 +438,7 @@ pub(super) fn debug_plan(
                     })
                 });
         }
-        let wrapper = if has_status && !ok {
+        let wrapper = if suffix.is_empty() {
             None
         } else {
             let wrapper = node(subprogram(base.to_owned()));
