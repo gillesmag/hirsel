@@ -96,7 +96,7 @@ static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
 
 pub(crate) struct LangUnit {
     hooks: &'static SchedulerHooks,
-    pub(crate) ctx: Box<UnitCtx>,
+    pub(crate) ctx: UnitCtx,
     pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
     sends: Map<u32, *mut SendWait>,
     charges: Option<Box<UnitCharges>>,
@@ -115,7 +115,7 @@ pub(crate) struct LangUnit {
     pumping: bool,
     /// A replaying unit's helpers, unstarted until their recorded end take.
     #[cfg(feature = "record")]
-    unstarted: Map<usize, (Box<UnitCtx>, JoinTerms)>,
+    unstarted: Map<usize, (UnitCtx, JoinTerms)>,
     /// The host files of the context that bound the unit's recording, whose
     /// run's `Secret`s an arriving one joins on replay.
     #[cfg(feature = "record")]
@@ -155,7 +155,7 @@ impl LangUnit {
         unsafe { ((*unit).hooks.drop_root)(unit) }
     }
 
-    fn new(ctx: Box<UnitCtx>, helper: Option<Arc<HelperShared>>) -> Box<Self> {
+    fn new(ctx: UnitCtx, helper: Option<Arc<HelperShared>>) -> Box<Self> {
         Box::new(LangUnit {
             hooks: &SCHEDULER_HOOKS,
             ctx,
@@ -182,7 +182,7 @@ impl LangUnit {
 
 /// A root unit, made at the first unit operation of a run that is not a helper.
 pub(crate) fn root_unit(readies: &Arc<Readies>) -> *mut LangUnit {
-    let unit = LangUnit::new(Box::new(UnitCtx::unfunded()), None);
+    let unit = LangUnit::new(UnitCtx::unfunded(), None);
     unit.attach(readies);
     Box::into_raw(unit)
 }

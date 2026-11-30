@@ -197,11 +197,11 @@ impl UnitCtx {
             charges,
             state: HState::Running,
         }));
-        (k, self.child_for_join(k))
+        (k, Box::new(self.child_for_join(k)))
     }
 
     /// Create a helper whose parent already owns a stable join slot.
-    pub fn child_for_join(&mut self, k: usize) -> Box<UnitCtx> {
+    pub fn child_for_join(&mut self, k: usize) -> UnitCtx {
         let spawn = self.next_spawn;
         self.next_spawn += 1;
         #[cfg(feature = "unit-check")]
@@ -211,7 +211,7 @@ impl UnitCtx {
             let _ = spawn;
             String::new()
         };
-        let mut h = Box::new(UnitCtx::blank(label));
+        let mut h = UnitCtx::blank(label);
         h.helper = Some(HelperInfo {
             k,
             cell_res: None,
@@ -257,9 +257,9 @@ impl UnitCtx {
     /// together. A discarded arrival drops both without touching its parent.
     /// # Safety
     /// The parent pins the join designated at spawn until this result is taken.
-    pub unsafe fn end_join(mut self: Box<Self>, result: Box<dyn JoinResult>) -> NonNull<UnitCtx> {
+    pub unsafe fn end_join(mut self, result: Box<dyn JoinResult>) -> NonNull<UnitCtx> {
         self.helper.as_mut().unwrap().ret = HelperResult::Join(result);
-        self.publish_end()
+        Box::new(self).publish_end()
     }
 
     fn publish_end(self: Box<Self>) -> NonNull<UnitCtx> {

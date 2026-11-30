@@ -38,7 +38,7 @@ pub(super) unsafe fn spawn_args(
 pub(super) unsafe fn spawn(
     u: &mut LangUnit,
     k: usize,
-    hctx: Box<UnitCtx>,
+    hctx: UnitCtx,
     terms: JoinTerms,
     args: Result<Vec<u8>, &'static str>,
     x: (*const u8, &[[u64; 4]]),
@@ -244,16 +244,15 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
         .unstarted
         .remove(&key)
         .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"UnitLedger"));
-    let helper = (&*hctx as *const UnitCtx).addr();
     // SAFETY: this Unit owns the pending join in its unstarted table.
-    unsafe {
+    let helper = unsafe {
         hctx.end_join(Box::new(JoinOutcome {
             ended,
             terms,
             value: ret,
         }))
     };
-    if !u.ctx.admit_end(helper) {
+    if !u.ctx.admit_end(helper.as_ptr().addr()) {
         tape::refuse_take(Some(group), "a helper end that was not published");
         return false;
     }
@@ -293,7 +292,7 @@ pub(crate) unsafe fn start_helper(
     let pool = unsafe { (*context).current.payer().helper_pool() };
     let start = helper_job(
         pool,
-        hctx,
+        *hctx,
         data,
         None,
         entry.x.bytes,

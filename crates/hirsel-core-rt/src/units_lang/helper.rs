@@ -16,7 +16,7 @@ pub(crate) struct Helper {
 
 pub(crate) struct Launch {
     pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
-    hctx: Box<UnitCtx>,
+    hctx: UnitCtx,
     data: Vec<u8>,
     sockets: Option<CrossingSockets>,
     xb: u64,
@@ -47,7 +47,7 @@ unsafe impl Send for HelperJob {}
 #[allow(clippy::too_many_arguments)]
 pub(super) fn helper_job(
     pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
-    hctx: Box<UnitCtx>,
+    hctx: UnitCtx,
     data: Vec<u8>,
     sockets: Option<CrossingSockets>,
     xb: u64,
@@ -358,7 +358,7 @@ fn helper_end(helper: Helper, mut context: Context) {
         // reproduces the end independently at its recorded take.
         #[cfg(feature = "record")]
         if tape_group_replaying {
-            ctx.end_helper(Some(ret), false);
+            Box::new(ctx).end_helper(Some(ret), false);
             return;
         }
         // SAFETY: the parent keeps its join slot until this end is taken.
