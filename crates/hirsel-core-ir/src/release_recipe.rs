@@ -826,7 +826,12 @@ mod tests {
             },
         };
         // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x09\0\x05\0\x01\x04main\0\0\x0fapp@1/main/main\0\0".to_vec();
+        let mut bytes = b"HIRRECIP\0\x09\0".to_vec();
+        let normal_form = bytes.len();
+        bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
+        bytes.extend_from_slice(b"\x01\x04main\0");
+        let tag = bytes.len();
+        bytes.extend_from_slice(b"\0\x0fapp@1/main/main\0\0");
         bytes.extend_from_slice(&[1; 32]);
         bytes.extend_from_slice(&[11; 32]);
         bytes.push(1);
@@ -860,6 +865,14 @@ mod tests {
         let decode = |bytes: &[u8]| Recipe::decode(bytes, &Debit::unlimited());
         assert_eq!(recipe.encode(), bytes);
         assert_eq!(decode(&bytes), Ok(recipe.clone()));
+        let mut obsolete_body = bytes.clone();
+        obsolete_body[normal_form..normal_form + 2].copy_from_slice(&5u16.to_le_bytes());
+        assert_eq!(
+            decode(&obsolete_body),
+            Err(DecodeError::Unsupported(
+                "recipe normal-form version. Republish from source"
+            ))
+        );
 
         // Change only the Serve role data. Independently encode each private
         // member to catch field reordering as well as a dropped address.
@@ -886,7 +899,6 @@ mod tests {
             placement.extend_from_slice(&[0, 0]);
             placement.extend_from_slice(&[address; 32]);
         }
-        let tag = b"HIRRECIP\0\x09\0\x05\0\x01\x04main\0".len();
         let mut placed_bytes = bytes.clone();
         placed_bytes.splice(tag..=tag, placement);
         assert_eq!(placed.encode(), placed_bytes);

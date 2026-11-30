@@ -1,5 +1,13 @@
 use super::*;
 
+pub(super) const BODY_MAGIC: &[u8] = &{
+    let mut header = *b"HIRBODY\0\0\0";
+    let [lo, hi] = VERSION.to_le_bytes();
+    header[8] = lo;
+    header[9] = hi;
+    header
+};
+
 pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) bytes: Vec<u8>,
     pub(super) module: &'order mut ModuleOrder<'m>,
