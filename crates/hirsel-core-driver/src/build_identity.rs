@@ -324,12 +324,12 @@ mod assembly_environment {
         let code = CodeStore::new(dir.path().join("code"));
         let mut options = native_options(Backend::Llvm, dir.path());
         options.optimize = true;
-        let assemble = |status, standalone| {
+        let assemble = |status, options: &NativeOptions, standalone| {
             let source = format!(
                 "fn apply[T: plain](x: T, f: fn(T) -> T) -> T {{ f(x) }}\n\
                 fn id(x: u8) -> u8 {{ x }}\npub fn main() -> Result[(), Exit] {{ Error(Exit(status: apply({status}u8, id))) }}"
             );
-            let release = build_identity::publish(&source, dir.path(), &options, &code);
+            let release = build_identity::publish(&source, dir.path(), options, &code);
             let release = Publication::open(
                 &code,
                 release.root,
@@ -338,9 +338,9 @@ mod assembly_environment {
             .unwrap();
             crate::callable_variants::PREPARE_CALLS.set(0);
             let product = if standalone {
-                release.assemble(&options, Default::default())
+                release.assemble(options, Default::default())
             } else {
-                release.assemble_image(&options, Default::default(), None)
+                release.assemble_image(options, Default::default(), None)
             }
             .unwrap();
             let calls = crate::callable_variants::PREPARE_CALLS.get();
@@ -350,9 +350,16 @@ mod assembly_environment {
             );
             (product, calls)
         };
-        let (prepared, cold_work) = assemble(7, true);
+        let (prepared, cold_work) = assemble(7, &options, true);
         assert!(prepared.linked && cold_work > 0 && prepared.private_variants > 0);
-        let (first, host_work) = assemble(7, false);
+        let (shared, host_work) = assemble(7, &options, false);
+        assert_eq!(shared.identity, prepared.identity);
+        assert_eq!((host_work, shared.compiled, shared.linked), (0, 0, false));
+        assert_eq!(shared.private_variants, prepared.private_variants);
+
+        let mut relink = options.clone();
+        relink.stack_reserve += 1024 * 1024;
+        let (first, host_work) = assemble(7, &relink, false);
         assert_ne!(first.identity, prepared.identity);
         assert!(first.linked);
         assert_eq!((host_work, first.compiled), (0, 0));
@@ -372,11 +379,11 @@ mod assembly_environment {
             }
         }
         assert!(removed > 0);
-        let (repeat, warm_work) = assemble(7, false);
+        let (repeat, warm_work) = assemble(7, &relink, false);
         assert_eq!(repeat.private_variants, prepared.private_variants);
         assert_eq!(repeat.identity, first.identity);
         assert_eq!((warm_work, repeat.compiled, repeat.linked), (0, 0, false));
-        let (edited, edit_work) = assemble(8, false);
+        let (edited, edit_work) = assemble(8, &relink, false);
         assert_ne!(edited.identity, first.identity);
         assert!(edited.linked && edit_work > 0);
     }
