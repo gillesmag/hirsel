@@ -15,6 +15,7 @@ mod functions {
     pub(super) use crate::crc32c::*;
     pub(super) use crate::cred::*;
     pub(super) use crate::data_decode::*;
+    pub(super) use crate::destination::*;
     pub(super) use crate::env::*;
     pub(super) use crate::exec::narrow::*;
     pub(super) use crate::exec_runtime::*;
