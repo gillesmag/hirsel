@@ -3,6 +3,8 @@
 //! names. A Place under a launcher asks it over the inherited channel, since the
 //! launcher owns libc's resolver. An Apple app embeds the runtime and has no
 //! launcher, so it asks libc in-process. A raw executable has no resolver.
+//! Only the embedding library holds the in-process lookup: a standalone Place
+//! image never links libc's resolver.
 use hirsel_core_net::resolver::{Answer, Binding};
 use std::{
     io,
@@ -16,7 +18,7 @@ use hirsel_core_net::resolver::{Client, INSTANCE_ENV, Query, SLOT, invalid};
 enum Source {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Launcher(Client),
-    #[cfg(target_vendor = "apple")]
+    #[cfg(all(target_vendor = "apple", not(feature = "standalone")))]
     InProcess,
 }
 
@@ -31,6 +33,7 @@ impl Resolver {
     }
 
     /// The runtime embedded in an app process, which no launcher started.
+    #[cfg(not(feature = "standalone"))]
     pub(crate) fn embedded() -> Self {
         #[cfg(target_vendor = "apple")]
         return Self(Some(Source::InProcess));
@@ -83,7 +86,7 @@ impl Resolver {
                 stream.set_nonblocking(true)?;
                 Ok(stream)
             })),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(all(target_vendor = "apple", not(feature = "standalone")))]
             Source::InProcess => None,
         }
     }
@@ -94,26 +97,28 @@ impl Resolver {
         Some(move |name: &str, capacity: usize| match source {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Source::Launcher(client) => client.lookup(Query::Net(name, capacity)),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(all(target_vendor = "apple", not(feature = "standalone")))]
             Source::InProcess => in_process(name, capacity),
         })
     }
 
     /// The STS endpoint of a bound `Cred` source. A launcher takes the endpoint
     /// from the source it bound, and an embedded runtime resolves `host`.
-    #[cfg_attr(target_os = "linux", expect(unused_variables))]
-    #[cfg_attr(target_os = "ios", expect(unused_variables))]
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "ios", feature = "standalone"),
+        expect(unused_variables)
+    )]
     pub(crate) fn sts(&self, host: &str, binding: &Binding) -> Option<Answer> {
         Some(match self.0.as_ref()? {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Source::Launcher(client) => client.lookup(Query::Sts(binding)),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(all(target_vendor = "apple", not(feature = "standalone")))]
             Source::InProcess => in_process(host, usize::MAX),
         })
     }
 }
 
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", not(feature = "standalone")))]
 fn in_process(name: &str, capacity: usize) -> Answer {
     use hirsel_core_net::resolver::{Failure, getaddrinfo};
     let name = std::ffi::CString::new(name).map_err(|_| Failure::Resolver(libc::EAI_NONAME))?;
