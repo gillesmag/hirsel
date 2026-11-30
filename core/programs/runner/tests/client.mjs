@@ -1691,7 +1691,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome'];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome','corpus_call_routes'];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

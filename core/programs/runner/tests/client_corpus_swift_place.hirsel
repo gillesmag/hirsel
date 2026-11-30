@@ -48,8 +48,9 @@ fn swift_emit(mut tx: EventTx, h: SwiftTables, _caller: Caller, take value: u64)
 
 fn swift_room(_tx: store.Tx, h: SwiftTables, _caller: Caller, take _arg: ()) -> Result[Answer[
     Grant], Capacity] {
-    let Answer(value: _, covers: take covers) = table_answer("rows", h.rows, Unbounded, Unbounded)?
-    Ok(Answer(value: Join, covers: take covers))
+    let Answer(value: _, covers: take room_ranges) = table_answer("rows", h.rows, Unbounded,
+        Unbounded)?
+    Ok(Answer(value: Join, covers: take room_ranges))
 }
 
 fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterError] {
@@ -87,6 +88,8 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
     launch_server(argv, clock, code.describe(swift_place), code.describe(swift_schema),
         scoped fn() -> Result[(), Exit] waits {
         let mut session = wire_defaults(65536u64, std.http_origin.native_origin())
+        session.n_relay = option.unwrap(room_relay_bytes(session.room_policy, 4u64, 1u64, 2u32,
+            1024u64))
         session.n_pool = 4194304u64
         session.socket.max_frame = 65536u64
         let settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(backing: temp_backing(root),
@@ -97,7 +100,10 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
             random, stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(
             swift_bind), 8192u64, DEFAULT_STEPS)), grants: Some(ingress_fixture.bind_grants()),
             triggers: None, idle: None)
-        let allowance = result.unwrap(operate_bytes(settings)) + SWIFT_CORPUS_BYTES + 67108864u64
+        let allowance = match operate_bytes(settings) {
+            Ok(n) => n + SWIFT_CORPUS_BYTES + 67108864u64,
+            Error(take issue) => fail(start_text(issue)),
+        }
         let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
         let (watch, watching): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(
             1u64)

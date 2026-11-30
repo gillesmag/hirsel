@@ -65,7 +65,7 @@ extension Peer {
     mutating func call(_ item: CallItem) throws -> (CallItem, Data) {
         let id = try u64.encode(nextCall)
         nextCall += 1
-        _ = try input(.host(.call(id, memoryPlace.entries[Int(item.slot)].want, item.arg, item.deadline_ms)))
+        _ = try input(.host(.call(id, place.entries[Int(item.slot)].want, item.arg, item.deadline_ms)))
         guard case let .call(items, local)? = sends.last, local.isEmpty, let sent = items.last else {
             throw LawFailure("Call missing")
         }
@@ -248,6 +248,84 @@ func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
 
 func key(_ nonce: UInt64, _ position: UInt64) -> String { "\(nonce):\(position)" }
 
+private struct CallRoute: Decodable {
+    let kind: String
+    let recovery: String?
+    let wire: String
+    let position: UInt64?
+    let loss: UInt32?
+    let reconnect: String?
+    let reply: String?
+    let end: String?
+
+    func entry(_ slot: Int) throws -> EntryValidation {
+        let mode: Recovery?
+        switch recovery {
+        case nil: mode = nil
+        case "Recovered": mode = .recovered
+        case "Unrecovered": mode = .unrecovered
+        case "Participating": mode = .participating
+        default: throw LawFailure("unknown recovery mode")
+        }
+        return EntryValidation(want: Want(identity: Data([UInt8(slot)]), args_fp: 1, result_fp: 2, recovery: mode),
+                               arguments: { _ in }, result: { _ in }, slots: [], kind: kind == "granted" ? .granted : .call)
+    }
+}
+
+func callRoutes(_ file: URL) throws {
+    let routes = try JSONDecoder().decode([CallRoute].self, from: Data(contentsOf: file))
+    let entries = try routes.enumerated().map { try $0.element.entry($0.offset) }
+    var peer = Peer(place: PlaceConfiguration(digest: digest, target: "corpus", allowance: 1_048_576, entries: entries))
+    try peer.open()
+    var streamID: StreamId?
+    for (slot, route) in routes.enumerated() {
+        let id = Data([UInt8(slot)])
+        _ = try peer.input(.host(.call(id, entries[slot].want, id, 1000)))
+        guard let sent = peer.sends.popLast(), case let .call(stream, local) = sent else {
+            throw LawFailure("missing call for \(route.kind)")
+        }
+        let outcome: Outcome = route.reply == "InDoubt" ? .inDoubt : .returned(id)
+        let reply: Frame
+        switch route.wire {
+        case "CallItem":
+            guard let item = stream.first, stream.count == 1, local.isEmpty else {
+                throw LawFailure("\(route.kind) must use CallItem")
+            }
+            streamID = streamID ?? item.stream
+            try require(item.slot == UInt32(slot) && item.stream == streamID && item.p == route.position &&
+                        item.arg == id, "wrong stream, position or arguments for \(route.kind)")
+            reply = .batch(1, [], [Done(stream: item.stream, p: item.p, outcome: outcome)], [])
+        case "LocalItem":
+            guard let item = local.first, local.count == 1, stream.isEmpty else { throw LawFailure("missing LocalItem") }
+            try require(item.slot == UInt32(slot) && item.arg == id, "wrong local slot or arguments")
+            reply = .batch(1, [], [], [LocalDone(id: item.id, outcome: outcome)])
+        default: throw LawFailure("unknown wire list")
+        }
+        if let code = route.loss {
+            _ = try peer.input(.lost(peer.attempt, code))
+            guard case let .gap(gap) = try peer.page() else { throw LawFailure("missing transport gap") }
+            try peer.open(reconnecting: true)
+            if route.reconnect == "LocallyUnknown" {
+                try require(gap.fates == [Fate(intent: id, outcome: .locallyUnknown)] && peer.sends.isEmpty,
+                            "granted call could run twice")
+                continue
+            }
+            try require(route.reconnect == "resend" && gap.fates.isEmpty && peer.sends == [sent],
+                        "compute retry changed its identity, position or arguments")
+            peer.sends.removeAll()
+        }
+        _ = try peer.input(.received(peer.attempt, reply))
+        let unit = try peer.page()
+        if route.end == "Incompatible" {
+            let rejected = PublishedEnd(reason: .malformed, fates: [Fate(intent: id, outcome: .locallyUnknown)])
+            try require(peer.state.isEnded && unit == .ended(rejected), "wire InDoubt published a granted Fate")
+        } else {
+            guard case let .batch(batch) = unit else { throw LawFailure("missing call publication") }
+            try require(batch.fates == [Fate(intent: id, outcome: .runner(outcome, 1))], "wrong call fate")
+        }
+    }
+}
+
 func cutDigest(_ image: [Data: Data]) -> String {
     var hash = SHA256()
     func field(_ bytes: Data) {
@@ -416,6 +494,8 @@ struct ClientCorpus {
         }
         try malformedAndBudget()
         print("PASS malformed_peers and budgeted_pull")
+        try callRoutes(URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-call-routes.json"))
+        print("PASS compute, granted, recovered, unrecovered and participating call routes")
         try crashAtSend()
         try crashedProcess()
         print("PASS crash_at_send memory profile")

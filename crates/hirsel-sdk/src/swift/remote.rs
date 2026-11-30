@@ -195,6 +195,7 @@ pub(super) fn render_place(manifest: &Value, identity: &str) -> Result<String, E
         }
         write!(swift, "        ]")?;
         match codec::text(&entry["kind"])? {
+            "granted" => write!(swift, ", kind: .granted")?,
             "query" => write!(swift, ", kind: .query")?,
             "event" => write!(
                 swift,

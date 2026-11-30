@@ -243,7 +243,7 @@ public struct ClientState: Sendable {
             guard let open, phase != .ended else { return (nil, .closed) }
             switch command {
             case let .call(id, want, argument, deadline):
-                guard let entry = entryIndex(want), place.entries[entry].kind == .call,
+                guard let entry = entryIndex(want), place.entries[entry].kind.acceptsCall,
                       !intents.contains(where: { $0.id == id }), deadline > 0
                 else { return (nil, .malformed) }
                 let bytes = intents.reduce(UInt64(argument.count + id.count)) {
@@ -255,7 +255,7 @@ public struct ClientState: Sendable {
                 intents.append(Intent(id: id, order: nextIntent, entry: entry, argument: argument, deadline: deadline))
                 nextIntent += 1
             case let .subscribe(handle, want, argument):
-                guard let entry = entryIndex(want), place.entries[entry].kind != .call,
+                guard let entry = entryIndex(want), !place.entries[entry].kind.acceptsCall,
                       !subscriptions.contains(where: { $0.handle == handle })
                 else { return (nil, .malformed) }
                 let bytes = subscriptions.reduce(UInt64(argument.count)) { $0 + UInt64($1.arguments.count) }
@@ -447,16 +447,17 @@ public struct ClientState: Sendable {
             let intent = intents[index]
             // A previously sent intent is retried only by the loss transition.
             guard !intent.sent else { continue }
-            let stored = place.entries[intent.entry].want.recovery == .recovered
+            let recovery = place.entries[intent.entry].want.recovery
+            let usesStream = recovery == nil || recovery == .recovered
             let slot: UInt32
             switch entries[intent.entry] {
             case let .ready(value): slot = value
-            case let .resolve(value, _) where stored && intent.position != nil: slot = value
+            case let .resolve(value, _) where recovery == .recovered && intent.position != nil: slot = value
             default:
                 fates.append(refuse(index, "NoEntry"))
                 continue
             }
-            let cost = UInt64((stored ? 36 : 20) + intent.argument.count)
+            let cost = UInt64((usesStream ? 36 : 20) + intent.argument.count)
             guard cost + UInt64(frameHeader) <= UInt64(frameLimit) else {
                 fates.append(refuse(index, "FrameTooLarge"))
                 continue
@@ -470,7 +471,7 @@ public struct ClientState: Sendable {
                 break
             }
             let frame: Frame
-            if stored {
+            if usesStream {
                 let id: UInt64
                 if let previous = intent.lane {
                     id = previous
@@ -528,6 +529,7 @@ public struct ClientState: Sendable {
                   let index = intents.firstIndex(where: { $0.lane == id && $0.position == done.p && $0.sent && !$0.settling })
             else { throw HirselCodecError.invalidTag }
             let intent = intents[index]
+            let recorded = place.entries[intent.entry].want.recovery == .recovered
             try validate(done.outcome, intent.entry, stored: true)
             switch done.outcome {
             case .refused(.requestMismatch), .refused(.historyUnavailable):
@@ -535,10 +537,11 @@ public struct ClientState: Sendable {
             case .refused:
                 lanes[id]?.occupied = false
             default:
-                if done.p == .max {
+                if recorded && done.p == .max {
                     lanes.removeValue(forKey: id)
                 } else {
-                    lanes[id]?.position = done.p + 1
+                    // Compute and granted calls use the position as a reply label only.
+                    if recorded { lanes[id]?.position = done.p + 1 }
                     lanes[id]?.occupied = false
                 }
             }
@@ -713,7 +716,7 @@ public struct ClientState: Sendable {
         phase = .offline
         entries.removeAll()
         let affected = invalidate(&effects)
-        let fates = unknownFates(localOnly: true)
+        let fates = unknownFates(nonReplayableOnly: true)
         for index in intents.indices where !intents[index].settling {
             intents[index].retrying = intents[index].position != nil
             intents[index].sent = false
@@ -723,11 +726,14 @@ public struct ClientState: Sendable {
         try enqueue(.gap(gap), 0, fates.count, fates, &effects)
     }
 
-    private mutating func unknownFates(localOnly: Bool = false, includeQueued: Bool = false) -> [Fate] {
+    private mutating func unknownFates(nonReplayableOnly: Bool = false, includeQueued: Bool = false) -> [Fate] {
         var fates: [Fate] = []
         for index in intents.indices where !intents[index].settling {
             let intent = intents[index]
-            if localOnly && intent.lane != nil { continue }
+            if nonReplayableOnly, let lane = intent.lane {
+                guard place.entries[intent.entry].kind == .granted else { continue }
+                lanes[lane]?.occupied = false
+            }
             let unknown = intent.sent || intent.position != nil
             if !unknown && !includeQueued { continue }
             intents[index].settling = true

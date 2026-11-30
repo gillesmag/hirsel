@@ -266,7 +266,7 @@ public actor RemoteSession {
             } catch TransportFailure.closed(let code, let fromPeer) {
                 await self?.lost(id, code, fromPeer: fromPeer)
             } catch {
-                await self?.lost(id, 1007, fromPeer: false)
+                await self?.lost(id, 1006, fromPeer: false)
             }
         }
     }

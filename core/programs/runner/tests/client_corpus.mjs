@@ -328,6 +328,68 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
     if(unsupported[test.name])continue;
     out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };
   }
+  out.corpus_call_routes = async () => {
+    const routes = JSON.parse(await readFile(new URL('./client-call-routes.json', import.meta.url), 'utf8'));
+    const wants = routes.map(({recovery}, slot) => ({
+      identity: bytes(slot), args_fp: 1n, result_fp: 2n,
+      recovery: recovery ? {tag: 'Some', value: {tag: recovery}} : {tag: 'None'},
+    }));
+    const h = await setup(undefined, {wants, kinds: routes.map(row => row.kind), prepare(server) {
+      server.placed = false;
+      server.onHello = (socket, hello) => hello.values[1].forEach((_, slot) =>
+        server.emit(socket, {tag: 'Placed', value: {tag: 'Ready', value: slot}}));
+    }});
+    await ready(h);
+    const calls = () => h.server.sent.filter(frame => frame.tag === 'Call');
+    let stream;
+    for (const [slot, route] of routes.entries()) {
+      const before = calls().length;
+      let delivered;
+      h.client.call(wants[slot], bytes(slot), value => value).then(value => { delivered = value; });
+      await settle();
+      h.server.check();
+      assert.equal(calls().length, before + 1);
+      const [streamItems, localItems] = calls().at(-1).values;
+      const labeled = route.wire === 'CallItem';
+      assert.deepEqual([streamItems.length, localItems.length], labeled ? [1, 0] : [0, 1], route.kind);
+      const item = (labeled ? streamItems : localItems)[0];
+      assert.equal(item.slot, slot);
+      assert.deepEqual(item.arg, bytes(slot));
+      if (labeled) {
+        stream ??= item.stream;
+        assert.deepEqual(item.stream, stream);
+        assert.equal(item.p, BigInt(route.position));
+      }
+      if (route.loss) {
+        h.server.close(h.server.sockets.at(-1), route.loss);
+        await settle();
+        h.client.reconnect();
+        await settle();
+        await ready(h);
+        if (route.reconnect === 'LocallyUnknown') {
+          assert.deepEqual(delivered, {tag: 'LocallyUnknown'});
+          assert.equal(calls().length, before + 1, 'granted call was resent');
+          continue;
+        }
+        assert.equal(route.reconnect, 'resend');
+        assert.equal(calls().length, before + 2);
+        const [retry] = calls().at(-1).values[0];
+        assert.deepEqual([retry.stream, retry.p, retry.slot, retry.arg], [item.stream, item.p, slot, item.arg]);
+      }
+      const outcome = route.reply === 'Returned' ? returned(slot) : {tag: route.reply};
+      const done = labeled ? [{stream: item.stream, p: item.p, outcome}] : [];
+      const local = labeled ? [] : [{id: item.id, outcome}];
+      h.server.emit(h.server.sockets.at(-1), {tag: 'Batch', values: [1n, [], done, local]});
+      await settle();
+      if (route.end) {
+        assert.equal(h.client.state, route.end, 'wire InDoubt must end the session');
+        assert.notEqual(delivered?.tag, 'InDoubt', 'invalid peer outcome reached the caller');
+      } else {
+        assert.deepEqual(delivered, outcome);
+      }
+    }
+    h.server.check();
+  };
   // Bug: a client that publishes the valid part of a unit it then rejects. The peers here are
   // scripted, not Runner: Runner never sends these frames. A valid first group followed by a
   // Delta for a handle that holds no image publishes nothing of the unit: no content, no

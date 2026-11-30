@@ -1,0 +1,10 @@
+[
+  {"kind":"compute","recovery":null,"wire":"CallItem","position":0,"loss":1006,"reconnect":"resend","reply":"Returned"},
+  {"kind":"granted","recovery":null,"wire":"CallItem","position":0,"loss":1006,"reconnect":"LocallyUnknown"},
+  {"kind":"granted","recovery":null,"wire":"CallItem","position":0,"reply":"Returned"},
+  {"kind":"transact","recovery":"Recovered","wire":"CallItem","position":0,"reply":"Returned"},
+  {"kind":"compute","recovery":null,"wire":"CallItem","position":1,"reply":"Returned"},
+  {"kind":"transact","recovery":"Unrecovered","wire":"LocalItem","reply":"Returned"},
+  {"kind":"transact","recovery":"Participating","wire":"LocalItem","reply":"Returned"},
+  {"kind":"granted","recovery":null,"wire":"CallItem","position":1,"reply":"InDoubt","end":"Incompatible"}
+]

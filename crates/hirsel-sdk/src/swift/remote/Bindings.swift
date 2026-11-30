@@ -14,7 +14,9 @@ public struct SlotValidation: Sendable {
 
 public struct EntryValidation: Sendable {
     public enum Kind: Sendable, Equatable {
-        case call, query, event, room
+        case call, granted, query, event, room
+
+        var acceptsCall: Bool { self == .call || self == .granted }
     }
 
     public let want: Want

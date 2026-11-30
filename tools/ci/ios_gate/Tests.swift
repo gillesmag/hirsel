@@ -16,7 +16,8 @@ func withRuntime<Value>(_ grants: String = baseGrants,
     do {
         result = try await body(runtime)
     } catch {
-        try runtime.stop()
+        do { try runtime.stop() }
+        catch let stopError { throw GateFailure("\(error); stop also failed: \(stopError)") }
         throw error
     }
     try runtime.stop()
@@ -46,10 +47,11 @@ func call<A, R>(_ session: RemoteSession, _ binding: CallBinding<A, R>, _ args: 
                 deadline: UInt32 = 5_000) async throws -> R {
     let intent = Data(UUID().uuidString.utf8)
     try await session.submit(binding.command(intent, args, deadline: deadline))
-    guard case let .batch(batch) = try await nextUnit(session),
+    let unit = try await nextUnit(session)
+    guard case let .batch(batch) = unit,
           let fate = batch.fates.first, fate.intent == intent,
           case let .runner(.returned(bytes), _) = fate.outcome else {
-        throw GateFailure("call did not return a value")
+        throw GateFailure("call expected a returned Fate for \(intent), received \(unit)")
     }
     return try binding.result.decode(bytes)
 }
