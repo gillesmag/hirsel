@@ -164,13 +164,7 @@ pub fn open(f: Foreign[Codec]) waits {
         "pub fn open(f: Foreign[codec.Codec]) -> Option[foreign.Ptr[codec.Handle]]\npub fn close(f: Foreign[codec.Codec], take p: foreign.Ptr[codec.Handle]) waits\n",
     );
     law.write("codec/native.a", b"!<arch>\n");
-    PackageLaw::pass(law.run(&["check", "app", "--metrics", "metrics.json"]));
-    let metrics: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
-    assert_eq!(
-        metrics["image_selection"],
-        "image used: workspace dependencies"
-    );
+    PackageLaw::pass(law.run(&["check", "app"]));
 }
 
 #[test]

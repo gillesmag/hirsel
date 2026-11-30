@@ -326,7 +326,7 @@ impl DefinitionProduct {
             .get_body(self.record)?
             .filter(|body| body.ir_hash == self.ir_hash)
             .and_then(|body| match &source.reader {
-                Some(reader) => reader.decode(|| decode::<Module>(body.ir())),
+                Some(reader) => reader.decode_unrelocated(|| decode::<Module>(body.ir())),
                 None => decode::<Module>(body.ir()),
             });
         let Some(ir) = ir else {

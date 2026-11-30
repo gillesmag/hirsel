@@ -67,6 +67,8 @@ pub struct ModuleInput {
 /// An item of a module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ItemRef {
+    /// A library row's file in its image; a request's row's module here.
+    #[serde(with = "hirsel_core_ids::relocate::file")]
     pub module: u32,
     pub item: u32,
 }

@@ -212,17 +212,14 @@ impl Driver {
         let (sources, bytes_total) = checked::capture(&request, meter)?;
         let compiler = self.compiler.0;
         meter.finish("load/compiler identity");
-        let image = match &request.library {
-            LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(Arc::clone(i)),
-            _ => None,
-        };
+        let image = request.library.image();
         let prepared_image = self.take_prepared_library(image.as_deref());
         let image_directory = image.as_ref().map(|i| i.directory()).transpose()?;
 
         let resolution_inputs =
             checked::resolution_inputs(&request.inputs, image_directory.as_deref())?;
         let environment = reuse::environment(&resolution_inputs, compiler, self.schema_limits)?;
-        let produce = matches!(request.library, LibraryInput::Produce);
+        let produce = request.library.produces();
         let reachable_only = matches!(request.library, LibraryInput::ReachableImage(_));
         // The snapshot identifies sources by module, digest and manifest-relative name.
         let source_stamps: Vec<_> = sources
@@ -897,7 +894,10 @@ impl Driver {
             }
             result.capture_constant_constructor_types(&p);
             if produce && declarations_accepted {
-                result.library = Some(Arc::new(p.into_library()));
+                result.library = Some(Arc::new(match &image {
+                    Some(image) => p.into_own_library(&*image.toolchain().declarations()?),
+                    None => p.into_library(),
+                }));
             } else {
                 drop(p);
             }

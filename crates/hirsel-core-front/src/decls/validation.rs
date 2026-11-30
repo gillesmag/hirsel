@@ -11,6 +11,7 @@ pub struct ValidateHook {
     /// The attribute, which a refusal of the hook names.
     pub site: Site,
     /// The function's row, once its header is checked against the hook signature.
+    #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub function: Option<u32>,
 }
 impl TypeDecl {

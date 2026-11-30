@@ -181,7 +181,7 @@ pub fn with_lookup_key<R>(key: &(impl Serialize + ?Sized), f: impl FnOnce(&[u8])
     // Taken, not borrowed: a lookup inside `f` gets its own buffer.
     let mut bytes = KEY.take();
     bytes.clear();
-    encoding::write_compact(&mut bytes, key).expect("published lookup key encoding");
+    compose::write_key(&mut bytes, key).expect("published lookup key encoding");
     let result = f(&bytes);
     KEY.set(bytes);
     result
@@ -293,6 +293,8 @@ pub struct Reader {
     namespace: ContentHash,
     source: Arc<dyn Source>,
     bindings: Mutex<Bindings>,
+    /// A package image's numbering to its reader's (PKG §10), if it has one.
+    relocation: Option<Arc<dyn crate::relocate::Relocate>>,
 }
 thread_local! {
     static DECODING: std::cell::RefCell<Option<Arc<Reader>>> =
@@ -300,17 +302,12 @@ thread_local! {
 }
 impl Reader {
     pub fn new(namespace: ContentHash, source: Arc<dyn Source>) -> Arc<Self> {
-        Arc::new(Self {
-            namespace,
-            source,
-            bindings: Mutex::default(),
-        })
+        Self::relocating(namespace, source, None)
     }
     pub fn namespace(&self) -> ContentHash {
         self.namespace
     }
-    /// Run a decode whose published descriptors resolve to this reader's tables.
-    pub fn decode<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
+    fn bound<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
         struct Restore(Option<Arc<Reader>>);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -863,6 +860,7 @@ pub trait Publisher {
     ) -> io::Result<Map<K, V>>;
 }
 
+mod compose;
 #[cfg(test)]
 mod tests {
     use super::*;

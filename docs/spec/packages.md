@@ -1583,12 +1583,12 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
 | L43 | §7 | [Fresh checkout checks offline across a displaced floor][laws_selection] |
 | L44 | §7 | [Exported store contains exactly the effective workspace roots][laws_selection] |
-| L45 | §10 | [A second workspace selecting the same roots checks no dependency body][test_run_native] |
+| L45 | §10 | [A second workspace selecting the same roots checks no dependency body][package_image_native] |
 | L46 | §10 | [A displaced child rechecks its consumers and every package above them, and nothing else][laws_selection] |
-| L47 | §10 | [Composed and source checks agree on diagnostics, sites, descriptors, authority and R][test_run_native] |
-| L48 | §10 | [A name outside a package's bindings never changes its image][test_run_native] |
-| L49 | §10 | [Equal image bytes for one key on Linux x86-64, Linux arm64 and macOS arm64][test_run_native] |
-| L50 | §10, [CLI](cli.md#remote-cache) | [Received images: purpose trust, contributors and withdrawal][test_run_native] |
+| L47 | §10 | [Composed and source checks agree on diagnostics, sites, descriptors, authority and R][package_image_native] |
+| L48 | §10 | [A name outside a package's bindings never changes its image][package_image_native] |
+| L49 | §10 | [Equal image bytes for one key on Linux x86-64, Linux arm64 and macOS arm64][package_image_native] |
+| L50 | §10, [CLI](cli.md#remote-cache) | [Received images: purpose trust, contributors and withdrawal][package_image_native] |
 | L51 | §7 | [A closure archive restores a store that checks offline, under the specified key][laws_selection] |
 | L52 | §7 | [A damaged, over-bound, unpinned or foreign-lock closure archive installs nothing][laws_selection] |
 | L53 | §7 | [A workspace with no lock reports a cache skip][laws_selection] |
@@ -1605,5 +1605,6 @@ give the input bytes and expected results. Each law links to its fixture owner.
 [laws_update_audit]: ../../crates/hirsel-cli/src/package_add/laws_update_audit.rs
 [laws_workspace]: ../../crates/hirsel-cli/src/package_add/laws_workspace.rs
 [test_run_native]: ../../crates/hirsel-core-driver/src/test_run_native.rs
+[package_image_native]: ../../crates/hirsel-core-driver/src/package_image_native.rs
 [package_command_laws]: ../../crates/hirsel-driver-tests/tests/command/packages.rs
 [test_run_namespace_native]: ../../crates/hirsel-cli/src/test_run_namespace_native.rs

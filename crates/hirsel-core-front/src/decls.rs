@@ -168,7 +168,7 @@ pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
 use type_queries::kind_row;
-pub use type_queries::{collect_roots, copyable, kind};
+pub use type_queries::{Def, collect_roots, copyable, kind};
 pub use validation::{SourceMapRow, ValidateHook, ValidationHook};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -243,8 +243,10 @@ pub struct TypeDecl {
     /// (OWN-3, SEM-7), and a scoped argument is allowed (OWN-19).
     pub structural: bool,
     /// The function row of its `drop` block (FAIL-11), a body of this item.
+    #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub finalizer: Option<u32>,
     /// The function row of its `clone[..](x: T)` item (MEM-17), declared in any core module.
+    #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub clone_body: Option<u32>,
     /// `grant bytes n` (MEM-27): the limit its finalizer runs under; 0 if undeclared.
     pub grant: u64,
@@ -341,12 +343,6 @@ pub struct FnDecl {
     /// `Shape::clone`).
     #[serde(default)]
     pub clone_of: Option<DeclId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum Def {
-    Type(DeclId),
-    Fn(u32),
 }
 
 /// A check deferred until every summary exists.

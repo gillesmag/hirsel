@@ -113,69 +113,6 @@ fn bounded_numeric_package_artifacts() {
         .0
         .package
         .clone();
-    let dependency_image = |store: &str| {
-        let request = request("consumer", store);
-        crate::image::closure_image(
-            hirsel_compiler_id::IDENTITY,
-            &request,
-            &member,
-            true,
-            &mut Meter::new(false),
-        )
-        .unwrap()
-        .expect("checked dependency image")
-    };
-    let image = dependency_image("image");
-    let demand = image.demand(&helper).unwrap();
-    assert!(
-        !demand
-            .check
-            .template
-            .as_ref()
-            .unwrap()
-            .numeric_sites
-            .is_empty()
-    );
-    let warm = |store: &str, image: &Arc<CoreImage>| {
-        let mut r = request("consumer", store);
-        assert!(r.use_image(image.clone()).unwrap());
-        let product = check(r);
-        assert!(
-            product
-                .rechecked
-                .iter()
-                .all(|p| p.0.package.name != producer)
-        );
-        product
-    };
-    let main = std::fs::read_to_string(law.path("consumer/main.hirsel")).unwrap();
-    law.write(
-        "consumer/main.hirsel",
-        "pub fn first()->i8 { numbers.numbers.sum(numbers.numbers.Pair(left: 1i8,right: 2i8)) }",
-    );
-    let first = warm("warm", &image);
-    let root = Identity::plain(path("fixture.test/consumer@1/main/first"));
-    let units = first.units(vec![root.clone()], 256).unwrap();
-    let (module, f) = hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
-    assert_eq!(
-        hirsel_core_eval::run(&module, f, &[], 1 << 20).outcome,
-        hirsel_core_eval::Outcome::Returned(vec![3])
-    );
-    law.write("consumer/main.hirsel", &main);
-    assert_eq!(observe(&warm("warm", &image)), source);
-    law.write(
-        "consumer/main.hirsel",
-        format!("{main}\nfn hidden()->u8 {{ numbers.kernel.sum(1u8, 2u8) }}"),
-    );
-    let hidden = warm("warm", &image);
-    assert!(
-        hidden.diagnostics.iter().any(|d| d.rule == "PROG-2"
-            && d.declared.as_deref() == Some("package-visible definition")
-            && d.required.as_deref() == Some("public definition across package boundary")),
-        "{:?}",
-        hidden.diagnostics
-    );
-    law.write("consumer/main.hirsel", &main);
     let archive = law.fixture("producer", "consumer/producer.hpkg");
     let root = archive.split_whitespace().last().unwrap();
     let manifest = std::fs::read_to_string(law.path("consumer/hirsel.hcfg")).unwrap();
@@ -189,13 +126,79 @@ fn bounded_numeric_package_artifacts() {
     law.write("hirsel.hcfg", r#"pkg_v1.Workspace(members:["consumer"])"#);
     std::fs::rename(law.path("producer"), law.path("saved")).unwrap();
     assert_eq!(observe(&check(request("consumer", "archive"))), source);
-    assert_eq!(
-        observe(&warm(
-            "archive-image",
-            &dependency_image("archive-production")
-        )),
-        source
+    // The consumer over the producer's package image (PKG §10).
+    let composed = |store: &str| {
+        let meter = &mut Meter::new(false);
+        let mut r = Driver::prepare_package_product(
+            hirsel_compiler_id::IDENTITY,
+            request("consumer", store),
+            &law.path("toolchain"),
+            meter,
+            (false, crate::product::ProductLibraries::SourceTree),
+        )
+        .unwrap();
+        let used = crate::image::use_package_images(
+            hirsel_compiler_id::IDENTITY,
+            &mut r,
+            &member,
+            &law.path("images"),
+            meter,
+        )
+        .unwrap();
+        assert!(used, "the producer has a package image");
+        r
+    };
+    let warm = |store: &str| {
+        let product = check(composed(store));
+        assert!(
+            product
+                .rechecked
+                .iter()
+                .all(|p| p.0.package.name != producer)
+        );
+        product
+    };
+    let LibraryInput::Image(image) = composed("image").library else {
+        panic!("a composed request reads an image");
+    };
+    let demand = image.demand(&helper).unwrap();
+    assert!(
+        !demand
+            .check
+            .template
+            .as_ref()
+            .unwrap()
+            .numeric_sites
+            .is_empty()
     );
+    let main = std::fs::read_to_string(law.path("consumer/main.hirsel")).unwrap();
+    law.write(
+        "consumer/main.hirsel",
+        "pub fn first()->i8 { numbers.numbers.sum(numbers.numbers.Pair(left: 1i8,right: 2i8)) }",
+    );
+    let first = warm("warm");
+    let root = Identity::plain(path("fixture.test/consumer@1/main/first"));
+    let units = first.units(vec![root.clone()], 256).unwrap();
+    let (module, f) = hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
+    assert_eq!(
+        hirsel_core_eval::run(&module, f, &[], 1 << 20).outcome,
+        hirsel_core_eval::Outcome::Returned(vec![3])
+    );
+    law.write("consumer/main.hirsel", &main);
+    assert_eq!(observe(&warm("warm")), source);
+    law.write(
+        "consumer/main.hirsel",
+        format!("{main}\nfn hidden()->u8 {{ numbers.kernel.sum(1u8, 2u8) }}"),
+    );
+    let hidden = warm("warm");
+    assert!(
+        hidden.diagnostics.iter().any(|d| d.rule == "PROG-2"
+            && d.declared.as_deref() == Some("package-visible definition")
+            && d.required.as_deref() == Some("public definition across package boundary")),
+        "{:?}",
+        hidden.diagnostics
+    );
+    law.write("consumer/main.hirsel", &main);
     let audit: serde_json::Value =
         serde_json::from_str(&PackageLaw::pass(law.run(&["audit", "consumer", "--json"]))).unwrap();
     let card = audit["packages"]

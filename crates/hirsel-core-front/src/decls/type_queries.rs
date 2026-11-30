@@ -199,3 +199,10 @@ pub(super) fn declaration_region_params(t: &impl TyRead, decl: &TypeDecl) -> Vec
         })
         .collect()
 }
+
+/// What a definition declares: a type row or a function row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Def {
+    Type(DeclId),
+    Fn(#[serde(with = "hirsel_core_ids::relocate::function")] u32),
+}

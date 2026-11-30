@@ -233,7 +233,26 @@ impl<W: Write, const COMPACT: bool> ser::Serializer for &mut Encoder<W, COMPACT>
         self.serialize_u32(index)
     }
 
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _: &'static str, value: &T) -> Result {
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result {
+        if crate::relocate::is_active() {
+            // An ordinal is a `u32`: its fixed encoding is its four bytes.
+            let ordinal = || {
+                let mut bytes = [0u8; 4];
+                let mut rest = &mut bytes[..];
+                write_fixed(&mut rest, value)?;
+                if !rest.is_empty() {
+                    return Err(invalid("a row ordinal is not a u32").0);
+                }
+                Ok(u32::from_le_bytes(bytes))
+            };
+            if let Some(ordinal) = crate::relocate::relocated(name, ordinal) {
+                return self.serialize_u32(ordinal.map_err(Error)?);
+            }
+        }
         value.serialize(self)
     }
 
@@ -481,9 +500,18 @@ impl<'de, const COMPACT: bool> de::Deserializer<'de> for &mut Decoder<'de, COMPA
 
     fn deserialize_newtype_struct<V: de::Visitor<'de>>(
         self,
-        _: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value> {
+        if crate::relocate::is_active() {
+            let ordinal = crate::relocate::relocated(name, || {
+                u32::deserialize(&mut *self).map_err(|error| error.0)
+            });
+            if let Some(ordinal) = ordinal {
+                use de::IntoDeserializer;
+                return visitor.visit_newtype_struct(ordinal.map_err(Error)?.into_deserializer());
+            }
+        }
         visitor.visit_newtype_struct(self)
     }
 

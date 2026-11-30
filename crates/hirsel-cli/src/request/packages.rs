@@ -236,3 +236,37 @@ pub(super) fn selected(
     };
     Ok(selected.clone())
 }
+
+/// The request with its published packages read from their images (PKG §10),
+/// over the toolchain image; `None` when it selects no published package.
+pub(super) fn images(
+    request: &hirsel_core_driver::CheckRequest,
+    owner: &hirsel_core_ids::PackageId,
+    product: &Path,
+    libraries: hirsel_core_driver::product::ProductLibraries,
+    meter: &mut hirsel_core_driver::Meter,
+) -> std::io::Result<Option<hirsel_core_driver::CheckRequest>> {
+    let published = |package: &hirsel_core_resolve::PackageManifest| {
+        &package.package != owner && package.namespace.as_ref().is_some_and(|n| n.root.is_some())
+    };
+    if !request.inputs.packages.iter().any(published) {
+        return Ok(None);
+    }
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let mut composed = hirsel_core_driver::Driver::prepare_package_product(
+        compiler,
+        request.clone(),
+        product,
+        meter,
+        (false, libraries),
+    )?;
+    let store = hirsel_core_driver::store::collect::images()?;
+    Ok(hirsel_core_driver::image::use_package_images(
+        compiler,
+        &mut composed,
+        owner,
+        &store,
+        meter,
+    )?
+    .then_some(composed))
+}

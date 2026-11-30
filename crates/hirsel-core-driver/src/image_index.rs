@@ -373,7 +373,7 @@ fn encode_rows<'a, T: Serialize + 'a>(
 ) -> io::Result<Vec<Vec<u8>>> {
     rows.map(encode_row).collect()
 }
-/// A map's rows in key order: each is its key's lookup bytes followed by its
+/// A map's rows in key order: each is its key's bytes followed by its
 /// value's, with the key byte lengths and the values.
 fn map_rows<K: Ord + std::hash::Hash + Serialize, V: Serialize>(
     map: &Map<K, V>,
@@ -384,7 +384,10 @@ fn map_rows<K: Ord + std::hash::Hash + Serialize, V: Serialize>(
     let mut keys = Vec::with_capacity(entries.len());
     let mut values = Vec::with_capacity(entries.len());
     for (key, value) in entries {
-        let mut row = hirsel_core_ids::published::with_lookup_key(key, <[u8]>::to_vec);
+        // A row's key is in its image's numbering, as its value is: a package
+        // image's reader decodes both (PKG §10). The two encodings are equal
+        // for an image written in its own numbering.
+        let mut row = encode_row(key)?;
         keys.push(row.len());
         row.extend_from_slice(&encode_row(value)?);
         rows.push(row);

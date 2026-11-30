@@ -131,6 +131,185 @@ impl Library {
         })
     }
 }
+impl Library {
+    /// A package image's rows (PKG §10): this library holds only the checked
+    /// package's own (`Program::into_own_library`). Its types are listed with
+    /// the image's imports, by structure.
+    pub fn publish_own(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
+        Ok(Self {
+            has_test_functions: self.has_test_functions,
+            types: Arc::new(Types::default()),
+            decls: Arc::new(writer.table(&self.decls)?),
+            fns: Arc::new(writer.table(&self.fns)?),
+            constants: Arc::new(writer.table(&self.constants)?),
+            constant_parts: Arc::new(writer.table(&self.constant_parts)?),
+            constant_strings: Arc::new(writer.table(&self.constant_strings)?),
+            constant_ids: Arc::new(writer.table(&self.constant_ids)?),
+            paths: writer.map(&self.paths)?,
+            modules: self.modules,
+            definitions: Arc::new(writer.table(&self.definitions)?),
+            core_operations: Arc::new(writer.table(&self.core_operations)?),
+        })
+    }
+    /// How many rows of each ordinal kind this library has.
+    pub fn ordinal_rows(&self) -> [(hirsel_core_ids::relocate::Kind, u32); 5] {
+        use hirsel_core_ids::relocate::Kind;
+        [
+            (Kind::Decl, self.decls.len() as u32),
+            (Kind::Function, self.fns.len() as u32),
+            (Kind::Constant, self.constants.len() as u32),
+            (Kind::ConstantPart, self.constant_parts.len() as u32),
+            (Kind::ConstantString, self.constant_strings.len() as u32),
+        ]
+    }
+    /// Append a package image's own rows, read in this library's numbering.
+    /// `constant` maps a constant row of the image to its row here: the
+    /// per-definition constant rows are bare ordinals.
+    pub fn import(
+        &mut self,
+        image: &Library,
+        constant: &dyn Fn(u32) -> std::io::Result<u32>,
+    ) -> std::io::Result<()> {
+        fn extend<T: Clone>(rows: &mut Arc<Table<T>>, image: &Table<T>) {
+            Arc::make_mut(rows).extend(image.iter().cloned());
+        }
+        self.has_test_functions |= image.has_test_functions;
+        extend(&mut self.decls, &image.decls);
+        extend(&mut self.fns, &image.fns);
+        extend(&mut self.constants, &image.constants);
+        extend(&mut self.constant_parts, &image.constant_parts);
+        extend(&mut self.constant_strings, &image.constant_strings);
+        for row in image.constant_ids.iter() {
+            Arc::make_mut(&mut self.constant_ids).push(row.map(constant).transpose()?);
+        }
+        for (path, def) in image.paths.iter() {
+            self.paths.insert(path.clone(), *def);
+        }
+        self.modules += image.modules;
+        extend(&mut self.definitions, &image.definitions);
+        extend(&mut self.core_operations, &image.core_operations);
+        Ok(())
+    }
+    /// Make the imported rows part of the prefix a request appends to, as
+    /// `NameIndex::seal`.
+    pub fn seal(&mut self, namespace: hirsel_core_ids::ContentHash, table: &mut u32) {
+        let mut next = || {
+            *table += 1;
+            *table - 1
+        };
+        fn seal<T: Clone + Serialize + Send + Sync + 'static>(
+            rows: &mut Arc<Table<T>>,
+            namespace: hirsel_core_ids::ContentHash,
+            table: u32,
+        ) {
+            *rows = Arc::new(rows.seal(namespace, table, false));
+        }
+        seal(&mut self.decls, namespace, next());
+        seal(&mut self.fns, namespace, next());
+        seal(&mut self.constants, namespace, next());
+        seal(&mut self.constant_parts, namespace, next());
+        seal(&mut self.constant_strings, namespace, next());
+        seal(&mut self.constant_ids, namespace, next());
+        self.paths = self.paths.seal(namespace, next());
+        seal(&mut self.definitions, namespace, next());
+        seal(&mut self.core_operations, namespace, next());
+    }
+}
+impl Program<'_> {
+    /// The rows this program appended to its library, for the package image
+    /// of the one package it checked (PKG §10). A constant value that names
+    /// a child image's part or string rows takes its own copy of them: those
+    /// rows have no identity another image could name them by. `shared` is the
+    /// toolchain image's library, whose rows every image numbers alike.
+    pub fn into_own_library(mut self, shared: &Library) -> Library {
+        let mut copies = Copies {
+            parts: shared.constant_parts.len() as u32,
+            strings: shared.constant_strings.len() as u32,
+            copied_parts: Default::default(),
+            copied_strings: Default::default(),
+        };
+        for part in self.constant_parts.base_len()..self.constant_parts.len() {
+            let value = self.constant_parts[part];
+            self.constant_parts[part] = copies.own(&mut self, value);
+        }
+        for constant in self.constants.base_len()..self.constants.len() {
+            if let Some(value) = self.constants[constant].value {
+                self.constants[constant].value = Some(copies.own(&mut self, value));
+            }
+            if let Some(mut targets) = self.constants[constant].targets {
+                for value in &mut targets {
+                    *value = copies.own(&mut self, *value);
+                }
+                self.constants[constant].targets = Some(targets);
+            }
+        }
+        Library {
+            has_test_functions: self.has_test_functions,
+            paths: self.own_paths().map(|(p, d)| (p.clone(), d)).collect(),
+            types: Arc::new(self.types),
+            decls: Arc::new(self.decls.own.into()),
+            fns: Arc::new(self.fns.own.into()),
+            constants: Arc::new(self.constants.own.into()),
+            constant_parts: Arc::new(self.constant_parts.own.into()),
+            constant_strings: Arc::new(self.constant_strings.own.into()),
+            constant_ids: Arc::new(self.constant_ids.own.into()),
+            modules: self.modules.len(),
+            definitions: Arc::new(self.by_definition.own.into()),
+            core_operations: Arc::new(self.core_operations.own.into()),
+        }
+    }
+}
+struct Copies {
+    /// The toolchain's part and string rows end here.
+    parts: u32,
+    strings: u32,
+    copied_parts: std::collections::BTreeMap<(u32, u32), u32>,
+    copied_strings: std::collections::BTreeMap<u32, u32>,
+}
+impl Copies {
+    fn own(&mut self, p: &mut Program<'_>, value: ConstValue) -> ConstValue {
+        let data = match value.data {
+            ConstData::StaticString(string)
+                if string >= self.strings && (string as usize) < p.constant_strings.base_len() =>
+            {
+                let own = *self.copied_strings.entry(string).or_insert_with(|| {
+                    let bytes = p.constant_strings[string as usize].clone();
+                    p.constant_strings.push(bytes);
+                    (p.constant_strings.len() - 1) as u32
+                });
+                ConstData::StaticString(own)
+            }
+            ConstData::Fields { start, len, case }
+                if len > 0
+                    && start >= self.parts
+                    && (start as usize) < p.constant_parts.base_len() =>
+            {
+                let own = match self.copied_parts.get(&(start, len)) {
+                    Some(&own) => own,
+                    None => {
+                        let rows: Vec<_> = (start..start + len)
+                            .map(|part| p.constant_parts[part as usize])
+                            .collect();
+                        let rows: Vec<_> = rows.into_iter().map(|row| self.own(p, row)).collect();
+                        let own = p.constant_parts.len() as u32;
+                        for row in rows {
+                            p.constant_parts.push(row);
+                        }
+                        self.copied_parts.insert((start, len), own);
+                        own
+                    }
+                };
+                ConstData::Fields {
+                    start: own,
+                    len,
+                    case,
+                }
+            }
+            data => data,
+        };
+        ConstValue { data, ..value }
+    }
+}
 impl Program<'_> {
     pub fn into_library(self) -> Library {
         let mut paths = self.library_paths.as_deref().cloned().unwrap_or_default();

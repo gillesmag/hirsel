@@ -698,16 +698,16 @@ fn run_compiler_request(
         } else if request.manifest.is_some()
             && !source_core
             && !source_std
-            && let Some(image) = hirsel_core_driver::image::closure_image(
-                hirsel_compiler_id::IDENTITY,
+            && let Some(composed) = packages::images(
                 &request,
                 owner,
-                command == "check",
+                &environment::core_product(core_product.clone())?,
+                ProductLibraries::for_request(source_tree, source_std),
                 &mut meter,
             )?
-            && request.use_image(image)?
         {
-            meter.result.image_selection = Some("image used: workspace dependencies".into());
+            request = composed;
+            meter.result.image_selection = Some("image used: package images".into());
         }
     }
     // The request's store keeps scratch; executables and request records live

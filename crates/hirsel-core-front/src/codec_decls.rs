@@ -12,6 +12,7 @@ pub struct CodecDecl {
     pub params: Vec<u32>,
     /// The derived maker `D$codec` (EXPANSION section 0), the function `codec.of`
     /// resolves to at this type; None while the derive skips the type.
+    #[serde(with = "hirsel_core_ids::relocate::function::option")]
     pub maker: Option<u32>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

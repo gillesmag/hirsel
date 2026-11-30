@@ -44,12 +44,13 @@ pub enum ConstData {
     Bits(u64),
     Unit,
     Fields {
+        #[serde(with = "hirsel_core_ids::relocate::constant_part")]
         start: u32,
         len: u32,
         case: Option<u32>,
     },
     /// Index of the decoded literal. Aliases publish the same index.
-    StaticString(u32),
+    StaticString(#[serde(with = "hirsel_core_ids::relocate::constant_string")] u32),
 }
 impl Program<'_> {
     pub(crate) fn register_constants(&mut self) {

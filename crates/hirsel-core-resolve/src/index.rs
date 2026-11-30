@@ -2,6 +2,7 @@ use hirsel_core_ids::published::{Map, Publisher, Table};
 use hirsel_core_ids::{DefPath, ItemPath, PackageId};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, Symbol, Symbols};
 use std::sync::Arc;
+mod image;
 mod packages;
 mod refusal;
 mod visibility;
@@ -21,6 +22,36 @@ impl Rows {
         rows.slice(self.start as usize..self.end as usize)
     }
 }
+/// `#[serde(with)]` for a row range whose rows a package image numbers
+/// (`hirsel_core_ids::relocate`): the same bytes as the derived encoding.
+macro_rules! rows_of {
+    ($($module:ident,)+) => {$(
+        mod $module {
+            use super::Rows;
+            use hirsel_core_ids::relocate::$module as ordinal;
+            use serde::{Deserialize, Serialize};
+            #[derive(Serialize, Deserialize)]
+            struct Wire {
+                #[serde(with = "ordinal")]
+                start: u32,
+                #[serde(with = "ordinal")]
+                end: u32,
+            }
+            pub fn serialize<S: serde::Serializer>(rows: &Rows, s: S) -> Result<S::Ok, S::Error> {
+                Wire {
+                    start: rows.start,
+                    end: rows.end,
+                }
+                .serialize(s)
+            }
+            pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Rows, D::Error> {
+                let Wire { start, end } = Wire::deserialize(d)?;
+                Ok(Rows { start, end })
+            }
+        }
+    )+};
+}
+rows_of!(member_name, dependency,);
 /// A `DefPath` borrowed from its index (`NameIndex::definition_path_ref`):
 /// the same fields in the same order, so it serializes to the same bytes.
 #[derive(serde::Serialize)]
@@ -188,7 +219,9 @@ pub struct Definition {
     pub visibility: Visibility,
     pub opaque: bool,
     pub site: Site,
+    #[serde(with = "member_name")]
     pub fields: Rows,
+    #[serde(with = "member_name")]
     pub variants: Rows,
 }
 #[derive(
@@ -214,6 +247,7 @@ pub struct Package {
     pub short: Symbol,
     pub version: Symbol,
     pub root: ModuleId,
+    #[serde(with = "dependency")]
     dependencies: Rows,
     /// The manifest's `toolchain` mark: the installed toolchain supplied this
     /// package. It decides the runner's private launch bindings, never the name.
@@ -638,6 +672,36 @@ impl NameIndex {
                 }
             }
         }
+        self.merge_extensions();
+        for definitions in self
+            .definitions
+            .own_slice()
+            .chunk_by(|a, b| a.site.module == b.site.module)
+        {
+            let m = &self.modules[definitions[0].site.module.0 as usize];
+            if m.depth != 1 || m.package == package {
+                continue;
+            }
+            let Some(core) = self.core_module(m.name) else {
+                continue;
+            };
+            for d in definitions {
+                if let Some(&old) = self.members.get(&(core, d.name)) {
+                    let mut r =
+                        Refusal::new("LANG-7", d.site, "extension redeclares a core member");
+                    r.causal.push(Cause::declared(self.get(old).site));
+                    r = r.with_comparison(
+                        self.symbols.text(d.name),
+                        "an extension member name absent from the core module",
+                    );
+                    self.diagnostics.push(r);
+                }
+            }
+        }
+    }
+    /// Group each appended head module named as a core module with that
+    /// module's other extensions, and order the appended variants.
+    fn merge_extensions(&mut self) {
         self.variants.sort_unstable_by_key(|&(s, d)| (s, d));
         let mut heads: Vec<_> = self
             .modules
@@ -680,31 +744,6 @@ impl NameIndex {
             };
             for &(_, m) in group {
                 self.modules[m.0 as usize].merge = range;
-            }
-        }
-        for definitions in self
-            .definitions
-            .own_slice()
-            .chunk_by(|a, b| a.site.module == b.site.module)
-        {
-            let m = &self.modules[definitions[0].site.module.0 as usize];
-            if m.depth != 1 || m.package == package {
-                continue;
-            }
-            let Some(core) = self.core_module(m.name) else {
-                continue;
-            };
-            for d in definitions {
-                if let Some(&old) = self.members.get(&(core, d.name)) {
-                    let mut r =
-                        Refusal::new("LANG-7", d.site, "extension redeclares a core member");
-                    r.causal.push(Cause::declared(self.get(old).site));
-                    r = r.with_comparison(
-                        self.symbols.text(d.name),
-                        "an extension member name absent from the core module",
-                    );
-                    self.diagnostics.push(r);
-                }
             }
         }
     }

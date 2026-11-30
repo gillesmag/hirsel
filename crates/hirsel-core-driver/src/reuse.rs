@@ -238,18 +238,6 @@ impl Headers {
     fn by_id(&self, id: DefinitionId) -> Option<&Header> {
         self.rows.get(id.0 as usize)?.as_ref()
     }
-    pub(crate) fn publish(
-        &self,
-        writer: &mut impl hirsel_core_ids::published::Publisher,
-        outward: &[bool],
-    ) -> io::Result<Self> {
-        Ok(Self {
-            rows: writer.table(&self.rows)?,
-            names: writer.map(&self.names)?,
-            closures: writer.outward_table(&self.closures, outward)?,
-            prelude: self.prelude,
-        })
-    }
     /// The image's header rows with every definition's closure hash. Requests
     /// append their definitions after the image's prefix and take these
     /// closures as given.
@@ -480,6 +468,7 @@ mod shape;
 use shape::ItemDigest;
 pub(crate) use shape::{FileHeaders, Shape};
 mod build;
+mod image;
 mod invalidation;
 pub(crate) use build::FileRows;
 impl Keys {

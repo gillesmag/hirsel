@@ -21,6 +21,7 @@ pub mod module_build;
 pub mod native_import;
 pub mod prof_settings;
 pub mod published;
+pub mod relocate;
 pub mod setting;
 pub mod work_steps;
 

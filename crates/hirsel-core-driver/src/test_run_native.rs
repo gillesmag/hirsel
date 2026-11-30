@@ -1025,12 +1025,6 @@ fn package_l14_a_rename_reaches_images_sites_and_the_recipe() {
     };
     set_up(&law, "old");
     PackageLaw::pass(law.run(&["check", "work/app"]));
-    assert_eq!(
-        std::fs::read_dir(law.path("compiler-store/package-images"))
-            .unwrap()
-            .count(),
-        1
-    );
     let old = PackageLaw::pass(law.run(&["build", "--emit", "recipe", "work/app"]));
     std::fs::remove_file(law.path("work/json/old.hirsel")).unwrap();
     set_up(&law, "new");

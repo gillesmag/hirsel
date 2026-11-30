@@ -68,6 +68,11 @@ const USER: &str = "cas";
 pub fn user() -> io::Result<PathBuf> {
     Ok(hirsel_pkg::user_config::cache_root()?.join(USER))
 }
+/// The user's package images (PKG §10), beside the content store: each a
+/// store of its own, named by its image key.
+pub fn images() -> io::Result<PathBuf> {
+    Ok(hirsel_pkg::user_config::cache_root()?.join("images"))
+}
 /// The byte cap: sccache's default size.
 const CAPACITY: u64 = 10 << 30;
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);

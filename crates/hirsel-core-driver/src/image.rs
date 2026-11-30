@@ -6,6 +6,10 @@ use hirsel_core_resolve::Target;
 use hirsel_core_syntax::{Item, NodeId, NodeKind};
 use std::sync::OnceLock;
 
+mod package;
+pub(crate) use package::Composition;
+pub use package::{PackageImage, use_package_images};
+
 /// A data witness can follow any type declaration reached through its fields.
 pub(super) fn type_bindings(
     syntax: &SyntaxFile,
@@ -106,6 +110,22 @@ pub enum LibraryInput {
     Image(Arc<CoreImage>),
     ReachableImage(Arc<CoreImage>),
     Produce,
+    /// Check one published package over the composed images of its closure,
+    /// for its own image (PKG §10).
+    ProduceOver(Arc<CoreImage>),
+}
+impl LibraryInput {
+    /// The image the request is checked over.
+    pub(crate) fn image(&self) -> Option<Arc<CoreImage>> {
+        match self {
+            Self::Image(i) | Self::ReachableImage(i) | Self::ProduceOver(i) => Some(Arc::clone(i)),
+            _ => None,
+        }
+    }
+    /// Whether the accepted check is kept as an image's rows.
+    pub(crate) fn produces(&self) -> bool {
+        matches!(self, Self::Produce | Self::ProduceOver(_))
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ImageFile {
@@ -142,7 +162,7 @@ pub(crate) struct ImageSource {
     pub(crate) digest: ContentHash,
     text: ContentHash,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct PackageStamp {
     pub hash: ContentHash,
     pub namespace: Option<hirsel_core_resolve::PackageNamespace>,
@@ -258,56 +278,6 @@ impl ImageInput {
     }
 }
 
-/// The workspace image supplies this member's checked dependency packages.
-pub fn closure_image(
-    compiler: hirsel_core_ids::CompilerIdentity,
-    request: &CheckRequest,
-    member: &PackageId,
-    produce: bool,
-    meter: &mut Meter,
-) -> io::Result<Option<Arc<CoreImage>>> {
-    let mut input = request.clone();
-    input
-        .inputs
-        .packages
-        .retain(|package| &package.package != member);
-    if input
-        .inputs
-        .packages
-        .iter()
-        .all(|package| package.namespace.is_none())
-    {
-        return Ok(None);
-    }
-    // The member can instantiate generics in its dependencies. Apply its
-    // ceilings to the whole request, after the image supplies their bodies.
-    for package in &mut input.inputs.packages {
-        if let Some(namespace) = &mut package.namespace {
-            namespace.authority.clear();
-        }
-    }
-    input.entry = None;
-    let mut input = ImageInput::prepare(input, false)?;
-    let digest = ContentHash::of_parts(
-        "hirsel.workspace-dependency-image.v2",
-        [&compiler.0.0[..], &input.digest()?.0[..]],
-    );
-    let store = request
-        .store
-        .join("package-images")
-        .join(digest.to_string());
-    if let Some(image) = CoreImage::open(compiler, &store)? {
-        return Ok(Some(image));
-    }
-    if produce {
-        input.set_store(store);
-        return Driver::new(compiler)
-            .produce_package(input, meter, true, ContentHash::default())
-            .map(|(_, image)| image);
-    }
-    Ok(None)
-}
-
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ImageRoot {
     pub compiler: ContentHash,
@@ -317,6 +287,9 @@ pub(crate) struct ImageRoot {
     /// The published tables' [`crate::image_index::Sections`] record, which
     /// names every page by hash: the root's identity covers each page.
     pub sections: ContentHash,
+    /// A package image's record of the rows it names in other images
+    /// (PKG §10); `None` for an image that numbers every row it names.
+    pub imports: Option<ContentHash>,
 }
 pub struct CoreImage {
     pub(crate) store: Store,
@@ -330,6 +303,9 @@ pub struct CoreImage {
     indexed: Arc<crate::image_index::DiskIndex>,
     /// This image's tables, over its own store and no other reader's.
     reader: Arc<Reader>,
+    /// The package images this image composes over its toolchain image; the
+    /// fields above are then the toolchain image's.
+    composition: Option<Composition>,
 }
 impl CoreImage {
     pub fn store_root(&self) -> PathBuf {
@@ -354,7 +330,7 @@ impl CoreImage {
         let Some(root) = decode::<ImageRoot>(&bytes) else {
             return Ok(None);
         };
-        if root.compiler != compiler.0 {
+        if root.compiler != compiler.0 || root.imports.is_some() {
             return Ok(None);
         }
         let indexed = Arc::new(crate::image_index::DiskIndex::new(path)?);
@@ -371,6 +347,7 @@ impl CoreImage {
             bodies: Sparse::default(),
             indexed,
             reader,
+            composition: None,
         })))
     }
     pub(crate) fn directory(&self) -> io::Result<Arc<ImageDirectory>> {
@@ -379,6 +356,7 @@ impl CoreImage {
             return Ok(Arc::clone(directory));
         }
         let directory = Arc::new(self.read::<ImageDirectory>(
+            None,
             self.directory_hash,
             crate::meter::Count::ImageDirectoryBytes,
         )?);
@@ -467,10 +445,11 @@ impl CoreImage {
     ) -> io::Result<hirsel_core_ir::source::SourceFile> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
         let row = self.native_source(source)?;
+        let at = self.composition.as_ref().and_then(|c| c.source(source));
         Ok(hirsel_core_ir::source::SourceFile {
             path: row.logical,
             digest: row.digest,
-            text: self.read(row.text, crate::meter::Count::ImageSourceBytes)?,
+            text: self.read(at, row.text, crate::meter::Count::ImageSourceBytes)?,
         })
     }
     /// One library file's manifest-relative name, if it had one, and its text
@@ -484,7 +463,11 @@ impl CoreImage {
             })?;
             Ok((
                 row.name.clone(),
-                self.read(row.text, crate::meter::Count::ImageSourceBytes)?,
+                self.read(
+                    self.composition.as_ref().and_then(|c| c.source(source)),
+                    row.text,
+                    crate::meter::Count::ImageSourceBytes,
+                )?,
             ))
         })
     }
@@ -513,9 +496,11 @@ impl CoreImage {
                 })?
                 .row;
             crate::meter::count(crate::meter::Count::ImageFiles, 1);
-            Ok(Arc::new(
-                self.read(row, crate::meter::Count::ImageFileBytes)?,
-            ))
+            Ok(Arc::new(self.read(
+                self.composition.as_ref().and_then(|c| c.file(index)),
+                row,
+                crate::meter::Count::ImageFileBytes,
+            )?))
         })
     }
     pub(crate) fn has_body(&self, path: &DefPath) -> io::Result<bool> {
@@ -560,8 +545,12 @@ impl CoreImage {
             })?;
             self.bodies.get_or_try_init(id as u64, || {
                 let record = directory.definitions[path];
-                let head = self
-                    .store
+                let (store, reader) = self
+                    .composition
+                    .as_ref()
+                    .and_then(|c| c.package(&path.0.package))
+                    .unwrap_or((&self.store, &self.reader));
+                let head = store
                     .get_body_head(record)?
                     .ok_or_else(|| self.body_miss(record))?;
                 crate::meter::count(crate::meter::Count::ImageBodies, 1);
@@ -570,13 +559,13 @@ impl CoreImage {
                     head.head().len() as u64,
                 );
                 let source = crate::body::IrSource {
-                    store: self.store.clone(),
-                    reader: Some(Arc::clone(&self.reader)),
+                    store: store.clone(),
+                    reader: Some(Arc::clone(reader)),
                 };
                 let mut body = DefinitionProduct::from_head(
                     &head,
                     record,
-                    |head| self.reader.decode(|| crate::body::decode_head(head)),
+                    |head| reader.decode_unrelocated(|| crate::body::decode_head(head)),
                     source,
                 )
                 .ok_or_else(|| self.body_miss(record))?;
@@ -591,6 +580,7 @@ impl CoreImage {
             return Ok(Arc::clone(rows));
         }
         let rows = Arc::new(self.read::<Library>(
+            None,
             self.directory()?.declarations,
             crate::meter::Count::ImageDeclarationBytes,
         )?);
@@ -599,13 +589,15 @@ impl CoreImage {
     }
     fn read<T: serde::de::DeserializeOwned>(
         &self,
+        layer: Option<(&Store, &Arc<Reader>)>,
         record: ContentHash,
         kind: crate::meter::Count,
     ) -> io::Result<T> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
-        let bytes = self.store.get(record)?.ok_or_else(miss)?;
+        let (store, reader) = layer.unwrap_or((&self.store, &self.reader));
+        let bytes = store.get(record)?.ok_or_else(miss)?;
         crate::meter::count(kind, bytes.len() as u64);
-        self.reader.decode(|| decode(&bytes)).ok_or_else(miss)
+        reader.decode(|| decode(&bytes)).ok_or_else(miss)
     }
 }
 impl CoreImage {
@@ -819,6 +811,7 @@ impl Driver {
             namespace,
             source_stamp,
             sections: sections_hash,
+            imports: None,
         })?)?;
         indexed.publish(identity, sections, pages);
         store.select("image-root", identity)?;
@@ -833,6 +826,7 @@ impl Driver {
             bodies: Sparse::default(),
             indexed,
             reader,
+            composition: None,
         });
         let _ = image.directory.set(Arc::new(directory));
         for (i, file) in product.files.iter().enumerate() {
