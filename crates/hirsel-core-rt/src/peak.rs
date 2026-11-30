@@ -340,8 +340,10 @@ mod tests {
                 (carrier.data, carrier.len, carrier.cap),
                 (replacement.as_ptr(), 1, 2048)
             );
-            // In both layouts the payer word crosses a size-class boundary.
-            let (old_slot, new_slot) = (1280, 2560);
+            // In both layouts the 1 KiB payload and its prefix and payer word
+            // share the 1088-byte kilobyte slot; 2 KiB plus its payer word
+            // crosses into the 2560-byte class.
+            let (old_slot, new_slot) = (1088, 2560);
             assert_eq!(
                 figures(),
                 Figures {
@@ -362,7 +364,7 @@ mod tests {
             LAST_REPORT.with(|json| {
                 let json = json.borrow();
                 let expected = format!("\"peak_retained_bytes\":{}", old_slot + new_slot);
-                assert!(json.contains(&expected));
+                assert!(json.contains(&expected), "{json}");
             });
         }
     }
@@ -410,6 +412,7 @@ mod tests {
             assert_eq!(
                 figures().retained,
                 32 + size_of::<hirsel_rt_kernel::causes::Cell>() as u64
+                    + hirsel_core_layout::show::DETAIL_BYTES as u64
                     + size_of::<hirsel_rt_kernel::causes::Resource>() as u64
             );
             hirsel_rt_kernel::causes::resource_free(resource, 16);
