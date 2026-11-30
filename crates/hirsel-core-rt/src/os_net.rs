@@ -1,7 +1,6 @@
 //! Linux try-first socket attempts. Go's SO_ERROR + getpeername sequence rejects
 //! spurious writable connect events; combined interests live in core-net.
 mod addr;
-pub(crate) use addr::is_operation;
 mod tls_server;
 use addr::{address, decoded, query_address};
 pub(crate) use tls_server::{ACCEPT_OPERATIONS, HELLO_OPERATIONS};

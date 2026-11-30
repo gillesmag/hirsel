@@ -68,24 +68,3 @@ pub(super) fn query_address(fd: i32, op: u8, out: &mut Address) -> Result<Outcom
         })
     }
 }
-
-pub(crate) fn is_operation(op: u8) -> bool {
-    matches!(
-        op,
-        CONNECT
-            | LISTEN
-            | ACCEPT
-            | LOCAL_ADDR
-            | PEER_ADDR
-            | RECV_BOUNDED
-            | RECV_READY
-            | SEND_PAIR
-            | TLS_CONNECT
-            | TLS_HELLO
-            | TLS_ACCEPT
-            | SEND_SECRET
-            | SCRAM
-            | RESOLVE
-            | CRED_FETCH
-    )
-}

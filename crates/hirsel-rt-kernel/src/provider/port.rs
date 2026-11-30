@@ -1,28 +1,34 @@
 //! Callback dispatch for the provider installed on a pinned operation.
 use super::{Outcome, Provider, Request, Step, Wait};
 
-/// The concrete host fast path retains direct calls to its own wait and
-/// delivery functions. Other installed providers use their own table.
-pub trait HostCallbacks: Copy {
-    const WAIT: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait;
-    const DELIVER: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome;
+unsafe extern "C" {
+    /// The OS provider's own wait and delivery, called directly on its fast
+    /// path. Each has one address, which identifies that provider's table.
+    #[link_name = "hirsel_rt_provider_os_wait"]
+    fn os_wait(state: *mut u8, request: *mut Request, token: u64) -> Wait;
+    #[link_name = "hirsel_rt_provider_os_deliver"]
+    fn os_deliver(state: *mut u8, request: *mut Request, outcome: Outcome) -> Outcome;
+}
+
+unsafe extern "Rust" {
+    /// Issue a request the caller owns at its issue transition.
+    #[link_name = "hirsel_rt_provider_issue"]
+    fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step;
+    /// As `issue`, after a parked task received its turn.
+    #[link_name = "hirsel_rt_provider_issue_parked"]
+    fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -> Step;
     #[cfg(feature = "prof")]
-    fn owns(provider: &Provider) -> bool;
-    /// # Safety
-    /// The caller owns the borrowed request and has reached its issue transition.
-    unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step;
-    /// # Safety
-    /// As for issue, after a parked task received its turn.
-    unsafe fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -> Step;
+    #[link_name = "hirsel_rt_provider_os_owns"]
+    safe fn os_owns(provider: &Provider) -> bool;
 }
 
 /// A provider installed on a task. Its raw callback table stays inside the boundary.
 /// Capture installs the recording provider here. Offline replay installs its substitute.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-pub struct ProviderPort<H: HostCallbacks>(Provider, std::marker::PhantomData<H>);
+pub struct ProviderPort(Provider);
 
-impl<H: HostCallbacks> ProviderPort<H> {
+impl ProviderPort {
     #[inline(always)]
     pub fn borrow(provider: &Provider) -> &Self {
         // SAFETY: the port is transparent over Provider with identical validity.
@@ -36,7 +42,7 @@ impl<H: HostCallbacks> ProviderPort<H> {
 
     #[cfg(feature = "prof")]
     pub fn is_os(&self) -> bool {
-        H::owns(&self.0)
+        os_owns(&self.0)
     }
 
     #[cfg(feature = "record")]
@@ -46,8 +52,9 @@ impl<H: HostCallbacks> ProviderPort<H> {
 
     #[inline(always)]
     pub fn has_os_callbacks(&self) -> bool {
-        std::ptr::fn_addr_eq(self.0.wait, H::WAIT)
-            && std::ptr::fn_addr_eq(self.0.deliver, H::DELIVER)
+        type Deliver = unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome;
+        std::ptr::fn_addr_eq(self.0.wait, os_wait as unsafe extern "C" fn(_, _, _) -> _)
+            && std::ptr::fn_addr_eq(self.0.deliver, os_deliver as Deliver)
     }
 
     /// # Safety
@@ -55,7 +62,7 @@ impl<H: HostCallbacks> ProviderPort<H> {
     #[inline(always)]
     pub unsafe fn wait<const DIRECT: bool>(&self, request: *mut Request, token: u64) -> Wait {
         if DIRECT {
-            unsafe { (H::WAIT)(self.0.state, request, token) }
+            unsafe { os_wait(self.0.state, request, token) }
         } else {
             unsafe { (self.0.wait)(self.0.state, request, token) }
         }
@@ -65,7 +72,7 @@ impl<H: HostCallbacks> ProviderPort<H> {
     /// The task owns the request and has reached issue.
     #[inline(always)]
     pub unsafe fn issue(&self, request: *mut Request, token: u64) -> Step {
-        unsafe { H::issue(&self.0, request, token) }
+        unsafe { issue(&self.0, request, token) }
     }
 
     /// # Safety
@@ -91,16 +98,16 @@ impl<H: HostCallbacks> ProviderPort<H> {
         outcome: Outcome,
     ) -> Outcome {
         if DIRECT {
-            unsafe { (H::DELIVER)(self.0.state, request, outcome) }
+            unsafe { os_deliver(self.0.state, request, outcome) }
         } else {
             unsafe { (self.0.deliver)(self.0.state, request, outcome) }
         }
     }
-}
 
-impl<H: HostCallbacks> super::operation::Issue for ProviderPort<H> {
+    /// # Safety
+    /// The task owns the pinned request and its right to issue this operation.
     #[inline(always)]
-    unsafe fn issue_parked(&self, request: *mut Request, token: u64) -> Step {
-        unsafe { H::issue_parked(&self.0, request, token) }
+    pub unsafe fn issue_parked(&self, request: *mut Request, token: u64) -> Step {
+        unsafe { issue_parked(&self.0, request, token) }
     }
 }

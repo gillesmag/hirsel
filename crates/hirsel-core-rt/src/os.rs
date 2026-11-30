@@ -549,6 +549,7 @@ pub(crate) const WAIT: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait 
 /// has one address (`provider::deliver`).
 /// # Safety
 /// State is the run's live OsProvider; request meets the provider ABI contract.
+#[unsafe(export_name = "hirsel_rt_provider_os_wait")]
 #[inline(never)]
 pub unsafe extern "C" fn wait(state: *mut u8, request: *mut Request, _: u64) -> Wait {
     // SAFETY: pinned request and provider state.
@@ -699,7 +700,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
             deadline_ns: 0,
         };
     }
-    if unsafe { crate::os_net::is_operation((*request).operation) } {
+    if unsafe { net_operation((*request).operation) } {
         // SAFETY: socket adapters pin the request, and state is this run's
         // OS provider. Only the first LISTEN can take its inherited fd.
         let step = unsafe {

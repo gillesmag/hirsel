@@ -704,14 +704,14 @@ impl Scheduler {
                 let op = &mut *(*task).operation;
                 prof::pending(op.token, std::mem::take(&mut op.prof_pending));
                 let request = &*op.request;
-                use crate::provider as host;
+                use hirsel_core_ids::host_op as host;
                 let source = match wake {
                     Wake::Cancel => WakeSource::Cancel,
                     Wake::Timer => WakeSource::Timer,
                     Wake::Ready
                         if op.provider.is_os()
                             && (host::unix_operation(request.operation)
-                                || crate::os_net::is_operation(request.operation)) =>
+                                || host::net_operation(request.operation)) =>
                     {
                         WakeSource::Net
                     }
@@ -938,9 +938,8 @@ enum Wake {
     Cancel,
     Timer,
 }
-type ProviderPort = hirsel_rt_kernel::provider::port::ProviderPort<crate::provider::HostCallbacks>;
-use hirsel_rt_kernel::provider::operation::{Next, OperationState, Start};
-type Operation = hirsel_rt_kernel::provider::operation::Operation<ProviderPort>;
+use hirsel_rt_kernel::provider::operation::{Next, Operation, OperationState, Start};
+use hirsel_rt_kernel::provider::port::ProviderPort;
 use hirsel_rt_kernel::provider::{
     ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, Step, WAIT_PARK, WAIT_READY, WAIT_UNTIL,
 };

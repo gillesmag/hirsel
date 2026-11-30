@@ -5,33 +5,26 @@ pub use hirsel_core_ids::host_op::*;
 
 use hirsel_rt_kernel::provider::*;
 
-#[derive(Clone, Copy)]
-pub(crate) struct HostCallbacks;
-impl hirsel_rt_kernel::provider::port::HostCallbacks for HostCallbacks {
-    const WAIT: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait = crate::os::WAIT;
-    const DELIVER: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome = DELIVER;
+#[cfg(feature = "prof")]
+#[unsafe(export_name = "hirsel_rt_provider_os_owns")]
+fn os_owns(provider: &Provider) -> bool {
+    crate::os::owns(provider)
+}
 
+/// # Safety
+/// As for `issue`, after a parked task received its turn.
+#[unsafe(export_name = "hirsel_rt_provider_issue_parked")]
+#[inline]
+unsafe fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -> Step {
     #[cfg(feature = "prof")]
-    fn owns(provider: &Provider) -> bool {
-        crate::os::owns(provider)
-    }
-
-    #[inline(always)]
-    unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step {
-        unsafe { issue(provider, request, token) }
-    }
-
-    #[inline(always)]
-    unsafe fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -> Step {
-        #[cfg(feature = "prof")]
-        let _callback = crate::prof::Callback::begin(token, crate::prof::Phase::Issue);
-        unsafe { issue(provider, request, token) }
-    }
+    let _callback = crate::prof::Callback::begin(token, crate::prof::Phase::Issue);
+    unsafe { issue(provider, request, token) }
 }
 
 /// # Safety
 /// Provider and request obey the pinned callback contract for a first issue.
-#[inline(always)]
+#[unsafe(export_name = "hirsel_rt_provider_issue")]
+#[inline]
 pub(crate) unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step {
     unsafe {
         if (*request).operation == SCRAM {
@@ -283,6 +276,7 @@ pub(crate) const DELIVER: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -
 /// function is otherwise copied into each codegen unit that names it.
 /// # Safety
 /// Same borrowed request and state contract as Provider::deliver.
+#[unsafe(export_name = "hirsel_rt_provider_os_deliver")]
 #[inline(never)]
 pub unsafe extern "C" fn deliver(_: *mut u8, _request: *mut Request, result: Outcome) -> Outcome {
     #[cfg(test)]

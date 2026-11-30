@@ -1,19 +1,13 @@
 //! State of one provider operation while its task is parked.
-use super::{Request, STEP_DONE, STEP_PENDING, Step};
+use super::{STEP_DONE, STEP_PENDING, Step, port::ProviderPort};
 use hirsel_core_ids::host_op::{SYNC, SYNC_DIR};
-
-pub trait Issue {
-    /// # Safety
-    /// The task owns the pinned request and its right to issue this operation.
-    unsafe fn issue_parked(&self, request: *mut Request, token: u64) -> Step;
-}
 
 /// One provider operation, stored on its task's pinned stack. Each transition
 /// owns the right to issue, resume, abort or deliver through this state.
-pub struct Operation<P> {
+pub struct Operation {
     #[cfg(feature = "prof")]
     pub prof_pending: u64,
-    pub provider: P,
+    pub provider: ProviderPort,
     pub request: *mut crate::provider::Request,
     pub token: u64,
     pub state: OperationState,
@@ -49,12 +43,12 @@ pub enum Next {
     /// It ended: a missing outcome is the unissued operation's cancellation.
     Done(Option<crate::provider::Outcome>),
 }
-impl<P: Issue + Copy> Operation<P> {
+impl Operation {
     /// # Safety
     /// The current fiber owns the task's context and the request.
     pub unsafe fn new(
         context: *const crate::Context,
-        provider: &P,
+        provider: &ProviderPort,
         request: *mut crate::provider::Request,
         token: u64,
     ) -> Self {

@@ -218,6 +218,28 @@ pub fn valid_temp_suffix(suffix: &[u8]) -> bool {
     (1..=32).contains(&suffix.len()) && suffix.iter().all(u8::is_ascii_alphanumeric)
 }
 
+/// The stream socket, TLS, resolver and credential operations.
+pub fn net_operation(op: u8) -> bool {
+    matches!(
+        op,
+        CONNECT
+            | LISTEN
+            | ACCEPT
+            | LOCAL_ADDR
+            | PEER_ADDR
+            | RECV_BOUNDED
+            | RECV_READY
+            | SEND_PAIR
+            | TLS_CONNECT
+            | TLS_HELLO
+            | TLS_ACCEPT
+            | SEND_SECRET
+            | SCRAM
+            | RESOLVE
+            | CRED_FETCH
+    )
+}
+
 pub fn unix_operation(op: u8) -> bool {
     (UNIX_CONNECT..=DATAGRAM_RECV).contains(&op)
 }
