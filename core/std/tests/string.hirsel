@@ -1569,7 +1569,7 @@ resource type CaseAppendAudit {
     out: String
 } drop(audit) {
     if audit.out != "123456" {
-        fail("string.push_upper changed out before admission")
+        fail("append changed out before admission")
     }
 }
 
@@ -1583,6 +1583,24 @@ fn unicode_push_refusal_is_atomic() -> bool {
             string.push_upper(mut audit.out, 'ΐ')
         }
     }))
+    exact_append_refusal(take attempt)
+}
+
+// A per-piece writer could publish "x" while it still fits. Growing the entire
+// suffix costs 16 bytes; the finalizer must see the six original bytes.
+// expect: run reserved_suffix_refusal_keeps_prefix() = true
+fn reserved_suffix_refusal_keeps_prefix() -> bool {
+    let attempt = result.unwrap(isolate(fn() {
+        let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
+        let rest = "yz"
+        let _ = bound bytes 8 {
+            string.push(mut audit.out, "x\(rest)")
+        }
+    }))
+    exact_append_refusal(take attempt)
+}
+
+fn exact_append_refusal(take attempt: Result[(), Causes]) -> bool {
     let Error(take causes) = take attempt else {
         return false
     }
