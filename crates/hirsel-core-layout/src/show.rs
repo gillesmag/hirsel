@@ -16,9 +16,9 @@ use crate::{Scalar, Tag, case_of};
 
 mod abort;
 mod placed;
-#[cfg(feature = "abort-renderer")]
-pub use abort::render_abort;
 pub use abort::{AbortDetail, DETAIL_BYTES, PORTABLE_RENDERER};
+#[cfg(feature = "abort-renderer")]
+pub use abort::{render_abort, render_abort_into};
 
 /// Presentation facts erased by the physical layout, such as whether a byte
 /// sequence is a String and which capabilities are secret.

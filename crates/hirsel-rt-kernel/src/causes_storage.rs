@@ -108,16 +108,29 @@ impl Cell {
             if (*cell).cause.kind() != crate::cause::UNWRAP {
                 return;
             }
-            let len = detail.as_str().len();
-            let data = if len == 0 {
+            let bytes = detail.as_str().as_bytes();
+            Self::write_unwrap_detail(cell, |payload| {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), payload.cast(), bytes.len());
+                bytes.len()
+            });
+        }
+    }
+
+    /// `cell` is a freshly recorded, exclusively owned, pinned unwrap cause.
+    /// `write` initializes the prefix whose length it returns.
+    pub(super) unsafe fn write_unwrap_detail(
+        cell: *mut Self,
+        write: impl FnOnce(*mut DisplayBytes) -> usize,
+    ) {
+        // SAFETY: the live slot pins its own prepaid diagnostic array.
+        unsafe {
+            let payload = Cells::payload(NonNull::new_unchecked(cell));
+            let len = write(payload);
+            (*cell).cause.message.data = if len == 0 {
                 ptr::null_mut()
             } else {
-                let payload = Cells::payload(NonNull::new_unchecked(cell));
-                let data = payload.cast::<u8>();
-                ptr::copy_nonoverlapping(detail.as_str().as_ptr(), data, len);
-                data
+                payload.cast()
             };
-            (*cell).cause.message.data = data;
             (*cell).cause.message.len = len as u64;
         }
     }

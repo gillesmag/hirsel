@@ -581,6 +581,8 @@ pub unsafe fn record_capacity(context: &mut Context, capacity: Capacity, site: u
     context.causes.append(cell);
 }
 
+#[cold]
+#[inline(never)]
 fn take_cell(context: &mut Context) -> OwnedCell {
     let cell = if context.active_resource.is_null() {
         context.primary.take().unwrap()
@@ -596,13 +598,14 @@ fn take_cell(context: &mut Context) -> OwnedCell {
     cell
 }
 
-/// Record a rendered unwrap in the current unused obligation cell.
+/// Render an unwrap into the current unused obligation cell and record it.
 /// # Safety
-/// Same obligation and source ownership contract as [`record`].
+/// Same obligation and source ownership contract as [`record`]. The renderer
+/// writes valid UTF-8 into the array and returns its initialized prefix length.
 pub unsafe fn record_unwrap(
     context: &mut Context,
     site: u64,
-    detail: hirsel_core_layout::show::AbortDetail,
+    render: impl FnOnce(*mut DisplayBytes) -> usize,
 ) {
     let site_owner = if site == 0 {
         ptr::null()
@@ -614,7 +617,7 @@ pub unsafe fn record_unwrap(
     // SAFETY: the freshly taken cell is pinned and `site_owner` is live.
     unsafe {
         (*raw).cause = Cause::new(crate::cause::UNWRAP, site);
-        Cell::set_unwrap_detail(raw, detail);
+        Cell::write_unwrap_detail(raw, render);
         Cell::install_owners(raw, site_owner, ptr::null(), false, false);
     }
     context.causes.append(cell);

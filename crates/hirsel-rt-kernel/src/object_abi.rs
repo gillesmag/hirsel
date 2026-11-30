@@ -511,7 +511,7 @@ pub unsafe extern "C" fn hirsel_core_raise_unwrap(
     program: *const u8,
     len: usize,
 ) {
-    use hirsel_core_layout::show::{AbortDetail, Memory, render_abort};
+    use hirsel_core_layout::show::{Memory, render_abort_into};
     struct Native;
     impl Memory for Native {
         fn read(&self, at: u64, out: &mut [u8]) {
@@ -519,16 +519,16 @@ pub unsafe extern "C" fn hirsel_core_raise_unwrap(
             unsafe { std::ptr::copy_nonoverlapping(at as *const u8, out.as_mut_ptr(), out.len()) };
         }
     }
-    let mut detail = AbortDetail::default();
     // SAFETY: both input regions remain valid for the synchronous render.
     unsafe {
-        render_abort(
-            &mut detail,
-            std::slice::from_raw_parts(program, len),
-            value.expose_provenance() as u64,
-            &Native,
-        );
-        causes::record_unwrap(&mut *context, site, detail);
+        causes::record_unwrap(&mut *context, site, |bytes| {
+            render_abort_into(
+                bytes,
+                std::slice::from_raw_parts(program, len),
+                value.expose_provenance() as u64,
+                &Native,
+            )
+        });
     }
 }
 

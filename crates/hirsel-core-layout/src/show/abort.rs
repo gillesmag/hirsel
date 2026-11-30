@@ -68,20 +68,37 @@ pub unsafe fn render_abort<M: Memory>(
     value: u64,
     memory: &M,
 ) {
+    // SAFETY: detail owns the output array, and the caller supplies the live operand.
+    detail.len = unsafe { render_abort_into(&raw mut detail.bytes, program, value, memory) } as u16;
+}
+
+/// Render into an array that may be uninitialized. Returns the length of the
+/// initialized UTF-8 prefix.
+///
+/// # Safety
+/// The caller must own exclusive writable access to the whole output array.
+/// The program and value must meet the requirements of [`render_abort`].
+#[cfg(feature = "abort-renderer")]
+pub unsafe fn render_abort_into<M: Memory>(
+    bytes: *mut [u8; DETAIL_BYTES],
+    program: &[u8],
+    value: u64,
+    memory: &M,
+) -> usize {
     unsafe extern "C" fn read<M: Memory>(ctx: *const c_void, at: u64, into: *mut u8, len: u32) {
         // SAFETY: the call pins M, and the renderer passes a writable slice of len bytes.
         unsafe { (&*ctx.cast::<M>()).read(at, std::slice::from_raw_parts_mut(into, len as usize)) };
     }
-    // SAFETY: the caller supplies the live value and its matching program.
-    detail.len = unsafe {
+    // SAFETY: the caller supplies the output array, live value and matching program.
+    unsafe {
         hirsel_abort_render(
-            detail.bytes.as_mut_ptr(),
+            bytes.cast(),
             program.as_ptr(),
             value,
             std::ptr::from_ref(memory).cast(),
             read::<M>,
-        ) as u16
-    };
+        ) as usize
+    }
 }
 
 impl Show {
