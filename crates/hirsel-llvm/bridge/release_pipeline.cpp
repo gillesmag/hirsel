@@ -163,6 +163,8 @@ private:
 
 public:
     PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
+        bool moved = hirsel_llvm::context_register::hoistReads(f);
+        auto unchanged = moved ? PreservedAnalyses::none() : PreservedAnalyses::all();
         BasicBlock &entry = f.getEntryBlock();
         BranchInst *own = nullptr;
         SmallVector<std::pair<BranchInst *, BasicBlock *>, 4> inner;
@@ -174,28 +176,28 @@ public:
             else
                 inner.emplace_back(check, &block);
         }
-        if (!own) return PreservedAnalyses::all();
+        if (!own) return unchanged;
         BasicBlock *own_refusal =
             check_of(*own->getSuccessor(0)) == own ? own->getSuccessor(0) : own->getSuccessor(1);
         price(*own_refusal);
-        if (inner.empty() || hirsel_llvm::context_register::switches(f)) return PreservedAnalyses::all();
+        if (inner.empty() || hirsel_llvm::context_register::switches(f)) return unchanged;
         for (Instruction &i : entry) {
             if (auto *slot = dyn_cast<AllocaInst>(&i)) {
-                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
+                if (!slot->isStaticAlloca()) return unchanged;
             } else if (isa<CallBase>(i) && !isa<IntrinsicInst>(i)) {
-                return PreservedAnalyses::all();
+                return unchanged;
             }
         }
         for (Instruction &i : instructions(f))
             if (auto *slot = dyn_cast<AllocaInst>(&i))
-                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
+                if (!slot->isStaticAlloca()) return unchanged;
         BasicBlock *passed = own->getSuccessor(own->getSuccessor(0) == own_refusal ? 1 : 0);
         const BasicBlockEdge edge(&entry, passed);
         auto &dominators = analyses.getResult<DominatorTreeAnalysis>(f);
         SmallVector<std::pair<BranchInst *, BasicBlock *>, 4> shared;
         for (auto &[check, refusal] : inner)
             if (dominators.dominates(edge, check->getParent())) shared.emplace_back(check, refusal);
-        if (shared.empty()) return PreservedAnalyses::all();
+        if (shared.empty()) return unchanged;
         for (auto &[check, refusal] : shared) {
             BasicBlock *ready = check->getSuccessor(check->getSuccessor(0) == refusal ? 1 : 0);
             Value *condition = check->getCondition();
