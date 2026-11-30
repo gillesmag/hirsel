@@ -56,7 +56,7 @@ impl Function<'_, '_, '_> {
 
     /// Count an evaluation of the tripwire that ends `block`, before its
     /// branch. The site's index is the word the entry unit links.
-    pub(super) fn law_reach(&mut self, block: usize, condition: Value) -> Result<()> {
+    pub(super) fn law_reach(&mut self, block: usize) -> Result<()> {
         let Some(reach) = c::law::reach(self.input, self.body, block) else {
             return Ok(());
         };
@@ -72,13 +72,21 @@ impl Function<'_, '_, '_> {
             address,
             0,
         );
+        let (hook, observed) = match reach.hook {
+            c::law::ReachHook::Assert { condition } => {
+                (hirsel_core_law_reach, (Scalar::Bool, self.get(condition)))
+            }
+            c::law::ReachHook::Loop { entered } => {
+                (hirsel_core_law_reach_loop, (Scalar::U64, self.get(entered)))
+            }
+        };
         self.calls.c(
             self.object,
             &mut self.b,
-            hirsel_core_law_reach,
-            &[Ty::Scalar(Scalar::U64), Ty::Scalar(Scalar::Bool)],
+            hook,
+            &[Ty::Scalar(Scalar::U64), Ty::Scalar(observed.0)],
             &[],
-            &[site, condition],
+            &[site, observed.1],
         )?;
         Ok(())
     }

@@ -1,8 +1,14 @@
 /// Tripwire reach, the compiler half (`docs/laws.md`, "Tripwire reach"). The
 /// bugs: a hit credited to another assertion because the report and the hook
-/// number a definition's sites differently, and the assertions of a function
-/// no test lowers missing from the denominator. Every expected row below is
-/// read off `REACH_SOURCE` by hand.
+/// number a definition's sites differently; the assertions of a function no
+/// test lowers missing from the denominator; and a limited loop whose hook
+/// misses an exit, so its high-water count leaves out the run that left by
+/// `break` or by the limit. `laps` leaves once by `break` (3 entries), once by
+/// its condition (1) and once by its limit under `isolate` (the 5th entry
+/// fails). Its one hook is the entry test every one of those runs passes
+/// through, which the hooks and linked indexes below pin; the counts it gives,
+/// 3 hits and high-water 5, are checked once the observation file carries
+/// reach rows. Every expected row below is read off `REACH_SOURCE` by hand.
 #[test]
 fn reach_hooks_name_the_sites_the_inventory_numbers() {
     use object::{Object, ObjectSection, ObjectSymbol};
@@ -31,13 +37,30 @@ fn through(n: u64) {
     check(n == 3u64)
 }
 
+fn laps(n: u64, stop: u64) -> u64 {
+    let mut i: u64 = 0
+    while i < n limit 4u64 {
+        if i == stop { break }
+        i += 1
+    }
+    i
+}
+
+fn refused() -> bool {
+    match isolate(fn() -> u64 { laps(9u64, 9u64) }) {
+        Ok(Error(_)) => true,
+        _ => false,
+    }
+}
+
 pub fn main() -> Result[(), Exit] {
     through(3u64)
-    if checked(3u64) == 3u64 && guarded(3u64) { Ok(()) } else { Error(Exit(status: 1)) }
+    let ran = laps(9u64, 2u64) + laps(1u64, 9u64)
+    if checked(3u64) == 3u64 && guarded(3u64) && ran == 3u64 && refused() { Ok(()) } else { Error(Exit(status: 1)) }
 }
 "#;
     // The inventory in dense index order: definitions by path, each one's
-    // asserts in source order. `never` is not called and still has its row;
+    // sites in source order; a loop site is its `limit`. `never` is not called and still has its row;
     // `through` calls `assert` through a value, which is not a site. The last
     // column says whether the program's code can evaluate the site.
     let rows = [
@@ -59,6 +82,7 @@ pub fn main() -> Result[(), Exit] {
             "app@1/main/guarded#assert1",
             true,
         ),
+        ("laps", "limit 4u64", "app@1/main/laps#loop1", true),
         (
             "never",
             "assert(n == 5u64)",
@@ -144,7 +168,8 @@ pub fn main() -> Result[(), Exit] {
                 .collect(),
             "{backend:?}: the linked indexes"
         );
-        // Observed, the failing assert under `isolate` is counted and caught.
+        // Observed, the failing assert and the refused loop entry under
+        // `isolate` are counted and caught.
         let status = Command::new(&built.executable)
             .env("HIRSEL_LAWS", dir.path().join("laws"))
             .status()

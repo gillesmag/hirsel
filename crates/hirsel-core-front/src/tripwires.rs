@@ -3,8 +3,7 @@
 //! This is the one enumerator of a definition's tripwires. The law report's
 //! inventory and the reach hook ([`hirsel_core_ir::law::reach`]) both take
 //! their sites from it, so a site has one number, and a function no test
-//! lowers still has its sites. A limited loop (`#loop<N>`) is a further
-//! [`Tripwire`] kind pushed by the same walk.
+//! lowers still has its sites.
 use crate::{Def, Program};
 use hirsel_core_ir::law::{Tripwire, TripwireSite, Tripwires};
 use hirsel_core_resolve::Target;
@@ -14,7 +13,9 @@ impl Program<'_> {
     /// The tripwires in the body of function `f`, in source order. An `assert`
     /// site is a call whose callee names core's `assert`: the resolved identity
     /// that lowering dispatches on, so a local that shadows the name is not one,
-    /// and `assert` named as a function value is not a call of it.
+    /// and `assert` named as a function value is not a call of it. A loop site
+    /// is the `limit` bound of a limited `loop` or `while` (LANG-16), the node
+    /// lowering anchors the loop's entry test at; `forever` is not one.
     pub fn tripwire_sites(&self, f: usize) -> Vec<TripwireSite> {
         let function = &self.fns[f];
         let Some(body) = function.body else {
@@ -26,6 +27,15 @@ impl Program<'_> {
         while let Some(node) = pending.pop() {
             let children = tree.children(node);
             pending.extend(children.iter().copied());
+            if tree.node(node).kind == NodeKind::LoopLimit {
+                let span = tree.node(node).origin.span;
+                sites.push(TripwireSite {
+                    kind: Tripwire::Loop,
+                    start: span.start,
+                    end: span.end,
+                });
+                continue;
+            }
             if tree.node(node).kind != NodeKind::Call {
                 continue;
             }

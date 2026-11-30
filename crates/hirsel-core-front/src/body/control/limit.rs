@@ -44,7 +44,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     /// One body entry: when the count has reached the limit the body does not
-    /// run and the loop fails with `Fail("loop limit")` at its `limit`.
+    /// run and the loop fails with `Fail("loop limit")` at its `limit`. The
+    /// entry test is also the loop's reach site (`hirsel_core_ir::law::reach`):
+    /// an observed build reports `entered` there, before the branch.
     fn limit_entry(&mut self, l: Option<LoopLimit>) {
         let Some(LoopLimit { site, limit, count }) = l else {
             return;

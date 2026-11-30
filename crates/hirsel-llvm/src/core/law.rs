@@ -83,10 +83,16 @@ impl FunctionEmitter<'_> {
             section: None,
         });
         let site = self.load(&Type::I64, &Value::global(reach.symbol), 8);
-        self.runtime_void(
-            hirsel_core_law_reach,
-            &[arg(Type::I64, site), arg(Type::I8, condition.clone())],
-        );
+        let (hook, observed) = match reach.hook {
+            hirsel_core_ir::law::ReachHook::Assert { .. } => {
+                (hirsel_core_law_reach, arg(Type::I8, condition.clone()))
+            }
+            hirsel_core_ir::law::ReachHook::Loop { entered } => (
+                hirsel_core_law_reach_loop,
+                arg(Type::I64, self.numeric(entered)),
+            ),
+        };
+        self.runtime_void(hook, &[arg(Type::I64, site), observed]);
     }
 
     pub(super) fn law_leave(&mut self, returned: bool) {

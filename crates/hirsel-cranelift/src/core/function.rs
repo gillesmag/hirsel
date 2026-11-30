@@ -450,8 +450,8 @@ pub(super) fn emit(
                 f.calls.edges[0] = args;
             }
             Terminator::Branch { condition, yes, no } => {
+                f.law_reach(i)?;
                 let cond = f.get(*condition);
-                f.law_reach(i, cond)?;
                 if let Some(flag) = f.decision(i) {
                     // `no` then `yes`: the taken arm's flag is the first plus
                     // whether the condition held.

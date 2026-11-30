@@ -147,6 +147,7 @@ suite reaches and which it never does. An unreached tripwire guards a path no la
 | `assert` | a call of core's `assert` | the call runs | its condition is true |
 | `unwrap` | a call that names `option.unwrap` or `result.unwrap` | the call runs | not recorded |
 | `fail` | a source decision ([coverage](coverage.md#sites)) with an arm whose first anchored position is inside a call of `fail` | the decision is tested | the other arm is taken |
+| `loop` | the `limit` of a limited `loop` or `while` ([LANG-16](spec/language.md#lang-16-loops)) | a run of the loop enters its body | not recorded; the site keeps its high-water count instead |
 
 - A `fail` decision is one site however many of its arms fail. A `fail` that no decision
   leads straight into is not a tripwire: it is reached exactly when it raises.
@@ -174,13 +175,19 @@ them, so the board compares a definition's unreached count, never its keys.
 **Counting.** In a law-observing build, each tripwire calls the observer before its
 failure edge, so an evaluation that fails is counted. The observer keeps two saturating
 counters for each site, `hits` and `fails`, in a table sized at process entry from the
-build's site list. The call takes no lock and allocates nothing. Adding is commutative,
-so the counts do not depend on task order or on `-j`.
+build's site list. The call takes no lock and allocates nothing. Adding and taking a
+maximum are commutative, so the counts do not depend on task order or on `-j`.
 
 - A site is **reached** in a run when `hits` is above 0. Only that is compared across
   nights. The counts are reported.
 - `fails` is above 0 in a passing test only where an
   [`isolate`](spec/failure.md#fail-16-isolation) caught the failure.
+- A `loop` site counts a hit for each run of the loop that enters its body, and keeps
+  the most body entries one run made in place of `fails`. The entry the limit refuses
+  counts, so a run that hit its limit reads one above it: `limit 4` refused shows 5.
+  The count is taken at every entry, so it holds however the run then leaves: by its
+  condition, `break`, `return`, a failure in the body or the limit. A loop whose
+  condition is false at the first test is not reached.
 - The observation file lists every site of every lowered definition, so a site with no
   hit is a line and not an absence.
 

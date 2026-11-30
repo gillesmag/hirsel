@@ -282,6 +282,7 @@ fn revision_cases() -> Vec<RevisionCase> {
     vec![
         s("s01 newline subtraction", "fn entry() -> i64 { 1i64 - 2 }\n", "fn entry() -> i64 { 1i64\n - 2 }\n", WRAP_I64, Differ),
         s("s02 reached assert", "fn entry() -> u64 { assert(1u64 < 2u64); 7 }\n", "fn entry() -> u64 { assert(1u64 < 2u64); 8 }\n", WRAP_7, Differ),
+        s("s05 reached limited loop", "fn entry() -> u64 { let mut i: u64 = 0; while i < 7u64 limit 9u64 { i += 1 }; i }\n", "fn entry() -> u64 { let mut i: u64 = 0; while i < 8u64 limit 9u64 { i += 1 }; i }\n", WRAP_7, Differ),
         s("s03 direct call", "fn helper() -> u64 { 7 }\nfn entry() -> u64 { helper() }\n", "fn helper() -> u64 { 8 }\nfn entry() -> u64 { helper() }\n", WRAP_7, Differ),
         s(
             "s04 transitive call",
@@ -527,7 +528,7 @@ fn revision_laws_and_reuse() {
             "{name}: coverage Identity"
         );
         // A build with no tripwire calls no reach hook.
-        if case.a.contains("assert(") {
+        if case.a.contains("assert(") || case.a.contains(" limit ") {
             assert_eq!(
                 revision_build(
                     case.a,

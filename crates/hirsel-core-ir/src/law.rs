@@ -327,12 +327,13 @@ fn conformance_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Ve
 }
 
 /// A tripwire kind (`docs/laws.md`, "Tripwire reach"). Each kind numbers its
-/// sites separately within a definition. A limited loop (`#loop<N>`) joins as
-/// a kind of its own when the language has the form.
+/// sites separately within a definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Tripwire {
     /// A direct call of core's `assert`.
     Assert,
+    /// The `limit` of a limited loop (LANG-16).
+    Loop,
 }
 
 impl Tripwire {
@@ -340,13 +341,14 @@ impl Tripwire {
     pub fn word(self) -> &'static str {
         match self {
             Self::Assert => "assert",
+            Self::Loop => "loop",
         }
     }
 }
 
 /// One tripwire of a checked definition: its kind and the byte range, relative
 /// to the start of its item, of the source that wrote it. An `assert` site is
-/// the call.
+/// the call; a loop site is its `limit` bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TripwireSite {
     pub kind: Tripwire,
@@ -420,12 +422,12 @@ impl Tripwires {
         })
     }
 
-    fn has(&self, definition: &DefPath, kind: Tripwire, start: u32, end: u32) -> bool {
-        self.0.get(definition).is_some_and(|sites| {
-            sites
-                .iter()
-                .any(|site| site.kind == kind && site.start == start && site.end == end)
-        })
+    fn kind(&self, definition: &DefPath, start: u32, end: u32) -> Option<Tripwire> {
+        self.0
+            .get(definition)?
+            .iter()
+            .find(|site| site.start == start && site.end == end)
+            .map(|site| site.kind)
     }
 }
 
@@ -442,20 +444,33 @@ pub fn reach_symbol(definition: &DefPath, start: u32) -> String {
     symbol
 }
 
-/// The reach hook of a block: `hirsel_core_law_reach(site, condition)`, called
-/// before the block's branch, so an evaluation that fails is counted.
+/// The reach hook of a block, called before the block's branch so an
+/// evaluation that fails is counted.
 pub struct Reach {
     /// The `u64` data symbol that holds the site's dense index.
     pub symbol: String,
-    /// The tripwire's condition, true when it holds.
-    pub condition: ValueId,
+    pub hook: ReachHook,
+}
+
+/// Which observer a tripwire calls, and with what.
+pub enum ReachHook {
+    /// `hirsel_core_law_reach(site, condition)`: the condition is true when the
+    /// tripwire holds.
+    Assert { condition: ValueId },
+    /// `hirsel_core_law_reach_loop(site, entered)`: a limited loop's body entry,
+    /// with the entries this run of the loop made before it. Every entry
+    /// passes the check, including the one the limit refuses, so the observer
+    /// sees the loop's last count however it then leaves: by its condition,
+    /// `break`, `return`, a failure in the body or the limit itself.
+    Loop { entered: ValueId },
 }
 
 /// The reach hook of the terminator of `block`, when the build observes reach
-/// and the block is one of its tripwires. An `assert` is the branch the front
-/// anchors at the call, whose `no` arm raises `Fail` at the same call. A call
-/// of `assert` through a function value runs core's own body, which no site
-/// names, so it has no hook.
+/// and the block is one of its tripwires. Both kinds are a branch the front
+/// anchors at the site, whose `no` arm raises `Fail` at the same site: for an
+/// `assert` the call, for a limited loop the entry test `entered < limit`. A
+/// call of `assert` through a function value runs core's own body, which no
+/// site names, so it has no hook.
 pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
     let sites = module.law_reach.as_deref()?;
     let anchor = body.blocks[block].anchor?;
@@ -475,10 +490,26 @@ pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
         return None;
     }
     let definition = &module.items[anchor.item.index()];
-    sites
-        .has(definition, Tripwire::Assert, anchor.start, anchor.end)
-        .then(|| Reach {
-            symbol: reach_symbol(definition, anchor.start),
-            condition,
-        })
+    let hook =
+        match sites.kind(definition, anchor.start, anchor.end)? {
+            Tripwire::Assert => ReachHook::Assert { condition },
+            Tripwire::Loop => {
+                let entered = body.blocks[block].insts.get(&body.insts)?.iter().find_map(
+                    |inst| match *inst {
+                        crate::Inst::Compare {
+                            result,
+                            op: crate::CompareOp::Lt,
+                            left,
+                            ..
+                        } if result == condition => Some(left),
+                        _ => None,
+                    },
+                )?;
+                ReachHook::Loop { entered }
+            }
+        };
+    Some(Reach {
+        symbol: reach_symbol(definition, anchor.start),
+        hook,
+    })
 }

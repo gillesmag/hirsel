@@ -86,6 +86,9 @@ macro_rules! address {
     (hirsel_core_law_reach) => {
         None
     };
+    (hirsel_core_law_reach_loop) => {
+        None
+    };
     (hirsel_core_law_witness) => {
         None
     };
