@@ -909,9 +909,9 @@ fn wire_push_frame(mut x: WireWrite, wait: bool) -> Result[bool, u16] waits {
     Ok(true)
 }
 
-fn wire_written(take x: WireWrite) -> WireInput {
+fn wire_written(take x: WireWrite) -> WireEvent {
     if let EventPrefix(_) = x.source {
-        return EventPrefixAccepted(box.new(take x))
+        return WireEvent(e: EventPrefixAccepted(box.new(take x)))
     }
     let WireWrite(source: take source, writer: take writer, report: take notify, clock: clock,
         close: close, ..) = take x
@@ -919,12 +919,12 @@ fn wire_written(take x: WireWrite) -> WireInput {
         let _ = channel.try_send(report, host.mono_ns(clock))
     }
     if let LiveBuffer(take live) = take source {
-        return SentRoom(take writer, take live)
+        return WireEvent(e: SentRoom(take writer, take live))
     }
     if close {
-        WriteClosed(take writer)
+        WireEvent(e: WriteClosed(take writer))
     } else {
-        Sent(take writer)
+        WireEvent(e: Sent(take writer))
     }
 }
 
@@ -934,22 +934,30 @@ fn wire_write(take x: WireWrite) -> () waits {
     let mut w = take x
     let done = match wire_push_frame(mut w, true) {
         Ok(_) => wire_written(take w),
-        Error(code) => Ended(code)
+        Error(code) => WireEvent(e: Ended(code))
     }
-    let _ = channel.send(to, wire_event(take done))
+    let _ = channel.send(to, take done)
 }
 
 // Spawns the writer only for a send that would block. A refused spawn ends the session with
 // 1001, as a write error does: part of the frame may be on the wire, so no Close can follow.
-fn wire_start(tasks: Tasks, take x: WireWrite) -> Result[Task[()], WireInput] waits {
-    let mut w = take x
-    match wire_push_frame(mut w, false) {
-        Ok(true) => Error(wire_written(take w)),
-        Ok(false) => match task.try_spawn(tasks, bytes writer_bytes(), take w, wire_write) {
-            Ok(take h) => Ok(take h),
-            Error(_) => Error(Ended(1001u16))
+fn start_owner_write(tasks: Tasks, mut child: Option[Task[()]], mut done: Option[WireEvent],
+    take job: WireWrite) waits {
+    match wire_push_frame(mut job, false) {
+        Ok(true) => {
+            done = Some(wire_written(take job))
         },
-        Error(code) => Error(Ended(code)),
+        Ok(false) => match task.try_spawn(tasks, bytes writer_bytes(), take job, wire_write) {
+            Ok(take handle) => {
+                child = Some(take handle)
+            },
+            Error(_) => {
+                done = Some(wire_event(Ended(1001u16)))
+            },
+        },
+        Error(code) => {
+            done = Some(wire_event(Ended(code)))
+        },
     }
 }
 

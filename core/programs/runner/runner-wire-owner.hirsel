@@ -273,9 +273,9 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
             let _ = channel.send(control.to, SessionEnding(control.id, why))
             end_reported = true
         }
-        let received = match wire_owner_next(mut st, mut service) {
-            Some(take e) => take e,
-            None => break Ok(()),
+        wire_owner_next(mut st, mut service)
+        let Some(WireEvent(e: take received)) = replace(mut st.done, None) else {
+            break Ok(())
         }
         if bytes[K] != 0u64 && !end_reported {
             let Hooked(control) = view tail else {
@@ -296,7 +296,7 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
             }
         }
         wire_room_drain(mut st.work)
-        let frame = match take received {
+        let mut frame = match take received {
             Input(take f, at, take parts, take backing) => {
                 if st.closing {
                     let _ = channel.try_send(st.credit, ());
@@ -539,12 +539,12 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
             let flush_subscriptions = service.flush_subscriptions
             flush_subscriptions(mut service.context, mut st.work)
         }
-        let outgoing = match wire_owner_poll(mut st, mut service, take frame) {
-            Go(take next) => take next,
-            Again => continue,
-            Stop(take r) => break take r
+        match wire_owner_poll(mut st, mut service, mut frame) {
+            Ok(true) => {},
+            Ok(false) => break Ok(()),
+            Error(e) => break Error(e)
         }
-        match wire_owner_send(mut st, mut service, pool, take outgoing) {
+        match wire_owner_send(mut st, mut service, pool, take frame) {
             Stop(take r) => break take r,
             _ => {}
         }
@@ -596,20 +596,21 @@ fn wire_owner_join[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) w
     let _ = (st.apply_input)(mut service.context, mut st.work, WPoll(false))
 }
 
-// The next event, or None when the loop ends: the inbox closed, or the work's
-// cut passed (the owner then expires).
-fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) -> Option[
-    WireInput] waits {
-    let message = if let Some(take e) = replace(mut st.done, None) {
-        take e
-    } else if (service.ready)(service.context) && list.len(st.deferred) != 0u64 {
-        let (take pending_frame, at, take parts, take backing) = list.remove(mut st.deferred, 0u64)
-        wire_event(Input(take pending_frame, at, take parts, take backing))
-    } else if let Some(take e) = replace(mut st.held, None) {
-        take e
-    } else if let Some(take e) = wire_room_pass(mut st, mut service) {
-        take e
-    } else {
+// Leave the next event in the owner's completion slot. An inline write
+// already put its event there. It takes priority over deferred input and mail.
+fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) waits {
+    if none(st.done) {
+        if (service.ready)(service.context) && list.len(st.deferred) != 0u64 {
+            let (take frame, at, take parts, take backing) = list.remove(mut st.deferred, 0u64)
+            st.done = Some(wire_event(Input(take frame, at, take parts, take backing)))
+        } else if !none(st.held) {
+            st.done = replace(mut st.held, None)
+        } else {
+            let passed = wire_room_pass(mut st, mut service)
+            st.done = take passed
+        }
+    }
+    if none(st.done) {
         let timer: Option[(u64, u64)] = if st.closing {
             None
         } else {
@@ -620,32 +621,33 @@ fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) -
                 return wire_owner_deadline(mut st, mut service, generation)
             }
         }
-        let e = match channel.try_receive(st.inbox) {
-            Ok(take e) => take e,
+        let mail = match channel.try_receive(st.inbox) {
+            Ok(take e) => Some(take e),
             Error(Empty) => {
                 st.run = 0u64;
                 if let Some((at, generation)) = timer {
                     match channel.receive_until(st.inbox, At(st.clock, at)) {
-                        Ok(take e) => take e,
+                        Ok(take e) => Some(take e),
                         Error(Empty) => return wire_owner_deadline(mut st, mut service, generation),
-                        Error(_) => return None,
+                        Error(_) => return,
                     }
                 } else {
                     match channel.receive(st.inbox) {
-                        Ok(take e) => take e,
-                        Error(_) => return None,
+                        Ok(take e) => Some(take e),
+                        Error(_) => return,
                     }
                 }
             },
-            _ => return None,
+            _ => return,
         }
+        st.done = take mail
         if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
             let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
         }
-        take e
     }
     if wire_owner_cut(mut st, mut service) {
-        return None
+        st.done = None
+        return
     }
     if let Some(life) = st.managed {
         if let Some(window) = drain_window(latest.read(life.drain)) {
@@ -657,17 +659,14 @@ fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) -
             }
         }
     }
-    let WireEvent(e: take received) = take message
-    Some(take received)
 }
 
 fn wire_owner_deadline[C: send](mut st: WireLoop[C], mut service: Box[Service[C]],
-    generation: u64) -> Option[WireInput] {
+    generation: u64) {
     if wire_owner_cut(mut st, mut service) {
-        return None
+        return
     }
-    let WireEvent(e: take expired) = wire_deadline_notice(mut st.work, generation)
-    Some(take expired)
+    st.done = Some(wire_deadline_notice(mut st.work, generation))
 }
 
 // Whether the work's cut has passed; the service is then forced and the owner
@@ -1019,16 +1018,16 @@ fn wire_owner_read_closed[C: send](mut st: WireLoop[C], payload: Box[std.websock
 
 // After an event: queues its frame, polls the service, and decides the frame to
 // write now, if any.
-fn wire_owner_poll[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], take frame: Option[
-    Frame]) -> WireStep {
+fn wire_owner_poll[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], mut frame: Option[
+    Frame]) -> Result[bool, std.wsock.Error] {
     if wire_owner_cut(mut st, mut service) {
-        return Stop(Ok(()))
+        return Ok(false)
     }
-    let mut outgoing: Option[Frame] = None
     if !st.closing {
-        if let Some(take f) = take frame {
+        if !none(frame) {
+            let f = option.unwrap(replace(mut frame, None))
             if let Error(e) = wire_queue_external(mut st.work, st.c, take f, None) {
-                return Stop(Error(e))
+                return Error(e)
             }
         }
         let writable = wire_ready(st.busy) && !st.write_closed && none(st.control) && (list.len(
@@ -1036,17 +1035,19 @@ fn wire_owner_poll[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], t
         match (st.apply_input)(mut service.context, mut st.work, WPoll(writable)) {
             Ok(Some(take f)) => {
                 if writable {
-                    outgoing = Some(take f)
+                    frame = Some(take f)
                 } else {
                     let held_check = replace(mut st.work.state.check, None)
                     if let Error(e) = wire_queue_external(mut st.work, st.c, take f, held_check) {
-                        return Stop(Error(e))
+                        return Error(e)
                     }
                 }
             },
             Ok(None) => {},
             Error(code) => wire_owner_refuse(mut st, code),
         }
+    } else {
+        frame = None
     }
     if st.held_credit && (st.closing || (service.ready)(service.context)) {
         let _ = channel.try_send(st.credit, ());
@@ -1056,12 +1057,12 @@ fn wire_owner_poll[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], t
         st.work.state.output) == 0u64 && (service.ready)(service.context) && list.len(
         st.deferred) == 0u64 {
         if let Some(_) = st.work.state.deadline {
-            if let None = outgoing {
+            if let None = frame {
                 wire_owner_refuse(mut st, 1001u16)
             }
         }
     }
-    Go(take outgoing)
+    Ok(true)
 }
 
 fn wire_excess(grant: CallCredit, observed: CreditAmount) -> bool {
@@ -1278,18 +1279,7 @@ fn wire_owner_write[C: send](mut st: WireLoop[C], take u: WireUnit) waits {
     let x = WireWrite(source: take source, cursor: 0u64, writer: take writer, to: channel.sender(
         st.to), out: st.out, clock: st.clock, config: clone(st.c.socket), end: end,
         can_close: !close, guard: take release_guard, auth_end, close: close, report: take report)
-    start_owner_write(mut st, take x)
-}
-
-fn start_owner_write[C: send](mut st: WireLoop[C], take x: WireWrite) waits {
-    match wire_start(st.tasks, take x) {
-        Ok(take h) => {
-            st.wh = Some(take h)
-        },
-        Error(take e) => {
-            st.done = Some(wire_event(take e))
-        }
-    }
+    start_owner_write(st.tasks, mut st.wh, mut st.done, take x)
 }
 
 // The allocation pool went with the service: join both children and refuse.

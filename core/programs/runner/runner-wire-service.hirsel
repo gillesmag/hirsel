@@ -980,17 +980,91 @@ fn wire_credit_frame(mut work: WireWork) -> Option[Frame] {
 
 fn wire_step[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
     Result[Option[Frame], u16] {
-    let stepped = wire_step_input(mut s, mut work, take input)
+    let mut frame: Option[Frame] = None
+    let stepped = wire_step_input(mut s, mut work, mut input, mut frame)
     wire_offer_taken(mut s, work)
-    stepped
+    stepped?
+    Ok(take frame)
 }
 
-fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
-    Result[Option[Frame], u16] {
+fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input: ServiceInput,
+    mut frame: Option[Frame]) -> Result[(), u16] {
     s.holding = match work.state.check {
         Some(_) => true,
         None => false
     }
+    match input {
+        WSent => {
+            wire_sent(mut s, mut work);
+            return Ok(())
+        },
+        WEventPrefix(authorized, mut stamps) => {
+            if authorized && !wire_drop_stale(mut stamps, s.subs) {
+                return Ok(())
+            }
+            wire_dropped(mut s, mut work)?
+            // This Reset replaces the frame already at the socket. Other queued
+            // output follows it, including external units kept by wire_reset_rows.
+            let reset = option.unwrap(list.pop(mut work.state.output))
+            list.insert(mut work.state.output, 0u64, take reset)
+            frame = wire_take_output(s, mut work)?
+            return Ok(())
+        },
+        WDropped => {
+            wire_dropped(mut s, mut work)?;
+            return Ok(())
+        },
+        WDrained => {
+            // The token goes first, so the wake it rides on finds it (§3 "Repair").
+            if let Some(to) = s.progress {
+                let _ = channel.try_send(to, ())
+            }
+            if let Some(_) = work.state.head {
+                let _ = try_input(wire_publisher(s), Drained)
+            }
+        },
+        WClose(deadline) => {
+            work.state.deadline = Some(deadline)
+        },
+        WForce => {
+            work.state.abandoned += map.len(work.state.timers)
+            let _ = replace(mut work.granted, map.new())
+            let _ = replace(mut s.held, map.new())
+            return Ok(())
+        },
+        WPoll(writable) => {
+            wire_poll_admit(mut s, mut work)
+            wire_room_sync(s, mut work)
+            if !writable {
+                return Ok(())
+            }
+            wire_open_after_flush(mut s)
+            if let Placing(..) = s.handshake {
+                frame = wire_place_frame(mut s, mut work)?
+                return Ok(())
+            }
+            if let Some(take credit) = wire_credit_frame(mut work) {
+                frame = Some(take credit)
+                return Ok(())
+            }
+            frame = wire_take_output(s, mut work)?
+            return Ok(())
+        },
+        _ => wire_owned_input(mut s, mut work, replace(mut input, WDrained))?,
+    }
+    let version = s.last
+    if wire_queued_bytes(work.state.output) > s.config.budget {
+        wire_prune_output(mut s, mut work.state.output, None)
+        if wire_queued_bytes(work.state.output) > s.config.budget {
+            wire_reset(mut s, mut work.state.output, version)?
+        }
+    }
+    Ok(())
+}
+
+// These messages transfer channel endpoints, a client frame, a notice or a plan.
+fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
+    Result[(), u16] {
     match take input {
         WAttach(_, take me, take pub_to) => {
             s.me = Some(take me);
@@ -1050,68 +1124,9 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
                 _ => {},
             }
         },
-        WSent => {
-            wire_sent(mut s, mut work);
-            return Ok(None)
-        },
-        WEventPrefix(authorized, take instances) => {
-            let mut stamps = take instances
-            if authorized && !wire_drop_stale(mut stamps, s.subs) {
-                return Ok(None)
-            }
-            wire_dropped(mut s, mut work)?
-            // This Reset replaces the frame already at the socket. Other queued
-            // output follows it, including external units kept by wire_reset_rows.
-            let reset = option.unwrap(list.pop(mut work.state.output))
-            list.insert(mut work.state.output, 0u64, take reset)
-            return wire_take_output(s, mut work)
-        },
-        WDropped => {
-            wire_dropped(mut s, mut work)?;
-            return Ok(None)
-        },
-        WDrained => {
-            // The token goes first, so the wake it rides on finds it (§3 "Repair").
-            if let Some(to) = s.progress {
-                let _ = channel.try_send(to, ())
-            }
-            if let Some(_) = work.state.head {
-                let _ = try_input(wire_publisher(s), Drained)
-            }
-        },
-        WClose(deadline) => {
-            work.state.deadline = Some(deadline)
-        },
-        WForce => {
-            work.state.abandoned += map.len(work.state.timers)
-            let _ = replace(mut work.granted, map.new())
-            let _ = replace(mut s.held, map.new())
-            return Ok(None)
-        },
-        WPoll(writable) => {
-            wire_poll_admit(mut s, mut work)
-            wire_room_sync(s, mut work)
-            if !writable {
-                return Ok(None)
-            }
-            wire_open_after_flush(mut s)
-            if let Placing(..) = s.handshake {
-                return wire_place_frame(mut s, mut work)
-            }
-            if let Some(take credit) = wire_credit_frame(mut work) {
-                return Ok(Some(take credit))
-            }
-            return wire_take_output(s, mut work)
-        },
+        _ => fail("runner: expected an owning service input"),
     }
-    let version = s.last
-    if wire_queued_bytes(work.state.output) > s.config.budget {
-        wire_prune_output(mut s, mut work.state.output, None)
-        if wire_queued_bytes(work.state.output) > s.config.budget {
-            wire_reset(mut s, mut work.state.output, version)?
-        }
-    }
-    Ok(None)
+    Ok(())
 }
 
 fn wire_me[G: send](s: WireSession[G]) -> Sender[WireEvent] {

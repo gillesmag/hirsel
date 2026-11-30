@@ -2270,7 +2270,7 @@ type Joiner {
 type Offered = Took | Bounced(Notice) | Shut
 
 fn offer(to: Sender[WireEvent], take e: Notice) -> Offered {
-    match channel.try_send(to, wire_event(FromRunner(take e))) {
+    match channel.try_send(to, WireEvent(e: FromRunner(take e))) {
         Ok(()) => Took,
         Error(Full(WireEvent(e: FromRunner(take back)))) => Bounced(take back),
         _ => Shut,

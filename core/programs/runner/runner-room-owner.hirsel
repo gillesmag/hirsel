@@ -492,17 +492,14 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
 }
 
 fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
-    let Some(take state) = replace(mut work.state.rooms, None) else {
-        return
+    if let Some(mut rooms) = work.state.rooms {
+        let pending = match s.subscription {
+            Some((sub, _)) => Some(sub),
+            None => None
+        }
+        let hooks = (rooms.link.hooks)()
+        (hooks.sync)(mut rooms, pending, s.subs)
     }
-    let mut rooms = take state
-    let pending = match s.subscription {
-        Some((sub, _)) => Some(sub),
-        None => None
-    }
-    let hooks = (rooms.link.hooks)()
-    (hooks.sync)(mut rooms, pending, s.subs)
-    work.state.rooms = Some(take rooms)
 }
 
 fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, u64)]) {
@@ -573,11 +570,9 @@ fn copy_configured_room_link(link: Option[RoomLink]) -> Option[RoomLink] {
 }
 
 fn wire_room_drain(mut work: WireWork) {
-    if let Some(take previous) = replace(mut work.state.rooms, None) {
-        let mut rooms = take previous
+    if let Some(mut rooms) = work.state.rooms {
         let hooks = (rooms.link.hooks)()
         (hooks.drain)(mut rooms)
-        work.state.rooms = Some(take rooms)
     }
 }
 
@@ -665,16 +660,8 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
         to: channel.sender(st.to), out: st.out, clock: st.clock, config: clone(st.c.socket), end,
         can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end,
         close: false, report: None)
-    match wire_start(st.tasks, take job) {
-        Ok(take child) => {
-            st.wh = Some(take child);
-            false
-        },
-        Error(take received_event) => {
-            st.done = Some(wire_event(take received_event));
-            true
-        },
-    }
+    start_owner_write(st.tasks, mut st.wh, mut st.done, take job)
+    !none(st.done)
 }
 
 fn wire_flush_frame(mut writing: WireWrite, at: u64) -> Result[bool, std.wsock.Error] waits {

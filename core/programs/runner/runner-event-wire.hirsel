@@ -53,9 +53,11 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
     }
     let budget = s.config.budget
     s.config.budget = owner_output_budget(s)
-    let stepped = wire_step(mut s, mut work, take input)
+    let mut selected: Option[Frame] = None
+    let stepped = wire_step_input(mut s, mut work, mut input, mut selected)
+    wire_offer_taken(mut s, work)
     s.config.budget = budget
-    let selected = (take stepped)?
+    stepped?
     if let Some(frame) = view selected {
         let size = wire_output_size(frame) + cached_groups_size(work.state.packing) +
             encoded_done_bytes(work.state.encoded)
@@ -135,7 +137,7 @@ fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]
         },
     }
     job.source = EventSuffix(box.new(take packet))
-    start_owner_write(mut st, take job)
+    start_owner_write(st.tasks, mut st.wh, mut st.done, take job)
     Ok(())
 }
 

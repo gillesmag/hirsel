@@ -915,6 +915,18 @@ fn write_stage(mut w: Box[std.wsock.Writer], config: std.wsock.Config, size: u64
     result.unwrap(std.wsock.stage(mut w, result.unwrap(std.wsock.encode(mut out, true, 2u8, body))))
 }
 
+// Fixtures observe the same child and inline completion slots as the wire owner.
+fn wire_start(tasks: Tasks, take job: WireWrite) -> Result[Task[()], WireInput] waits {
+    let mut child: Option[Task[()]] = None
+    let mut done: Option[WireEvent] = None
+    start_owner_write(tasks, mut child, mut done, take job)
+    if let Some(take h) = take child {
+        return Ok(take h)
+    }
+    let WireEvent(e: take e) = option.unwrap(take done)
+    Error(take e)
+}
+
 fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEvent], clock: Clock,
     config: std.wsock.Config) -> Result[Task[()], WireInput] waits {
     let out = result.unwrap(std.wsock.outbound(Server, config, None))
