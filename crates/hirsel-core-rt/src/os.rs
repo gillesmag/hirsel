@@ -703,23 +703,10 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
         // SAFETY: socket adapters pin the request, and state is this run's
         // OS provider. Only the first LISTEN can take its inherited fd.
         let step = unsafe {
-            let broker = &(*state.cast::<OsProvider>()).resolver;
-            match (*request).operation {
-                RESOLVE => (*(*request)
-                    .path
-                    .cast_mut()
-                    .cast::<crate::resolve::ResolveRequest>())
-                .broker
-                .clone_from(broker),
-                CRED_FETCH => (*(*request)
-                    .path
-                    .cast_mut()
-                    .cast::<crate::cred::CredRequest>())
-                .broker
-                .clone_from(broker),
-                _ => {}
-            }
             let operations = socket_operations(request);
+            if let Some(bind_resolver) = operations.bind_resolver {
+                bind_resolver(request, &(*state.cast::<OsProvider>()).resolver);
+            }
             let inherited = if (*request).operation == LISTEN {
                 (*state.cast::<OsProvider>())
                     .inherited_listener

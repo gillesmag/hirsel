@@ -29,19 +29,24 @@ use std::{
 
 /// Installed by the native Net adapters on their pinned request. The common
 /// OS provider can forward a socket operation without linking its backend.
+type BindResolver = unsafe fn(*mut Request, &Option<hirsel_core_net::resolver::Client>);
+
 pub(crate) struct Operations {
+    pub bind_resolver: Option<BindResolver>,
     pub step: unsafe fn(*mut Request, u64, bool) -> Step,
     pub abort: unsafe fn(*mut Request, u64, u8) -> Outcome,
     pub adopt_listener: unsafe fn(*mut Request, OwnedFd) -> Step,
 }
 
 pub(crate) static OPERATIONS: Operations = Operations {
+    bind_resolver: None,
     step,
     abort,
     adopt_listener,
 };
 
 pub(crate) static TLS_OPERATIONS: Operations = Operations {
+    bind_resolver: None,
     step: tls_step,
     abort: tls_abort,
     adopt_listener,

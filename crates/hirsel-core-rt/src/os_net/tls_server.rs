@@ -8,12 +8,14 @@ use crate::{
 };
 
 pub(crate) static HELLO_OPERATIONS: Operations = Operations {
+    bind_resolver: None,
     step: hello_step,
     abort: hello_abort,
     adopt_listener,
 };
 
 pub(crate) static ACCEPT_OPERATIONS: Operations = Operations {
+    bind_resolver: None,
     step: accept_step,
     abort: accept_abort,
     adopt_listener,

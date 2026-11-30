@@ -137,6 +137,11 @@ pub(crate) struct Fetched {
 }
 
 pub(crate) static OPERATIONS: Operations = Operations {
+    bind_resolver: Some(|request, broker| {
+        // SAFETY: the owning adapter pins this request's extension through delivery.
+        let extension = unsafe { &mut *(*request).path.cast_mut().cast::<CredRequest>() };
+        extension.broker.clone_from(broker);
+    }),
     step,
     abort,
     adopt_listener: |_, _: OwnedFd| unreachable!("a credential fetch cannot adopt a listener"),
