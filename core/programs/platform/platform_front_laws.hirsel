@@ -10,6 +10,29 @@ fn group_with_front(name: String, listen: String, take front: operator.Front) ->
         assembly: image(), activation: 1u64, args: list.new(), record: None)
 }
 
+fn refuse_front_registrations(mut r: Rig, name: String) waits {
+    let reason = joined("SNI name already registered: ", name)
+    let http: operator.Forward = Http
+    let stream: operator.Forward = Stream
+    let turn: operator.Forward = Turn(3600u32)
+    let forwards =[http, stream, turn]
+    for forward in forwards {
+        let mut other = registration("other", "/other")
+        other.listen = "127.0.0.1:8443"
+        other.front = Some(front_with(name, forward))
+        let d = request_id(r.conns + 1u64)
+        let conn = register_as(mut r, d, take other)
+        let Some(FailedPhase(ConflictClass, why, _)) = phase_on(r, conn) else {
+            fail("H1: the operator did not report the SNI conflict after creation approval")
+        }
+        expect(why == reason, "H1: the operator named the wrong SNI conflict")
+        expect(is_failed(status_of(mut r, d), ConflictClass),
+            "H1: the conflicting registration did not stay refused")
+        expect(is_none(must(group_row(r.h, "other"), "H1: read the catalog")),
+            "H1: the conflicting registration claimed a catalog row")
+    }
+}
+
 // launch.md H1: DNS case cannot split name ownership, and only a matching SNI
 // can reach a stream listener. HTTP and stream forwarding carry different peer metadata.
 @test
@@ -26,18 +49,19 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("H1: two stream groups claimed the same SNI")
     }
     expect(used == "audio.example", "H1: the conflict named another SNI")
-    let mut mixed = registration("other", "/other")
-    mixed.listen = "127.0.0.1:8443"
-    mixed.front = Some(front_with("audio.example", Http))
-    let other_req = request_id(2u64)
-    let conflict = register_as(mut r, other_req, take mixed)
-    expect(errored(r, conflict, ConflictClass),
-        "H1: the operator accepted HTTP and stream on the same SNI")
+    refuse_front_registrations(mut r, "audio.example")
+    r.req = take d
+    let mut genesis_events: List[launcher.Event] = list.new()
+    list.push(mut genesis_events, Admitted(r.a, image_two(), summary_of(1u64, 0u64,
+        launcher.no_grants()), ""))
+    feed(mut r, take genesis_events)
+    assembled_new(mut r)
     let web = group_with_front("web", "127.0.0.1:8080", front_with("web.example", Http))
     let web_requests = must(add_group(mut r.h, web), "H1: valid HTTP group refused")
     pump(mut r, take web_requests)
+    refuse_front_registrations(mut r, "web.example")
     add(mut r, "local", "t")
-    let reopened = restart(take r, 4u64)
+    let mut reopened = restart(take r, 4u64)
     let routes = must(routing_table(reopened.h), "H1: catalog routing table unavailable")
     expect(list.len(routes) == 3u64,
         "H1: missing catalog route or refused group escaped into the table")
@@ -69,6 +93,10 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("H1: the generator emitted a configuration with ambiguous SNI")
     }
     expect(name == "audio.example", "H1: the generator named the wrong conflict")
+    let turn = group_with_front("turn", "127.0.0.1:5349", front_with("Turn.Example", Turn(3600u32)))
+    let turn_requests = must(add_group(mut reopened.h, turn), "H1: valid TURN group refused")
+    pump(mut reopened, take turn_requests)
+    refuse_front_registrations(mut reopened, "turn.example")
     Ok(())
 }
 
