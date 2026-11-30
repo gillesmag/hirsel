@@ -79,16 +79,22 @@ unsafe fn load(
             )));
         }
         let workdir = view(binding.workdir);
-        let policy = if workdir == INHERITED_SLOT.as_bytes() {
+        let descriptor_path;
+        let (base, policy) = if workdir == INHERITED_SLOT.as_bytes() {
             let fd = FIRST_INHERITED_FD + (input.directories_len + index) as i32;
+            descriptor_path = format!("/dev/fd/{fd}");
+            let base = Path::new(&descriptor_path);
             let source =
                 crate::entry::take_inherited(fd).and_then(|dir| read_beneath(&dir, &request.file));
-            Grant::check(&request, request.read(source), binding.digest)
+            (base, request.read_from(base, source))
         } else {
             let base = Path::new(std::ffi::OsStr::from_bytes(workdir));
-            Grant::check(&request, request.load_from(base), binding.digest)
-        }
-        .map_err(StartupError::Exec)?;
+            (base, request.load_from(base))
+        };
+        let policy = policy.map_err(StartupError::Exec)?;
+        request
+            .check_digest(base, &policy, binding.digest)
+            .map_err(StartupError::Exec)?;
         requests.push(policy);
     }
     if approvals.len() != requests.len() {

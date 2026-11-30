@@ -503,7 +503,10 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
     options.exec_grants[0].approve(&mut command);
     assert_not_started(
         &command.output().unwrap(),
-        "not started: Exec[git]: launch policy digest differs from the build binding\n",
+        &format!(
+            "not started: Exec[git] policy `{}`: launch policy digest differs from the build binding\n",
+            profile.display()
+        ),
     );
 
     let spec = &loaded.profiles["git"];

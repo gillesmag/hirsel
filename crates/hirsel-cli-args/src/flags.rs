@@ -111,8 +111,16 @@ flags! {
     SourceStd ["--source-std"] => "Check std from source instead of its product.";
     Name ["--name"] "DEFINITION" => "Demand one published declaration as <package>@<major>/<module>/<definition>.";
     CoreProduct ["--core-product"] "CACHE" => "Select the published package cache; enables products for check.";
-    Dir ["--dir"] "PATH" => "Grant a confined directory. Repeat for more directories.";
-    Grant ["--grant"] "KIND" => "Grant a capability kind. Net takes explicit Connect, Listen, UdpBind, UdpSend, Tls or Resolve rules separated by semicolons. Env requires Env=<pattern>[,<pattern>]. Repeat for more kinds.";
+    Dir ["--dir"] "PATH" => "Grant a confined directory. Repeat for more directories.\n\
+        Relative paths resolve from the program's working directory at startup.";
+    Grant ["--grant"] "KIND" => "Grant a capability kind. Repeat for more kinds.\n\
+        Separate Net Connect, Listen, UdpBind, UdpSend, Tls, Resolve and Unix rules with semicolons.\n\
+        Env requires Env=<pattern>[,<pattern>].\n\
+        Net UnixRoot takes an absolute path or . for the startup working directory.\n\
+        Unix socket paths are relative to their UnixRoot.\n\
+        Relative Secret file: and Cred STS file: or roots: paths use the program's working directory.\n\
+        Exec=FILE NAME[,NAME] reads a relative FILE from the CLI working directory at build time and the launch working directory at startup.\n\
+        For hirsel test, Exec uses the CLI working directory at startup too.";
     Filter ["--filter"] "TEXT" => "Select test definition paths containing TEXT.";
     TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";

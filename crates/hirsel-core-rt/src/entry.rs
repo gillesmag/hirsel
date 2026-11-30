@@ -434,7 +434,7 @@ impl OsProcess {
             let mut unread = Vec::new();
             if !describe_mode {
                 for (i, requirement) in requirements.iter().enumerate() {
-                    let valid = match requirement.kind {
+                    let binding = match requirement.kind {
                         SECRET => startup::bind_record(
                             input.secret_ops.as_ref().map(|ops| ops.bind),
                             input.secret_grants,
@@ -451,8 +451,16 @@ impl OsProcess {
                         ),
                         _ => continue,
                     };
-                    if !valid {
-                        unread.push(i);
+                    if let Err(source) = binding {
+                        unread.push(if requirement.kind == SECRET {
+                            let file = source
+                                .and_then(|source| std::str::from_utf8(source).ok())
+                                .and_then(|source| source.strip_prefix("file:"))
+                                .map(str::to_owned);
+                            startup::Missing::Secret(i, file)
+                        } else {
+                            startup::Missing::Grant(i)
+                        });
                     }
                 }
                 secrets.publish(&mut metadata, SECRET, provider_pointer);

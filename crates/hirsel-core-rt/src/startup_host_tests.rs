@@ -4,12 +4,17 @@ use std::{cell::Cell, fs::File, os::fd::AsRawFd};
 struct Fixture {
     root: tempfile::TempDir,
     sink: File,
+    secret_source: Option<&'static str>,
 }
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let sink = File::create(root.path().join("stderr")).unwrap();
-        Self { root, sink }
+        Self {
+            root,
+            sink,
+            secret_source: None,
+        }
     }
     fn stderr(&self) -> Vec<u8> {
         std::fs::read(self.root.path().join("stderr")).unwrap()
@@ -52,7 +57,7 @@ impl Fixture {
             len: marker.len(),
         }];
         let names = [b"stream".as_slice(), b"scratch", b"backup"];
-        let mut ordinal = [0u32; 11];
+        let mut ordinal = [0u32; SECRET as usize + 1];
         let requirements: Vec<_> = kinds
             .iter()
             .map(|&kind| {
@@ -77,17 +82,27 @@ impl Fixture {
                 }
             })
             .collect();
+        let secret = self.secret_source.map(|source| {
+            ["scratch", source, "mac"].map(|text| View {
+                data: text.as_ptr(),
+                len: text.len(),
+            })
+        });
         let input = OsConfig {
             directory_ops,
             process_ops: std::ptr::null(),
             socket_activation: std::ptr::null(),
-            secret_grants: core::ptr::null(),
-            secret_grants_len: 0,
+            secret_grants: secret.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            secret_grants_len: usize::from(secret.is_some()),
             env_patterns: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },
-            secret_ops: std::ptr::null(),
+            secret_ops: if secret.is_some() {
+                &crate::secret::hirsel_core_os_secret_ops
+            } else {
+                std::ptr::null()
+            },
             env_ops: std::ptr::null(),
             exec_bindings: std::ptr::null(),
             exec_bindings_len: 0,
@@ -302,12 +317,10 @@ fn missing_grant_is_a_named_not_started_refusal() {
     );
     assert!(!fixture.root.path().join("main-ran").exists());
 }
-/// Bug: a directory grant that could not be opened was refused with the bare
-/// OS error, naming no path. The refusal names the grant as configured and,
-/// for a relative one, the path it resolves to against the run's working
-/// directory (PROG-4: a test's relative directory grant).
+/// A path grant refusal identifies the absolute path even if it cannot be
+/// opened. Dir and Secret use the run's cwd. Exec may have a separate base.
 #[test]
-fn unopenable_directory_grant_names_its_path_and_resolution() {
+fn path_grant_startup_refusals_name_the_absolute_path() {
     let fixture = Fixture::new();
     let missing = b"npb-1621-no-such-directory";
     let status = fixture.run_in(
@@ -330,6 +343,36 @@ fn unopenable_directory_grant_names_its_path_and_resolution() {
         )
     );
     assert!(!fixture.root.path().join("main-ran").exists());
+
+    let mut fixture = Fixture::new();
+    fixture.secret_source = Some("file:no-such-secret-grant-file-6108");
+    assert_eq!(
+        fixture.run(&[SECRET], 0, 4096, |_, _| panic!("no Dir"), entered),
+        103
+    );
+    let resolved = std::env::current_dir()
+        .unwrap()
+        .join("no-such-secret-grant-file-6108");
+    assert_eq!(
+        String::from_utf8(fixture.stderr()).unwrap(),
+        format!(
+            "not started: grant `scratch` [secret] source file `no-such-secret-grant-file-6108` ({}): expected a readable, nonempty file\n",
+            resolved.display()
+        )
+    );
+    assert!(!fixture.root.path().join("main-ran").exists());
+
+    let request = hirsel_core_net::exec::Request::parse("missing.hcfg tool").unwrap();
+    let Err(refusal) = request.load_from(fixture.root.path()) else {
+        panic!("opened a missing Exec policy");
+    };
+    assert_eq!(
+        refusal,
+        format!(
+            "Exec[tool] policy `missing.hcfg` ({}): could not read: No such file or directory (os error 2)",
+            fixture.root.path().join("missing.hcfg").display()
+        )
+    );
 }
 #[test]
 fn insufficient_root_refuses_with_the_shared_startup_charge_before_main() {

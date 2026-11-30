@@ -1,7 +1,7 @@
 //! Exec startup checks and run-owned grants.
 use hirsel_core_net::exec::ExecRules;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use hirsel_core_net::exec::{PinnedProfile, Policy, Request};
+use hirsel_core_net::exec::{PinnedProfile, Policy};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::collections::BTreeMap;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -60,22 +60,6 @@ impl Grant {
             },
             Self::Served { .. } => Self::Served { rules },
         }
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn check(
-        request: &Request,
-        policy: Result<Policy, String>,
-        expected: [u8; 32],
-    ) -> Result<Policy, String> {
-        let policy = policy?;
-        if policy.digest != expected {
-            return Err(format!(
-                "Exec[{}]: launch policy digest differs from the build binding",
-                request.names.join(",")
-            ));
-        }
-        Ok(policy)
     }
 
     /// A native grant whose children `custody` holds, and its approval lines.

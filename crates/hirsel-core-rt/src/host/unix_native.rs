@@ -61,7 +61,10 @@ pub(crate) unsafe fn configure_roots(
         let directory = OpenOptions::new()
             .read(true)
             .custom_flags(DIRECTORY_HANDLE)
-            .open(path)?;
+            .open(path)
+            .map_err(|error| {
+                StartupError::path_grant(format!("Net UnixRoot {label}"), path.as_ref(), error)
+            })?;
         os.unix_roots.insert(label.to_owned(), directory.into());
     }
     Ok(())

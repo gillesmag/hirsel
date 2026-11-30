@@ -49,12 +49,7 @@ pub(crate) fn approval_lines(recipe: &Recipe, workdir: &Path) -> Result<String, 
     for (request, expected) in configured(recipe) {
         let request = Request::parse(&request)?;
         let policy = request.load_from(workdir)?;
-        if policy.digest != expected {
-            return Err(format!(
-                "Exec[{}]: launch policy digest differs from the build binding",
-                request.names.join(",")
-            ));
-        }
+        request.check_digest(workdir, &policy, expected)?;
         let (_, approved) = policy.pin_images()?;
         lines.extend(approved);
     }

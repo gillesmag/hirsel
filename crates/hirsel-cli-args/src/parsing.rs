@@ -187,7 +187,11 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 Kind::Switch(_) | Kind::Help => String::new(),
             };
             let label = format!("{}{metavar}", flag.names.join(", "));
-            writeln!(out, "  {label:<34} {}", flag.description).unwrap();
+            let mut lines = flag.description.split('\n');
+            writeln!(out, "  {label:<34} {}", lines.next().unwrap()).unwrap();
+            for line in lines {
+                writeln!(out, "  {:34} {line}", "").unwrap();
+            }
         }
     }
 }

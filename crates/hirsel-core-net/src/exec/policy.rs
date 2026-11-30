@@ -43,7 +43,8 @@ impl Request {
     }
 
     pub fn load_from(&self, workdir: &Path) -> Result<Policy, String> {
-        self.read(
+        self.read_from(
+            workdir,
             std::fs::File::open(workdir.join(&self.file))
                 .and_then(hirsel_config_schema::read_bounded)
                 .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other)),
@@ -52,15 +53,40 @@ impl Request {
 
     /// The policy in `source`: the text of this request's file, or the error
     /// reading it.
-    pub fn read(&self, source: std::io::Result<String>) -> Result<Policy, String> {
+    pub fn read_from(
+        &self,
+        workdir: &Path,
+        source: std::io::Result<String>,
+    ) -> Result<Policy, String> {
         let source = source.map_err(|error| {
-            format!(
-                "Exec[{}]: could not read policy {:?}: {error}",
-                self.names.join(","),
-                self.file
-            )
+            self.policy_refusal(workdir, format_args!("could not read: {error}"))
         })?;
-        Policy::parse(&source, &self.names)
+        Policy::parse(&source, &self.names).map_err(|reason| self.policy_refusal(workdir, reason))
+    }
+
+    pub fn check_digest(
+        &self,
+        workdir: &Path,
+        policy: &Policy,
+        expected: [u8; 32],
+    ) -> Result<(), String> {
+        if policy.digest == expected {
+            Ok(())
+        } else {
+            Err(self.policy_refusal(
+                workdir,
+                "launch policy digest differs from the build binding",
+            ))
+        }
+    }
+
+    fn policy_refusal(&self, workdir: &Path, reason: impl std::fmt::Display) -> String {
+        hirsel_core_ids::launch::path_grant_refusal(
+            &format!("Exec[{}] policy", self.names.join(",")),
+            Path::new(&self.file),
+            workdir,
+            reason,
+        )
     }
 }
 

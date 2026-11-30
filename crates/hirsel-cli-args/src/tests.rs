@@ -1,6 +1,45 @@
 use crate::{Action, parse};
 
 #[test]
+fn path_grant_help_names_resolution_bases() {
+    let Action::Help(Some(command)) = parse(["build", "--help"].map(str::to_owned)).unwrap() else {
+        panic!("build did not select help");
+    };
+    let help = crate::help(Some(command));
+    for (flag, details) in [
+        (
+            "--dir PATH",
+            &["Relative paths resolve from the program's working directory at startup."][..],
+        ),
+        (
+            "--grant KIND",
+            &[
+                "Net UnixRoot takes an absolute path or . for the startup working directory.",
+                "Unix socket paths are relative to their UnixRoot.",
+                "Relative Secret file: and Cred STS file: or roots: paths use the program's working directory.",
+                "Exec=FILE NAME[,NAME] reads a relative FILE from the CLI working directory at build time and the launch working directory at startup.",
+            ],
+        ),
+    ] {
+        let mut lines = help
+            .lines()
+            .skip_while(|line| !line.trim_start().starts_with(flag));
+        let first = lines
+            .next()
+            .unwrap_or_else(|| panic!("missing {flag} help"));
+        let option: Vec<_> = std::iter::once(first)
+            .chain(lines.take_while(|line| line.starts_with("    ")))
+            .collect();
+        for detail in details {
+            assert!(
+                option.iter().any(|line| line.contains(detail)),
+                "{flag} must explain {detail:?}: {option:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn slice3_rejects_retired_commands_and_declares_their_replacements() {
     let parse = |args: &[&str]| crate::parse(args.iter().map(|word| (*word).to_owned()));
     for (flag, key, value) in [

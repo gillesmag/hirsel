@@ -1,8 +1,11 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
 use super::{CRED, Grant, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes, io};
-use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, xdg_slot};
+use hirsel_core_ids::launch::{
+    FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, path_grant_refusal, xdg_slot,
+};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 pub(super) fn prepare_host() -> io::Result<()> {
     // Arm the parent-death notification before acquiring store authority.
@@ -45,9 +48,8 @@ pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Resul
 
 pub(crate) enum StartupError {
     Io(io::Error),
-    /// A directory grant that could not be opened: its path as configured,
-    /// and the path it resolves to when that is relative.
-    Directory(Vec<u8>, io::Error),
+    /// A path from a grant that could not be opened.
+    PathGrant(String, PathBuf, io::Error),
     /// Every grant main's parameters need and the run cannot give, in
     /// parameter order: the run names them all at once.
     Missing(Vec<Missing>),
@@ -64,12 +66,19 @@ pub(crate) enum StartupError {
     Xdg(String),
 }
 /// One parameter of main that the run cannot grant, by its index.
-#[derive(Clone, Copy)]
 pub(crate) enum Missing {
     /// The run's configuration has no grant for it.
     Grant(usize),
     /// Its Secret grant has no readable nonempty source.
-    Secret(usize),
+    Secret(usize, Option<String>),
+}
+
+impl Missing {
+    fn index(&self) -> usize {
+        match self {
+            Self::Grant(index) | Self::Secret(index, _) => *index,
+        }
+    }
 }
 impl From<io::Error> for StartupError {
     fn from(error: io::Error) -> Self {
@@ -77,10 +86,14 @@ impl From<io::Error> for StartupError {
     }
 }
 impl StartupError {
+    pub(crate) fn path_grant(grant: impl Into<String>, path: &Path, error: io::Error) -> Self {
+        Self::PathGrant(grant.into(), path.to_owned(), error)
+    }
+
     pub(super) fn into_io(self) -> io::Error {
         match self {
             Self::Io(error)
-            | Self::Directory(_, error)
+            | Self::PathGrant(_, _, error)
             | Self::UnsupportedHostOpenat2(error)
             | Self::UnixProbe(error) => error,
             Self::Exec(reason) | Self::Xdg(reason) => io::Error::other(reason),
@@ -116,15 +129,28 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
             // One line per missing grant, each with the `not started: ` prefix.
             line.clear();
             for missing in missing {
-                let (index, reason): (_, &[u8]) = match missing {
-                    Missing::Grant(index) => (index, b"is not in the run's configuration"),
-                    Missing::Secret(index) => (index, b"[secret] has no readable nonempty source"),
-                };
                 line.extend_from_slice(b"not started: grant `");
                 // SAFETY: emitter supplies one valid UTF-8 name per main parameter.
-                line.extend_from_slice(unsafe { bytes(*names.add(index)) });
-                line.extend_from_slice(b"` ");
-                line.extend_from_slice(reason);
+                line.extend_from_slice(unsafe { bytes(*names.add(missing.index())) });
+                line.push(b'`');
+                match missing {
+                    Missing::Grant(_) => {
+                        line.extend_from_slice(b" is not in the run's configuration")
+                    }
+                    Missing::Secret(_, None) => {
+                        line.extend_from_slice(b" [secret] has no readable nonempty source");
+                    }
+                    Missing::Secret(_, Some(file)) => {
+                        line.push(b' ');
+                        let detail = path_grant_refusal(
+                            "[secret] source file",
+                            Path::new(&file),
+                            Path::new(""),
+                            "expected a readable, nonempty file",
+                        );
+                        line.extend_from_slice(detail.as_bytes());
+                    }
+                }
                 line.push(b'\n');
             }
         }
@@ -145,7 +171,12 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                 format!("host grants could not be configured: {error}\n").as_bytes(),
             );
         }
-        StartupError::Directory(detail, _) => line.extend_from_slice(&detail),
+        StartupError::PathGrant(grant, path, error) => {
+            line.extend_from_slice(
+                path_grant_refusal(&grant, &path, Path::new(""), error).as_bytes(),
+            );
+            line.push(b'\n');
+        }
     }
     // SAFETY: the configured diagnostic fd and line live through this write.
     unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
@@ -178,7 +209,11 @@ pub(crate) unsafe fn open_slots(
 ) -> Result<DirectorySlots, StartupError> {
     if let Some(path) = isolated {
         return Ok(DirectorySlots {
-            handles: vec![os.grant(path)?; input.directories_len],
+            handles: vec![
+                os.grant(path)
+                    .map_err(|error| directory_error(path, error))?;
+                input.directories_len
+            ],
             finish: None,
         });
     }
@@ -235,20 +270,8 @@ enum DirectoryGrant {
     Resolved(std::path::PathBuf),
 }
 
-fn directory_error(path: &std::path::Path, error: io::Error) -> StartupError {
-    let mut line = Vec::new();
-    line.extend_from_slice(b"directory grant `");
-    line.extend_from_slice(path.as_os_str().as_bytes());
-    line.push(b'`');
-    if path.is_relative()
-        && let Ok(cwd) = std::env::current_dir()
-    {
-        line.extend_from_slice(b" (");
-        line.extend_from_slice(cwd.join(path).as_os_str().as_bytes());
-        line.push(b')');
-    }
-    line.extend_from_slice(format!(": {error}\n").as_bytes());
-    StartupError::Directory(line, error)
+fn directory_error(path: &Path, error: io::Error) -> StartupError {
+    StartupError::path_grant("directory grant", path, error)
 }
 
 /// Open the directory grant `index`, configured as `slot`: a path,
@@ -334,18 +357,14 @@ impl super::OsProcess {
     pub(super) fn bind_parameters(
         &mut self,
         requirements: &[super::Requirement],
-        unread: Vec<usize>,
+        unread: Vec<Missing>,
         describe_mode: bool,
     ) -> Result<(), StartupError> {
         let mut unread = unread.into_iter().peekable();
         let mut missing = Vec::new();
         for (n, requirement) in requirements.iter().enumerate() {
-            if unread.next_if_eq(&n).is_some() {
-                missing.push(if requirement.kind == SECRET {
-                    Missing::Secret(n)
-                } else {
-                    Missing::Grant(n)
-                });
+            if let Some(refusal) = unread.next_if(|refusal| refusal.index() == n) {
+                missing.push(refusal);
                 continue;
             }
             // A describe child has no pool. A metadata index is not a Loader handle.
@@ -371,20 +390,22 @@ impl super::OsProcess {
 }
 
 /// The launcher pins the records, including the extent of every view, until
-/// startup returns. An absent table or record is a missing grant.
-pub(super) unsafe fn bind_record<T>(
+/// startup returns. Return a refused record's source while those views are live.
+pub(super) unsafe fn bind_record<'a, T>(
     bind: Option<BindRecord<T>>,
     records: *const [View; 3],
     len: usize,
     index: usize,
     bindings: &mut Bindings<T>,
-) -> bool {
+) -> Result<(), Option<&'a [u8]>> {
     let Some(bind) = bind.filter(|_| index < len) else {
-        return false;
+        return Err(None);
     };
     // SAFETY: the matching bounds check covers this pinned linker record.
     let parts = unsafe { (*records.add(index)).map(|view| bytes(view)) };
     bind(bindings, parts, index as u64)
+        .then_some(())
+        .ok_or(Some(parts[1]))
 }
 
 /// The loader owns the binding's storage. Handles are published after all

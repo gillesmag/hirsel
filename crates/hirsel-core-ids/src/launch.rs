@@ -153,6 +153,25 @@ pub fn dir_display(slot: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Name the configured path and, if relative, the absolute path the launch
+/// attempted. Resolving the spelling does not require the path to exist.
+pub fn path_grant_refusal(
+    grant: &str,
+    path: &Path,
+    base: &Path,
+    reason: impl fmt::Display,
+) -> String {
+    if path.is_absolute() {
+        format!("{grant} `{}`: {reason}", path.display())
+    } else {
+        let resolved = match std::path::absolute(base.join(path)) {
+            Ok(path) => path.display().to_string(),
+            Err(error) => format!("absolute path unavailable: {error}"),
+        };
+        format!("{grant} `{}` ({resolved}): {reason}", path.display())
+    }
+}
+
 /// The serving child's private connected stream to its Front.
 pub const FRONT_SESSION_FD: i32 = 7;
 
