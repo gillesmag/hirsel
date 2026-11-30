@@ -549,6 +549,10 @@ fn yield_unit_if_needed() {
     // A queued Unit holds its stack: past the budget it runs on instead.
     if !u.stackful.get() {
         if !p.memory.admit_stackful(false) {
+            // This sender cannot leave its stack. A private helper would be
+            // inaccessible to another worker until the sender next parks.
+            p.work.share_private(ix);
+            notify_worker(p, 0);
             return;
         }
         u.stackful.set(true);
@@ -622,10 +626,22 @@ fn enqueue(p: &Pool, u: &Unit) {
     #[cfg(feature = "testing")]
     observe::queued(u);
     let ix = worker_ix();
-    p.work
-        .enqueue(ix, ix < p.w && !cur().is_null(), UnitPointer(u), || {
-            notify_worker(p, 0)
-        });
+    let sender = cur();
+    let on_turn = ix < p.w && !sender.is_null();
+    if on_turn {
+        // A local publication starts competition. Give the sender its normal
+        // bounded slice so a following guest wait can park it in this turn.
+        // SAFETY: only this worker executes the bound sender.
+        let start = unsafe { &(*sender).slice_start };
+        if start.get().is_none() {
+            start.set(Some(now()));
+        }
+    }
+    p.work.enqueue(ix, on_turn, UnitPointer(u), || {
+        if !on_turn {
+            notify_worker(p, 0);
+        }
+    });
 }
 
 // ================================================================ off slot
@@ -648,7 +664,7 @@ pub(crate) fn in_unit() -> bool {
 fn notify_worker(p: &Pool, reserved: usize) {
     let covered = |p: &Pool| {
         let s = p.searching.load(Ordering::SeqCst) + reserved;
-        s > 0 && p.work.queued(Ordering::SeqCst) <= s
+        p.work.queued(Ordering::SeqCst) <= s
     };
     if covered(p) {
         return;
@@ -714,6 +730,11 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
     // SAFETY: the dequeued record is live; this worker alone dequeued it.
     unsafe {
         let u = &*up.0;
+        // We already claimed our next Unit. Wake a parked searcher for any
+        // remaining stealable work before this guest can itself block.
+        if p.work.queued(Ordering::Relaxed) != 0 {
+            notify_worker(p, 0);
+        }
         // A parked Unit can resume on another worker. Bind its stop domain on
         // this host stack for the turn, including any dispatch-time failure.
         let _execution = crate::run_stop::ExecutionScope::enter(u.execution());
@@ -788,7 +809,6 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                 observe::queued(u);
                 u.state.swap(generation | QUEUED, Ordering::SeqCst);
                 p.work.push(None, up);
-                notify_worker(p, 0);
             }
             After::Wait(deadline) | After::Vacate(deadline) => {
                 if let Some(at) = deadline {
@@ -809,7 +829,6 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     observe::queued(u);
                     u.state.swap(generation | QUEUED, Ordering::SeqCst);
                     p.work.push(Some(ix), up);
-                    notify_worker(p, 0);
                 }
             }
 
@@ -875,10 +894,6 @@ fn run_slot(p: &'static Pool, ix: usize) {
         }
         p.searching.fetch_sub(1, Ordering::SeqCst);
         if let Some(u) = got {
-            // The last searcher to find work wakes another if work remains.
-            if p.work.queued(Ordering::SeqCst) > 0 {
-                notify_worker(p, 0);
-            }
             // SAFETY: a dequeued unit.
             unsafe { run_unit(p, ix, u, &mut host) };
             continue;

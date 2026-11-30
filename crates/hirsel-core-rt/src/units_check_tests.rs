@@ -195,3 +195,8 @@ fn park_waits() {
 fn conn_flat_slot_reuse() {
     check("conn_flat_slot_reuse");
 }
+
+#[test]
+fn deferred_sender_wakes_parked_worker_for_surplus() {
+    check("deferred_sender_wakes_parked_worker_for_surplus");
+}

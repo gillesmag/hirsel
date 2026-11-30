@@ -123,6 +123,7 @@ struct KSlot {
     edges: VecDeque<(u64, hirsel_core_net::ready::Ready)>,
 }
 struct Kernel {
+    wake_writes: u64,
     slots: Vec<KSlot>,
 }
 
@@ -586,17 +587,7 @@ fn await_arrival(ident: u64) {
         unit_park(None);
     }
 }
-/// A blocking host call that never returns (a write to a stalled pipe).
-fn host_block() -> ! {
-    let m = me().unwrap();
-    point(
-        m,
-        Wait::Host,
-        |_| "blocks in a host write that never returns".into(),
-        Location::caller(),
-    );
-    unreachable!()
-}
+use seam::host_block;
 fn compute_forever() -> ! {
     loop {
         maybe_yield();
@@ -680,7 +671,11 @@ fn complete_outside() {
 /// Iterations of the looping unit in the stale-bound case.
 const TICKS: u32 = 40;
 
+#[path = "units_deferred_check.rs"]
+mod deferred;
+
 pub(super) static CASES: &[Case] = &[
+    deferred::CASE,
     // 1. Stale sleep bound (go/VERIFY.md "Poller sleep race"). One unit
     // alternates a short computation with a short sleep, TICKS times. Each
     // sleep's deadline becomes the poller's `poll_until`; when the poller
@@ -1117,6 +1112,7 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
         live: std::env::var_os("HIRSEL_CHECK_LIVE").is_some(),
         quiet: Vec::new(),
         kernel: Kernel {
+            wake_writes: 0,
             slots: pollers
                 .iter()
                 .map(|p| KSlot {

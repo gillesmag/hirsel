@@ -162,6 +162,7 @@ pub(crate) fn wake(waker: hirsel_core_net::ready::Waker) {
         .iter()
         .position(|s| s.waker == waker)
         .expect("write on an unmodelled descriptor");
+    st.kernel.wake_writes += 1;
     st.kernel.slots[k].wake = true;
     st.wake_epoll(k);
 }
@@ -185,4 +186,16 @@ pub(super) fn rel(t: u64) -> String {
     } else {
         format!("{:.3}us", t.saturating_sub(t0()) as f64 / 1000.0)
     }
+}
+
+/// A blocking host call that never returns (a write to a stalled pipe).
+pub(super) fn host_block() -> ! {
+    let m = me().unwrap();
+    point(
+        m,
+        Wait::Host,
+        |_| "blocks in a host write that never returns".into(),
+        Location::caller(),
+    );
+    unreachable!()
 }

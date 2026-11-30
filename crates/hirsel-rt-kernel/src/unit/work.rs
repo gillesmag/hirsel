@@ -72,6 +72,14 @@ impl<T> WorkQueues<T> {
         self.push((ix < self.locals.len()).then_some(ix), unit);
         notify();
     }
+    /// The owning worker cannot finish its turn. Let a searcher claim the
+    /// task it would otherwise run from its private slot.
+    pub fn share_private(&self, ix: usize) {
+        let private = self.lifo[ix].swap(ptr::null_mut(), Ordering::Relaxed);
+        if !private.is_null() {
+            self.push(Some(ix), UnitPointer(private));
+        }
+    }
     pub fn push(&self, local: Option<usize>, unit: UnitPointer<T>) {
         let queue = local.map_or(&self.injector, |ix| &self.locals[ix]);
         queue.lock().unwrap().push_back(unit);
