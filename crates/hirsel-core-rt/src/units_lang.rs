@@ -775,7 +775,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let data = pack(input, x.bytes, &xl);
         free_owners(None, input, &xl);
         let member = tasks::current_member();
-        let spawn_payer = held.payer;
+        let spawn_payer = held.payer();
         let terms = JoinTerms {
             r_size,
             steps: donor.zip(steps),

@@ -182,7 +182,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     };
     let h = std::ptr::with_exposed_provenance::<HelperH>(key);
     // SAFETY: the replay owns the join for this unstarted helper.
-    let held_bytes = unsafe { (*h).charge.bytes };
+    let held_bytes = unsafe { (*h).charge.bytes() };
     let r_size = terms.r_size;
     let result_owners = &terms.result.owners;
     let grant = terms.steps.as_ref().map_or(0, |(_, grant)| *grant);

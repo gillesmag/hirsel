@@ -4,11 +4,18 @@ use crate::{Context, funding::Payer, limit::Capacity};
 /// record stays live while they are outstanding. Dropping a part refunds it
 /// at the unit.
 pub struct Held {
-    pub payer: Payer,
-    pub bytes: u64,
+    payer: Payer,
+    bytes: u64,
 }
 
 impl Held {
+    pub fn payer(&self) -> Payer {
+        self.payer
+    }
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
     pub fn admit(context: &Context, bytes: u64) -> Result<Self, Capacity> {
         let payer = unsafe { context.current.payer() };
         payer.admit(Some(bytes))?;

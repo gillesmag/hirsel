@@ -345,7 +345,7 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
         let survivors = kept
             .retained
             .drain()
-            .map(|(k, h)| (k, h.bytes))
+            .map(|(k, h)| (k, h.bytes()))
             .chain(kept.homed.drain())
             .collect();
         let payer = context.current.payer();
@@ -373,7 +373,7 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
                 + kept
                     .run_grants
                     .drain(..)
-                    .map(|held| held.bytes)
+                    .map(|held| held.bytes())
                     .sum::<u64>(),
             charges,
             residual,

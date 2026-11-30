@@ -163,8 +163,8 @@ pub fn main() -> Result[(), Exit] {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    // This root runs on its caller's stack. Its input and result homes own
-    // separate storage and appear in both retained-backing observations.
+    // This root runs on its caller's stack. Its aligned input and result ranges
+    // share one allocation in both retained-backing observations.
     // PACK-9.7's cause cell adds an owner word and two inline owner pointers.
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
@@ -215,5 +215,5 @@ pub fn main() -> Result[(), Exit] {
         "SELECT sum(observed_count-freed_count) FROM mem_alloc_agg WHERE allocation_kind='task_storage'",
         [], |row| row.get(0),
     ).unwrap();
-    assert_eq!(task_bytes, 0, "both root stores close");
+    assert_eq!(task_bytes, 0, "the root homes close");
 }

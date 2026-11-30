@@ -55,7 +55,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
         .map(|cause| charge::CAUSE_CELL + cause.message_charge)
         .sum::<u64>();
     let keep = outcome.terms.r_size + ended.result + causes;
-    drop(held.split(held.bytes.saturating_sub(keep)));
+    drop(held.split(held.bytes().saturating_sub(keep)));
 }
 
 /// `task.cancel` on a helper's handle: its `UNIT_CANCEL`, then the request.
