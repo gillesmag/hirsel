@@ -57,7 +57,7 @@ impl Report {
     pub(super) fn assemble(
         &mut self,
         publication: Publication,
-        place_store: Option<&hirsel_core_driver::code_store::CodeStore>,
+        place_store: Option<(&hirsel_core_driver::code_store::CodeStore, Option<&mut hirsel_core_driver::native::recipe_build::PlaceLink>)>,
         options: &NativeOptions,
         counters: ReachCounters,
         library: Option<&Path>,
@@ -66,8 +66,8 @@ impl Report {
         place_timeout: Duration,
         meter: &mut Meter,
     ) -> Result<Output<'_>, Box<dyn std::error::Error>> {
-        let built = if let Some(store) = place_store {
-            publication.assemble_place(store, options, counters)
+        let built = if let Some((store, retained)) = place_store {
+            publication.assemble_place(store, options, counters, retained)
         } else {
             let root = publication.root();
             let recipe = (manifest.is_some() || grant_lines).then(|| publication.recipe().clone());

@@ -16,11 +16,12 @@ impl Publication {
         store: &CodeStore,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
     ) -> Result<BuildProduct, NativeStop> {
         let root = self.root();
         drop(self);
         let verified = admit_local(store, root, &local_admission_limits(), &NativeSemantics)?;
-        verified.assemble_place_image(options, counters)
+        verified.assemble_place_image(options, counters, retained)
     }
 }
 
@@ -59,6 +60,7 @@ impl VerifiedRelease {
         mut self,
         options: &NativeOptions,
         mut counters: crate::reach::ReachCounters,
+        mut retained: Option<&mut PlaceLink>,
     ) -> Result<BuildProduct, NativeStop> {
         let main = self.recipe().serve().expect("admitted Serve");
         let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
@@ -82,6 +84,8 @@ impl VerifiedRelease {
         let root = self.root();
         let target = hirsel_core_layout::Target::from_triple(&options.target)
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
+        let environment = ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
+        let mut members = place_members::Members::default();
         let entry = &placement.factory.identity;
         let factory_unit = &export.units[entry];
         let declaration = factory_unit
@@ -107,9 +111,11 @@ impl VerifiedRelease {
             &options,
         )?;
         let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));
-        let wrapper = plan
-            .emit_serving_factory(target)
-            .map_err(|e| error(e.to_string()))?;
+        let wrapper = members.support(
+            retained.as_deref(),
+            key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
+            || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
+        )?;
         let server_adapter = &export.units[&crate::program_exports::adapter_identity(entry)].module;
         let server_descriptor =
             server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
@@ -164,28 +170,11 @@ impl VerifiedRelease {
             ..Default::default()
         };
         let mut objects = Vec::with_capacity(export.units.len());
-        let mut glue = super::super::glue::Transient::default();
-        for (identity, unit) in export.units {
-            let mut module = unit.module;
-            let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
-            bound.insert(
-                identity.clone(),
-                binding::Bound::of(&unit.annex, Some(added)),
-            );
-            activation::collect_bindings(&module, &mut table)?;
-            let object = super::super::emit_unit(
-                &module,
-                || module.link_symbols(),
-                &options,
-                unit.code.body.hash,
-                &identity,
-                &mut glue,
-            )
-            .map_err(|message| NativeStop::Emit {
-                definition: identity.definition.clone(),
-                message,
-            })?;
-            objects.push(object.bytes);
+        for (identity, mut unit) in export.units {
+            let added = bind_module(&mut unit.module, &unit.annex, Some(&identity.symbol()));
+            bound.insert(identity.clone(), binding::Bound::of(&unit.annex, Some(added)));
+            activation::collect_bindings(&unit.module, &mut table)?;
+            objects.push(members.unit(retained.as_deref(), environment, &identity, &unit, &options)?);
         }
         let revisions = export
             .addresses
@@ -198,22 +187,35 @@ impl VerifiedRelease {
             })
             .collect::<Vec<_>>();
         let sources = binding::projected_sources(&bound)?;
-        let support =
-            crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
-                .map_err(|e| error(e.to_string()))?;
+        let support = members.support(
+            retained.as_deref(),
+            key("hirsel.place-support.v1", &(target.triple(), &sources, &revisions))?,
+            || crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions).map_err(|e| e.to_string()),
+        )?;
         let sites = crate::native_entry::encode_module_sources(&sources)
             .map_err(|e| error(e.to_string()))?;
-        let mut inputs = vec![support.as_slice(), wrapper.as_slice()];
-        inputs.extend(baseline_fma(target));
-        inputs.extend(objects.iter().map(Vec::as_slice));
-        inputs.extend(glue.0.values().filter_map(Option::as_deref));
-        let image = module_link::link(header, &inputs, &roots, sites, Some(table))
-            .map_err(NativeStop::Module)?
-            .encode();
+        let mut inputs = vec![support, wrapper];
+        if let Some(bytes) = baseline_fma(target) {
+            let key = key("hirsel.place-baseline.v1", &target.triple())?;
+            inputs.push(members.support(retained.as_deref(), key, || Ok(bytes.to_vec()))?);
+        }
+        inputs.extend(objects);
+        inputs.extend(members.glue.values().cloned());
+        let image = module_link::link_members(
+            header,
+            &inputs,
+            &roots,
+            sites,
+            Some(table),
+            retained.as_deref_mut().map(|r| &mut r.layout),
+        )
+        .map_err(NativeStop::Module)?
+        .encode();
         let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
         let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
         let identity = hirsel_mod::digest(&image);
         counters.source_map_rebased = 0;
+        members.reads.report();
         let product = BuildProduct {
             private_variants: 0,
             executable: options.output.clone(),
@@ -223,7 +225,7 @@ impl VerifiedRelease {
             assembly: None,
             placement: Some(summary),
             revision: hirsel_core_ir::code_revision(placement.activation.address),
-            compiled: objects.len(),
+            compiled: members.emitted,
             linked: true,
             observation_mode: false,
             debug_lines: options.debug_lines,
@@ -231,7 +233,12 @@ impl VerifiedRelease {
             coverage: None,
         };
         match std::fs::write(&options.output, &image) {
-            Ok(()) => Ok(product),
+            Ok(()) => {
+                if let Some(retained) = retained {
+                    members.retain(retained, environment);
+                }
+                Ok(product)
+            }
             Err(error) => Err(NativeStop::Output {
                 product: Box::new(product),
                 error,

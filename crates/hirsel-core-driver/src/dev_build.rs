@@ -7,6 +7,7 @@ use std::io;
 
 /// Content-derived products retained by one dev compiler worker.
 pub struct Session {
+    place_link: crate::native::recipe_build::PlaceLink,
     installed: Option<std::sync::Arc<crate::CoreImage>>,
     packages: hirsel_pkg::installed::PackageCache,
     workspace: hirsel_pkg::package_workspace::WorkspaceCache,
@@ -22,6 +23,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            place_link: Default::default(),
             installed: None,
             packages: Default::default(),
             workspace: Default::default(),
@@ -73,6 +75,10 @@ impl<'a> Build<'a> {
 
     pub fn packages(&mut self) -> &mut hirsel_pkg::installed::PackageCache {
         &mut self.session.packages
+    }
+
+    pub fn place_link(&mut self) -> &mut crate::native::recipe_build::PlaceLink {
+        &mut self.session.place_link
     }
 
     pub fn candidate(&self) -> Option<ContentHash> {

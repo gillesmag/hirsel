@@ -40,6 +40,9 @@ pub(super) use unit::prepare_std_unit;
 use unit::{instance_builtins, prepare_unit};
 #[path = "place_image.rs"]
 mod place_image;
+#[path = "place_members.rs"]
+mod place_members;
+pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;
 #[derive(Debug, Serialize)]

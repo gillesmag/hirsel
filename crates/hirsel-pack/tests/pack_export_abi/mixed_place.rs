@@ -5,6 +5,8 @@ use std::process::{Command, Stdio};
 mod density;
 #[path = "mixed_place/placement.rs"]
 mod placement;
+#[path = "mixed_place/recipe_edits.rs"]
+mod recipe_edits;
 #[path = "mixed_place/serving.rs"]
 mod serving;
 use serving::{caller_entry, checked_schema, exercise_checkout};
@@ -38,7 +40,10 @@ pub(super) fn install_toolchain(dir: &Path) -> PathBuf {
 }
 
 fn fixture(dir: &Path) -> PathBuf {
-    let prefix = install_toolchain(dir);
+    package_fixture(dir, &install_toolchain(dir))
+}
+
+fn package_fixture(dir: &Path, prefix: &Path) -> PathBuf {
     for name in ["store-1.hpkg", "runner-1.hpkg"] {
         std::fs::copy(
             input("HIRSEL_PLACE_TEST_PACKAGES").join(name),

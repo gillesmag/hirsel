@@ -43,6 +43,7 @@ TEST_FILES_ENV = {
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
     },
     "hirsel-pack-test-pack_export_abi": {
+        "HIRSEL_RECIPE_TEST_KIT": "//:hirsel-toolchain-base",
         "HIRSEL_PREPARED_INSTALL": "//:prepared-install-fixture",
         **{f"HIRSEL_MIXED_{engine.upper()}_{kind.upper()}": f"//:mixed-place-{engine}-{kind}"
            for engine in ("cranelift", "llvm") for kind in ("place", "callers")},
@@ -90,6 +91,7 @@ RUNTIME_DATA = {
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
 TEST_DATA = {
+    "hirsel-pack-test-pack_export_abi": ["core/core/**", "core/std/**"],
     "hirsel-check-tests-test-check": ["core/core/**", "core/std/**"],
     "hirsel-check-tests-test-link": ["core/core/**", "core/std/**"],
     "hirsel-driver-tests-test-native": [

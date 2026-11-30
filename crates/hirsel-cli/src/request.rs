@@ -1063,7 +1063,7 @@ fn run_compiler_request(
                         drop(product);
                         let output = report.assemble(
                             publication,
-                            place_module.then_some(&code_store),
+                            place_module.then(|| (&code_store, dev.map(|build| build.place_link()))),
                             options,
                             counters,
                             library.as_deref(),

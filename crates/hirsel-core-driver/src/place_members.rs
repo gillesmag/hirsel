@@ -1,0 +1,181 @@
+//! Object products retained across admitted Place recipes in the dev compiler.
+use super::*;
+use hirsel_native_link::module_link::{Layout, LinkMember};
+
+type Member = Arc<LinkMember>;
+type Definitions = BTreeMap<ContentHash, Member>;
+
+#[derive(Clone)]
+struct Product {
+    member: Member,
+    definitions: Definitions,
+}
+
+/// A single generation. A new recipe only takes products whose full emission
+/// inputs match. The linker resolves all symbols against the new selection.
+#[derive(Default)]
+pub struct PlaceLink {
+    units: BTreeMap<ContentHash, Product>,
+    support: BTreeMap<ContentHash, Member>,
+    cleanup_environment: Option<ContentHash>,
+    definitions: BTreeMap<(bool, ContentHash), Member>,
+    pub(super) layout: Layout,
+}
+
+#[derive(Default)]
+pub(super) struct Members {
+    units: BTreeMap<ContentHash, Product>,
+    support: BTreeMap<ContentHash, Member>,
+    definitions: BTreeMap<(bool, ContentHash), Member>,
+    pub(super) glue: Definitions,
+    pub(super) emitted: usize,
+    pub(super) reads: Reads,
+}
+
+pub(super) struct Reads {
+    observed: Option<Vec<String>>,
+}
+
+impl Default for Reads {
+    fn default() -> Self {
+        Self {
+            observed: crate::meter::trace::enabled().then(Vec::new),
+        }
+    }
+}
+
+impl Reads {
+    fn decode(&mut self, bytes: &[u8]) -> Result<Member, String> {
+        if let Some(hashes) = &mut self.observed {
+            hashes.push(ContentHash::of_bytes(bytes).to_string());
+        }
+        LinkMember::read(bytes).map(Arc::new)
+    }
+
+    pub(super) fn report(&self) {
+        if let Some(hashes) = &self.observed {
+            eprintln!(
+                "hirsel-build-work {}",
+                serde_json::json!({"module_objects_read": hashes})
+            );
+        }
+    }
+}
+
+struct Cleanup<'a> {
+    optimized: bool,
+    prior: Option<&'a BTreeMap<(bool, ContentHash), Member>>,
+    shared: &'a mut BTreeMap<(bool, ContentHash), Member>,
+    definitions: Definitions,
+    reads: &'a mut Reads,
+}
+
+impl hirsel_core_ir::source::CleanupObjects for Cleanup<'_> {
+    fn require(
+        &mut self,
+        identity: ContentHash,
+        emit: &mut dyn FnMut() -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let member = match self.shared.entry((self.optimized, identity)) {
+            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                let member = match self
+                    .prior
+                    .and_then(|definitions| definitions.get(slot.key()))
+                {
+                    Some(hit) => hit.clone(),
+                    None => self.reads.decode(&emit()?)?,
+                };
+                slot.insert(member)
+            }
+        };
+        self.definitions.insert(identity, member.clone());
+        Ok(())
+    }
+}
+
+impl Members {
+    pub(super) fn unit(
+        &mut self,
+        prior: Option<&PlaceLink>,
+        environment: ContentHash,
+        identity: &Identity,
+        unit: &crate::code_admission::AssemblyUnit<Module>,
+        options: &NativeOptions,
+    ) -> Result<Member, NativeStop> {
+        // The annex binds unit-local site ordinals. Their final locations and
+        // all transitive revision words are supplied by this recipe's support.
+        let key = super::key("hirsel.place-unit.v1", &(environment, unit.code.body.hash, unit.code.annex.hash, &unit.builtins, &unit.values))?;
+        let optimized = crate::native::options::optimized(options, identity);
+        let product = match prior.and_then(|p| p.units.get(&key)) {
+            Some(hit) => hit.clone(),
+            None => {
+                let mut cleanup = Cleanup {
+                    optimized,
+                    prior: prior
+                        .filter(|link| link.cleanup_environment == Some(environment))
+                        .map(|link| &link.definitions),
+                    shared: &mut self.definitions,
+                    definitions: BTreeMap::new(),
+                    reads: &mut self.reads,
+                };
+                let module = &unit.module;
+                let object = crate::native::emit_unit(
+                    module,
+                    || module.link_symbols(),
+                    options,
+                    unit.code.body.hash,
+                    identity,
+                    &mut cleanup,
+                )
+                .map_err(|message| NativeStop::Emit {
+                    definition: identity.definition.clone(),
+                    message,
+                })?;
+                let definitions = cleanup.definitions;
+                let member = self
+                    .reads
+                    .decode(&object.bytes)
+                    .map_err(NativeStop::Module)?;
+                self.emitted += 1;
+                Product {
+                    member,
+                    definitions,
+                }
+            }
+        };
+        for (&hash, definition) in &product.definitions {
+            self.definitions
+                .entry((optimized, hash))
+                .or_insert_with(|| definition.clone());
+            self.glue.entry(hash).or_insert_with(|| definition.clone());
+        }
+        let member = product.member.clone();
+        self.units.insert(key, product);
+        Ok(member)
+    }
+
+    pub(super) fn support(
+        &mut self,
+        prior: Option<&PlaceLink>,
+        key: ContentHash,
+        emit: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) -> Result<Member, NativeStop> {
+        let member = match prior.and_then(|p| p.support.get(&key)) {
+            Some(hit) => hit.clone(),
+            None => self
+                .reads
+                .decode(&emit().map_err(NativeStop::Module)?)
+                .map_err(NativeStop::Module)?,
+        };
+        self.support.insert(key, member.clone());
+        Ok(member)
+    }
+
+    pub(super) fn retain(self, next: &mut PlaceLink, environment: ContentHash) {
+        next.cleanup_environment = Some(environment);
+        next.definitions = self.definitions;
+        next.units = self.units;
+        next.support = self.support;
+    }
+}

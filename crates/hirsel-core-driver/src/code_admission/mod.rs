@@ -17,7 +17,7 @@ pub mod limits;
 mod operation_tags;
 mod reservation;
 mod verdict;
-pub(crate) use verdict::ExportClosure;
+pub(crate) use verdict::{AssemblyUnit, ExportClosure};
 pub use verdict::{RuntimeRelease, Verdicts};
 #[cfg(test)]
 mod wf_laws;

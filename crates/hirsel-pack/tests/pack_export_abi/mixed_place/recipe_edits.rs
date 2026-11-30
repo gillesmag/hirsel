@@ -1,0 +1,286 @@
+//! Compare eight public Serve builds with a dev compiler that retains its link.
+use super::*;
+use hirsel_core_driver::code_admission::{
+    NativeSemantics, admit_local_installed, limits::local_admission_limits,
+};
+use hirsel_core_driver::code_store::CodeStore;
+use hirsel_core_driver::installation::Installed;
+use hirsel_pack::packed_place::{PackedImage, PackedSlot};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+
+fn reads(log: &str) -> BTreeMap<String, usize> {
+    let work = records(log, "hirsel-build-work ")
+        .into_iter()
+        .find(|r| r["module_objects_read"].is_array())
+        .expect("object reader trace");
+    let mut counts = BTreeMap::new();
+    for hash in work["module_objects_read"].as_array().unwrap() {
+        *counts.entry(hash.as_str().unwrap().to_owned()).or_default() += 1;
+    }
+    counts
+}
+
+fn records(log: &str, tag: &str) -> Vec<Value> {
+    log.lines()
+        .filter_map(|line| line.strip_prefix(tag))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect()
+}
+
+fn run(sources: bool) {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let prefix = work.join("toolchain");
+    std::fs::create_dir(&prefix).unwrap();
+    assert!(
+        Command::new("tar")
+            .arg("-C")
+            .arg(&prefix)
+            .arg("-xf")
+            .arg(input("HIRSEL_RECIPE_TEST_KIT"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fixture = package_fixture(work, &prefix);
+    let driver = prefix.join("hirsel");
+    let installed = Installed::at(&prefix).unwrap().unwrap();
+    let caller =
+        std::fs::read(input("HIRSEL_MIXED_CRANELIFT_CALLERS").join("callers.mod")).unwrap();
+    let loader = place_installer().loader();
+    loader.admit_module(&caller).unwrap();
+    let compute = caller_entry(loader, &caller, "exercise_compute");
+    let (client, server) = UnixStream::pair().unwrap();
+    let mut client = BufReader::new(client);
+    let log = work.join("worker.log");
+    let mut child = Command::new(&driver)
+        .arg("--dev-build-worker")
+        .env("XDG_CACHE_HOME", work.join("dev-cache"))
+        .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
+        .stdin(Stdio::from(OwnedFd::from(server)))
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut diagnostics = BufReader::new(std::fs::File::open(&log).unwrap());
+    let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
+    let mut previous = BTreeMap::new();
+    let mut leaves = Vec::new();
+    let mut hashes = Vec::new();
+    for edit in 0..8 {
+        let text = match edit {
+            0 | 7 => original.clone(),
+            6 => {
+                original.replacen("Ok(x)", "Ok(specialize(x))", 1)
+                    + "\nfn specialize[T: send](take x: T) -> T { take x }\n"
+            }
+            n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
+        };
+        std::fs::write(fixture.join("main.hirsel"), text).unwrap();
+        let args = |code: Option<&Path>, output: &Path| {
+            let mut args = vec![
+                "build".into(),
+                fixture.to_str().unwrap().into(),
+                "--locked".into(),
+                "--backend".into(),
+                "cranelift".into(),
+                "--emit".into(),
+                "module".into(),
+                "--entry".into(),
+                "local/mixed@1/main/main".into(),
+                "-o".into(),
+                output.to_str().unwrap().into(),
+            ];
+            if let Some(code) = code {
+                args.extend(["--code-store".into(), code.to_str().unwrap().into()]);
+            }
+            if sources {
+                let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../core")
+                    .canonicalize()
+                    .unwrap();
+                args.extend([
+                    "--source-core".into(),
+                    "--source-std".into(),
+                    "--libraries".into(),
+                    root.to_str().unwrap().to_owned(),
+                ]);
+            }
+            args
+        };
+        let oracle = tempfile::tempdir_in(work).unwrap();
+        let code = oracle.path().join("release");
+        let expected_path = oracle.path().join("expected.mod");
+        let clean = Command::new(&driver)
+            .args(args(Some(&code), &expected_path))
+            .env("XDG_CACHE_HOME", oracle.path().join("cache"))
+            .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
+            .output()
+            .unwrap();
+        let clean_log = String::from_utf8(clean.stderr).unwrap();
+        assert!(clean.status.success(), "clean build: {clean_log}");
+        let clean_reads = reads(&clean_log);
+        let expected = std::fs::read(expected_path).unwrap();
+        // Read the independently published root from the oracle's code store.
+        let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        let [root] = roots.as_slice() else {
+            panic!("expected one published recipe")
+        };
+        let root =
+            hirsel_core_driver::native::recipe_build::parse_root(root.to_str().unwrap()).unwrap();
+        let release = admit_local_installed(
+            &CodeStore::new(&code),
+            root,
+            &local_admission_limits(),
+            &NativeSemantics,
+            &installed,
+        )
+        .unwrap();
+        if !sources {
+            assert!(!release.recipe().prepared.is_empty());
+        }
+        let recipe = release.serving_recipe().unwrap().unwrap();
+        drop(release);
+        let output = work.join("dev.mod");
+        let request = (args(None, &output), Value::Null);
+        let position = diagnostics.seek(SeekFrom::End(0)).unwrap();
+        let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        serde_json::to_writer(client.get_mut(), &request).unwrap();
+        client.get_mut().write_all(b"\n").unwrap();
+        let mut reply = String::new();
+        client.read_line(&mut reply).unwrap();
+        let mut diagnostic = || {
+            diagnostics.seek(SeekFrom::Start(position)).unwrap();
+            let mut trace = String::new();
+            std::io::Read::read_to_string(&mut diagnostics, &mut trace).unwrap();
+            trace
+        };
+        assert!(
+            reply.contains("Built"),
+            "dev reply {reply}: {}",
+            diagnostic()
+        );
+        let actual = std::fs::read(output).unwrap();
+        let digest = hirsel_mod::digest(&actual);
+        let image = PackedImage::open(place_installer(), &recipe, &actual, digest).unwrap();
+        let admitted = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        let trace = diagnostic();
+        let selection = records(&trace, "hirsel-build-work ")
+            .into_iter()
+            .find_map(|r| r["library_selection"].as_str().map(str::to_owned))
+            .unwrap();
+        assert_eq!(
+            selection,
+            if sources {
+                "source checked: explicit library source"
+            } else {
+                "image used: installed std product"
+            }
+        );
+        assert!(
+            actual == expected,
+            "bytes differ for edit {edit}, sources={sources}"
+        );
+        eprintln!(
+            "Place admission sources={sources} edit={edit} bytes={} digest={digest}",
+            actual.len()
+        );
+        hashes.push(digest);
+        hirsel_core_rt::run_stop::ContainedWorker::scope(|runtime| {
+            let slot = PackedSlot::new(loader).unwrap();
+            let mut place = slot.install(runtime, 0, &image, 64 << 20, 4 << 20).unwrap();
+            let result = serving::served(
+                runtime,
+                &mut loader.worker(),
+                &mut place,
+                (BindingOperation::Compute, 0),
+                &compute,
+                7,
+                hirsel_pack::loader_handle(loader).unwrap(),
+            );
+            assert_eq!(
+                result,
+                Ok(if (1..=5).contains(&edit) { 7 + edit } else { 7 })
+            );
+            place.retire(runtime).unwrap();
+        })
+        .unwrap();
+        if (1..=5).contains(&edit) {
+            let phases = records(&trace, "hirsel-request-phases ").pop().unwrap();
+            let accepted = phases["start_ns"].as_u64().unwrap();
+            let mark = phases["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["phase"] == "checked candidate")
+                .unwrap()["ns"]
+                .as_u64()
+                .unwrap();
+            let elapsed = accepted.checked_sub(start).unwrap()
+                + admitted.checked_sub(accepted + mark).unwrap();
+            let changed: BTreeMap<_, _> = clean_reads
+                .iter()
+                .filter_map(|(h, count)| {
+                    let n = count.saturating_sub(previous.get(h).copied().unwrap_or(0));
+                    (n > 0).then(|| (h.clone(), n))
+                })
+                .collect();
+            let actual_reads = reads(&trace);
+            if edit == 1 {
+                eprintln!("Place first leaf trace sources={sources} {phases}");
+            }
+            let emitted = records(&trace, "hirsel-build-work ")
+                .into_iter()
+                .find_map(|r| r["native"]["objects_compiled"].as_u64())
+                .unwrap();
+            eprintln!(
+                "Place leaf sources={sources} edit={edit} elapsed_ns={elapsed} changed={} read={} emitted={emitted}",
+                changed.values().sum::<usize>(),
+                actual_reads.values().sum::<usize>()
+            );
+            leaves.push((elapsed, changed == actual_reads, emitted));
+        }
+        previous = clean_reads;
+    }
+    drop(client);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(hashes[0], hashes[7]);
+    assert_eq!(
+        hashes[..7]
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        7
+    );
+    assert_eq!(leaves.len(), 5);
+    leaves.sort_unstable();
+    let p95 = leaves[(leaves.len() * 95).div_ceil(100) - 1].0;
+    eprintln!("Place leaves sources={sources} p95_ns={p95}");
+    assert!(
+        leaves
+            .iter()
+            .all(|(_, equal, emitted)| *equal && *emitted == 1),
+        "{leaves:?}"
+    );
+    assert!(
+        p95 <= 50_000_000,
+        "checked candidate to host admission {p95} ns"
+    );
+}
+
+#[test]
+fn installed_recipe_leaf_edits() {
+    run(false);
+}
+
+#[test]
+fn source_recipe_leaf_edits() {
+    run(true);
+}
