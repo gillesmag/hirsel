@@ -2207,7 +2207,7 @@ fn program_inputs_rebuild_bodies_like_fresh() {
             TUPLE,
             &shipped,
             &no_schema,
-            true,
+            false,
         ),
         (
             "a tuple's implicit schema protocol returns",
