@@ -265,17 +265,14 @@ pub struct Port {
     head: AtomicPtr<Arrival>,
     fwd: AtomicPtr<Port>,
     /// The pool unit to wake when a publish replaces `WAITING`.
-    wake: std::sync::OnceLock<PortWake>,
+    wake: std::sync::OnceLock<SchedulerWake>,
     /// The most recent publishing Unit, used only to bound a receiver's spin.
     last_waker: AtomicU64,
 }
 
 static DROP_INBOX: std::sync::OnceLock<fn(&mut Port)> = std::sync::OnceLock::new();
 
-enum PortWake {
-    Unit(crate::unit::UnitKey),
-    Scheduler(crate::readiness::SchedulerWake),
-}
+use crate::readiness::SchedulerWake;
 
 // SAFETY: the port's fields are atomics; the arrivals it owns are Send.
 unsafe impl Send for Port {}
@@ -332,14 +329,14 @@ impl Port {
     }
 
     pub(crate) fn with_scheduler(wake: crate::readiness::SchedulerWake) -> PortRef {
-        Self::allocate(std::sync::OnceLock::from(PortWake::Scheduler(wake)))
+        Self::allocate(std::sync::OnceLock::from(wake))
     }
 
-    fn allocate(wake: std::sync::OnceLock<PortWake>) -> PortRef {
+    fn allocate(wake: std::sync::OnceLock<SchedulerWake>) -> PortRef {
         PortOwner::allocate((), wake).into_port()
     }
 
-    fn header(wake: std::sync::OnceLock<PortWake>, release: unsafe fn(NonNull<Port>)) -> Port {
+    fn header(wake: std::sync::OnceLock<SchedulerWake>, release: unsafe fn(NonNull<Port>)) -> Port {
         Port {
             pins: std::sync::atomic::AtomicUsize::new(1),
             release,
@@ -355,14 +352,11 @@ impl Port {
     }
 
     pub(crate) fn install_scheduler(&self, wake: crate::readiness::SchedulerWake) {
-        assert!(self.wake.set(PortWake::Scheduler(wake)).is_ok());
+        assert!(self.wake.set(wake).is_ok());
     }
 
     pub(crate) fn scheduler(&self) -> &crate::readiness::SchedulerWake {
-        match self.wake.get() {
-            Some(PortWake::Scheduler(wake)) => wake,
-            _ => unreachable!("a scheduler handle binds its port before publication"),
-        }
+        self.wake.get().expect("installed scheduler")
     }
 
     /// Whether anything is published and not yet drained.
@@ -371,15 +365,13 @@ impl Port {
     }
 
     pub(crate) fn set_wake(&self, unit: crate::unit::UnitKey) {
-        assert!(self.wake.set(PortWake::Unit(unit)).is_ok());
+        assert!(self.wake.set(SchedulerWake::direct(unit)).is_ok());
     }
 
     fn receiver(&self) -> crate::unit::UnitKey {
-        match self.wake.get() {
-            Some(PortWake::Unit(key)) => *key,
-            Some(PortWake::Scheduler(waiter)) => waiter.unit_key(),
-            None => crate::unit::UnitKey::NONE,
-        }
+        self.wake
+            .get()
+            .map_or(crate::unit::UnitKey::NONE, SchedulerWake::unit_key)
     }
 
     pub fn spin_before_park(&self, settling_on: Option<&Self>) -> bool {
@@ -463,10 +455,8 @@ impl Port {
                         {
                             self.last_waker.store(sender.0, Ordering::Release);
                         }
-                        match self.wake.get() {
-                            Some(PortWake::Unit(key)) => crate::unit::wake_key(*key),
-                            Some(PortWake::Scheduler(waiter)) => waiter.ready_port(),
-                            None => {}
+                        if let Some(wake) = self.wake.get() {
+                            wake.ready_port();
                         }
                     }
                     return;

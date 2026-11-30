@@ -83,7 +83,7 @@ struct SendWait {
 
 struct SchedulerHooks {
     bind_readies: fn(&LangUnit, UnitKey, Option<Arc<RunView>>) -> Readies,
-    pump: unsafe fn(&mut LangUnit),
+    pump: unsafe fn(&mut LangUnit, Option<&tasks::Continuations>),
     drop_root: unsafe fn(*mut LangUnit),
 }
 
@@ -110,8 +110,6 @@ pub(crate) struct LangUnit {
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
     pub(crate) waits: usize,
-    /// The run's root task, cancelled by a cancel arrival (helpers).
-    pub(crate) root: *mut tasks::Task,
     member: Option<Member>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
@@ -170,10 +168,10 @@ impl LangUnit {
 
     /// # Safety
     /// The scheduler owns the unit for this commit.
-    pub(crate) unsafe fn pump_ready(&mut self) {
+    pub(crate) unsafe fn pump_ready(&mut self, directory: Option<&tasks::Continuations>) {
         self.set_pumping(true);
         // SAFETY: forwarded to the installed unit hook.
-        unsafe { (scheduler_hooks().pump)(self) }
+        unsafe { (scheduler_hooks().pump)(self, directory) }
         self.set_pumping(false);
     }
 
@@ -187,14 +185,13 @@ impl LangUnit {
     fn new(ctx: UnitCtx, member: Option<Member>) -> Self {
         SCHEDULER_HOOKS.get_or_init(|| SchedulerHooks {
             bind_readies: |unit, key, run| Readies::bind(unit.ctx.port.clone(), key, run),
-            pump,
+            pump: |unit, directory| unsafe { crate::host_input::pump_unit(unit, false, directory) },
             drop_root: drop_root_unit,
         });
         Self {
             ctx,
             operations: None,
             waits: 0,
-            root: ptr::null_mut(),
             member,
             #[cfg(feature = "record")]
             tape: None,
@@ -231,7 +228,7 @@ unsafe fn drop_root_unit(u: *mut LangUnit) {
 /// next publish readies the scheduler. Runs in a commit.
 pub(crate) unsafe fn pump(u: &mut LangUnit) {
     // SAFETY: the caller owns the unit for this commit.
-    unsafe { crate::host_input::pump_unit(u, false) };
+    unsafe { crate::host_input::pump_unit(u, false, None) };
 }
 
 /// Wake what waits on one take.
@@ -243,6 +240,7 @@ pub(crate) unsafe fn on_take(
     u: &mut LangUnit,
     arrival: crate::host_input::UnitArrival,
     wake_inboxes: bool,
+    directory: Option<&tasks::Continuations>,
 ) {
     let (took, id) = arrival.into_parts();
     // SAFETY: by the contract.
@@ -289,11 +287,7 @@ pub(crate) unsafe fn on_take(
             Took::LastRelease => u.refund_retained(id),
             Took::Credits => {}
             Took::SharedRelease => crate::shared::clean(u, tasks::current_context(), id as *mut u8),
-            Took::Cancel => {
-                if !u.root.is_null() {
-                    tasks::cancel_root(u.root);
-                }
-            }
+            Took::Cancel => tasks::cancel_root(directory),
         }
     }
 }
@@ -672,7 +666,14 @@ const _: () = assert!(size_of::<HelperH>() == 48);
 
 struct JoinTerms {
     layout: Arc<helper::SpawnLayout>,
-    steps: Option<Box<(Arc<hirsel_rt_kernel::steps::Account>, u64)>>,
+    resources: Option<Box<HelperResources>>,
+}
+
+#[derive(Default)]
+struct HelperResources {
+    donor: Option<(Arc<hirsel_rt_kernel::steps::Account>, u64)>,
+    grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
+    pins: [Option<hirsel_rt_kernel::code::CodePin>; 2],
 }
 
 struct JoinOutcome {
@@ -804,7 +805,12 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
                 hirsel_rt_kernel::unit::files::grants(context),
                 &mut u.operations().spawn_layout,
             ),
-            steps: donor.zip(steps).map(Box::new),
+            resources: donor.zip(steps).map(|donation| {
+                Box::new(HelperResources {
+                    donor: Some(donation),
+                    ..Default::default()
+                })
+            }),
         };
         let h = Box::into_raw(Box::new(HelperH {
             waiters: Waiters::default(),
@@ -891,8 +897,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
             terms,
             value,
         } = *outcome;
-        if let Some(grant) = terms.steps {
-            let (donor, _) = *grant;
+        if let Some((donor, _)) = terms.resources.and_then(|r| r.donor) {
             crate::steps::settle(donor, ended.residual);
         }
         let mut chain = Causes::default();

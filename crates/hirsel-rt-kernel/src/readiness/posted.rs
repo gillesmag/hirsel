@@ -1,16 +1,9 @@
-use crate::unit::atomics::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard, atomic::Ordering};
-
-/// A port arrival carries its data in the inbox. A provider token or
-/// outstanding host job opens the separate queue.
-pub struct PostedReadiness {
-    queue: Mutex<Option<Box<ProviderQueue>>>,
-    pending: AtomicBool,
-    port: AtomicBool,
-}
+//! A provider token or an outstanding host job opens the queue.
+use super::SchedulerWake;
+use std::sync::{Arc, MutexGuard, atomic::Ordering};
 
 #[derive(Default)]
-struct ProviderQueue {
+pub(super) struct ProviderQueue {
     values: Vec<u64>,
     thread: Option<ThreadWake>,
 }
@@ -20,32 +13,19 @@ struct ThreadWake {
     poller: Option<Arc<hirsel_core_net::Poller>>,
 }
 
-impl Default for PostedReadiness {
-    fn default() -> Self {
-        Self {
-            queue: Mutex::new(None),
-            pending: AtomicBool::new(false),
-            port: AtomicBool::new(false),
-        }
+impl ProviderQueue {
+    pub(super) fn for_thread() -> Box<Self> {
+        Box::new(Self {
+            values: Vec::new(),
+            thread: Some(ThreadWake {
+                worker: std::thread::current(),
+                poller: None,
+            }),
+        })
     }
 }
 
-impl PostedReadiness {
-    /// Pooled Units follow their directory key. Only a caller bound to an
-    /// OS thread keeps that thread and its optional poller.
-    pub(super) fn for_thread() -> Self {
-        Self {
-            queue: Mutex::new(Some(Box::new(ProviderQueue {
-                values: Vec::new(),
-                thread: Some(ThreadWake {
-                    worker: std::thread::current(),
-                    poller: None,
-                }),
-            }))),
-            ..Default::default()
-        }
-    }
-
+impl SchedulerWake {
     pub(super) fn notify_thread(&self) {
         let queue = self.lock();
         let thread = queue
@@ -58,7 +38,7 @@ impl PostedReadiness {
         }
     }
 
-    pub(super) fn set_thread_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
+    pub(super) fn set_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
         let mut queue = self.lock();
         queue
             .as_mut()
@@ -67,7 +47,7 @@ impl PostedReadiness {
             .poller = poller;
     }
 
-    pub(super) fn has_thread_poller(&self) -> bool {
+    pub(super) fn has_poller(&self) -> bool {
         self.lock()
             .as_ref()
             .and_then(|q| q.thread.as_ref())
@@ -110,10 +90,6 @@ impl PostedReadiness {
         {
             *slot = None;
         }
-    }
-
-    pub fn post_port(&self) {
-        self.port.store(true, Ordering::Release);
     }
 
     pub fn begin_port_drain(&self) {

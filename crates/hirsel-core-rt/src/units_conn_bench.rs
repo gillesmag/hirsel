@@ -30,7 +30,7 @@ pub fn conn_pingpong(parked: bool, warm: u64, n: u64, size: u64) -> u8 {
 /// Called once on each of pool units 0 and 1.
 unsafe fn body(parked: bool, warm: u64, n: u64, size: u64) -> u8 {
     // SAFETY: a running pool unit.
-    let me = unsafe { (*super::super::cur()).id } as usize;
+    let me = unsafe { (*super::super::cur()).id() } as usize;
     let mut v = MaybeUninit::uninit();
     let (mut inbox, mut client) = (null_mut(), null_mut());
     // SAFETY: the entry points' contracts hold: `u` is this pool unit's,

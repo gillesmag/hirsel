@@ -782,10 +782,7 @@ fn stopping_a_place_posts_process_tokens_only_to_its_execution() {
         } else {
             place.stop_gracefully_and_join();
         }
-        assert!(own.posted.take(token));
-        assert!(
-            !other.posted.take(token),
-            "Process stop token reached a sibling"
-        );
+        assert!(own.take(token));
+        assert!(!other.take(token), "Process stop token reached a sibling");
     }
 }

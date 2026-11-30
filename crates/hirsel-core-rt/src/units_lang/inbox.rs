@@ -240,7 +240,7 @@ unsafe fn conn_receive<const REC: bool>(
                 if crate::host_input::UnitArrival::single_item(u, c).is_some() {
                     take_sockets(u, &*inbox);
                 } else {
-                    crate::host_input::pump_unit(u, waited);
+                    crate::host_input::pump_unit(u, waited, None);
                 }
             }
             let received = c.receive_cross(|bytes, flat, content, sockets| {

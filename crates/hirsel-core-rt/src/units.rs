@@ -89,7 +89,7 @@ pub(crate) fn current() -> u32 {
     if u.is_null() {
         NONE
     } else {
-        unsafe { (*u).id }
+        unsafe { (*u).id() }
     }
 }
 
@@ -133,7 +133,8 @@ use hirsel_rt_kernel::unit::atomics::AtomicPtr;
 use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
 
-pub(crate) use directory::{UnitPin, UnitRecord};
+use directory::Dispatch;
+pub(crate) use directory::{Job, UnitPin};
 use hirsel_rt_kernel::unit::{NONE, UnitKey};
 const WAKE_TAG: u64 = u64::MAX;
 const CONNECTION_SPINS: u64 = 16;
@@ -159,6 +160,9 @@ enum After {
 /// Bound on the worker's host stack from claim until the Unit gives up its turn.
 struct WorkerTurn {
     host: *mut *mut u8,
+    saved_sp: *mut *mut u8,
+    job: Cell<Option<Job>>,
+    stackful: Cell<bool>,
     after: Cell<After>,
     slice_start: Cell<Option<u64>>,
 }
@@ -202,13 +206,11 @@ impl Default for UnitExtensions {
 }
 
 pub(crate) struct Unit {
-    id: u32,
+    id: std::sync::atomic::AtomicU32,
     #[cfg(feature = "testing")]
     observed_queue_ns: AtomicU64,
     #[cfg(feature = "testing")]
     observed_queue_cpu: AtomicU32,
-    /// The stock stack this unit's turn is on, while one is.
-    stack: UnsafeCell<Option<UnitStack>>,
     extensions: OnceLock<Box<UnitExtensions>>,
     /// High word identifies the occupant. Wake claims both words with one CAS.
     state: AtomicU64,
@@ -218,10 +220,7 @@ pub(crate) struct Unit {
     /// The execution this unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13).
     execution: AtomicPtr<crate::run_stop::Execution>,
-    /// A helper unit's body (CONC-15), run in place of main.
-    job: Cell<Option<Job>>,
-    /// Counted in the pool's budget of Units off the CPU on a stack.
-    stackful: Cell<bool>,
+    dispatch: Cell<Dispatch>,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
 // PACK-18: the plan charges every Unit this record, parked or not. Test,
@@ -265,29 +264,6 @@ impl Unit {
         unsafe { &*self.execution.load(Ordering::Acquire) }
     }
 }
-pub(crate) enum Job {
-    Host(Box<dyn FnOnce() + Send>),
-    Helper(crate::units_lang::HelperJob),
-    #[cfg(test)]
-    Turns(Box<dyn FnMut() -> crate::tasks::Turn + Send>),
-}
-impl Job {
-    pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
-        match self {
-            Self::Host(body) => {
-                body();
-                None
-            }
-            Self::Helper(helper) => helper.turn().map(|(job, at)| (Self::Helper(job), at)),
-            #[cfg(test)]
-            Self::Turns(mut body) => match body() {
-                crate::tasks::Turn::Parked(at) => Some((Self::Turns(body), at)),
-                crate::tasks::Turn::Done(()) => None,
-            },
-        }
-    }
-}
-
 pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
     Job::Host(Box::new(body))
 }
@@ -401,13 +377,13 @@ fn now() -> u64 {
 /// Start a turn of `u` on a stock stack.
 /// # Safety
 /// `u` is dequeued by worker `ix` and no turn of it is on a stack.
-unsafe fn start_turn(p: &'static Pool, ix: usize, u: &Unit) {
+unsafe fn start_turn(p: &'static Pool, ix: usize, u: &Unit) -> UnitStack {
     let stack = p.memory.take_turn_stack(ix);
     // SAFETY: by the contract; the stock stack is idle and this worker's.
     unsafe {
         *stack.saved_sp() = stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
         u.sanitizer.reset();
-        *u.stack.get() = Some(stack);
+        stack
     }
 }
 
@@ -416,12 +392,12 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
     unsafe {
         let u = &*(a as *const Unit);
         let _ = u.sanitizer.entered();
-        let status = match u.job.take() {
+        let status = match u.active_turn().job.take() {
             Some(job) => {
                 if let Some((job, deadline)) = job.turn() {
                     // The run holds nothing on this stack: the worker takes
                     // it back and the next entry calls the job again.
-                    u.job.set(Some(job));
+                    u.dispatch.set(Dispatch::Job(job));
                     u.note_park();
                     crate::tasks::check_idle_tls();
                     u.active_turn().after.set(After::Vacate(deadline));
@@ -451,10 +427,9 @@ fn leave(u: &Unit, after: After) {
     unsafe {
         crate::tasks::check_idle_tls();
         u.active_turn().after.set(after);
-        let _ = u.sanitizer.switch_out(
-            (*u.stack.get()).as_ref().unwrap().saved_sp(),
-            *u.active_turn().host,
-        );
+        let _ = u
+            .sanitizer
+            .switch_out(u.active_turn().saved_sp, *u.active_turn().host);
     }
 }
 
@@ -469,7 +444,7 @@ fn park_unit(deadline: Option<u64>) {
     u.note_park();
     // PACK-18: a Unit's first wait on its stack draws on a budget. Past it
     // the Unit's own execution stops by name; no other Unit is refused.
-    if !u.stackful.get() {
+    if !u.active_turn().stackful.get() {
         let ended = u.execution().is_ended();
         if !pool().memory.admit_stackful(ended) {
             hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
@@ -477,7 +452,7 @@ fn park_unit(deadline: Option<u64>) {
             ));
             return;
         }
-        u.stackful.set(true);
+        u.active_turn().stackful.set(true);
     }
     leave(u, After::Wait(deadline));
 }
@@ -523,8 +498,12 @@ impl Unit {
         self.state.load(Ordering::Acquire) & u64::from(u32::MAX)
     }
 
+    fn id(&self) -> u32 {
+        self.id.load(Ordering::Relaxed)
+    }
+
     fn key(&self) -> UnitKey {
-        UnitKey::new(self.id, (self.state.load(Ordering::Acquire) >> 32) as u32)
+        UnitKey::new(self.id(), (self.state.load(Ordering::Acquire) >> 32) as u32)
     }
 }
 
@@ -600,7 +579,7 @@ fn yield_unit_if_needed() {
         return;
     }
     // A queued Unit holds its stack: past the budget it runs on instead.
-    if !u.stackful.get() {
+    if !u.active_turn().stackful.get() {
         if !p.memory.admit_stackful(false) {
             // This sender cannot leave its stack. A private helper would be
             // inaccessible to another worker until the sender next parks.
@@ -608,7 +587,7 @@ fn yield_unit_if_needed() {
             notify_worker(p, 0);
             return;
         }
-        u.stackful.set(true);
+        u.active_turn().stackful.set(true);
     }
     bump(S_YIELDS);
     leave(u, After::Yield);
@@ -619,7 +598,7 @@ fn requeue_detached() {
     if on_unit() {
         // SAFETY: this worker holds the Unit through the switch.
         let unit = unsafe { &*cur() };
-        if !unit.stackful.replace(true) {
+        if !unit.active_turn().stackful.replace(true) {
             pool().memory.admit_stackful(true);
         }
         leave(unit, After::Yield);
@@ -672,7 +651,7 @@ fn here() -> Option<hirsel_core_net::Here> {
     pool().net_used.store(true, Ordering::Relaxed);
     Some(hirsel_core_net::Here {
         // SAFETY: a live unit record.
-        unit: unsafe { (*u).id },
+        unit: unsafe { (*u).id() },
         slot: WORKER_IX.get(),
     })
 }
@@ -795,20 +774,28 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         let _execution = crate::run_stop::ExecutionScope::enter(u.execution());
         #[cfg(feature = "testing")]
         let entry_ns = if observe::enabled() { now() } else { 0 };
-        if (*u.stack.get()).is_none() {
-            start_turn(p, ix, u);
-        }
+
         // Acquire readiness published while this entry was already queued.
         let key = u.key();
         let generation = u64::from(key.generation()) << 32;
         let _prior = u.state.swap(generation | RUNNING, Ordering::SeqCst);
         #[cfg(test)]
-        assert_eq!(_prior, generation | QUEUED, "unit {} dequeued twice", u.id);
+        assert_eq!(
+            _prior,
+            generation | QUEUED,
+            "unit {} dequeued twice",
+            u.id()
+        );
         // Law 1: never two workers inside one unit.
         if u.inside.swap(true, Ordering::Acquire) {
-            eprintln!("untied: law 1 violated: unit {} entered twice", u.id);
+            eprintln!("untied: law 1 violated: unit {} entered twice", u.id());
             std::process::abort();
         }
+        let (stack, job, stackful) = match u.dispatch.take() {
+            Dispatch::Root => (start_turn(p, ix, u), None, false),
+            Dispatch::Job(job) => (start_turn(p, ix, u), Some(job), false),
+            Dispatch::Suspended(stack) => (stack, None, true),
+        };
         bump_host(S_RESUMES);
         #[cfg(feature = "testing")]
         if entry_ns != 0 {
@@ -827,11 +814,13 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         let timed = has_poll_sources(p, ix) || work_waiting(p, ix);
         let turn = WorkerTurn {
             host,
+            saved_sp: stack.saved_sp(),
+            job: Cell::new(job),
+            stackful: Cell::new(stackful),
             after: Cell::new(After::Run),
             slice_start: Cell::new(timed.then(now)),
         };
         TURN.set_here(&raw const turn);
-        let stack = (*u.stack.get()).as_ref().unwrap();
         u.sanitizer
             .switch_in(turn.host, *stack.saved_sp(), stack.sanitizer_bounds());
         let used_fd = hirsel_rt_kernel::process::set_stop_fd_here(prev_fd);
@@ -849,11 +838,13 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             // The terminal switch of this turn returned to the host stack:
             // nothing can resume the turn's stack, so the stock has it back.
             u.sanitizer.clear();
-            if u.stackful.replace(false) {
+            if turn.stackful.get() {
                 p.memory.release_stackful();
             }
-            p.memory
-                .put_turn_stack(ix, (*u.stack.get()).take().unwrap());
+            p.memory.put_turn_stack(ix, stack);
+        } else {
+            debug_assert!(turn.stackful.get());
+            u.dispatch.set(Dispatch::Suspended(stack));
         }
         u.inside.store(false, Ordering::Release);
         // The next worker may finish this execution as soon as we requeue it.

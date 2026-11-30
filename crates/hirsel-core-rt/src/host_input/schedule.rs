@@ -52,7 +52,7 @@ impl Scheduler {
             }
             #[cfg(not(feature = "record"))]
             (*shared).publish();
-            if let Some(mut tokens) = self.readies.posted.capture(|| TOKENS.take()) {
+            if let Some(mut tokens) = self.readies.capture(|| TOKENS.take()) {
                 let mut captured = ARMS.take();
                 self.parked.capture(tokens.drain(..), &mut captured);
                 for ready in captured.drain(..) {

@@ -7,17 +7,7 @@ const CHUNKS_PER_GROUP: usize = 256;
 /// takes a pin under the chunk lock and then checks the generation on the
 /// occupant itself. A reused ID can therefore publish a new record while
 /// old port publishers or directory readers still hold the previous one.
-pub(crate) type UnitRecord = hirsel_rt_kernel::unit::ledger::PortOwner<OnceLock<Unit>>;
-
-#[derive(Clone)]
-pub(crate) struct UnitPin(UnitRecord);
-
-impl std::ops::Deref for UnitPin {
-    type Target = Unit;
-    fn deref(&self) -> &Unit {
-        self.0.get().expect("published Unit")
-    }
-}
+pub(crate) type UnitPin = hirsel_rt_kernel::unit::ledger::PortOwner<Unit>;
 
 struct Chunk(Mutex<[Option<UnitPin>; CHUNK]>);
 
@@ -110,7 +100,7 @@ impl UnitDirectory {
     }
 
     fn install(&self, occupant: UnitPin) {
-        let id = occupant.id;
+        let id = occupant.id();
         let (group, chunk) = self.chunk_position(id);
         let pointers: &[OnceLock<Box<Chunk>>] = if group == 0 {
             self.first_group
@@ -201,7 +191,7 @@ impl UnitDirectory {
         // The retiring dispatch still owns the occupant through the index.
         let unit = unsafe { &*up.0 };
         let key = unit.key();
-        let abandoned = unit.job.take();
+        let abandoned = unit.dispatch.take();
         let chunk = self.chunk(key.slot()).expect("retiring Unit");
         let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
         if let Some(next) = key.generation().checked_add(1) {
@@ -215,6 +205,39 @@ impl UnitDirectory {
             (owner.ended)();
         }
         stop
+    }
+}
+
+/// A claimed Unit either enters a new turn or resumes the turn on its
+/// suspended stack. A stack-free job never owns both between claims.
+#[derive(Default)]
+pub(super) enum Dispatch {
+    #[default]
+    Root,
+    Job(Job),
+    Suspended(UnitStack),
+}
+
+pub(crate) enum Job {
+    Host(Box<dyn FnOnce() + Send>),
+    Helper(crate::units_lang::HelperJob),
+    #[cfg(test)]
+    Turns(Box<dyn FnMut() -> crate::tasks::Turn + Send>),
+}
+impl Job {
+    pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
+        match self {
+            Self::Host(body) => {
+                body();
+                None
+            }
+            Self::Helper(helper) => helper.turn().map(|(job, at)| (Self::Helper(job), at)),
+            #[cfg(test)]
+            Self::Turns(mut body) => match body() {
+                crate::tasks::Turn::Parked(at) => Some((Self::Turns(body), at)),
+                crate::tasks::Turn::Done(()) => None,
+            },
+        }
     }
 }
 
@@ -299,11 +322,9 @@ pub(crate) fn admit_root(
 fn publish_job(p: &'static Pool, key: UnitKey, execution: &crate::run_stop::Execution, job: Job) {
     let record = match &job {
         Job::Helper(helper) => helper.directory_record(),
-        _ => UnitRecord::dormant(OnceLock::new()),
+        _ => UnitPin::dormant(Unit::unpublished()),
     };
-    let unit = new_unit(key, execution);
-    unit.job.set(Some(job));
-    publish_unit(p, record, unit);
+    publish_unit(p, record, key, execution, Dispatch::Job(job));
 }
 
 pub(crate) fn spawn_language_job(job: Job) {
@@ -337,41 +358,60 @@ pub(crate) fn spawn_language_job(job: Job) {
 pub(super) fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
     publish_unit(
         pool(),
-        UnitRecord::dormant(OnceLock::new()),
-        new_unit(UnitKey::new(id, 0), execution),
+        UnitPin::dormant(Unit::unpublished()),
+        UnitKey::new(id, 0),
+        execution,
+        Dispatch::Root,
     );
 }
 
-// A helper's job is set by its spawner before publication. Keeping the job
-// out of the shared constructor also keeps its vtable out of the root path.
-fn new_unit(key: UnitKey, execution: &crate::run_stop::Execution) -> Unit {
-    let unit = Unit {
-        id: key.slot(),
-        #[cfg(feature = "testing")]
-        observed_queue_ns: AtomicU64::new(0),
-        #[cfg(feature = "testing")]
-        observed_queue_cpu: AtomicU32::new(u32::MAX),
-        stack: UnsafeCell::new(None),
-        extensions: OnceLock::new(),
-        state: AtomicU64::new(u64::from(key.generation()) << 32 | QUEUED),
-        inside: AtomicBool::new(false),
-        #[cfg(any(test, feature = "charge-observation"))]
-        observations: Default::default(),
-        execution: AtomicPtr::new(ptr::from_ref(execution).cast_mut()),
-        job: Cell::new(None),
-        stackful: Cell::new(false),
-        sanitizer: hirsel_stack::sanitizer::FiberState::new(),
-    };
+impl Unit {
+    /// A public port can exist before its pool key is assigned. Readers of
+    /// the directory can see the header only after publish_unit installs it.
+    pub(crate) fn unpublished() -> Self {
+        Self {
+            id: std::sync::atomic::AtomicU32::new(NONE),
+            #[cfg(feature = "testing")]
+            observed_queue_ns: AtomicU64::new(0),
+            #[cfg(feature = "testing")]
+            observed_queue_cpu: AtomicU32::new(u32::MAX),
+            extensions: OnceLock::new(),
+            state: AtomicU64::new(0),
+            inside: AtomicBool::new(false),
+            #[cfg(any(test, feature = "charge-observation"))]
+            observations: Default::default(),
+            execution: AtomicPtr::new(ptr::null_mut()),
+            dispatch: Cell::default(),
+            sanitizer: hirsel_stack::sanitizer::FiberState::new(),
+        }
+    }
+}
+
+fn publish_unit(
+    p: &'static Pool,
+    unit: UnitPin,
+    key: UnitKey,
+    execution: &crate::run_stop::Execution,
+    dispatch: Dispatch,
+) {
+    // Only the spawner can initialize the unpublished record. The chunk lock
+    // publishes all of these fields before the first lookup or enqueue.
+    assert_eq!(
+        unit.id.swap(key.slot(), Ordering::Relaxed),
+        NONE,
+        "Unit published twice"
+    );
+    unit.execution
+        .store(ptr::from_ref(execution).cast_mut(), Ordering::Relaxed);
+    unit.state.store(
+        u64::from(key.generation()) << 32 | QUEUED,
+        Ordering::Relaxed,
+    );
+    unit.dispatch.set(dispatch);
     if xstats_enabled() {
         // SAFETY: this fresh Unit is unpublished.
         unsafe { unit.local() }.created_ns.set(Some(now()));
     }
-    unit
-}
-
-fn publish_unit(p: &'static Pool, record: UnitRecord, unit: Unit) {
-    assert!(record.set(unit).is_ok(), "Unit published twice");
-    let unit = UnitPin(record);
     p.units.install(unit.clone());
     if xstats_enabled() {
         add_stat(S_CREATED, 1);

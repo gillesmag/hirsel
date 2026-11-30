@@ -94,6 +94,28 @@ unsafe fn lang_unit_slow(mut task: *mut Task) -> *mut crate::units_lang::LangUni
     }
 }
 
+/// Cancel the currently mounted root while processing its Unit's arrival.
+/// # Safety
+/// The supplied directory belongs to the dispatcher taking the arrival.
+/// A guest or provider callback takes from its own currently mounted run.
+pub(crate) unsafe fn cancel_root(directory: Option<&Continuations>) {
+    unsafe {
+        let directory = directory.or_else(|| {
+            let task = current_task();
+            let task = if task.is_null() {
+                CALLBACK_TASK.get()
+            } else {
+                task
+            };
+            task.as_ref().map(|t| &*(*t.run).tasks)
+        });
+        if let Some(root) = directory.and_then(|d| d.resolve(TaskKey::ROOT)) {
+            before_commit();
+            cancel_mounted(root.as_ptr());
+        }
+    }
+}
+
 enum RootPhase {
     Start(Body, Stack),
     Waiting(ParkedRoot),
@@ -183,10 +205,8 @@ impl RootContinuation {
 
 impl RootRun {
     #[cfg(test)]
-    pub(crate) fn posted_between_turns(
-        &self,
-    ) -> &hirsel_rt_kernel::readiness::posted::PostedReadiness {
-        &self.registered.waiter().posted
+    pub(crate) fn posted_between_turns(&self) -> &hirsel_rt_kernel::readiness::SchedulerWake {
+        self.registered.waiter()
     }
 
     /// Make the run and ready its root.
@@ -330,9 +350,6 @@ unsafe fn dispatch_root<const VACATE: bool>(
     // SAFETY: the Unit's claim pins this descriptor throughout dispatch.
     // The directory, host events and Unit forget it before this call returns.
     unsafe {
-        if !run.lang.is_null() {
-            (*run.lang).root = pointer;
-        }
         (*context).events = pointer.expose_provenance();
         if first {
             #[cfg(feature = "record")]
@@ -375,7 +392,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
                     && run.lang_waits()
                 {
                     hirsel_rt_kernel::readiness::unregister(&run.readies);
-                    run.readies.posted.release_empty();
+                    run.readies.release_empty();
                     state.resume = Resume::Port;
                 }
                 root.running.context = ptr::null_mut();
@@ -409,7 +426,6 @@ unsafe fn dispatch_root<const VACATE: bool>(
         run.tasks.mount_root(ptr::null_mut());
         (*context).events = 0;
         if !run.lang.is_null() {
-            (*run.lang).root = ptr::null_mut();
             if matches!(turn, Turn::Done(())) && run.lang_owned {
                 crate::units_lang::LangUnit::end_root(run.lang);
                 run.lang = ptr::null_mut();

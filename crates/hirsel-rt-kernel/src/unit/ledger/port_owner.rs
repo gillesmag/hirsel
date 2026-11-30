@@ -1,6 +1,6 @@
 //! A public port pin outlives its Unit. The dispatch owner alone can access
 //! the record allocated after the inbox, including after worker migration.
-use super::{Port, PortWake};
+use super::{Port, SchedulerWake};
 use std::{
     marker::PhantomData,
     ops::Deref,
@@ -94,7 +94,7 @@ impl<H: Send + Sync + 'static> PortOwner<H> {
         Self::allocate(header, OnceLock::new())
     }
 
-    pub(super) fn allocate(record: H, wake: OnceLock<PortWake>) -> Self {
+    pub(super) fn allocate(record: H, wake: OnceLock<SchedulerWake>) -> Self {
         unsafe fn release<H>(port: NonNull<Port>) {
             // SAFETY: the constructor selected this destructor for its header.
             drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });

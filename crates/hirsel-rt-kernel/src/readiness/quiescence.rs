@@ -15,7 +15,7 @@
 //!
 //! A replayed helper stream is a run of its own (units_lang::replay): each
 //! unit replays from its own stream, where another unit's arrivals are takes.
-use super::posted::PostedReadiness;
+use super::SchedulerWake;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst, fence},
@@ -107,7 +107,7 @@ impl Quiet {
 
     /// Decide while this scheduler has only inside waits. Check for a posted
     /// arrival after publishing quiet, before letting the last member decide.
-    pub fn decide(&self, view: &RunView, conn: bool, posted: &PostedReadiness) -> Decision {
+    pub fn decide(&self, view: &RunView, conn: bool, posted: &SchedulerWake) -> Decision {
         if conn {
             view.conn.fetch_add(1, SeqCst);
         }

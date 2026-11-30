@@ -9,7 +9,7 @@ impl Scheduler {
             let net = self.net;
             // SAFETY: the run pins its registry; no task runs during polling.
             crate::units::take_xready(|id, flags| unsafe {
-                (*net).dispatch(id, flags, |token| readies.posted.enqueue(token))
+                (*net).dispatch(id, flags, |token| readies.enqueue(token))
             });
             // The unit pool's poller holds every unit's sockets.
             return;
@@ -18,8 +18,7 @@ impl Scheduler {
             let readies = &self.readies;
             // SAFETY: the run pins its shared registry; no task runs during
             // polling, and the only dispatcher is already awake.
-            if unsafe { (*self.net).poll(timeout, |token| readies.posted.enqueue(token)) }.is_err()
-            {
+            if unsafe { (*self.net).poll(timeout, |token| readies.enqueue(token)) }.is_err() {
                 stop::record_static(b"HostPoll");
             }
         }
@@ -53,7 +52,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                     });
                 }
             }
-            if readies.posted.take_if_pending(token) {
+            if readies.take_if_pending(token) {
                 return true;
             }
             if deadline.is_some_and(HostDeadline::expired) {
@@ -67,7 +66,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
             unsafe { (*files).poll(0, |token| readies.push(token)) }
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
-        if readies.posted.take_if_pending(token) {
+        if readies.take_if_pending(token) {
             return true;
         }
         if readies.has_thread_poller() {

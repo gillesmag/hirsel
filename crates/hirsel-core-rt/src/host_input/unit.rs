@@ -1,3 +1,4 @@
+use crate::tasks::Continuations;
 use crate::units_lang::{self, LangUnit};
 use hirsel_rt_kernel::unit::ledger::{LedgerTake, Took, conn::ConnCore};
 
@@ -21,7 +22,7 @@ impl UnitArrival {
         // SAFETY: the owner pins every handle reached by this release.
         unsafe {
             let arrival = Self::admit(unit, took, id);
-            units_lang::on_take(unit, arrival, wake);
+            units_lang::on_take(unit, arrival, wake, None);
         }
     }
 
@@ -49,15 +50,19 @@ pub(crate) fn unit_pending(unit: &LangUnit) -> bool {
 /// Drain effective arrivals before arming the owner's port again.
 /// # Safety
 /// The caller owns the unit for the duration of its commit.
-pub(crate) unsafe fn pump_unit(u: &mut LangUnit, receiving: bool) {
+pub(crate) unsafe fn pump_unit(
+    u: &mut LangUnit,
+    receiving: bool,
+    directory: Option<&Continuations>,
+) {
     let wake_inboxes = u.waits > usize::from(receiving);
     loop {
         #[cfg(feature = "record")]
-        let took_replay = unsafe { units_lang::replay::take_one(u) };
+        let took_replay = unsafe { units_lang::replay::take_one(u, directory) };
         while let Some((took, id, _a)) = u.ctx.take() {
             unsafe {
                 let arrival = UnitArrival::admit(u, took, id);
-                units_lang::on_take(u, arrival, wake_inboxes);
+                units_lang::on_take(u, arrival, wake_inboxes, directory);
             }
         }
         #[cfg(feature = "record")]

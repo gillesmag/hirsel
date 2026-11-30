@@ -28,7 +28,7 @@ pub(crate) unsafe fn reach_oldest() -> bool {
 #[cfg(test)]
 pub(crate) unsafe fn pump() {
     // SAFETY: by the contract; no operation of the unit is under way.
-    unsafe { super::unit().pump_ready() }
+    unsafe { super::unit().pump_ready(None) }
 }
 
 /// RL8 natively: one hold step on the running task's unit, from a C object

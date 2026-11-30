@@ -1,13 +1,18 @@
 //! Provider arrivals and stop notifications shared by all live waiters.
 pub mod arms;
-pub mod posted;
+mod posted;
 pub mod quiescence;
 use quiescence::RunView;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 /// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
 pub struct SchedulerWake {
-    pub posted: posted::PostedReadiness,
+    /// Only a scheduler observes posted tokens and port arrivals. A ledger
+    /// bound directly to a pool Unit wakes its key without enqueuing a token.
+    scheduler: bool,
+    queue: Mutex<Option<Box<posted::ProviderQueue>>>,
+    pending: crate::unit::atomics::AtomicBool,
+    port: crate::unit::atomics::AtomicBool,
     unit: crate::unit::UnitKey,
     /// Host work this waiter depends on whose ready is still to come (a
     /// queued or running sync). It drops only after that ready is pushed, so
@@ -59,22 +64,31 @@ impl std::ops::Deref for Readies {
 
 impl SchedulerWake {
     fn new(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
+        let mut wake = Self::direct(unit);
+        wake.scheduler = true;
+        wake.run = run;
+        if unit == crate::unit::UnitKey::NONE {
+            wake.queue = Mutex::new(Some(posted::ProviderQueue::for_thread()));
+        }
+        wake
+    }
+
+    pub(crate) fn direct(unit: crate::unit::UnitKey) -> Self {
         Self {
-            posted: if unit == crate::unit::UnitKey::NONE {
-                posted::PostedReadiness::for_thread()
-            } else {
-                Default::default()
-            },
+            scheduler: false,
+            queue: Mutex::new(None),
+            pending: crate::unit::atomics::AtomicBool::new(false),
+            port: crate::unit::atomics::AtomicBool::new(false),
             outside: crate::unit::atomics::AtomicUsize::new(0),
             unit,
-            run,
+            run: None,
             quiet: quiescence::Quiet::default(),
         }
     }
 
     pub fn begin_outside(&self) {
         let count = self.outside.fetch_add(1, Ordering::SeqCst) + 1;
-        self.posted.reserve(count);
+        self.reserve(count);
     }
     pub fn finish_outside(&self) {
         if self.outside.fetch_sub(1, Ordering::SeqCst) == 1 {
@@ -90,20 +104,21 @@ impl SchedulerWake {
     /// The port head carries its own arrivals. There is no operation token
     /// to enqueue or capture when the port readies the scheduler.
     pub fn ready_port(&self) {
-        self.posted.post_port();
-        self.notify();
-    }
-    pub fn has_pending(&self) -> bool {
-        self.posted.has_pending()
+        if self.scheduler {
+            self.port.store(true, Ordering::Release);
+            self.notify();
+        } else {
+            crate::unit::wake_key(self.unit);
+        }
     }
     pub fn push(&self, token: u64) {
-        self.posted.enqueue(token);
+        self.enqueue(token);
         self.notify();
     }
     pub fn notify(&self) {
         self.wake_member();
         if self.unit == crate::unit::UnitKey::NONE {
-            self.posted.notify_thread();
+            self.notify_thread();
         } else {
             crate::unit::wake_key(self.unit);
         }
@@ -111,12 +126,12 @@ impl SchedulerWake {
 
     pub fn set_thread_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
         if self.unit == crate::unit::UnitKey::NONE {
-            self.posted.set_thread_poller(poller);
+            self.set_poller(poller);
         }
     }
 
     pub fn has_thread_poller(&self) -> bool {
-        self.unit == crate::unit::UnitKey::NONE && self.posted.has_thread_poller()
+        self.unit == crate::unit::UnitKey::NONE && self.has_poller()
     }
     #[cfg(feature = "unit-check")]
     pub fn has_outside(&self) -> bool {
@@ -124,7 +139,7 @@ impl SchedulerWake {
     }
     #[cfg(feature = "unit-check")]
     pub fn take_for_test(&self, token: u64) -> bool {
-        self.posted.take(token)
+        self.take(token)
     }
 }
 /// Every live waiter: each run's scheduler, and a scheduler-less operation

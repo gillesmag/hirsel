@@ -297,7 +297,7 @@ pub(super) fn record_static(name: &'static [u8]) {
 pub(super) unsafe fn resume_parked_guest(task: *mut Task) {
     unsafe {
         let run = &*(*task).run;
-        run.readies.posted.begin_port_drain();
+        run.readies.begin_port_drain();
         super::enter_task_tls(task);
         crate::abi_tasks::task_resume((*task).running.context);
         if hirsel_rt_kernel::run_stop::is_ended() {

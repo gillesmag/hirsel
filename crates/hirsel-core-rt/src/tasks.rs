@@ -381,10 +381,10 @@ impl Scheduler {
     unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
         self.poll_net(net_timeout);
         if !self.lang.is_null() {
-            self.readies.posted.begin_port_drain();
+            self.readies.begin_port_drain();
             // SAFETY: the run pins its unit; no task runs.
             unsafe {
-                (*self.lang).pump_ready();
+                (*self.lang).pump_ready(Some(&self.tasks));
                 let sockets = (*self.lang).socket_registry();
                 if self.net != sockets
                     && let Some(poller) = sockets.as_ref().and_then(|s| s.active_poller())
@@ -1598,7 +1598,7 @@ unsafe fn alone(
         }
     }
     let _network = AloneNet(readies.clone());
-    readies.posted.take(0);
+    readies.take(0);
     let wait = |deadline| {
         #[cfg(feature = "prof")]
         let start = prof::timing_start();
@@ -1848,7 +1848,7 @@ unsafe fn poll_event(task: *mut Task, kind: u8, value: u64) {
                 (*run).poll_net(0);
             }
             // Readiness another thread already queued is taken at every event.
-            if (&(*run).readies).posted.tokens_pending() {
+            if (&(*run).readies).tokens_pending() {
                 checkpoint();
             }
         }
@@ -2526,7 +2526,9 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
 
 mod root_run;
 use root_run::Resume;
-pub(crate) use root_run::{OwnThread, RootBindings, RootRun, Turn, lang_unit, lang_unit_for};
+pub(crate) use root_run::{
+    OwnThread, RootBindings, RootRun, Turn, cancel_root, lang_unit, lang_unit_for,
+};
 
 use root_run::run_root_scheduler;
 
@@ -2877,16 +2879,6 @@ pub unsafe extern "C" fn hirsel_core_cancel(_: *mut Context, handle: *mut TaskHa
     unsafe {
         before_commit();
         cancel_mounted(TaskHandle::mounted(handle));
-    }
-}
-
-/// Cancel the currently mounted root while processing its Unit's arrival.
-/// # Safety
-/// The dispatcher holds this task through the current take.
-pub(crate) unsafe fn cancel_root(task: *mut Task) {
-    unsafe {
-        before_commit();
-        cancel_mounted(task);
     }
 }
 

@@ -26,9 +26,7 @@ impl Scheduler {
     pub(super) fn quiet(&self) -> Decision {
         let readies = &self.readies;
         match &readies.run {
-            Some(view) => readies
-                .quiet
-                .decide(view, self.lang_waits(), &readies.posted),
+            Some(view) => readies.quiet.decide(view, self.lang_waits(), readies),
             None => Decision::Park,
         }
     }

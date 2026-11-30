@@ -65,7 +65,7 @@ impl LangUnit {
 /// the next `TAKE` at the same position).
 /// # Safety
 /// As `pump`.
-pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
+pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Continuations>) -> bool {
     let Some(group) = u.tape().filter(|group| group.replaying()) else {
         return false;
     };
@@ -80,10 +80,8 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let (key, outcome, residual, survivors) = match due {
         None => return false,
         Some(Due::Cancel) => {
-            if !u.root.is_null() {
-                // SAFETY: the unit's root task is live while the unit runs.
-                unsafe { tasks::cancel_root(u.root) };
-            }
+            // SAFETY: this take runs on the live dispatcher or its guest.
+            unsafe { tasks::cancel_root(directory) };
             return true;
         }
         Some(Due::End {
@@ -185,7 +183,11 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let held_bytes = unsafe { (*h).charge.bytes() };
     let r_size = terms.layout.logical;
     let result_owners = &terms.layout.owners;
-    let grant = terms.steps.as_deref().map_or(0, |(_, grant)| *grant);
+    let grant = terms
+        .resources
+        .as_ref()
+        .and_then(|r| r.donor.as_ref())
+        .map_or(0, |(_, grant)| *grant);
     // MEM-30: a helper returns at most the grant this owner debited for it.
     if residual > grant {
         tape::diverged_take(
@@ -294,7 +296,7 @@ pub(crate) unsafe fn start_helper(
         entry.x.owned(),
         JoinTerms {
             layout,
-            steps: None,
+            resources: None,
         },
         record,
         entry.bridge,

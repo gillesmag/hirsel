@@ -257,7 +257,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
                 let old = unsafe { Funding::root(193, &crate::limit::OPERATIONS) };
                 let payer = unsafe { old.unit_charge(37).unwrap() };
                 SURVIVOR.with_borrow_mut(|slot| *slot = Some((old, Charge::new(payer, 37))));
-                OLD_ID.set(running().unwrap().id).unwrap();
+                OLD_ID.set(running().unwrap().id()).unwrap();
             });
         }
         while !owner.is_ended() {
@@ -274,7 +274,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
             until(|| OLD_ID.get().is_some());
         }
         spawn(move || {
-            let id = running().unwrap().id;
+            let id = running().unwrap().id();
             if reuse {
                 assert_eq!(Some(&id), OLD_ID.get());
                 // SAFETY: this Unit owns its sibling account; the old account is idle.
@@ -374,7 +374,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     let named = |owner: &Execution| matches!(owner.end_reason(), Some(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits");
     unsafe extern "C" fn waiting_peer(_: *mut crate::Context, _: *mut u8, _: *mut u8) -> u8 {
         let task = crate::tasks::current_task();
-        HELD.set(running().unwrap().id).unwrap();
+        HELD.set(running().unwrap().id()).unwrap();
         loop {
             // SAFETY: the guest owns the active task and waits on its empty inbox.
             let parked = unsafe { crate::tasks::park_unit_alone(task, false, || false) };
@@ -534,7 +534,7 @@ fn exercise_live_admission() {
             first.clone(),
             one_turn(move || {
                 spawn(move || {
-                    helper.send(running().unwrap().id).unwrap();
+                    helper.send(running().unwrap().id()).unwrap();
                     while !current_execution().unwrap().is_ended() {
                         park(None);
                     }
@@ -574,7 +574,7 @@ fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_cor
     unsafe extern "C" fn body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
         // The setup may itself obtain backing via a host wait. Release that
         // admission, then occupy the sole slot as a parked peer would.
-        if running().unwrap().stackful.replace(false) {
+        if running().unwrap().active_turn().stackful.replace(false) {
             pool().memory.release_stackful();
         }
         assert!(pool().memory.admit_stackful(false));

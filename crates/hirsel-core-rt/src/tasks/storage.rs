@@ -55,6 +55,12 @@ impl RootShape {
         }
     }
 
+    fn allocate(&self) -> Result<NonNull<u8>, hirsel_rt_kernel::run_stop::Stop> {
+        let (layout, _) = self.layout()?;
+        let storage = std::mem::ManuallyDrop::new(Storage::try_with_layout(layout)?);
+        Ok(storage.pointer)
+    }
+
     fn layout(&self) -> Result<(Layout, usize), hirsel_rt_kernel::run_stop::Stop> {
         let invalid = |_| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory");
         let input = Layout::from_size_align(self.input_extent, 16).map_err(invalid)?;
@@ -89,18 +95,20 @@ impl RootHomes {
         input: usize,
         result: usize,
     ) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
-        Self::allocate(RootShape::new(input, result, input, result))
+        let owner = RootShape::new(input, result, input, result);
+        Ok(Self {
+            pointer: owner.allocate()?,
+            owner,
+        })
     }
 }
 
 impl<L: HomeLayout> RootHomes<L> {
-    pub(crate) fn allocate(owner: L) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
-        let (layout, _) = owner.shape().layout()?;
-        let storage = std::mem::ManuallyDrop::new(Storage::try_with_layout(layout)?);
-        Ok(Self {
-            pointer: storage.pointer,
-            owner,
-        })
+    pub(crate) fn allocate(owner: L) -> Result<Self, (hirsel_rt_kernel::run_stop::Stop, L)> {
+        match owner.shape().allocate() {
+            Ok(pointer) => Ok(Self { pointer, owner }),
+            Err(stop) => Err((stop, owner)),
+        }
     }
 
     pub(crate) fn owner(&self) -> &L {

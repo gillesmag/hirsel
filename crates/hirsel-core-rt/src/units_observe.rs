@@ -89,7 +89,7 @@ pub(super) fn enter(unit: &Unit, worker: usize, ns: u64) {
     if queued_ns != 0 && ordinal.is_some_and(|entry| entry % STRIDE == 1) {
         let event = Event::Entry {
             ns,
-            unit: unit.id,
+            unit: unit.id(),
             worker,
             wait_ns: ns.saturating_sub(queued_ns),
             publisher_cpu,

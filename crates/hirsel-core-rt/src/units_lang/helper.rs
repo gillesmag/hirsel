@@ -61,13 +61,6 @@ pub(crate) struct Helper {
     run: tasks::RootRun,
     homes: tasks::RootHomes<JoinTerms>,
     tape: TapeHelper,
-    // Loaded code and the step account outlive every parked frame and its cleanup.
-    resources: Option<Box<HelperResources>>,
-}
-
-struct HelperResources {
-    grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
-    _pins: EntryPins,
 }
 
 /// A spawn can borrow code from its bridge and from the code word in its input.
@@ -122,7 +115,7 @@ impl std::ops::Deref for HelperSlot {
     }
 }
 
-type SchedulerHeader = std::sync::OnceLock<crate::units::Unit>;
+type SchedulerHeader = crate::units::Unit;
 
 impl hirsel_rt_kernel::unit::ledger::PooledPort<SchedulerHeader> for HelperSlot {
     const POOL: &'static hirsel_rt_kernel::slot_pool::SlotPool<
@@ -157,7 +150,7 @@ impl HelperRecord {
             _pinned: std::marker::PhantomPinned,
         };
         let owner = hirsel_rt_kernel::unit::ledger::PortRecord::new(
-            std::sync::OnceLock::new(),
+            SchedulerHeader::unpublished(),
             HelperSlot(std::cell::UnsafeCell::new(std::mem::ManuallyDrop::new(
                 slot,
             ))),
@@ -233,7 +226,7 @@ pub(super) fn helper_job(
 }
 
 impl HelperJob {
-    pub(crate) fn directory_record(&self) -> crate::units::UnitRecord {
+    pub(crate) fn directory_record(&self) -> crate::units::UnitPin {
         let record = match self {
             Self::Launch(launch) => &launch.record,
             Self::Running(record) => record,
@@ -310,7 +303,7 @@ fn helper_begin(
         sockets,
         xb,
         xo,
-        terms,
+        mut terms,
         record,
         body,
         steps,
@@ -342,9 +335,14 @@ fn helper_begin(
         if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
         }
+        if grant.is_some() || pins.iter().any(Option::is_some) {
+            let resources = terms.resources.get_or_insert_with(Box::default);
+            resources.grant = grant;
+            resources.pins = pins;
+        }
         let mut homes = match tasks::RootHomes::allocate(terms) {
             Ok(homes) => homes,
-            Err(stop) => {
+            Err((stop, _terms)) => {
                 hirsel_rt_kernel::run_stop::record(stop);
                 record.0.abi.files.close(&mut context);
                 return None;
@@ -397,13 +395,7 @@ fn helper_begin(
             }
         };
         drop(bindings);
-        *record.state() = Some(Helper {
-            resources: (grant.is_some() || pins.iter().any(Option::is_some))
-                .then(|| Box::new(HelperResources { grant, _pins: pins })),
-            run,
-            homes,
-            tape,
-        });
+        *record.state() = Some(Helper { run, homes, tape });
         Some((record, context))
     }
 }
@@ -413,12 +405,7 @@ fn helper_end(
     mut context: Context,
     outcome: Result<u8, hirsel_rt_kernel::run_stop::EndReason>,
 ) {
-    let Helper {
-        resources,
-        run,
-        homes,
-        tape,
-    } = record.state().take().unwrap();
+    let Helper { run, homes, tape } = record.state().take().unwrap();
     // SAFETY: the run's last turn ended; this Unit still owns its context.
     unsafe {
         // FAIL-17: the root task's stack is gone; code the run's teardown runs
@@ -454,7 +441,8 @@ fn helper_end(
             .collect();
         let payer = context.current.payer();
         let charges = hirsel_rt_kernel::unit::files::hand_over(&record.0.abi.files, payer);
-        let residual = resources
+        let residual = terms
+            .resources
             .as_ref()
             .and_then(|r| r.grant.as_deref())
             .map_or(0, crate::steps::residual);
@@ -525,9 +513,16 @@ fn helper_end(
             return;
         }
         // SAFETY: the parent keeps its join slot until this end is taken.
+        let mut terms = homes.into_owner();
+        // The parent may take END immediately. The publisher pins the entry
+        // until publication returns, even when the join runs on another worker.
+        let _entry_pins = terms.resources.as_mut().map(|r| {
+            r.grant.take();
+            std::mem::take(&mut r.pins)
+        });
         ctx.end_join(Box::new(JoinOutcome {
             ended,
-            terms: homes.into_owner(),
+            terms,
             value: ret,
         }));
     }

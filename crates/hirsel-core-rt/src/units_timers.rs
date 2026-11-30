@@ -29,7 +29,7 @@ pub(super) fn add_timer(p: &Pool, ix: usize, at: u64, u: &Unit) {
     let slot = &p.slots[ix];
     {
         let mut entries = slot.timers.lock().unwrap();
-        let entry = (at, u.id);
+        let entry = (at, u.id());
         let index = entries.partition_point(|e| *e > entry);
         entries.insert(index, entry);
         u.extensions()
@@ -59,7 +59,7 @@ pub(super) fn clear_timer(p: &Pool, u: &Unit) {
     }
     let index = entries
         .iter()
-        .position(|entry| entry.1 == u.id)
+        .position(|entry| entry.1 == u.id())
         .expect("live Unit timer");
     entries.remove(index);
     ext.timer_slot.store(NONE, Ordering::Release);

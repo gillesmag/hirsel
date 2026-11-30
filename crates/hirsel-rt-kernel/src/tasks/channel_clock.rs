@@ -40,7 +40,7 @@ impl Arms {
         {
             entry.remove();
         } else {
-            readies.posted.withdraw(token);
+            readies.withdraw(token);
         }
     }
 }
