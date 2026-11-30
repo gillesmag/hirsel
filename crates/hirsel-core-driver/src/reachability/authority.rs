@@ -356,7 +356,11 @@ struct Walk<'a> {
     graph: Graph,
     pending: BTreeSet<Identity>,
     expansions: Option<summary::Expansions>,
+    retained: summary::Expansions,
     packages: BTreeMap<PackageId, summary::PackageWalk>,
+    overlaps: BTreeSet<Identity>,
+    failures: BTreeMap<Identity, String>,
+    seeds: Option<summary::Seeds>,
 }
 
 impl Walk<'_> {
@@ -366,24 +370,32 @@ impl Walk<'_> {
             self.graph.insert(id.clone(), Node::default());
             return Ok(());
         }
-        let expansion = self.expansion(id)?;
+        let retained = self
+            .retained
+            .get(&id.definition)
+            .and_then(|instances| instances.get(id));
+        let expansion = match retained {
+            Some(expansion) => Arc::clone(expansion),
+            None => self.expansion(id)?,
+        };
         if let Some(expansions) = &mut self.expansions
             && self.product.definitions.contains_key(&id.definition)
         {
             expansions
                 .entry(id.definition.clone())
                 .or_default()
-                .push((id.clone(), Arc::clone(&expansion)));
+                .insert(id.clone(), Arc::clone(&expansion));
         }
         self.resolver.add(&expansion.children);
         self.pending
             .extend(expansion.children.iter().map(|c| c.identity.clone()));
-        self.graph.extend(
-            expansion
-                .nodes
-                .iter()
-                .map(|(id, node)| (id.clone(), node.clone())),
-        );
+        for (node_id, node) in &expansion.nodes {
+            if self.graph.insert(node_id.clone(), node.clone()).is_some()
+                && self.expansions.is_some()
+            {
+                self.overlaps.insert(node_id.clone());
+            }
+        }
         Ok(())
     }
     fn expansion(&self, id: &Identity) -> Result<Arc<Expansion>, String> {
@@ -500,7 +512,11 @@ pub(crate) fn collect(
         graph: Graph::new(),
         pending: BTreeSet::new(),
         expansions: None,
+        retained: Default::default(),
         packages: BTreeMap::new(),
+        overlaps: BTreeSet::new(),
+        failures: BTreeMap::new(),
+        seeds: None,
     };
     let image = product.image.as_ref().map(|i| i.directory()).transpose()?;
     let mut test_sources = image
@@ -538,13 +554,19 @@ pub(crate) fn collect(
             return Ok(summary.facts.clone());
         }
         walk.expansions = Some(Default::default());
+        let mut previous = prior.take();
+        if let Some(summary) = &mut previous
+            && summary.key == key
+        {
+            walk.retained = summary.take_unchanged(product);
+        }
         let facts = collect_walk(
             &mut walk,
             inputs,
             cards,
             &test_sources,
             image.as_deref(),
-            prior.as_ref(),
+            previous.as_ref(),
         )?;
         *prior = Summary::new(key, walk, &facts);
         Ok(facts)
@@ -568,77 +590,33 @@ fn collect_walk(
     image: Option<&crate::image::ImageDirectory>,
     prior: Option<&Summary>,
 ) -> io::Result<Facts> {
-    let product = walk.product;
-    let mut exports = BTreeSet::new();
-    for (key, def) in product.index.definitions() {
-        if !matches!(
-            def.kind,
-            hirsel_core_resolve::DefinitionKind::Function
-                | hirsel_core_resolve::DefinitionKind::Constant
-        ) {
-            continue;
+    let exports = match walk.seeds.take() {
+        Some(seeds) => {
+            walk.graph.clone_from(&seeds.graph);
+            walk.pending.clone_from(&seeds.pending);
+            let exports = seeds.exports.clone();
+            walk.seeds = Some(seeds);
+            exports
         }
-        let path = product.index.definition_path(key);
-        let id = Identity::plain(path);
-        let package = &id.definition.0.package;
-        if let Some(how) = product.index.module_containment(def.site.module) {
-            let mut node = Node::default();
-            if how == hirsel_core_resolve::Containment::Native {
-                node.operation(GrantKind::Foreign, "Foreign".into());
-            } else if cards.is_some() {
-                let module = &id.definition.0.modules;
-                node.contained = Some(format!(
-                    "{}@{}/{}",
-                    package.name,
-                    package.version,
-                    module.join("/")
-                ));
+        None => {
+            let exports = seeds(walk, cards.is_some(), test_sources, image)?;
+            if walk.expansions.is_some() {
+                walk.seeds = Some(summary::Seeds {
+                    graph: walk.graph.clone(),
+                    pending: walk.pending.clone(),
+                    exports: exports.clone(),
+                });
             }
-            walk.graph.insert(id.clone(), node);
-        } else if package.name_is("core") || package.name_is("std") {
-            continue;
+            exports
         }
-        if def.visibility.is_public()
-            && !def
-                .site
-                .source
-                .is_some_and(|file| test_sources.contains(&file))
-        {
-            exports.insert(id.definition.clone());
-        }
-        if walk.graph.contains_key(&id) {
-            continue;
-        }
-        if product.definitions.contains_key(&id.definition)
-            || image
-                .as_ref()
-                .is_some_and(|i| i.definitions.contains_key(&id.definition))
-        {
-            let body = product.demand_body(&id.definition)?;
-            if body.check.template.is_none()
-                && (def.kind == hirsel_core_resolve::DefinitionKind::Function
-                    || body.check.function.is_some()
-                    || !body.incomplete.is_empty()
-                    || !body.check.refusals.is_empty())
-            {
-                walk.pending.insert(id);
-            }
-        } else if def.kind == hirsel_core_resolve::DefinitionKind::Function {
-            let reason = walk.missing_body(&id.definition);
-            walk.graph.insert(
-                id,
-                Node {
-                    unresolved: Some(reason),
-                    ..Node::default()
-                },
-            );
-        }
-    }
+    };
     while let Some(id) = walk.pending.pop_first() {
         if !walk.graph.contains_key(&id)
             && let Err(e) = walk.expand(&id)
         {
-            walk.expansions = None;
+            if walk.expansions.is_some() {
+                walk.failures.insert(id.clone(), e.clone());
+            }
             walk.graph.insert(
                 id,
                 Node {
@@ -708,4 +686,79 @@ fn collect_walk(
         result.insert(bound.package.clone(), facts);
     }
     Ok(result)
+}
+
+fn seeds(
+    walk: &mut Walk<'_>,
+    cards: bool,
+    test_sources: &BTreeSet<SourceId>,
+    image: Option<&crate::image::ImageDirectory>,
+) -> io::Result<BTreeSet<DefPath>> {
+    let product = walk.product;
+    let mut exports = BTreeSet::new();
+    for (key, def) in product.index.definitions() {
+        if !matches!(
+            def.kind,
+            hirsel_core_resolve::DefinitionKind::Function
+                | hirsel_core_resolve::DefinitionKind::Constant
+        ) {
+            continue;
+        }
+        let path = product.index.definition_path(key);
+        let id = Identity::plain(path);
+        let package = &id.definition.0.package;
+        if let Some(how) = product.index.module_containment(def.site.module) {
+            let mut node = Node::default();
+            if how == hirsel_core_resolve::Containment::Native {
+                node.operation(GrantKind::Foreign, "Foreign".into());
+            } else if cards {
+                let module = &id.definition.0.modules;
+                node.contained = Some(format!(
+                    "{}@{}/{}",
+                    package.name,
+                    package.version,
+                    module.join("/")
+                ));
+            }
+            walk.graph.insert(id.clone(), node);
+        } else if package.name_is("core") || package.name_is("std") {
+            continue;
+        }
+        if def.visibility.is_public()
+            && !def
+                .site
+                .source
+                .is_some_and(|file| test_sources.contains(&file))
+        {
+            exports.insert(id.definition.clone());
+        }
+        if walk.graph.contains_key(&id) {
+            continue;
+        }
+        if product.definitions.contains_key(&id.definition)
+            || image
+                .as_ref()
+                .is_some_and(|i| i.definitions.contains_key(&id.definition))
+        {
+            let body = product.demand_body(&id.definition)?;
+            if body.check.template.is_none()
+                && (def.kind == hirsel_core_resolve::DefinitionKind::Function
+                    || body.check.function.is_some()
+                    || !body.incomplete.is_empty()
+                    || !body.check.refusals.is_empty())
+            {
+                walk.pending.insert(id);
+            }
+        } else if def.kind == hirsel_core_resolve::DefinitionKind::Function {
+            let reason = walk.missing_body(&id.definition);
+            walk.graph.insert(
+                id,
+                Node {
+                    unresolved: Some(reason),
+                    ..Node::default()
+                },
+            );
+        }
+    }
+    Ok(exports)
 }

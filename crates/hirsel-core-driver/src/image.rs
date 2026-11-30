@@ -804,3 +804,40 @@ impl Driver {
         Ok((product, Some(image)))
     }
 }
+
+/// A record's sites are canonical. An image body is reported as it stands, so
+/// bind its sites and anchors to the image's items once, when it is decoded;
+/// a request's own bodies bind the copies they report instead.
+fn bind_record_sites(product: &mut DefinitionProduct, headers: &reuse::Headers) {
+    let anchors = std::mem::take(&mut product.anchors);
+    let bind = |site: &mut Site| {
+        if let Some(h) = item_at(site)
+            .and_then(|at| anchors.get(&at))
+            .and_then(|p| headers.get(p))
+        {
+            crate::bind(site, h.anchor);
+        }
+    };
+    for r in &mut product.check.refusals {
+        bind(&mut r.primary);
+        for cause in &mut r.causal {
+            bind(&mut cause.site);
+        }
+    }
+    if let Some(r) = &mut product.check.resource_refusal {
+        bind(&mut r.site);
+    }
+    for g in &mut product.incomplete {
+        bind(&mut g.primary);
+        for site in &mut g.causal {
+            bind(site);
+        }
+    }
+    product.anchors = anchors
+        .into_values()
+        .filter_map(|path| {
+            let (_, source, item) = headers.get(&path)?.anchor;
+            Some(((source, item), path))
+        })
+        .collect();
+}

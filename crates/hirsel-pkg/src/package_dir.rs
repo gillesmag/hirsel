@@ -539,6 +539,16 @@ impl crate::package_resolve::Resolution {
         include_tests: bool,
         installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
     ) -> io::Result<PackageDir> {
+        self.package_dir_cached(selected, include_tests, installed, None)
+    }
+
+    pub fn package_dir_cached(
+        &self,
+        selected: &Id,
+        include_tests: bool,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
+        mut cache: Option<&mut crate::installed::PackageCache>,
+    ) -> io::Result<PackageDir> {
         use std::collections::BTreeSet;
 
         let selected_member = self.workspace.members.get(selected);
@@ -579,7 +589,11 @@ impl crate::package_resolve::Resolution {
                 (&member.content, bindings)
             } else {
                 let content = if self.toolchain.contains(&id) {
-                    toolchain_package = crate::installed::InstalledPackages::read(&id, &installed)?;
+                    toolchain_package = crate::installed::InstalledPackages::read_cached(
+                        &id,
+                        &installed,
+                        cache.as_deref_mut(),
+                    )?;
                     supplied = true;
                     &toolchain_package
                 } else {

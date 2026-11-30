@@ -6,8 +6,11 @@ use std::io;
 /// Content-derived products retained by one dev compiler worker.
 pub struct Session {
     installed: Option<std::sync::Arc<crate::CoreImage>>,
+    packages: hirsel_pkg::installed::PackageCache,
     workspace: hirsel_pkg::package_workspace::WorkspaceCache,
     pub(crate) parse: ParseCache,
+    pub(crate) signatures: hirsel_core_front::SignatureCache,
+    pub(crate) rows: crate::reuse::FileRows,
     pub(crate) headers: crate::reuse::FileHeaders,
     pub(crate) authority: Option<crate::reachability::authority::Summary>,
     pub(crate) declared: Option<(ContentHash, hirsel_core_front::Declared)>,
@@ -17,9 +20,12 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             installed: None,
+            packages: Default::default(),
             workspace: Default::default(),
             parse: ParseCache::new(128 << 20),
             headers: Default::default(),
+            signatures: Default::default(),
+            rows: Default::default(),
             declared: None,
             authority: None,
         }
@@ -59,6 +65,10 @@ impl<'a> Build<'a> {
         let image = install.selected_product(compiler, name, self.session.installed.as_ref())?;
         self.session.installed.clone_from(&image);
         Ok(image)
+    }
+
+    pub fn packages(&mut self) -> &mut hirsel_pkg::installed::PackageCache {
+        &mut self.session.packages
     }
 
     pub fn candidate(&self) -> Option<ContentHash> {

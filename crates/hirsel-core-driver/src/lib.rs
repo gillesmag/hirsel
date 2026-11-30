@@ -516,13 +516,20 @@ impl Driver {
             dev.as_mut()
                 .map(|(build, _)| (&mut build.session.headers, parse_keys.as_slice())),
         )?;
-        publication.shape = shape.key(&encode(&(
+        let request_shape = encode(&(
             &request.entry,
             image.as_ref().map(|i| i.identity),
             produce,
             reachable_only,
             sources.iter().map(|s| s.1).collect::<Vec<_>>(),
-        ))?);
+        ))?;
+        let signatures_context = shape.signatures_context.map(|key| {
+            ContentHash::of_parts(
+                "hirsel.dev-signature-request.v1",
+                [&key.0[..], &request_shape[..]],
+            )
+        });
+        publication.shape = shape.key(&request_shape);
         let layer = layers::Layer::read(&store, publication.shape)?;
         layer.measure(&mut meter.result, reachable_only);
         meter.finish("gate");
@@ -561,7 +568,13 @@ impl Driver {
                 &modules,
                 &resolutions,
                 shape,
-                image.as_ref().map(|i| i.identity),
+                dev.as_mut().map(|(build, _)| {
+                    (
+                        &mut build.session.rows,
+                        signatures_context.unwrap(),
+                        parse_keys.as_slice(),
+                    )
+                }),
                 image_directory.as_ref().map(|i| &*i.headers),
                 image_directory.as_ref().map(|i| &i.anchors),
             )
@@ -602,7 +615,19 @@ impl Driver {
             }
             let retain_declarations = dev.is_some() && retained.is_none();
             let mut p = installed.unwrap_or_else(|| {
-                Program::declare_with_library(&index, &modules, resolutions.clone(), library)
+                Program::declare_cached(
+                    &index,
+                    &modules,
+                    resolutions.clone(),
+                    library,
+                    dev.as_mut().map(|(b, _)| {
+                        (
+                            &mut b.session.signatures,
+                            signatures_context.unwrap(),
+                            parse_keys.as_slice(),
+                        )
+                    }),
+                )
             });
             if retain_declarations && let Some((build, _)) = &mut dev {
                 build.session.declared = p.declared().map(|d| (publication.shape, d));
@@ -931,7 +956,8 @@ impl Driver {
             }));
         }
         meter.finish("publish/assemble products");
-        result.headers = Arc::new(std::mem::take(&mut keys.headers));
+        result.headers =
+            keys.finish_headers(dev.as_mut().map(|(build, _)| &mut build.session.rows));
         let authority_shape = publication.shape;
         result.root = publication.publish(&store, &prior)?;
         meter.finish("publish/program index");
@@ -972,42 +998,6 @@ pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
 }
 pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     encoding::read_fixed(bytes).ok()
-}
-/// A record's sites are canonical. An image body is reported as it stands, so
-/// bind its sites and anchors to the image's items once, when it is decoded;
-/// a request's own bodies bind the copies they report instead.
-fn bind_record_sites(product: &mut DefinitionProduct, headers: &reuse::Headers) {
-    let anchors = std::mem::take(&mut product.anchors);
-    let bind = |site: &mut Site| {
-        if let Some(h) = item_at(site)
-            .and_then(|at| anchors.get(&at))
-            .and_then(|p| headers.get(p))
-        {
-            crate::bind(site, h.anchor);
-        }
-    };
-    for r in &mut product.check.refusals {
-        bind(&mut r.primary);
-        for cause in &mut r.causal {
-            bind(&mut cause.site);
-        }
-    }
-    if let Some(r) = &mut product.check.resource_refusal {
-        bind(&mut r.site);
-    }
-    for g in &mut product.incomplete {
-        bind(&mut g.primary);
-        for site in &mut g.causal {
-            bind(site);
-        }
-    }
-    product.anchors = anchors
-        .into_values()
-        .filter_map(|path| {
-            let (_, source, item) = headers.get(&path)?.anchor;
-            Some(((source, item), path))
-        })
-        .collect();
 }
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;

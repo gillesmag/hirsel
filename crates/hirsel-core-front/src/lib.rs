@@ -624,10 +624,24 @@ impl<'a> Program<'a> {
         resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
         library: Option<(&Library, &'a dyn DataDeclarations)>,
     ) -> Self {
+        Self::declare_cached(index, modules, resolutions, library, None)
+    }
+
+    pub fn declare_cached(
+        index: &'a NameIndex,
+        modules: &'a [ModuleInput],
+        resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
+        cache: Option<(
+            &mut SignatureCache,
+            hirsel_core_ids::ContentHash,
+            &[hirsel_core_ids::ContentHash],
+        )>,
+    ) -> Self {
         crate::cost_scope!("phase", "declaration summaries");
         let mut p = Self::open(index, modules, resolutions, library);
         p.register();
-        p.lower_headers();
+        p.lower_headers(cache);
         p.check_foreign_signatures();
         p.check_recursive_instances();
         p.register_constants();

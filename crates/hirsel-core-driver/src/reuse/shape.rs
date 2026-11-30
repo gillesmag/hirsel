@@ -4,6 +4,7 @@ use super::*;
 pub(crate) struct ItemDigest {
     pub(super) end: usize,
     header: ContentHash,
+    names: ContentHash,
     pub(super) signature: ContentHash,
     pub(super) source: ContentHash,
 }
@@ -21,7 +22,24 @@ fn item_digests(module: &ModuleInput) -> Arc<[ItemDigest]> {
             let end = header_end(item);
             let tokens = header_tokens(item, end);
             let header = header_identity(item, tokens.clone());
+            // Function parameter and result types never enter the name index.
+            // Every other declaration keeps its full header (including clone
+            // hooks, constant expressions, variants and generated makers).
+            let root = item.tree.node(item.root);
+            let names = match (root.kind, root.token) {
+                (NodeKind::Function, Some(token)) if !item.range.has_errors => {
+                    ContentHash::of_parts(
+                        "hirsel.function-name.v1",
+                        [
+                            &[hirsel_core_resolve::Visibility::of_item(item) as u8][..],
+                            item.tree.token_text(item.text, token).as_bytes(),
+                        ],
+                    )
+                }
+                _ => header,
+            };
             ItemDigest {
+                names,
                 end,
                 header,
                 signature: signature_identity(item, tokens, header, &mut bindings),
@@ -38,6 +56,7 @@ fn item_digests(module: &ModuleInput) -> Arc<[ItemDigest]> {
 pub(crate) struct Shape {
     pub(super) environment: ContentHash,
     items: ContentHash,
+    pub(crate) signatures_context: Option<ContentHash>,
     pub(super) modules: Demand<ContentHash>,
     /// Each item's header end and signature digest.
     pub(super) headers: Vec<Arc<[ItemDigest]>>,
@@ -79,12 +98,39 @@ impl Shape {
             }
             Ok(())
         })?;
+        let signatures_context = if cache.is_some() {
+            Some(ContentHash::of_parts_stream(
+                "hirsel.dev-signature-inputs.v1",
+                |parts| {
+                    parts.part_byte_slice(0, &environment.0);
+                    for (module, items) in modules.iter().zip(&headers) {
+                        let path = index.module_path(module.id);
+                        parts.part_byte_slice(
+                            1,
+                            &encode(&(
+                                path,
+                                module.id,
+                                module.source,
+                                index.module_containment(module.id),
+                            ))?,
+                        );
+                        for item in items.iter() {
+                            parts.part_byte_slice(2, &item.names.0);
+                        }
+                    }
+                    Ok(())
+                },
+            )?)
+        } else {
+            None
+        };
         if let Some((prior, _)) = cache {
             *prior = next;
         }
         Ok(Self {
             environment,
             items,
+            signatures_context,
             modules: identities,
             headers,
         })

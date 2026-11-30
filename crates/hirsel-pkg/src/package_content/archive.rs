@@ -175,7 +175,7 @@ impl PackageArchive {
     }
 }
 
-fn archive_file(path: &Path, limit: usize) -> io::Result<std::fs::File> {
+pub(crate) fn archive_file(path: &Path, limit: usize) -> io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)

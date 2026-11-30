@@ -266,3 +266,18 @@ pub(super) fn discover(
         _ => Workspace::discover(directory),
     }
 }
+
+pub(super) fn selected(
+    workspace: &Workspace,
+    dependency: Option<&str>,
+) -> Result<hirsel_pkg::package_content::Id, Box<dyn std::error::Error>> {
+    let member = workspace.selected()?;
+    let selected = match dependency {
+        Some(name) => workspace.members[member]
+            .aliases
+            .get(name)
+            .ok_or_else(|| format!("{member} has no dependency named {name}"))?,
+        None => member,
+    };
+    Ok(selected.clone())
+}

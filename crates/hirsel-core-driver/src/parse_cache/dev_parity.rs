@@ -59,6 +59,7 @@ fn dev_workspace_edits_match_clean_checks() {
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let pure = "pub fn value(c: Clock) -> u64 { 1u64 }";
     let clock = "pub fn value(c: Clock) -> u64 { let n = host.wall_ms(c); n }";
+    let monotonic = "pub fn value(c: Clock) -> u64 { host.mono_ns(c) }";
     let signature = "pub fn value(c: Clock) -> bool { true }";
     for (source, alias, grant, valid) in [
         (pure, "lib", "", true),
@@ -69,7 +70,26 @@ fn dev_workspace_edits_match_clean_checks() {
             true,
         ),
         (clock, "lib", "", false),
+        (monotonic, "lib", "", false),
         (clock, "lib", "Clock", true),
+        (
+            "fn stamp(c: Clock) -> u64 { host.wall_ms(c) }\npub fn value(c: Clock) -> u64 { 1u64 }",
+            "lib",
+            "",
+            true,
+        ),
+        (
+            "fn stamp(c: Clock) -> u64 { host.wall_ms(c) }\npub fn value(c: Clock) -> u64 { stamp(c) }",
+            "lib",
+            "",
+            false,
+        ),
+        (
+            "pub fn value(c: Clock) -> (u64, bool) { (1u64, true) }",
+            "lib",
+            "",
+            false,
+        ),
         (signature, "lib", "Clock", false),
         (pure, "other", "Clock", false),
         (pure, "lib", "", true),
@@ -106,10 +126,11 @@ fn dev_workspace_edits_match_clean_checks() {
             valid,
             "{cold}"
         );
-        if source == clock && grant.is_empty() {
+        if (source == clock || source == monotonic) && grant.is_empty() {
             let witness = cold["error"].as_str().unwrap();
             assert!(
-                witness.contains("reaches Clock") && witness.contains("WallMs"),
+                witness.contains("reaches Clock")
+                    && witness.contains(if source == clock { "WallMs" } else { "MonoNs" }),
                 "{witness}"
             );
         }

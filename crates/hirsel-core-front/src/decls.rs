@@ -2,6 +2,7 @@
 //! dependency order, and one checked signature per function (LANG-8). No body is read.
 
 mod named_types;
+mod signatures;
 mod visibility;
 use crate::types::*;
 use crate::{Gap, ItemRef, Program, refusal};
@@ -9,6 +10,7 @@ use hirsel_core_ids::{DefPath, ItemPath};
 use hirsel_core_layout::{Recipe, Scalar, Width};
 use hirsel_core_resolve::{DefinitionId, Site, Target, Visibility};
 use hirsel_core_syntax::{NodeId, NodeKind, Symbol};
+pub use signatures::SignatureCache;
 use std::hash::BuildHasher;
 /// Bound bits (OWN-4).
 pub const PLAIN: u16 = 1;
@@ -352,6 +354,7 @@ pub enum Def {
 }
 
 /// A check deferred until every summary exists.
+#[derive(Clone)]
 pub(crate) enum Pending {
     /// `ty` must have `bounds` (LANG-12, OWN-4 for counted payloads).
     Bound {
@@ -714,22 +717,6 @@ impl Program<'_> {
             });
         }
         out
-    }
-
-    /// Pass 2: lower every declaration's fields, alias right sides and signatures.
-    pub(crate) fn lower_headers(&mut self) {
-        for d in self.decls.base_len()..self.decls.len() {
-            self.lower_decl(DeclId(d as u32));
-        }
-        for f in self.fns.base_len()..self.fns.len() {
-            self.lower_signature(f);
-            let at = self.fns[f].at;
-            let item = self.item(at);
-            if item.tree.node(item.root).kind == NodeKind::CloneHook {
-                self.clone_hook(f);
-            }
-        }
-        self.bind_codec_makers();
     }
 
     /// MEM-17: `clone[..](x: T[..]) { .. }` is a core item, so a core type's copy is

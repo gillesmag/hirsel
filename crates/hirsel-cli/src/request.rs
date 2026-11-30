@@ -238,16 +238,7 @@ fn run_compiler_request(
             if let Some(workspace) = package_stages.measure("workspace", || {
                 packages::discover(directory, vector, dev.as_deref_mut())
             })? {
-                let member = workspace.selected()?;
-                let selected = if let Some(name) = dependency {
-                    workspace.members[member]
-                        .aliases
-                        .get(name)
-                        .ok_or_else(|| format!("{member} has no dependency named {name}"))?
-                } else {
-                    member
-                }
-                .clone();
+                let selected = packages::selected(&workspace, dependency)?;
                 let resolved = package_stages.measure("resolution", || {
                     hirsel_pkg::package_resolve::Resolution::resolve(
                         workspace,
@@ -285,7 +276,12 @@ fn run_compiler_request(
                     source_core = true;
                 } else {
                     workspace_app = Some(package_stages.measure("package inputs", || {
-                        resolved.package_dir(&selected, include_tests, installed_packages)
+                        resolved.package_dir_cached(
+                            &selected,
+                            include_tests,
+                            installed_packages,
+                            dev.as_deref_mut().map(|build| build.packages()),
+                        )
                     })?);
                 }
                 if let Some(lock) = deferred_lock {
