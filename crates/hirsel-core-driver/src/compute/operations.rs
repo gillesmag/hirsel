@@ -80,7 +80,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
                 Err(format!("unavailable runtime operation {name}"))
             }
         }
-        RtOp::Spawn { .. }
+        RtOp::ReserveSteps
+        | RtOp::Spawn { .. }
         | RtOp::Join { .. }
         | RtOp::Cancel
         | RtOp::CheckCancel

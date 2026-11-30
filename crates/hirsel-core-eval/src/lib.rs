@@ -3844,11 +3844,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         let cur = t.limits.last().unwrap();
         Ok(match op {
             RtOp::DataDecode { .. } => return self.data_decode(t, a),
-            RtOp::WorkSteps => {
-                let work = hirsel_core_ids::work_steps::Work::from_operands(a[1], a[2]);
-                self.take_work(t, work, &a[..1])?;
-                vec![]
-            }
+            RtOp::WorkSteps => self.work_steps(t, a)?,
+            RtOp::ReserveSteps => vec![u64::from(self.reserve_steps(t, a[0], a[1] != 0)?)],
             RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
             RtOp::StepLeave => {
                 self.step_leave(t);

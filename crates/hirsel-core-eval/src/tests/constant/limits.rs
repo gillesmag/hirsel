@@ -50,14 +50,14 @@ pub fn refusal_and_next_constant() {
             Outcome::Returned(vec![4095]),
         ),
     ] {
-        assert_eq!(run_pure(&steps, FuncId(6), &[n], input).outcome, want);
+        assert_eq!(run_pure(&steps, FuncId(7), &[n], input).outcome, want);
     }
     assert_eq!(
-        run_pure(&steps, FuncId(8), &[4094], constant).outcome,
+        run_pure(&steps, FuncId(9), &[4094], constant).outcome,
         Outcome::Returned(vec![0x4214_0000]) // 37.0f32 read back from the upper lane
     );
     assert_eq!(
-        run_pure(&steps, FuncId(8), &[4095], constant).outcome,
+        run_pure(&steps, FuncId(9), &[4095], constant).outcome,
         Outcome::Stopped(PureStop::Activations)
     );
     // On the same entry, enclosing refusal wins over zero steps, space
@@ -98,7 +98,7 @@ pub fn refusal_and_next_constant() {
             ..constant
         };
         assert_eq!(
-            run_pure_scoped(&steps, FuncId(6), &[1], input, &scope).outcome,
+            run_pure_scoped(&steps, FuncId(7), &[1], input, &scope).outcome,
             want
         );
         assert_eq!(scope.room.get(), room);

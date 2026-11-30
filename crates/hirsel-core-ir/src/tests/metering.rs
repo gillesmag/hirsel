@@ -133,6 +133,23 @@ fn sum_to_requires_its_user_loop_charge() {
     let unpaid = load("sum_to", &sample.replace("  step\n", ""));
     let result = wf::module_with_budget(&unpaid, &decode::Debit::unlimited());
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
+
+    // Reserving zero for a nonempty count loop would let it finish after
+    // exhausting its caller's bound. Both amounts have the same CoreIR type.
+    let mut counted = load("count", include_str!("../../samples/steps.core"));
+    residue::version(&mut counted).unwrap();
+    let b = counted.functions[0].body.as_mut().unwrap();
+    let reservation = b
+        .calls
+        .iter()
+        .find(|c| c.callee == Callee::Runtime(RtOp::ReserveSteps))
+        .expect("count uses its caller's step window");
+    b.pools.args[reservation.args.start as usize] = Arg::Value(ValueId(1));
+    assert!(
+        wf::specialized_module(&counted)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
 }
 
 #[test]

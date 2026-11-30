@@ -1671,10 +1671,7 @@ impl BodyParser {
                 "isolate_enter" => RtOp::IsolateEnter,
                 "isolate_leave" => RtOp::IsolateLeave,
                 "isolate_catch" => RtOp::IsolateCatch,
-                "step_enter" => RtOp::StepEnter,
-                "step_leave" => RtOp::StepLeave,
-                "step_catch" => RtOp::StepCatch,
-                "work_steps" => RtOp::WorkSteps,
+                name if let Some(op) = runtime::step(name) => op,
                 name if let Some(op) = runtime::parse_pack(name, &mut tys)? => op,
                 name if let Some(op) = hirsel_core_layout::flow::Op::ALL
                     .iter()

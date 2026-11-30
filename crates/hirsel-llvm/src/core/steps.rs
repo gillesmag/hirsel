@@ -4,8 +4,10 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 mod neutral_runtime;
 mod regions;
+mod window;
 use neutral_runtime::neutral_runtime;
 pub(super) use regions::Region;
+pub(super) use regions::block_groups;
 pub(super) use regions::plans as regions;
 
 #[cfg(all(test, not(hirsel_lazy_core)))]
@@ -825,12 +827,15 @@ pub(super) fn loops(
     constants: &[Option<u64>],
     neutral: &[bool],
 ) -> Vec<Loop> {
+    let reserved: BTreeSet<_> = hirsel_core_ir::residue::guarded_loops(body)
+        .map(|(header, _, _)| header)
+        .collect();
     let mut known = BTreeMap::new();
     let headers = std::cell::OnceCell::new();
     loop {
         let before = known.len();
         for (header, row) in body.blocks.iter().enumerate() {
-            if known.contains_key(&header) {
+            if known.contains_key(&header) || reserved.contains(&header) {
                 continue;
             }
             let (index, index_slot, condition, comparison, limit, offset) =
@@ -1244,27 +1249,6 @@ fn iteration_prefixes(body: &Body, plan: &Loop) -> Option<BTreeMap<usize, u64>> 
         .then_some(prefixes)
 }
 
-impl FunctionEmitter<'_> {
-    pub(super) fn step_counter(&mut self) -> Value {
-        self.step_counter
-            .clone()
-            .unwrap_or_else(|| self.offset(&CONTEXT, memory_layout::CONTEXT_STEPS as u64))
-    }
-    pub(super) fn flush_steps(&mut self) {
-        if let Some(counter) = self.step_counter.clone() {
-            let value = self.load_steps(&counter);
-            let context = self.offset(&CONTEXT, memory_layout::CONTEXT_STEPS as u64);
-            self.store_steps(&value, &context);
-        }
-    }
-    pub(super) fn reload_steps(&mut self) {
-        if let Some(counter) = self.step_counter.clone() {
-            let context = self.offset(&CONTEXT, memory_layout::CONTEXT_STEPS as u64);
-            let value = self.load_steps(&context);
-            self.store_steps(&value, &counter);
-        }
-    }
-}
 impl FunctionEmitter<'_> {
     pub(super) fn step_label(&self, block: usize) -> Label {
         self.step_labels

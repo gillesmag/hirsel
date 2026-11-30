@@ -30,12 +30,17 @@
 ; run: f2(3) -> fail Bounds | used 0 | trace 1, 2, 3  ; the row is still cleaned
 ; run: f4(9) -> 9 | used 0
 ; run: f4(0) -> fail Unwrap | used 0
+; One address descriptor is evaluated on two paths. Only the first path proves
+; its index. A proof there must preserve the second evaluation's Bounds cause.
+; run: f5(2) -> 2
+; run: f5(3) -> fail Bounds
 core v1
 item i0 = samples@0/variants/row
 type t0 = resource "Res" { id: u64 }
 type t1 = own "Cell" { r: t0 }
 type t2 = own "Maybe" | None { } | Some { r: t0 }
 type t3 = own "Row" { cells: array 3 t1 }
+type t4 = own "Words" { items: array 3 u64 }
 sig g0 = (u64) -> (ptr)
 sig g1 = (u64) -> (u32)
 sig g2 = (u64) -> (u64)
@@ -45,6 +50,7 @@ inst n1 = samples@0/variants/maybe [] []
 inst n2 = samples@0/variants/row [] []
 inst n3 = samples@0/variants/stop [] []
 inst n4 = samples@0/variants/guard [] []
+inst n5 = samples@0/variants/shared_projection [] []
 fn f0 = n0 g0 {
   addr a0 = v2 : t0
   addr a1 = a0 field 0 : u64
@@ -146,5 +152,23 @@ b1:
   call f3 g3 (v0)
   unreachable
 b2:
+  return v0
+}
+fn f5 = n5 g2 {
+  slot s0 = t4
+  addr a0 = s0 field 0 element v0 : u64
+b0(v0: u64):
+  live s0
+  v1: u64 = const 3
+  v2: bool = lt v0, v1
+  branch v2, b1, b2
+b1:
+  address a0 at i0 100..101
+  jump b3
+b2:
+  address a0 at i0 110..111
+  jump b3
+b3:
+  dead s0
   return v0
 }

@@ -597,7 +597,7 @@ fn lower_module(
         definition: first.definition.clone(),
         message,
     };
-    hirsel_core_ir::wf::module(&module).map_err(emit)?;
+    hirsel_core_ir::residue::specialize(&mut module, None).map_err(emit)?;
     let codes: Vec<_> = ids.iter().map(|&f| module.code_identity(f)).collect();
     let summaries = hirsel_core_ir::step_contexts::specialize_library(&mut module, &ids);
     held::descriptors(&mut module);
@@ -612,7 +612,7 @@ fn lower_module(
     }
     let target =
         hirsel_core_layout::Target::from_triple(options.target).expect("supported native target");
-    hirsel_core_ir::wf::specialized_module(&module).map_err(emit)?;
+    hirsel_core_ir::residue::version(&mut module).map_err(emit)?;
     let facts = hirsel_core_ir::roles::Facts::program(&[&module], &[]);
     // Lowering releases CoreIR and its facts before LLVM optimization.
     let lowered = hirsel_llvm_lazy::lower_program(

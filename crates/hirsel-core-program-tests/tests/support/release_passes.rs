@@ -320,3 +320,47 @@ fn huge(v: u64) -> u64 { let x = mk2m(v); x.a[7].a[31].a[31].a[31] }
         assert_eq!(native.outcome, evaluated, "release {name}({v})");
     }
 }
+
+#[test]
+fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
+    let checked = text::parse(include_str!("../../../hirsel-core-ir/samples/steps.core")).unwrap();
+    let mut planned = checked.clone();
+    residue::specialize(&mut planned, None).unwrap();
+    residue::version(&mut planned).unwrap();
+    let prefix = FuncId(6);
+    let cases = [(0, 0), (3, 8), (3, 3), (3, 1), (4, 8)].map(|(count, budget)| Case {
+        function: prefix,
+        args: vec![count, budget],
+        limit: 1_000_000,
+        injection: None,
+    });
+    let layouts = hirsel_core_layout::compute(&planned.types).unwrap();
+    let cranelift = hirsel_cranelift::core::emit_object_for_test(
+        &planned,
+        &layouts,
+        &hirsel_cranelift::core::Options {
+            target: "x86_64-unknown-linux-gnu",
+            optimize: false,
+            debug_lines: false,
+        },
+        hirsel_core_ids::ContentHash::of_bytes(b"reservation"),
+    )
+    .unwrap()
+    .bytes;
+    for (mode, object) in [
+        (Optimization::None, Some(cranelift)),
+        (Optimization::Speed, None),
+    ] {
+        let reports = execute_object(&planned, &cases, "", "", mode, object);
+        for (case, native) in cases.iter().zip(reports) {
+            let reference = eval::run(&checked, prefix, &case.args, case.limit);
+            assert_eq!(native.outcome, reference.outcome, "{:?}", case.args);
+            let sites: Vec<_> = reference
+                .sites
+                .iter()
+                .map(|a| anchor_word(&checked.sites(), *a))
+                .collect();
+            assert_eq!(native.sites, sites, "{:?}", case.args);
+        }
+    }
+}

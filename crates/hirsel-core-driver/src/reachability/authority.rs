@@ -107,6 +107,7 @@ impl Node {
             | RtOp::IsolateEnter
             | RtOp::IsolateLeave
             | RtOp::IsolateCatch
+            | RtOp::ReserveSteps
             | RtOp::StepEnter
             | RtOp::StepLeave
             | RtOp::StepCatch

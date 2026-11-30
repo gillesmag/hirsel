@@ -131,6 +131,17 @@ pub(super) fn parse_pack(
     }))
 }
 
+pub(super) fn step(name: &str) -> Option<RtOp> {
+    Some(match name {
+        "step_enter" => RtOp::StepEnter,
+        "step_leave" => RtOp::StepLeave,
+        "step_catch" => RtOp::StepCatch,
+        "reserve_steps" => RtOp::ReserveSteps,
+        "work_steps" => RtOp::WorkSteps,
+        _ => return None,
+    })
+}
+
 pub(super) fn sha(name: &str) -> Option<RtOp> {
     Some(match name {
         "sha1_blocks" => RtOp::Sha1Blocks,
@@ -320,6 +331,7 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::IsolateEnter => "rt.isolate_enter".into(),
         RtOp::IsolateLeave => "rt.isolate_leave".into(),
         RtOp::IsolateCatch => "rt.isolate_catch".into(),
+        RtOp::ReserveSteps => "rt.reserve_steps".into(),
         RtOp::StepEnter => "rt.step_enter".into(),
         RtOp::StepLeave => "rt.step_leave".into(),
         RtOp::StepCatch => "rt.step_catch".into(),

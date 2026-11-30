@@ -81,6 +81,19 @@ impl Function<'_, '_, '_> {
         self.calls
             .c(self.object, &mut self.b, name, params, results, args)
     }
+    pub(super) fn reserve_steps(&mut self, count: Value, eligible: Value) -> Value {
+        let field = memory_layout::CONTEXT_STEPS as i32;
+        let flags = MemFlagsData::trusted();
+        let before = self.b.ins().load(types::I64, flags, self.context, field);
+        let positive = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, before, 0);
+        let fits = self.b.ins().icmp(IntCC::UnsignedLessThan, count, before);
+        let fits = self.b.ins().band(positive, fits);
+        let granted = self.b.ins().band(eligible, fits);
+        let after = self.b.ins().isub(before, count);
+        let remaining = self.b.ins().select(granted, after, before);
+        self.b.ins().store(flags, remaining, self.context, field);
+        granted
+    }
     fn step(&mut self, fail: Option<BlockId>) -> Result<()> {
         // Keep the counter in its existing Context word. A function-long SSA
         // window links every slow-path join; coalescing that chain retains

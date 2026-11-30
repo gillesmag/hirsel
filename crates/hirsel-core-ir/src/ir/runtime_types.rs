@@ -343,6 +343,9 @@ pub enum RtOp {
     CodeIdentity,
     /// `code.revision(c)`: optional PROG-9 revision bytes view anchored in `c` (PACK-14).
     CodeRevision,
+    /// Specialization only. Spend the count from the running step window on
+    /// an eligible path strictly inside the slice. Refusal leaves it intact.
+    ReserveSteps,
 }
 
 impl RtOp {
@@ -706,6 +709,7 @@ impl RtOp {
             RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => (vec![out(view)], vec![]),
             RtOp::DescribeEmit => (vec![V(p)], vec![bool_]),
             RtOp::Flow(_) => (vec![V(p), V(p), V(p)], vec![]),
+            RtOp::ReserveSteps => (vec![V(u64_), V(bool_)], vec![bool_]),
             RtOp::StepEnter => (vec![V(u64_)], vec![bool_]),
             RtOp::WorkSteps => (vec![V(u64_), V(u64_), V(u64_)], vec![]),
             RtOp::StepLeave | RtOp::IsolateLeave | RtOp::Closed(_) => (vec![], vec![]),
@@ -889,6 +893,7 @@ impl RtOp {
             | RtOp::IsolateEnter
             | RtOp::IsolateLeave
             | RtOp::IsolateCatch
+            | RtOp::ReserveSteps
             | RtOp::StepEnter
             | RtOp::StepLeave
             | RtOp::StepCatch

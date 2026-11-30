@@ -94,10 +94,7 @@ fn arithmetic(s: &State, f: &Facts, op: BinaryOp, left: ValueId, right: ValueId)
             )
         }
         _ => (
-            a.binary(op, b).is_some_and(|r| range.contains(r))
-                || (range.lo == 0
-                    && op == BinaryOp::Sub
-                    && s.implies(f, left, CompareOp::Ge, right)),
+            super::planner::proven_arithmetic(f, s, op, left, right),
             format!("{} {op:?} {} in {range}", value(f, left), value(f, right)),
         ),
     };
@@ -198,7 +195,8 @@ pub(super) fn at<E>(
     };
     match b.insts[at] {
         Inst::Address { address, .. } => {
-            for &(v, len) in &f.bounds[address.index()] {
+            for bound in &f.bounds[address.index()] {
+                let (v, len) = (bound.index, bound.length);
                 let r = s.range(f, v).unwrap();
                 row(
                     "inline-bounds",

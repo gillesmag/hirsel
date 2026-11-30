@@ -42,6 +42,18 @@ pub(super) fn write(
                 row.fact
             )
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        let mut planned = linked.clone();
+        hirsel_core_ir::residue::specialize(&mut planned, Some(&roots))?;
+        hirsel_core_ir::residue::version(&mut planned)?;
+        for function in &planned.functions {
+            let Some(body) = &function.body else { continue };
+            for (checked, _, fast) in hirsel_core_ir::residue::guarded_loops(body) {
+                let name = planned.render_instance(function.instance);
+                writeln!(file, "{name}\tb{fast}\tb{fast}\tterm\t-\tfast-loop\tclean\tchecked header b{checked}; range and step window guarded at entry")
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
     })
 }

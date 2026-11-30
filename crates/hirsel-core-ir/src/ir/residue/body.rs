@@ -129,54 +129,71 @@ pub(super) struct Facts<'a> {
     pub defs: Vec<Option<usize>>,
     places: Vec<Option<Name>>,
     frozen_types: Vec<Ty>,
-    pub bounds: Vec<Vec<(ValueId, u64)>>,
+    pub bounds: Vec<Vec<wf::places::ElementBound>>,
     pub entry: Vec<Option<State>>,
+}
+
+/// A scalar slot whose contents can change only through direct scalar stores.
+pub(super) fn isolated_locals(b: &Body) -> Vec<Option<SlotId>> {
+    let mut isolated: Vec<_> = b
+        .slots
+        .iter()
+        .map(|p| matches!(p,PlaceTy::Value(t) if t.int().is_some()))
+        .collect();
+    let mut slots = Vec::new();
+    for a in &b.addresses {
+        let root = match a.base {
+            AddressBase::Slot(s) => Some(s),
+            AddressBase::Address(p) => slots[p.index()],
+            _ => None,
+        };
+        if let Some(s) = root
+            && (a.steps.len != 0 || b.slots[s.index()] != a.ty)
+        {
+            isolated[s.index()] = false;
+        }
+        slots.push(root);
+    }
+    for inst in &b.insts {
+        extent::visit_operands(
+            b,
+            inst,
+            |u| {
+                if u >= b.values.len()
+                    && let Some(s) = slots[u - b.values.len()]
+                    && !matches!(
+                        inst,
+                        Inst::Read {
+                            mode: ReadMode::Bits,
+                            ..
+                        } | Inst::Store { .. }
+                            | Inst::Address { .. }
+                    )
+                {
+                    isolated[s.index()] = false;
+                }
+            },
+            |_| {},
+        );
+    }
+    slots
+        .into_iter()
+        .map(|s| s.filter(|s| isolated[s.index()]))
+        .collect()
 }
 
 impl<'a> Facts<'a> {
     pub fn new(m: &Module, function: &'a Function) -> Self {
         let b = function.body.as_ref().unwrap();
         let sig = &m.signatures[function.signature.index()];
-        let mut isolated: Vec<_> = b
-            .slots
-            .iter()
-            .map(|p| matches!(p,PlaceTy::Value(t) if t.int().is_some()))
-            .collect();
-        let mut slots = Vec::new();
-        for a in &b.addresses {
-            let root = match a.base {
-                AddressBase::Slot(s) => Some(s),
-                AddressBase::Address(p) => slots[p.index()],
-                _ => None,
-            };
-            if let Some(s) = root
-                && (a.steps.len != 0 || b.slots[s.index()] != a.ty)
-            {
-                isolated[s.index()] = false;
-            }
-            slots.push(root);
-        }
+        let slots = isolated_locals(b);
         let mut defs = vec![None; b.values.len()];
         let mut base: Vec<_> = b.values.iter().copied().map(Interval::of).collect();
         for (i, inst) in b.insts.iter().enumerate() {
             extent::visit_operands(
                 b,
                 inst,
-                |u| {
-                    if u >= b.values.len()
-                        && let Some(s) = slots[u - b.values.len()]
-                        && !matches!(
-                            inst,
-                            Inst::Read {
-                                mode: ReadMode::Bits,
-                                ..
-                            } | Inst::Store { .. }
-                                | Inst::Address { .. }
-                        )
-                    {
-                        isolated[s.index()] = false;
-                    }
-                },
+                |_| {},
                 |v| {
                     if v < defs.len() {
                         defs[v] = Some(i)
@@ -237,9 +254,7 @@ impl<'a> Facts<'a> {
                         path = None;
                     }
                     paths.push(path.clone());
-                    if let Some(s) = slots[i]
-                        && isolated[s.index()]
-                    {
+                    if let Some(s) = slots[i] {
                         return Some(Name::Local(s));
                     }
                     let PlaceTy::Value(ty) = a.ty else {

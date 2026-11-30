@@ -549,7 +549,7 @@ fn body_with_layouts(
             })
             .map_err(Error::Invalid)?,
         }
-        places::address(m, b, &mut ats, i, a, |_, _| {}).map_err(Error::Invalid)?;
+        places::address(m, b, &mut ats, i, a, |_, _, _| {}).map_err(Error::Invalid)?;
     }
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c

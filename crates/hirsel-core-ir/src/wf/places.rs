@@ -43,7 +43,7 @@ pub(super) fn address(
     ats: &mut Vec<At>,
     i: usize,
     a: &AddressInfo,
-    mut element: impl FnMut(ValueId, u64),
+    mut element: impl FnMut(ValueId, u64, &FieldTy),
 ) -> R {
     let steps = a.steps.get(&b.pools.steps).ok_or("steps out of pool")?;
     let declared = |p: PlaceTy| match p {
@@ -76,7 +76,7 @@ pub(super) fn address(
                         _ => At::Other,
                     },
                     (_, At::Array(e, len)) => {
-                        element(v, len);
+                        element(v, len, &e);
                         field_at(m, &e)
                     }
                     _ => return Err(format!("a{i}: element step on a place that is no array")),
@@ -143,15 +143,30 @@ pub(super) fn read(c: &mut Ctx, result: ValueId, address: AddressId, mode: ReadM
 }
 
 /// Each checked element projection and the length supplied by its declared array type.
-pub(crate) fn inline_bounds(m: &Module, b: &Body) -> Vec<Vec<(ValueId, u64)>> {
+pub(crate) struct ElementBound {
+    pub index: ValueId,
+    pub length: u64,
+    pub scalar: Option<Scalar>,
+}
+
+pub(crate) fn inline_bounds(m: &Module, b: &Body) -> Vec<Vec<ElementBound>> {
     let mut ats = Vec::new();
     b.addresses
         .iter()
         .enumerate()
         .map(|(i, a)| {
             let mut bounds = Vec::new();
-            address(m, b, &mut ats, i, a, |value, len| bounds.push((value, len)))
-                .expect("checked address");
+            address(m, b, &mut ats, i, a, |index, length, element| {
+                bounds.push(ElementBound {
+                    index,
+                    length,
+                    scalar: match element {
+                        FieldTy::Scalar(scalar) => Some(*scalar),
+                        _ => None,
+                    },
+                });
+            })
+            .expect("checked address");
             bounds
         })
         .collect()

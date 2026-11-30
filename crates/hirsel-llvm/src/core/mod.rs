@@ -864,17 +864,7 @@ fn emit_prepared(
                 Vec::new()
             };
             e.open_contain(&step_loops, &step_regions);
-            let step_groups = body
-                .blocks
-                .iter()
-                .map(|b| {
-                    if batch_steps {
-                        steps::groups(module, body, neutral_functions, b.insts)
-                    } else {
-                        Default::default()
-                    }
-                })
-                .collect::<Vec<_>>();
+            let step_groups = steps::block_groups(module, body, neutral_functions, batch_steps);
             if !step_loops.is_empty()
                 || !step_regions.is_empty()
                 || step_groups.iter().any(|g| !g.is_empty())

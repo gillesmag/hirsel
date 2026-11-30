@@ -82,6 +82,10 @@ pub(crate) fn plans(
                     .all(|i| super::region_inst(module, body, i, neutral))
         })
         .collect::<Vec<_>>();
+    for (header, latch, _) in hirsel_core_ir::residue::guarded_loops(body) {
+        allowed[header] = false;
+        allowed[latch] = false;
+    }
     let mut regions = Vec::new();
     for header in 0..body.blocks.len() {
         if !allowed[header] || counted.iter().any(|p| p.header == header) {
@@ -216,4 +220,26 @@ impl FunctionEmitter<'_> {
         self.precharge = None;
         Ok(())
     }
+}
+
+pub(in crate::core) fn block_groups(
+    module: &Module,
+    body: &Body,
+    neutral_functions: &[bool],
+    batch_steps: bool,
+) -> Vec<BTreeMap<usize, Group>> {
+    let checked_latches: BTreeSet<_> = hirsel_core_ir::residue::guarded_loops(body)
+        .map(|(_, latch, _)| latch)
+        .collect();
+    body.blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if batch_steps && !checked_latches.contains(&i) {
+                super::groups(module, body, neutral_functions, b.insts)
+            } else {
+                Default::default()
+            }
+        })
+        .collect()
 }

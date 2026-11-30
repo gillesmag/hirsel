@@ -143,6 +143,25 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(())
     }
 
+    pub(super) fn work_steps(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
+        let work = hirsel_core_ids::work_steps::Work::from_operands(a[1], a[2]);
+        self.take_work(t, work, &a[..1])?;
+        Ok(vec![])
+    }
+
+    pub(super) fn reserve_steps(&mut self, t: &mut Task, count: u64, eligible: bool) -> X<bool> {
+        let window = t.step_bounds.last().map_or(i64::MAX as u64, |bound| {
+            self.account(bound.id)
+                .available()
+                .min(65_536 - t.slice_steps)
+        });
+        let granted = eligible && window > count;
+        if granted {
+            self.take_steps(t, count)?;
+        }
+        Ok(granted)
+    }
+
     /// The innermost account's balance; a work charge reads it around itself.
     pub(super) fn steps_left(&mut self, t: &Task) -> Option<u64> {
         let &StepBound { id } = t.step_bounds.last()?;

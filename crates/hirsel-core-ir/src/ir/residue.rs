@@ -1,14 +1,17 @@
 //! Diagnostic facts over a linked, well-formed CoreIR closure, before native
-//! specialization. Every row describes a static site, including sites whose
-//! condition the current facts imply. No backend consumes the report.
+//! specialization. The planner and the diagnostic report use the same site facts.
 use crate::*;
 use body::{Facts, State};
 use std::collections::{BTreeMap, BTreeSet};
 mod body;
 mod checks;
 mod domain;
+pub(crate) mod loops;
+mod planner;
 pub mod reservation;
 pub use domain::Interval;
+pub use loops::{guarded_loops, version, version_unit};
+pub use planner::{specialize, specialize_unit};
 
 /// Facts just before the reported instruction or terminator. Operands are
 /// relative to the reported function.
@@ -165,15 +168,41 @@ pub fn report<E>(
     roots: &[FuncId],
     mut emit: impl FnMut(Check<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
+    let failures = failure::Failures::new(m);
+    bodies(m, Some(roots), |id, f, returns| {
+        let headers = headers(f.b);
+        observe(f, returns, |block, at, s| {
+            let anchor = at.map_or(f.b.blocks[block].anchor, |i| f.b.inst_anchors[i]);
+            checks::at(f, s, block, at, &failures, |kind, proven, fact| {
+                emit(Check {
+                    function: id,
+                    headers: &headers[block],
+                    block,
+                    anchor,
+                    instruction: at,
+                    facts: SiteFacts { body: f, state: s },
+                    kind,
+                    fact,
+                    proven,
+                })
+            })
+        })
+    })
+}
+
+fn bodies<E>(
+    m: &Module,
+    roots: Option<&[FuncId]>,
+    mut visit: impl FnMut(FuncId, &Facts<'_>, &[Ranges]) -> Result<(), E>,
+) -> Result<(), E> {
     let order = postorder(m);
-    let mut open: BTreeSet<_> = roots.iter().copied().collect();
+    let mut open: BTreeSet<_> = roots.unwrap_or_default().iter().copied().collect();
     open.extend(
         m.types
             .iter()
             .filter_map(|row| row.finalizer.map(|f| FuncId(f.0))),
     );
-    let closed = step_contexts::self_contained(m);
-    let failures = failure::Failures::new(m);
+    let closed = roots.is_some() && step_contexts::self_contained(m);
     let mut returns = vec![vec![]; m.functions.len()];
     let mut calls = vec![BTreeMap::<(usize, usize), Ranges>::new(); m.functions.len()];
     for &i in &order {
@@ -187,7 +216,7 @@ pub fn report<E>(
                     Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
                         open.insert(function);
                     }
-                    Inst::Call { call } => record_call(&f, s, i, at, call, &mut calls),
+                    Inst::Call { call } if closed => record_call(&f, s, i, at, call, &mut calls),
                     _ => {}
                 }
             } else if let Terminator::Return(v) = f.b.terminators[block] {
@@ -203,40 +232,33 @@ pub fn report<E>(
             Ok(())
         })?;
         returns[i] = result.unwrap_or_default();
+        if !closed {
+            visit(FuncId(i as u32), &f, &returns)?;
+        }
     }
 
+    if !closed {
+        return Ok(());
+    }
     for &i in order.iter().rev() {
         let id = FuncId(i as u32);
         let function = &m.functions[i];
         let mut args = None;
-        if !open.contains(&id) && !function.pack_export && closed {
+        if !open.contains(&id) && !function.pack_export {
             for v in calls[i].values() {
                 union(&mut args, v.clone());
             }
         }
         let mut f = Facts::new(m, function);
         f.solve(&args.unwrap_or_default(), &returns);
-        let headers = headers(f.b);
-        observe(&f, &returns, |block, at, s| {
-            let anchor = at.map_or(f.b.blocks[block].anchor, |i| f.b.inst_anchors[i]);
+        visit(id, &f, &returns)?;
+        observe(&f, &returns, |_, at, s| {
             if let Some(at) = at
                 && let Inst::Call { call } = f.b.insts[at]
             {
                 record_call(&f, s, i, at, call, &mut calls);
             }
-            checks::at(&f, s, block, at, &failures, |kind, proven, fact| {
-                emit(Check {
-                    function: id,
-                    headers: &headers[block],
-                    block,
-                    anchor,
-                    instruction: at,
-                    facts: SiteFacts { body: &f, state: s },
-                    kind,
-                    fact,
-                    proven,
-                })
-            })
+            Ok(())
         })?;
     }
     Ok(())
