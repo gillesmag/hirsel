@@ -17,11 +17,15 @@ pub fn disk_allocation[T](operation: scoped[view] fn() -> Result[T, types.Failur
     types.Failure] {
     match isolate(operation) {
         Ok(Ok(take output)) => take output,
-        Ok(Error(causes)) => match raised_capacity(causes) {
-            Some(problem) => Error(Full(Allocation(problem))),
-            None => fail("store: disk allocation phase failed"),
-        },
+        Ok(Error(causes)) => Error(disk_allocation_failure(causes)),
         Error(problem) => Error(Full(Allocation(problem))),
+    }
+}
+
+cold fn disk_allocation_failure(causes: Causes) -> types.Failure {
+    match raised_capacity(causes) {
+        Some(problem) => Full(Allocation(problem)),
+        None => fail("store: disk allocation phase failed"),
     }
 }
 

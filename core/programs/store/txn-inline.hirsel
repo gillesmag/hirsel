@@ -84,8 +84,8 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
     true
 }
 
-fn plan_inline_draft[R, A](prepared: Prepared[R, A], base: pages.Roots, mut next: u64) -> Result[
-    Option[InlineDraft], types.Failure] {
+fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Result[Option[
+    InlineDraft], types.Failure] {
     if let Some(_) = prepared.roots {
         return Ok(None)
     }

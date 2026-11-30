@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -10,6 +11,31 @@ from build import sha256
 STRIP_FLAGS = ("--strip-all", "-R", ".comment")
 RELOCATIONS = {"SHT_REL", "SHT_RELA", "SHT_RELR"}
 UNWIND = (".eh_frame", ".gcc_except_table", ".debug_frame", ".ARM.exidx", ".ARM.extab")
+DWARF_LINKAGE = re.compile(
+    r"DW_AT_name\s+: \(indirect string, offset: [^)]+\): ([^\n]+)\n"
+    r"[^\n]+DW_AT_linkage_name: \(indirect string, offset: [^)]+\): ([^\n]+)"
+)
+TEXT_SYMBOL = re.compile(r"([0-9a-f]+) ([0-9a-f]+) [tT] (.+)")
+
+
+def source_text_bytes(symbols, dwarf, package):
+    """Count each linked text address once, using its DWARF definition name."""
+    prefix = package + "/"
+    names = {symbol: definition for definition, symbol in DWARF_LINKAGE.findall(dwarf)
+             if definition.startswith(prefix)}
+    modules = Counter()
+    seen = set()
+    for row in symbols:
+        if match := TEXT_SYMBOL.fullmatch(row.rstrip("\n")):
+            address, size, symbol = match.groups()
+            if address in seen or symbol not in names:
+                continue
+            seen.add(address)
+            module, _, _ = names[symbol].removeprefix(prefix).split("[", 1)[0].rpartition("/")
+            modules[module.replace("/", ".")] += int(size, 16)
+    if not modules:
+        raise ValueError(f"no linked text in DWARF for {package}")
+    return dict(sorted(modules.items()))
 
 
 def covered_bytes(ranges):

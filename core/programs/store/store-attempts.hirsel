@@ -147,8 +147,13 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
                     stage_reply(mut draft, writes, complete, plan.reply_max,
                         keyed_completion_credit(db, complete), db.call_streams.streams_max, body)
                 })
-                if let Error(take failure) = prepare_writer_pages(db, pages.holder_heads(
-                    db.holders)[0].roots, issued, attempt, pins, mut staged) {
+                let result = if let Prepared(_, mut prepared) = staged {
+                    prepare_writer_pages(db, pages.holder_heads(db.holders)[0].roots, issued,
+                        attempt, pins, mut prepared)
+                } else {
+                    Ok(())
+                }
+                if let Error(take failure) = take result {
                     staged = match take failure {
                         Full(problem) => RolledBack(Refused(problem)),
                         take problem => DraftFault(take problem),
@@ -158,8 +163,13 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
             }
             let mut pending = (take draft)?
             // Encoding spends the call's steps and the head's frame bytes.
-            if let Error(problem) = frame_draft(db, pages.holder_heads(
-                db.holders)[0].roots.collections, ci, false, mut pending.finished) {
+            let result = if let Prepared(_, mut prepared) = pending.finished {
+                frame_draft(db, pages.holder_heads(db.holders)[0].roots.collections, ci, false,
+                    mut prepared)
+            } else {
+                Ok(())
+            }
+            if let Error(problem) = result {
                 pending.finished = RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(
                     problem))), ticket: None)))
             }
@@ -400,7 +410,7 @@ fn draft_with[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
     } else {
         false
     }, observed_info) {
-        BodyPrepared(take prepared) => Prepared(take prepared),
+        BodyPrepared(take value, take prepared) => Prepared(take value, take prepared),
         OutOfRoom(problem) => RolledBack(Refused(capacity_from_rep(problem))),
         BodyAborted(take value) => RolledBack(Aborted(Undone(value: take value, ticket: None))),
         DuplicateIndex(take name) => RolledBack(Failed(Conflict(take name))),

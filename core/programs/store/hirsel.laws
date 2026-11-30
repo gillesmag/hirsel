@@ -118,7 +118,7 @@ store@1/store/bucket_test_pack_cache src=9a726a7bb5f0886a sig=19f21762dbcc8256 r
 store@1/store/bucket_test_pack_cache_during_fill src=a3485b82afc00268 sig=eb9f928e65407ae9 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/bucket_test_read_only_capture src=d2ab3c17e810f358 sig=60f0f57cfaa21e66 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 store@1/store/bucket_test_soak src=d795b74239a59a12 sig=9986e8be966e411b run=f6f42b4442e679ab bug=- oracle=- rows=pending
-store@1/store/cached_prior_conflict_safety src=a43f19c16319d933 sig=019e9dda70e0303c run=aff7b6b8625190d8 bug=- oracle=- rows=pending
+store@1/store/cached_prior_conflict_safety src=985d4647f8213bca sig=220a02674d8e1799 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/cell_elision_and_inline_boundary src=3e704f3b43d466cc sig=40d46e84269d98b2 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/cell_log_format_l79_l77_l78 src=f8238126af6748fb sig=6a9ebca3f6a62c0d run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 store@1/store/check_detects src=ba366c0988635e6e sig=ef1b7b31d596623e run=a37da3cc591a603a bug=- oracle=- rows=pending
@@ -640,10 +640,10 @@ store@1/store/test_typed_model src=fbc389b3363e5e09 sig=24ab95cf962e4355 run=aff
 store@1/store/test_typed_read_laws src=cf3f0463be8bc6ae sig=aa924c960c8bb60a run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_typed_resident src=21f7984dd1915115 sig=56436f2b05dead1c run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_typed_snapshot_task src=3444a22253eaf161 sig=24b2877c6575b4a8 run=c9049a952ba23a49 bug=- oracle=- rows=pending
-store@1/store/test_unique_conflict_atomic src=6c4ea1097d1cbad6 sig=c68d9fc02ef0c8c1 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
+store@1/store/test_unique_conflict_atomic src=6c4ea1097d1cbad6 sig=4483c8cea4c0f1bf run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/tiered_l70_refusals src=5baa89d27c6132c3 sig=26bef536b617c32d run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/tiered_residency_object_crash src=6238dbdeb4fc442f sig=5593f31200466e53 run=6f00978aede37470 bug=- oracle=- rows=pending
-store@1/store/trim_and_table_frame src=08703cad96975e44 sig=ad9310f7b32184e5 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
+store@1/store/trim_and_table_frame src=7c9b733305ca2418 sig=717e5384b67e5eb8 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/tx_pop_and_range_oracle src=e756deb6d6585048 sig=e15a10b029b0370c run=e0b7a0a702e2cf42 bug=- oracle=- rows=pending
 store@1/store/tx_pop_linear_steps src=398b3a4f755d2710 sig=80cac712282022a9 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/unfunded_publication_leaves_no_hold src=004f6029a6bcbcb2 sig=d8d997bd78384e16 run=c8f37220d8cae014 bug=- oracle=- rows=pending

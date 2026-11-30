@@ -177,9 +177,8 @@ pub fn settlement_cut(accounting: AccountingState, tiered: Option[u64], has_fram
     }
 }
 
-// A successful body or an application error with a reply to commit.
-pub type Prepared[R, A] {
-    outcome: Result[R, A],
+// Storage edits and publication state for a body whose outcome can commit.
+pub type Prepared {
     roots: Option[pages.Roots],
     tiered: Option[u64],
     plan: Option[pager.TieredWritePlan],
@@ -193,11 +192,11 @@ pub type Prepared[R, A] {
     keyed: Option[format.KeyedDraft],
     first_stamp: u64,
     inline_plan: Option[InlineDraft],
-    observed_info: bool,
+    can_skip: bool,
     skipped: bool
 }
 
-pub type BodyDraft[R, A] = BodyPrepared(Prepared[R, A]) | OutOfRoom(types.CapacityRep)
+pub type BodyDraft[R, A] = BodyPrepared(Result[R, A], Prepared) | OutOfRoom(types.CapacityRep)
     | BodyAborted(A) | DuplicateIndex(String) | BodyDrifted(String, List[(u32, u32)])
 
 pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Event],
@@ -214,12 +213,12 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
     if let Some((take name, take evidence)) = take_drift(mut tx) {
         return BodyDrifted(take name, take evidence)
     }
-    let value: Result[R, A] = match take outcome {
+    let (take value, returned_ok): (Result[R, A], bool) = match take outcome {
         Ok(take v) => {
             if let Some(Duplicate(take name)) = replace(mut tx.index_conflict, None) {
                 return DuplicateIndex(take name)
             }
-            Ok(take v)
+            (Ok(take v), true)
         },
         Error(take a) => {
             let keep = match keep_reply {
@@ -244,13 +243,23 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
             tx.ops = pages.empty_ops()
             tx.rows = 0
             tx.frame_tail = pages.NO_FRAME_TAIL
-            Error(take a)
+            (Error(take a), false)
         }
     }
+    match seal_prepared(take tx, base, tiered_bytes, tiered, observed, returned_ok) {
+        Ok(take prepared) => BodyPrepared(take value, take prepared),
+        Error(problem) => OutOfRoom(problem),
+    }
+}
+
+fn seal_prepared[Event: inert + shareable + send](take state: TxState[Event], base: pages.Roots,
+    tiered_bytes: u64, tiered: bool, observed: core.Cell[bool], returned_ok: bool) -> Result[
+    Prepared, types.CapacityRep] {
+    let mut tx = take state
     let mut first_stamp = tx.private_from
     let mut rows = match seal_log_trims(mut tx, mut first_stamp) {
         Ok(take operations) => take operations,
-        Error(Full(problem)) => return OutOfRoom(problem),
+        Error(Full(problem)) => return Error(problem),
         Error(_) => fail("store: invalid staged Log trim"),
     }
     if let Some(keyed) = tx.keyed {
@@ -263,7 +272,7 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
     seal_cell_edits(mut rows, cells)
     let order = match pages.data_order(rows) {
         Ok(take sorted) => take sorted,
-        Error(problem) => return OutOfRoom(Allocation(problem)),
+        Error(problem) => return Error(Allocation(problem)),
     }
     let pages.DataOps(rows: take stream_rows, ..) = take stream_ops
     let tiered_total = if tiered {
@@ -271,11 +280,11 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
     } else {
         None
     }
-    BodyPrepared(Prepared(outcome: take value, roots: take roots, tiered: tiered_total, plan: None,
-        live: live_bytes, frame: None, ops: take rows, order: take order,
-        base_stamp: pages.tree_stamp(base.collections), frame_tail: frame_tail,
-        stream_ops: take stream_rows, keyed: take keyed, first_stamp: first_stamp,
-        inline_plan: None, observed_info: saw_info, skipped: false))
+    Ok(Prepared(roots: take roots, tiered: tiered_total, plan: None, live: live_bytes, frame: None,
+        ops: take rows, order: take order, base_stamp: pages.tree_stamp(base.collections),
+        frame_tail: frame_tail, stream_ops: take stream_rows, keyed: take keyed,
+        first_stamp: first_stamp, inline_plan: None, can_skip: returned_ok && !saw_info,
+        skipped: false))
 }
 
 // A body whose commit the admission bound decides (section 1.11): one that
@@ -318,22 +327,22 @@ pub type Stage[Draft, Outcome, Failure] = Over(Outcome) | Ran(Draft) | DraftErro
 
 // Drifted: a remove proved an index wrong; the call fails with `Drift`
 // and its driver counts and demotes the indexes (§I.3).
-pub type Finished[R, A, Outcome, Failure] = RolledBack(Outcome) | Prepared(Prepared[R, A])
+pub type Finished[R, A, Outcome, Failure] = RolledBack(Outcome) | Prepared(Result[R, A], Prepared)
     | DraftFault(Failure) | Drifted(String, List[(u32, u32)])
 
 pub fn finish_stage[R, A, Info, Event, Outcome, Failure](take ci: Info, take finished: Finished[R,
     A, Outcome, Failure], take seen: List[Event]) -> Stage[Ran[R, A, Info, Event], Outcome,
     Failure] {
-    let prepared = match take finished {
+    let (take outcome, take prepared) = match take finished {
         RolledBack(take o) => return Over(take o),
         DraftFault(take problem) => return DraftError(take problem),
         Drifted(take name, take evidence) => return DriftStop(take name, take evidence),
-        Prepared(take tx) => take tx,
+        Prepared(take value, take draft) => (take value, take draft),
     }
-    let Prepared(outcome: take outcome, roots: take roots, tiered: tiered, plan: take plan,
-        live: live_bytes, frame: take frame, ops: take operations, order: take order,
-        stream_ops: take stream_edits, keyed: take keyed, first_stamp: first_stamp,
-        inline_plan: take inline_plan, skipped: skipped, ..) = take prepared
+    let Prepared(roots: take roots, tiered: tiered, plan: take plan, live: live_bytes,
+        frame: take frame, ops: take operations, order: take order, stream_ops: take stream_edits,
+        keyed: take keyed, first_stamp: first_stamp, inline_plan: take inline_plan,
+        skipped: skipped, ..) = take prepared
     // A draft without a Tiered plan makes no call here: the draft's step
     // overhead is fixed (§13.3 call reserves).
     let freed = match take plan {
@@ -374,53 +383,49 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](take ci: Info, take fin
 // Memory rows apply first; the Tiered plan then stages its collections over
 // that tree, and its tree is the commit's collection map. Every stamp drawn
 // here is raised into `issued`, so the watermark covers it.
-pub fn prepare_metered_pages[R, A, Outcome, Failure](base: pages.Roots, issued: core.Cell[u64],
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], mut finished: Finished[R, A, Outcome, Failure]) -> Result[(),
-    types.Failure] {
-    if let Prepared(mut prepared) = finished {
-        if pages.data_row_count(prepared.ops) == 0 && pages.data_row_count(prepared.stream_ops) ==
-            0 {
-            if let None = prepared.keyed {
-                return Ok(())
+pub fn prepare_metered_pages(base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[
+    pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    mut prepared: Prepared) -> Result[(), types.Failure] {
+    if pages.data_row_count(prepared.ops) == 0 && pages.data_row_count(prepared.stream_ops) == 0 {
+        if let None = prepared.keyed {
+            return Ok(())
+        }
+    }
+    let first = prepared.first_stamp
+    let mut draw = first
+    let memory_only = match attempt {
+        Some(_) => true,
+        None => false,
+    }
+    if !memory_only && !pages.draft_has_chunks(prepared.ops) {
+        prepared.inline_plan = plan_inline_draft(prepared, base, mut draw)?
+    }
+    if let None = prepared.inline_plan {
+        let mut roots = match replace(mut prepared.roots, None) {
+            Some(take private_roots) => take private_roots,
+            None => pages.share_roots(base),
+        }
+        materialize_ordered_rows(mut roots.collections, prepared.ops, prepared.order, memory_only,
+            first, mut draw)?
+        materialize_rows(mut roots.streams, prepared.stream_ops, false, first, mut draw)?
+        if let Some(record) = attempt {
+            if let Some(take tiered_plan) = pager.plan_tiered_edits(roots.collections, record, pins,
+                prepared.ops, prepared.order, draw)? {
+                roots.collections = pages.share_page_tree(tiered_plan.tree)
+                draw = tiered_plan.next_stamp
+                prepared.plan = Some(take tiered_plan)
             }
         }
-        let first = prepared.first_stamp
-        let mut draw = first
-        let memory_only = match attempt {
-            Some(_) => true,
-            None => false,
+        if let Some(keyed) = prepared.keyed {
+            pages.materialize_keyed_edits(mut roots, keyed.edits, first, mut draw)?
         }
-        if !memory_only && !pages.draft_has_chunks(prepared.ops) {
-            prepared.inline_plan = plan_inline_draft(prepared, base, mut draw)?
-        }
-        if let None = prepared.inline_plan {
-            let mut roots = match replace(mut prepared.roots, None) {
-                Some(take private_roots) => take private_roots,
-                None => pages.share_roots(base),
-            }
-            materialize_ordered_rows(mut roots.collections, prepared.ops, prepared.order,
-                memory_only, first, mut draw)?
-            materialize_rows(mut roots.streams, prepared.stream_ops, false, first, mut draw)?
-            if let Some(record) = attempt {
-                if let Some(take tiered_plan) = pager.plan_tiered_edits(roots.collections, record,
-                    pins, prepared.ops, prepared.order, draw)? {
-                    roots.collections = pages.share_page_tree(tiered_plan.tree)
-                    draw = tiered_plan.next_stamp
-                    prepared.plan = Some(take tiered_plan)
-                }
-            }
-            if let Some(keyed) = prepared.keyed {
-                pages.materialize_keyed_edits(mut roots, keyed.edits, first, mut draw)?
-            }
-            pages.canonical_roots(mut roots)?
-            prepared.roots = Some(take roots)
-        }
-        let drawn = draw - 1
-        let high = cell.replace(issued, drawn)
-        if high > drawn {
-            let _ = cell.replace(issued, high)
-        }
+        pages.canonical_roots(mut roots)?
+        prepared.roots = Some(take roots)
+    }
+    let drawn = draw - 1
+    let high = cell.replace(issued, drawn)
+    if high > drawn {
+        let _ = cell.replace(issued, high)
     }
     Ok(())
 }

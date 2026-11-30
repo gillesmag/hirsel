@@ -661,7 +661,7 @@ fn finish_served(mut db: Db, take pending_run: Pending, take staged: Ran[Bytes, 
             if let Some(problem) = reserve_tiered_freed(mut db, accepted) {
                 return Ok(NoRoom(take pending_run, problem))
             }
-            match secure_direct_writes(mut db, accepted) {
+            match secure_direct_writes(mut db, accepted.edits, accepted.roots) {
                 Ok(()) => (),
                 Error(Full(problem)) => return Ok(NoRoom(take pending_run, problem)),
                 Error(take problem) => return Error(Before(take problem, None)),
@@ -847,17 +847,19 @@ fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_repl
                 db.accounting.tiered, indexes.index_registry(db.indexes), pages.holder_heads(
                 db.holders)[i].roots, pages.holder_heads(db.holders)[i].bank, ci, keep_reply, Some(
                 view reads), issued, attempt, pins, body)
-            match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued, attempt,
-                pins, mut staged) {
-                Ok(()) => (),
-                Error(Full(problem)) => return RolledBack(Refused(problem)),
-                Error(take problem) => return DraftFault(take problem),
+            if let Prepared(_, mut prepared) = staged {
+                match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued,
+                    attempt, pins, mut prepared) {
+                    Ok(()) => (),
+                    Error(Full(problem)) => return RolledBack(Refused(problem)),
+                    Error(take problem) => return DraftFault(take problem),
+                }
+                if let Error(problem) = frame_draft(db, pages.holder_heads(
+                    db.holders)[i].roots.collections, ci, force_frame, mut prepared) {
+                    return RolledBack(Refused(Allocation(problem)))
+                }
             }
-            match frame_draft(db, pages.holder_heads(db.holders)[i].roots.collections, ci,
-                force_frame, mut staged) {
-                Ok(()) => take staged,
-                Error(problem) => RolledBack(Refused(Allocation(problem))),
-            }
+            take staged
         }
         match steps {
             Some(s) => bound steps s {

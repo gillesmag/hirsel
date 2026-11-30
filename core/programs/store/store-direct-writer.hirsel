@@ -1,47 +1,43 @@
-fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64], attempt: Option[
+fn prepare_writer_pages(db: Db, base: pages.Roots, issued: core.Cell[u64], attempt: Option[
     core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
-    mut finished: Finished[R, A]) -> Result[(), Error] {
-    if let Prepared(mut prepared) = finished {
-        if pages.draft_has_chunks(prepared.ops) {
-            let disk = disk_state(db)
-            let (epoch, authority) = match disk.backend {
-                DirBackend(_) => (0u64, 0u8),
-                ObjectBackend(writer) => object_writer.direct_seal_authority(writer),
-            }
-            let mut seq = manifest.pack_allocation_next(disk.packs)
-            let mut stamp = order.max(prepared.first_stamp, failure_result_from_rep(
-                catalog.stamp_after(cell.get(issued)))?)
-            for i in 0u64 .. pages.data_row_count(prepared.ops) {
-                let write = {
-                    let row = pages.data_row(prepared.ops, i)
-                    let Some(PendingChunk(body)) = view row.value else {
-                        continue
-                    }
-                    let (place, take pack) = failure_result_from_rep(pager.seal_direct_chunk(
-                        store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, body))?
-                    let pager.DirectPackWire(wire: take wire, ..) = take pack
-                    format.DirectWrite(place: place, stored: arc.share(body), wire: take wire)
-                }
-                if i < 2 {
-                    prepared.ops.first[i].value = Some(SealedChunk(arc.new(take write)))
-                } else {
-                    prepared.ops.rest[i - 2].value = Some(SealedChunk(arc.new(take write)))
-                }
-                seq = failure_result_from_rep(catalog.stamp_after(seq))?
-                stamp = failure_result_from_rep(catalog.stamp_after(stamp))?
-            }
-            prepared.first_stamp = stamp
-            cell.set(issued, stamp - 1)
+    mut prepared: txn.Prepared) -> Result[(), Error] {
+    if pages.draft_has_chunks(prepared.ops) {
+        let disk = disk_state(db)
+        let (epoch, authority) = match disk.backend {
+            DirBackend(_) => (0u64, 0u8),
+            ObjectBackend(writer) => object_writer.direct_seal_authority(writer),
         }
-    }
-    prepare_metered_pages(base, issued, attempt, pins, mut finished)?
-    if let Prepared(mut prepared) = finished {
-        if pages.draft_has_chunks(prepared.ops) {
-            if let Some(mut roots) = prepared.roots {
-                let next_stamp = failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?
-                failure_result_from_rep(extend_direct_inventory(mut roots.collections, prepared.ops,
-                    db.accounting.checkpointed, next_stamp))?
+        let mut seq = manifest.pack_allocation_next(disk.packs)
+        let mut stamp = order.max(prepared.first_stamp, failure_result_from_rep(catalog.stamp_after(
+            cell.get(issued)))?)
+        for i in 0u64 .. pages.data_row_count(prepared.ops) {
+            let write = {
+                let row = pages.data_row(prepared.ops, i)
+                let Some(PendingChunk(body)) = view row.value else {
+                    continue
+                }
+                let (place, take pack) = failure_result_from_rep(pager.seal_direct_chunk(
+                    store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, body))?
+                let pager.DirectPackWire(wire: take wire, ..) = take pack
+                format.DirectWrite(place: place, stored: arc.share(body), wire: take wire)
             }
+            if i < 2 {
+                prepared.ops.first[i].value = Some(SealedChunk(arc.new(take write)))
+            } else {
+                prepared.ops.rest[i - 2].value = Some(SealedChunk(arc.new(take write)))
+            }
+            seq = failure_result_from_rep(catalog.stamp_after(seq))?
+            stamp = failure_result_from_rep(catalog.stamp_after(stamp))?
+        }
+        prepared.first_stamp = stamp
+        cell.set(issued, stamp - 1)
+    }
+    failure_result_from_rep(txn.prepare_metered_pages(base, issued, attempt, pins, mut prepared))?
+    if pages.draft_has_chunks(prepared.ops) {
+        if let Some(mut roots) = prepared.roots {
+            let next_stamp = failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?
+            failure_result_from_rep(extend_direct_inventory(mut roots.collections, prepared.ops,
+                db.accounting.checkpointed, next_stamp))?
         }
     }
     Ok(())
@@ -84,11 +80,12 @@ fn extend_direct_inventory(mut tree: pages.PageTree, edits: pages.DataRows, gene
 
 // Preallocate the new journal hold and inventory lease, then complete all
 // backing barriers before the caller can publish a root or hand off its frame.
-fn secure_direct_writes[R, A](mut db: Db, draft: Ran[R, A]) -> Result[(), Error] waits {
-    if !pages.draft_has_chunks(draft.edits) {
+fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[pages.Roots]) ->
+    Result[(), Error] waits {
+    if !pages.draft_has_chunks(edits) {
         return Ok(())
     }
-    let writes = failure_result_from_rep(direct_writes(draft.edits))?
+    let writes = failure_result_from_rep(direct_writes(edits))?
     if list.len(writes) == 0 {
         return Ok(())
     }
@@ -100,7 +97,7 @@ fn secure_direct_writes[R, A](mut db: Db, draft: Ran[R, A]) -> Result[(), Error]
         failure_result_from_rep(manifest.candidate_direct_packs(disk_state(db).packs, introduced))
     })?
     let end = failure_result_from_rep(catalog.stamp_after(writes[list.len(writes) - 1].place.pack))?
-    let Some(roots) = view draft.roots else {
+    let Some(roots) = view draft_roots else {
         fail("store: direct write has no private root")
     }
     let Some(lease) = view roots.collections.paging else {

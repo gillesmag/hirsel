@@ -24,7 +24,7 @@ fn cached_prior_conflict_safety(c: Clock) -> Result[(), Error] waits {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let Prepared(take draft) = draft_body(db, indexes.index_registry(db.indexes),
+    let Prepared(_, take draft) = draft_body(db, indexes.index_registry(db.indexes),
         pages.holder_heads(db.holders)[0], ci, keep, Some(view reads), issued, None, map.new(), fn(
         mut tx: Tx) -> Result[(), Error] {
         put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(16))?

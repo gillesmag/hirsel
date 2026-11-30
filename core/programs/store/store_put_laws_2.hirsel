@@ -677,7 +677,7 @@ fn trim_and_table_frame(c: Clock) -> Result[(), Error] waits {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let Prepared(take candidate) = draft_body(db, indexes.index_registry(db.indexes),
+    let Prepared(take outcome, take candidate) = draft_body(db, indexes.index_registry(db.indexes),
         pages.holder_heads(db.holders)[0], ci, keep, Some(view reads), issued, None, map.new(),
         scoped fn(mut tx: Tx) -> Result[(), Error] {
         let _ = append(mut tx, events, types.key_word(3))?
@@ -687,10 +687,8 @@ fn trim_and_table_frame(c: Clock) -> Result[(), Error] waits {
     }) else {
         return Error(Missing("trim and table draft"))
     }
+    (take outcome)?
     let mut staged = take candidate
-    if let Error(take problem) = replace(mut staged.outcome, Ok(())) {
-        return Error(take problem)
-    }
     let raw = failure_result_from_rep(types.capacity(encode_commit(ci, mut staged.ops, 1, 72)))?
     if list.len(raw) != 129 {
         return Error(Missing("trim and table frame length"))

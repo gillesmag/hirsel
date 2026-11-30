@@ -363,11 +363,8 @@ fn keyed_draft_empty(db: Db, keyed: Option[format.KeyedDraft]) -> bool {
     }
 }
 
-fn draft_is_empty[R, A](db: Db, force_frame: bool, prepared: txn.Prepared[R, A]) -> bool {
-    if force_frame || prepared.observed_info {
-        return false
-    }
-    if let Error(_) = prepared.outcome {
+fn draft_is_empty(db: Db, force_frame: bool, prepared: txn.Prepared) -> bool {
+    if force_frame || !prepared.can_skip {
         return false
     }
     if pages.data_row_count(prepared.ops) != 0 || pages.data_row_count(prepared.stream_ops) != 0 {
@@ -529,7 +526,7 @@ fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome
             if let Some(problem) = reserve_tiered_freed(mut db, draft) {
                 return Ok(Refused(problem))
             }
-            match secure_direct_writes(mut db, draft) {
+            match secure_direct_writes(mut db, draft.edits, draft.roots) {
                 Ok(()) => (),
                 Error(Full(problem)) => return Ok(Refused(problem)),
                 Error(take problem) => return Error(take problem),
@@ -595,10 +592,4 @@ fn append_transaction_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option
         },
     }
     take outcome
-}
-
-fn prepare_metered_pages[R, A](base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[
-    pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
-    mut finished: Finished[R, A]) -> Result[(), Error] {
-    failure_result_from_rep(txn.prepare_metered_pages(base, issued, attempt, pins, mut finished))
 }

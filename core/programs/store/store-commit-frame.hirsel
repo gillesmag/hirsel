@@ -54,48 +54,44 @@ fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(Group
     Ok((take draft, take encoded))
 }
 
-fn frame_draft[R, A](db: Db, base: pages.PageTree, ci: CallInfo, force_frame: bool,
-    mut finished: Finished[R, A]) -> Result[(), Capacity] {
-    if let Prepared(mut prepared) = finished {
-        let skipped = draft_is_empty(db, force_frame, prepared)
-        prepared.skipped = skipped
-        if !skipped && is_disk(db) {
-            if let DirBackend(directory) = disk_state(db).backend {
-                let group = journal.draft_group(directory)
-                let (start, available) = journal.group_cursor(group, file_end(db))
-                let deltas = match prepared.plan {
-                    Some(mut plan) => Some(replace(mut plan.deltas, list.new())),
-                    None => None,
-                }
-                let input = GroupDraft(ci: ci, base: pages.share_page_tree(base),
-                    stamp: prepared.base_stamp, deltas: take deltas, ops: replace(mut prepared.ops,
-                    pages.new_data_rows()), order: replace(mut prepared.order, InOrder),
-                    tail: prepared.frame_tail, streams: replace(mut prepared.stream_ops,
-                    pages.new_data_rows()), keyed: replace(mut prepared.keyed, None), seq: file_seq(
-                    db), offset: file_end(db), frame_limit: db.limits.frame, start, available)
-                let (take encoded, take frame) = cell.with(journal.group_buffer(group), take input,
-                    write_group_draft)?
-                let GroupDraft(ops: take ops, streams: take streams, order: take order,
-                    deltas: take restored, keyed: take keyed, ..) = take encoded
-                prepared.ops = take ops
-                prepared.stream_ops = take streams
-                prepared.order = take order
-                prepared.keyed = take keyed
-                if let Some(mut plan) = prepared.plan {
-                    plan.deltas = option.unwrap(take restored)
-                }
-                prepared.frame = Some(take frame)
-            } else {
-                let deltas: Option[View[List[Option[format.TieredDataDelta]]]] =
-                    match prepared.plan {
-                    Some(plan) => Some(view plan.deltas),
-                    None => None,
-                }
-                prepared.frame = Some(Detached(encode_staged(ci, Some(view base), Some(
-                    prepared.base_stamp), deltas, mut prepared.ops, prepared.order,
-                    prepared.frame_tail, prepared.stream_ops, prepared.keyed, file_seq(db),
-                    file_end(db), db.limits.frame)?))
+fn frame_draft(db: Db, base: pages.PageTree, ci: CallInfo, force_frame: bool,
+    mut prepared: txn.Prepared) -> Result[(), Capacity] {
+    let skipped = draft_is_empty(db, force_frame, prepared)
+    prepared.skipped = skipped
+    if !skipped && is_disk(db) {
+        if let DirBackend(directory) = disk_state(db).backend {
+            let group = journal.draft_group(directory)
+            let (start, available) = journal.group_cursor(group, file_end(db))
+            let deltas = match prepared.plan {
+                Some(mut plan) => Some(replace(mut plan.deltas, list.new())),
+                None => None,
             }
+            let input = GroupDraft(ci: ci, base: pages.share_page_tree(base),
+                stamp: prepared.base_stamp, deltas: take deltas, ops: replace(mut prepared.ops,
+                pages.new_data_rows()), order: replace(mut prepared.order, InOrder),
+                tail: prepared.frame_tail, streams: replace(mut prepared.stream_ops,
+                pages.new_data_rows()), keyed: replace(mut prepared.keyed, None), seq: file_seq(db),
+                offset: file_end(db), frame_limit: db.limits.frame, start, available)
+            let (take encoded, take frame) = cell.with(journal.group_buffer(group), take input,
+                write_group_draft)?
+            let GroupDraft(ops: take ops, streams: take streams, order: take order,
+                deltas: take restored, keyed: take keyed, ..) = take encoded
+            prepared.ops = take ops
+            prepared.stream_ops = take streams
+            prepared.order = take order
+            prepared.keyed = take keyed
+            if let Some(mut plan) = prepared.plan {
+                plan.deltas = option.unwrap(take restored)
+            }
+            prepared.frame = Some(take frame)
+        } else {
+            let deltas: Option[View[List[Option[format.TieredDataDelta]]]] = match prepared.plan {
+                Some(plan) => Some(view plan.deltas),
+                None => None,
+            }
+            prepared.frame = Some(Detached(encode_staged(ci, Some(view base), Some(
+                prepared.base_stamp), deltas, mut prepared.ops, prepared.order, prepared.frame_tail,
+                prepared.stream_ops, prepared.keyed, file_seq(db), file_end(db), db.limits.frame)?))
         }
     }
     Ok(())

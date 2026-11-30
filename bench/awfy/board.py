@@ -826,9 +826,8 @@ def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
     if port == 7700:
         raise ValueError("refusing the public checkbox port")
     address = f"127.0.0.1:{port}"
-    with (out / "build.json").open("wb") as log:
-        executable = checkbox.build(artifacts["compiler"], out, prefix=(CAP,),
-                                    flags=release_flags(artifacts), env=env, stdout=log)
+    executable = board_size.build_checkbox(checkbox, artifacts["compiler"], out, prefix=(CAP,),
+                                           flags=release_flags(artifacts), env=env)
     sdk = checkbox.generate(artifacts["compiler"], executable, out, env=env)
     wants = out / "wants.bin"
     checkbox.write_wants(sdk, wants, prefix=(CAP,), env=env)
