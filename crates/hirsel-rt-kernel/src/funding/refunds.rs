@@ -128,26 +128,10 @@ impl Inbox {
     }
 }
 
-// The initial inbox stays at its published address when the Domain expands.
-enum InboxStorage {
-    Root(NonNull<Inbox>),
-    Task(Box<Inbox>),
-}
-
-impl std::ops::Deref for InboxStorage {
-    type Target = Inbox;
-    fn deref(&self) -> &Inbox {
-        match self {
-            // SAFETY: the Domain owns its embedded inbox for this map's lifetime.
-            Self::Root(ptr) => unsafe { ptr.as_ref() },
-            Self::Task(inbox) => inbox,
-        }
-    }
-}
-
-type Inboxes = HashMap<u64, InboxStorage, foldhash::fast::RandomState>;
+type Inboxes = HashMap<u64, Box<Inbox>, foldhash::fast::RandomState>;
 
 pub(super) struct Remote {
+    root_inbox: Option<NonNull<Inbox>>,
     inboxes: Inboxes,
     // Folded mailbox posts wait here, unrouted, until the next owner event
     // routes them under the scheduler's table lease.
@@ -164,10 +148,9 @@ pub(super) struct Remote {
 }
 impl Remote {
     pub(super) fn with_root(root: &Inbox) -> Self {
-        let mut inboxes = Inboxes::default();
-        inboxes.insert(root.owner, InboxStorage::Root(NonNull::from(root)));
         Self {
-            inboxes,
+            root_inbox: Some(NonNull::from(root)),
+            inboxes: Inboxes::default(),
             unassigned: None,
             queued: 0,
             #[cfg(feature = "record")]
@@ -178,11 +161,32 @@ impl Remote {
             replay: Default::default(),
         }
     }
+    fn root_inbox(&self) -> Option<&Inbox> {
+        // SAFETY: the Domain owns the initial inbox through this router's lifetime.
+        self.root_inbox.map(|inbox| unsafe { inbox.as_ref() })
+    }
+
+    fn get_inbox(&self, owner: u64) -> Option<&Inbox> {
+        self.root_inbox()
+            .filter(|root| root.owner == owner)
+            .or_else(|| self.inboxes.get(&owner).map(Box::as_ref))
+    }
+
+    fn inboxes(&self) -> impl Iterator<Item = &Inbox> {
+        self.root_inbox()
+            .into_iter()
+            .chain(self.inboxes.values().map(Box::as_ref))
+    }
+
     pub(super) fn inbox(&mut self, owner: u64) -> NonNull<Inbox> {
-        let inbox = self.inboxes.entry(owner).or_insert_with(|| {
-            InboxStorage::Task(Box::new(Inbox::new(owner, 0, self.unassigned.is_some())))
-        });
-        NonNull::from(&**inbox)
+        if let Some(root) = self.root_inbox().filter(|root| root.owner == owner) {
+            return NonNull::from(root);
+        }
+        let inbox = self
+            .inboxes
+            .entry(owner)
+            .or_insert_with(|| Box::new(Inbox::new(owner, 0, self.unassigned.is_some())));
+        NonNull::from(inbox.as_ref())
     }
     // Called only by the owner, with the local table lease. Mailbox posters
     // never inspect the task-local reference counts or reap list.
@@ -194,18 +198,21 @@ impl Remote {
             head = inbox.next_reap.take();
             inbox.reaping.set(false);
             if inbox.references.get() == 0 {
-                let owner = inbox.owner;
-                self.inboxes.remove(&owner);
+                if self.root_inbox == Some(NonNull::from(inbox)) {
+                    self.root_inbox = None;
+                } else {
+                    self.inboxes.remove(&inbox.owner);
+                }
             }
         }
     }
     #[cfg(feature = "unit-check")]
     pub(super) fn inbox_count(&self) -> usize {
-        self.inboxes.len()
+        self.inboxes.len() + usize::from(self.root_inbox.is_some())
     }
     #[cfg(feature = "unit-check")]
     pub(super) fn debug_state(&self) -> (usize, Option<usize>, Vec<InboxSnapshot>) {
-        let mut inboxes: Vec<_> = self.inboxes.values().map(|v| v.debug_state()).collect();
+        let mut inboxes: Vec<_> = self.inboxes().map(Inbox::debug_state).collect();
         inboxes.sort();
         (
             self.queued,
@@ -295,13 +302,13 @@ impl Remote {
         } else {
             slot.state().pending_zeros.fetch_add(1, Ordering::Relaxed);
         }
-        Self::notify(payer, root, &self.inboxes);
+        self.notify(payer, root);
     }
 
     pub(super) fn enqueue_handover(&mut self, payer: Payer, unused: u64, root: Payer) {
         self.queue(payer, Some(root));
         payer.slot().state().handover.set(Some(unused));
-        Self::notify(payer, Some(root), &self.inboxes);
+        self.notify(payer, Some(root));
     }
 
     fn queue(&mut self, payer: Payer, root: Option<Payer>) {
@@ -322,12 +329,12 @@ impl Remote {
         }
     }
 
-    fn notify(payer: Payer, root: Option<Payer>, inboxes: &Inboxes) {
+    fn notify(&self, payer: Payer, root: Option<Payer>) {
         if let Some(root) = root {
             // SAFETY: live limit metadata retains this domain-owned inbox.
             unsafe { Self::live_inbox(root.0).as_ref().notify() };
         } else {
-            for inbox in inboxes.values() {
+            for inbox in self.inboxes() {
                 inbox.notify();
             }
         }
@@ -407,8 +414,8 @@ impl Remote {
     }
     pub(super) fn pop(&mut self, owner: Option<u64>) -> Option<NonNull<Slot>> {
         let inbox = match owner {
-            Some(owner) => &**self.inboxes.get(&owner)?,
-            None => &**self.inboxes.values().find(|inbox| {
+            Some(owner) => self.get_inbox(owner)?,
+            None => self.inboxes().find(|inbox| {
                 // SAFETY: the caller runs on the owner Unit; only it mutates queue links.
                 unsafe { (*inbox.head.get()).is_some() }
             })?,
@@ -443,10 +450,8 @@ impl Remote {
     #[cfg(feature = "unit-check")]
     pub(super) fn routed(&self) -> Vec<(u64, Vec<(usize, Vec<usize>)>)> {
         let mut out: Vec<_> = self
-            .inboxes
-            .values()
+            .inboxes()
             .map(|inbox| {
-                let inbox: &Inbox = inbox;
                 let mut roots = vec![];
                 // SAFETY: the test reads on the owner Unit.
                 unsafe {
@@ -493,9 +498,7 @@ impl Remote {
     }
     #[cfg(feature = "unit-check")]
     pub(super) fn pending_for(&self, owner: u64) -> bool {
-        self.inboxes
-            .get(&owner)
-            .is_some_and(|inbox| inbox.pending())
+        self.get_inbox(owner).is_some_and(Inbox::pending)
     }
 }
 
