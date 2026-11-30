@@ -172,7 +172,7 @@ pub fn validate_receipt_packs(d: Dir, id: types.StoreKey, path: String,
     for (seq, _) in lists.class_two {
         list.push(mut packs, seq)
     }
-    list.sort(mut packs, order.compare)
+    list.sort_ordered(mut packs)
     for seq in packs {
         check_pack_header_present(d, id, seq)?
     }

@@ -62,7 +62,7 @@ fn rt_sorted(m: Map[u64, ()]) -> List[u64] {
     for (k, _) in m {
         list.push(mut xs, k)
     }
-    list.sort(mut xs, order.compare)
+    list.sort_ordered(mut xs)
     take xs
 }
 
@@ -116,7 +116,7 @@ fn rt_files(root: Dir, tiered: Map[u64, ()]) -> Result[List[u64], String] waits 
             }
         }
     }
-    list.sort(mut xs, order.compare)
+    list.sort_ordered(mut xs)
     Ok(take xs)
 }
 

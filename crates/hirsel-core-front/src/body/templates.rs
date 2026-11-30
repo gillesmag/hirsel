@@ -41,23 +41,10 @@ pub struct AllocationLayout {
 }
 
 mod descriptors;
+pub(super) mod dispatch;
+pub use dispatch::{CallOperation, GenericCall};
 mod names;
 pub use names::{NamePart, NameRecipe};
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct GenericCall {
-    pub operation: Option<CallOperation>,
-    pub dictionaries: Vec<NameRecipe>,
-}
-/// A generic body's call whose callee is chosen by its instance's type arguments.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-pub enum CallOperation {
-    /// Key glue `op` at the row: derived where it is materialised, or inline.
-    Key(key_glue::KeyOp, TypeId),
-    /// `std.codec.of[T]()` at T's row: the call is of T's codec maker ([`codec_maker`]).
-    CodecOf(TypeId),
-    KeyCodecOf(TypeId),
-}
 
 /// The instance `identity` of the generic body `function` of `source`, whose type
 /// arguments are `arguments` (the closure of each, in parameter order): the closures'
@@ -640,8 +627,9 @@ impl Substitution<'_> {
         let Some(call) = self.call_names.get(&old) else {
             return old;
         };
-        let key = self.call_key(key, call);
+        let mut key = self.call_key(key, call);
         match call.operation {
+            Some(CallOperation::OrderedSort) => dispatch::sort_ordered(self.module, &mut key),
             Some(CallOperation::Key(op, ty)) => {
                 self.signature(function.signature);
                 let ty = self.ty(ty);

@@ -142,6 +142,15 @@ impl Source<'_> {
         match operation {
             Some(CallOperation::CodecOf(ty)) => self.hook(ty, Hook::Codec, links, types),
             Some(CallOperation::KeyCodecOf(ty)) => self.hook(ty, Hook::KeyCodec, links, types),
+            Some(CallOperation::OrderedSort) => {
+                self.instance(key, links, types);
+                Self::call(
+                    &DefPath::core(super::templates::dispatch::ORDERED_SORT_INTEGER),
+                    &key.arguments,
+                    links,
+                    types,
+                );
+            }
             Some(CallOperation::Key(..)) | None => self.instance(key, links, types),
         }
     }

@@ -299,9 +299,7 @@ pub fn history_scan_list_pack(mut client: std.object.Client, deadline: u64, path
         Ok((list.with_capacity(72), list.with_capacity(16), clone(offsets)))
     })?
     let mut reached = take expected_offsets
-    list.sort(mut reached, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut reached)
     let mut frame_prefix = take bits
     let mut stamp_prefix = take stamps
     history_stream_copy(mut client, deadline, path, mut stream, 72, mut frame_prefix)?

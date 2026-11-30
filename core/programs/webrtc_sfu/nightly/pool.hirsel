@@ -321,9 +321,7 @@ pub fn main(tasks: Tasks, wall: Clock, out: Stdout) -> Result[(), Exit] waits {
             }
         }
     }
-    list.sort_stable(mut latency, scoped fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut latency)
     let p99 = latency[(99 * N3_SECONDS + 99) / 100 - 1]
     let mut line = ""
     n3_metric(mut line, "rooms=", N3_ROOMS)

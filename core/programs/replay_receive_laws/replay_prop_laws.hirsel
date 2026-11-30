@@ -374,9 +374,7 @@ fn replay_case_gen() -> std.prop.Gen[ReplayCase] {
 
 fn sorted(take unsorted: List[u64]) -> List[u64] {
     let mut xs = take unsorted
-    list.sort(mut xs, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut xs)
     list.dedup(mut xs)
     take xs
 }

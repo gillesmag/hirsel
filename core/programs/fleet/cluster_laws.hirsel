@@ -399,9 +399,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         }
         list.push(mut times, elapsed)
     }
-    std.list.sort(mut times, fn(left, right) -> Order {
-        order.compare(left, right)
-    })
+    std.list.sort_ordered(mut times)
     timed_value(out, "rpc_p50_ns", times[49])
     timed_value(out, "rpc_p99_ns", times[98])
     let draining = result.unwrap(host_links.configure(mut root.hub, mut db, cell, SetDrain(1,

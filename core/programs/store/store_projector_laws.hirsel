@@ -102,9 +102,7 @@ fn merge_keys(tx: Tx, image_table: Table[(u32, u64), Slot], inputs: List[u32], l
             list.push(mut keys, key)
         }
     }
-    list.sort(mut keys, fn(a, b) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut keys)
     let mut distinct: List[u64] = list.new()
     for k in 0u64 .. list.len(keys) {
         if list.len(distinct) == rows {

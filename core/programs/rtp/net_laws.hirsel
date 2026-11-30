@@ -656,7 +656,7 @@ fn cc_receiver(take end: CcReceiver) -> u64 waits {
 }
 
 fn p95(mut xs: List[u64]) -> u64 {
-    list.sort_stable(mut xs, order.compare)
+    list.sort_ordered(mut xs)
     xs[(list.len(xs) * 95) / 100]
 }
 
@@ -757,7 +757,7 @@ fn settled(targets: Targets, from: u64) -> List[u64] {
         }
         i += 1
     }
-    list.sort_stable(mut late, order.compare)
+    list.sort_ordered(mut late)
     late
 }
 

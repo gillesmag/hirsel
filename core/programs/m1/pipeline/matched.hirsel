@@ -364,9 +364,7 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
     } else {
         "\nbackpressure=false\nreleased="
     })
-    list.sort(mut released_ids, fn(a: u64, b: u64) -> Order {
-        std.order.compare(a, b)
-    })
+    list.sort_ordered(mut released_ids)
     ids(mut rendered, released_ids)
     m1.support.put(out, rendered)?
     let (tx, rx): (Sender[String], Receiver[String]) = channel.new(1)

@@ -56,9 +56,7 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     for (seq, _) in retiring {
         list.push(mut removals, seq)
     }
-    list.sort(mut removals, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut removals)
     let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 2,
         first_pack, cap))?
     failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?

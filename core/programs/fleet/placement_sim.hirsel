@@ -660,7 +660,7 @@ fn trial(cfg: Config, seed: u64) -> Trial {
         }
     }
     if list.len(latency) != 0 {
-        list.sort(mut latency, order.compare)
+        list.sort_ordered(mut latency)
         r.p50_us = latency[(list.len(latency) - 1) / 2]
     }
     if let Poisson = cfg.workload {

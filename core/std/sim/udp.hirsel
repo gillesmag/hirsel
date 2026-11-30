@@ -574,7 +574,7 @@ fn drain(mut state: State, now: u64, mut port: Served[NetOp]) {
                 }
             }
         }
-        list.sort_stable(mut ready, order.compare)
+        list.sort_ordered(mut ready)
         for id in ready {
             let call = option.unwrap(map.remove(mut state.pending, id))
             if let UdpRecv(room: room, entries: entries, ..) = provide.net_op(call) {

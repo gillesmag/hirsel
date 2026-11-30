@@ -436,7 +436,7 @@ fn l87_fold_fork_shape(source: pager.TieredPageSource, base: std.page.PagePtr) -
         }
         list.push(mut observed, frame.stamp)
     }
-    list.sort(mut observed, order.compare)
+    list.sort_ordered(mut observed)
     if list.len(observed) != 3 || observed[0u64] != 40 || observed[1u64] != 41 || observed[2u64] !=
         42 || list.len(child_effects) != 0 {
         fail("L87(d): only the parent records both Cold leaves and the Cold parent")

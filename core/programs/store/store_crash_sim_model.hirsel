@@ -353,7 +353,7 @@ fn csim_index_entries_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, B
         let tag: u64 = int.widen(value[0u64])
         list.push(mut expected, (tag, key))
     }
-    list.sort(mut expected, order.compare)
+    list.sort_ordered(mut expected)
     let mut actual = entries(tx, input.1, Unbounded, Unbounded)?
     for (key, primary) in expected {
         if next_entry(mut actual)? != Some((key, primary, ())) {

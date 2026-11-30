@@ -172,9 +172,7 @@ fn time_order() -> bool {
     list.push(mut ids, late)
     list.push(mut ids, early)
     list.push(mut ids, middle)
-    list.sort(mut ids, fn(a: uuid.Uuid, b: uuid.Uuid) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut ids)
     ids[0] == early && ids[1] == middle && ids[2] == late
 }
 

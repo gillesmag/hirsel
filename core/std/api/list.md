@@ -21,7 +21,9 @@ Both allocate nothing.
 `list.sort` sorts in place without preserving the order of equal keys. It runs
 in O(len) on nondecreasing or strictly descending input and O(len log len) in
 the worst case. A failing comparator or one that does not give a total order
-leaves every original element in the list.
+leaves every original element in the list. Use core's `list.sort_ordered(mut xs)`
+for the natural order. It sorts fixed-width integers without allocating and
+uses the stable comparison sort for other ordered types.
 
 `list.map` and `list.try_map` call their callbacks in list order and reserve
 exactly `len(xs)` output slots first. A refused reservation raises `Capacity`

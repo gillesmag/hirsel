@@ -341,7 +341,8 @@ pub fn reverse[T](mut xs: List[T]) {
 /// it does not escape the call. If it is not a total order, xs still holds each element exactly once, in an unspecified
 /// order. A failure inside `before` propagates with the same guarantee.
 /// Alloc: nothing. Cost: O(len) on ordered inputs, O(len log len) worst case.
-/// Ex: `list.sort(mut xs, fn(a: u64, b: u64) -> Order { std.order.compare(a, b) })`
+/// For the natural order, use `list.sort_ordered(mut xs)` instead.
+/// Ex: `list.sort(mut xs, fn(a: Entry, b: Entry) -> Order { order.compare(a.key, b.key) })`
 pub fn sort[T](mut xs: List[T], before: scoped fn(T, T) -> Order) {
     let n = list.len(xs)
     if n <= 16 {

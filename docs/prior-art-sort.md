@@ -1,5 +1,14 @@
 # Sort prior art
 
+## Natural-order integer sort
+
+`list.sort_ordered` uses American flag sort for fixed-width integers, from McIlroy,
+Bostic and McIlroy, *Engineering Radix Sort* (1993). It partitions in place from the
+most significant byte down, using two tables of 256 indices per level. It flips
+only the sign bit of a signed key for bucket order and uses insertion sort for
+ranges of at most 64 elements. Equal integer values are indistinguishable. Other
+ordered types use `list.sort_stable`.
+
 ## Stable sort
 
 `list.sort_stable` (`core/core/list.hirsel`) adapts Rust core's stable driftsort at
@@ -14,8 +23,9 @@ merge, `merge_up`, `merge_down` and the drop guard), `shared/pivot.rs:13-100`
 `insert_tail`, `sort4_stable`, `bidirectional_merge`).
 
 Hirsel elements are owned and may be move-only, and the comparator may fail at any
-call. One scratch allocation of n slots (`slots_new`, its byte charge admitted
-before any call) holds elements in flight. A `Hole` guard records the single
+call. Above the allocation-free insertion cutoff, one scratch block (`slots_new`)
+holds elements in flight. Its byte charge is admitted before any comparator call;
+for lists longer than 256 elements it holds half the list length. A `Hole` guard records the single
 operation that holds scratch slots at a comparator call (merge up, merge down or
 insertion, partition, small-sort merge) and its drop returns exactly those slots to the holes in the
 list, so every element stays owned once on every exit. Core loops take no Steps;
@@ -72,8 +82,8 @@ Per mechanism:
   comparator yields a permutation with no check. `sort8_stable`: NOT TAKEN (measured
   +3.1% Sort::Self instructions at threshold 32, cycles unchanged).
 - Uninitialized `MaybeUninit` scratch, 4 KiB stack buffer, 8 MB full-scratch cap and
-  type-size specialization: REPLACED by one n-slot `Slots[T]` allocation, which
-  keeps the single allocation and byte charge of the previous sort.
+  type-size specialization: REPLACED by one `Slots[T]` allocation admitted up
+  front, with half-length scratch on large lists.
 
 The failure laws in `core/core/tests/list_sort_failure.hirsel` fail the comparator
 at every call of lists that reach each phase (natural runs, small sorts, partitions,

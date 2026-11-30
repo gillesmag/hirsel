@@ -341,7 +341,7 @@ pub fn is_glue(definition: &DefPath) -> bool {
     KeyOp::named(definition).is_some() || super::codec_glue::is_glue(definition)
 }
 
-fn scalar_row(module: &Module, ty: TypeId) -> Option<Scalar> {
+pub(super) fn scalar_row(module: &Module, ty: TypeId) -> Option<Scalar> {
     // The row's published carriage (FORM #64), never its field structure: a one-field
     // record or tuple of a scalar is carried by address. A variant carried as its word
     // (FORM #78) is no scalar: `Option[char]`'s `None` is 0x110000, above every `Some`.

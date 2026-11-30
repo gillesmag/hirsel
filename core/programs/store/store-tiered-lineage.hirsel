@@ -210,9 +210,7 @@ pub fn lineage_holders(forks: Map[u32, LineageFork], pins: List[(u32, u64)]) -> 
     }
     for chain in chains {
         let _ = map.update(mut holders.watermarks, chain, fn(mut current: List[u64]) {
-            list.sort(mut current, fn(a: u64, b: u64) -> Order {
-                order.compare(a, b)
-            })
+            list.sort_ordered(mut current)
         })
     }
     take holders

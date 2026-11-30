@@ -166,6 +166,55 @@ fn reference(mut xs: List[u64], stride: u64) {
     }
 }
 
+// Wrong sign bias, digit order or a skipped recursive bucket disagrees with the
+// comparison sort. The top-byte-only case crosses the sign bit and repeats digits;
+// the other cases force recursion through a shared high byte and hit both extrema.
+// expect: run ordered_integer_parity() = true
+fn ordered_integer_parity() -> bool {
+    ordered_width(0u8, 0, 0xff) && ordered_width(0i8, 0, 0x7f) && ordered_width(0u16, 8, 0xffff) &&
+        ordered_width(0i16, 8, 0x7fff) && ordered_width(0u32, 24, 0xffffffff) && ordered_width(0i32,
+        24, 0x7fffffff) && ordered_width(0u64, 56, 0xffffffffffffffff) && ordered_width(0i64, 56,
+        0x7fffffffffffffff)
+}
+
+fn ordered_width[T: integer](_width: T, top: u64, max: u64) -> bool {
+    let sizes: Inline[u64, 5] =[0, 1, 64, 65, 259]
+    for n in sizes {
+        for shape in 0u64 .. 3 {
+            let mut xs: List[T] = list.with_capacity(n)
+            let mut expected: List[T] = list.with_capacity(n)
+            for i in 0u64 .. n {
+                let raw = if shape == 0 {
+                    ((i * 127 + 65) & 255) << top
+                } else if i % 31 == 0 {
+                    max
+                } else if i % 31 == 1 {
+                    int.wrapping_add(max, 1)
+                } else if shape == 1 {
+                    (1u64 << top) | ((i * 117 + 150) & ((1u64 << top) - 1))
+                } else {
+                    int.wrapping_mul(i, 0x9e3779b97f4a7c15)
+                }
+                let x: T = int.truncate(raw)
+                list.push(mut xs, x)
+                list.push(mut expected, x)
+            }
+            order_through_bound(mut xs)
+            list.sort_stable(mut expected, fn(a: T, b: T) -> Order {
+                order.compare(a, b)
+            })
+            if xs != expected {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn order_through_bound[T: ordered](mut xs: List[T]) {
+    list.sort_ordered(mut xs)
+}
+
 // A non-strict descending check reverses equal keys; a wrong merge order
 // loses or reorders entries in repeated ascending/descending runs.
 // expect: run stable_generated_runs() = true

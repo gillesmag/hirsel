@@ -34,7 +34,7 @@ fn location_index_schema(mut db: Db, mode: Mode) -> Result[(Table[u64, Bytes], I
 fn exact_index_entries[V](tx: Tx, ix: Index[u64, u64, V, ()], take expected: List[(u64, u64)]) ->
     Result[bool, Error] {
     let mut keys = take expected
-    list.sort(mut keys, order.compare)
+    list.sort_ordered(mut keys)
     let mut actual = entries(tx, ix, Unbounded, Unbounded)?
     for (key, primary) in keys {
         if next_entry(mut actual)? != Some((key, primary, ())) {

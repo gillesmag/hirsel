@@ -308,9 +308,7 @@ pub fn compact_probes(source: TieredPageSource, queued: List[manifest.DeferredFr
         types.capacity(list.try_reserve(mut packs_in_order, 1))?
         list.push(mut packs_in_order, seq)
     }
-    list.sort(mut packs_in_order, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut packs_in_order)
     let mut left = budget
     for seq in packs_in_order {
         if left == 0 {
@@ -383,9 +381,7 @@ fn queue_moves_in_order(moving: Map[u64, TieredQueueMove]) -> Result[List[u64], 
     for (at, _) in moving {
         list.push(mut seqs, at)
     }
-    list.sort(mut seqs, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut seqs)
     Ok(take seqs)
 }
 

@@ -156,9 +156,7 @@ pub fn sorted_keys[V](m: Map[String, V]) -> List[String] {
     for (key, _) in m {
         list.push(mut keys, clone(key))
     }
-    list.sort(mut keys, fn(a: String, b: String) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut keys)
     take keys
 }
 

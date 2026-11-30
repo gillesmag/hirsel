@@ -691,9 +691,7 @@ pub fn retention_ids(owner: IndexOwner) -> List[u32] {
     for (id, _) in owner.registry.retention {
         list.push(mut ids, id)
     }
-    list.sort(mut ids, fn(a: u32, b: u32) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut ids)
     take ids
 }
 

@@ -8,9 +8,7 @@ pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, of
     let mut reached = manifest.disk_allocation(scoped fn() -> Result[List[u64], types.Failure] {
         Ok(clone(offsets))
     })?
-    list.sort(mut reached, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut reached)
     let mut at = 72u64
     let mut slot_order = 0u64
     let mut live_bytes = 0u64

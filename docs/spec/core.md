@@ -372,6 +372,9 @@ operations it names; nothing else about them may be inferred from an implementat
   `Bounds` when either index is not below the length, as `list.set` does.
   `inline.swap(mut xs, i, j)` has the same contract for `Inline[T, N]`.
   Both indices must be in bounds before an exchange moves either element.
+  `list.sort_ordered(mut xs)` sorts an `ordered` element type by `<`. For fixed-width
+  integers it admits no scratch and cannot fail with `Capacity`; other ordered types use
+  `list.sort_stable` with the natural order.
   `list.sort_stable(mut xs, before)` permutes `xs` so that no element is followed by one
   that `before` orders `Less` than it, keeping the original order of elements it orders
   `Equal`; when `before` is not a total preorder the result is still a permutation of `xs`.

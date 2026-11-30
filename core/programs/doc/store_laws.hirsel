@@ -280,9 +280,7 @@ fn d8_ranges_match_scan(clock: Clock, random: Random) -> Result[(), store.Error]
                 }
             }
         }
-        list.sort(mut got, fn(a, b) -> Order {
-            order.compare(a, b)
-        })
+        list.sort_ordered(mut got)
         if got != label_keys {
             fail("clipped string range differs from scan")
         }

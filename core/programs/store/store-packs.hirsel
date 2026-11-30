@@ -268,9 +268,7 @@ pub fn moved_frames(known: PageLocations, lists: bool) -> List[u64] {
         }
     }
     // The previous stamp-ordered walk seeded the closure in this order.
-    list.sort(mut moved, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort_ordered(mut moved)
     take moved
 }
 

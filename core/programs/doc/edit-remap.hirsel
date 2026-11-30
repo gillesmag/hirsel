@@ -191,9 +191,7 @@ fn materialize_ref(d: Draft, r: Ref) -> Result[Doc, EditError] {
     for (name, _) in names.ids {
         list.push(mut ordered, string.from(name))
     }
-    list.sort(mut ordered, fn(a, b) -> Order {
-        std.order.compare(a, b)
-    })
+    list.sort_ordered(mut ordered)
     let mut ranks: List[u32] = list.with_capacity(count)
     list.fill(mut ranks, count, 0u32)
     let mut out: Bytes = list.with_capacity(total)

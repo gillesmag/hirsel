@@ -351,10 +351,6 @@ pub fn range(t: BTree, lo: i64, hi: i64, limit: u64, mut out: List[Kv]) -> u64 {
 
 // ---------------------------------------------------------------- cases
 
-fn ascending(a: i64, b: i64) -> Order {
-    order.compare(a, b)
-}
-
 fn sat_add(a: i64, span: i64) -> i64 {
     if a > support.I64_MAX - span {
         support.I64_MAX
@@ -470,7 +466,7 @@ pub fn range_short(n: u64, mut g: support.Gate) -> support.Outcome waits {
     for i in 0u64 .. n {
         list.push(mut sorted, support.key_at(i))
     }
-    list.sort(mut sorted, ascending)
+    list.sort_ordered(mut sorted)
     let span = support.min(n, 100)
     let q = support.max(n / 10, 1)
     let mut lo: List[i64] = list.with_capacity(q)

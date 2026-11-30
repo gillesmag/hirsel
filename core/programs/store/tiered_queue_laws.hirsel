@@ -115,7 +115,7 @@ fn drain_pack_sizes(d: Dir) -> Result[List[u64], Error] waits {
             list.push(mut sizes, file.size)
         }
     }
-    list.sort(mut sizes, order.compare)
+    list.sort_ordered(mut sizes)
     Ok(take sizes)
 }
 

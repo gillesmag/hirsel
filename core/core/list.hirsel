@@ -125,6 +125,86 @@ pub fn sum[T: integer](xs: List[T]) -> T {
     t
 }
 
+/// Sort by the natural order of T. Fixed-width integers need no heap scratch.
+/// Other ordered types use the stable comparison sort.
+pub fn sort_ordered[T: ordered](mut xs: List[T]) {
+    sort_ordered_comparison(mut xs)
+}
+
+// The compiler selects sort_ordered_integer for this call at an integer instance.
+fn sort_ordered_comparison[T: ordered](mut xs: List[T]) {
+    sort_stable(mut xs, fn(a: T, b: T) -> Order {
+        order.compare(a, b)
+    })
+}
+
+fn sort_ordered_integer[T: integer](mut xs: List[T]) {
+    let zero: T = int.truncate(0u64)
+    let minus_one: T = int.wrapping_sub(zero, int.truncate(1u64))
+    let bias: u8 = if minus_one < zero {
+        128
+    } else {
+        0
+    }
+    let n = list.len(xs)
+    radix(mut xs, 0, n, int.leading_zeros(zero) - 8, bias)
+}
+
+// McIlroy, Bostic and McIlroy, "Engineering Radix Sort" (1993), American flag sort.
+// Each digit has an unfilled interval [next, end). A swap fills one slot of the
+// displaced key's bucket; the current bucket's cursor advances only when its
+// own digit arrives. Refine each resulting bucket by the next less significant byte.
+fn radix[T: integer](mut xs: List[T], lo: u64, hi: u64, shift: u32, bias: u8) {
+    if hi - lo <= 64 {
+        if hi - lo > 1 {
+            for i in lo + 1 .. hi {
+                let value = xs[i]
+                let mut j = i
+                while j > lo && value < xs[j - 1] {
+                    xs[j] = xs[j - 1];
+                    j -= 1
+                }
+                xs[j] = value
+            }
+        }
+        return
+    }
+    let mut ends: Inline[u64, 256] =[0; 256]
+    for i in lo .. hi {
+        let byte: u8 = int.truncate(int.rotate_right(xs[i], shift))
+        let digit: u64 = int.widen(byte ^ bias)
+        ends[digit] += 1
+    }
+    let mut next: Inline[u64, 256] =[0; 256]
+    let mut end = lo
+    for digit in 0u64 .. 256 {
+        next[digit] = end;
+        end += ends[digit];
+        ends[digit] = end
+    }
+    for digit in 0u64 .. 256 {
+        while next[digit] < ends[digit] {
+            let from = next[digit]
+            let byte: u8 = int.truncate(int.rotate_right(xs[from], shift))
+            let to: u64 = int.widen(byte ^ bias)
+            if to != digit {
+                list.swap(mut xs, from, next[to])
+            }
+            next[to] += 1
+        }
+    }
+    if shift > 0 {
+        let mut start = lo
+        for digit in 0u64 .. 256 {
+            let stop = ends[digit]
+            if stop - start > 1 {
+                radix(mut xs, start, stop, shift - 8, 0)
+            }
+            start = stop
+        }
+    }
+}
+
 // Private uninhabited storage. len is the number of live slots, not a prefix.
 // Callers must empty it before free or normalize it before ordinary cleanup.
 // Sort aliases keep len0 on scratch; Hole alone tracks and restores its live set.
