@@ -429,9 +429,12 @@ promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous e
   'python3 bench/awfy/board.py '*)
     [[ "$4" == "${3%/board}/s4/counts.json" && -s "$4" ]] || exit 90
     mkdir -p "$3"
-    printf '{"complete":true,"commit":"%s","exit_status":%s}\n' \
-      "$(git rev-parse HEAD)" "$FIXTURE_BOARD_STATUS" >"$3/board.json"
-    touch "$3/board.md" "${HIRSEL_BOARD_BASE}/board-completed"
+    complete=true
+    if [[ "$FIXTURE_BOARD_STATUS" == 1 ]]; then complete=false; fi
+    printf '{"complete":%s,"commit":"%s","exit_status":%s,"rows":[{"goal":"Size","row":"AWFY harness"}]}\n' \
+      "$complete" "$(git rev-parse HEAD)" "$FIXTURE_BOARD_STATUS" >"$3/board.json"
+    printf 'AWFY harness | 123 bytes\n' >"$3/board.md"
+    touch "${HIRSEL_BOARD_BASE}/board-completed"
     exit "$FIXTURE_BOARD_STATUS" ;;
   'python3 tools/buck2/prepare.py ') exit 0 ;;
   '.buck2/bin/buck2 build -j4') echo '{"root//:hirsel-toolchain":"prefix"}' ;;
@@ -444,8 +447,9 @@ promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous e
     exit 1 ;;
   'python3 core/tools/law_board.py nightly')
     [[ -f "${HIRSEL_BOARD_BASE}/board-completed" && "$8" == --commit && "$9" == "$FIXTURE_PREVIOUS" ]] || exit 90
+    grep -Fx 'AWFY harness | 123 bytes' "$HIRSEL_BOARD_CURRENT" || exit 90
     echo "fixture: weaker property row"
-    exit 0 ;;
+    exit "$FIXTURE_LAW_STATUS" ;;
   'python3 core/tools/sim_campaign.py --compiler')
     [[ "$7" == --prepare-results && "$8/prepared" == "$6" ]] || exit 90
     mkdir -p "$6"
@@ -459,8 +463,9 @@ promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous e
 esac
 ''')
             taskset.chmod(0o755)
-            for board_status, prepare_status, batch_status in ((0, 0, 0), (0, 1, 0), (0, 0, 75), (2, 0, 0)):
+            for board_status, prepare_status, batch_status in ((0, 0, 0), (0, 1, 0), (0, 0, 75), (2, 0, 0), (1, 0, 0)):
                 with self.subTest(board_status=board_status, prepare_status=prepare_status, batch_status=batch_status):
+                    law_status = 124 if board_status == 1 else 1
                     campaign_status = prepare_status or batch_status
                     (base / "board-completed").unlink(missing_ok=True)
                     (base / "last-complete.json").unlink(missing_ok=True)
@@ -479,6 +484,7 @@ esac
                                           "FIXTURE_BOARD_STATUS": str(board_status),
                                           "FIXTURE_PREPARE_STATUS": str(prepare_status),
                                           "FIXTURE_VOPR_STATUS": str(batch_status),
+                                          "FIXTURE_LAW_STATUS": str(law_status if law_status == 124 else 0),
                                           "FIXTURE_PREVIOUS": previous,
                                           "INVOCATION_ID": invocation,
                                           "PYTHONPATH": str(TOOLS.parent / "bench/awfy"),
@@ -493,11 +499,12 @@ esac
                     self.assertFalse((base / "last-screen-inputs").exists())
                     self.assertNotIn("Boat exit", current)
                     self.assertIn(f"VOPR exit {campaign_status}", current)
-                    self.assertIn("Laws exit 1 (failed)", current)
+                    self.assertIn(f"Laws exit {law_status} (failed)", current)
+                    self.assertIn("AWFY harness | 123 bytes", current)
                     round_check = [sys.executable, TOOLS / "board-freshness.py", "--base", base, "--alert",
                                    "--nightly-dir", base / "nightly"]
                     first = subprocess.check_output(round_check, text=True).splitlines()
-                    self.assertIn("BOARD-AUX-FAILED Laws (exit 1)", first)
+                    self.assertIn(f"BOARD-AUX-FAILED Laws (exit {law_status})", first)
                     self.assertIn("W2 damage sweep", current)
                     self.assertEqual(sum("BOARD-AUX-FAILED Laws" in alert for alert in first), 1)
                     self.assertEqual("BOARD-AUX-FAILED VOPR (exit 1)" in first, campaign_status == 1)
@@ -508,11 +515,12 @@ esac
                     self.assertNotIn("BOARD-AUX-FAILED", again)
                     run = Path(result.stdout.strip())
                     log = (run / "run.log").read_text()
-                    if board_status == 2:
+                    if board_status:
                         self.assertEqual((base / "last-complete.json").resolve(), previous_snapshot)
                         self.assertEqual((base / "last-complete.json").read_bytes(), baseline_bytes)
                         self.assertFalse(snapshot.exists())
-                        self.assertIn("Comparison refused. Baseline retained.", log)
+                        if board_status == 2:
+                            self.assertIn("Comparison refused. Baseline retained.", log)
                     else:
                         self.assertEqual((base / "last-complete.json").resolve(), snapshot)
                         self.assertEqual(snapshot.read_bytes(), (run / "board/board.json").read_bytes())

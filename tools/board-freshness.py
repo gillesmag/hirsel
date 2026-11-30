@@ -310,8 +310,15 @@ def render(base, attempt, report, complete, now, nightly=None):
     for warning in (alert, nightly):
         if warning:
             lines += ["", f"**{warning}**"]
-    if complete is not None:
-        lines += ["", "---", "", complete[2].read_text().rstrip()]
+    markdown = None
+    if report.get("rows") and attempt is not None and "run" in attempt:
+        candidate = base / "runs" / attempt["run"] / "board" / "board.md"
+        if candidate.is_file():
+            markdown = candidate
+    if markdown is None and complete is not None:
+        markdown = complete[2]
+    if markdown is not None:
+        lines += ["", "---", "", markdown.read_text().rstrip()]
     return "\n".join(lines) + "\n"
 
 
