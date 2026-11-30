@@ -202,22 +202,8 @@ impl VerifiedRelease {
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             bound,
         )?;
-        let support = members.support(
-            retained.as_deref(),
-            key(
-                "hirsel.place-support.v2",
-                &(target.triple(), sources.digest, &revisions),
-            )?,
-            || {
-                crate::native_entry::emit_module_support_with_sites(
-                    target,
-                    &sources.map,
-                    &[],
-                    &revisions,
-                )
-                .map_err(|e| e.to_string())
-            },
-        )?;
+        let support =
+            members.revision_support(retained.as_deref_mut(), target, &sources, &revisions)?;
         let sites = if let Some(link) = retained.as_deref_mut() {
             let bytes = sources.encoded.clone();
             link.sources = Some(sources);

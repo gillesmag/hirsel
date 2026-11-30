@@ -20,6 +20,7 @@ pub struct PlaceLink {
     units: BTreeMap<ContentHash, Product>,
     support: BTreeMap<ContentHash, Member>,
     pub(super) sources: Option<ProjectionSources>,
+    revisions: Option<super::place_revisions::Carriers>,
     cleanup_environment: Option<ContentHash>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
@@ -206,6 +207,52 @@ impl Members {
         let result = (product.member.clone(), product.sites.clone());
         self.units.insert(key, product);
         Ok(result)
+    }
+
+    pub(super) fn revision_support(
+        &mut self,
+        prior: Option<&mut PlaceLink>,
+        target: hirsel_core_layout::Target,
+        sources: &ProjectionSources,
+        revisions: &[(String, [u8; 32])],
+    ) -> Result<Member, NativeStop> {
+        let emit = || {
+            crate::native_entry::emit_module_support_with_sites(
+                target,
+                &sources.map,
+                &[],
+                revisions,
+            )
+            .map_err(|error| NativeStop::Module(error.to_string()))
+        };
+        let key = key(
+            "hirsel.place-support.v2",
+            &(target.triple(), sources.digest, revisions),
+        )?;
+        let member =
+            match prior {
+                Some(prior) => match prior.support.get(&key) {
+                    Some(member) => member.clone(),
+                    None => {
+                        if !prior.revisions.as_mut().is_some_and(|carriers| {
+                            carriers.replace(target, sources.digest, revisions)
+                        }) {
+                            prior.revisions = Some(super::place_revisions::Carriers::capture(
+                                target,
+                                sources.digest,
+                                revisions,
+                                emit()?,
+                            )?);
+                        }
+                        self.reads
+                            .decode(prior.revisions.as_ref().unwrap().bytes())
+                            .map_err(NativeStop::Module)?
+                    }
+                },
+                None => self.reads.decode(&emit()?).map_err(NativeStop::Module)?,
+            };
+        self.support.insert(key, member.clone());
+        Ok(member)
     }
 
     pub(super) fn support(
