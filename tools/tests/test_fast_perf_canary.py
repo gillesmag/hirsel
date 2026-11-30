@@ -145,6 +145,34 @@ class CanaryLaw(CanaryFixture):
             "language/kit.json": hashlib.sha256(b"prepared recipe").hexdigest()})
         replay.assert_called_once_with(self.root, ["receiver"], request["id"])
 
+    def test_board_build_audits_provider_and_materializes_its_subtarget(self):
+        provider = '//:core-store-crash-provider'
+        shared = f'{provider}[shared]'
+        outputs = {f'root{shared}': 'buck-out/shared', f'root{INPUTS}': 'buck-out/inputs'}
+        (self.root / '.buckconfig.local').write_text('[hirsel]\nremote_properties = fixture\n')
+
+        def buck(argv, _deadline, **_kwargs):
+            from perf_canary_runner import CommandError
+
+            if argv[1] == 'cquery':
+                expression = argv[2]
+                if '[' in expression:
+                    raise CommandError(argv, subprocess.CompletedProcess(
+                        argv, 3, '', "expected ')', found ["))
+                nodes = {f'root{label}': {'buck.execution_platform': 'root//tools/buck2:pool_fixture'}
+                         for label in (provider, INPUTS) if label in expression}
+                self.assertEqual(set(nodes), {f'root{provider}', f'root{INPUTS}'})
+                return subprocess.CompletedProcess(argv, 0, json.dumps(nodes), '')
+            if argv[1] == 'build':
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({key: value for key, value in outputs.items() if key[4:] in argv}), '')
+            return subprocess.CompletedProcess(argv, 0, '', '')
+
+        with patch('perf_canary_runner.command', side_effect=buck):
+            result = submit_inputs(self.root, self.root, Deadline(lambda: 0, 1), (INPUTS, shared),
+                                   materialize=True, fast_class=False, fetch_registry=False)
+        self.assertEqual(result['outputs'], outputs)
+
     def test_board_prebuild_reuses_canary_inputs_after_a_transient_failure(self):
         from perf_schedule import Schedule
         from perf_schedule_worker import build

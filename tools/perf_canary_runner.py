@@ -585,7 +585,9 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize,
     """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
     targets = (build_target,) if isinstance(build_target, str) else tuple(build_target)
-    expression = targets[0] if len(targets) == 1 else f'set({" ".join(targets)})'
+    # cquery audits configured targets. Build still selects their requested subtargets.
+    providers = tuple(dict.fromkeys(target.partition('[')[0] for target in targets))
+    expression = providers[0] if len(providers) == 1 else f'set({" ".join(providers)})'
     started = deadline.clock()
     if fetch_registry:
         command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
