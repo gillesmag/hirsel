@@ -512,8 +512,13 @@ fn sdk_event_entry_contract() {
     }
     assert_eq!(manifest["hooks"][0]["byte_limit"], "8192");
     assert_eq!(manifest["hooks"][0]["step_limit"], "50");
+    let projection: Value = serde_json::from_slice(
+        &hirsel_core_ids::embed::binding_projection(files["manifest.json"].as_bytes()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(projection["hooks"], manifest["hooks"]);
     assert_eq!(
-        hirsel_core_ids::embed::binding_projection(files["manifest.json"].as_bytes()).unwrap_err(),
-        "embedded SDK does not support session hooks"
+        projection["entries"][0]["event"]["payload"]["root"],
+        json!([3])
     );
 }

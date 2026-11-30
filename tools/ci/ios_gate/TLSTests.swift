@@ -37,14 +37,14 @@ final class TLSTests: XCTestCase {
     }
     #endif
 
-    private func probe(_ runtime: Runtime, _ name: String, _ port: UInt16, _ roots: Data? = nil,
+    private func probe(_ runtime: EmbeddedPlace, _ name: String, _ port: UInt16, _ roots: Data? = nil,
                        lookup: Bool = false, expected: UInt32, _ row: String) async {
         do {
-            let session = try runtime.open(credential: fixtureCredential)
-            let result = try await session.api.call.main.handshake(
+            let session = try await open(runtime)
+            let result = try await call(session, Place.main.handshake,
                 .init(item0: name, item1: port, item2: roots, item3: lookup), deadline: 10_000)
-            XCTAssertEqual(result, .returned(expected), row)
-            try await session.close()
+            XCTAssertEqual(result, expected, row)
+            await session.close()
         } catch {
             XCTFail("\(row): \(error)")
         }

@@ -688,7 +688,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             },
             StoreAccepted => if !place_online(phase) && !place_stopping(phase) {
                 publish_phase(status, watch, observer, mut current, Ready)?
-                embed_on_ready(launch)
+                embed_on_ready(launch, wire_config.socket.max_frame)
                 phase = match phase {
                     DeferredStop(_) => DeferredStop(true),
                     _ => OnlinePlace

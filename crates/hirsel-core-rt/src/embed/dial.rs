@@ -4,8 +4,20 @@
 //! One lightweight I/O thread per generation owns a single `UnitCtx::unfunded()`
 //! and multiplexes all open embedded sessions' `Dial`, `Accepted`, and `Bytes`
 //! connections without sockets, environment reads, or polling loops.
+pub mod server;
+
+use super::{
+    abi::*,
+    pipe::{End, Pipe},
+    ws,
+};
 use crate::units_lang::ClientH;
 use hirsel_core_layout::cross::{CLIENT, SEQ};
+use hirsel_rt_kernel::unit::ledger::{
+    Took, UnitCtx,
+    conn::{Client, Inbox, Sent},
+};
+use hirsel_rt_kernel::unit::packing::CrossSend;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{
@@ -16,11 +28,11 @@ use std::{
 };
 
 /// `std.wsock.LOCAL_CHUNK` (16 KiB).
-const LOCAL_CHUNK: usize = 16 * 1024;
+pub(super) const LOCAL_CHUNK: usize = 16 * 1024;
 /// `std.wsock.LOCAL_ITEMS` (8 slots).
-const LOCAL_ITEMS: u64 = 8;
+pub(super) const LOCAL_ITEMS: u64 = 8;
 /// `std.wsock.LOCAL_ROOM` (64 KiB).
-const LOCAL_ROOM: u64 = 64 * 1024;
+pub(super) const LOCAL_ROOM: u64 = 64 * 1024;
 
 /// `Bytes` crossing rows: `[0, SEQ, 1, 1]`, flat size 24 (`[ptr, len, cap]`).
 const BYTES_ROWS: [[u64; 4]; 1] = [[0, SEQ, 1, 1]];
@@ -34,27 +46,34 @@ fn round8(n: u64) -> u64 {
     n.div_ceil(8) * 8
 }
 
+/// Logical owner of a connection client outside a guest unit.
+pub(super) struct OwnedClient(Option<Client>);
+
+impl OwnedClient {
+    pub fn new(client: Client) -> Self {
+        Self(Some(client))
+    }
+    fn client(&self) -> &Client {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl Drop for OwnedClient {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            UnitCtx::unfunded().drop_client(client);
+        }
+    }
+}
+
 /// Commands sent from host threads into the generation's transport I/O thread.
 pub(crate) enum TransportCmd {
-    Dial { session: u64 },
+    Dial { session: u64, pipe: Arc<Pipe> },
     SendBytes { session: u64, bytes: Vec<u8> },
     ResumeRead { session: u64 },
     CloseSession { session: u64 },
     Shutdown,
 }
-
-/// Events delivered from the transport I/O thread up to the session engine.
-pub(crate) enum TransportEvent {
-    DialAccepted { session: u64 },
-    DialRefused { session: u64, code: u16 },
-    InboundBytes { session: u64, bytes: Vec<u8> },
-    PeerClosed { session: u64 },
-}
-
-/// Callback invoked by the transport thread for each [`TransportEvent`].
-/// Returning `true` on `InboundBytes` pauses further reads on that session's
-/// `back_inbox` (backpressure so the place sees full slots / slow reader).
-pub(crate) type TransportHandler = Arc<dyn Fn(TransportEvent) -> bool + Send + Sync>;
 
 struct SessionIo {
     /// Set once `Accepted(101, to)` arrives.
@@ -64,7 +83,15 @@ struct SessionIo {
     /// Pending `Accepted` inbox while dial handshake is in flight.
     accept_inbox: Option<Inbox>,
     /// Outbound raw bytes queued for sending in <= 16 KiB chunks.
-    outbound: VecDeque<Vec<u8>>,
+    outbound: VecDeque<Outbound>,
+    pipe: Arc<Pipe>,
+    decoder: ws::Decoder,
+    remainder: Vec<u8>,
+    cursor: usize,
+    pong_pending: bool,
+    eof: bool,
+    write_failed: bool,
+    terminal: bool,
     /// Currently waiting `send_cross` buffer pinned until `Took::Sent`.
     in_flight: Option<InFlightSend>,
     /// True when the engine asked to pause reading `back_inbox` (backpressure).
@@ -73,36 +100,38 @@ struct SessionIo {
     accepted: bool,
 }
 
+struct Outbound {
+    bytes: Vec<u8>,
+    offset: usize,
+    data: bool,
+}
+
 struct InFlightSend {
     send_id: u32,
     /// Heap-pinned chunk + 24-byte `Bytes` carrier so `CrossSend` pointers stay live.
-    _chunk: Box<[u8]>,
     _carrier: Box<[u64; 3]>,
 }
 
 /// Handle to the generation's in-process transport thread.
 pub(crate) struct Transport {
     cmds: Arc<Mutex<VecDeque<TransportCmd>>>,
-    wake_client: Client,
+    wake_client: Arc<OwnedClient>,
     stopped: AtomicBool,
     handle: Mutex<Option<JoinHandle<()>>>,
 }
 
-// SAFETY: `Client` wraps `Arc<ConnCore>`, whose atomic fast-path send is thread-safe.
-unsafe impl Send for Transport {}
-unsafe impl Sync for Transport {}
-
 impl Transport {
-    pub(crate) fn spawn(dialer: Client, handler: TransportHandler) -> std::io::Result<Arc<Self>> {
+    pub(crate) fn spawn(dialer: OwnedClient) -> std::io::Result<Arc<Self>> {
         let mut unit = UnitCtx::unfunded();
         let (wake_inbox, wake_client) = unit.conn_open(4, 0, 0, 0, &EMPTY_ROWS);
-        let wake_for_handle = wake_client.clone_client();
+        let wake_for_handle = Arc::new(OwnedClient::new(wake_client));
+        let wake_client = wake_for_handle.clone();
         let cmds = Arc::new(Mutex::new(VecDeque::new()));
         let cmds_bg = cmds.clone();
         let join = thread::Builder::new()
             .name("hirsel-embed-io".into())
             .spawn(move || {
-                run_io_loop(unit, dialer, wake_inbox, wake_client, cmds_bg, handler);
+                run_io_loop(unit, dialer, wake_inbox, wake_client, cmds_bg);
             })?;
         Ok(Arc::new(Self {
             cmds,
@@ -112,15 +141,17 @@ impl Transport {
         }))
     }
 
-    pub(crate) fn send_cmd(&self, cmd: TransportCmd) {
+    pub(crate) fn send_cmd(&self, cmd: TransportCmd) -> bool {
+        let mut cmds = self.cmds.lock().unwrap();
         if self.stopped.load(Ordering::Acquire) {
-            return;
+            return false;
         }
-        self.cmds.lock().unwrap().push_back(cmd);
+        cmds.push_back(cmd);
+        drop(cmds);
         self.wake();
+        true
     }
 
-    /// Approximate queued outbound bytes (used for room 64 KiB backlog check).
     pub(crate) fn wake(&self) {
         let dummy: u8 = 0;
         let mut scratch: Option<UnitCtx> = None;
@@ -129,7 +160,7 @@ impl Transport {
         // immediately without registering any waiter on `scratch`.
         let _ = unsafe {
             UnitCtx::send_cross(
-                &self.wake_client.0,
+                &self.wake_client.client().0,
                 CrossSend::new(&dummy),
                 0,
                 false,
@@ -178,11 +209,10 @@ fn wait_on_thread(unit: &mut UnitCtx, pending: &mut VecDeque<(Took, usize)>) -> 
 
 fn run_io_loop(
     mut unit: UnitCtx,
-    dialer: Client,
+    dialer: OwnedClient,
     wake_inbox: Inbox,
-    wake_client: Client,
+    wake_client: Arc<OwnedClient>,
     cmds: Arc<Mutex<VecDeque<TransportCmd>>>,
-    handler: TransportHandler,
 ) {
     hirsel_rt_kernel::readiness::Readies::bind(
         unit.port.clone(),
@@ -193,7 +223,7 @@ fn run_io_loop(
     let mut sessions: BTreeMap<u64, SessionIo> = BTreeMap::new();
     let mut inbox_to_session: HashMap<usize, (u64, bool)> = HashMap::new(); // (sid, is_accept)
     let mut send_to_session: HashMap<u32, u64> = HashMap::new();
-    let mut sealing: HashMap<usize, Inbox> = HashMap::new();
+    let mut sealing = Retiring::default();
     let mut pending_takes: VecDeque<(Took, usize)> = VecDeque::new();
     let mut shutting_down = false;
 
@@ -207,7 +237,7 @@ fn run_io_loop(
                     shutting_down = true;
                     break;
                 }
-                TransportCmd::Dial { session } => {
+                TransportCmd::Dial { session, pipe } => {
                     let (back_inbox, back_client) =
                         unit.conn_open(LOCAL_ITEMS, 24, LOCAL_ROOM, 24, &BYTES_ROWS);
                     let (accept_inbox, accept_client) =
@@ -218,7 +248,7 @@ fn run_io_loop(
                     // SAFETY: `dial_flat` holds two initialized `ClientH*` pointers matching `std.wsock.Dial`.
                     let sent = unsafe {
                         UnitCtx::send_cross(
-                            &dialer.0,
+                            &dialer.client().0,
                             CrossSend::new(dial_flat.as_ptr().cast()),
                             0,
                             false,
@@ -238,6 +268,14 @@ fn run_io_loop(
                                     back_inbox,
                                     accept_inbox: Some(accept_inbox),
                                     outbound: VecDeque::new(),
+                                    decoder: ws::Decoder::new(pipe.max),
+                                    pipe,
+                                    remainder: Vec::new(),
+                                    cursor: 0,
+                                    eof: false,
+                                    write_failed: false,
+                                    terminal: false,
+                                    pong_pending: false,
                                     in_flight: None,
                                     read_paused: false,
                                     accepted: false,
@@ -253,36 +291,61 @@ fn run_io_loop(
                                 push_released(&mut pending_takes, unit.drop_client(b));
                                 push_released(&mut pending_takes, unit.drop_client(a));
                             }
-                            begin_seal(&mut unit, accept_inbox, &mut sealing);
-                            begin_seal(&mut unit, back_inbox, &mut sealing);
-                            let code = if matches!(sent, Sent::Full(_)) {
-                                503
-                            } else {
-                                503
-                            };
-                            handler(TransportEvent::DialRefused { session, code });
+                            sealing.seal(&mut unit, accept_inbox, true, Some(pipe.clone()));
+                            sealing.seal(&mut unit, back_inbox, false, Some(pipe.clone()));
+                            pipe.end(End::new(HIRSEL_END_REFUSED, 503), false);
                         }
                         Sent::Waiting(_) => unreachable!("non-blocking dial send"),
                     }
                 }
                 TransportCmd::SendBytes { session, bytes } => {
                     if let Some(sio) = sessions.get_mut(&session) {
-                        if !bytes.is_empty() {
-                            for chunk in bytes.chunks(LOCAL_CHUNK) {
-                                sio.outbound.push_back(chunk.to_vec());
-                            }
-                            pump_outbound(&mut unit, session, sio, &mut send_to_session);
-                        }
+                        sio.outbound.push_back(Outbound {
+                            bytes,
+                            offset: 0,
+                            data: true,
+                        });
+                        drive(
+                            &mut unit,
+                            session,
+                            sio,
+                            &mut send_to_session,
+                            &mut pending_takes,
+                        );
                     }
                 }
                 TransportCmd::ResumeRead { session } => {
                     if let Some(sio) = sessions.get_mut(&session) {
                         sio.read_paused = false;
-                        drain_back_inbox(&mut unit, session, sio, &handler);
+                        drive(
+                            &mut unit,
+                            session,
+                            sio,
+                            &mut send_to_session,
+                            &mut pending_takes,
+                        );
                     }
                 }
                 TransportCmd::CloseSession { session } => {
-                    if let Some(sio) = sessions.remove(&session) {
+                    if let Some(mut sio) = sessions.remove(&session) {
+                        if sio.in_flight.is_none()
+                            && sio.outbound.front().is_none_or(|frame| frame.offset == 0)
+                            && let Ok(bytes) = ws::encode(ws::OP_CLOSE, &1000u16.to_be_bytes())
+                        {
+                            sio.outbound.clear();
+                            sio.outbound.push_back(Outbound {
+                                bytes,
+                                offset: 0,
+                                data: false,
+                            });
+                            pump_outbound(
+                                &mut unit,
+                                session,
+                                &mut sio,
+                                &mut send_to_session,
+                                &mut pending_takes,
+                            );
+                        }
                         cleanup_session(
                             &mut unit,
                             sio,
@@ -314,10 +377,34 @@ fn run_io_loop(
                 &mut send_to_session,
                 &mut sealing,
                 &mut pending_takes,
-                &handler,
             );
         }
-        if progressed {
+        // A failed write terminates even if the peer keeps its return channel.
+        // Earlier close-frame arrivals have now reached their inbox.
+        for (&sid, sio) in sessions.iter_mut().filter(|(_, sio)| sio.write_failed) {
+            sio.write_failed = false;
+            sio.eof = true;
+            drive(
+                &mut unit,
+                sid,
+                sio,
+                &mut send_to_session,
+                &mut pending_takes,
+            );
+        }
+        // End records remain available in the host table. Release the peer
+        // connection immediately, even when the host retains the handle.
+        for (_, sio) in sessions.extract_if(.., |_, sio| sio.terminal) {
+            cleanup_session(
+                &mut unit,
+                sio,
+                &mut inbox_to_session,
+                &mut send_to_session,
+                &mut sealing,
+                &mut pending_takes,
+            );
+        }
+        if progressed || !pending_takes.is_empty() {
             continue;
         }
         // Check if any command arrived while draining.
@@ -336,7 +423,6 @@ fn run_io_loop(
             &mut send_to_session,
             &mut sealing,
             &mut pending_takes,
-            &handler,
         );
     }
 
@@ -351,24 +437,53 @@ fn run_io_loop(
             &mut pending_takes,
         );
     }
-    begin_seal(&mut unit, wake_inbox, &mut sealing);
-    push_released(&mut pending_takes, unit.drop_client(wake_client));
-    push_released(&mut pending_takes, unit.drop_client(dialer));
-    while !sealing.is_empty() {
+    sealing.seal(&mut unit, wake_inbox, false, None);
+    // The wake inbox has no retained pipe. The dialer's release is posted to its Place owner.
+    drop(wake_client);
+    drop(dialer);
+    while !sealing.pending.is_empty() {
         let (took, ident) = wait_on_thread(&mut unit, &mut pending_takes);
         if matches!(took, Took::SealAnswer) {
-            if let Some(inbox) = sealing.remove(&ident) {
-                let (_, rel) = unit.clean(&inbox);
-                push_released(&mut pending_takes, rel);
-            }
+            sealing.clean(&mut unit, ident, &mut pending_takes);
         }
     }
 }
 
-fn begin_seal(unit: &mut UnitCtx, inbox: Inbox, sealing: &mut HashMap<usize, Inbox>) {
-    let key = Arc::as_ptr(&inbox.0) as usize;
-    unit.seal(&inbox);
-    sealing.insert(key, inbox);
+#[derive(Default)]
+struct Retiring {
+    pending: HashMap<usize, (Inbox, bool)>,
+    retained: HashMap<usize, (Inbox, Arc<Pipe>)>,
+}
+
+impl Retiring {
+    fn seal(&mut self, unit: &mut UnitCtx, inbox: Inbox, accept: bool, pipe: Option<Arc<Pipe>>) {
+        let key = Arc::as_ptr(&inbox.0) as usize;
+        if let Some(pipe) = pipe {
+            self.retained.insert(key, (Inbox(inbox.0.clone()), pipe));
+        }
+        unit.seal(&inbox);
+        self.pending.insert(key, (inbox, accept));
+    }
+
+    fn clean(&mut self, unit: &mut UnitCtx, key: usize, pending: &mut VecDeque<(Took, usize)>) {
+        let Some((inbox, accept)) = self.pending.remove(&key) else {
+            return;
+        };
+        if accept {
+            while inbox
+                .receive_cross(|_, flat, _, _| {
+                    // SAFETY: a queued Accepted transfers its client to this reader.
+                    let client =
+                        unsafe { ClientH::take(flat.cast::<*mut ClientH>().read_unaligned()) };
+                    push_released(pending, unit.drop_client(client));
+                    Ok::<(), ()>(())
+                })
+                .is_some()
+            {}
+        }
+        let (_, released) = unit.clean(&inbox);
+        push_released(pending, released);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,16 +496,15 @@ fn handle_took(
     sessions: &mut BTreeMap<u64, SessionIo>,
     inbox_to_session: &mut HashMap<usize, (u64, bool)>,
     send_to_session: &mut HashMap<u32, u64>,
-    sealing: &mut HashMap<usize, Inbox>,
+    sealing: &mut Retiring,
     pending_takes: &mut VecDeque<(Took, usize)>,
-    handler: &TransportHandler,
 ) {
     match took {
         Took::SealAnswer => {
-            if let Some(inbox) = sealing.remove(&ident) {
-                let (_, rel) = unit.clean(&inbox);
-                push_released(pending_takes, rel);
-            }
+            sealing.clean(unit, ident, pending_takes);
+        }
+        Took::LastRelease => {
+            sealing.retained.remove(&ident);
         }
         Took::Item => {
             let conn = ident;
@@ -430,20 +544,21 @@ fn handle_took(
                         if let Some(sio) = sessions.get_mut(&sid) {
                             sio.to_place = Some(to_client);
                             sio.accepted = true;
+                            sio.pipe.connected();
                             if let Some(acc) = sio.accept_inbox.take() {
                                 let acc_key = Arc::as_ptr(&acc.0) as usize;
                                 inbox_to_session.remove(&acc_key);
-                                begin_seal(unit, acc, sealing);
+                                sealing.seal(unit, acc, true, Some(sio.pipe.clone()));
                             }
-                            handler(TransportEvent::DialAccepted { session: sid });
-                            pump_outbound(unit, sid, sio, send_to_session);
-                            drain_back_inbox(unit, sid, sio, handler);
+                            drive(unit, sid, sio, send_to_session, pending_takes);
                         } else {
                             push_released(pending_takes, unit.drop_client(to_client));
                         }
                     } else {
                         push_released(pending_takes, unit.drop_client(to_client));
                         if let Some(sio) = sessions.remove(&sid) {
+                            sio.pipe
+                                .end(End::new(HIRSEL_END_REFUSED, u32::from(code)), false);
                             cleanup_session(
                                 unit,
                                 sio,
@@ -453,11 +568,10 @@ fn handle_took(
                                 pending_takes,
                             );
                         }
-                        handler(TransportEvent::DialRefused { session: sid, code });
                     }
                 }
             } else if let Some(sio) = sessions.get_mut(&sid) {
-                drain_back_inbox(unit, sid, sio, handler);
+                drive(unit, sid, sio, send_to_session, pending_takes);
             }
         }
         Took::Close => {
@@ -467,28 +581,8 @@ fn handle_took(
             };
             if is_accept {
                 let not_accepted = sessions.get(&sid).is_some_and(|s| !s.accepted);
-                if not_accepted {
-                    if let Some(sio) = sessions.remove(&sid) {
-                        cleanup_session(
-                            unit,
-                            sio,
-                            inbox_to_session,
-                            send_to_session,
-                            sealing,
-                            pending_takes,
-                        );
-                    }
-                    handler(TransportEvent::DialRefused {
-                        session: sid,
-                        code: 503,
-                    });
-                }
-            } else {
-                if let Some(sio) = sessions.get_mut(&sid) {
-                    sio.read_paused = false;
-                    drain_back_inbox(unit, sid, sio, handler);
-                }
-                if let Some(sio) = sessions.remove(&sid) {
+                if not_accepted && let Some(sio) = sessions.remove(&sid) {
+                    sio.pipe.end(End::new(HIRSEL_END_REFUSED, 503), false);
                     cleanup_session(
                         unit,
                         sio,
@@ -498,22 +592,27 @@ fn handle_took(
                         pending_takes,
                     );
                 }
-                handler(TransportEvent::PeerClosed { session: sid });
+            } else if let Some(sio) = sessions.get_mut(&sid) {
+                sio.eof = true;
+                drive(unit, sid, sio, send_to_session, pending_takes);
             }
         }
         Took::Accepted(id) => {
             if let Some(sid) = send_to_session.remove(&id) {
                 if let Some(sio) = sessions.get_mut(&sid) {
                     sio.in_flight = None;
-                    pump_outbound(unit, sid, sio, send_to_session);
+                    drive(unit, sid, sio, send_to_session, pending_takes);
                 }
             }
         }
         Took::Closed(id) => {
+            // A rejected crossing has an empty ledger value even after hangup.
+            drop(unit.closed_value(id));
             if let Some(sid) = send_to_session.remove(&id) {
                 if let Some(sio) = sessions.get_mut(&sid) {
                     sio.in_flight = None;
-                    sio.outbound.clear();
+                    sio.fail_write(unit, pending_takes);
+                    drive(unit, sid, sio, send_to_session, pending_takes);
                 }
             }
         }
@@ -521,36 +620,103 @@ fn handle_took(
     }
 }
 
-fn drain_back_inbox(unit: &mut UnitCtx, sid: u64, sio: &mut SessionIo, handler: &TransportHandler) {
-    let _ = unit;
-    while !sio.read_paused {
-        let mut chunk: Option<Vec<u8>> = None;
-        let received = sio.back_inbox.receive_cross(|_, flat, content, _| {
-            // SAFETY: `Bytes` has `[ptr, len, cap]` at offsets 0, 8, 16; `content` starts its bytes.
-            unsafe {
-                let len = flat.add(8).cast::<u64>().read_unaligned() as usize;
-                let data = if len == 0 {
-                    Vec::new()
-                } else {
-                    std::slice::from_raw_parts(content, len).to_vec()
-                };
-                chunk = Some(data);
-            }
-            Ok::<(), ()>(())
-        });
-        if received.is_none() {
-            break;
+impl SessionIo {
+    fn fail_write(&mut self, unit: &mut UnitCtx, pending_takes: &mut VecDeque<(Took, usize)>) {
+        self.outbound.clear();
+        self.pong_pending = false;
+        self.pipe.close_writer();
+        self.write_failed = true;
+        if let Some(client) = self.to_place.take() {
+            push_released(pending_takes, unit.drop_client(client));
         }
-        if let Some(bytes) = chunk {
-            if !bytes.is_empty() {
-                let pause = handler(TransportEvent::InboundBytes {
-                    session: sid,
-                    bytes,
-                });
-                if pause {
-                    sio.read_paused = true;
-                    break;
+    }
+}
+
+fn drive(
+    unit: &mut UnitCtx,
+    sid: u64,
+    sio: &mut SessionIo,
+    sends: &mut HashMap<u32, u64>,
+    pending_takes: &mut VecDeque<(Took, usize)>,
+) {
+    if !sio.accepted || sio.terminal {
+        return;
+    }
+    loop {
+        pump_outbound(unit, sid, sio, sends, pending_takes);
+        if sio.read_paused || sio.pong_pending || sio.terminal {
+            return;
+        }
+        if sio.cursor == sio.remainder.len() {
+            sio.remainder.clear();
+            sio.cursor = 0;
+            let received = sio.back_inbox.receive_cross(|_, flat, content, _| {
+                // SAFETY: the crossing row describes a Bytes value with its length at offset 8.
+                let len = unsafe { flat.add(8).cast::<u64>().read_unaligned() } as usize;
+                if len > LOCAL_CHUNK {
+                    return Err(1009u16);
                 }
+                if len != 0 {
+                    sio.remainder.try_reserve_exact(len).map_err(|_| 1011u16)?;
+                    // SAFETY: the connection owns len bytes for this receive.
+                    sio.remainder
+                        .extend_from_slice(unsafe { std::slice::from_raw_parts(content, len) });
+                }
+                Ok(())
+            });
+            match received {
+                None => {
+                    if sio.eof {
+                        sio.pipe.end(End::new(HIRSEL_END_PEER, 1006), false);
+                        sio.terminal = true;
+                    }
+                    return;
+                }
+                Some(Err(code)) => {
+                    sio.pipe
+                        .end(End::new(HIRSEL_END_PROTOCOL, u32::from(code)), false);
+                    sio.terminal = true;
+                    return;
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+        let mut input = &sio.remainder[sio.cursor..];
+        let event = sio.decoder.next(&mut input);
+        sio.cursor = sio.remainder.len() - input.len();
+        match event {
+            Ok(None) => {}
+            Ok(Some(ws::Event::Binary(bytes))) => {
+                sio.pipe.stage(bytes);
+                sio.read_paused = true;
+            }
+            Ok(Some(ws::Event::Ping(_))) if sio.to_place.is_none() => {}
+            Ok(Some(ws::Event::Ping(payload))) => match ws::encode(ws::OP_PONG, &payload) {
+                Ok(bytes) => {
+                    sio.pong_pending = true;
+                    sio.outbound.push_back(Outbound {
+                        bytes,
+                        offset: 0,
+                        data: false,
+                    });
+                }
+                Err(()) => {
+                    sio.pipe.end(End::new(HIRSEL_END_PROTOCOL, 1011), false);
+                    sio.terminal = true;
+                }
+            },
+            Ok(Some(ws::Event::Close(code, reason))) => {
+                let mut end = End::new(HIRSEL_END_PEER, code.into());
+                if !reason.is_empty() {
+                    end.reason = Some(reason.into());
+                }
+                sio.pipe.end(end, false);
+                sio.terminal = true;
+            }
+            Err(code) => {
+                sio.pipe
+                    .end(End::new(HIRSEL_END_PROTOCOL, code.into()), false);
+                sio.terminal = true;
             }
         }
     }
@@ -560,42 +726,52 @@ fn pump_outbound(
     unit: &mut UnitCtx,
     sid: u64,
     sio: &mut SessionIo,
-    send_to_session: &mut HashMap<u32, u64>,
+    sends: &mut HashMap<u32, u64>,
+    pending_takes: &mut VecDeque<(Took, usize)>,
 ) {
     if sio.in_flight.is_some() {
         return;
     }
-    let Some(to) = sio.to_place.as_ref() else {
+    let Some(to) = &sio.to_place else {
         return;
     };
-    while let Some(chunk) = sio.outbound.pop_front() {
-        let boxed = chunk.into_boxed_slice();
-        let len = boxed.len() as u64;
-        let carrier = Box::new([boxed.as_ptr() as u64, len, len]);
-        let charge = round8(len);
-        // SAFETY: `carrier` and `boxed` stay pinned in `InFlightSend` if `Sent::Waiting`.
+    while let Some(frame) = sio.outbound.front_mut() {
+        if frame.offset == frame.bytes.len() {
+            if frame.data {
+                sio.pipe.sent();
+            } else {
+                sio.pong_pending = false;
+            }
+            sio.outbound.pop_front();
+            continue;
+        }
+        let chunk = &frame.bytes[frame.offset..];
+        let len = chunk.len().min(LOCAL_CHUNK);
+        let carrier = Box::new([chunk.as_ptr() as u64, len as u64, len as u64]);
+        // SAFETY: the outbound frame owns this allocation until completion or withdrawal.
         let sent = unsafe {
             UnitCtx::send_cross(
                 &to.0,
                 CrossSend::new(carrier.as_ptr().cast()),
-                charge,
+                round8(len as u64),
                 true,
                 || unit,
             )
         };
+        frame.offset += len;
         match sent {
             Sent::Accepted => {}
             Sent::Waiting(send_id) => {
-                send_to_session.insert(send_id, sid);
+                sends.insert(send_id, sid);
                 sio.in_flight = Some(InFlightSend {
                     send_id,
-                    _chunk: boxed,
                     _carrier: carrier,
                 });
                 return;
             }
             Sent::Closed(_) | Sent::Full(_) | Sent::Bounds => {
-                sio.outbound.clear();
+                // Synchronous rejection returns the value directly. Only a waiting send has a settlement ID.
+                sio.fail_write(unit, pending_takes);
                 return;
             }
         }
@@ -607,7 +783,7 @@ fn cleanup_session(
     mut sio: SessionIo,
     inbox_to_session: &mut HashMap<usize, (u64, bool)>,
     send_to_session: &mut HashMap<u32, u64>,
-    sealing: &mut HashMap<usize, Inbox>,
+    sealing: &mut Retiring,
     pending_takes: &mut VecDeque<(Took, usize)>,
 ) {
     if let Some(inflight) = sio.in_flight.take() {
@@ -622,195 +798,9 @@ fn cleanup_session(
     if let Some(acc) = sio.accept_inbox.take() {
         let k = Arc::as_ptr(&acc.0) as usize;
         inbox_to_session.remove(&k);
-        begin_seal(unit, acc, sealing);
+        sealing.seal(unit, acc, true, Some(sio.pipe.clone()));
     }
     let bk = Arc::as_ptr(&sio.back_inbox.0) as usize;
     inbox_to_session.remove(&bk);
-    begin_seal(unit, sio.back_inbox, sealing);
+    sealing.seal(unit, sio.back_inbox, false, Some(sio.pipe));
 }
-
-const DIAL_ROWS: [[u64; 4]; 2] = [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0]];
-
-/// Events produced by [`DialServer::poll_event`].
-pub enum DialServerEvent {
-    /// New session connection accepted (`conn_id`).
-    Connected(usize),
-    /// Raw bytes received from `conn_id`.
-    Bytes(usize, Vec<u8>),
-    /// Peer closed `conn_id`.
-    Closed(usize),
-    /// Dialer client dropped; server should shut down.
-    DialerClosed,
-}
-
-/// Minimal in-process `Dial` server over `UnitCtx::unfunded()` for harness fixtures
-/// that emulate a Hirsel runner place without linking `units`/`units_lang` directly.
-pub struct DialServer {
-    unit: UnitCtx,
-    dial_inbox: Inbox,
-    dial_key: usize,
-    sessions: HashMap<usize, (Inbox, Client)>,
-    sealing: HashMap<usize, Inbox>,
-    pending: VecDeque<(Took, usize)>,
-}
-
-impl DialServer {
-    /// Open `Inbox[Dial]` and offer its client to `launch::maybe_capture_dialer`.
-    pub fn bind_and_capture() -> Self {
-        let mut unit = UnitCtx::unfunded();
-        hirsel_rt_kernel::readiness::Readies::bind(
-            unit.port.clone(),
-            hirsel_rt_kernel::unit::UnitKey::NONE,
-            None,
-        );
-        let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
-        super::launch::maybe_capture_dialer(&dial_client);
-        let mut pending = VecDeque::new();
-        push_released(&mut pending, unit.drop_client(dial_client));
-        let dial_key = Arc::as_ptr(&dial_inbox.0) as usize;
-        Self {
-            unit,
-            dial_inbox,
-            dial_key,
-            sessions: HashMap::new(),
-            sealing: HashMap::new(),
-            pending,
-        }
-    }
-
-    /// Block until the next server event arrives.
-    pub fn next_event(&mut self) -> DialServerEvent {
-        loop {
-            let (took, ident) = wait_on_thread(&mut self.unit, &mut self.pending);
-            match took {
-                Took::SealAnswer => {
-                    if let Some(inbox) = self.sealing.remove(&ident) {
-                        let (_, rel) = self.unit.clean(&inbox);
-                        push_released(&mut self.pending, rel);
-                    }
-                }
-                Took::Close if ident == self.dial_key => return DialServerEvent::DialerClosed,
-                Took::Close => {
-                    if let Some((inbox, out_c)) = self.sessions.remove(&ident) {
-                        push_released(&mut self.pending, self.unit.drop_client(out_c));
-                        begin_seal(&mut self.unit, inbox, &mut self.sealing);
-                        return DialServerEvent::Closed(ident);
-                    }
-                }
-                Took::Item if ident == self.dial_key => {
-                    let mut pair: Option<(Client, Client)> = None;
-                    let _ = self.dial_inbox.receive_cross(|_, flat, _, _| {
-                        // SAFETY: `Dial` holds `[back: *mut ClientH, accept: *mut ClientH]`.
-                        unsafe {
-                            let back = ClientH::take(flat.cast::<*mut ClientH>().read_unaligned());
-                            let acc =
-                                ClientH::take(flat.add(8).cast::<*mut ClientH>().read_unaligned());
-                            pair = Some((back, acc));
-                        }
-                        Ok::<(), ()>(())
-                    });
-                    if let Some((back, acc)) = pair {
-                        let (to_inbox, to_client) =
-                            self.unit.conn_open(8, 24, 65536, 24, &BYTES_ROWS);
-                        let to_key = Arc::as_ptr(&to_inbox.0) as usize;
-                        let to_ptr = ClientH::publish(to_client);
-                        let mut acc_flat = [0u8; 16];
-                        // SAFETY: `Accepted` layout: `to` @ 0, `code` @ 8.
-                        unsafe {
-                            acc_flat
-                                .as_mut_ptr()
-                                .cast::<*mut ClientH>()
-                                .write_unaligned(to_ptr);
-                            acc_flat
-                                .as_mut_ptr()
-                                .add(8)
-                                .cast::<u16>()
-                                .write_unaligned(101);
-                            let _ = UnitCtx::send_cross(
-                                &acc.0,
-                                CrossSend::new(acc_flat.as_ptr()),
-                                0,
-                                false,
-                                || &mut self.unit,
-                            );
-                        }
-                        push_released(&mut self.pending, self.unit.drop_client(acc));
-                        self.sessions.insert(to_key, (to_inbox, back));
-                        return DialServerEvent::Connected(to_key);
-                    }
-                }
-                Took::Item => {
-                    let mut buf = Vec::new();
-                    if let Some((inbox, _)) = self.sessions.get(&ident) {
-                        while inbox
-                            .receive_cross(|_, flat, content, _| {
-                                // SAFETY: `Bytes` flat header + `content`.
-                                unsafe {
-                                    let len = flat.add(8).cast::<u64>().read_unaligned() as usize;
-                                    if len > 0 {
-                                        buf.extend_from_slice(std::slice::from_raw_parts(
-                                            content, len,
-                                        ));
-                                    }
-                                }
-                                Ok::<(), ()>(())
-                            })
-                            .is_some()
-                        {}
-                    }
-                    if !buf.is_empty() {
-                        return DialServerEvent::Bytes(ident, buf);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Send raw bytes back to `conn_id`.
-    pub fn send_bytes(&mut self, conn_id: usize, raw: &[u8]) {
-        let Some((_, out_c)) = self.sessions.get(&conn_id) else {
-            return;
-        };
-        let out_c = out_c.clone_client();
-        let len = raw.len() as u64;
-        let carrier = [raw.as_ptr() as u64, len, len];
-        let charge = round8(len);
-        // SAFETY: non-blocking send keeps `carrier` and `raw` pinned.
-        let _ = unsafe {
-            UnitCtx::send_cross(
-                &out_c.0,
-                CrossSend::new(carrier.as_ptr().cast()),
-                charge,
-                false,
-                || &mut self.unit,
-            )
-        };
-        push_released(&mut self.pending, self.unit.drop_client(out_c));
-    }
-
-    /// Seal and drain all inboxes cleanly before returning from the place worker.
-    pub fn shutdown(mut self) {
-        for (_, (inbox, out_c)) in self.sessions.drain() {
-            push_released(&mut self.pending, self.unit.drop_client(out_c));
-            begin_seal(&mut self.unit, inbox, &mut self.sealing);
-        }
-        begin_seal(&mut self.unit, self.dial_inbox, &mut self.sealing);
-        while !self.sealing.is_empty() {
-            let (t, k) = wait_on_thread(&mut self.unit, &mut self.pending);
-            if matches!(t, Took::SealAnswer) {
-                if let Some(inbox) = self.sealing.remove(&k) {
-                    let (_, rel) = self.unit.clean(&inbox);
-                    push_released(&mut self.pending, rel);
-                }
-            }
-        }
-    }
-}
-
-use hirsel_rt_kernel::unit::ledger::{
-    Took, UnitCtx,
-    conn::{Client, Inbox, Sent},
-};
-
-use hirsel_rt_kernel::unit::packing::CrossSend;

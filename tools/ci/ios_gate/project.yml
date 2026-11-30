@@ -4,6 +4,8 @@ options:
     iOS: "26.0"
     macOS: "26.0"
 packages:
+  Kernel:
+    path: KERNEL_PACKAGE
   SimGate:
     path: SimGate
 targets:
@@ -22,7 +24,9 @@ targets:
     type: bundle.unit-test
     platform: [iOS, macOS]
     sources:
+      - Feature.swift
       - Tests.swift
+      - client_corpus_peer.swift
       - client_room_playout.swift
       - path: client-room-playout.json
         buildPhase: resources
@@ -30,13 +34,14 @@ targets:
       - AbiTests.h
       - Workers.c
       - TLSTests.swift
-      - SimGate/Tests/SimGateTests
       - path: SimGate/projection.json
         buildPhase: resources
       - path: TLS
         buildPhase: resources
     dependencies:
       - target: GateHost_${platform}
+      - package: Kernel
+        product: HirselObservable
       - package: SimGate
     settings:
       base:

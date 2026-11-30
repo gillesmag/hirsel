@@ -36,6 +36,7 @@ PACKAGE = '''pkg_v1.Package(
 
 
 def export(compiler, package, output):
+    output.mkdir(parents=True, exist_ok=True)
     filename, package_name = PACKAGES[package]
     source = (HERE / filename).read_text()
     if package == "SimGateAlternate":
@@ -67,9 +68,11 @@ def export(compiler, package, output):
         subprocess.run(
             [compiler, "sdk", "swift", app, "--libraries", libraries,
              "--store", workspace / "compiler-store", '--set', 'build.root_limit=1073741824',
-             "-o", output],
+             "-o", output / package],
             check=True,
         )
+    kernel, = output.glob("hirsel-client-*")
+    (output / "kernel-name").write_text(kernel.name)
 
 
 def main():

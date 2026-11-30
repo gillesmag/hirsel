@@ -74,7 +74,38 @@ fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Byte
     })
 }
 
+fn swift_connect(mut _tx: store.Tx, _h: Handles, caller: runner.Caller, _id: runner.SessionId) ->
+    Result[(), runner.ConnectRefusal] {
+    if caller.subject == b"deny" { Error(Denied) } else { Ok(()) }
+}
+
+fn swift_events(_tx: store.Tx, h: Handles, caller: runner.Caller, take topic: u8) ->
+    Result[runner.Access[()], Capacity] {
+    if caller.subject != b"allow" || topic != 7u8 {
+        return Ok(Deny)
+    }
+    Ok(Allow(runner.table_answer("counter", h.counter, Included(1u64), Included(1u64))?))
+}
+
+fn swift_feed() -> runner.Feed[Handles, u8, (), u8] {
+    runner.feed(code.describe(swift_events), std.codec.of_u8())
+}
+
+fn swift_emit(mut tx: runner.EventTx, h: Handles, _caller: runner.Caller, take value: u64) ->
+    Result[u64, ()] {
+    runner.with_rows(mut tx, scoped fn(mut writer: store.Tx) {
+        result.unwrap(store.put(mut writer, h.counter, 1u64, value))
+    })
+    result.unwrap(runner.emit(mut tx, swift_feed(), 7u8, 65u8))
+    result.unwrap(runner.emit(mut tx, swift_feed(), 7u8, 65u8))
+    Ok(value)
+}
+
 fn place(mut registry: runner.Registry[Net, Handles]) -> Result[(), runner.RegisterError] {
+    runner.on_connect(mut registry, code.describe(swift_connect), 65536u64, runner.DEFAULT_STEPS)?
+    runner.event(mut registry, swift_feed(), slots()?, 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(mut registry, code.describe(swift_emit), runner.EventLimits(
+        count: 2u32, byte_count: 8192u64), 131072u64, runner.DEFAULT_STEPS)?
     runner.compute(mut registry, code.describe(answer), 1024u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut registry, code.describe(handshake), 1048576u64, runner.DEFAULT_STEPS)?
@@ -89,6 +120,10 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
 }
 
 fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+    if credential == b"allow" || credential == b"deny" || list.len(credential) > runner.SUBJECT_MAX {
+        return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
+            expires_at_ms: None))
+    }
     ingress_fixture.caller((), credential)
 }
 

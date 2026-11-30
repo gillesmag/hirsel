@@ -1,27 +1,21 @@
 //! Rust fixture for the native C, ASan and refusing-allocator ABI checks.
-use hirsel_core_ids::embed::{HEADER_V1, manifest_fingerprint};
+use hirsel_core_ids::embed::{HEADER_V2, manifest_fingerprint};
 use hirsel_core_rt::embed::EmbedProgram;
 use hirsel_core_rt::embed::abi::*;
-use hirsel_core_rt::embed::codec::Caller;
-use hirsel_core_rt::embed::codec::Entry;
-use hirsel_core_rt::embed::codec::Frame;
-use hirsel_core_rt::embed::codec::KeyedDone;
-use hirsel_core_rt::embed::codec::Outcome;
-use hirsel_core_rt::embed::dial::DialServer;
-use hirsel_core_rt::embed::dial::DialServerEvent;
+use hirsel_core_rt::embed::dial::server::{DialServer, DialServerEvent};
 use hirsel_core_rt::embed::ws;
 use hirsel_core_rt::entry::DIR;
 use hirsel_core_rt::entry::PROCESS;
-use hirsel_core_rt::run_stop;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
 use std::{
     collections::HashMap,
     ptr,
-    sync::atomic::{AtomicI32, Ordering},
-    thread,
-    time::Duration,
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicI32, Ordering},
+    },
 };
 
 const FIXTURE_MANIFEST: &[u8] = br#"{"version":2,"launch":{"digest":[],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[]},"tables":[],"entries":[{"module":["app"],"name":"echo","kind":"transact","recovery":"recovered","identity":[1,2,3],"revision":[],"args_fp":"101","result_fp":"202","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]}]}"#;
@@ -38,7 +32,11 @@ static PARAMS: &[Requirement] = &[
 ];
 static PARAM_NAMES: &[&str] = &["store", "process"];
 
-// 0 = normal echo, 1 = spontaneous RunStop after 40ms, 2 = refuse capacity
+// Modes select echo, spontaneous end, capacity refusal, stalled dial, and protocol replies.
+static PEER_RELEASED: Mutex<bool> = Mutex::new(false);
+static PEER_WAKE: Condvar = Condvar::new();
+static STOP_ENTERED: Mutex<bool> = Mutex::new(false);
+static STOP_WAKE: Condvar = Condvar::new();
 static FIXTURE_MODE: AtomicI32 = AtomicI32::new(0);
 
 fn emit_bytes(ctx: *const Context, data: &[u8]) {
@@ -111,12 +109,33 @@ fn pop_masked_client_ws(buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
     Some((opcode, payload))
 }
 
+unsafe extern "C" fn foreign_call(_args: *mut u64) -> u64 {
+    *STOP_ENTERED.lock().unwrap() = true;
+    STOP_WAKE.notify_all();
+    drop(
+        PEER_WAKE
+            .wait_while(PEER_RELEASED.lock().unwrap(), |released| !*released)
+            .unwrap(),
+    );
+    42
+}
+
 unsafe extern "C" fn fixture_entry(
     ctx: *mut Context,
-    cfg: *const Config,
+    _cfg: *const Config,
     _res: *mut MainResult,
 ) -> u8 {
     let mode = FIXTURE_MODE.load(Ordering::Acquire);
+    if mode == 7 || mode == 8 {
+        while !hirsel_rt_kernel::run_stop::is_ended() {
+            if mode == 7 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+            }
+        }
+        hirsel_rt_kernel::run_stop::leave_on_ended();
+    }
     if mode == 2 {
         let mut out = vec![4u8];
         out.extend_from_slice(&4_000_000u64.to_le_bytes());
@@ -127,23 +146,64 @@ unsafe extern "C" fn fixture_entry(
 
     emit_bytes(ctx, &[1u8]);
     let mut server = DialServer::bind_and_capture();
-    emit_bytes(ctx, &[2u8]);
+    if mode == 9 {
+        server.accept_code = 503;
+    }
+    let mut ready = vec![2];
+    let max: u64 = if mode == 14 { 1024 } else { 524288 };
+    ready.extend_from_slice(&max.to_le_bytes());
+    emit_bytes(ctx, &ready);
 
+    if mode == 10 {
+        let mut args = [0];
+        let mut result = 0;
+        // SAFETY: the Foreign program starts a helper pool; both words live through settlement.
+        let status = unsafe {
+            hirsel_core_rt::foreign::hirsel_core_foreign_wait(
+                ctx,
+                foreign_call,
+                args.as_mut_ptr(),
+                0,
+                &mut result,
+                0,
+            )
+        };
+        assert_eq!((status, result), (0, 42));
+    }
+    if mode == 1 || mode == 3 {
+        drop(
+            PEER_WAKE
+                .wait_while(PEER_RELEASED.lock().unwrap(), |released| !*released)
+                .unwrap(),
+        );
+    }
     if mode == 1 {
-        thread::sleep(Duration::from_millis(40));
         hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
             b"AsanFault",
         ));
     }
 
     let mut bufs: HashMap<usize, Vec<u8>> = HashMap::new();
-    let mut version = 1u64;
 
     loop {
         match server.next_event() {
             DialServerEvent::DialerClosed => break,
             DialServerEvent::Connected(id) => {
-                bufs.insert(id, Vec::new());
+                if mode == 11 {
+                    // Leave a staged binary message ahead of the exact Close, then seal the write side.
+                    server.disconnect(id, &[0x82, 1, 42, 0x88, 2, 0x11, 0x33]);
+                } else if mode == 15 {
+                    if let Some(stalled) = server.stalled_reader.take() {
+                        // The host queued this second dial after its max-size send. The IO
+                        // worker already filled the first inbox and registered the waiting tail.
+                        server.disconnect(stalled, &[]);
+                    } else {
+                        server.stalled_reader = Some(id);
+                        server.send_bytes(id, &[0x82, 1, 42, 0x88, 2, 0x11, 0x33]);
+                    }
+                } else {
+                    bufs.insert(id, Vec::new());
+                }
             }
             DialServerEvent::Closed(id) => {
                 bufs.remove(&id);
@@ -158,79 +218,39 @@ unsafe extern "C" fn fixture_entry(
                                 .push(encode_server_ws_frame(ws::OP_CLOSE, &1000u16.to_be_bytes()));
                             continue;
                         }
+                        if opcode == ws::OP_PONG && mode == 4 {
+                            assert_eq!(payload, b"p");
+                            replies.push(encode_server_ws_frame(ws::OP_CLOSE, &[0x11, 0x33, b'x']));
+                        }
                         if opcode != ws::OP_BINARY {
                             continue;
                         }
-                        let Ok(frame) = Frame::decode(&payload) else {
-                            continue;
-                        };
-                        match frame {
-                            Frame::Hello(_, wants, _) => {
-                                // SAFETY: `cfg.launch` lives through the run.
-                                let target = unsafe { (*(*cfg).launch).target().to_owned() };
-                                let welcome = Frame::Welcome {
-                                    caller: Caller {
-                                        issuer: 1,
-                                        subject: vec![1, 2],
-                                    },
-                                    epoch: 1,
-                                    grant: hirsel_core_rt::embed::codec::CallCredit {
-                                        calls: 5,
-                                        byte_count: 262144,
-                                        share_calls: 5,
-                                        share_bytes: 262144,
-                                    },
-                                    frame_max: 262144,
-                                    budget: version,
-                                    digest: vec![],
-                                    target,
-                                    n_place: 16 << 20,
-                                    now_ms: 262_144,
-                                    retention_ms: 60_000,
-                                };
-                                replies
-                                    .push(encode_server_ws_frame(ws::OP_BINARY, &welcome.encode()));
-                                for i in 0..wants.len() {
-                                    let placed = Frame::Placed(Entry::Ready(i as u32));
-                                    replies.push(encode_server_ws_frame(
-                                        ws::OP_BINARY,
-                                        &placed.encode(),
-                                    ));
-                                }
+                        match mode {
+                            4 => {
+                                replies.push(vec![2, 1, b'a', 0x89, 1, b'p', 0x80, 1, b'b']);
                             }
-                            Frame::Call(mut calls, local) => {
-                                assert!(local.is_empty() && calls.len() == 1);
-                                let item = calls.pop().unwrap();
-                                let (stream, p, args) = (item.stream, item.p, item.arg);
-                                version += 1;
-                                let o = Outcome::Returned(args);
-                                let raw = o.encode_bytes();
-                                let batch = Frame::Batch {
-                                    version,
-                                    groups: vec![],
-                                    outcomes: vec![KeyedDone {
-                                        stream,
-                                        p,
-                                        outcome: o,
-                                        raw_outcome: raw,
-                                    }],
-                                    local: vec![],
-                                };
-                                replies
-                                    .push(encode_server_ws_frame(ws::OP_BINARY, &batch.encode()));
-                            }
-                            _ => {}
+                            5 => replies.push(vec![0x82, 127, 0, 0, 0, 0, 0, 8, 0, 1]),
+                            6 => replies.push(vec![0x80, 0]),
+                            12 => replies.push(vec![0x81, 0]),
+                            13 => replies.push(vec![0x88, 3, 3, 232, 0xff]),
+                            17 => replies.push(vec![0x82, 126, 0, 125]),
+                            18 => replies.push(vec![0x82, 127, 0, 0, 0, 0, 0, 0, 255, 255]),
+                            3 => {}
+                            _ => replies.push(encode_server_ws_frame(ws::OP_BINARY, &payload)),
                         }
                     }
                 }
                 for raw in replies {
-                    server.send_bytes(id, &raw);
+                    for chunk in raw.chunks(16384) {
+                        server.send_bytes(id, chunk);
+                    }
                 }
             }
         }
     }
 
     server.shutdown();
+
     0
 }
 
@@ -251,12 +271,48 @@ static PROGRAM: EmbedProgram = EmbedProgram {
 #[unsafe(no_mangle)]
 pub extern "C" fn embed_abi_fixture_init() {
     hirsel_core_rt::embed::register_program(&PROGRAM);
-    let _ = hirsel_embed_v1_abi();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn embed_abi_fixture_set_mode(mode: i32) {
+    static FOREIGN: EmbedProgram = EmbedProgram {
+        foreign_waits: true,
+        parameters: &[
+            Requirement {
+                kind: DIR,
+                index: 0,
+            },
+            Requirement {
+                kind: PROCESS,
+                index: 0,
+            },
+            Requirement {
+                kind: hirsel_core_rt::entry::FOREIGN,
+                index: 0,
+            },
+        ],
+        parameter_names: &["store", "process", "foreign"],
+        ..PROGRAM
+    };
+    hirsel_core_rt::embed::register_program(if mode == 10 { &FOREIGN } else { &PROGRAM });
+    *STOP_ENTERED.lock().unwrap() = false;
+    *PEER_RELEASED.lock().unwrap() = false;
     FIXTURE_MODE.store(mode, Ordering::Release);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embed_abi_fixture_release_peer() {
+    *PEER_RELEASED.lock().unwrap() = true;
+    PEER_WAKE.notify_all();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embed_abi_fixture_wait_for_stop() {
+    drop(
+        STOP_WAKE
+            .wait_while(STOP_ENTERED.lock().unwrap(), |entered| !*entered)
+            .unwrap(),
+    );
 }
 
 /// # Safety
@@ -272,7 +328,7 @@ pub unsafe extern "C" fn embed_abi_fixture_manifest_fp(out_32: *mut u8) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn embed_abi_fixture_header() -> HirselBytes {
-    HirselBytes::from_slice(HEADER_V1.as_bytes())
+    HirselBytes::from_slice(HEADER_V2.as_bytes())
 }
 
 #[unsafe(no_mangle)]
@@ -287,18 +343,24 @@ pub extern "C" fn embed_abi_fixture_discriminants(visit: extern "C" fn(HirselByt
         HIRSEL_ABI_MISMATCH,
         HIRSEL_REFUSED,
         HIRSEL_STOPPED,
-        HIRSEL_UNKNOWN_ENTRY,
-        HIRSEL_BUSY,
         HIRSEL_ALREADY_RUNNING,
-        HIRSEL_ID_IN_USE,
-        HIRSEL_DEFERRED,
-        HIRSEL_NOT_LIVE,
+        HIRSEL_AGAIN,
+        HIRSEL_TOO_SMALL,
+        HIRSEL_TOO_LARGE,
+        HIRSEL_ENDED,
+        HIRSEL_TIMEOUT,
         HIRSEL_FULL,
         HIRSEL_HOST_MEMORY,
-        HIRSEL_OVER_BOUND,
         HIRSEL_END_STOPPED,
-        HIRSEL_END_REFUSED,
         HIRSEL_END_PLACE_FAILED,
         HIRSEL_END_RUN_STOP,
+        HIRSEL_END_HANGUP,
+        HIRSEL_END_REFUSED,
+        HIRSEL_END_PEER,
+        HIRSEL_END_PROTOCOL,
+        HIRSEL_READY_RECV,
+        HIRSEL_READY_SEND,
+        HIRSEL_READY_END,
+        HIRSEL_READY_OPEN,
     );
 }

@@ -118,7 +118,9 @@ def swift_check(root, compiler, runtime, swift, corpus):
         sources.mkdir(parents=True)
         tests = root / 'core/programs/runner/tests'
         (sources / 'Corpus.swift').write_bytes((tests / 'client_corpus_swift.swift').read_bytes())
+        (sources / 'Peer.swift').write_bytes((tests / 'client_corpus_peer.swift').read_bytes())
         (sources / 'RoomPlayout.swift').write_bytes((tests / 'client_room_playout.swift').read_bytes())
+        (sources / 'Feature.swift').write_bytes((tests / 'client_corpus_feature.swift').read_bytes())
         expected = contract_digest(root, schema, corpus.read_bytes())
         (consumer / 'Package.swift').write_text(f"""// swift-tools-version: 6.0
 import PackageDescription

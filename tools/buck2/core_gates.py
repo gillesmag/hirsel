@@ -203,7 +203,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
     out.append("\n" + call("hirsel_pic_staticlib", name="core-embed-abi-fixture-pic", library=":core-embed-abi-fixture"))
     out.append("\n" + call("hirsel_script_test", name="core-embed-abi-laws", script="tools/tests/core_embed_abi_laws.py",
         files_env={"HIRSEL_EMBED_ABI_FIXTURE": "//:core-embed-abi-fixture-pic"},
-        data=Raw('["crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/src/embed/abi.rs", "crates/hirsel-core-rt/testdata/embed_abi_oom.c"]')))
+        data=Raw('["crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/src/embed/abi.rs", "crates/hirsel-core-rt/testdata/embed_abi_asan.c", "crates/hirsel-core-rt/testdata/embed_abi_oom.c"]')))
     # host: ASan shadow memory reservation requires unbounded RLIMIT_AS.
     out.append("\n" + call("hirsel_script_test", name="core-embed-abi-asan", script="tools/tests/core_embed_abi_asan.py", host=True,
         files_env={"HIRSEL_EMBED_ABI_FIXTURE": "//:core-embed-abi-fixture-pic"},
@@ -215,7 +215,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                    "HIRSEL_EMBED_RT_ARCHIVE": "//:core-embed-runtime-pic"},
-        data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/embed_place/**"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/testdata/embed_place_host.c"]')))
+        data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/embed_place/**"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/testdata/embed_place_host.c", "crates/hirsel-core-rt/testdata/pipe_peer.h"]')))
 
 
 def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:

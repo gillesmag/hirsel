@@ -1,30 +1,13 @@
-//! Embedded runtime slot (EMB-3 & EMB-4).
-//!
-//! Compiled only when `feature = "standalone"` is NOT enabled (the embed slot).
-//! Provides the in-process place launch, C embed ABI v1 exports, host-client
-//! byte accounting, 3145 leased-stream lane kernel, and ordered callback delivery.
+//! Embedded Place lifecycle and bounded Frame Pipe.
 pub mod abi;
 pub mod account;
-pub mod client;
-pub mod codec;
-mod codec_embed;
-pub mod delivery;
 pub mod dial;
 pub mod grants;
-mod group;
-mod image;
-pub mod kernel;
-mod kernel_step;
-mod lanes;
 pub mod launch;
 pub(crate) mod measure;
+mod pipe;
 pub mod registry;
-mod room;
-mod room_part;
 pub mod ws;
-
-#[cfg(test)]
-mod tests;
 
 use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::{abi_sites::SourceTable, entry::Requirement};
@@ -55,15 +38,9 @@ unsafe impl Sync for EmbedProgram {}
 
 static PROGRAM: RwLock<Option<&'static EmbedProgram>> = RwLock::new(None);
 
-/// Register the compiled program served by `hirsel_embed_v1_*`.
+/// Register the compiled program served by `hirsel_embed_v2_*`.
 pub fn register_program(program: &'static EmbedProgram) {
     *PROGRAM.write().unwrap() = Some(program);
-}
-
-/// Clear the registered program (tests only).
-#[cfg(test)]
-pub(crate) fn clear_program() {
-    *PROGRAM.write().unwrap() = None;
 }
 
 /// Look up the currently registered embedded program.
@@ -195,31 +172,4 @@ pub unsafe extern "C" fn hirsel_embed_harness_manifest_fp(
         std::ptr::copy_nonoverlapping(fp.as_ptr(), out_32, 32);
     }
     0
-}
-
-/// Read the `Welcome.target` observed by the active embedded generation (m2 law check).
-///
-/// # Safety
-/// `out` must point to `cap` writable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_harness_welcome_target(
-    gen_id: u64,
-    out: *mut u8,
-    cap: usize,
-) -> isize {
-    let Some((gen_rec, _guard)) = registry::registry().admit_runtime(gen_id) else {
-        return -1;
-    };
-    let Some(target) = gen_rec.engine.last_welcome_target() else {
-        return 0;
-    };
-    let bytes = target.as_bytes();
-    if bytes.len() > cap || out.is_null() {
-        return -2;
-    }
-    // SAFETY: caller provides `cap` writable bytes.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
-    }
-    bytes.len() as isize
 }

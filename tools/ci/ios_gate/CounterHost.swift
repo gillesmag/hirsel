@@ -3,6 +3,8 @@ import Foundation
 import SwiftUI
 #if !PR_COUNTER
 import CounterGate
+import HirselCore
+import HirselLive
 #endif
 
 @main
@@ -58,12 +60,20 @@ struct CounterHost: App {
         HirselEvents.sendLifecycle(read ? 1 : 0)
         #else
         Task.detached {
-            let runtime = try Runtime.start(grants: "Clock\nRandom\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1")
-            let session = try runtime.open(credential: Data(repeating: 0x42, count: 16))
-            let result = try await session.api.call.main.counter_step(read ? 0 : 1, deadline: 5_000)
-            if case .returned(let value) = result {
-                await record(value)
-            }
+            let runtime = try EmbeddedPlace.start(grants: "Clock\nRandom\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1")
+            let session = runtime.session { Data(repeating: 0x42, count: 16) }
+            let budget = Budget(bytes: 1_000_000, work: 10_000)
+            try await session.submit(.open(Open(required: [.sessionMemory], hard: budget,
+                                                reserve: Budget(bytes: 1024, work: 32))))
+            let binding = Place.main.counter_step
+            try await session.submit(binding.command(Data([1]), read ? 0 : 1, deadline: 5_000))
+            guard case let .page(page) = try await session.next(budget),
+                  case let .batch(batch) = page.unit, let fate = batch.fates.first,
+                  case let .runner(.returned(bytes), _) = fate.outcome,
+                  case let .ok(value) = try binding.result.decode(bytes) else { return }
+            await session.release(page.id)
+            await record(value)
+            await session.close()
         }
         #endif
     }

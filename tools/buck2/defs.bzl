@@ -621,8 +621,9 @@ PRODUCT_MEMORY_LIMIT = "2G"
 def _ios_gate_inputs_impl(ctx):
     entries = {}
     views = {}
+    bundles = []
     for package in ("SimGate", "SimGateAlternate", "CounterGate"):
-        output = ctx.actions.declare_output(package, dir = True)
+        output = ctx.actions.declare_output("sdks/" + package, dir = True)
         ctx.actions.run(
             cmd_args(
                 "python3", ctx.attrs.script, package, output.as_output(),
@@ -637,8 +638,9 @@ def _ios_gate_inputs_impl(ctx):
             category = "ios_swift_package",
             identifier = package,
         )
-        entries[package] = output
-        views[package] = [DefaultInfo(default_output = output)]
+        bundles.append(output)
+        entries[package] = output.project(package)
+        views[package] = [DefaultInfo(default_output = entries[package], other_outputs = [output])]
 
     for target in APPLE_TARGETS.values():
         if target["family"] != "ios":
@@ -655,7 +657,20 @@ def _ios_gate_inputs_impl(ctx):
         )
         entries[name] = output
 
-    return [DefaultInfo(default_output = ctx.actions.copied_dir("ios-artifacts", entries), sub_targets = views)]
+    # SwiftPM resolves the content-addressed kernel next to each Place package.
+    kernel_names = [bundle.project("kernel-name") for bundle in bundles]
+    result = ctx.actions.declare_output("ios-artifacts", dir = True)
+
+    def assemble(ctx, artifacts, outputs):
+        names = [artifacts[name].read_string() for name in kernel_names]
+        if any([name != names[0] for name in names]):
+            fail("iOS gate packages generated different Swift kernels: " + str(names))
+        files = dict(entries)
+        files[names[0]] = bundles[0].project(names[0])
+        ctx.actions.copied_dir(outputs[result], files)
+
+    ctx.actions.dynamic_output(dynamic = kernel_names, inputs = [], outputs = [result.as_output()], f = assemble)
+    return [DefaultInfo(default_output = result, sub_targets = views)]
 
 hirsel_ios_gate_inputs = rule(
     impl = _ios_gate_inputs_impl,

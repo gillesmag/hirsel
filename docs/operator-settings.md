@@ -1334,19 +1334,13 @@ The native host binds this `u64` at startup. Default: 65536. Explicit memory obs
 
 ## `host.embed.client_bytes`
 
-The Swift runtime binds this `UInt64` at startup. Default: 67108864. Bytes for the embedded client. Must cover the progress reserve for a maximum frame, header and terminal callbacks.
+The Swift runtime binds this `UInt64` at startup. Default: 67108864. Bytes for all local pipes, including the dial inbox and terminal reserve.
 
 <a id="host-embed-start-timeout-ms"></a>
 
 ## `host.embed.start_timeout_ms`
 
 The Swift runtime binds this `UInt32` at startup. Default: 10000. Milliseconds allowed for Place startup. Must be positive.
-
-<a id="host-embed-changes-buffer"></a>
-
-## `host.embed.changes_buffer`
-
-The Swift runtime binds this `Int` at startup. Default: 1024. Maximum queued events per subscription or room. Zero permits delivery only to a waiting consumer.
 
 <a id="client-call-deadline-ms"></a>
 

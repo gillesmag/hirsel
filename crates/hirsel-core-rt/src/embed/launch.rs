@@ -2,6 +2,7 @@
 //! `Dialer` capture handoff, startup timeout enforcement, and worker lifecycle.
 use super::{
     EmbedProgram,
+    dial::OwnedClient,
     grants::{OpenedDir, ResolvedGrants, resolve_embedded_grants},
 };
 use crate::{
@@ -126,7 +127,7 @@ unsafe extern "C" fn embed_stop_abort(
 
 struct DialCaptureSlot {
     armed: bool,
-    captured: Option<hirsel_rt_kernel::unit::ledger::conn::Client>,
+    captured: Option<OwnedClient>,
 }
 
 static DIAL_CAPTURE: Mutex<DialCaptureSlot> = Mutex::new(DialCaptureSlot {
@@ -144,11 +145,11 @@ pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Clien
     let mut g = DIAL_CAPTURE.lock().unwrap();
     if g.armed {
         g.armed = false;
-        g.captured = Some(client.clone_client());
+        g.captured = Some(OwnedClient::new(client.clone_client()));
     }
 }
 
-pub(crate) fn take_captured_dialer() -> Option<hirsel_rt_kernel::unit::ledger::conn::Client> {
+pub(crate) fn take_captured_dialer() -> Option<OwnedClient> {
     let mut g = DIAL_CAPTURE.lock().unwrap();
     g.armed = false;
     g.captured.take()
@@ -161,7 +162,7 @@ pub(crate) fn take_captured_dialer() -> Option<hirsel_rt_kernel::unit::ledger::c
 #[derive(Clone, Debug)]
 pub(crate) enum LaunchStatus {
     Starting,
-    Ready,
+    Ready(u64),
     Refused(String),
     Ended { code: u32, reason: String },
 }
@@ -186,7 +187,14 @@ impl LifecycleBridge {
     }
 
     pub(crate) fn set_spontaneous_end_hook(&self, hook: Box<dyn FnOnce(u32, Vec<u8>) + Send>) {
-        *self.on_spontaneous_end.lock().unwrap() = Some(hook);
+        let state = self.state.lock().unwrap();
+        if let LaunchStatus::Ended { code, reason } = &*state {
+            let (code, reason) = (*code, reason.as_bytes().to_vec());
+            drop(state);
+            hook(code, reason);
+        } else {
+            *self.on_spontaneous_end.lock().unwrap() = Some(hook);
+        }
     }
 
     fn on_emit(&self, bytes: &[u8]) {
@@ -197,10 +205,10 @@ impl LifecycleBridge {
             1 => {
                 arm_dialer_capture();
             }
-            2 => {
+            2 if bytes.len() == 9 => {
                 let mut g = self.state.lock().unwrap();
                 if matches!(*g, LaunchStatus::Starting) {
-                    *g = LaunchStatus::Ready;
+                    *g = LaunchStatus::Ready(u64::from_le_bytes(bytes[1..].try_into().unwrap()));
                     self.cv.notify_all();
                 }
             }
@@ -230,16 +238,19 @@ impl LifecycleBridge {
 
     fn append_diag(&self, bytes: &[u8]) {
         let mut g = self.diag.lock().unwrap();
-        if g.len() < 8192 {
-            let take = bytes.len().min(8192 - g.len());
+        if g.len() < super::account::TERMINAL_TEXT_BYTES {
+            let take = bytes
+                .len()
+                .min(super::account::TERMINAL_TEXT_BYTES - g.len());
             g.extend_from_slice(&bytes[..take]);
         }
     }
 
     fn diag_string(&self) -> String {
-        String::from_utf8_lossy(&self.diag.lock().unwrap())
-            .trim()
-            .to_owned()
+        let diag = self.diag.lock().unwrap();
+        let text = String::from_utf8_lossy(&diag);
+        let end = text.floor_char_boundary(super::account::TERMINAL_TEXT_BYTES.min(text.len()));
+        text[..end].trim().to_owned()
     }
 }
 
@@ -527,7 +538,7 @@ impl LaunchedPlace {
         dir_bases: &[u8],
         store_dir: &[u8],
         exec_helper: &[u8],
-    ) -> Result<(Self, hirsel_rt_kernel::unit::ledger::conn::Client), String> {
+    ) -> Result<(Self, OwnedClient, u64), String> {
         // 1. Baseline-safe ISA check (EMB-3: never reads env, never calls exit).
         crate::isa::init_embedded().map_err(|s| s.to_owned())?;
 
@@ -645,7 +656,7 @@ impl LaunchedPlace {
                             bridge_for_worker.cv.notify_all();
                             None
                         }
-                        LaunchStatus::Ready => {
+                        LaunchStatus::Ready(_) => {
                             *g = LaunchStatus::Ended {
                                 code,
                                 reason: reason.clone(),
@@ -679,7 +690,7 @@ impl LaunchedPlace {
             let mut g = bridge.state.lock().unwrap();
             loop {
                 match &*g {
-                    LaunchStatus::Ready => break Ok(()),
+                    LaunchStatus::Ready(max_frame) => break Ok(*max_frame),
                     LaunchStatus::Refused(reason) => break Err(reason.clone()),
                     LaunchStatus::Ended { reason, .. } => break Err(reason.clone()),
                     LaunchStatus::Starting => {
@@ -695,17 +706,18 @@ impl LaunchedPlace {
         };
 
         match status {
-            Ok(()) => {
+            Ok(max_frame) => {
                 if let Some(dialer) = take_captured_dialer() {
-                    Ok((launched, dialer))
+                    Ok((launched, dialer, max_frame))
                 } else {
                     launched.force_stop_and_join();
                     Err("DialerMissing".to_owned())
                 }
             }
             Err(reason) => {
+                drop(take_captured_dialer());
                 launched.force_stop_and_join();
-                let _ = take_captured_dialer();
+                drop(take_captured_dialer());
                 Err(reason)
             }
         }

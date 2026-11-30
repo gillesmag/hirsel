@@ -28,11 +28,11 @@ PLACE_DIR = ROOT / "crates/hirsel-core-rt/testdata/embed_place"
 HOST_C = ROOT / "crates/hirsel-core-rt/testdata/embed_place_host.c"
 
 
-def extract_header_v1() -> str:
+def extract_header_v2() -> str:
     src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V1: &str = r#"([\s\S]*?)"#;', src)
+    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
     if not m:
-        raise AssertionError("HEADER_V1 not found in crates/hirsel-core-ids/src/embed.rs")
+        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
     return m.group(1)
 
 
@@ -233,7 +233,7 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cls.cc = Path(os.environ["LLVM_SYS_231_PREFIX"]) / "bin/clang"
         cls.scratch = tempfile.TemporaryDirectory(prefix="hirsel-embed-place-laws-")
         cls.dir = Path(cls.scratch.name)
-        (cls.dir / "hirsel_embed.h").write_text(extract_header_v1())
+        (cls.dir / "hirsel_embed.h").write_text(extract_header_v2())
 
         # Stage a workspace whose `--libraries` root points `programs/{runner,store}` at the
         # workspace's `runner` and `store` members (same layout as `dev_fixture.sh`) so
@@ -372,6 +372,9 @@ class EmbedRealPlaceLaws(unittest.TestCase):
     def _run_host(self, mode: str, store_dir: Path, grants: str, dir_bases: str, extra_env=None) -> str:
         env = dict(os.environ)
         env["HIRSEL_EMBED_MANIFEST"] = str(self.manifest_path)
+        hello = self.dir / "hello.frame"
+        hello.write_bytes(enc_hello(self.manifest, [128]))
+        env["HIRSEL_FIXTURE_HELLO"] = str(hello)
         env["HIRSEL_EMBED_MODE"] = mode
         env["HIRSEL_EMBED_STORE"] = str(store_dir)
         env["HIRSEL_EMBED_GRANTS"] = grants
@@ -506,18 +509,6 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         )
         out_rel = self._run_host("m4-refused", store, bad_rel_grants, bases_a, extra_env=bogus_env)
         self.assertIn("SecretSource", out_rel)
-
-    def test_m3_real_sub_end_client_capacity(self):
-        base = self.dir / "m3"
-        store = base / "store"
-        data_b = base / "data"
-        cache_b = base / "cache"
-        store.mkdir(parents=True)
-        data_b.mkdir()
-        cache_b.mkdir()
-        grants = self._default_grants("xdg-data:app", "xdg-cache:app")
-        bases = f"data={data_b}\ncache={cache_b}\n"
-        self._run_host("m3-sub-client-capacity", store, grants, bases)
 
     def test_differential_embed_abi_vs_standalone_websocket_outcome_bytes(self):
         base = self.dir / "diff"

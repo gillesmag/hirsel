@@ -23,11 +23,11 @@ def _lift_asan_rlimit():
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def extract_header_v1() -> str:
+def extract_header_v2() -> str:
     src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V1: &str = r#"([\s\S]*?)"#;', src)
+    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
     if not m:
-        raise AssertionError("HEADER_V1 not found in crates/hirsel-core-ids/src/embed.rs")
+        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
     return m.group(1)
 
 
@@ -39,7 +39,7 @@ class EmbedAbiAsanLaws(unittest.TestCase):
         self.assertIsNotNone(asan_cc, "gcc or clang with libasan required for ASan law")
         with tempfile.TemporaryDirectory(prefix="hirsel-embed-abi-asan-") as scratch:
             d = Path(scratch)
-            (d / "hirsel_embed.h").write_text(extract_header_v1())
+            (d / "hirsel_embed.h").write_text(extract_header_v2())
             store_dir = d / "store_asan"
             store_dir.mkdir()
             binary = d / "embed_abi_asan"

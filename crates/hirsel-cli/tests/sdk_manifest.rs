@@ -304,7 +304,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
 
     let projection = fs::read(out.join("projection.json")).unwrap();
     let decoded: Value = serde_json::from_slice(&projection).unwrap();
-    assert_eq!(decoded["version"], 1);
+    assert_eq!(decoded["version"], 2);
     assert_eq!(decoded.as_object().unwrap().len(), 3);
     assert!(decoded.get("launch").is_none());
     let entries = decoded["entries"].as_array().unwrap();
@@ -318,14 +318,12 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
     let generated_entries = fs::read_to_string(source_dir.join("Entries.swift")).unwrap();
     let fingerprint: &[u8] = &Sha256::digest(&projection)[..];
     assert!(generated_entries.contains(&format!("let manifest_fp = Data({fingerprint:?})")));
-    let codec = fs::read_to_string(source_dir.join("Codec.swift")).unwrap();
+    let codec = fs::read_to_string(source_dir.join("Place.swift")).unwrap();
     assert!(codec.contains("HirselNestedOption<Optional<UInt32>>"));
-    assert!(codec.contains("public indirect enum RoomEvent:"));
-    let runtime = fs::read_to_string(source_dir.join("Runtime.swift")).unwrap();
+    assert!(codec.contains("RoomBinding(query: QueryBinding("));
+    let runtime = fs::read_to_string(source_dir.join("EmbeddedPlace.swift")).unwrap();
     assert!(runtime.contains("client_bytes: UInt64 = 67_108_864"));
     assert!(runtime.contains("start_timeout_ms: UInt32 = 10_000"));
-    assert!(runtime.contains("changes_buffer: Int = 1_024"));
-    assert!(runtime.contains(".bufferingOldest(buffer)"));
 
     let bundle = out.join("SwiftLawCore.xcframework");
     assert_eq!(
@@ -336,7 +334,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
         let file = format!("manifests/{}.json", apple.xcframework_slice);
         let manifest = fs::read(out.join(file)).unwrap();
         let decoded: Value = serde_json::from_slice(&manifest).unwrap();
-        assert_eq!(decoded["version"], 1);
+        assert_eq!(decoded["version"], 2);
         assert_eq!(decoded["launch"]["target"], apple.triple);
         assert_eq!(decoded["launch"]["digest"], json!([]));
         assert!(decoded["entries"].as_array().unwrap().iter().all(|entry| {
@@ -362,36 +360,13 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
             .0;
         assert!(generated_entries.contains(&format!("{helper}()")));
         let prefix = helper
-            .strip_prefix("hirsel_embed_v1_require_anchor_")
+            .strip_prefix("hirsel_embed_v2_require_anchor_")
             .unwrap();
         check_archive_exports(&archive, prefix);
         let module = fs::read_to_string(slice.join("Headers/module.modulemap")).unwrap();
         assert!(module.contains("link framework \"CoreFoundation\""));
         assert!(module.contains("link framework \"Security\""));
     }
-    for (file, tests) in [
-        (
-            "CodecVectors.swift",
-            &[
-                "testMixedPartAppliesStateBeforeMessageAndLeave",
-                "testFirstFullPartHasNoPeersEvent",
-                "testNestedSomeNoneAndMalformedBytes",
-            ][..],
-        ),
-        (
-            "CancellationRaces.swift",
-            &[
-                "testCancellationHeldAtCRegistrationBoundary",
-                "testEarlyOutcomeBeforeCReturnsWins",
-                "testAbandonNotLiveLeavesDeliveryInCharge",
-                "testBreakKeepsCallLiveUntilStreamRelease",
-            ][..],
-        ),
-    ] {
-        let text = fs::read_to_string(out.join("Tests/SwiftLawTests").join(file)).unwrap();
-        assert!(tests.iter().all(|name| text.contains(name)));
-    }
-
     let changed = source.replace(
         "    runner.compute(mut registry, code.describe(packed_reply), 1024u64, runner.DEFAULT_STEPS)?",
         "    if target.os == (Macos : target.Os) {\n        runner.compute(mut registry, code.describe(packed_reply), 1024u64, runner.DEFAULT_STEPS)?\n    }",
@@ -410,7 +385,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
 }
 
 fn check_archive_exports(archive: &[u8], prefix: &str) {
-    use hirsel_core_ids::embed::EXPORTS_V1;
+    use hirsel_core_ids::embed::EXPORTS_V2;
     use object::read::archive::ArchiveFile;
     use object::{Object, ObjectSymbol};
 
@@ -426,7 +401,7 @@ fn check_archive_exports(archive: &[u8], prefix: &str) {
             member.name(),
         );
     }
-    let anchor = format!("_hirsel_embed_v1_anchor_{prefix}");
+    let anchor = format!("_hirsel_embed_v2_anchor_{prefix}");
     let member = file
         .members()
         .map(Result::unwrap)
@@ -439,7 +414,7 @@ fn check_archive_exports(archive: &[u8], prefix: &str) {
         .map(|symbol| symbol.name().unwrap())
         .collect::<std::collections::BTreeSet<_>>();
     assert!(symbols.contains(anchor.as_str()));
-    for name in EXPORTS_V1 {
+    for name in EXPORTS_V2 {
         assert!(
             symbols.contains(format!("_{name}").as_str()),
             "missing {name}"

@@ -12,6 +12,7 @@
  * image that ran this host's initializers would block on it. */
 #define _GNU_SOURCE
 #include "hirsel_product.h"
+#include "pipe_peer.h"
 
 #include <assert.h>
 #include <dirent.h>
@@ -28,16 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t delivered = PTHREAD_COND_INITIALIZER;
-static size_t length;
-static uint8_t answer[64];
-static volatile unsigned ended;
-static uint32_t end_code;
-static char end_reason[128];
 static volatile sig_atomic_t chld_seen;
-static int session_closed;
-
 static hirsel_bytes text(const char *str) {
     return (hirsel_bytes){(const uint8_t *)str, strlen(str)};
 }
@@ -57,44 +49,6 @@ _Noreturn void __wrap__exit(int status) {
 __attribute__((constructor)) static void single_instance(void) {
     int fd = open("exec_host.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0 || flock(fd, LOCK_EX) != 0) abort();
-}
-
-static void runtime_ended(void *context, uint32_t code, hirsel_bytes reason) {
-    (void)context;
-    assert(reason.len < sizeof end_reason);
-    pthread_mutex_lock(&lock);
-    if (reason.len) memcpy(end_reason, reason.ptr, reason.len);
-    end_reason[reason.len] = '\0';
-    end_code = code;
-    ++ended;
-    pthread_cond_broadcast(&delivered);
-    pthread_mutex_unlock(&lock);
-}
-
-static void outcome(void *context, uint64_t id, hirsel_bytes bytes) {
-    (void)context;
-    assert(id == 1 && bytes.len && bytes.len <= sizeof answer);
-    pthread_mutex_lock(&lock);
-    memcpy(answer, bytes.ptr, bytes.len);
-    length = bytes.len;
-    pthread_cond_broadcast(&delivered);
-    pthread_mutex_unlock(&lock);
-}
-
-static void unused_event(void *context, uint64_t id, hirsel_bytes bytes) {
-    (void)context;
-    (void)id;
-    (void)bytes;
-    abort();
-}
-
-static void session_ended(void *context, hirsel_bytes end) {
-    (void)context;
-    (void)end;
-    pthread_mutex_lock(&lock);
-    session_closed = 1;
-    pthread_cond_broadcast(&delivered);
-    pthread_mutex_unlock(&lock);
 }
 
 static void on_chld(int sig) {
@@ -144,9 +98,8 @@ static int dead(pid_t pid) {
 
 int main(int argc, char **argv) {
     REQUIRE_ANCHOR();
-    assert(hirsel_embed_v1_abi() == HIRSEL_EMBED_ABI);
     if (argc == 1) {
-        hirsel_bytes manifest = hirsel_embed_v1_manifest();
+        hirsel_bytes manifest = hirsel_embed_v2_manifest();
         assert(fwrite(manifest.ptr, 1, manifest.len, stdout) == manifest.len);
         return 0;
     }
@@ -178,7 +131,8 @@ int main(int argc, char **argv) {
     uint8_t fingerprint[32];
     FILE *fp = fopen(argv[1], "rb");
     assert(fp && fread(fingerprint, 1, sizeof fingerprint, fp) == sizeof fingerprint);
-    assert(fclose(fp) == 0);
+    char end_reason[512] = {0};
+    hirsel_buffer report = {(uint8_t *)end_reason,sizeof end_reason-1,0};
     hirsel_embed_config config = {
         .size = sizeof config,
         .abi = HIRSEL_EMBED_ABI,
@@ -190,13 +144,12 @@ int main(int argc, char **argv) {
         .dir_bases = text(""),
         .store_dir = text(argv[2]),
         .exec_helper = text(argv[4]),
-        .ended = runtime_ended,
     };
     hirsel_runtime rt;
-    hirsel_status status = hirsel_embed_v1_start(&config, &rt);
+    hirsel_status status = hirsel_embed_v2_start(&config, &rt, &report);
     if (!strcmp(mode, "refused")) {
-        if (status != HIRSEL_REFUSED || ended != 1) {
-            fprintf(stderr, "start returned %d, ended %u\n", status, ended);
+        if (status != HIRSEL_REFUSED) {
+            fprintf(stderr, "start returned %d\n", status);
             return 3;
         }
         fputs(end_reason, stdout);
@@ -206,20 +159,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "start returned %d (%s)\n", status, end_reason);
         return 2;
     }
-    hirsel_embed_callbacks callbacks = {
-        .size = sizeof callbacks,
-        .outcome = outcome,
-        .change = unused_event,
-        .sub_ended = unused_event,
-        .room_event = unused_event,
-        .session_ended = session_ended,
-    };
-    const uint8_t credential[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-    hirsel_session session;
-    assert(hirsel_embed_v1_open(rt, &callbacks, (hirsel_bytes){credential, sizeof credential}, &session) == HIRSEL_OK);
+    pipe_peer peer;
+    peer_open(&peer,rt,fp);
+    assert(fclose(fp)==0);
     uint8_t arg[8] = {0};
     arg[0] = !strcmp(mode, "pipe") ? 0 : !strcmp(mode, "state") ? 1 : 2;
-    assert(hirsel_embed_v1_call(session, 1, 0, (hirsel_bytes){arg, sizeof arg}, 60000) == HIRSEL_OK);
+    peer_call(&peer,0,0,(hirsel_bytes){arg,sizeof arg},60000);
 
     if (!strcmp(mode, "death")) {
         pid_t kids[8], grandkids[8];
@@ -253,14 +198,10 @@ int main(int argc, char **argv) {
             kill(child, SIGKILL);
             return 6;
         }
-        pthread_mutex_lock(&lock);
-        while (!ended) pthread_cond_wait(&delivered, &lock);
-        pthread_mutex_unlock(&lock);
-        assert(hirsel_embed_v1_stop(rt) == HIRSEL_OK);
-        if (end_code != HIRSEL_END_RUN_STOP || strcmp(end_reason, "ExecSupervisor")) {
-            fprintf(stderr, "ended %u (%s)\n", end_code, end_reason);
-            return 7;
-        }
+        while (peer_read(&peer)==HIRSEL_OK) {}
+        assert(hirsel_embed_v2_stop(rt,&report)==HIRSEL_OK);
+        assert(report.len>=8 && word32(report.ptr)==HIRSEL_END_RUN_STOP);
+        assert(report.len==8+strlen("ExecSupervisor") && memcmp(report.ptr+8,"ExecSupervisor",report.len-8)==0);
         int left = children_of(getpid(), kids, 8);
         if (left) {
             fprintf(stderr, "%d children left, first %d\n", left, (int)kids[0]);
@@ -270,16 +211,9 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    pthread_mutex_lock(&lock);
-    while (!length && !ended && !session_closed) pthread_cond_wait(&delivered, &lock);
-    pthread_mutex_unlock(&lock);
-    if (!length) {
-        fprintf(stderr, "no outcome: %s (%u, %s)\n", ended ? "runtime ended" : "session closed",
-                end_code, end_reason);
-        return 14;
-    }
-    assert(hirsel_embed_v1_stop(rt) == HIRSEL_OK);
-    assert(ended == 1 && end_code == HIRSEL_END_STOPPED);
+    hirsel_bytes answer=peer_outcome(&peer);
+    assert(hirsel_embed_v2_stop(rt,&report)==HIRSEL_OK);
+    assert(report.len==8 && word32(report.ptr)==HIRSEL_END_STOPPED);
     struct sigaction action;
     assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == SIG_DFL);
 
@@ -315,6 +249,6 @@ int main(int argc, char **argv) {
             return 13;
         }
     }
-    assert(fwrite(answer, 1, length, stdout) == length);
+    assert(fwrite(answer.ptr, 1, answer.len, stdout) == answer.len);
     return 0;
 }

@@ -1,48 +1,42 @@
-//! C embed ABI v1 exports (`hirsel_embed_v1_*`, EMB-4).
-//!
-//! Matches [`hirsel_core_ids::embed::HEADER_V1`] verbatim, with strict
-//! phase-ordered validation (guard-page safe `size` prefix read, zero tail
-//! check, `manifest_fp` verification, immediate `*out` zeroing) before touching
-//! the registry or invoking any callback.
+//! C ABI for the embedded Frame Pipe.
 use super::{
-    account::{AccountError, ClientAccount, SESSION_BASE_BYTES, try_copy_slice},
-    client::ClientEngine,
-    codec::SessionEnd,
+    account::PipeAccount,
     current_program,
-    delivery::{Delivery, EndedFn, RuntimeEndedCb, SessionCbs},
     dial::Transport,
     launch::LaunchedPlace,
-    registry::{AdmissionBarrier, Generation, StopDecision, registry},
+    pipe::End,
+    registry::{self, Generation},
 };
-use hirsel_core_ids::embed::{ABI_VERSION, parse_manifest};
+use hirsel_core_ids::embed::{ABI_VERSION, manifest_fingerprint};
 use std::{
-    ffi::c_void,
     mem::size_of,
     ptr,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
 };
-
 pub type HirselStatus = i32;
-
 pub const HIRSEL_OK: HirselStatus = 0;
 pub const HIRSEL_ABI_MISMATCH: HirselStatus = 1;
 pub const HIRSEL_REFUSED: HirselStatus = 2;
 pub const HIRSEL_STOPPED: HirselStatus = 3;
-pub const HIRSEL_UNKNOWN_ENTRY: HirselStatus = 4;
-pub const HIRSEL_BUSY: HirselStatus = 5;
-pub const HIRSEL_ALREADY_RUNNING: HirselStatus = 6;
-pub const HIRSEL_ID_IN_USE: HirselStatus = 7;
-pub const HIRSEL_DEFERRED: HirselStatus = 8;
-pub const HIRSEL_NOT_LIVE: HirselStatus = 9;
+pub const HIRSEL_ALREADY_RUNNING: HirselStatus = 4;
+pub const HIRSEL_AGAIN: HirselStatus = 5;
+pub const HIRSEL_TOO_SMALL: HirselStatus = 6;
+pub const HIRSEL_TOO_LARGE: HirselStatus = 7;
+pub const HIRSEL_ENDED: HirselStatus = 8;
+pub const HIRSEL_TIMEOUT: HirselStatus = 9;
 pub const HIRSEL_FULL: HirselStatus = 10;
 pub const HIRSEL_HOST_MEMORY: HirselStatus = 11;
-pub const HIRSEL_OVER_BOUND: HirselStatus = 12;
-
 pub const HIRSEL_END_STOPPED: u32 = 0;
-pub const HIRSEL_END_REFUSED: u32 = 1;
 pub const HIRSEL_END_PLACE_FAILED: u32 = 2;
 pub const HIRSEL_END_RUN_STOP: u32 = 3;
-
+pub const HIRSEL_END_HANGUP: u32 = 4;
+pub const HIRSEL_END_REFUSED: u32 = 5;
+pub const HIRSEL_END_PEER: u32 = 6;
+pub const HIRSEL_END_PROTOCOL: u32 = 7;
+pub const HIRSEL_READY_OPEN: u32 = 8;
+pub const HIRSEL_READY_RECV: u32 = 1;
+pub const HIRSEL_READY_SEND: u32 = 2;
+pub const HIRSEL_READY_END: u32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HirselRuntime {
@@ -92,7 +86,7 @@ impl HirselBytes {
         if self.len == 0 {
             return Ok(&[]);
         }
-        if self.ptr.is_null() {
+        if self.ptr.is_null() || self.len > isize::MAX as usize {
             return Err(HIRSEL_ABI_MISMATCH);
         }
         // SAFETY: caller guarantees `ptr` is readable for `len` bytes when non-null.
@@ -101,17 +95,37 @@ impl HirselBytes {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HirselEmbedCallbacks {
-    pub size: u32,
-    pub context: *mut c_void,
-    pub outcome: Option<unsafe extern "C" fn(*mut c_void, u64, HirselBytes)>,
-    pub change: Option<unsafe extern "C" fn(*mut c_void, u64, HirselBytes)>,
-    pub sub_ended: Option<unsafe extern "C" fn(*mut c_void, u64, HirselBytes)>,
-    pub room_event: Option<unsafe extern "C" fn(*mut c_void, u64, HirselBytes)>,
-    pub session_ended: Option<unsafe extern "C" fn(*mut c_void, HirselBytes)>,
+pub struct HirselBuffer {
+    pub ptr: *mut u8,
+    pub cap: usize,
+    pub len: usize,
 }
 
+pub(super) struct Output<'a>(&'a mut HirselBuffer);
+impl Output<'_> {
+    // SAFETY: callers provide writable, disjoint output storage.
+    unsafe fn from_ptr<'a>(ptr: *mut HirselBuffer) -> Option<Output<'a>> {
+        let buf = unsafe { ptr.as_mut()? };
+        buf.len = 0;
+        (buf.cap == 0 || !buf.ptr.is_null()).then_some(Output(buf))
+    }
+
+    pub fn write(&mut self, parts: &[&[u8]], status: HirselStatus) -> HirselStatus {
+        self.0.len = parts.iter().map(|p| p.len()).sum();
+        if self.0.len > self.0.cap {
+            return HIRSEL_TOO_SMALL;
+        }
+        let mut offset = 0;
+        for part in parts.iter().filter(|p| !p.is_empty()) {
+            // SAFETY: the total length fits the caller's writable buffer.
+            unsafe {
+                ptr::copy_nonoverlapping(part.as_ptr(), self.0.ptr.add(offset), part.len());
+            }
+            offset += part.len();
+        }
+        status
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HirselEmbedConfig {
@@ -126,8 +140,6 @@ pub struct HirselEmbedConfig {
     pub dir_bases: HirselBytes,
     pub store_dir: HirselBytes,
     pub exec_helper: HirselBytes,
-    pub context: *mut c_void,
-    pub ended: Option<EndedFn>,
 }
 
 /// Guard-page safe read of a `size`-prefixed C struct:
@@ -159,17 +171,8 @@ unsafe fn read_sized_struct<T: Copy>(ptr: *const T) -> Result<T, HirselStatus> {
     Ok(unsafe { ptr.read() })
 }
 
-// ---------------------------------------------------------------------------
-// 14 C ABI v1 exports (matching HEADER_V1 & EXPORTS_V1)
-// ---------------------------------------------------------------------------
-
 #[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_abi() -> u32 {
-    ABI_VERSION
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_manifest() -> HirselBytes {
+pub extern "C" fn hirsel_embed_v2_manifest() -> HirselBytes {
     match current_program() {
         Some(prog) => HirselBytes::from_slice(prog.manifest),
         None => HirselBytes::default(),
@@ -177,14 +180,15 @@ pub extern "C" fn hirsel_embed_v1_manifest() -> HirselBytes {
 }
 
 /// # Safety
-/// `config` and `out` follow the `hirsel_embed.h` ABI v1 contract.
+/// `config` and `out` follow the `hirsel_embed.h` ABI v2 contract.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_start(
+pub unsafe extern "C" fn hirsel_embed_v2_start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,
+    reason: *mut HirselBuffer,
 ) -> HirselStatus {
     // SAFETY: forwards the C ABI's caller requirements.
-    unsafe { start(config, out, current_program(), None) }
+    unsafe { start(config, out, reason, current_program(), None) }
 }
 
 /// # Safety
@@ -195,6 +199,7 @@ pub unsafe extern "C" fn hirsel_embed_v1_start(
 pub unsafe extern "C" fn hirsel_embed_archive_start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,
+    reason: *mut HirselBuffer,
     manifest: *const u8,
     manifest_len: usize,
     target: *const u8,
@@ -225,13 +230,14 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
             probe_dir: None,
         };
         let names = std::slice::from_raw_parts(names, parameters_len);
-        start(config, out, Some(&program), Some(names))
+        start(config, out, reason, Some(&program), Some(names))
     }
 }
 
 unsafe fn start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,
+    reason: *mut HirselBuffer,
     program: Option<&super::EmbedProgram>,
     names: Option<&[hirsel_rt_kernel::process::View]>,
 ) -> HirselStatus {
@@ -244,15 +250,16 @@ unsafe fn start(
         *out = HirselRuntime { generation: 0 };
     }
 
-    // Phase 2: ABI v1 validation BEFORE touching the registry.
+    // Phase 2: ABI v2 validation BEFORE touching the registry.
     let Some(program) = program else {
         return HIRSEL_ABI_MISMATCH;
     };
-    let parsed_manifest = match parse_manifest(program.manifest) {
-        Ok(m) => Arc::new(m),
-        Err(_) => return HIRSEL_ABI_MISMATCH,
+    let Some(mut report) = (unsafe { Output::from_ptr(reason) }) else {
+        return HIRSEL_ABI_MISMATCH;
     };
-
+    let Ok(expected) = manifest_fingerprint(program.manifest) else {
+        return HIRSEL_ABI_MISMATCH;
+    };
     // SAFETY: `read_sized_struct` never reads past `config.size`.
     let cfg = match unsafe { read_sized_struct(config) } {
         Ok(c) => c,
@@ -261,9 +268,6 @@ unsafe fn start(
     if cfg.abi != ABI_VERSION || cfg.start_timeout_ms == 0 {
         return HIRSEL_ABI_MISMATCH;
     }
-    let Some(ended_fn) = cfg.ended else {
-        return HIRSEL_ABI_MISMATCH;
-    };
     // SAFETY: validated `HirselBytes` borrow host memory for this call.
     let (fp_slice, digest_slice, grants_slice, dir_bases_slice, store_dir_slice, helper_slice) = unsafe {
         let Ok(fp) = cfg.manifest_fp.as_slice() else {
@@ -286,31 +290,13 @@ unsafe fn start(
         };
         (fp, dig, gr, db, sd, eh)
     };
-    if fp_slice.len() != 32 || fp_slice != parsed_manifest.fingerprint.as_slice() {
+    if fp_slice.len() != 32 || fp_slice != expected.as_slice() {
         return HIRSEL_ABI_MISMATCH;
     }
     let digest = match digest_slice.len() {
         0 => None,
         32 => Some(<[u8; 32]>::try_from(digest_slice).unwrap()),
         _ => return HIRSEL_ABI_MISMATCH,
-    };
-
-    // Copy config buffers before taking the registry lock (fallible allocation).
-    let grants_owned = match try_copy_slice(grants_slice) {
-        Ok(v) => v,
-        Err(_) => return HIRSEL_HOST_MEMORY,
-    };
-    let dir_bases_owned = match try_copy_slice(dir_bases_slice) {
-        Ok(v) => v,
-        Err(_) => return HIRSEL_HOST_MEMORY,
-    };
-    let store_dir_owned = match try_copy_slice(store_dir_slice) {
-        Ok(v) => v,
-        Err(_) => return HIRSEL_HOST_MEMORY,
-    };
-    let exec_helper_owned = match try_copy_slice(helper_slice) {
-        Ok(v) => v,
-        Err(_) => return HIRSEL_HOST_MEMORY,
     };
 
     let mut linked_names = Vec::new();
@@ -332,398 +318,204 @@ unsafe fn start(
     };
 
     // Phase 3: Singleton reservation (`Stopped -> Starting`, monotonic generation).
-    let Some(gen_id) = registry().reserve_start() else {
+    let Some(gen_id) = registry::reserve_start() else {
         return HIRSEL_ALREADY_RUNNING;
     };
 
-    let runtime_cb = RuntimeEndedCb {
-        context: cfg.context,
-        ended: ended_fn,
-    };
-
-    // Phase 4: Semantic validation and launch.
-    let launch_result = (|| -> Result<Arc<Generation>, String> {
-        let account = Arc::new(ClientAccount::new(cfg.client_bytes)?);
-        let (place, dialer) = LaunchedPlace::start(
+    let result = (|| -> Result<_, String> {
+        let (place, dialer, max_frame) = LaunchedPlace::start(
             program,
             parameter_names,
             digest,
             cfg.n_place,
             cfg.start_timeout_ms,
-            &grants_owned,
-            &dir_bases_owned,
-            &store_dir_owned,
-            &exec_helper_owned,
+            grants_slice,
+            dir_bases_slice,
+            store_dir_slice,
+            helper_slice,
         )?;
-        let engine_slot: Arc<Mutex<Option<Arc<ClientEngine>>>> = Arc::new(Mutex::new(None));
-        let acc_refund = account.clone();
-        let eng_resume = engine_slot.clone();
-        let refund_fn = Arc::new(move |bytes: u64| {
-            acc_refund.refund(bytes);
-            if let Some(eng) = eng_resume.lock().unwrap().as_ref() {
-                eng.resume_paused_reads();
-            }
-        });
-        let delivery = match Delivery::spawn(runtime_cb, refund_fn) {
-            Ok(d) => d,
+        let account = match PipeAccount::new(cfg.client_bytes, max_frame) {
+            Ok(a) => a,
             Err(e) => {
+                drop(dialer);
                 place.force_stop_and_join();
-                return Err(format!("DeliveryThread({e})"));
+                return Err(e.into());
             }
         };
-        let engine = ClientEngine::new(parsed_manifest, account.clone(), delivery.clone());
-        *engine_slot.lock().unwrap() = Some(engine.clone());
-        let eng_for_io = engine.clone();
-        let transport = match Transport::spawn(
-            dialer,
-            Arc::new(move |ev| eng_for_io.on_transport_event(ev)),
-        ) {
+        let transport = match Transport::spawn(dialer) {
             Ok(t) => t,
             Err(e) => {
-                delivery.shutdown_and_join();
                 place.force_stop_and_join();
                 return Err(format!("TransportThread({e})"));
             }
         };
-        engine.attach_transport(transport.clone());
-        place.set_spontaneous_end_hook(Box::new(move |code, reason| {
-            registry().on_spontaneous_end(gen_id, code, reason);
-        }));
-        Ok(Arc::new(Generation {
+        let generation = Arc::new(Generation {
             id: gen_id,
-            barrier: AdmissionBarrier::new(),
+            barrier: Arc::default(),
             account,
-            delivery,
-            engine,
+            max: max_frame as usize,
             transport,
             place,
-            spontaneous_done: Arc::new((Mutex::new(false), Condvar::new())),
-        }))
+            sessions: Mutex::default(),
+        });
+        let weak = Arc::downgrade(&generation);
+        generation
+            .place
+            .set_spontaneous_end_hook(Box::new(move |code, reason| {
+                if let Some(g) = weak.upgrade() {
+                    g.ended(End {
+                        cause: code,
+                        code: 0,
+                        reason: Some(reason.into()),
+                    });
+                    g.transport.shutdown_and_join();
+                }
+            }));
+        Ok(generation)
     })();
-
-    match launch_result {
-        Ok(gen_rec) => {
-            registry().publish_running(gen_rec);
-            // SAFETY: `out` is non-null and writable.
+    match result {
+        Ok(generation) => {
+            registry::publish(generation);
             unsafe {
-                *out = HirselRuntime { generation: gen_id };
+                (*out).generation = gen_id;
             }
             HIRSEL_OK
         }
         Err(reason) => {
-            // Deliver `config.ended(HIRSEL_END_REFUSED, reason)` synchronously while still `Starting`.
-            let reason_bytes = reason.as_bytes();
-            let view = HirselBytes::from_slice(reason_bytes);
-            // SAFETY: host config callback and context are live through this synchronous call.
-            unsafe {
-                (runtime_cb.ended)(runtime_cb.context, HIRSEL_END_REFUSED, view);
-            }
-            registry().abort_start(gen_id);
-            HIRSEL_REFUSED
+            registry::stopped();
+            report.write(&[reason.as_bytes()], HIRSEL_REFUSED)
         }
     }
 }
 
 /// # Safety
-/// `callbacks`, `credential`, and `out` follow `hirsel_embed.h`.
+/// Output arguments must point to disjoint writable storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_open(
+pub unsafe extern "C" fn hirsel_embed_v2_dial(
     runtime: HirselRuntime,
-    callbacks: *const HirselEmbedCallbacks,
-    credential: HirselBytes,
+    max: *mut u64,
     out: *mut HirselSession,
 ) -> HirselStatus {
-    if out.is_null() {
+    if max.is_null() || out.is_null() {
         return HIRSEL_ABI_MISMATCH;
     }
-    // SAFETY: `out` is non-null and writable.
     unsafe {
-        *out = HirselSession {
-            generation: 0,
-            session: 0,
-        };
+        *out = HirselSession::default();
+        *max = 0;
     }
-    // Validate ABI v1 arguments BEFORE touching the registry.
-    // SAFETY: guard-page safe sized read.
-    let raw_cbs = match unsafe { read_sized_struct(callbacks) } {
-        Ok(c) => c,
-        Err(status) => return status,
-    };
-    let Some(cbs) = SessionCbs::from_raw(&raw_cbs) else {
-        return HIRSEL_ABI_MISMATCH;
-    };
-    // SAFETY: `credential` borrows host bytes for this call.
-    let cred_slice = match unsafe { credential.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-
-    // Admit runtime handle under registry lock.
-    let Some((gen_rec, _gen_guard)) = registry().admit_runtime(runtime.generation) else {
+    let Some((g, _guard)) = registry::admit(runtime.generation) else {
         return HIRSEL_STOPPED;
     };
-
-    #[cfg(test)]
-    super::registry::test_hooks::maybe_pause_admitted();
-
-    // Reserve session record + credential copy + terminal reserve from admissible pool.
-    let (cred_owned, charge) = match gen_rec
-        .account
-        .try_copy_charged(cred_slice, SESSION_BASE_BYTES)
-    {
-        Ok((v, c)) => (if v.is_empty() { None } else { Some(v) }, c),
-        Err(AccountError::Full) => return HIRSEL_FULL,
-        Err(AccountError::HostMemory) => return HIRSEL_HOST_MEMORY,
-    };
-
-    let Some(sid) = registry().register_session(runtime.generation) else {
-        gen_rec.account.refund(charge);
-        return HIRSEL_STOPPED;
-    };
-
-    gen_rec.delivery.register_session(sid, cbs);
-    gen_rec.engine.open_session(sid, cred_owned, charge);
-
-    // SAFETY: `out` is non-null and writable.
-    unsafe {
-        *out = HirselSession {
-            generation: runtime.generation,
-            session: sid,
-        };
-    }
-    HIRSEL_OK
-}
-
-/// # Safety
-/// `args` follows `hirsel_bytes` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_call(
-    session: HirselSession,
-    call: u64,
-    want: u32,
-    args: HirselBytes,
-    deadline_ms: u32,
-) -> HirselStatus {
-    // SAFETY: `args` borrows host bytes for this call.
-    let args_slice = match unsafe { args.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    #[cfg(test)]
-    super::registry::test_hooks::maybe_pause_admitted();
-    gen_rec
-        .engine
-        .call(session.session, call, want, args_slice, deadline_ms)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_abandon(session: HirselSession, call: u64) -> HirselStatus {
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec.engine.abandon(session.session, call)
-}
-
-/// # Safety
-/// `args` follows `hirsel_bytes` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_subscribe(
-    session: HirselSession,
-    sub: u64,
-    want: u32,
-    args: HirselBytes,
-) -> HirselStatus {
-    // SAFETY: `args` borrows host bytes for this call.
-    let args_slice = match unsafe { args.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec
-        .engine
-        .subscribe(session.session, sub, want, args_slice, false)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_unsubscribe(session: HirselSession, sub: u64) -> HirselStatus {
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec.engine.unsubscribe(session.session, sub, false)
-}
-
-/// # Safety
-/// `args` follows `hirsel_bytes` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_room_join(
-    session: HirselSession,
-    room: u64,
-    want: u32,
-    args: HirselBytes,
-) -> HirselStatus {
-    // SAFETY: `args` borrows host bytes for this call.
-    let args_slice = match unsafe { args.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec
-        .engine
-        .subscribe(session.session, room, want, args_slice, true)
-}
-
-/// # Safety
-/// `state` follows `hirsel_bytes` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_room_set(
-    session: HirselSession,
-    room: u64,
-    present: u32,
-    state: HirselBytes,
-) -> HirselStatus {
-    // SAFETY: `state` borrows host bytes for this call.
-    let state_slice = match unsafe { state.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec
-        .engine
-        .room_set(session.session, room, present != 0, state_slice)
-}
-
-/// # Safety
-/// `message` follows `hirsel_bytes` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v1_room_send(
-    session: HirselSession,
-    room: u64,
-    to: u64,
-    message: HirselBytes,
-) -> HirselStatus {
-    // SAFETY: `message` borrows host bytes for this call.
-    let msg_slice = match unsafe { message.as_slice() } {
-        Ok(s) => s,
-        Err(status) => return status,
-    };
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec
-        .engine
-        .room_send(session.session, room, to, msg_slice)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_room_leave(session: HirselSession, room: u64) -> HirselStatus {
-    let Some((gen_rec, _gg, _sg)) = registry().admit_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-    gen_rec.engine.unsubscribe(session.session, room, true)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_close(session: HirselSession) -> HirselStatus {
-    let Some((gen_rec, sess_barrier)) =
-        registry().begin_close_session(session.generation, session.session)
-    else {
-        return HIRSEL_STOPPED;
-    };
-
-    let sid = session.session;
-    let gen_id = session.generation;
-    if gen_rec.delivery.is_delivery_thread() {
-        let engine = gen_rec.engine.clone();
-        gen_rec.delivery.defer_close_from_delivery(
-            sid,
-            Box::new(move || {
-                // Drain admitted session producers after the current callback returned.
-                sess_barrier.close_and_drain();
-                engine.close_session(sid);
-                let end_bytes = SessionEnd::Closed.encode_bytes();
-                let on_done: Box<dyn FnOnce() + Send> = Box::new(move || {
-                    registry().remove_session(gen_id, sid);
-                });
-                (end_bytes, on_done)
-            }),
-        );
-        return HIRSEL_DEFERRED;
-    }
-
-    // Host thread close: wait for admitted session producers, close protocol session,
-    // wait for active callback + deliver session_ended(Closed), then release.
-    sess_barrier.close_and_drain();
-    gen_rec.engine.close_session(sid);
-    gen_rec.delivery.close_session_sync(
-        sid,
-        SessionEnd::Closed.encode_bytes(),
-        Box::new(move || {
-            registry().remove_session(gen_id, sid);
-        }),
-    );
-    HIRSEL_OK
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v1_stop(runtime: HirselRuntime) -> HirselStatus {
-    match registry().stop(runtime.generation) {
-        StopDecision::Stopped => HIRSEL_STOPPED,
-        StopDecision::Busy => HIRSEL_BUSY,
-        StopDecision::RunTeardown {
-            active,
-            session_barriers,
-            was_ended,
-        } => {
-            if was_ended {
-                // Wait for spontaneous teardown to finish delivering callbacks.
-                let (lock, cv) = &*active.spontaneous_done;
-                let mut done = lock.lock().unwrap();
-                while !*done {
-                    done = cv.wait(done).unwrap();
-                }
-                active.transport.shutdown_and_join();
-                active.delivery.shutdown_and_join();
-                active.place.join_only();
-            } else {
-                active.barrier.close_and_drain();
-                for b in session_barriers {
-                    b.close_and_drain();
-                }
-                active.transport.shutdown_and_join();
-                let engine = active.engine.clone();
-                let gen_id = active.id;
-                active.delivery.finish_generation_sync(
-                    SessionEnd::RuntimeStopped.encode_bytes(),
-                    HIRSEL_END_STOPPED,
-                    Vec::new(),
-                    move |sid| {
-                        registry().remove_session(gen_id, sid);
-                        engine.close_session(sid);
-                    },
-                );
-                active.engine.release_all_sessions();
-                active.delivery.shutdown_and_join();
-                active.place.stop_gracefully_and_join();
+    match g.dial() {
+        Ok(id) => {
+            unsafe {
+                *out = HirselSession {
+                    generation: g.id,
+                    session: id,
+                };
+                *max = g.max as u64;
             }
-            registry().finish_stop(runtime.generation);
             HIRSEL_OK
         }
+        Err(status) => status,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_embed_v2_hangup(session: HirselSession) -> HirselStatus {
+    let Some((g, _guard)) = registry::admit(session.generation) else {
+        return HIRSEL_STOPPED;
+    };
+    g.hangup(session.session)
+}
+
+/// # Safety
+/// The frame must be readable for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_embed_v2_send(
+    session: HirselSession,
+    frame: HirselBytes,
+) -> HirselStatus {
+    let Ok(bytes) = (unsafe { frame.as_slice() }) else {
+        return HIRSEL_ABI_MISMATCH;
+    };
+    let Some((g, _guard)) = registry::admit(session.generation) else {
+        return HIRSEL_STOPPED;
+    };
+    let Some(pipe) = g.pipe(session.session) else {
+        return HIRSEL_STOPPED;
+    };
+    pipe.send(session.session, &g.transport, bytes)
+}
+
+/// # Safety
+/// The buffer must name writable caller-owned storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_embed_v2_recv(
+    session: HirselSession,
+    frame: *mut HirselBuffer,
+) -> HirselStatus {
+    let Some(mut out) = (unsafe { Output::from_ptr(frame) }) else {
+        return HIRSEL_ABI_MISMATCH;
+    };
+    let Some((g, _guard)) = registry::admit(session.generation) else {
+        return HIRSEL_STOPPED;
+    };
+    let Some(pipe) = g.pipe(session.session) else {
+        return HIRSEL_STOPPED;
+    };
+    pipe.recv(session.session, &g.transport, &mut out)
+}
+
+/// # Safety
+/// The output sequence and readiness flags must be disjoint and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_embed_v2_wait(
+    session: HirselSession,
+    interests: u32,
+    after: u64,
+    ms: u32,
+    seq: *mut u64,
+    ready: *mut u32,
+) -> HirselStatus {
+    if seq.is_null()
+        || ready.is_null()
+        || interests
+            & !(HIRSEL_READY_RECV | HIRSEL_READY_SEND | HIRSEL_READY_END | HIRSEL_READY_OPEN)
+            != 0
+    {
+        return HIRSEL_ABI_MISMATCH;
+    }
+    unsafe {
+        *seq = 0;
+        *ready = 0;
+    }
+    let pipe = {
+        let Some((g, _guard)) = registry::admit(session.generation) else {
+            return HIRSEL_STOPPED;
+        };
+        let Some(pipe) = g.pipe(session.session) else {
+            return HIRSEL_STOPPED;
+        };
+        pipe
+    };
+    let (status, sequence, flags) = pipe.wait(after, interests, ms);
+    unsafe {
+        *seq = sequence;
+        *ready = flags;
+    }
+    status
+}
+
+/// # Safety
+/// The buffer must name writable caller-owned storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_embed_v2_stop(
+    runtime: HirselRuntime,
+    end: *mut HirselBuffer,
+) -> HirselStatus {
+    let Some(mut out) = (unsafe { Output::from_ptr(end) }) else {
+        return HIRSEL_ABI_MISMATCH;
+    };
+    registry::stop(runtime.generation, &mut out)
 }

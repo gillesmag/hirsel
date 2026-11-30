@@ -67,7 +67,14 @@ private enum Phase: Sendable, Equatable {
     case idle, dialing, welcome, placing, ready, offline, ended
 }
 
+public enum HandshakeRefusal: Error, Equatable, Sendable {
+    case subjectTooLong(limit: UInt64, actual: UInt64)
+}
+
 public struct ClientState: Sendable {
+    public private(set) var handshakeRefusal: HandshakeRefusal?
+    package var awaitingWelcome: Bool { phase == .dialing || phase == .welcome }
+
     private let place: PlaceConfiguration
     private let nonce: UInt64
     private var phase: Phase = .idle
@@ -319,6 +326,15 @@ public struct ClientState: Sendable {
         let bytes = try FrameCodec.encode(frame).count
         guard bytes <= frameLimit else { throw HirselCodecError.invalidTag }
         switch (phase, frame) {
+        case let (.welcome, .subjectTooLong(limit, actual)):
+            guard actual > limit else { throw HirselCodecError.invalidTag }
+            handshakeRefusal = .subjectTooLong(limit: limit, actual: actual)
+            phase = .ended
+            attempt = nil
+            inFlight.removeAll()
+            intents.removeAll()
+            subscriptions.removeAll()
+            _ = effect(.hangup, &effects)
         case let (.welcome, .welcome(principal, epoch, grant, limit, _, digest, target, allowance, time, ttl)):
             guard limit >= frameHeader, digest == place.digest, target == place.target,
                   allowance == place.allowance, principal.subject.count <= 64 else {

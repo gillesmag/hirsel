@@ -109,10 +109,16 @@ def main():
         for name in ("project.yml", "Host.swift", "Tests.swift", "AbiTests.swift", "AbiTests.h",
                      "Workers.c", "Memory.h", "TLSTests.swift"):
             shutil.copyfile(HERE / name, work / name)
+        kernel, = args.artifacts.resolve().glob("hirsel-client-*")
+        (work / kernel.name).symlink_to(kernel, target_is_directory=True)
         (work / "SimGate").symlink_to((args.artifacts / "SimGate").resolve(), target_is_directory=True)
         corpus = HERE.parents[2] / "core/programs/runner/tests"
-        for name in ("client_room_playout.swift", "client-room-playout.json"):
+        for name in ("client_corpus_peer.swift", "client_room_playout.swift", "client-room-playout.json"):
             shutil.copyfile(corpus / name, work / name)
+        shutil.copyfile(corpus / "client_corpus_feature.swift",
+                        work / "Feature.swift")
+        project = work / "project.yml"
+        project.write_text(project.read_text().replace("KERNEL_PACKAGE", kernel.name))
         write_symbols(work)
         resources = work / "TLS"
         resources.mkdir()

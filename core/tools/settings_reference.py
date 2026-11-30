@@ -263,7 +263,7 @@ def client_host_reference():
             foreign):
         add(key, "u64", default, "The native host", desc)
 
-    embed = (ROOT / "crates/hirsel-sdk/src/swift/Runtime.swift").read_text()
+    embed = (ROOT / "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift").read_text()
     for desc, name, kind, default in re.findall(
             r'    /// (.+)\n    public var (\w+): (\w+) = ([0-9_]+)', embed):
         add(f"host.embed.{name}", kind, int(default.replace("_", "")), "The Swift runtime", desc)

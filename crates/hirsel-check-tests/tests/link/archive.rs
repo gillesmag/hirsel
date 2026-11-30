@@ -304,6 +304,11 @@ impl Fixture {
         let directory = archive.parent().unwrap();
         let source = directory.join("host.c");
         fs::write(&source, text).unwrap();
+        fs::write(
+            directory.join("pipe_peer.h"),
+            include_bytes!("../../../hirsel-core-rt/testdata/pipe_peer.h"),
+        )
+        .unwrap();
         let host = directory.join("host");
         passed(
             self.cc()
@@ -367,6 +372,48 @@ impl Drop for Fixture {
     }
 }
 
+fn write_peer_input(path: &Path, bytes: &[u8]) {
+    let manifest: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let entries = manifest["entries"].as_array().unwrap();
+    let mut data = manifest_fingerprint(bytes).unwrap().to_vec();
+    for word in [0u32, 1, 16] {
+        data.extend(word.to_le_bytes());
+    }
+    data.extend(1..=16u8);
+    data.extend((entries.len() as u32).to_le_bytes());
+    for entry in entries {
+        let identity = entry["identity"].as_array().unwrap();
+        data.extend((identity.len() as u32).to_le_bytes());
+        data.extend(
+            identity
+                .iter()
+                .map(|byte| u8::try_from(byte.as_u64().unwrap()).unwrap()),
+        );
+        for field in ["args_fp", "result_fp"] {
+            data.extend(
+                entry[field]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    .to_le_bytes(),
+            );
+        }
+        if let Some(mode) = entry["recovery"].as_str() {
+            data.extend(1u32.to_le_bytes());
+            let tag = ["recovered", "unrecovered", "participating"]
+                .iter()
+                .position(|s| *s == mode)
+                .unwrap();
+            data.extend((tag as u32).to_le_bytes());
+        } else {
+            data.extend(0u32.to_le_bytes());
+        }
+    }
+    data.extend([0u8; 16]); // Window starts empty. Each fixture requests credit for its actual call.
+    fs::write(path, data).unwrap();
+}
+
 /// Outcome::Returned, 12 payload bytes, Result::Ok, and the U64 value.
 fn returned(value: u64) -> Vec<u8> {
     [
@@ -404,16 +451,16 @@ fn anchor(archive: &Path) -> String {
 fn exports_and_index(fixture: &Fixture, path: &Path) {
     let anchor = anchor(path);
     let build = anchor
-        .strip_prefix("hirsel_embed_v1_require_anchor_")
+        .strip_prefix("hirsel_embed_v2_require_anchor_")
         .unwrap();
     let prefix = format!("hirsel_{build}_");
-    let symbol = format!("hirsel_embed_v1_anchor_{build}");
+    let symbol = format!("hirsel_embed_v2_anchor_{build}");
     let spec = include_str!("../../../../docs/spec/embed.md");
     let fence = spec
         .split("## EMB-4:")
         .nth(1)
         .unwrap()
-        .split("```text\n#define HIRSEL_EMBED_ABI")
+        .split("```c\n#define HIRSEL_EMBED_ABI")
         .nth(1)
         .unwrap()
         .split("```")
@@ -422,12 +469,12 @@ fn exports_and_index(fixture: &Fixture, path: &Path) {
     let exports: BTreeSet<_> = fence
         .lines()
         .filter_map(|line| {
-            let (_, name) = line.split_once(" hirsel_embed_v1_")?;
+            let (_, name) = line.split_once(" hirsel_embed_v2_")?;
             name.split_once('(')
-                .map(|(name, _)| format!("hirsel_embed_v1_{name}"))
+                .map(|(name, _)| format!("hirsel_embed_v2_{name}"))
         })
         .collect();
-    assert_eq!(exports.len(), 14);
+    assert_eq!(exports.len(), 8);
     let bytes = fs::read(path).unwrap();
     let archive = ArchiveFile::parse(bytes.as_slice()).unwrap();
     let mut exports_found = false;
@@ -480,7 +527,7 @@ fn exports_and_index(fixture: &Fixture, path: &Path) {
 fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
     let source = fixture.work.join("two.c");
     fs::write(&source, format!(
-        "#include \"{}\"\n#include \"{}\"\nint main(void) {{ {}(); {}(); return hirsel_embed_v1_abi() != 1; }}",
+        "#include \"{}\"\n#include \"{}\"\nint main(void) {{ {}(); {}(); return hirsel_embed_v2_manifest().len == 0; }}",
         a.with_file_name("hirsel_product.h").display(), b.with_file_name("hirsel_product.h").display(),
         anchor(a), anchor(b),
     )).unwrap();
@@ -498,7 +545,7 @@ fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
         assert!(!status.success());
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(
-            stderr.contains("duplicate symbol: hirsel_embed_v1_"),
+            stderr.contains("duplicate symbol: hirsel_embed_v2_"),
             "{stderr}"
         );
     }
@@ -565,7 +612,7 @@ fn embedded_archive_laws() {
     exports_and_index(&fixture, &a);
 
     let fp = work.path().join("fingerprint");
-    fs::write(&fp, manifest_fingerprint(&embedded).unwrap()).unwrap();
+    write_peer_input(&fp, &embedded);
     let run_args = [path(&fp), path(&fixture.store), &fixture.grants];
     passed(
         Command::new(Fixture::input("HIRSEL_TOOLCHAIN_QEMU").join("qemu-x86_64"))
@@ -677,7 +724,7 @@ fn embedded_exec_laws() {
     let host = fixture.link(EXEC_HOST, &archive, &fixture.adjacent());
     let manifest = passed(Command::new(&host).current_dir(work));
     let fp = work.join("fingerprint");
-    fs::write(&fp, manifest_fingerprint(&manifest).unwrap()).unwrap();
+    write_peer_input(&fp, &manifest);
     let fake = work.join("fake-helper");
     let fake_source = work.join("fake-helper.c");
     fs::write(&fake_source, EXEC_FAKE_HELPER).unwrap();

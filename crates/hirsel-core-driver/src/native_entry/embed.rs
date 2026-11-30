@@ -33,7 +33,7 @@ pub(super) fn emit(
     let target_data = data::bytes(object, None, triple.as_bytes().to_vec(), 1)?;
 
     let mut start = object.make_context();
-    start.func.signature = signature(object, &[I64, I64], Some(I32));
+    start.func.signature = signature(object, &[I64, I64, I64], Some(I32));
     let start_id = object
         .declare_function(
             "hirsel_archive_start",
@@ -59,6 +59,7 @@ pub(super) fn emit(
     let args = [
         config,
         out,
+        f.b.block_params(block)[2],
         f.address(manifest),
         f.constant(manifest_len),
         f.address(target_data),

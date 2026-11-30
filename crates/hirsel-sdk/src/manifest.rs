@@ -10,6 +10,12 @@ pub fn manifest_json(describe: &Describe) -> Result<String, Error> {
 }
 
 pub(super) fn render(describe: &BindingIr<'_>) -> Result<String, Error> {
+    let mut text = serde_json::to_string(&value(describe))?;
+    text.push('\n');
+    Ok(text)
+}
+
+pub(super) fn value(describe: &BindingIr<'_>) -> Value {
     let entries: Vec<_> = describe.entries.iter().map(entry_json).collect();
     let mut manifest = json!({
         "version": 2,
@@ -37,9 +43,7 @@ pub(super) fn render(describe: &BindingIr<'_>) -> Result<String, Error> {
                 .collect::<Vec<_>>()
         );
     }
-    let mut text = serde_json::to_string(&manifest)?;
-    text.push('\n');
-    Ok(text)
+    manifest
 }
 
 fn entry_json(entry: &BindingEntry<'_>) -> Value {

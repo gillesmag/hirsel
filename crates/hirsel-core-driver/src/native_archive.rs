@@ -67,7 +67,7 @@ pub(super) fn describe(
 
 use crate::native::{Link, NativeOptions, command};
 use crate::tool_inputs::LinkRecipe;
-use hirsel_core_ids::embed::{EXPORTS_V1, HEADER_V1};
+use hirsel_core_ids::embed::{EXPORTS_V2, HEADER_V2};
 use hirsel_core_layout::{Arch, ObjectFormat, Target};
 use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SymbolIndex};
@@ -294,7 +294,7 @@ impl Names<'_> {
     }
 
     fn anchor(&self) -> String {
-        format!("hirsel_embed_v1_anchor_{}", self.build)
+        format!("hirsel_embed_v2_anchor_{}", self.build)
     }
 }
 
@@ -332,10 +332,10 @@ fn export_member(names: &Names<'_>) -> Result<Vec<u8>, NativeStop> {
         flags: SymbolFlags::None,
     });
     let text = object.section_id(StandardSection::Text);
-    for &name in EXPORTS_V1 {
+    for &name in EXPORTS_V2 {
         let entry = match name {
-            "hirsel_embed_v1_start" => "hirsel_archive_start",
-            "hirsel_embed_v1_manifest" => "hirsel_archive_manifest",
+            "hirsel_embed_v2_start" => "hirsel_archive_start",
+            "hirsel_embed_v2_manifest" => "hirsel_archive_manifest",
             _ => name,
         };
         let destination = object.add_symbol(Symbol {
@@ -436,7 +436,7 @@ pub(super) fn archive(
     }
     inputs.extend(members("runtime", &runtime, true)?);
     let (defined, imports) = symbols(&inputs)?;
-    for &export in EXPORTS_V1 {
+    for &export in EXPORTS_V2 {
         if !defined.contains(names.source(export).as_bytes()) {
             return Err(build_error(format_args!(
                 "embed runtime is missing {export}"
@@ -485,19 +485,19 @@ pub(super) fn archive(
 pub(super) fn deliver(path: &Path, build: &str, archive: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new(""));
     fs::create_dir_all(parent)?;
-    let anchor = format!("hirsel_embed_v1_anchor_{build}");
+    let anchor = format!("hirsel_embed_v2_anchor_{build}");
     let header = format!(
         "#ifndef HIRSEL_PRODUCT_{build}_H\n#define HIRSEL_PRODUCT_{build}_H\n\n\
          #include \"hirsel_embed.h\"\n\n\
          #ifdef __cplusplus\nextern \"C\" {{\n#endif\n\
          extern const uint8_t {anchor};\n\
          #ifdef __cplusplus\n}}\n#endif\n\n\
-         static inline void hirsel_embed_v1_require_anchor_{build}(void) {{\n    \
+         static inline void hirsel_embed_v2_require_anchor_{build}(void) {{\n    \
          (void)*(const volatile uint8_t *)&{anchor};\n}}\n\n#endif\n"
     );
     crate::executable::write_from(
         &parent.join("hirsel_embed.h"),
-        HEADER_V1.as_bytes(),
+        HEADER_V2.as_bytes(),
         None,
         0o644,
     )?;

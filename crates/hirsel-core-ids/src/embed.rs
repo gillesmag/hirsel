@@ -1,201 +1,78 @@
-//! Shared C embed ABI v1 surface and EMB-5 manifest binding projection.
-//!
-//! Single source of truth for `hirsel_embed.h`, exported v1 symbol names,
-//! binding-projection canonicalization, and manifest entry metadata used by
-//! both `hirsel-core-rt` (embed slot) and `hirsel-core-driver` (header/stub emission).
+//! Frame Pipe ABI and the canonical Place binding fingerprint.
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Current C embed ABI version (`HIRSEL_EMBED_ABI`).
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
-/// Default wire `max_frame` (WIRE 2.3).
-pub const DEFAULT_MAX_FRAME: u64 = 262_144;
-/// Fixed headroom for WebSocket frame header (14B) + control/terminal callbacks
-/// (`SubEnd.ClientCapacity`, `session_ended`) that must still make progress at
-/// full admissible utilization.
-pub const TERMINAL_RESERVE: u64 = 8_192;
-pub const FRAME_HEADER_BYTES: u64 = 14;
-/// Minimum `client_bytes` accepted by `hirsel_embed_v1_start`.
-pub const PROGRESS_RESERVE: u64 = DEFAULT_MAX_FRAME + FRAME_HEADER_BYTES + TERMINAL_RESERVE;
-
-/// Exact C symbol names exported by the embed runtime for ABI v1 (EMB-4).
-pub const EXPORTS_V1: &[&str] = &[
-    "hirsel_embed_v1_abi",
-    "hirsel_embed_v1_manifest",
-    "hirsel_embed_v1_start",
-    "hirsel_embed_v1_open",
-    "hirsel_embed_v1_call",
-    "hirsel_embed_v1_abandon",
-    "hirsel_embed_v1_subscribe",
-    "hirsel_embed_v1_unsubscribe",
-    "hirsel_embed_v1_room_join",
-    "hirsel_embed_v1_room_set",
-    "hirsel_embed_v1_room_send",
-    "hirsel_embed_v1_room_leave",
-    "hirsel_embed_v1_close",
-    "hirsel_embed_v1_stop",
+pub const EXPORTS_V2: &[&str] = &[
+    "hirsel_embed_v2_start",
+    "hirsel_embed_v2_stop",
+    "hirsel_embed_v2_dial",
+    "hirsel_embed_v2_hangup",
+    "hirsel_embed_v2_send",
+    "hirsel_embed_v2_recv",
+    "hirsel_embed_v2_wait",
+    "hirsel_embed_v2_manifest",
 ];
 
-/// Canonical `hirsel_embed.h` header for ABI v1 (EMB-4).
-pub const HEADER_V1: &str = r#"#ifndef HIRSEL_EMBED_H
+pub const HEADER_V2: &str = r#"#ifndef HIRSEL_EMBED_H
 #define HIRSEL_EMBED_H
-
 #include <stddef.h>
 #include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define HIRSEL_EMBED_ABI 1
-
-typedef struct { uint64_t generation; } hirsel_runtime;                    /* 0: none */
-typedef struct { uint64_t generation; uint64_t session; } hirsel_session;  /* 0: none */
-typedef struct { const uint8_t *ptr; size_t len; } hirsel_bytes;           /* ptr may be NULL only if len is 0 */
+#define HIRSEL_EMBED_ABI 2
+typedef struct { uint64_t generation; } hirsel_runtime;
+typedef struct { uint64_t generation, session; } hirsel_session;
+typedef struct { const uint8_t *ptr; size_t len; } hirsel_bytes;
+typedef struct { uint8_t *ptr; size_t cap, len; } hirsel_buffer;
 
 typedef enum {
-  HIRSEL_OK = 0,
-  HIRSEL_ABI_MISMATCH = 1,    /* the arguments break ABI v1: abi, fingerprint, size, tail or a NULL required field */
-  HIRSEL_REFUSED = 2,         /* start refused; config.ended has run once with the reason */
-  HIRSEL_STOPPED = 3,         /* the handle's runtime or session is not live */
-  HIRSEL_UNKNOWN_ENTRY = 4,   /* want out of range, or the wrong kind for this function */
-  HIRSEL_BUSY = 5,            /* stop called on the delivery thread */
-  HIRSEL_ALREADY_RUNNING = 6, /* the runtime is starting, running, ended or stopping */
-  HIRSEL_ID_IN_USE = 7,       /* the call, sub or room id is live in this session */
-  HIRSEL_DEFERRED = 8,        /* close called on the delivery thread; session_ended follows */
-  HIRSEL_NOT_LIVE = 9,        /* the id names no live call, sub or room */
-  HIRSEL_FULL = 10,           /* host-client storage cannot take this request; nothing was sent */
-  HIRSEL_HOST_MEMORY = 11,    /* the C allocator refused the copy; nothing was sent */
-  HIRSEL_OVER_BOUND = 12      /* a room state or message exceeds the room's registered bound */
+    HIRSEL_OK = 0, HIRSEL_ABI_MISMATCH = 1, HIRSEL_REFUSED = 2, HIRSEL_STOPPED = 3,
+    HIRSEL_ALREADY_RUNNING = 4, HIRSEL_AGAIN = 5, HIRSEL_TOO_SMALL = 6,
+    HIRSEL_TOO_LARGE = 7, HIRSEL_ENDED = 8, HIRSEL_TIMEOUT = 9,
+    HIRSEL_FULL = 10, HIRSEL_HOST_MEMORY = 11
 } hirsel_status;
 
 typedef enum {
-  HIRSEL_END_STOPPED = 0,     /* the host called stop */
-  HIRSEL_END_REFUSED = 1,     /* start refused; reason is the refusal */
-  HIRSEL_END_PLACE_FAILED = 2,/* the place ended with Fail; reason is its failure text */
-  HIRSEL_END_RUN_STOP = 3     /* a FAIL-15 run stop; reason is the stop's name */
+    HIRSEL_END_STOPPED = 0, HIRSEL_END_PLACE_FAILED = 2, HIRSEL_END_RUN_STOP = 3,
+    HIRSEL_END_HANGUP = 4, HIRSEL_END_REFUSED = 5, HIRSEL_END_PEER = 6,
+    HIRSEL_END_PROTOCOL = 7
 } hirsel_end_code;
 
-typedef struct {
-  uint32_t size;              /* sizeof(hirsel_embed_callbacks) the caller was built with */
-  void *context;              /* passed back unread; retained until session_ended returns */
-  void (*outcome)(void *context, uint64_t call, hirsel_bytes outcome);
-  void (*change)(void *context, uint64_t sub, hirsel_bytes change);
-  void (*sub_ended)(void *context, uint64_t sub, hirsel_bytes end);
-  void (*room_event)(void *context, uint64_t room, hirsel_bytes event);
-  void (*session_ended)(void *context, hirsel_bytes end);
-} hirsel_embed_callbacks;
+#define HIRSEL_READY_RECV 1u
+#define HIRSEL_READY_SEND 2u
+#define HIRSEL_READY_END 4u
+#define HIRSEL_READY_OPEN 8u
 
 typedef struct {
-  uint32_t size;              /* sizeof(hirsel_embed_config) the caller was built with */
-  uint32_t abi;               /* HIRSEL_EMBED_ABI the caller was generated for */
-  hirsel_bytes manifest_fp;   /* SHA-256 of the binding projection (EMB-5) */
-  hirsel_bytes digest;        /* 32 bytes or empty (EMB-3) */
-  uint64_t n_place;
-  uint64_t client_bytes;      /* host-client storage bound */
-  uint32_t start_timeout_ms;  /* positive ms bound on start reaching Ready; 0 is HIRSEL_ABI_MISMATCH */
-  hirsel_bytes grants;        /* UTF-8 grant text */
-  hirsel_bytes dir_bases;     /* UTF-8 base lines (EMB-3) */
-  hirsel_bytes store_dir;     /* UTF-8 absolute path */
-  hirsel_bytes exec_helper;   /* absolute path of hirsel-exec-helper, or empty (EMB-3) */
-  void *context;              /* passed back unread; retained until ended returns */
-  void (*ended)(void *context, uint32_t code, hirsel_bytes reason);
+    uint32_t size, abi;
+    hirsel_bytes manifest_fp, digest;
+    uint64_t n_place, client_bytes;
+    uint32_t start_timeout_ms;
+    hirsel_bytes grants, dir_bases, store_dir, exec_helper;
 } hirsel_embed_config;
 
-uint32_t hirsel_embed_v1_abi(void);
-hirsel_bytes hirsel_embed_v1_manifest(void);
-hirsel_status hirsel_embed_v1_start(const hirsel_embed_config *, hirsel_runtime *out);
-hirsel_status hirsel_embed_v1_open(hirsel_runtime, const hirsel_embed_callbacks *,
-                                   hirsel_bytes credential, hirsel_session *out);
-hirsel_status hirsel_embed_v1_call(hirsel_session, uint64_t call, uint32_t want,
-                                   hirsel_bytes args, uint32_t deadline_ms);
-hirsel_status hirsel_embed_v1_abandon(hirsel_session, uint64_t call);
-hirsel_status hirsel_embed_v1_subscribe(hirsel_session, uint64_t sub, uint32_t want,
-                                        hirsel_bytes args);
-hirsel_status hirsel_embed_v1_unsubscribe(hirsel_session, uint64_t sub);
-hirsel_status hirsel_embed_v1_room_join(hirsel_session, uint64_t room, uint32_t want,
-                                        hirsel_bytes args);
-hirsel_status hirsel_embed_v1_room_set(hirsel_session, uint64_t room, uint32_t present,
-                                       hirsel_bytes state);
-hirsel_status hirsel_embed_v1_room_send(hirsel_session, uint64_t room, uint64_t to,
-                                        hirsel_bytes message);   /* to = 0: whole room */
-hirsel_status hirsel_embed_v1_room_leave(hirsel_session, uint64_t room);
-hirsel_status hirsel_embed_v1_close(hirsel_session);
-hirsel_status hirsel_embed_v1_stop(hirsel_runtime);
+hirsel_status hirsel_embed_v2_start(const hirsel_embed_config *, hirsel_runtime *, hirsel_buffer *reason);
+hirsel_status hirsel_embed_v2_stop(hirsel_runtime, hirsel_buffer *end);
+hirsel_status hirsel_embed_v2_dial(hirsel_runtime, uint64_t *max_frame, hirsel_session *out);
+/* Release each dialed handle with hangup, including after ENDED. Its capacity is
+ * reusable when all connection releases settle. stop releases every handle. */
+hirsel_status hirsel_embed_v2_hangup(hirsel_session);
+hirsel_status hirsel_embed_v2_send(hirsel_session, hirsel_bytes frame);
+/* ENDED leaves the record readable until hangup or stop. */
+hirsel_status hirsel_embed_v2_recv(hirsel_session, hirsel_buffer *frame);
+hirsel_status hirsel_embed_v2_wait(hirsel_session, uint32_t interests, uint64_t after_seq,
+                                   uint32_t timeout_ms, uint64_t *seq, uint32_t *ready);
+hirsel_bytes hirsel_embed_v2_manifest(void);
 
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* HIRSEL_EMBED_H */
+#endif
 "#;
-
-/// Kind of an exported place entry in the schema manifest.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryKind {
-    Compute,
-    Transact,
-    Query,
-    Granted,
-    Room,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Recovery {
-    Recovered,
-    Unrecovered,
-    Participating,
-}
-
-impl Recovery {
-    /// Whether the call travels once as a connection-local item (RUNNER-SPEC H5, H6).
-    pub fn local(self) -> bool {
-        !matches!(self, Self::Recovered)
-    }
-}
-
-impl EntryKind {
-    pub fn is_callable(self) -> bool {
-        matches!(self, Self::Compute | Self::Transact | Self::Granted)
-    }
-
-    pub fn is_subscribable(self) -> bool {
-        matches!(self, Self::Query)
-    }
-
-    pub fn is_room(self) -> bool {
-        matches!(self, Self::Room)
-    }
-}
-
-/// Room bounds declared in the manifest for a `Room` entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RoomLimits {
-    pub peers: u32,
-    pub state_max: u64,
-    pub message_max: u64,
-}
-
-/// Parsed metadata for one entry in the manifest's `entries` array.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ManifestEntry {
-    pub index: u32,
-    pub kind: EntryKind,
-    pub recovery: Option<Recovery>,
-    pub identity: Vec<u8>,
-    pub args_fp: u64,
-    pub result_fp: u64,
-    pub slot_count: u32,
-    pub room: Option<RoomLimits>,
-}
-
-/// Parsed manifest information needed by the embed runtime client.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ParsedManifest {
-    pub fingerprint: [u8; 32],
-    pub entries: Vec<ManifestEntry>,
-}
 
 /// Compute the canonical EMB-5 binding projection of a schema manifest JSON document:
 /// strips top-level `launch` and each entry's `revision`, keeps `version`, `tables`,
@@ -218,97 +95,6 @@ pub fn manifest_fingerprint(manifest_json: &[u8]) -> Result<[u8; 32], String> {
     Ok(Sha256::digest(&projected).into())
 }
 
-/// Parse the manifest's `entries` array and compute its EMB-5 fingerprint.
-pub fn parse_manifest(manifest_json: &[u8]) -> Result<ParsedManifest, String> {
-    let text =
-        std::str::from_utf8(manifest_json).map_err(|_| "manifest is not UTF-8".to_owned())?;
-    let mut root = parse_json(text)?;
-    project_value(&mut root)?;
-    let mut projected = Vec::with_capacity(manifest_json.len());
-    write_canonical(&root, &mut projected);
-    projected.push(b'\n');
-    let fingerprint: [u8; 32] = Sha256::digest(&projected).into();
-
-    let JsonValue::Object(map) = &root else {
-        return Err("manifest root is not an object".into());
-    };
-    let Some(JsonValue::Array(raw_entries)) = map.get("entries") else {
-        return Err("manifest missing entries array".into());
-    };
-    let mut entries = Vec::with_capacity(raw_entries.len());
-    for (idx, item) in raw_entries.iter().enumerate() {
-        let index = u32::try_from(idx).map_err(|_| "too many manifest entries".to_owned())?;
-        let JsonValue::Object(obj) = item else {
-            return Err(format!("manifest entry {idx} is not an object"));
-        };
-        let kind = match obj.get("kind") {
-            Some(JsonValue::String(s)) => match s.as_str() {
-                "compute" => EntryKind::Compute,
-                "transact" => EntryKind::Transact,
-                "query" => EntryKind::Query,
-                "granted" => EntryKind::Granted,
-                "room" => EntryKind::Room,
-                other => return Err(format!("manifest entry {idx} has unknown kind {other:?}")),
-            },
-            _ => return Err(format!("manifest entry {idx} missing kind")),
-        };
-        let recovery = match (kind, obj.get("recovery")) {
-            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "recovered" => {
-                Some(Recovery::Recovered)
-            }
-            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "unrecovered" => {
-                Some(Recovery::Unrecovered)
-            }
-            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "participating" => {
-                Some(Recovery::Participating)
-            }
-            (kind, Some(JsonValue::Null)) if kind != EntryKind::Transact => None,
-            _ => return Err(format!("manifest entry {idx} has invalid recovery policy")),
-        };
-        let identity = parse_bytes_field(obj.get("identity"), idx)?;
-        let args_fp = parse_u64_field(obj.get("args_fp"), "args_fp", idx)?;
-        let result_fp = parse_u64_field(obj.get("result_fp"), "result_fp", idx)?;
-        let slot_count = match obj.get("slots") {
-            Some(JsonValue::Array(slots)) => {
-                u32::try_from(slots.len()).map_err(|_| format!("entry {idx} slots overflow"))?
-            }
-            None => 0,
-            _ => return Err(format!("manifest entry {idx} slots is not an array")),
-        };
-        let room = if kind == EntryKind::Room {
-            let Some(JsonValue::Object(r)) = obj.get("room") else {
-                return Err(format!("room entry {idx} missing room object"));
-            };
-            let peers = parse_u64_field(r.get("peers"), "room.peers", idx)?;
-            let peers =
-                u32::try_from(peers).map_err(|_| format!("room entry {idx} peers out of range"))?;
-            let state_max = parse_u64_field(r.get("state_max"), "room.state_max", idx)?;
-            let message_max = parse_u64_field(r.get("message_max"), "room.message_max", idx)?;
-            Some(RoomLimits {
-                peers,
-                state_max,
-                message_max,
-            })
-        } else {
-            None
-        };
-        entries.push(ManifestEntry {
-            index,
-            kind,
-            recovery,
-            identity,
-            args_fp,
-            result_fp,
-            slot_count,
-            room,
-        });
-    }
-    Ok(ParsedManifest {
-        fingerprint,
-        entries,
-    })
-}
-
 fn project_value(root: &mut JsonValue) -> Result<(), String> {
     let JsonValue::Object(obj) = root else {
         return Err("manifest root must be a JSON object".into());
@@ -316,9 +102,6 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
     match obj.get("version") {
         Some(JsonValue::Number(n)) if n == "2" => {}
         _ => return Err("manifest version must be 2".into()),
-    }
-    if obj.contains_key("hooks") {
-        return Err("embedded SDK does not support session hooks".into());
     }
     obj.remove("launch");
     let Some(JsonValue::Array(entries)) = obj.get_mut("entries") else {
@@ -328,50 +111,12 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
         let JsonValue::Object(e) = entry else {
             return Err(format!("manifest entry {i} must be an object"));
         };
-        if matches!(e.get("kind"), Some(JsonValue::String(kind)) if kind == "event") {
-            return Err(format!("embedded SDK does not support event entry {i}"));
-        }
         e.remove("revision");
     }
     if !obj.contains_key("tables") {
         return Err("manifest missing tables".into());
     }
     Ok(())
-}
-
-fn parse_bytes_field(val: Option<&JsonValue>, idx: usize) -> Result<Vec<u8>, String> {
-    match val {
-        Some(JsonValue::Array(arr)) => {
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let JsonValue::Number(n) = item else {
-                    return Err(format!(
-                        "manifest entry {idx} identity byte is not a number"
-                    ));
-                };
-                let b: u8 = n
-                    .parse()
-                    .map_err(|_| format!("manifest entry {idx} identity byte out of u8 range"))?;
-                out.push(b);
-            }
-            Ok(out)
-        }
-        Some(JsonValue::String(s)) => crate::hex::decode(s)
-            .ok_or_else(|| format!("manifest entry {idx} identity is invalid hex")),
-        _ => Err(format!("manifest entry {idx} missing identity")),
-    }
-}
-
-fn parse_u64_field(val: Option<&JsonValue>, name: &str, idx: usize) -> Result<u64, String> {
-    match val {
-        Some(JsonValue::String(s)) => s
-            .parse::<u64>()
-            .map_err(|_| format!("manifest entry {idx} invalid {name}")),
-        Some(JsonValue::Number(n)) => n
-            .parse::<u64>()
-            .map_err(|_| format!("manifest entry {idx} invalid {name}")),
-        _ => Err(format!("manifest entry {idx} missing {name}")),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -728,31 +473,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_manifest_reads_entries_and_room_limits() {
-        let json = br#"{"version":2,"launch":{},"tables":[],"entries":[{"module":["m"],"name":"f","kind":"transact","recovery":"recovered","identity":[1,2],"revision":[],"args_fp":"11","result_fp":"22","args":{},"result":{},"slots":[]},{"module":["m"],"name":"r","kind":"room","recovery":null,"identity":[3,4],"revision":[],"args_fp":"33","result_fp":"44","args":{},"result":{},"slots":[{},{}],"room":{"peers":8,"state_max":256,"message_max":512,"state":{},"message":{}}}]}"#;
-        let parsed = parse_manifest(json).unwrap();
-        assert_eq!(parsed.entries.len(), 2);
-        assert_eq!(parsed.entries[0].kind, EntryKind::Transact);
-        assert_eq!(parsed.entries[0].identity, vec![1, 2]);
-        assert_eq!(parsed.entries[0].args_fp, 11);
-        assert_eq!(parsed.entries[0].result_fp, 22);
-        assert_eq!(parsed.entries[1].kind, EntryKind::Room);
-        assert_eq!(parsed.entries[1].slot_count, 2);
-        assert_eq!(
-            parsed.entries[1].room,
-            Some(RoomLimits {
-                peers: 8,
-                state_max: 256,
-                message_max: 512
-            })
-        );
-    }
-
-    #[test]
-    fn header_lists_every_v1_export() {
-        for sym in EXPORTS_V1 {
-            assert!(HEADER_V1.contains(sym), "header missing {sym}");
+    fn header_lists_every_v2_export() {
+        for sym in EXPORTS_V2 {
+            assert!(HEADER_V2.contains(sym), "header missing {sym}");
         }
-        assert_eq!(EXPORTS_V1.len(), 14);
+        assert_eq!(EXPORTS_V2.len(), 8);
     }
 }

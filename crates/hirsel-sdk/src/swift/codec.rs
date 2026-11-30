@@ -5,12 +5,7 @@ use std::fmt::Write;
 
 pub(super) const CORE: &str = include_str!("Codec.swift");
 
-pub(super) fn emit(
-    swift: &mut String,
-    schema: &Value,
-    name: &str,
-    outcome: bool,
-) -> Result<Option<(String, String)>, Error> {
+pub(super) fn emit(swift: &mut String, schema: &Value, name: &str) -> Result<(), Error> {
     let definitions = array(&schema["definitions"])?;
     let names = definitions
         .iter()
@@ -35,23 +30,7 @@ pub(super) fn emit(
         swift,
         "public let {codec} = HirselCodec({root}.self, key: {key})\n"
     )?;
-    let result = if outcome && emitter.repr(&schema["root"])[0] == 17 {
-        let result = emitter.repr(&schema["root"]).clone();
-        Some((emitter.ty(&result[1])?, emitter.ty(&result[2])?))
-    } else {
-        None
-    };
-    emitter.definitions(swift)?;
-    Ok(result)
-}
-
-pub(super) fn callbacks(swift: &mut String) -> Result<(), Error> {
-    let definitions: Vec<Value> = serde_json::from_str(include_str!("callbacks.json"))?;
-    let names = definitions
-        .iter()
-        .map(|def| def["name"].as_str().expect("callback name").to_owned())
-        .collect();
-    emit_nominals(swift, &definitions, names, "Callback")
+    emitter.definitions(swift)
 }
 
 pub(super) fn client(swift: &mut String, schema: &ClientSchema) -> Result<(), Error> {

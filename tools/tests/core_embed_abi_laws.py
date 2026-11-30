@@ -10,28 +10,23 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-EXPECTED_EXPORTS_V1 = [
-    "hirsel_embed_v1_abi",
-    "hirsel_embed_v1_manifest",
-    "hirsel_embed_v1_start",
-    "hirsel_embed_v1_open",
-    "hirsel_embed_v1_call",
-    "hirsel_embed_v1_abandon",
-    "hirsel_embed_v1_subscribe",
-    "hirsel_embed_v1_unsubscribe",
-    "hirsel_embed_v1_room_join",
-    "hirsel_embed_v1_room_set",
-    "hirsel_embed_v1_room_send",
-    "hirsel_embed_v1_room_leave",
-    "hirsel_embed_v1_close",
-    "hirsel_embed_v1_stop",
+EXPECTED_EXPORTS_V2 = [
+    "hirsel_embed_v2_start",
+    "hirsel_embed_v2_stop",
+    "hirsel_embed_v2_dial",
+    "hirsel_embed_v2_hangup",
+    "hirsel_embed_v2_send",
+    "hirsel_embed_v2_recv",
+    "hirsel_embed_v2_wait",
+    "hirsel_embed_v2_manifest",
 ]
 
-def extract_header_v1() -> str:
+
+def extract_header_v2() -> str:
     src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V1: &str = r#"([\s\S]*?)"#;', src)
+    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
     if not m:
-        raise AssertionError("HEADER_V1 not found in crates/hirsel-core-ids/src/embed.rs")
+        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
     return m.group(1)
 
 
@@ -57,7 +52,7 @@ class EmbedAbiLaws(unittest.TestCase):
         cls.scratch = tempfile.TemporaryDirectory(prefix="hirsel-embed-abi-laws-")
         cls.dir = Path(cls.scratch.name)
         cls.header_path = cls.dir / "hirsel_embed.h"
-        cls.header_path.write_text(extract_header_v1())
+        cls.header_path.write_text(extract_header_v2())
 
     @classmethod
     def tearDownClass(cls):
@@ -123,12 +118,12 @@ class EmbedAbiLaws(unittest.TestCase):
         self.assertCountEqual(c_names, rust_names, "C and Rust code inventories")
         self.assertDictEqual(dict(rows["C"]), dict(rows["Rust"]), "C and Rust discriminants")
 
-    def test_header_v1_strict_c11_and_exact_14_exports(self):
+    def test_header_v2_strict_c11_and_exact_eight_exports(self):
         header_text = self.header_path.read_text()
-        found = re.findall(r"\b(hirsel_embed_v1_[a-z_]+)\s*\(", header_text)
-        self.assertEqual(found, EXPECTED_EXPORTS_V1)
+        found = re.findall(r"\b(hirsel_embed_v2_[a-z_]+)\s*\(", header_text)
+        self.assertEqual(found, EXPECTED_EXPORTS_V2)
 
-        # Strict C11 compile check exercising every struct and all 14 symbols.
+        # Strict C11 compile check exercising every struct and all eight symbols.
         check_c = self.dir / "strict_c11.c"
         check_c.write_text(
             '#include "hirsel_embed.h"\n'
@@ -137,26 +132,27 @@ class EmbedAbiLaws(unittest.TestCase):
             "int main(void) {\n"
             "  volatile uint32_t v = HIRSEL_EMBED_ABI;\n"
             "  (void)v;\n"
-            "  (void)&hirsel_embed_v1_abi;\n"
-            "  (void)&hirsel_embed_v1_manifest;\n"
-            "  (void)&hirsel_embed_v1_start;\n"
-            "  (void)&hirsel_embed_v1_open;\n"
-            "  (void)&hirsel_embed_v1_call;\n"
-            "  (void)&hirsel_embed_v1_abandon;\n"
-            "  (void)&hirsel_embed_v1_subscribe;\n"
-            "  (void)&hirsel_embed_v1_unsubscribe;\n"
-            "  (void)&hirsel_embed_v1_room_join;\n"
-            "  (void)&hirsel_embed_v1_room_set;\n"
-            "  (void)&hirsel_embed_v1_room_send;\n"
-            "  (void)&hirsel_embed_v1_room_leave;\n"
-            "  (void)&hirsel_embed_v1_close;\n"
-            "  (void)&hirsel_embed_v1_stop;\n"
+            "  (void)&hirsel_embed_v2_start;\n"
+            "  (void)&hirsel_embed_v2_stop;\n"
+            "  (void)&hirsel_embed_v2_dial;\n"
+            "  (void)&hirsel_embed_v2_hangup;\n"
+            "  (void)&hirsel_embed_v2_send;\n"
+            "  (void)&hirsel_embed_v2_recv;\n"
+            "  (void)&hirsel_embed_v2_wait;\n"
+            "  (void)&hirsel_embed_v2_manifest;\n"
             "  hirsel_bytes header = embed_abi_fixture_header();\n"
             "  return fwrite(header.ptr, 1, header.len, stdout) != header.len;\n"
             "}\n"
         )
         binary = self._compile_strict_c11(check_c)
         self.assertEqual(subprocess.check_output([str(binary)], text=True), header_text)
+
+    def test_pipe_races_and_copy_lifetime(self):
+        source = self.dir / "pipe_races.c"
+        shutil.copyfile(ROOT / "crates/hirsel-core-rt/testdata/embed_abi_asan.c", source)
+        store = self.dir / "race-store"
+        store.mkdir()
+        subprocess.run([self._compile_strict_c11(source), store], check=True)
 
     def test_refusing_allocator_m3_host_memory(self):
         source = ROOT / "crates/hirsel-core-rt/testdata/embed_abi_oom.c"

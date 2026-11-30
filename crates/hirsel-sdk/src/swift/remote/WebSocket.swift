@@ -49,38 +49,100 @@ public struct RoomPlayout<State: WireValue>: Sendable {
     }
 }
 
+public enum TransportFailure: Error, Sendable { case closed(UInt32, fromPeer: Bool), terminalPending }
+
+public protocol FrameTransport: Sendable {
+    func start()
+    func send(_ bytes: Data) async throws
+    func receive(limit: Int) async throws -> Data
+    func close()
+}
+
+private final class WebSocketTransport: FrameTransport {
+    private let session: URLSession
+    private let socket: URLSessionWebSocketTask
+    private let events: SocketEvents
+
+    init(url: URL, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) {
+        events = SocketEvents(opened: opened, completed: failed)
+        session = URLSession(configuration: .ephemeral, delegate: events, delegateQueue: nil)
+        socket = session.webSocketTask(with: url, protocols: [subprotocolName])
+    }
+
+    func start() {
+        socket.resume()
+    }
+
+    func send(_ bytes: Data) async throws {
+        do { try await socket.send(.data(bytes)) }
+        catch { throw TransportFailure.closed(closeCode(socket), fromPeer: true) }
+    }
+
+    func receive(limit: Int) async throws -> Data {
+        socket.maximumMessageSize = limit
+        let message: URLSessionWebSocketTask.Message
+        do { message = try await socket.receive() }
+        catch { throw TransportFailure.closed(closeCode(socket), fromPeer: true) }
+        if case let .data(bytes) = message { return bytes }
+        throw TransportFailure.closed(1003, fromPeer: false)
+    }
+
+    func close() {
+        socket.cancel(with: .normalClosure, reason: nil)
+        session.invalidateAndCancel()
+    }
+}
+
 public actor RemoteSession {
-    private let url: URL
+    public typealias Dial = @Sendable (@escaping @Sendable (String?) -> Void, @escaping @Sendable (UInt32) -> Void) throws -> any FrameTransport
+    private let connect: Dial
     private let credential: @Sendable () async throws -> Data?
     private var state: ClientState
     private var attempt: UInt64?
     private var connected = false
-    private var session: URLSession?
-    private var socket: URLSessionWebSocketTask?
+    private var transport: (any FrameTransport)?
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
     private var sends: [StepEffect] = []
     private var waiter: (UUID, CheckedContinuation<Void, Never>)?
+    private var opening: CheckedContinuation<Void, any Error>?
     private var pulling = false
 
     public init(url: URL, place: PlaceConfiguration,
                 credential: @escaping @Sendable () async throws -> Data? = { nil }) throws {
         guard url.scheme == "ws" || url.scheme == "wss" else { throw SessionError.unsupportedURL }
-        self.url = url
+        self.init(place: place, credential: credential) { opened, failed in
+            WebSocketTransport(url: url, opened: opened, failed: failed)
+        }
+    }
+
+    public init(place: PlaceConfiguration, credential: @escaping @Sendable () async throws -> Data? = { nil },
+                connect: @escaping Dial) {
+        self.connect = connect
         self.credential = credential
         self.state = ClientState(place: place, nonce: .random(in: .min ... .max))
     }
 
-    deinit { session?.invalidateAndCancel() }
+    deinit { transport?.close() }
 
+    public var handshakeRefusal: HandshakeRefusal? { state.handshakeRefusal }
     public var isOffline: Bool { state.isOffline }
     public var lastCloseCode: UInt32? { state.lastCloseCode }
 
     public func pending() -> [PendingIntent] { state.pending }
 
-    public func submit(_ command: HostCommand) throws {
+    public func submit(_ command: HostCommand) async throws {
+        if let refusal = state.handshakeRefusal { throw refusal }
         let output = apply(.host(command))
         if let refusal = output.refusal { throw SessionError.refused(refusal) }
+        if case .open = command, state.awaitingWelcome {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { opening = $0 }
+            } onCancel: {
+                Task { await self.cancelOpen() }
+            }
+        }
+        if let refusal = state.handshakeRefusal { throw refusal }
     }
 
     public func playout<A, V, S, M>(_ handle: UInt32, _ binding: RoomBinding<A, V, S, M>,
@@ -97,8 +159,9 @@ public actor RemoteSession {
         state.roomSample(handle, id: id, peer: peer, nowUs: nowUs)
     }
 
-    public func pull(_ budget: Budget) -> PullResult {
-        apply(.host(.pull(budget))).pull ?? .empty
+    public func pull(_ budget: Budget) throws -> PullResult {
+        if let refusal = state.handshakeRefusal { throw refusal }
+        return apply(.host(.pull(budget))).pull ?? .empty
     }
 
     public func next(_ budget: Budget) async throws -> PullResult {
@@ -111,7 +174,7 @@ public actor RemoteSession {
         defer { pulling = false }
         while true {
             try Task.checkCancellation()
-            let result = pull(budget)
+            let result = try pull(budget)
             if result != .empty || state.isEnded { return (result, state.pendingIDs) }
             let id = UUID()
             await withTaskCancellationHandler {
@@ -132,6 +195,11 @@ public actor RemoteSession {
     private func apply(_ input: StepInput, arrivalUs: UInt64 = 0, fromPeer: Bool = true) -> StepOutput {
         let (next, output) = ClientState.step(state, input, arrivalUs: arrivalUs, fromPeer: fromPeer)
         state = next
+        if !state.awaitingWelcome, let opening {
+            self.opening = nil
+            if let refusal = state.handshakeRefusal { opening.resume(throwing: refusal) }
+            else { opening.resume() }
+        }
         for effect in output.effects { perform(effect) }
         readIfReady()
         if output.pull == nil { wake() }
@@ -164,16 +232,14 @@ public actor RemoteSession {
     }
 
     private func dial(_ id: UInt64) {
-        let delegate = SocketEvents(
-            opened: { [weak self] name in Task { await self?.opened(id, name) } },
-            completed: { [weak self] code in Task { await self?.failedHandshake(id, code) } }
-        )
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-        let socket = session.webSocketTask(with: url, protocols: [subprotocolName])
-        self.session = session
-        self.socket = socket
         attempt = id
-        socket.resume()
+        do {
+            let channel = try connect(
+                { [weak self] name in Task { await self?.opened(id, name) } },
+                { [weak self] code in Task { await self?.failedHandshake(id, code) } })
+            transport = channel
+            channel.start()
+        } catch { lost(id, 1006) }
     }
 
     private func opened(_ id: UInt64, _ name: String?) {
@@ -188,14 +254,19 @@ public actor RemoteSession {
     }
 
     private func sendIfReady() {
-        guard sender == nil, let id = attempt, let socket, let head = sends.first,
+        guard sender == nil, let id = attempt, let transport, let head = sends.first,
               case let .send(frame) = head.request else { return }
         sender = Task { [weak self] in
             do {
-                try await socket.send(.data(try FrameCodec.encode(frame)))
+                try await transport.send(try FrameCodec.encode(frame))
                 await self?.sent(id, head.operation)
+            } catch TransportFailure.terminalPending {
+                // The ordered receiver will deliver any earlier frames and the terminal code.
+                return
+            } catch TransportFailure.closed(let code, let fromPeer) {
+                await self?.lost(id, code, fromPeer: fromPeer)
             } catch {
-                await self?.lost(id, closeCode(socket))
+                await self?.lost(id, 1007, fromPeer: false)
             }
         }
     }
@@ -210,21 +281,16 @@ public actor RemoteSession {
 
     private func readIfReady() {
         guard connected, receiver == nil, state.canReceive,
-              let id = attempt, let socket else { return }
-        socket.maximumMessageSize = state.receiveLimit
+              let id = attempt, let transport else { return }
+        let limit = state.receiveLimit
         receiver = Task { [weak self] in
             do {
-                switch try await socket.receive() {
-                case let .data(bytes):
-                    do { try await self?.received(id, FrameCodec.decode(bytes)) }
-                    catch { await self?.lost(id, 1007, fromPeer: false) }
-                case .string:
-                    await self?.lost(id, 1003, fromPeer: false)
-                @unknown default:
-                    await self?.lost(id, 1003, fromPeer: false)
-                }
+                let bytes = try await transport.receive(limit: limit)
+                try await self?.received(id, FrameCodec.decode(bytes))
+            } catch TransportFailure.closed(let code, let fromPeer) {
+                await self?.lost(id, code, fromPeer: fromPeer)
             } catch {
-                await self?.lost(id, closeCode(socket))
+                await self?.lost(id, 1007, fromPeer: false)
             }
         }
     }
@@ -249,14 +315,19 @@ public actor RemoteSession {
         sender?.cancel()
         sender = nil
         sends.removeAll()
-        socket?.cancel(with: .normalClosure, reason: nil)
-        socket = nil
-        session?.invalidateAndCancel()
-        session = nil
+        transport?.close()
+        transport = nil
     }
 
     private func cancelPull(_ id: UUID) {
         if waiter?.0 == id { wake() }
+    }
+
+    private func cancelOpen() {
+        guard let opening else { return }
+        self.opening = nil
+        opening.resume(throwing: CancellationError())
+        close()
     }
 
     private func wake() {

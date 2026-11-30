@@ -418,9 +418,12 @@ fn embed_dials() -> Result[Listen, StartError] {
     }
 }
 
-fn embed_on_ready(launch: LaunchEnv) {
+fn embed_on_ready(launch: LaunchEnv, max_frame: u64) {
     if launch.embedded {
-        emit_embed_tag(2u8)
+        let mut out: Bytes = list.with_capacity(9u64)
+        list.push(mut out, 2u8)
+        std.codec.put_u64(max_frame, mut out)
+        let _ = launch_emit(out)
     }
 }
 

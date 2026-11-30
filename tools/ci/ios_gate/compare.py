@@ -57,6 +57,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hirsel-counter-comparison-") as directory:
         work = Path(directory)
+        kernel, = args.artifacts.resolve().glob("hirsel-client-*")
+        (work / kernel.name).symlink_to(kernel, target_is_directory=True)
         (work / "CounterGate").symlink_to((args.artifacts / "CounterGate").resolve(), target_is_directory=True)
         shutil.copyfile(HERE / "counter_project.yml", work / "project.yml")
         shutil.copyfile(HERE / "CounterHost.swift", work / "CounterHost.swift")

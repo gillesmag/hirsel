@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import XCTest
+import HirselCore
+import HirselLive
 import SimGateCore
 @testable import SimGate
 
@@ -8,25 +10,64 @@ let fixtureCredential = Data(repeating: 0x42, count: 16)
 let baseGrants = "Clock\nRandom\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1"
 
 func withRuntime<Value>(_ grants: String = baseGrants,
-                        _ body: (Runtime) async throws -> Value) async throws -> Value {
-    let runtime = try Runtime.start(grants: grants)
+                        _ body: (EmbeddedPlace) async throws -> Value) async throws -> Value {
+    let runtime = try EmbeddedPlace.start(grants: grants)
     let result: Value
     do {
         result = try await body(runtime)
     } catch {
-        try await runtime.stop()
+        try runtime.stop()
         throw error
     }
-    try await runtime.stop()
+    try runtime.stop()
     return result
 }
 
+let pullBudget = Budget(bytes: 1_000_000, work: 10_000)
+let openConfig = Open(required: [.sessionMemory, .live], hard: pullBudget, reserve: Budget(bytes: 1024, work: 32))
+
+func open(_ runtime: EmbeddedPlace) async throws -> RemoteSession {
+    let session = runtime.session { fixtureCredential }
+    try await session.submit(.open(openConfig))
+    return session
+}
+
+func nextUnit(_ session: RemoteSession) async throws -> Publication {
+    guard case let .page(page) = try await session.next(pullBudget) else {
+        throw GateFailure("expected a publication")
+    }
+    await session.release(page.id)
+    return page.unit
+}
+
+struct GateFailure: Error { let message: String; init(_ message: String) { self.message = message } }
+
+func call<A, R>(_ session: RemoteSession, _ binding: CallBinding<A, R>, _ args: A,
+                deadline: UInt32 = 5_000) async throws -> R {
+    let intent = Data(UUID().uuidString.utf8)
+    try await session.submit(binding.command(intent, args, deadline: deadline))
+    guard case let .batch(batch) = try await nextUnit(session),
+          let fate = batch.fates.first, fate.intent == intent,
+          case let .runner(.returned(bytes), _) = fate.outcome else {
+        throw GateFailure("call did not return a value")
+    }
+    return try binding.result.decode(bytes)
+}
+
 final class RuntimeTests: XCTestCase {
+    @MainActor func testLocalCorpus() async throws {
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        try await liveFeature(event: Place.main.swift_events, write: Place.main.swift_emit) { credential in
+            runtime.session { credential }
+        }
+    }
+
     func testProjection() throws {
         let resource = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "projection", withExtension: "json"))
         let shipped = try Data(contentsOf: resource)
         XCTAssertEqual(Data(SHA256.hash(data: shipped)), manifest_fp)
-        let bytes = hirsel_embed_v1_manifest()
+        let bytes = hirsel_embed_v2_manifest()
         let rawManifest = try XCTUnwrap(bytes.ptr)
         var linkedFingerprint = [UInt8](repeating: 0, count: 32)
         XCTAssertEqual(hirsel_embed_harness_manifest_fp(rawManifest, bytes.len, &linkedFingerprint), 0)
@@ -42,150 +83,77 @@ final class RuntimeTests: XCTestCase {
 
     func testPlaceCapacity() {
         var settings = EmbedSettings()
-        settings.client_bytes = 270_349
-        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
-            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.client_bytes: supplied 270349, require 262144 + 14 + 8192 = 270350 bytes"))
+        settings.client_bytes = 1
+        XCTAssertThrowsError(try EmbeddedPlace.start(grants: baseGrants, settings: settings)) {
+            guard case EmbedError.status(let status, let detail) = $0 else { return XCTFail("\($0)") }
+            XCTAssertEqual(status, HIRSEL_REFUSED.rawValue)
+            XCTAssertEqual(detail, "ClientBytesTooSmall")
         }
-        settings.client_bytes = 270_350
+        settings = EmbedSettings()
         settings.start_timeout_ms = 0
-        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
-            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.start_timeout_ms: must be positive"))
+        XCTAssertThrowsError(try EmbeddedPlace.start(grants: baseGrants, settings: settings)) {
+            guard case EmbedError.status(let status, _) = $0 else { return XCTFail("\($0)") }
+            XCTAssertEqual(status, HIRSEL_ABI_MISMATCH.rawValue)
         }
-        settings.start_timeout_ms = 1
-        settings.changes_buffer = -1
-        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
-            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.changes_buffer: must be nonnegative"))
-        }
-        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, nPlace: 1)) {
+        XCTAssertThrowsError(try EmbeddedPlace.start(grants: baseGrants, nPlace: 1)) {
             guard case EmbedError.status(let status, let reason) = $0 else {
                 return XCTFail("Expected place registration refusal, got \($0)")
             }
             XCTAssertEqual(status, HIRSEL_REFUSED.rawValue)
-            XCTAssertTrue(reason?.hasPrefix("PlaceCapacity(Room { requested: ") == true, reason ?? "missing reason")
+            XCTAssertTrue(reason.hasPrefix("PlaceCapacity(Room { requested: "), reason)
         }
     }
 
     func testCallAndTwoSubscriptionChanges() async throws {
         try await withRuntime { runtime in
-            let session = try runtime.open(credential: fixtureCredential)
-            let answer = try await session.api.call.main.answer(35, deadline: 5_000)
-            XCTAssertEqual(answer, .returned(42))
-
-            let initial = try await session.api.call.main.write(512, deadline: 5_000)
-            XCTAssertEqual(initial, .returned(512))
-            let subscription = session.api.subscribe.main.rows(HirselUnit())
-            var updates = subscription.makeAsyncIterator()
-            let first = try await updates.next()
-            XCTAssertNotNil(first)
-            for (value, bytes) in [(UInt64(513), Data([1, 2, 0, 0, 0, 0, 0, 0])),
-                                   (UInt64(514), Data([2, 2, 0, 0, 0, 0, 0, 0]))] {
-                let written = try await session.api.call.main.write(value, deadline: 5_000)
-                XCTAssertEqual(written, .returned(value))
-                let event = try await updates.next()
-                let change = try XCTUnwrap(event)
-                XCTAssertEqual(change.rows.count, 1)
-                XCTAssertEqual(change.rows.first?.new, bytes)
+            let session = try await open(runtime)
+            let answer = try await call(session, Place.main.answer, 35)
+            XCTAssertEqual(answer, 42)
+            let initial = try await call(session, Place.main.write, 512)
+            XCTAssertEqual(initial, .ok(512))
+            try await session.submit(Place.main.rows.command(42, HirselUnit()))
+            guard case let .batch(image) = try await nextUnit(session),
+                  case .complete(42, _, _)? = image.groups.first else { return XCTFail("missing initial rows") }
+            for value: UInt64 in [513, 514] {
+                let intent = Data([UInt8(truncatingIfNeeded: value)])
+                try await session.submit(Place.main.write.command(intent, value, deadline: 5_000))
+                guard case let .batch(batch) = try await nextUnit(session),
+                      case let .delta(42, _, rows, _)? = batch.groups.first,
+                      let fate = batch.fates.first, fate.intent == intent,
+                      case let .runner(.returned(bytes), _) = fate.outcome else {
+                    return XCTFail("write did not publish its rows and fate")
+                }
+                XCTAssertEqual(try Place.main.write.result.decode(bytes), .ok(value))
+                XCTAssertEqual(rows.count, 1)
+                XCTAssertEqual(rows.first?.value, try HirselCodec(UInt64.self).encode(value))
             }
-            try await session.close()
+            await session.close()
         }
     }
 
     func testRoomPlayoutCorpus() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "client-room-playout", withExtension: "json"))
-        let traces = try JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: url))
-        for test in traces {
-            let buffer = EmbedRoomPlayback()
-            try buffer.configure(rate: test.rate, minDelayUs: test.minDelayUs) { UInt32($0[0]) }
-            func peers(joined: [Peer] = [], states: [PeerState] = [], left: [UInt64] = []) -> RoomEvent {
-                .peers(PeersChange(incarnation: Data(repeating: 1, count: 16), revision: 1,
-                                   renewed: !joined.isEmpty, me: 1, joined: joined, states: states, left: left))
-            }
-            try buffer.apply(peers(joined: [Peer(peer: 1, caller: Data(), state: nil)]), arrivalUs: 0)
-            try test.replay(arrive: { tick, us in
-                try buffer.apply(peers(states: [PeerState(peer: 1, state: Data([tick, 255 - tick]))]), arrivalUs: us)
-            }, sample: { now in
-                buffer.sample(1, nowUs: now).map { ($0.before, $0.after, $0.fraction) }
-            }, depart: {
-                try buffer.apply(peers(left: [1]), arrivalUs: 0)
-            })
-        }
+        try roomPlayout(JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: url)))
     }
 
-    func testRoomSetSendAndLeave() async throws {
-        try await withRuntime { runtime in
-            let a = try runtime.open(credential: fixtureCredential)
-            let b = try runtime.open(credential: fixtureCredential)
-            let roomA = try a.api.room.main.room(HirselUnit())
-            var aEvents = roomA.events.makeAsyncIterator()
-            guard case .peers(let selfA)? = try await nextLiveEvent(&aEvents) else {
-                return XCTFail("Expected A to join")
-            }
-            let roomB = try b.api.room.main.room(HirselUnit())
-            var bEvents = roomB.events.makeAsyncIterator()
-            guard case .peers(let selfB)? = try await nextLiveEvent(&bEvents) else {
-                return XCTFail("Expected B to join")
-            }
-            XCTAssertNotEqual(selfA.me, selfB.me)
-            let joined = try await nextLiveEvent(&aEvents)
-            guard case .peers(let join)? = joined else { return XCTFail("Expected B to join A") }
-            XCTAssertEqual(join.joined.map(\.peer), [try XCTUnwrap(selfB.me)])
-
-            let c = try runtime.open(credential: fixtureCredential)
-            let fullRoom = try c.api.room.main.room(HirselUnit())
-            var fullEvents = fullRoom.events.makeAsyncIterator()
-            let first = try await nextLiveEvent(&fullEvents)
-            XCTAssertEqual(first, .full(.roomSeats))
-            try await c.close()
-
-            try roomB.set(513)
-            guard case .peers(let set)? = try await nextLiveEvent(&aEvents) else {
-                return XCTFail("Expected B's state on A")
-            }
-            XCTAssertEqual(set.states, [PeerState(peer: try XCTUnwrap(selfB.me),
-                                                 state: Data([1, 2, 0, 0, 0, 0, 0, 0]))])
-            try roomB.send(514, to: selfA.me)
-            try roomB.leave()
-            guard case .message(let message)? = try await nextLiveEvent(&aEvents) else {
-                return XCTFail("Expected B's direct message on A")
-            }
-            XCTAssertEqual(message.from, selfB.me)
-            XCTAssertEqual(message.message, Data([2, 2, 0, 0, 0, 0, 0, 0]))
-            XCTAssertTrue(message.direct)
-            guard case .peers(let left)? = try await nextLiveEvent(&aEvents) else {
-                return XCTFail("Expected B to leave A")
-            }
-            XCTAssertEqual(left.left, [try XCTUnwrap(selfB.me)])
-            try roomA.leave()
-            try await a.close()
-            try await b.close()
-        }
-    }
-
-    private func nextLiveEvent(_ events: inout AsyncThrowingStream<RoomEvent, Error>.Iterator) async throws -> RoomEvent? {
-        // Live and Batch frames can deliver peer and admission events in either order.
-        while let event = try await events.next() {
-            if case .admission = event { continue }
-            if case .ended(.server(let raw)) = event {
-                XCTFail("Room ended with \(try WireOutcomeCodec.decode(raw))")
-            }
-            return event
-        }
-        return nil
+    @MainActor func testRoomSetSendAndLeave() async throws {
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        try await roomFeature(Place.main.room) { try await open(runtime) }
     }
 
     func testStopThenStart() async throws {
         let old = try await withRuntime { runtime in
-            let session = try runtime.open(credential: fixtureCredential)
-            let result = try await session.api.call.main.answer(0, deadline: 5_000)
-            XCTAssertEqual(result, .returned(7))
-            return session
+            var handle = hirsel_session(), maximum: UInt64 = 0
+            XCTAssertEqual(hirsel_embed_v2_dial(runtime.handle, &maximum, &handle), HIRSEL_OK)
+            return handle
         }
         try await withRuntime { runtime in
-            XCTAssertEqual(hirsel_embed_v1_call(old.handle, 99, 0, hirsel_bytes(), 5_000), HIRSEL_STOPPED)
-            let fresh = try runtime.open(credential: fixtureCredential)
-            let result = try await fresh.api.call.main.answer(1, deadline: 5_000)
-            XCTAssertEqual(result, .returned(8))
-            try await fresh.close()
+            XCTAssertEqual(hirsel_embed_v2_send(old, hirsel_bytes()), HIRSEL_STOPPED)
+            let fresh = try await open(runtime)
+            let result = try await call(fresh, Place.main.answer, 1)
+            XCTAssertEqual(result, 8)
+            await fresh.close()
         }
     }
 
@@ -193,25 +161,25 @@ final class RuntimeTests: XCTestCase {
         let clock = ContinuousClock()
         let start = clock.now
         try await withRuntime { runtime in
-            let session = try runtime.open(credential: fixtureCredential)
-            let first = try await session.api.call.main.answer(0, deadline: 5_000)
+            let session = try await open(runtime)
+            let first = try await call(session, Place.main.answer, 0, deadline: 5_000)
             let firstTime = start.duration(to: clock.now)
             let memoryAtStart = memory()
-            XCTAssertEqual(first, .returned(7))
+            XCTAssertEqual(first, 7)
             var calls: [Duration] = []
             for index in 0..<1000 {
                 let beforeCall = clock.now
-                let result = try await session.api.call.main.answer(UInt64(index), deadline: 5_000)
+                let result = try await call(session, Place.main.answer, UInt64(index), deadline: 5_000)
                 calls.append(beforeCall.duration(to: clock.now))
-                XCTAssertEqual(result, .returned(UInt64(index + 7)))
+                XCTAssertEqual(result, UInt64(index + 7))
             }
             calls.sort()
             print("HIRSEL_MEASUREMENT p50=\(calls[499]) p99=\(calls[989]) start_to_first=\(firstTime) \(memoryAtStart)")
-            try await session.close()
+            await session.close()
         }
-        let runtime = try Runtime.start(grants: baseGrants)
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
         let beforeStop = clock.now
-        try await runtime.stop()
+        try runtime.stop()
         try await withRuntime { _ in
             print("HIRSEL_MEASUREMENT stop_then_start=\(beforeStop.duration(to: clock.now))")
         }

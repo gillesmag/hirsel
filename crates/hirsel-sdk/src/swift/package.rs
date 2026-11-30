@@ -1,4 +1,4 @@
-use super::{Error, Slice, entries, upper_camel};
+use super::{Error, Slice, entries, remote, upper_camel};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -9,7 +9,13 @@ pub struct Package {
     pub files: Vec<(PathBuf, String)>,
 }
 
-pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Package, Error> {
+pub fn generate(
+    name: &str,
+    projection: &[u8],
+    slices: &[Slice],
+    frame: &[u8],
+    parent: &std::path::Path,
+) -> Result<Package, Error> {
     let mut module = upper_camel(name);
     if !module.starts_with(|c: char| c.is_ascii_alphabetic()) {
         module.insert_str(0, "Hirsel");
@@ -17,53 +23,35 @@ pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Packa
     let core = format!("{module}Core");
     let bundle = format!("{core}.xcframework");
     let archive = format!("lib{name}.a");
-    let (codec, entries) = entries::render(projection, slices)?;
+    let entries = entries::render(projection, slices)?;
+    let manifest = serde_json::from_slice(projection)?;
+    let place = remote::render_place(
+        &manifest,
+        "digest: embeddedImage().digest, target: embeddedImage().target, allowance: embeddedImage().allowance",
+    )?;
+    let kernel = remote::write_kernel(frame, parent)?;
     let source = PathBuf::from("Sources").join(&module);
-    let tests = PathBuf::from("Tests").join(format!("{module}Tests"));
     let xcframework = PathBuf::from(&bundle);
     let mut files = vec![
         (
             "Package.swift".into(),
-            package(&module, &core, &bundle, slices),
+            package(&module, &core, &bundle, slices, &kernel),
         ),
-        (source.join("Codec.swift"), codec),
-        (
-            source.join("Playout.swift"),
-            include_str!("Playout.swift").into(),
-        ),
-        (
-            source.join("EmbedRoomPlayback.swift"),
-            include_str!("EmbedRoomPlayback.swift").into(),
-        ),
+        (source.join("Place.swift"), place),
         (
             source.join("Entries.swift"),
             format!("import {core}\n{entries}\nlet embedPackage = {name:?}\n"),
         ),
         (
-            source.join("Runtime.swift"),
-            format!(
-                "import {core}\nprivate let progressReserve: UInt64 = {}\nprivate let progressTerms = \"{} + {} + {}\"\n{}",
-                hirsel_core_ids::embed::PROGRESS_RESERVE,
-                hirsel_core_ids::embed::DEFAULT_MAX_FRAME,
-                hirsel_core_ids::embed::FRAME_HEADER_BYTES,
-                hirsel_core_ids::embed::TERMINAL_RESERVE,
-                include_str!("Runtime.swift")
-            ),
+            source.join("EmbeddedPlace.swift"),
+            format!("import {core}\n{}", include_str!("EmbeddedPlace.swift")),
+        ),
+        (
+            source.join("LocalTransport.swift"),
+            format!("import {core}\n{}", include_str!("LocalTransport.swift")),
         ),
         (xcframework.join("Info.plist"), plist(&archive, slices)),
     ];
-    for (file, body) in [
-        ("CodecVectors.swift", include_str!("CodecVectors.swift")),
-        (
-            "CancellationRaces.swift",
-            include_str!("CancellationRaces.swift"),
-        ),
-    ] {
-        files.push((
-            tests.join(file),
-            format!("import {core}\n@testable import {module}\n{body}"),
-        ));
-    }
     for slice in slices {
         let headers = xcframework
             .join(slice.apple.xcframework_slice)
@@ -82,7 +70,7 @@ pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Packa
     })
 }
 
-fn package(module: &str, core: &str, bundle: &str, slices: &[Slice]) -> String {
+fn package(module: &str, core: &str, bundle: &str, slices: &[Slice], kernel: &str) -> String {
     let platforms = slices
         .iter()
         .map(|s| (s.apple.swiftpm_platform, s.apple.floor))
@@ -99,10 +87,10 @@ let package = Package(
     name: "{module}",
     platforms: [{platforms}],
     products: [.library(name: "{module}", targets: ["{module}"])],
+    dependencies: [.package(path: "../{kernel}")],
     targets: [
         .binaryTarget(name: "{core}", path: "{bundle}"),
-        .target(name: "{module}", dependencies: ["{core}"]),
-        .testTarget(name: "{module}Tests", dependencies: ["{module}", "{core}"]),
+        .target(name: "{module}", dependencies: ["{core}", .product(name: "HirselCore", package: "{kernel}"), .product(name: "HirselLive", package: "{kernel}")]),
     ]
 )
 "#

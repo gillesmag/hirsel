@@ -46,9 +46,19 @@ fn swift_emit(mut tx: EventTx, h: SwiftTables, _caller: Caller, take value: u64)
     Ok(value)
 }
 
+fn swift_room(_tx: store.Tx, h: SwiftTables, _caller: Caller, take _arg: ()) -> Result[Answer[
+    Grant], Capacity] {
+    let Answer(value: _, covers: take covers) = table_answer("rows", h.rows, Unbounded, Unbounded)?
+    Ok(Answer(value: Join, covers: take covers))
+}
+
 fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterError] {
     on_connect(mut entries, code.describe(swift_connect), 65536u64, DEFAULT_STEPS)?
     event(mut entries, swift_feed(), table_slot("rows", code.describe(swift_rows))?, 131072u64,
+        DEFAULT_STEPS)?
+    let codec: std.codec.Codec[u64] = std.codec.of()
+    room(mut entries, code.describe(swift_room), table_slot("rows", code.describe(swift_rows))?,
+        codec, codec, RoomBounds(peers: 2u32, state: 8u32, message: 8u32), 65536u64, 1024u64,
         DEFAULT_STEPS)?
     transact_emitting_recovered(mut entries, code.describe(swift_emit), EventLimits(count: 2u32,
         byte_count: 8192u64), 131072u64, DEFAULT_STEPS)

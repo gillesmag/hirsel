@@ -22,7 +22,8 @@ extern void embed_abi_fixture_init(void);
 extern void embed_abi_fixture_set_mode(int32_t mode);
 extern void embed_abi_fixture_manifest_fp(uint8_t out_32[32]);
 
-#define PROGRESS_FLOOR (262144ULL + 14ULL + 8192ULL)
+/* Two max frames, both dial inboxes, one chunk, mask header, control and End. */
+#define PIPE_CHARGE (2ULL*524288 + (64+8*24+65536) + (64+16) + 16384 + 14 + (125+125+14) + 8192)
 #define TARGET_ALLOC_SIZE 4097ULL
 
 static _Atomic int g_no_exit = 0;
@@ -60,28 +61,6 @@ void *__wrap_malloc(size_t size) {
     return __real_malloc(size);
 }
 
-static _Atomic int g_outcomes = 0;
-
-static void on_ended(void *ctx, uint32_t code, hirsel_bytes reason) {
-    (void)ctx; (void)code; (void)reason;
-}
-static void on_outcome(void *ctx, uint64_t call, hirsel_bytes out) {
-    (void)ctx; (void)call; (void)out;
-    atomic_fetch_add_explicit(&g_outcomes, 1, memory_order_acq_rel);
-}
-static void on_change(void *ctx, uint64_t sub, hirsel_bytes ch) {
-    (void)ctx; (void)sub; (void)ch;
-}
-static void on_sub_ended(void *ctx, uint64_t sub, hirsel_bytes end) {
-    (void)ctx; (void)sub; (void)end;
-}
-static void on_room_event(void *ctx, uint64_t room, hirsel_bytes ev) {
-    (void)ctx; (void)room; (void)ev;
-}
-static void on_session_ended(void *ctx, hirsel_bytes end) {
-    (void)ctx; (void)end;
-}
-
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *store = argv[1];
@@ -99,59 +78,44 @@ int main(int argc, char **argv) {
     cfg.manifest_fp.ptr = fp;
     cfg.manifest_fp.len = 32;
     cfg.n_place = 16ULL << 20;
-    cfg.client_bytes = PROGRESS_FLOOR + 16384ULL;
+    cfg.client_bytes = PIPE_CHARGE - 1;
     cfg.start_timeout_ms = 2000;
     cfg.store_dir.ptr = (const uint8_t *)store;
     cfg.store_dir.len = strlen(store);
-    cfg.ended = on_ended;
-
-    hirsel_runtime rt = { 0 };
-    assert(hirsel_embed_v1_start(&cfg, &rt) == HIRSEL_OK);
-
-    hirsel_embed_callbacks cbs = {
-        .size = (uint32_t)sizeof(cbs),
-        .context = NULL,
-        .outcome = on_outcome,
-        .change = on_change,
-        .sub_ended = on_sub_ended,
-        .room_event = on_room_event,
-        .session_ended = on_session_ended,
-    };
-
-    /* 1. Refused malloc during `open` credential copy -> HIRSEL_HOST_MEMORY (11) */
-    uint8_t cred[TARGET_ALLOC_SIZE];
-    memset(cred, 0x5A, sizeof(cred));
-    hirsel_session sess_fail = { 99, 99 };
-    atomic_store_explicit(&g_fail_target_malloc, 1, memory_order_release);
-    hirsel_status st_open = hirsel_embed_v1_open(rt, &cbs, (hirsel_bytes){ cred, sizeof(cred) }, &sess_fail);
-    assert(st_open == HIRSEL_HOST_MEMORY);
-    assert(sess_fail.generation == 0 && sess_fail.session == 0);
-
-    /* 2. Normal open succeeds */
-    hirsel_session sess = { 0, 0 };
-    assert(hirsel_embed_v1_open(rt, &cbs, (hirsel_bytes){ NULL, 0 }, &sess) == HIRSEL_OK);
-
-    /* 3. Refused malloc during `call` args copy -> HIRSEL_HOST_MEMORY (11), nothing sent */
-    uint8_t payload[TARGET_ALLOC_SIZE];
-    memset(payload, 0xAB, sizeof(payload));
-    atomic_store_explicit(&g_fail_target_malloc, 1, memory_order_release);
-    hirsel_status st_call = hirsel_embed_v1_call(sess, 1, 0, (hirsel_bytes){ payload, sizeof(payload) }, 5000);
-    assert(st_call == HIRSEL_HOST_MEMORY);
-
-    /* 4. Budget overflow (> admissible pool) -> HIRSEL_FULL (10), distinct from HOST_MEMORY (11) */
-    uint8_t huge[32768];
-    memset(huge, 0xCD, sizeof(huge));
-    assert(hirsel_embed_v1_call(sess, 2, 0, (hirsel_bytes){ huge, sizeof(huge) }, 5000) == HIRSEL_FULL);
-
-    /* 5. After OOM refusal, id 1 was NOT consumed and succeeds cleanly once malloc works */
-    assert(hirsel_embed_v1_call(sess, 1, 0, (hirsel_bytes){ payload, sizeof(payload) }, 5000) == HIRSEL_OK);
-    while (atomic_load_explicit(&g_outcomes, memory_order_acquire) < 1) {
-        usleep(1000);
+    uint8_t terminal[256];
+    hirsel_buffer info = { terminal, sizeof terminal, 0 };
+    hirsel_runtime rt = {0};
+    assert(hirsel_embed_v2_start(&cfg, &rt, &info) == HIRSEL_REFUSED);
+    assert(info.len == strlen("ClientBytesTooSmall") && !memcmp(terminal,"ClientBytesTooSmall",info.len));
+    cfg.client_bytes = PIPE_CHARGE;
+    assert(hirsel_embed_v2_start(&cfg, &rt, &info) == HIRSEL_OK);
+    hirsel_session session, second;
+    uint64_t max, seq = 0;
+    uint32_t ready;
+    assert(hirsel_embed_v2_dial(rt, &max, &session) == HIRSEL_OK);
+    assert(max == 524288);
+    assert(hirsel_embed_v2_dial(rt, &max, &second) == HIRSEL_FULL);
+    uint8_t payload[TARGET_ALLOC_SIZE - 14];
+    memset(payload, 0xAB, sizeof payload);
+    atomic_store(&g_fail_target_malloc, 1);
+    assert(hirsel_embed_v2_send(session, (hirsel_bytes){payload,sizeof payload}) == HIRSEL_HOST_MEMORY);
+    assert(atomic_load(&g_fail_target_malloc) == 0);
+    assert(hirsel_embed_v2_send(session, (hirsel_bytes){payload,sizeof payload}) == HIRSEL_OK);
+    uint8_t copy[sizeof payload];
+    hirsel_buffer frame = { copy, 1, 0 };
+    hirsel_status got;
+    while ((got = hirsel_embed_v2_recv(session, &frame)) == HIRSEL_AGAIN) {
+        assert(hirsel_embed_v2_wait(session, HIRSEL_READY_RECV, seq, 5000, &seq, &ready) == HIRSEL_OK);
     }
-
-    assert(hirsel_embed_v1_close(sess) == HIRSEL_OK);
-    assert(hirsel_embed_v1_stop(rt) == HIRSEL_OK);
-    atomic_store_explicit(&g_no_exit, 0, memory_order_release);
-    printf("EMBED_ABI_OOM_OK\n");
+    assert(got == HIRSEL_TOO_SMALL && frame.len == sizeof payload);
+    frame.cap = sizeof copy;
+    assert(hirsel_embed_v2_recv(session, &frame) == HIRSEL_OK);
+    assert(hirsel_embed_v2_recv(session, &frame) == HIRSEL_AGAIN);
+    assert(hirsel_embed_v2_hangup(session) == HIRSEL_OK);
+    assert(hirsel_embed_v2_stop(rt, &info) == HIRSEL_OK);
+    assert(memcmp(copy,payload,sizeof copy) == 0);
+    assert(hirsel_embed_v2_send(session,(hirsel_bytes){0}) == HIRSEL_STOPPED);
+    atomic_store(&g_no_exit, 0);
+    puts("EMBED_ABI_OOM_OK");
     return 0;
 }

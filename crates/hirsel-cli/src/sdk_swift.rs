@@ -128,7 +128,7 @@ fn read_slice(apple: &'static AppleRecord, archive: PathBuf) -> Result<Slice, Er
     let anchor = exports
         .symbols()
         .filter_map(|symbol| symbol.name().ok())
-        .find_map(|symbol| symbol.strip_prefix("_hirsel_embed_v1_anchor_"))
+        .find_map(|symbol| symbol.strip_prefix("_hirsel_embed_v2_anchor_"))
         .ok_or("missing archive anchor")?;
     if anchor.len() != 16 || !anchor.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid archive anchor".into());
@@ -148,11 +148,17 @@ fn read_slice(apple: &'static AppleRecord, archive: PathBuf) -> Result<Slice, Er
 }
 
 fn publish(out: &Path, name: &str, projection: &[u8], slices: &[Slice]) -> Result<(), Error> {
-    let package = swift::generate(name, projection, slices)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    let package = swift::generate(
+        name,
+        projection,
+        slices,
+        hirsel_bundled::FRAME_SCHEMA,
+        parent,
+    )?;
     fs::create_dir_all(parent)?;
     let staging = tempfile::tempdir_in(parent)?;
     let root = staging.path();
