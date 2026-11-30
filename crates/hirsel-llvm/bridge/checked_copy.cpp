@@ -11,6 +11,7 @@
 #include "pass_cost.h"
 #include "failure_edges.h"
 #include <llvm-c/TargetMachine.h>
+#include <llvm/Transforms/Scalar/SimpleLoopUnswitch.h>
 #include "counted_exit.h"
 #include "forward_reads.h"
 #include "loop_version.h"
@@ -1790,6 +1791,40 @@ static bool reuseStepFlags(Function &F) {
 // steps after them. Each reads and changes one function and the declarations
 // and constants it names, so each function's tail is a function of that alone.
 namespace {
+// Late inlining can expose an invariant equality in an outer loop and a
+// comparison against the same value in its inner loop. Unswitching the outer
+// branch lets GVN substitute the constant throughout the inner loop.
+static bool specializesInnerCompare(Loop &L, LoopInfo &LI) {
+  if (L.isInnermost()) return false;
+  for (BasicBlock *BB : L.blocks()) {
+    if (LI.getLoopFor(BB) != &L) continue;
+    auto *Br = dyn_cast<CondBrInst>(BB->getTerminator());
+    auto *Cond = Br ? dyn_cast<BinaryOperator>(Br->getCondition()) : nullptr;
+    if (!Cond || (Cond->getOpcode() != Instruction::And &&
+                  Cond->getOpcode() != Instruction::Or)) continue;
+    for (Value *V : Cond->operand_values()) {
+      auto *Cmp = dyn_cast<ICmpInst>(V);
+      if (!Cmp || !Cmp->isEquality() || !L.isLoopInvariant(Cmp) ||
+          !isa<ConstantInt>(Cmp->getOperand(1))) continue;
+      for (User *U : Cmp->getOperand(0)->users()) {
+        auto *Inner = dyn_cast<ICmpInst>(U);
+        if (Inner && Inner->isEquality() && L.contains(Inner) &&
+            LI.getLoopFor(Inner->getParent()) != &L) return true;
+      }
+    }
+  }
+  return false;
+}
+
+class NestedCompareUnswitch : public OptionalPassInfoMixin<NestedCompareUnswitch> {
+public:
+  PreservedAnalyses run(Loop &L, LoopAnalysisManager &AM, LoopStandardAnalysisResults &AR,
+                        LPMUpdater &Updater) {
+    if (!specializesInnerCompare(L, AR.LI)) return PreservedAnalyses::all();
+    return SimpleLoopUnswitchPass(/*NonTrivial=*/true).run(L, AM, AR, Updater);
+  }
+};
+
 struct ReleaseTail {
   PassInstrumentationCallbacks Callbacks;
   PassBuilder PB;
@@ -1797,7 +1832,7 @@ struct ReleaseTail {
   FunctionAnalysisManager FAM;
   CGSCCAnalysisManager CGAM;
   ModuleAnalysisManager MAM;
-  FunctionPassManager Passes, Clean;
+  FunctionPassManager Passes, Clean, Specialize;
   hirsel_llvm::PassCost Cost;
 
   ReleaseTail(Module &M, TargetMachine *Machine)
@@ -1815,8 +1850,17 @@ struct ReleaseTail {
         "sroa,early-cse,correlated-propagation,instcombine<no-verify-fixpoint>,jump-threading,"
         "constraint-elimination,gvn,simplifycfg,dse,loop-simplify,lcssa,"
         "instcombine<no-verify-fixpoint>,simplifycfg"));
+    Specialize.addPass(createFunctionToLoopPassAdaptor(NestedCompareUnswitch(), /*UseMemorySSA=*/true));
+    cantFail(PB.parsePassPipeline(Specialize,
+        "gvn,correlated-propagation,constraint-elimination,instcombine<no-verify-fixpoint>,simplifycfg"));
     cantFail(PB.parsePassPipeline(Clean,
         "simplifycfg,loop-mssa(licm),instcombine<no-verify-fixpoint>,simplifycfg"));
+  }
+
+  bool splitCountedExits(Function &F) {
+    auto PA = hirsel_llvm::CountedExitSplitPass().run(F, FAM);
+    FAM.invalidate(F, PA);
+    return !PA.areAllPreserved();
   }
 
   bool lower(Function &F) {
@@ -1826,7 +1870,7 @@ struct ReleaseTail {
     Changed |= lowerX86IndexStrides(F);
     Changed |= reuseStepFlags(F);
     FAM.invalidate(F, PreservedAnalyses::none());
-    return !hirsel_llvm::CountedExitSplitPass().run(F, FAM).areAllPreserved() || Changed;
+    return splitCountedExits(F) || Changed;
   }
 
   void run(Function &F, bool Changed) {
@@ -1838,8 +1882,11 @@ struct ReleaseTail {
       Passes.run(F, FAM);
       // SimplifyCFG can fuse a counted exit again. Do not repeat read
       // versioning, which could version the original fallback loop again.
-      hirsel_llvm::CountedExitSplitPass().run(F, FAM);
+      splitCountedExits(F);
     }
+    auto &LI = FAM.getResult<LoopAnalysis>(F);
+    if (llvm::any_of(LI.getLoopsInPreorder(), [&](Loop *L) { return specializesInnerCompare(*L, LI); }))
+      Specialize.run(F, FAM);
     FAM.clear(F, F.getName());
   }
 };

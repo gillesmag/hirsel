@@ -395,6 +395,18 @@ class BoardCompletion(unittest.TestCase):
                     self.assertEqual({(gate["row"], gate["metric"]) for gate in gates if gate["status"] == "fail"}, failed)
                     self.assertFalse(any(gate["row"].endswith("/full") for gate in gates))
 
+    def test_lookup_instruction_ceiling_uses_the_measured_rust_peer(self):
+        for name in ("hashmap/get_hit/100k", "hashmap/get_miss/100k"):
+            for value, previous, status in ((1150, None, "pass"), (1151, None, "fail"),
+                                            (1151, 1200, "fail"), (1100, 1000, "fail")):
+                with self.subTest(name=name, value=value, previous=previous):
+                    report = {"rows": [{"goal": "Structures", "row": name, "status": "ok",
+                                        "metrics": ["instructions"], "samples": {
+                                            "hirsel": {"instructions": value}, "rust": {"instructions": 1000}}}]}
+                    history = {(name, "instructions"): previous}
+                    gate, = board_structures.compare(report, history=history)
+                    self.assertEqual(gate["status"], status)
+
     @staticmethod
     def sample(goal, name):
         if goal == "Size":

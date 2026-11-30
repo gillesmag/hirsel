@@ -37,9 +37,10 @@ ROWS = tuple(row for structure, (cases, _) in bench.STRUCTURES.items()
 INSTRUCTIONS, LAYOUT, SECONDS = "instructions", "bytes_per_entry", "seconds"
 # Hirsel's side is gated: instructions at the board's +2% limit, layout at any increase (it is exact).
 GATED = (INSTRUCTIONS, LAYOUT)
+LOOKUP_LIMITS = {f"hashmap/{case}/100k": Decimal("1.15") for case in ("get_hit", "get_miss")}
 NOTE = ("Structures rows run bench/structures: instructions:u around the op loops at 100k (gated at +2%), "
         "bytes per entry at full size (gated at any increase) and op-loop seconds at full size (a trend, "
-        "never gated). Each row carries its Hirsel/Rust ratio; the Rust side is the peer and is not gated.")
+        "never gated). Hashmap get_hit and get_miss at 100k also require Hirsel/Rust instructions <= 1.15.")
 
 
 def metric_of(name):
@@ -94,7 +95,7 @@ def recent_values(path, commit):
 
 def compare(report, baseline=None, history=None):
     """Gate Hirsel's 100k instructions and layout rows against the baseline row, else the newest history
-    value. A row with neither is `baseline-needed`. The full wall rows are never gated."""
+    value. For hashmap lookup also enforce the same-run Rust ceiling, including on the first run."""
     prior = {}
     if baseline is not None:
         prior = {(row["row"], metric): row["samples"]["hirsel"][metric]
@@ -109,12 +110,14 @@ def compare(report, baseline=None, history=None):
                 continue
             value = row["samples"]["hirsel"][metric]
             previous = prior.get((row["row"], metric), (history or {}).get((row["row"], metric)))
-            if previous is None:
-                limit, status = None, "baseline-needed"
-            else:
+            limits = []
+            if previous is not None:
                 percent = receipt.INSTRUCTION_LIMIT if metric == INSTRUCTIONS else 0
-                limit = Decimal(str(previous)) * (1 + Decimal(percent) / 100)
-                status = "fail" if Decimal(str(value)) > limit else "pass"
+                limits.append(Decimal(str(previous)) * (1 + Decimal(percent) / 100))
+            if metric == INSTRUCTIONS and row["row"] in LOOKUP_LIMITS:
+                limits.append(Decimal(str(row["samples"]["rust"][metric])) * LOOKUP_LIMITS[row["row"]])
+            limit = min(limits, default=None)
+            status = "baseline-needed" if limit is None else "fail" if Decimal(str(value)) > limit else "pass"
             gates.append(dict(goal=GOAL, row=row["row"], metric=metric, value=value, previous=previous,
                               limit=float(limit) if limit is not None else None, status=status))
     return gates
