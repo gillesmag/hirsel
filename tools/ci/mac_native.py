@@ -68,7 +68,15 @@ MULTI_BUILD_DEV_CASES = {
         "package_dev_releases_held_runs",
     )
 }
-PLACE_STARTER_CASE = "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows"
+PLACE_CASE_SETUP_SECONDS = {
+    # The generated starter took 624 seconds to reach first dev serving.
+    "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows": 660,
+    # Cold install took up to 405 seconds. The workspace exercise took 306
+    # seconds, with another eight for cleanup, so add 60 beyond the install.
+    "native::tests::dev_laws::place_starter::workspace_serves_edits_and_restarts": 480,
+    # The nested Exec law uses the same cold install before its exercise.
+    "native::tests::dev_laws::place_starter::nested_exec_dies_with_its_caller": 420,
+}
 COMMAND = "hirsel-driver-tests"
 COMMAND_DIR = ROOT / "crates" / COMMAND
 LINUX_ONLY = "launcher::laws::cgroup_lifecycle"
@@ -263,11 +271,8 @@ def driver_cases(harness, env, *, cwd=DRIVER_DIR):
 def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
     command = [harness, "--exact", case, "--test-threads=1"]
     timeout = 720 if case in MULTI_BUILD_DEV_CASES else 300
-    if case == PLACE_STARTER_CASE:
-        # The starter took 624 seconds to reach first dev serving on Mac.
-        # Allow 660 seconds for setup before the browser check's existing
-        # 300-second deadline.
-        timeout += 660
+    if setup := PLACE_CASE_SETUP_SECONDS.get(case):
+        timeout += setup
         env = dict(env, RUST_TEST_NOCAPTURE="1")
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         with subprocess.Popen(command, cwd=cwd, env=env, stdout=log,
