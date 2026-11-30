@@ -1,0 +1,53 @@
+// OWN-14, OWN-15, MEM-23: a consumed aggregate drops matched literal fields.
+// expect: accept
+// expect: run tuple(true) = 1
+// expect: run tuple(false) = 0
+// expect: run record(true) = 1
+// expect: run record(false) = 0
+// expect: run nested(true) = 1
+// expect: run nested(false) = 0
+// expect: run mixed(0) = 3
+// expect: run mixed(1) = 5
+// expect: run mixed(2) = 0
+type Row {
+    text: String,
+    code: u8,
+}
+
+fn text(hit: bool) -> String {
+    if hit {
+        string.from("match")
+    } else {
+        string.from("miss")
+    }
+}
+
+fn tuple(hit: bool) -> u8 {
+    match (text(hit), 1u8) {
+        ("match", 1) => 1,
+        _ => 0,
+    }
+}
+
+fn record(hit: bool) -> u8 {
+    match Row(text: text(hit), code: 1) {
+        Row(text: "match", code: 1) => 1,
+        _ => 0,
+    }
+}
+
+fn nested(hit: bool) -> u8 {
+    match (Row(text: text(hit), code: 1), true) {
+        (Row(text: "match", code: 1), true) => 1,
+        _ => 0,
+    }
+}
+
+fn mixed(which: u8) -> u64 {
+    let pair = (text(which == 0), text(which == 1))
+    match pair {
+        ("match", take rest) => string.byte_len(rest) - 1,
+        (take rest, "match") => string.byte_len(rest) + 1,
+        _ => 0,
+    }
+}

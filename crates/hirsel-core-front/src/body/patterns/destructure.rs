@@ -39,7 +39,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // Begun last to first, so they are cleaned in declaration order.
         for i in (0..pat.fields.len).rev() {
             let child = self.patterns.fields[(pat.fields.start + i) as usize];
-            if child == 0 || self.pat_head(child) == Head::Any {
+            // A literal tests the field without taking ownership of it.
+            if matches!(
+                self.pat_head(child),
+                Head::Any | Head::Range(..) | Head::String | Head::Bytes
+            ) {
                 let ty = self.pattern_field_ty(pat.ty, case, i as usize);
                 if self.drop_id(ty).is_some() {
                     let field = self.pattern_at(subject, case, i, ty, pat.site);
@@ -62,11 +66,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         for at in 0..self.pattern_count(pat) {
             let i = self.pattern_index(pat, at);
             let child = self.patterns.fields[(pat.fields.start + i) as usize];
-            if child == 0 || self.pat_head(child) == Head::Any {
-                self.bind_refused(child);
-                continue;
-            }
             let Some(field) = fields[i as usize] else {
+                self.bind_refused(child);
                 continue;
             };
             self.consume(field.value, pat.site);
