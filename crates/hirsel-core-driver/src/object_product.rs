@@ -7,6 +7,7 @@ use hirsel_core_ir::Identity;
 use std::path::PathBuf;
 
 pub struct ObjectProduct {
+    pub(crate) definitions: super::glue::Definitions,
     pub private_variants: usize,
     pub instance: Identity,
     /// The key of the object's record; its coverage fragment is named from it.
@@ -30,6 +31,12 @@ pub struct ObjectProduct {
     pub compiled: bool,
 }
 impl ObjectProduct {
+    /// Complete the linker inputs for independently emitted instances.
+    pub fn link_inputs(mut instances: Vec<Self>) -> Vec<Self> {
+        instances.extend(super::glue::collect(&instances).into_values());
+        instances
+    }
+
     /// A stored object named by a record this request did not write.
     pub(super) fn stored(
         instance: Identity,
@@ -39,6 +46,7 @@ impl ObjectProduct {
         debug: Option<Bare>,
     ) -> Self {
         Self {
+            definitions: vec![],
             private_variants: 0,
             instance,
             key,
@@ -81,6 +89,7 @@ impl ObjectProduct {
         compiled: bool,
     ) -> Self {
         Self {
+            definitions: vec![],
             private_variants: 0,
             instance,
             key,
@@ -93,6 +102,10 @@ impl ObjectProduct {
             debug_record: None,
             compiled,
         }
+    }
+    pub(super) fn with_definitions(mut self, definitions: super::glue::Definitions) -> Self {
+        self.definitions = definitions;
+        self
     }
     pub(super) fn bare(&self) -> Bare {
         Bare {

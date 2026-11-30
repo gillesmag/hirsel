@@ -163,3 +163,36 @@ pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
         .collect();
     crate::native::key("hirsel.core-reach-files.v2", &files)
 }
+
+/// The digest of the source map `source_map(rows)` builds: each item's path,
+/// file and offset, and each file's name and text. A request file's text is
+/// its bytes' hash; an image file's is the image's.
+pub(crate) fn sources_digest(
+    product: &CheckProduct,
+    rows: &[SourceRow<'_>],
+) -> io::Result<ContentHash> {
+    let mut files = BTreeMap::new();
+    for row in rows {
+        if files.contains_key(&row.source) {
+            continue;
+        }
+        let file = match product.files.iter().find(|file| file.file == row.source) {
+            Some(file) => (product.file_name(file), true, file.source),
+            None => {
+                let image = product.image.as_ref().unwrap();
+                let name = image.source_name(row.source)?;
+                let name = name.unwrap_or_else(|| product.module_name(row.module));
+                (name, false, image.identity)
+            }
+        };
+        files.insert(row.source, file);
+    }
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|r| (r.path, r.source, r.file_offset))
+        .collect();
+    crate::native::key(
+        "hirsel.core-source-map.v2",
+        &(rows, files.into_iter().collect::<Vec<_>>()),
+    )
+}

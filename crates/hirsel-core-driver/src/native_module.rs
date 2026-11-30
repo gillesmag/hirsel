@@ -54,14 +54,16 @@ impl PackExportDecl {
 fn emit_export_adapter(
     export: &PackExportDecl,
     options: &NativeOptions,
+    glue: &mut super::glue::Transient,
 ) -> Result<Vec<u8>, NativeStop> {
-    emit_adapter(export, options, &export.adapter_symbol)
+    emit_adapter(export, options, &export.adapter_symbol, glue)
 }
 
 fn emit_adapter(
     export: &PackExportDecl,
     options: &NativeOptions,
     symbol: &str,
+    glue: &mut super::glue::Transient,
 ) -> Result<Vec<u8>, NativeStop> {
     let instance = export
         .module
@@ -81,11 +83,18 @@ fn emit_adapter(
     {
         *name = symbol.to_owned();
     }
-    let obj = super::emit_unit(&export.module, || symbols, options, object_key, &instance)
-        .map_err(|message| NativeStop::Emit {
-            definition: export.path.clone(),
-            message,
-        })?;
+    let obj = super::emit_unit(
+        &export.module,
+        || symbols,
+        options,
+        object_key,
+        &instance,
+        glue,
+    )
+    .map_err(|message| NativeStop::Emit {
+        definition: export.path.clone(),
+        message,
+    })?;
     Ok(obj.bytes)
 }
 
@@ -158,9 +167,16 @@ pub(super) fn pack(
                 .emit_module_support(target, &sources, &revisions)
                 .map_err(build_error)?;
             let mut adapter_objects = Vec::with_capacity(exports.len());
+            let mut glue = super::glue::Transient::default();
+            glue.0.extend(
+                objects
+                    .iter()
+                    .flat_map(|o| o.definitions.iter().map(|(id, _)| (*id, None))),
+            );
             for export in exports {
-                adapter_objects.push(emit_export_adapter(export, options)?);
+                adapter_objects.push(emit_export_adapter(export, options, &mut glue)?);
             }
+            adapter_objects.extend(glue.0.into_values().flatten());
             let header = hirsel_mod::Header {
                 target,
                 backend: match options.backend {
@@ -263,7 +279,10 @@ impl CheckProduct {
         let support =
             crate::native_entry::emit_store_retain_support(target, &sources, &revisions, layout)
                 .map_err(build_error)?;
-        let (objects, _) = self.emit_reached(entry, &reached, &options)?;
+        let (mut objects, _) = self.emit_reached(entry, &reached, &options)?;
+        let defs = super::glue::collect(&objects);
+        let mut glue = super::glue::Transient(defs.keys().map(|k| (*k, None)).collect());
+        objects.extend(defs.into_values());
         let refs = objects.iter().collect::<Vec<_>>();
         let members =
             super::link_input::object_members(&refs, &mut crate::reach::ReachCounters::default())?
@@ -274,9 +293,13 @@ impl CheckProduct {
         std::fs::write(options.output.join("layout.o"), support)?;
         std::fs::write(
             options.output.join("adapter.o"),
-            emit_adapter(export, &options, "hirsel_store_retain_adapter")?,
+            emit_adapter(export, &options, "hirsel_store_retain_adapter", &mut glue)?,
         )?;
-        for (i, bytes) in members.into_iter().enumerate() {
+        for (i, bytes) in members
+            .into_iter()
+            .chain(glue.0.into_values().flatten().map(Arc::from))
+            .enumerate()
+        {
             std::fs::write(options.output.join(format!("member-{i}.o")), bytes)?;
         }
         Ok(())
@@ -314,6 +337,7 @@ impl CheckProduct {
         let mut all_items: BTreeSet<DefPath> = BTreeSet::new();
         let mut address_parts: Vec<ContentHash> = Vec::with_capacity(exports.len());
         let mut adapter_objects = Vec::with_capacity(decls.len());
+        let mut glue = super::glue::Transient::default();
         let mut binding = None;
         for decl in &decls {
             let deps = activation::dependencies(self, decl, options, target)?;
@@ -322,6 +346,18 @@ impl CheckProduct {
             all_items.extend(deps.items);
             binding = binding.or(deps.binding);
             let objects = deps.objects;
+            let definitions = super::glue::collect(&objects);
+            for (key, obj) in definitions {
+                if let std::collections::btree_map::Entry::Vacant(slot) = glue.0.entry(key) {
+                    let bytes = obj
+                        .store
+                        .as_ref()
+                        .unwrap()
+                        .get_blob(obj.bare())?
+                        .ok_or_else(|| build_error(format!("damaged cleanup definition {key}")))?;
+                    slot.insert(Some(bytes));
+                }
+            }
             let mut counters = crate::reach::ReachCounters::default();
             let refs: Vec<_> = objects.iter().collect();
             let members = match super::link_input::object_members(&refs, &mut counters)? {
@@ -335,8 +371,9 @@ impl CheckProduct {
             for (object, bytes) in objects.into_iter().zip(members) {
                 seen_instances.entry(object.instance).or_insert(bytes);
             }
-            adapter_objects.push(emit_export_adapter(decl, options)?);
+            adapter_objects.push(emit_export_adapter(decl, options, &mut glue)?);
         }
+        adapter_objects.extend(glue.0.into_values().flatten());
         let item_refs: Vec<&DefPath> = all_items.iter().collect();
         let rows = self.link_rows(None, &[], &item_refs, false)?;
         let sources = self.source_map(&rows)?;

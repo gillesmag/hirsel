@@ -21,6 +21,12 @@ impl Default for Output {
         }
     }
 }
+#[repr(C)]
+pub(crate) struct CleanupPlan {
+    name: *const u8,
+    len: usize,
+    layout: [u8; 32],
+}
 /// Mirrors `HirselLlvmBuilderApi` in bridge/builder.h field for field.
 #[repr(C)]
 pub(crate) struct Api {
@@ -122,6 +128,10 @@ pub(crate) struct Api {
     pub end_body: unsafe extern "C" fn(Raw),
     pub used: unsafe extern "C" fn(Raw, *const Raw, usize),
     pub module_print: unsafe extern "C" fn(Raw, *mut Output),
+    pub cleanup_names:
+        unsafe extern "C" fn(Raw, *const c_char, usize, *const CleanupPlan, usize, *mut Output),
+    pub cleanup_definition: unsafe extern "C" fn(Raw, *const u8) -> Raw,
+    pub import_cleanup: unsafe extern "C" fn(Raw, *const u8),
 }
 
 pub(crate) struct Context {
@@ -155,6 +165,7 @@ impl Drop for Context {
 /// A module built in a context retained until the destination loader consumes
 /// the module handle.
 pub(crate) struct NativeModule {
+    pub(crate) cleanup_plans: std::collections::HashMap<String, hirsel_core_ids::ContentHash>,
     context: Rc<Context>,
     raw: Raw,
     consumed: Cell<bool>,
@@ -164,8 +175,61 @@ impl NativeModule {
         Self {
             context,
             raw,
+            cleanup_plans: Default::default(),
             consumed: Cell::new(false),
         }
+    }
+    /// Name each cleanup definition by its lowered graph and coalesce equal roots.
+    pub(crate) fn share_cleanup(
+        &mut self,
+        target: hirsel_core_layout::Target,
+    ) -> Vec<hirsel_core_ids::ContentHash> {
+        let triple = target.triple();
+        let plans: Vec<_> = self
+            .cleanup_plans
+            .iter()
+            .map(|(name, layout)| CleanupPlan {
+                name: name.as_ptr(),
+                len: name.len(),
+                layout: layout.0,
+            })
+            .collect();
+        let mut out = Output::default();
+        // SAFETY: this module owns its handle and the bridge borrows the target bytes.
+        unsafe {
+            (self.context.api.cleanup_names)(
+                self.raw,
+                triple.as_ptr().cast(),
+                triple.len(),
+                plans.as_ptr(),
+                plans.len(),
+                &mut out,
+            )
+        };
+        output_bytes(out)
+            .0
+            .chunks_exact(32)
+            .map(|bytes| hirsel_core_ids::ContentHash(bytes.try_into().unwrap()))
+            .collect()
+    }
+    pub(crate) fn extract_cleanup(
+        &mut self,
+        target: hirsel_core_layout::Target,
+        speed: bool,
+        cache: &mut dyn hirsel_core_ir::source::CleanupObjects,
+    ) -> Result<(), String> {
+        for key in self.share_cleanup(target) {
+            cache.require(key, &mut || {
+                // SAFETY: the key names a definition returned by this module.
+                // Its clone belongs to the same context and is consumed by codegen.
+                let raw =
+                    unsafe { (self.context.api.cleanup_definition)(self.raw, key.0.as_ptr()) };
+                crate::loader::compile_module(Self::new(self.context.clone(), raw), speed, target)
+            })?;
+            // SAFETY: the stored object now provides this definition at link time.
+            unsafe { (self.context.api.import_cleanup)(self.raw, key.0.as_ptr()) };
+        }
+        Ok(())
     }
     pub(crate) fn raw(&self) -> Raw {
         self.raw

@@ -564,6 +564,7 @@ fn failure_sites_discarded_by_linker() {
     let path = dir.path().join("dead.o");
     std::fs::write(&path, &bytes).unwrap();
     objects.push(ObjectProduct {
+        definitions: vec![],
         private_variants: 0,
         instance: main.clone(),
         key: ContentHash::of_bytes(&bytes),
@@ -596,7 +597,7 @@ fn failure_sites_discarded_by_linker() {
     let linked = link_objects(
         &plan,
         &[],
-        &objects,
+        objects,
         &crate::foreign_archive::LinkArchives::default(),
         None,
         &options,

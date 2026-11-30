@@ -1769,3 +1769,23 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
     }
     hirsel_llvm_tail_close(tail);
 }
+
+// Clone one definition and declarations for its references. Strip module
+// assembly and named metadata belonging to the instance (notably site aliases).
+LLVMModuleRef cleanup_definition(LLVMModuleRef raw, const uint8_t *key) {
+    Module &source = *unwrap(raw);
+    auto *root = source.getNamedValue("hirsel.llvm.cleanup." + toHex(ArrayRef<uint8_t>(key, 32), true));
+    ValueToValueMapTy map;
+    auto object = CloneModule(source, map, [&](const GlobalValue *g) { return g == root; });
+    object->setModuleInlineAsm(ArrayRef<Module::GlobalAsmFragment>());
+    while (!object->named_metadata_empty()) object->named_metadata_begin()->eraseFromParent();
+    for (auto &g : make_early_inc_range(object->global_objects()))
+        if (g.isDeclaration() && g.use_empty()) g.eraseFromParent();
+    return wrap(object.release());
+}
+void import_cleanup(LLVMModuleRef raw, const uint8_t *key) {
+    auto *g = unwrap(raw)->getNamedValue("hirsel.llvm.cleanup." + toHex(ArrayRef<uint8_t>(key, 32), true));
+    if (auto *f = dyn_cast<Function>(g)) f->deleteBody();
+    else cast<GlobalVariable>(g)->setInitializer(nullptr);
+    g->setLinkage(GlobalValue::ExternalLinkage);
+}

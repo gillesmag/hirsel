@@ -191,8 +191,10 @@ pub(crate) fn load_shared(
     let Some(remote) = for_build(options) else {
         return Ok(None);
     };
-    let received = remote.object(store, key)?;
-    Ok(received.map(|(bare, object)| (bare, object.debug.map(Arc::new), object.bytes.into())))
+    match remote.signed(store, Kind::Object, key)? {
+        Some(signed) => native_object::shared_payload(store, &signed.payload),
+        None => Ok(None),
+    }
 }
 
 /// Publish an emitted object ([`native_object::publish`]) and offer it to
@@ -202,8 +204,9 @@ pub(crate) fn publish(
     options: &crate::native::NativeOptions,
     key: ContentHash,
     object: &NativeObject,
+    definitions: crate::native::glue::Definitions,
 ) -> io::Result<Bare> {
-    let bare = native_object::publish(store, key, object)?;
+    let bare = native_object::publish_with(store, key, object, definitions)?;
     if let Some(remote) = for_build(options) {
         remote.offer(Kind::Object, store, key);
     }

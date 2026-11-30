@@ -59,7 +59,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .get(5)
             .filter(|mode| mode.as_str() == "observe-charge")
             .map(|_| out.join("logical-charge.json"));
-        let objects = checked.emit_reachable(&entry, &options)?;
+        let objects = hirsel_core_driver::ObjectProduct::link_inputs(
+            checked.emit_reachable(&entry, &options)?,
+        );
         let mut paths = vec![];
         for (i, obj) in objects.iter().enumerate() {
             let path = out.join(format!("{name}-{i}.o"));

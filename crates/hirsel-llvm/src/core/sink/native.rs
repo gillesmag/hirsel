@@ -48,6 +48,7 @@ pub(crate) struct NativeSink {
     locals: HashMap<Local, Raw>,
     pending: HashMap<Local, Raw>,
     temps: Vec<TempSlot>,
+    cleanup_plans: HashMap<String, hirsel_core_ids::ContentHash>,
     pending_temps: usize,
     bound: HashMap<Local, Local>,
     blocks: HashMap<Label, Raw>,
@@ -73,6 +74,7 @@ impl NativeSink {
             locals: HashMap::new(),
             pending: HashMap::new(),
             temps: Vec::new(),
+            cleanup_plans: HashMap::new(),
             pending_temps: 0,
             bound: HashMap::new(),
             blocks: HashMap::new(),
@@ -121,7 +123,9 @@ impl NativeSink {
         // SAFETY: `take` consumes the unit whether or not it succeeds.
         let module = unsafe { (self.api.unit_take)(unit, &mut out) };
         llvm::output(out)?;
-        Ok(llvm::NativeModule::new(self.context.clone(), module))
+        let mut native = llvm::NativeModule::new(self.context.clone(), module);
+        native.cleanup_plans = std::mem::take(&mut self.cleanup_plans);
+        Ok(native)
     }
     pub fn print(&self) -> std::result::Result<String, String> {
         let mut out = Output::default();
@@ -456,6 +460,13 @@ impl NativeSink {
 }
 
 impl Sink for NativeSink {
+    fn cleanup_plan(&mut self, name: &str, family: &str, layout: &[u8]) {
+        let plan = hirsel_core_ids::ContentHash::of_parts(
+            "hirsel.llvm-cleanup-layout.v1",
+            [family.as_bytes(), layout],
+        );
+        self.cleanup_plans.insert(name.into(), plan);
+    }
     fn global(&mut self, g: &Global) {
         let ty = self.ty(&g.ty);
         let init = g

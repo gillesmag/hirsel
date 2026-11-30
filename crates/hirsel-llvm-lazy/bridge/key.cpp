@@ -16,8 +16,10 @@
 // predicted shuffles encode. The context's tables the writer copies (metadata
 // kinds, sync scopes, operand bundle tags) are recorded as it records them.
 #include "key.h"
+#include "builder.h"
 
 #include <map>
+#include <llvm/ADT/StringExtras.h>
 
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
@@ -382,6 +384,8 @@ static uint64_t getOptimizationFlags(const Value *V) {
 }
 
 
+using CleanupLayouts = DenseMap<const GlobalObject *, ArrayRef<uint8_t>>;
+
 class KeyWriter {
   const Module &M;
   Sink Stream;
@@ -415,6 +419,13 @@ class KeyWriter {
 public:
   explicit KeyWriter(const Module &M) : M(M) {}
   Digest write();
+  struct Plan {
+    Digest body;
+    SmallVector<const GlobalObject *> edges;
+  };
+  Plan cleanup(const GlobalObject &root, const CleanupLayouts &layouts);
+  const CleanupLayouts *cleanupLayouts = nullptr;
+  SmallVector<const GlobalObject *> *cleanupEdges = nullptr;
 
 private:
   // The enumerator.
@@ -1969,6 +1980,15 @@ void KeyWriter::writeConstant(const Value *V, unsigned ID) {
     return;
   }
   if (const auto *GV = dyn_cast<GlobalValue>(V)) {
+    if (cleanupEdges) {
+      const auto *object = dyn_cast<GlobalObject>(GV);
+      if (object && cleanupLayouts->contains(object)) {
+        Stream.u(1);
+        cleanupEdges->push_back(object);
+        return;
+      }
+      Stream.u(0);
+    }
     writeStringRecord(Stream, bitc::MODULE_CODE_HASH, GV->getName());
     return;
   }
@@ -2713,7 +2733,7 @@ void KeyWriter::writeFunction(const Function &F) {
   }
 
   // Emit names for all the instructions etc.
-  writeFunctionNames(F);
+  if (!cleanupEdges) writeFunctionNames(F);
 
   if (NeedsMetadataAttachment)
     writeFunctionMetadataAttachment(F);
@@ -2757,6 +2777,27 @@ void KeyWriter::writeUseLists() {
   Stream.ExitBlock();
 }
 
+KeyWriter::Plan KeyWriter::cleanup(const GlobalObject &root, const CleanupLayouts &layouts) {
+  Plan plan;
+  cleanupEdges = &plan.edges;
+  cleanupLayouts = &layouts;
+  Stream.EmitRecord(0, layouts.lookup(&root));
+  number(&root);
+  Stream.u(getTypeID(root.getValueType()));
+  if (auto *function = dyn_cast<Function>(&root)) {
+    Stream.u(getEncodedAlign(function->getAlign()));
+    Stream.u(function->getCallingConv());
+    Stream.u(getAttributeListID(function->getAttributes()));
+    writeFunction(*function);
+  } else {
+    const auto &global = cast<GlobalVariable>(root);
+    Stream.u(getEncodedAlign(global.getAlign()));
+    Stream.u(getValueID(global.getInitializer()));
+  }
+  plan.body = Stream.digest();
+  return plan;
+}
+
 Digest KeyWriter::write() {
   writeContextTables();
   Stream.EnterSubblock(bitc::MODULE_BLOCK_ID, 3);
@@ -2779,6 +2820,59 @@ Digest KeyWriter::write() {
 }
 
 } // namespace
+
+// Hash a rooted ordered graph so unrelated globals and local type numbers
+// have no effect on the symbol. Keep backreferences for recursive recipes.
+std::vector<Digest> share_cleanup(Module &m, StringRef triple, const HirselCleanupPlan *rows, size_t count) {
+  CleanupLayouts layouts;
+  for (const auto &row : ArrayRef(rows, count)) {
+    auto *g = cast<GlobalObject>(m.getNamedValue(StringRef(row.name, row.len)));
+    layouts.try_emplace(g, ArrayRef(row.layout));
+  }
+  DenseMap<const GlobalObject *, KeyWriter::Plan> plans;
+  SmallVector<GlobalObject *> roots;
+  for (auto &g : m.global_objects()) {
+    if (!layouts.contains(&g)) continue;
+    plans.try_emplace(&g, std::make_unique<KeyWriter>(m)->cleanup(g, layouts));
+    roots.push_back(&g);
+  }
+  std::vector<Digest> keys;
+  StringMap<GlobalObject *> definitions;
+  for (auto *root : roots) {
+    Sink stream;
+    writeStringRecord(stream, 0, "hirsel.llvm-cleanup.v1");
+    writeStringRecord(stream, 1, triple);
+    DenseMap<const GlobalObject *, unsigned> seen;
+    SmallVector<const GlobalObject *> pending{root};
+    while (!pending.empty()) {
+      auto *next = pending.pop_back_val();
+      auto [it, added] = seen.try_emplace(next, seen.size());
+      if (!added) {
+        stream.u(0);
+        stream.u(it->second);
+        continue;
+      }
+      auto &plan = plans.find(next)->second;
+      stream.EmitRecord(1, plan.body);
+      stream.u(plan.edges.size());
+      for (auto *edge : llvm::reverse(plan.edges)) pending.push_back(edge);
+    }
+    Digest key = stream.digest();
+    std::string name = "hirsel.llvm.cleanup." + toHex(key, true);
+    auto [it, added] = definitions.try_emplace(name, root);
+    if (added) {
+      keys.push_back(key);
+      root->setName(name);
+      root->setLinkage(GlobalValue::WeakODRLinkage);
+      root->setVisibility(GlobalValue::HiddenVisibility);
+    } else {
+      root->replaceAllUsesWith(it->second);
+    }
+  }
+  for (auto *root : roots)
+    if (root->hasLocalLinkage()) root->eraseFromParent();
+  return keys;
+}
 
 Digest module_key(const Module &M) {
   return std::make_unique<KeyWriter>(M)->write();

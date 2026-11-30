@@ -207,3 +207,6 @@ fn static_bytes_preserve_budget_law() {
         );
     }
 }
+
+#[path = "support/shared_cleanup.rs"]
+mod shared_cleanup;

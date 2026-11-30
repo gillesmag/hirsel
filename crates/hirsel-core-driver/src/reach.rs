@@ -29,14 +29,14 @@
 use super::*;
 use crate::instances::{Adapter, CodeSignatures, Location};
 use crate::native::EntryAbi;
-pub(crate) use crate::native_sources::files_digest;
+pub(crate) use crate::native_sources::{files_digest, sources_digest};
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
 use hirsel_core_layout::Target;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(crate) const REACH_SCHEMA: u32 = 16;
+pub(crate) const REACH_SCHEMA: u32 = 17;
 
 /// One consulted definition's row: its index identity, its instance's own,
 /// read constants' values in ([`crate::comptime::instance_own`]), and its
@@ -73,6 +73,7 @@ pub(crate) struct Entry {
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
+    pub definitions: crate::native::glue::Definitions,
     pub children: Vec<u32>,
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
@@ -94,6 +95,7 @@ pub(crate) struct Fresh {
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
+    pub definitions: crate::native::glue::Definitions,
     pub children: Vec<u32>,
     pub slots: Vec<Identity>,
     pub signatures: CodeSignatures,
@@ -111,6 +113,7 @@ pub(crate) struct Cleanup {
     pub key: ContentHash,
     pub object: Bare,
     pub debug: Option<Bare>,
+    pub definitions: crate::native::glue::Definitions,
 }
 
 /// What the entry record gives the link: the ABI and the cleanup object. The
@@ -134,6 +137,7 @@ struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     location: Location,
     object: Bare,
     debug: Option<Bare>,
+    definitions: crate::native::glue::Definitions,
     children: U,
     slots: Slots,
     signatures: Signatures,
@@ -508,6 +512,7 @@ impl Reach {
                 location: e.location,
                 object: e.object,
                 debug: e.debug,
+                definitions: e.definitions.clone(),
                 children: e.children,
                 slots: e.slots,
                 signatures: e.signatures,
@@ -938,6 +943,7 @@ fn encode_record<'a>(
             location: e.location,
             object: e.object,
             debug: e.debug,
+            definitions: e.definitions.clone(),
             children: &e.children,
             slots: &e.slots,
             signatures: &e.signatures,
@@ -1094,37 +1100,4 @@ fn write_place(out: &mut [u8], i: usize, row: &crate::native_sources::SourceRow<
     {
         out[at + k * 4..at + k * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
-}
-
-/// The digest of the source map `source_map(rows)` builds: each item's path,
-/// file and offset, and each file's name and text. A request file's text is
-/// its bytes' hash; an image file's is the image's.
-pub(crate) fn sources_digest(
-    product: &CheckProduct,
-    rows: &[crate::native_sources::SourceRow<'_>],
-) -> io::Result<ContentHash> {
-    let mut files = BTreeMap::new();
-    for row in rows {
-        if files.contains_key(&row.source) {
-            continue;
-        }
-        let file = match product.files.iter().find(|file| file.file == row.source) {
-            Some(file) => (product.file_name(file), true, file.source),
-            None => {
-                let image = product.image.as_ref().unwrap();
-                let name = image.source_name(row.source)?;
-                let name = name.unwrap_or_else(|| product.module_name(row.module));
-                (name, false, image.identity)
-            }
-        };
-        files.insert(row.source, file);
-    }
-    let rows: Vec<_> = rows
-        .iter()
-        .map(|r| (r.path, r.source, r.file_offset))
-        .collect();
-    crate::native::key(
-        "hirsel.core-source-map.v2",
-        &(rows, files.into_iter().collect::<Vec<_>>()),
-    )
 }

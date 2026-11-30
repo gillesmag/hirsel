@@ -18,6 +18,18 @@ use hirsel_core_layout::abi_layout as memory_layout;
 mod abi;
 pub use abi::{Signature as NativeSignature, c_param};
 mod calls;
+mod cleanup_plan;
+
+pub use c::source::CleanupObjects;
+
+fn object_module(isa: cranelift_codegen::isa::OwnedTargetIsa, name: &str) -> Result<ObjectModule> {
+    let mut builder =
+        ObjectBuilder::new(isa, name, cranelift_module::default_libcall_names()).map_err(error)?;
+    builder
+        .per_function_section(true)
+        .per_data_object_section(true);
+    Ok(ObjectModule::new(builder))
+}
 mod case;
 mod cfg;
 mod contain;
@@ -102,7 +114,7 @@ pub(super) struct Compilation {
 }
 
 #[derive(Clone, Copy)]
-enum TestHooks {
+pub enum TestHooks {
     None,
     Admission,
     AdmissionAndDrops,
@@ -237,6 +249,7 @@ pub fn emit_object_with_layouts(
         object_key,
         TestHooks::None,
         false,
+        None,
         &(),
     )
 }
@@ -269,6 +282,7 @@ pub fn emit_object_for_test_observed(
         object_key,
         TestHooks::AdmissionAndDrops,
         observe_charge,
+        None,
         &(),
     )
 }
@@ -290,6 +304,7 @@ pub fn emit_object_profiled(
         object_key,
         TestHooks::None,
         false,
+        None,
         observer,
     )
 }
@@ -312,6 +327,33 @@ pub fn emit_object_with_charge_observation(
         object_key,
         TestHooks::None,
         observe_charge,
+        None,
+        &(),
+    )
+}
+/// Emit an instance that imports its cleanup, publishing the definitions via
+/// `cache`. Standalone object emission instead materializes the same plans
+/// beside their caller (e.g. for a single-unit C link).
+#[allow(clippy::too_many_arguments)]
+pub fn emit_instance(
+    input: &c::Module,
+    symbols: &[String],
+    layouts: &[hirsel_core_layout::RecipeRow],
+    options: &Options<'_>,
+    object_key: hirsel_core_ids::ContentHash,
+    observe_charge: bool,
+    hooks: TestHooks,
+    cache: &mut dyn CleanupObjects,
+) -> Result<Object> {
+    emit(
+        input,
+        symbols,
+        layouts,
+        options,
+        object_key,
+        hooks,
+        observe_charge,
+        Some(cache),
         &(),
     )
 }
@@ -332,6 +374,7 @@ pub fn emit_object_for_admission_test(
         object_key,
         TestHooks::Admission,
         false,
+        None,
         &(),
     )
 }
@@ -511,6 +554,7 @@ fn emit(
     object_key: hirsel_core_ids::ContentHash,
     test_hooks: TestHooks,
     observe_charge: bool,
+    cache: Option<&mut dyn CleanupObjects>,
     observer: &impl profile::Observer,
 ) -> Result<Object> {
     let setup = observer.enter("module_setup");
@@ -525,13 +569,7 @@ fn emit(
         isa(target, options.optimize)?
     };
     let object_setup = observer.enter("object_setup");
-    let builder = ObjectBuilder::new(
-        isa,
-        "hirsel-core",
-        cranelift_module::default_libcall_names(),
-    )
-    .map_err(error)?;
-    let mut object = ObjectModule::new(builder);
+    let mut object = object_module(isa.clone(), "hirsel-core")?;
     drop(object_setup);
     let call_layouts = c::native_layout::CallLayouts::new(&input.types, layouts);
     let (signatures, pack_signatures) = {
@@ -619,38 +657,71 @@ fn emit(
     }
     let (descriptors, descriptor_images) = descriptors(&mut object, input, symbols, &functions)?;
     drop(static_setup);
-    let glues = {
-        let _span = observer.enter("glue_declarations");
-        drop::Glues::declare(&mut object, input, layouts, c_abi)?
-    };
+    let mut planner = object_module(isa.clone(), "cleanup-plan")?;
+    let mut glues = drop::Glues::declare(&mut planner, input, layouts, c_abi)?;
+    let plan_functions = functions
+        .iter()
+        .zip(symbols)
+        .map(|(&id, name)| {
+            planner
+                .declare_function(
+                    name,
+                    Linkage::Import,
+                    &object.declarations().get_function_decl(id).signature,
+                )
+                .map_err(error)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut task_entries = task_entry::Glues::declare(&mut object, input, c_abi)?;
-    task_entries.define_units(&mut object, input, layouts, &functions, &glues)?;
-    let tables = Tables {
-        input,
-        layouts,
-        signatures: &signatures,
-        pack_signatures: &pack_signatures,
-        call_layouts: &call_layouts,
-        functions: &functions,
-        statics: &statics,
-        descriptors: &descriptors,
-        glues: &glues,
-        task_entries: &task_entries,
-        trace_drops: matches!(test_hooks, TestHooks::AdmissionAndDrops),
-        test_admissions: !matches!(test_hooks, TestHooks::None),
-        observe_charge,
-        c_abi,
-        debug: options.debug_lines,
-        unwind: std::cell::RefCell::new(crate::unwind::Unwind::new(object.isa())?),
-        site_symbols: Default::default(),
-        site_constants: Default::default(),
-        runtimes: Default::default(),
-    };
-    drop(setup);
     let mut scratch = Compilation {
         codegen: object.make_context(),
         frontend: FunctionBuilderContext::new(),
     };
+    let mut unwind = crate::unwind::Unwind::new(object.isa())?;
+    macro_rules! tables {
+        ($funcs:expr, $unwind:expr) => {
+            Tables {
+                input,
+                layouts,
+                signatures: &signatures,
+                pack_signatures: &pack_signatures,
+                call_layouts: &call_layouts,
+                functions: $funcs,
+                statics: &statics,
+                descriptors: &descriptors,
+                glues: &glues,
+                task_entries: &task_entries,
+                trace_drops: matches!(test_hooks, TestHooks::AdmissionAndDrops),
+                test_admissions: !matches!(test_hooks, TestHooks::None),
+                observe_charge,
+                c_abi,
+                debug: options.debug_lines,
+                unwind: std::cell::RefCell::new($unwind),
+                site_symbols: Default::default(),
+                site_constants: Default::default(),
+                runtimes: Default::default(),
+            }
+        };
+    }
+    {
+        let planning = tables!(&plan_functions, crate::unwind::Unwind::new(planner.isa())?);
+        glues.emit(&mut planner, &planning, observer, &mut scratch)?;
+    }
+    let graph = glues.plan.take();
+    graph.place(
+        &planner,
+        &mut object,
+        &isa,
+        target,
+        &mut glues,
+        cache,
+        observer,
+        &mut scratch,
+        &mut unwind,
+    )?;
+    task_entries.define_units(&mut object, input, layouts, &functions, &glues)?;
+    let tables = tables!(&functions, unwind);
+    drop(setup);
     let mut debug_functions = Vec::new();
     let format = target.object_format();
     let mut fragment = c::coverage::Fragment::default();
@@ -686,7 +757,6 @@ fn emit(
             ));
         }
     }
-    glues.emit(&mut object, &tables, observer, &mut scratch)?;
     task_entries.emit(&mut object, &tables, observer, &mut scratch)?;
     let _write = observer.enter("object_write");
     let origin = tables.site_constants.borrow().define(&mut object, format)?;

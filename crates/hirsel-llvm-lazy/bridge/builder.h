@@ -8,6 +8,11 @@ extern "C" {
 #endif
 
 typedef struct HirselLlvmBuilder HirselLlvmBuilder;
+typedef struct HirselCleanupPlan {
+    const char *name;
+    size_t len;
+    uint8_t layout[32];
+} HirselCleanupPlan;
 typedef struct { uint8_t *data; size_t len; uint8_t failed; } HirselBuilderOutput;
 /* Same-build component ABI. Each operation builds what the LLVM assembly
    parser builds for the corresponding text; CoreIR rules stay in Rust. */
@@ -98,6 +103,9 @@ typedef struct {
     void (*end_body)(HirselLlvmBuilder *);
     void (*used)(HirselLlvmBuilder *, LLVMValueRef const *, size_t);
     void (*module_print)(LLVMModuleRef, HirselBuilderOutput *);
+    void (*cleanup_names)(LLVMModuleRef, const char *, size_t, const HirselCleanupPlan *, size_t, HirselBuilderOutput *);
+    LLVMModuleRef (*cleanup_definition)(LLVMModuleRef, const uint8_t *);
+    void (*import_cleanup)(LLVMModuleRef, const uint8_t *);
 } HirselLlvmBuilderApi;
 const HirselLlvmBuilderApi *hirsel_llvm_no_folder_api(void);
 #ifdef __cplusplus

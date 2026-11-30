@@ -226,12 +226,20 @@ impl BuildProduct {
     }
 }
 
+pub(super) fn optimized(options: &NativeOptions, instance: &Identity) -> bool {
+    options.optimize
+        || matches!(options.backend, Backend::Cranelift)
+            && (instance.definition.package_is("core", "1")
+                || instance.definition.package_is("std", "1"))
+}
+
 pub(super) fn emit_cranelift(
     module: &Module,
     symbols: impl FnOnce() -> Vec<String>,
     options: &NativeOptions,
     object_key: ContentHash,
     instance: &Identity,
+    cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     let symbols = symbols();
     let layouts = hirsel_core_layout::compute(&module.types).expect("producer layouts");
@@ -239,25 +247,26 @@ pub(super) fn emit_cranelift(
         target: &options.target,
         // Library bodies share the image's per-instance object cache.
         // Optimise them once while retaining cheap user-code emission.
-        optimize: options.optimize
-            || instance.definition.package_is("core", "1")
-            || instance.definition.package_is("std", "1"),
+        optimize: optimized(options, instance),
         debug_lines: true,
     };
     #[cfg(test)]
-    if admission_hooks() {
-        return hirsel_cranelift::core::emit_object_for_admission_test(
-            module, &symbols, &layouts, &emission, object_key,
-        )
-        .map_err(|error| error.to_string());
-    }
-    hirsel_cranelift::core::emit_object_with_charge_observation(
+    let admission = admission_hooks();
+    #[cfg(not(test))]
+    let admission = false;
+    hirsel_cranelift::core::emit_instance(
         module,
         &symbols,
         &layouts,
         &emission,
         object_key,
         options.logical_charge_report.is_some(),
+        if admission {
+            hirsel_cranelift::core::TestHooks::Admission
+        } else {
+            hirsel_cranelift::core::TestHooks::None
+        },
+        cache,
     )
     .map_err(|error| error.to_string())
 }
@@ -301,4 +310,59 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
         environment.extend(encode(&"hirsel.pack-host.v1")?);
     }
     Ok(environment)
+}
+
+// A unit is the producer's complete module, including type shapes and finalizers.
+// The cache chooses its granularity; this boundary never strips type/drop inputs.
+pub(super) fn emit_unit(
+    module: &Module,
+    symbols: impl FnOnce() -> Vec<String>,
+    options: &NativeOptions,
+    object_key: ContentHash,
+    instance: &Identity,
+    cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
+) -> Result<hirsel_core_ir::source::NativeObject, String> {
+    // The compiler identity in the cache key covers slot sharing and verification.
+    let mut shared = module.clone();
+    shared.law_observation = options.recording;
+    shared.store_teardown = options.store_teardown;
+    shared.track_pack_owners = options.output_kind != OutputKind::Executable;
+    shared.pack_module = options.output_kind == OutputKind::Module;
+    shared.coverage = options.coverage.clone();
+    shared.external_call_sites = !options.foreign_grants.is_empty();
+    let Module {
+        functions,
+        signatures,
+        ..
+    } = &mut shared;
+    for body in functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+        hirsel_core_ir::extent::share_slots(body, signatures);
+    }
+    let module = &shared;
+    hirsel_core_ir::wf::module(module)?;
+    match options.backend {
+        Backend::Cranelift => emit_cranelift(module, symbols, options, object_key, instance, cache),
+        Backend::Llvm => {
+            let target = hirsel_core_layout::Target::from_triple(&options.target)
+                .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;
+            let emitted = hirsel_llvm_lazy::core::emit_instance(
+                module,
+                &symbols(),
+                target,
+                options.optimize,
+                options.logical_charge_report.is_some(),
+                options.output_kind == OutputKind::Module,
+                false,
+                cache,
+            );
+            emitted.map_err(|e| e.to_string()).and_then(|bytes| {
+                let coverage =
+                    hirsel_core_ir::coverage::fragment(module).map_err(|m| m.to_string())?;
+                // The object key names the libLLVM file; the alias a link keeps
+                // for the rows derives from the instance instead.
+                let alias = debug_alias(&encode(instance).map_err(|e| e.to_string())?);
+                hirsel_llvm_lazy::core::finish_native_object(bytes, alias, true, coverage)
+            })
+        }
+    }
 }

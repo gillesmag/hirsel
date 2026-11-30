@@ -309,32 +309,44 @@ fn object<'m>(
     store: &Store,
     options: &NativeOptions,
     key: ContentHash,
+    emitter: ContentHash,
     instance: &Identity,
     module: impl FnOnce() -> Result<Cow<'m, Module>, NativeStop>,
 ) -> Result<ObjectProduct, NativeStop> {
     let found = crate::store::remote::load_shared(store, options, key)?;
-    let (held, debug, compiled) = match found {
-        Some((bare, debug, bytes)) => ((bare, bytes), debug, false),
+    let (held, debug, definitions, compiled) = match found {
+        Some((bare, debug, bytes, definitions)) => ((bare, bytes), debug, definitions, false),
         None => {
             let module = module()?;
             let _emit = crate::meter::trace::span("emit");
-            let object = emit_unit(&module, || module.link_symbols(), options, key, instance)
-                .map_err(|message| NativeStop::Emit {
-                    definition: instance.definition.clone(),
-                    message,
-                })?;
-            let bare = crate::store::remote::publish(store, options, key, &object)?;
+            let mut glue = glue::Stored::new(store, emitter, options::optimized(options, instance));
+            let object = emit_unit(
+                &module,
+                || module.link_symbols(),
+                options,
+                key,
+                instance,
+                &mut glue,
+            )
+            .map_err(|message| NativeStop::Emit {
+                definition: instance.definition.clone(),
+                message,
+            })?;
+            let bare = crate::store::remote::publish(
+                store,
+                options,
+                key,
+                &object,
+                glue.definitions.clone(),
+            )?;
             let debug = object.debug.map(Arc::new);
-            ((bare, object.bytes.into()), debug, true)
+            ((bare, object.bytes.into()), debug, glue.definitions, true)
         }
     };
-    Ok(ObjectProduct::shared(
-        (instance.clone(), key),
-        store,
-        held,
-        debug,
-        compiled,
-    ))
+    Ok(
+        ObjectProduct::shared((instance.clone(), key), store, held, debug, compiled)
+            .with_definitions(definitions),
+    )
 }
 
 /// Where a library image's store holds the objects an installation
@@ -419,7 +431,7 @@ impl CheckProduct {
         let mut compiled = 0;
         for (identity, unit) in &units {
             let key = unit_object_key(emitter, identity, unit.module(), &unit.builtins)?;
-            let object = object(store, options, key, identity, || {
+            let object = object(store, options, key, emitter, identity, || {
                 Ok(Cow::Borrowed(unit.module()))
             })?;
             compiled += usize::from(object.compiled);
@@ -726,9 +738,14 @@ impl Publication {
                         }
                         drop(annex);
                         let object_key = unit_object_key(emitter, &identity, &module, &builtins)?;
-                        objects.push(object(&layered, &options, object_key, &identity, || {
-                            Ok(Cow::Owned(module))
-                        })?);
+                        objects.push(object(
+                            &layered,
+                            &options,
+                            object_key,
+                            emitter,
+                            &identity,
+                            || Ok(Cow::Owned(module)),
+                        )?);
                         if let (Some(memo), Some(bound)) = (memo, bound.remove(&identity)) {
                             let object = |object: ObjectRef| (object.hash, object.len);
                             kept.insert(
@@ -757,12 +774,17 @@ impl Publication {
                             let key = unit_object_key(emitter, &identity, &module, &memo.builtins)?;
                             (key, Some(module))
                         };
-                        objects.push(object(&layered, &options, object_key, &identity, || {
-                            match decoded {
+                        objects.push(object(
+                            &layered,
+                            &options,
+                            object_key,
+                            emitter,
+                            &identity,
+                            || match decoded {
                                 Some(module) => Ok(Cow::Owned(module)),
                                 None => index.module(&identity, &memo).map(Cow::Owned),
-                            }
-                        })?);
+                            },
+                        )?);
                         let memo = if memo.object.0 == emitter {
                             memo
                         } else {
@@ -789,7 +811,7 @@ impl Publication {
         let cleanup = if let Some(module) = cleanup {
             let id = cleanup_identity(&module);
             let k = key("hirsel.recipe-entry-cleanup.v1", &(emitter, root_body))?;
-            objects.push(object(&store, &options, k, &id, || {
+            objects.push(object(&store, &options, k, emitter, &id, || {
                 Ok(Cow::Borrowed(&module))
             })?);
             Some(id.symbol())
@@ -813,7 +835,7 @@ impl Publication {
         let result = link_objects(
             &plan,
             &[],
-            &objects,
+            objects,
             &self.link_archives,
             None,
             &options,

@@ -62,3 +62,16 @@ pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs) {
         write!(out, " !dbg !{scope}").unwrap();
     }
 }
+
+impl Linkage {
+    pub(super) fn text(self) -> &'static str {
+        match self {
+            Self::External => "",
+            Self::Internal => "internal ",
+            Self::Private => "private ",
+            Self::WeakOdr => "weak_odr ",
+            Self::Weak => "weak ",
+            Self::Hidden => "hidden ",
+        }
+    }
+}

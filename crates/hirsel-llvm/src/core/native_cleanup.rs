@@ -1,0 +1,122 @@
+//! Native LLVM module construction and shared cleanup objects.
+use super::*;
+
+/// Lower one owned unit directly into a native module of `context`.
+#[cfg(hirsel_lazy_core)]
+pub(crate) fn emit_native_module_in_context(
+    module: &Module,
+    target: Target,
+    context: std::rc::Rc<crate::construction::Context>,
+    roles: &hirsel_core_ir::roles::Facts,
+    observe_charge: bool,
+    debug_lines: bool,
+    neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
+    versions: Option<&versions::Program>,
+) -> Result<crate::construction::NativeModule> {
+    let mut native = native_module(
+        module,
+        target,
+        context,
+        observe_charge,
+        SourceEmission {
+            batch_steps: true,
+            test_hooks: cfg!(test),
+            relocatable_sites: true,
+            debug_lines,
+            fixed_sites: &[],
+        },
+        EmissionFacts {
+            symbols: None,
+            roles: Some(roles),
+            neutral: Some(neutral),
+            prepay_step_trees: true,
+            release_sites: false,
+            versions,
+            no_jump_tables: false,
+        },
+    )?;
+    native.share_cleanup(target);
+    Ok(native)
+}
+
+#[cfg(hirsel_lazy_core)]
+pub(super) fn native_module(
+    module: &Module,
+    target: Target,
+    context: std::rc::Rc<crate::construction::Context>,
+    observe_charge: bool,
+    source: SourceEmission,
+    provided: EmissionFacts<'_>,
+) -> Result<crate::construction::NativeModule> {
+    let facts = facts_enabled();
+    let mut native = sink::native::NativeSink::new(context);
+    native.no_jump_tables = provided.no_jump_tables;
+    emit_module(
+        Cow::Borrowed(module),
+        target,
+        observe_charge,
+        facts,
+        source,
+        provided,
+        &mut native,
+    )?;
+    if let Some(dir) = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE") {
+        printed_oracle(
+            std::path::Path::new(&dir),
+            module,
+            &native.print().map_err(Error::Llvm)?,
+            false,
+            sink::TextSink::default(),
+            |text| {
+                emit_module(
+                    Cow::Borrowed(module),
+                    target,
+                    observe_charge,
+                    facts,
+                    source,
+                    provided,
+                    text,
+                )
+                .map(|_| ())
+            },
+        )?;
+    }
+    native.finish().map_err(Error::Llvm)
+}
+
+/// Emit the caller object and publish the cleanup definitions it imports.
+#[cfg(hirsel_lazy_core)]
+pub fn emit_instance(
+    module: &Module,
+    symbols: &[String],
+    target: Target,
+    speed: bool,
+    observe_charge: bool,
+    pack: bool,
+    test_hooks: bool,
+    cache: &mut dyn source::CleanupObjects,
+) -> Result<Vec<u8>> {
+    let context = std::rc::Rc::new(crate::construction::Context::new().map_err(Error::Llvm)?);
+    let mut native = native_module(
+        module,
+        target,
+        context,
+        observe_charge,
+        SourceEmission {
+            batch_steps: true,
+            test_hooks,
+            relocatable_sites: true,
+            debug_lines: true,
+            fixed_sites: &[],
+        },
+        EmissionFacts {
+            symbols: Some(symbols),
+            no_jump_tables: pack,
+            ..EmissionFacts::default()
+        },
+    )?;
+    native
+        .extract_cleanup(target, speed, cache)
+        .map_err(Error::Llvm)?;
+    crate::loader::compile_module(native, speed, target).map_err(Error::Llvm)
+}

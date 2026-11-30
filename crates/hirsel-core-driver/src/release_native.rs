@@ -658,6 +658,7 @@ fn emitted(
     let objects = held
         .into_iter()
         .map(|(key, bare, object, compiled)| ObjectProduct {
+            definitions: vec![],
             key,
             private_variants: std::mem::take(&mut private_variants),
             instance: instance.clone(),

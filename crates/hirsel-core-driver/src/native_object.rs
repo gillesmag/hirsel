@@ -11,12 +11,14 @@ use hirsel_core_ir::source::{NativeDebug, NativeObject};
 use serde::{Deserialize, Serialize};
 use std::io;
 
-pub(crate) const SCHEMA: u32 = 4;
+use crate::native::glue::Definitions;
+pub(crate) const SCHEMA: u32 = 5;
 #[derive(Serialize, Deserialize)]
 struct Root {
     schema: u32,
     object: Bare,
     debug: Option<Bare>,
+    definitions: Definitions,
 }
 
 const DEBUG_SCHEMA: u32 = 2;
@@ -101,6 +103,14 @@ pub(crate) fn join_coverage<'s>(
 /// Publish an emitted object and its debug rows with their record under
 /// `key`: the object.
 pub(crate) fn publish(store: &Store, key: ContentHash, native: &NativeObject) -> io::Result<Bare> {
+    publish_with(store, key, native, vec![])
+}
+pub(crate) fn publish_with(
+    store: &Store,
+    key: ContentHash,
+    native: &NativeObject,
+    definitions: Definitions,
+) -> io::Result<Bare> {
     let (object, debug) = put_parts(store, key, native)?;
     store.put_keyed(
         key,
@@ -108,6 +118,7 @@ pub(crate) fn publish(store: &Store, key: ContentHash, native: &NativeObject) ->
             schema: SCHEMA,
             object,
             debug,
+            definitions,
         })?,
     )?;
     Ok(object)
@@ -133,7 +144,7 @@ pub(crate) fn load_payload(
     store: &Store,
     payload: &[u8],
 ) -> io::Result<Option<(Bare, NativeObject)>> {
-    let Some((object, debug)) = root(store, payload)? else {
+    let Some((object, debug, _)) = root(store, payload)? else {
         return Ok(None);
     };
     let Some(bytes) = store.get_blob(object)? else {
@@ -152,13 +163,10 @@ pub(crate) fn load_payload(
 /// The parts of the record under `key`, which are a function of the key:
 /// the object blob it names and its decoded debug rows, when every part
 /// checks.
-fn record(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, Option<NativeDebug>)>> {
-    match store.get(key)? {
-        Some(bytes) => root(store, &bytes),
-        None => Ok(None),
-    }
-}
-fn root(store: &Store, bytes: &[u8]) -> io::Result<Option<(Bare, Option<NativeDebug>)>> {
+fn root(
+    store: &Store,
+    bytes: &[u8],
+) -> io::Result<Option<(Bare, Option<NativeDebug>, Definitions)>> {
     let Some(root) = decode::<Root>(bytes).filter(|root| root.schema == SCHEMA) else {
         return Ok(None);
     };
@@ -169,7 +177,7 @@ fn root(store: &Store, bytes: &[u8]) -> io::Result<Option<(Bare, Option<NativeDe
         },
         None => None,
     };
-    Ok(Some((root.object, debug)))
+    Ok(Some((root.object, debug, root.definitions)))
 }
 
 /// A stored record's key-determined parts ([`record`]) and its object's
@@ -178,26 +186,60 @@ pub(crate) type Shared = (
     Bare,
     Option<std::sync::Arc<NativeDebug>>,
     std::sync::Arc<[u8]>,
+    Definitions,
 );
+
+pub(crate) fn shared_payload(store: &Store, bytes: &[u8]) -> io::Result<Option<Shared>> {
+    let Some((bare, debug, definitions)) = root(store, bytes)? else {
+        return Ok(None);
+    };
+    Ok(store.get_blob(bare)?.map(|bytes| {
+        (
+            bare,
+            debug.map(std::sync::Arc::new),
+            bytes.into(),
+            definitions,
+        )
+    }))
+}
+
+/// An eager object hit can be linked in this store only if its imported
+/// definitions are available here, including after a resident cross-store hit.
+fn available(store: &Store, object: Shared) -> io::Result<Option<Shared>> {
+    for &(_, bare) in &object.3 {
+        if store.get_blob(bare)?.is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(object))
+}
+
+fn read_object(store: &Store, key: ContentHash) -> io::Result<Option<Shared>> {
+    match store.get(key)? {
+        Some(bytes) => shared_payload(store, &bytes),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn read_shared(store: &Store, key: ContentHash) -> io::Result<Option<Shared>> {
+    match read_object(store, key)? {
+        Some(object) => available(store, object),
+        None => Ok(None),
+    }
+}
 
 /// [`load`] with its object read and checked: a resident compiler remembers
 /// each record it read with its object's bytes, which are a function of the
 /// record's key alone, whichever store held them, and reads neither again.
 pub(crate) fn load_shared(store: &Store, key: ContentHash) -> io::Result<Option<Shared>> {
-    let shared = crate::working_sets::OBJECT_RECORDS.get_or(Some(key), || {
-        let (object, debug) = match record(store, key) {
-            Ok(Some(found)) => found,
-            Ok(None) => return Err(None),
-            Err(error) => return Err(Some(error)),
-        };
-        match store.get_blob(object) {
-            Ok(Some(bytes)) => Ok((object, debug.map(std::sync::Arc::new), bytes.into())),
+    let shared =
+        crate::working_sets::OBJECT_RECORDS.get_or(Some(key), || match read_object(store, key) {
+            Ok(Some(found)) => Ok(found),
             Ok(None) => Err(None),
             Err(error) => Err(Some(error)),
-        }
-    });
+        });
     match shared {
-        Ok(shared) => Ok(Some(shared)),
+        Ok(shared) => available(store, shared),
         Err(None) => Ok(None),
         Err(Some(error)) => Err(error),
     }
@@ -222,6 +264,7 @@ pub(crate) struct Instance {
     pub env: ContentHash,
     pub object: Bare,
     pub debug: Option<Bare>,
+    pub definitions: Definitions,
     /// The instances the module calls outside itself, sorted and deduplicated.
     pub children: Vec<hirsel_core_ir::Identity>,
     /// Exact PROG-10 slot order, including symbolic builtins.
@@ -234,7 +277,7 @@ pub(crate) struct Instance {
     /// Every closure a child's arguments name, deduplicated, by hash.
     pub closures: Vec<std::sync::Arc<hirsel_core_ir::Closure>>,
 }
-pub(crate) const INSTANCE_SCHEMA: u32 = 8;
+pub(crate) const INSTANCE_SCHEMA: u32 = 9;
 
 /// Publish an emitted instance's object, debug rows and record under its
 /// key; the object and the debug rows' blobs.
@@ -273,13 +316,19 @@ pub(crate) fn instance(payload: &[u8]) -> Option<Instance> {
 /// The blobs a part record's (`instance` false) or an instance record's
 /// payload names, which travel with it to a remote cache.
 pub(crate) fn blobs(payload: &[u8], instance: bool) -> Option<Vec<Bare>> {
-    let (object, debug) = match instance {
-        true => self::instance(payload).map(|r| (r.object, r.debug))?,
+    let (object, debug, defs) = match instance {
+        true => self::instance(payload).map(|r| (r.object, r.debug, r.definitions))?,
         false => decode::<Root>(payload)
             .filter(|root| root.schema == SCHEMA)
-            .map(|root| (root.object, root.debug))?,
+            .map(|root| (root.object, root.debug, root.definitions))?,
     };
-    Some([object].into_iter().chain(debug).collect())
+    Some(
+        [object]
+            .into_iter()
+            .chain(debug)
+            .chain(defs.into_iter().map(|(_, blob)| blob))
+            .collect(),
+    )
 }
 
 /// Stored debug rows by their blob; a damaged or foreign blob is none.
@@ -334,6 +383,7 @@ mod tests {
             env: ContentHash::of_bytes(b"env"),
             object: Default::default(),
             debug: None,
+            definitions: vec![],
             children: vec![],
             slots: vec![],
             signatures: Default::default(),

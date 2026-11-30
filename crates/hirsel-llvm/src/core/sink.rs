@@ -500,18 +500,6 @@ pub(super) enum Linkage {
     /// A release partition's own body: global for the unit's other partitions, never exported.
     Hidden,
 }
-impl Linkage {
-    fn text(self) -> &'static str {
-        match self {
-            Self::External => "",
-            Self::Internal => "internal ",
-            Self::Private => "private ",
-            Self::WeakOdr => "weak_odr ",
-            Self::Weak => "weak ",
-            Self::Hidden => "hidden ",
-        }
-    }
-}
 #[derive(Clone, Debug)]
 pub(super) struct FnAttrs {
     pub linkage: Linkage,
@@ -661,6 +649,8 @@ pub(super) enum Operation<'a> {
 /// `begin_function` and `end_function`. Metadata may arrive in any order
 /// before its first use; its identifiers are the producer's own.
 pub(super) trait Sink {
+    /// Associate a compiled cleanup definition with the layout used to lower it.
+    fn cleanup_plan(&mut self, _name: &str, _family: &str, _layout: &[u8]) {}
     fn global(&mut self, global: &Global);
     fn declare(&mut self, name: &str, sig: &FnSig, attrs: &FnAttrs);
     fn metadata(&mut self, id: usize, node: &Metadata);

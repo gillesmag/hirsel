@@ -34,6 +34,7 @@ pub(crate) mod std_release;
 #[path = "native_stop.rs"]
 mod stop;
 use cleanup::result_cleanup;
+pub(crate) mod glue;
 mod table;
 pub(crate) use link::command;
 pub(crate) use link::direct_link;
@@ -109,74 +110,7 @@ fn cached(store: &Store, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
 fn publish(store: &Store, key: ContentHash, bytes: &[u8]) -> io::Result<()> {
     store.put_keyed(key, bytes)
 }
-// A unit is the producer's complete module, including type shapes and finalizers.
-// The cache chooses its granularity; this boundary never strips type/drop inputs.
-fn emit_unit(
-    module: &Module,
-    symbols: impl FnOnce() -> Vec<String>,
-    options: &NativeOptions,
-    object_key: ContentHash,
-    instance: &Identity,
-) -> Result<hirsel_core_ir::source::NativeObject, String> {
-    // The compiler identity in the cache key covers slot sharing and verification.
-    let mut shared = module.clone();
-    shared.law_observation = options.recording;
-    shared.store_teardown = options.store_teardown;
-    shared.track_pack_owners = options.output_kind != OutputKind::Executable;
-    shared.pack_module = options.output_kind == OutputKind::Module;
-    shared.coverage = options.coverage.clone();
-    shared.external_call_sites = !options.foreign_grants.is_empty();
-    let Module {
-        functions,
-        signatures,
-        ..
-    } = &mut shared;
-    for body in functions.iter_mut().filter_map(|f| f.body.as_mut()) {
-        hirsel_core_ir::extent::share_slots(body, signatures);
-    }
-    let module = &shared;
-    hirsel_core_ir::wf::module(module)?;
-    match options.backend {
-        Backend::Cranelift => {
-            options::emit_cranelift(module, symbols, options, object_key, instance)
-        }
-        Backend::Llvm => {
-            let target = hirsel_core_layout::Target::from_triple(&options.target)
-                .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;
-            let opt = if options.optimize {
-                hirsel_llvm_lazy::core::Optimization::Speed
-            } else {
-                hirsel_llvm_lazy::core::Optimization::None
-            };
-            let emitted = if options.output_kind == OutputKind::Module {
-                hirsel_llvm_lazy::core::emit_object_module_for_target(
-                    module,
-                    target,
-                    opt,
-                    options.logical_charge_report.is_some(),
-                    true,
-                )
-            } else {
-                hirsel_llvm_lazy::core::emit_object_relocatable_for_target(
-                    module,
-                    target,
-                    opt,
-                    options.logical_charge_report.is_some(),
-                    true,
-                )
-            };
-            emitted.map_err(|e| e.to_string()).and_then(|bytes| {
-                let coverage =
-                    hirsel_core_ir::coverage::fragment(module).map_err(|m| m.to_string())?;
-                // The object key names the libLLVM file; the alias a link keeps
-                // for the rows derives from the instance instead.
-                let alias = debug_alias(&encode(instance).map_err(|e| e.to_string())?);
-                hirsel_llvm_lazy::core::finish_native_object(bytes, alias, true, coverage)
-            })
-        }
-    }
-}
-
+use options::emit_unit;
 pub(crate) use options::environment;
 /// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
 /// fields in order.
@@ -269,7 +203,8 @@ impl CheckProduct {
             let reached = self.reachable_objects(entry, options)?;
             let inputs = reached.native.as_ref().expect("a build's reachable set");
             self.preflight_foreign_link(&reached, options, inputs)?;
-            return Ok(self.emit_reached(entry, &reached, options)?.0);
+            let (objects, _) = self.emit_reached(entry, &reached, options)?;
+            return Ok(objects);
         }
         let reached = self.reachable_recipe(entry, options)?;
         let inputs = native_inputs(self, options)?;
@@ -359,13 +294,16 @@ impl CheckProduct {
                 if let Some(i) = expanded {
                     let prior = prior.expect("an expanded instance has its record");
                     let e = prior.entry(i as usize);
-                    objects.push(ObjectProduct::stored(
-                        instance.clone(),
-                        records.key(instance, e.own)?,
-                        records.store(e.location),
-                        e.object,
-                        e.debug,
-                    ));
+                    objects.push(
+                        ObjectProduct::stored(
+                            instance.clone(),
+                            records.key(instance, e.own)?,
+                            records.store(e.location),
+                            e.object,
+                            e.debug,
+                        )
+                        .with_definitions(e.definitions.clone()),
+                    );
                     if let Some(table) = &mut table {
                         table.push(
                             instances,
@@ -377,6 +315,7 @@ impl CheckProduct {
                             e.location,
                             e.object,
                             e.debug,
+                            &e.definitions,
                             e.children
                                 .iter()
                                 .map(|&c| (Some(c), &prior.entry(c as usize).identity)),
@@ -395,13 +334,16 @@ impl CheckProduct {
                 let (object_key, location) = materialized.keys[instance];
                 let store = records.store(location);
                 if let Some(record) = materialized.hits.get(instance) {
-                    objects.push(ObjectProduct::stored(
-                        instance.clone(),
-                        object_key,
-                        store,
-                        record.object,
-                        record.debug,
-                    ));
+                    objects.push(
+                        ObjectProduct::stored(
+                            instance.clone(),
+                            object_key,
+                            store,
+                            record.object,
+                            record.debug,
+                        )
+                        .with_definitions(record.definitions.clone()),
+                    );
                     if let Some(table) = &mut table {
                         table.push(
                             instances,
@@ -413,6 +355,7 @@ impl CheckProduct {
                             location,
                             record.object,
                             record.debug,
+                            &record.definitions,
                             record.children.iter().map(|c| (None, c)),
                             &record.slots,
                             &record.signatures,
@@ -427,11 +370,20 @@ impl CheckProduct {
                 let materialized_body = materialized.get(instance);
                 let module = materialized_body.transient_ir()?;
                 let symbols = materialized.link_symbols(instance, &module, &mut names);
-                let object = emit_unit(&module, || symbols, options, object_key, instance)
-                    .map_err(|message| NativeStop::Emit {
-                        definition: instance.definition.clone(),
-                        message,
-                    })?;
+                let mut glue =
+                    glue::Stored::new(store, records.digest, options::optimized(options, instance));
+                let object = emit_unit(
+                    &module,
+                    || symbols,
+                    options,
+                    object_key,
+                    instance,
+                    &mut glue,
+                )
+                .map_err(|message| NativeStop::Emit {
+                    definition: instance.definition.clone(),
+                    message,
+                })?;
                 let fields = &materialized.fields[instance];
                 let record = crate::native_object::Instance {
                     schema: crate::native_object::INSTANCE_SCHEMA,
@@ -442,6 +394,7 @@ impl CheckProduct {
                     env: records.digest,
                     object: Default::default(),
                     debug: None,
+                    definitions: glue.definitions.clone(),
                     children: fields.children.clone(),
                     slots: fields.slots.clone(),
                     signatures: fields.signatures.clone(),
@@ -462,6 +415,7 @@ impl CheckProduct {
                         location,
                         bare,
                         debug,
+                        &glue.definitions,
                         fields.children.iter().map(|c| (None, c)),
                         &fields.slots,
                         &fields.signatures,
@@ -471,14 +425,17 @@ impl CheckProduct {
                         &fields.closures,
                     );
                 }
-                objects.push(ObjectProduct::held(
-                    (instance.clone(), object_key),
-                    store,
-                    bare,
-                    object,
-                    debug,
-                    true,
-                ));
+                objects.push(
+                    ObjectProduct::held(
+                        (instance.clone(), object_key),
+                        store,
+                        bare,
+                        object,
+                        debug,
+                        true,
+                    )
+                    .with_definitions(glue.definitions),
+                );
             }
             return Ok((objects, table));
         }
@@ -507,30 +464,50 @@ impl CheckProduct {
                     instance_body.ir_hash(&mut scratch)?,
                 ),
             )?;
-            let (bare, object, compiled) =
-                if let Some((bare, object)) = crate::native_object::load(store, object_key)? {
-                    (bare, object, false)
-                } else {
-                    let symbols = materialized.link_symbols(instance, module, &mut names);
-                    let object = emit_unit(module, || symbols, options, object_key, instance)
+            if let Some((bare, debug, bytes, definitions)) =
+                crate::native_object::read_shared(store, object_key)?
+            {
+                objects.push(
+                    ObjectProduct::shared(
+                        (instance.clone(), object_key),
+                        store,
+                        (bare, bytes),
+                        debug,
+                        false,
+                    )
+                    .with_definitions(definitions),
+                );
+            } else {
+                let mut glue = glue::Stored::new(
+                    store,
+                    ContentHash::of_bytes(&env),
+                    options::optimized(options, instance),
+                );
+                let symbols = materialized.link_symbols(instance, module, &mut names);
+                let object =
+                    emit_unit(module, || symbols, options, object_key, instance, &mut glue)
                         .map_err(|message| NativeStop::Emit {
                             definition: instance.definition.clone(),
                             message,
                         })?;
-                    (
-                        crate::native_object::publish(store, object_key, &object)?,
+                let bare = crate::native_object::publish_with(
+                    store,
+                    object_key,
+                    &object,
+                    glue.definitions.clone(),
+                )?;
+                objects.push(
+                    ObjectProduct::held(
+                        (instance.clone(), object_key),
+                        store,
+                        bare,
                         object,
+                        None,
                         true,
                     )
-                };
-            objects.push(ObjectProduct::held(
-                (instance.clone(), object_key),
-                store,
-                bare,
-                object,
-                None,
-                compiled,
-            ));
+                    .with_definitions(glue.definitions),
+                );
+            }
         }
         Ok((objects, None))
     }
@@ -592,6 +569,7 @@ impl CheckProduct {
                     work.expanded += counters.expanded;
                     work.instance_path += counters.instance_path;
                     work.objects_verified += counters.objects_verified;
+                    let instances: BTreeSet<_> = instances.into_iter().collect();
                     for instance in &instances {
                         if !refused.insert(instance.clone()) {
                             return Err(NativeStop::Link(format!(
@@ -600,7 +578,7 @@ impl CheckProduct {
                             )));
                         }
                     }
-                    rebuild = instances.into_iter().collect();
+                    rebuild = instances;
                     let again = self.reachable_rebuilding(entry, options, &rebuild, false)?;
                     linked = self.build_once(entry, &again, options, &rebuild)?;
                 }
@@ -667,6 +645,7 @@ impl CheckProduct {
             {
                 let cleanup = prior.link().cleanup.as_ref().map(|c| {
                     ObjectProduct::stored(c.identity.clone(), c.key, &store, c.object, c.debug)
+                        .with_definitions(c.definitions.clone())
                 });
                 (prior.link().clone(), cleanup)
             }
@@ -679,6 +658,7 @@ impl CheckProduct {
                         key: o.key,
                         object: o.bare(),
                         debug: o.debug_record.as_ref().map(|(_, d)| *d),
+                        definitions: o.definitions.clone(),
                     }),
                 };
                 (link, cleanup)
@@ -759,7 +739,7 @@ impl CheckProduct {
         link_objects(
             &entry_plan,
             &module_exports,
-            &objects,
+            objects,
             &link_archives,
             inputs.library.as_ref(),
             options,
@@ -849,35 +829,39 @@ impl CheckProduct {
                 &env,
                 &crate::body::ir_hash(&module, &mut Vec::new())?,
             )?;
-            let (bare, object, compiled) =
-                if let Some((bare, object)) = crate::native_object::load(&store, object_key)? {
-                    (bare, object, false)
-                } else {
-                    let object = emit_unit(
-                        &module,
-                        || module.link_symbols(),
-                        options,
-                        object_key,
-                        &cleanup_identity(&module),
-                    )
-                    .map_err(|message| NativeStop::Emit {
-                        definition: entry.clone(),
-                        message,
-                    })?;
-                    (
-                        crate::native_object::publish(&store, object_key, &object)?,
-                        object,
-                        true,
-                    )
-                };
-            let object = ObjectProduct::held(
-                (cleanup_identity(&module), object_key),
-                &store,
-                bare,
-                object,
-                None,
-                compiled,
-            );
+            let identity = cleanup_identity(&module);
+            let object = if let Some((bare, debug, bytes, definitions)) =
+                crate::native_object::read_shared(&store, object_key)?
+            {
+                ObjectProduct::shared((identity, object_key), &store, (bare, bytes), debug, false)
+                    .with_definitions(definitions)
+            } else {
+                let mut glue = glue::Stored::new(
+                    &store,
+                    ContentHash::of_bytes(&env),
+                    options::optimized(options, &identity),
+                );
+                let object = emit_unit(
+                    &module,
+                    || module.link_symbols(),
+                    options,
+                    object_key,
+                    &identity,
+                    &mut glue,
+                )
+                .map_err(|message| NativeStop::Emit {
+                    definition: entry.clone(),
+                    message,
+                })?;
+                let bare = crate::native_object::publish_with(
+                    &store,
+                    object_key,
+                    &object,
+                    glue.definitions.clone(),
+                )?;
+                ObjectProduct::held((identity, object_key), &store, bare, object, None, true)
+                    .with_definitions(glue.definitions)
+            };
             return Ok((abi, Some(object)));
         };
         let Ok(product) = self.demand_body(entry) else {
@@ -938,13 +922,16 @@ impl CheckProduct {
         if let Some(record) = hit {
             return Ok((
                 abi,
-                Some(ObjectProduct::stored(
-                    identity,
-                    object_key,
-                    &store,
-                    record.object,
-                    record.debug,
-                )),
+                Some(
+                    ObjectProduct::stored(
+                        identity,
+                        object_key,
+                        &store,
+                        record.object,
+                        record.debug,
+                    )
+                    .with_definitions(record.definitions),
+                ),
             ));
         }
         let module = match computed {
@@ -955,12 +942,18 @@ impl CheckProduct {
                 .1
                 .ok_or_else(|| NativeStop::Entry("entry cleanup is unavailable".into()))?,
         };
+        let mut glue = glue::Stored::new(
+            &store,
+            records.digest,
+            options::optimized(options, &identity),
+        );
         let object = emit_unit(
             &module,
             || module.link_symbols(),
             options,
             object_key,
             &identity,
+            &mut glue,
         )
         .map_err(|message| NativeStop::Emit {
             definition: entry.clone(),
@@ -979,6 +972,7 @@ impl CheckProduct {
             env: records.digest,
             object: Default::default(),
             debug: None,
+            definitions: glue.definitions.clone(),
             children: vec![],
             slots: code
                 .slots
@@ -995,14 +989,10 @@ impl CheckProduct {
             crate::native_object::publish_instance(&store, object_key, &object, record)?;
         Ok((
             abi,
-            Some(ObjectProduct::held(
-                (identity, object_key),
-                &store,
-                bare,
-                object,
-                debug,
-                true,
-            )),
+            Some(
+                ObjectProduct::held((identity, object_key), &store, bare, object, debug, true)
+                    .with_definitions(glue.definitions),
+            ),
         ))
     }
 }
@@ -1197,7 +1187,7 @@ thread_local! {
 fn link_objects(
     entry_plan: &crate::native_entry::Plan<'_>,
     module_exports: &[&crate::PackExportDecl],
-    objects: &[ObjectProduct],
+    objects: Vec<ObjectProduct>,
     link_archives: &crate::foreign_archive::LinkArchives,
     image: Option<&Store>,
     options: &NativeOptions,
@@ -1215,6 +1205,8 @@ fn link_objects(
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
     assembly: Option<link::Assembly>,
 ) -> Result<Linked, NativeStop> {
+    let objects = ObjectProduct::link_inputs(objects);
+    let objects = objects.as_slice();
     // The executable key includes the mode-specific lld options.
     let link_mode = if options.optimize {
         "release-link-gc-icf-sites-after-unwind"

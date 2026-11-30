@@ -372,7 +372,7 @@ impl SourceProgram {
         emit(&units, &exports)
     }
 }
-fn combine(objects: &[Vec<u8>], target: Target) -> Vec<u8> {
+pub fn combine(objects: &[Vec<u8>], target: Target) -> Vec<u8> {
     let scratch = tempfile::tempdir().unwrap();
     let compiler = match target {
         Target::X86_64Linux => Some(

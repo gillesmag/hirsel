@@ -11,7 +11,7 @@ fn shared_foreign_thunk_fixture(profile: bool) {
     use hirsel_core_layout::ObjectFormat;
 
     let dir = tempfile::tempdir().unwrap();
-    let path = |name| dir.path().join(name);
+    let path = |name: &str| dir.path().join(name);
     let host = crate::host::HOST_TARGET;
     let target = host.triple();
     let mut options = native_options(Backend::Cranelift, dir.path());
@@ -248,12 +248,14 @@ fn f5 = n5 g5 extern
         crate::tool_inputs::toolchain(&options.link, target, &options.runtime).unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         options.backend = backend;
+        let mut glue = glue::Transient::default();
         let object = emit_unit(
             &module,
             || module.link_symbols(),
             &options,
             ContentHash::default(),
             &identity,
+            &mut glue,
         )
         .unwrap();
         let plan = crate::native_entry::Plan::new(
@@ -284,6 +286,15 @@ fn f5 = n5 g5 extern
         std::fs::write(path("unit.o"), object.bytes).unwrap();
         std::fs::write(path("startup.o"), startup).unwrap();
         let mut inputs = vec![path("startup.o"), path("unit.o")];
+        for (key, bytes) in glue
+            .0
+            .into_iter()
+            .filter_map(|(key, value)| Some((key, value?)))
+        {
+            let file = path(&format!("{key}.o"));
+            std::fs::write(&file, bytes).unwrap();
+            inputs.push(file);
+        }
         archives
             .append_link_inputs(&mut inputs, &[], &options.runtime, &recipe)
             .unwrap();

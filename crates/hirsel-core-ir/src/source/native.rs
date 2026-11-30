@@ -3,6 +3,49 @@ use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
+/// A link's native cleanup definitions. The backend supplies code on the first
+/// request for a structural identity in the current compilation environment.
+pub trait CleanupObjects {
+    fn require(
+        &mut self,
+        identity: ContentHash,
+        build: &mut dyn FnMut() -> Result<Vec<u8>, String>,
+    ) -> Result<(), String>;
+}
+
+/// Storage facts that can be absent from the instructions when cleanup skips
+/// plain fields. Compact values own no descendants.
+pub fn cleanup_row_layout(recipe: &hirsel_core_layout::Recipe) -> Vec<u8> {
+    let fixed = match &recipe.layout {
+        hirsel_core_layout::Layout::Fixed(fixed) => Some(fixed),
+        _ => None,
+    };
+    let mut bytes = Vec::new();
+    hirsel_core_ids::encoding::write_fixed(&mut bytes, &(fixed, recipe.logical_size))
+        .expect("writing layout to a vector");
+    bytes
+}
+
+/// Physical and charged sizes of each field visited by a buffer plan.
+pub fn cleanup_buffer_layout(
+    module: &crate::Module,
+    recipes: &[hirsel_core_layout::RecipeRow],
+    field: &hirsel_core_layout::FieldTy,
+) -> Vec<u8> {
+    use hirsel_core_layout::{FieldTy, columns, field_size};
+    let size = |element: &FieldTy| field_size(&module.types, recipes, element);
+    let (kind, sizes) = match field {
+        FieldTy::Seq(e) => (0u8, vec![size(e)]),
+        FieldTy::Columns(e) => (1, columns(&module.types, e).into_iter().map(size).collect()),
+        FieldTy::Map(k, v) => (2, vec![size(k), size(v)]),
+        _ => unreachable!("buffer cleanup requires a collection"),
+    };
+    let mut bytes = Vec::new();
+    hirsel_core_ids::encoding::write_fixed(&mut bytes, &(kind, sizes))
+        .expect("writing layout to a vector");
+    bytes
+}
+
 /// One cached native product. `bytes` is a complete, unchanged linker input;
 /// optional debug rows are never sections of that input.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

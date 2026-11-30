@@ -4,7 +4,9 @@ use super::*;
 use hirsel_core_layout::{FieldTy, Repr, TypeRef, field_size};
 
 mod deps;
+mod signatures;
 use deps::{cleanup_dependencies, holder_drop_symbol, holder_release_symbol, runtime_call_cleanup};
+pub(super) use signatures::{STEP_PARAMS, drop_signature, step_signature};
 
 /// Whether ordinary glue cleans `field` in place with nothing below it to
 /// drain: scalars, terminal storage and inline values with no drop.
@@ -229,29 +231,6 @@ pub(super) fn glue_emitter<'a>(
     }
 }
 
-/// `zeroext i8 core_drop_N(ptr context, ptr payload, i64 caller_site)`.
-pub(super) fn drop_signature() -> FnSig {
-    // The status byte is an internal result: zero-extended like every CoreIR
-    // status (abi::Return::core), so a finalizer's calls agree with its definition.
-    FnSig {
-        extension: Extension::Zero,
-        ..FnSig::plain(Type::I8, [Type::Ptr, Type::Ptr, Type::I64]).with_task_context()
-    }
-}
-/// `zeroext i1 (ptr context, ptr payload, ptr cursor, ptr worklist)`: true when done.
-pub(super) fn step_signature() -> FnSig {
-    FnSig {
-        extension: Extension::Zero,
-        ..FnSig::plain(Type::I1, [Type::Ptr, Type::Ptr, Type::Ptr, Type::Ptr]).with_task_context()
-    }
-}
-pub(super) const STEP_PARAMS: [Local; 4] = [
-    Local::CONTEXT,
-    Local::PAYLOAD,
-    Local::CURSOR,
-    Local::WORKLIST,
-];
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drop_glue(
     module: &Module,
@@ -330,8 +309,10 @@ pub(super) fn drop_glue(
     items.direct = direct_types(module, recipes, &normal);
     let direct = items.direct.clone();
     for &t in &direct {
+        let name = format!("core_direct_{t}");
+        sink.cleanup_plan(&name, "direct", &source::cleanup_row_layout(&recipes[t]));
         sink.begin_function(
-            &format!("core_direct_{t}"),
+            &name,
             &direct_signature(),
             &[Local::CONTEXT, Local::PAYLOAD, DEPTH, Local::CALLER_SITE],
             &FnAttrs::private(),
@@ -384,6 +365,7 @@ pub(super) fn drop_glue(
     }
     for &t in &normal {
         let drop_name = format!("core_drop_{t}");
+        sink.cleanup_plan(&drop_name, "drop", &source::cleanup_row_layout(&recipes[t]));
         sink.begin_function(
             &drop_name,
             &drop_signature(),
@@ -805,6 +787,11 @@ pub(super) fn release_lasts(
     let empty = Body::default();
     for &(t, atomic) in lasts {
         let name = release_last_name(t, atomic);
+        sink.cleanup_plan(
+            &name,
+            if atomic { "release_arc" } else { "release_rc" },
+            &source::cleanup_row_layout(&recipes[t as usize]),
+        );
         sink.begin_function(
             &name,
             &super::fast::release_last_signature(),
@@ -1158,24 +1145,17 @@ impl FunctionEmitter<'_> {
         }
         let symbol = self.items.function_symbol(FuncId(f.0));
         let args = [CONTEXT, base.clone(), site];
-        if self.failures.may_fail[f.0 as usize] {
-            let failed = self.call(
-                &drop_signature(),
-                &Value::global(symbol.to_owned()),
-                &args,
-                &CallAttrs::default(),
-            );
-            let before = self.load(&Type::I8, status, 0);
-            let after = self.bin(Binary::Or, &Type::I8, &before, &failed);
-            self.store(&Type::I8, &after, status, 0);
-        } else {
-            self.call(
-                &FnSig::plain(Type::Void, [Type::Ptr, Type::Ptr, Type::I64]),
-                &Value::global(format!("{symbol}.infallible")),
-                &args,
-                &CallAttrs::default(),
-            );
-        }
+        // Shared recipes can live outside the object that owns the private
+        // infallible entry. The public finalizer always returns the status byte.
+        let failed = self.call(
+            &drop_signature(),
+            &Value::global(symbol.to_owned()),
+            &args,
+            &CallAttrs::default(),
+        );
+        let before = self.load(&Type::I8, status, 0);
+        let after = self.bin(Binary::Or, &Type::I8, &before, &failed);
+        self.store(&Type::I8, &after, status, 0);
         if resource {
             let paths = hirsel_core_layout::foreign_cleanup(
                 &self.module.types,
@@ -1185,6 +1165,11 @@ impl FunctionEmitter<'_> {
             if !paths.is_empty() {
                 let count = paths.len() as u64;
                 let name = format!("core_foreign_cleanup_{t}");
+                self.sink.cleanup_plan(
+                    &name,
+                    "foreign",
+                    &source::cleanup_row_layout(&self.recipes[t]),
+                );
                 let bytes: Vec<_> = paths.into_iter().flat_map(u64::to_le_bytes).collect();
                 self.items.global(Global {
                     name: name.clone().into(),
@@ -1288,6 +1273,11 @@ fn counted_glue(
     for &t in demanded {
         let logical = held_logical(module, recipes, t);
         let drop_name = format!("core_counted_drop_{t}");
+        sink.cleanup_plan(
+            &drop_name,
+            "resume",
+            &source::cleanup_row_layout(&recipes[t]),
+        );
         let frames = hirsel_core_layout::frames(&module.types, recipes, TypeRef(t as u32));
         let owners = [
             ("own", hirsel_core_layout::charge::boxed(logical), 0),
@@ -1329,8 +1319,10 @@ fn counted_glue(
                 );
             }
             let ty = Type::structure(fields.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>());
+            let name = format!("core_fixed_{owner}_{t}");
+            sink.cleanup_plan(&name, owner, &source::cleanup_row_layout(&recipes[t]));
             sink.global(&Global {
-                name: format!("core_fixed_{owner}_{t}").into(),
+                name: name.into(),
                 linkage: Linkage::Private,
                 constant: true,
                 externally_initialized: false,
@@ -1441,12 +1433,9 @@ fn resource_glue(
     let empty = Body::default();
     let i64 = Type::I64;
     for &t in resources {
-        sink.begin_function(
-            &format!("core_resource_{t}"),
-            &step_signature(),
-            &STEP_PARAMS,
-            &FnAttrs::private(),
-        );
+        let name = format!("core_resource_{t}");
+        sink.cleanup_plan(&name, "resource", &source::cleanup_row_layout(&recipes[t]));
+        sink.begin_function(&name, &step_signature(), &STEP_PARAMS, &FnAttrs::private());
         let mut e = glue_emitter(
             module,
             recipes,
@@ -1537,12 +1526,9 @@ fn value_glue(
 ) -> Result<()> {
     let empty = Body::default();
     for &t in values {
-        sink.begin_function(
-            &format!("core_clean_{t}"),
-            &step_signature(),
-            &STEP_PARAMS,
-            &FnAttrs::private(),
-        );
+        let name = format!("core_clean_{t}");
+        sink.cleanup_plan(&name, "clean", &source::cleanup_row_layout(&recipes[t]));
+        sink.begin_function(&name, &step_signature(), &STEP_PARAMS, &FnAttrs::private());
         let mut e = glue_emitter(
             module,
             recipes,

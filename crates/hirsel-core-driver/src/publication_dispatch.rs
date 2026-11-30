@@ -64,6 +64,7 @@ fn prepare_publication_call(
         crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
             .map_err(NativeStop::Link)?;
     let mut objects = vec![support];
+    let mut cleanup = crate::native::glue::Transient::default();
     let mut adapter_symbol = None;
     let mut descriptor = None;
     for (id, unit) in &publication.units {
@@ -77,13 +78,21 @@ fn prepare_publication_call(
                 }).then(|| module.descriptor_symbol(FuncId(0), &symbols[0]))
             });
         }
-        let object = emit_unit(module, || symbols, &options, publication.addresses[id], id)
-            .map_err(|message| NativeStop::Emit {
-                definition: id.definition.clone(),
-                message,
-            })?;
+        let object = emit_unit(
+            module,
+            || symbols,
+            &options,
+            publication.addresses[id],
+            id,
+            &mut cleanup,
+        )
+        .map_err(|message| NativeStop::Emit {
+            definition: id.definition.clone(),
+            message,
+        })?;
         objects.push(object.bytes);
     }
+    objects.extend(cleanup.0.into_values().flatten());
     let entry = request.address;
     let root = link::Root {
         role: hirsel_mod::EntryRole::Callable,

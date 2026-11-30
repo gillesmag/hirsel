@@ -1,4 +1,6 @@
 #include "builder.h"
+#include "key.h"
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm-c/TargetMachine.h>
@@ -67,6 +69,13 @@ static LLVMModuleRef unit_take(HirselLlvmBuilder *u, HirselBuilderOutput *out) {
     }
     auto *module = u->module.release(); delete u; output(out, ""); return wrap(module);
 }
+static void cleanup_names(LLVMModuleRef raw, const char *target, size_t len, const HirselCleanupPlan *plans, size_t n, HirselBuilderOutput *out) {
+    auto keys = hirsel_key::share_cleanup(*unwrap(raw), StringRef(target, len), plans, n);
+    output(out, StringRef(reinterpret_cast<const char *>(keys.data()), keys.size() * 32));
+}
+
+LLVMModuleRef cleanup_definition(LLVMModuleRef raw, const uint8_t *key);
+void import_cleanup(LLVMModuleRef raw, const uint8_t *key);
 static void module_drop(LLVMModuleRef module) { delete unwrap(module); }
 // The names the unit uses and has not yet defined or declared, sorted, each
 // ended by a NUL: a release partition declares the ones its other partitions
@@ -399,6 +408,6 @@ extern "C" const HirselLlvmBuilderApi *hirsel_llvm_no_folder_api() {
         atomic_rmw, fence, branch, conditional, switch_value, return_value, unreachable,
         module_asm, metadata_ref, metadata_string, metadata_integer, metadata_tuple, metadata_bind, named_metadata,
         attach, location, metadata_value, di_file, di_compile_unit, di_subroutine_type, di_subprogram, di_location,
-        di_lexical_block_file, shuffle, extract_element, insert_element, unit_forward, end_body, used, module_print};
+        di_lexical_block_file, shuffle, extract_element, insert_element, unit_forward, end_body, used, module_print, cleanup_names, cleanup_definition, import_cleanup};
     return &api;
 }

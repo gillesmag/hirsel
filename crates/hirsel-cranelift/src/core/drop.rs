@@ -4,10 +4,12 @@ use super::*;
 use cranelift_codegen::ir::{MemFlagsData, Value, condcodes::IntCC};
 use hirsel_core_layout::{FieldTy, Layout, Recipe, RecipeRow, Repr, TypeRef, charge, field_size};
 use std::collections::BTreeSet;
+mod buffer;
 mod resume;
 use resume::plan_type;
 
 pub(super) struct Glues {
+    pub plan: std::cell::RefCell<cleanup_plan::Graph>,
     pub drops: Vec<Option<cranelift_module::FuncId>>,
     /// The resumable in-place cleanup of a value a runtime holder keeps: a
     /// channel's item, a task's result, a Latest's root (counted::Recipe).
@@ -277,6 +279,7 @@ impl Glues {
         for &i in &resourced {
             recipes[i] = Some(declare(format!("hirsel.core.resource.{i}"), &resume_sig)?);
         }
+        let mut plan = cleanup_plan::Graph::default();
         let mut fixed = vec![None; layouts.len()];
         let mut environment = vec![None; layouts.len()];
         for (i, function) in resumes.iter().enumerate() {
@@ -344,15 +347,12 @@ impl Glues {
                             p.index.unwrap_or(memory_layout::FIXED_POINT_NO_INDEX),
                         );
                     }
-                    let mut data = DataDescription::new();
-                    data.define(image.into_boxed_slice());
-                    data.set_align(8);
-                    let reference = object.declare_func_in_data(function, &mut data);
-                    data.write_function_addr(
-                        memory_layout::FIXED_DESCRIPTOR_RECIPE as u32,
-                        reference,
+                    plan.image(
+                        id,
+                        owner,
+                        image,
+                        Some((memory_layout::FIXED_DESCRIPTOR_RECIPE as u32, function)),
                     );
-                    object.define_data(id, &data).map_err(error)?;
                     ids.push(id);
                 }
                 fixed[i] = Some([ids[0], ids[1]]);
@@ -401,6 +401,7 @@ impl Glues {
             buffers.push((t, function));
         }
         Ok(Self {
+            plan: plan.into(),
             drops,
             values: cleans,
             resumes,
@@ -499,50 +500,13 @@ impl Glues {
         g.b.seal_all_blocks();
         g.b.finalize(g.object.target_config());
         drop(build);
-        tables.define(observer, object, function, context)
-    }
-    fn emit_buffer(
-        &self,
-        object: &mut ObjectModule,
-        tables: &Tables<'_>,
-        ty: &FieldTy,
-        function: cranelift_module::FuncId,
-        observer: &impl profile::Observer,
-        scratch: &mut Compilation,
-    ) -> Result<()> {
-        let build = observer.enter("build_glue");
-        let context = &mut scratch.codegen;
-        object.clear_context(context);
-        context.func.signature = abi::Signature::c(object, tables.c_abi, &[P, P, P, P], &[B]).clif;
-        let mut b = FunctionBuilder::new(&mut context.func, &mut scratch.frontend);
-        let entry = b.create_block();
-        b.append_block_params_for_function_params(entry);
-        b.switch_to_block(entry);
-        let args = b.block_params(entry).to_vec();
-        let failed = b.ins().iconst(types::I8, 0);
-        let (caller_site, caller_site_owner) =
-            sites::worklist_site(&mut b, args[3], tables.input.track_pack_owners);
-        let mut g = Glue {
-            b,
-            object,
+        self.capture_row(
+            function,
+            if resource { "resource" } else { "clean" },
             tables,
-            glues: self,
-            ctx: args[0],
-            caller_site,
-            caller_site_owner,
-            failed,
-            calls: calls::Calls::new(tables, 0),
-            point: None,
-            rank: None,
-            list: Some(args[3]),
-        };
-        g.resume_buffer(ty, args[1], args[2], args[3])?;
-        let done = g.b.ins().iconst(types::I8, 1);
-        g.b.ins().return_(&[done]);
-        g.b.seal_all_blocks();
-        g.b.finalize(g.object.target_config());
-        drop(build);
-        tables.define(observer, object, function, context)
+            index,
+            context,
+        )
     }
     fn emit_one(
         &self,
@@ -643,7 +607,13 @@ impl Glues {
         g.b.seal_all_blocks();
         g.b.finalize(g.object.target_config());
         drop(build);
-        tables.define(observer, object, function, context)
+        self.capture_row(
+            function,
+            if resume { "resume" } else { "drop" },
+            tables,
+            index,
+            context,
+        )
     }
 }
 
@@ -757,14 +727,16 @@ impl Glue<'_, '_, '_> {
             );
             if !paths.is_empty() {
                 let count = self.icon(paths.len() as u64);
-                let mut data = DataDescription::new();
-                data.define(paths.into_iter().flat_map(u64::to_le_bytes).collect());
-                data.set_align(8);
                 let id = self
                     .object
                     .declare_anonymous_data(false, false)
                     .map_err(error)?;
-                self.object.define_data(id, &data).map_err(error)?;
+                self.glues.plan.borrow_mut().image(
+                    id,
+                    "foreign-paths",
+                    paths.into_iter().flat_map(u64::to_le_bytes).collect(),
+                    None,
+                );
                 let global = self.object.declare_data_in_func(id, self.b.func);
                 let paths = self.b.ins().symbol_value(types::I64, global);
                 self.call(

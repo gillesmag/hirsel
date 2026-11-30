@@ -680,7 +680,7 @@ fn link_weak_adapter_order(
     let linked = link_objects(
         &plan,
         &[],
-        &objects,
+        objects,
         &crate::foreign_archive::LinkArchives::default(),
         None,
         options,

@@ -264,7 +264,7 @@ fn load() -> Result<Backend, String> {
     let std_object_codec =
         unsafe { libc::dlsym(handle, c"hirsel_llvm_std_object_codec_v1".as_ptr()) };
     // SAFETY: the table getter is part of the same embedded component ABI.
-    let construction = unsafe { libc::dlsym(handle, c"hirsel_llvm_builder_v1".as_ptr()) };
+    let construction = unsafe { libc::dlsym(handle, c"hirsel_llvm_builder_v2".as_ptr()) };
     let out_of_memory = unsafe { libc::dlsym(handle, c"hirsel_llvm_out_of_memory_v1".as_ptr()) };
     if compile.is_null()
         || free.is_null()

@@ -49,6 +49,9 @@ impl Analyses {
         facts: bool,
     ) -> Self {
         let mut items = Items::new(module);
+        if let Some(symbols) = provided.symbols {
+            items.function_symbols[..symbols.len()].clone_from_slice(symbols);
+        }
         if let Some(known) = provided.versions.filter(|known| !known.is_empty()) {
             items.versioned = Some(
                 (0..module.functions.len())
@@ -432,6 +435,7 @@ pub(crate) fn emit_release_unit(
         fixed_sites: &[],
     };
     let provided = EmissionFacts {
+        symbols: None,
         roles: Some(roles),
         neutral: Some(neutral),
         prepay_step_trees: true,
@@ -532,7 +536,8 @@ pub(crate) fn emit_release_unit(
                     )?;
                 }
                 let debug_sites = native.release_debug_sites();
-                let native = native.finish().map_err(Error::Llvm)?;
+                let mut native = native.finish().map_err(Error::Llvm)?;
+                native.share_cleanup(target);
                 if let Some(members) = &members {
                     release_bodies(module.to_mut(), members);
                 }

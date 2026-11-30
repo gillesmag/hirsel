@@ -279,12 +279,13 @@ pub(super) fn glue(
     let i64 = Type::I64;
     for field in collections {
         let entries = Entries::new(module, recipes, field);
-        sink.begin_function(
-            &symbol(field),
-            &step_signature(),
-            &STEP_PARAMS,
-            &FnAttrs::private(),
+        let name = symbol(field);
+        sink.cleanup_plan(
+            &name,
+            "buffer",
+            &source::cleanup_buffer_layout(module, recipes, field),
         );
+        sink.begin_function(&name, &step_signature(), &STEP_PARAMS, &FnAttrs::private());
         let mut e = glue_emitter(
             module,
             recipes,

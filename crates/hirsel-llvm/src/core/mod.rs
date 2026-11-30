@@ -19,9 +19,17 @@ mod step_free;
 pub use split::{rewrite_std_symbols, split_native_object, strong_definitions, undefined_symbols};
 mod empty;
 mod engine;
+#[cfg(hirsel_lazy_core)]
+mod native_cleanup;
 pub use engine::{
     NO_FACTS_VARIABLE, PARTITION_VARIABLE, facts_enabled, partition_instructions, supports_target,
 };
+#[cfg(hirsel_lazy_core)]
+pub use native_cleanup::emit_instance;
+#[cfg(hirsel_lazy_core)]
+pub(crate) use native_cleanup::emit_native_module_in_context;
+#[cfg(hirsel_lazy_core)]
+use native_cleanup::native_module;
 mod expose;
 mod fast;
 mod float_simd;
@@ -386,6 +394,7 @@ fn release_last_name(t: u32, atomic: bool) -> String {
 
 #[derive(Clone, Copy, Default)]
 struct EmissionFacts<'a> {
+    symbols: Option<&'a [String]>,
     roles: Option<&'a hirsel_core_ir::roles::Facts>,
     neutral: Option<&'a BTreeSet<hirsel_core_ids::ContentHash>>,
     prepay_step_trees: bool,
@@ -1135,86 +1144,6 @@ fn place_size(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], place:
             _ => unreachable!("address parameter has a fixed native place"),
         },
     }
-}
-
-/// Lower one owned unit directly into a native module of `context`.
-#[cfg(hirsel_lazy_core)]
-pub(crate) fn emit_native_module_in_context(
-    module: &Module,
-    target: Target,
-    context: std::rc::Rc<crate::construction::Context>,
-    roles: &hirsel_core_ir::roles::Facts,
-    observe_charge: bool,
-    debug_lines: bool,
-    neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
-    versions: Option<&versions::Program>,
-) -> Result<crate::construction::NativeModule> {
-    native_module(
-        module,
-        target,
-        context,
-        observe_charge,
-        SourceEmission {
-            batch_steps: true,
-            test_hooks: cfg!(test),
-            relocatable_sites: true,
-            debug_lines,
-            fixed_sites: &[],
-        },
-        EmissionFacts {
-            roles: Some(roles),
-            neutral: Some(neutral),
-            prepay_step_trees: true,
-            release_sites: false,
-            versions,
-            no_jump_tables: false,
-        },
-    )
-}
-
-#[cfg(hirsel_lazy_core)]
-fn native_module(
-    module: &Module,
-    target: Target,
-    context: std::rc::Rc<crate::construction::Context>,
-    observe_charge: bool,
-    source: SourceEmission,
-    provided: EmissionFacts<'_>,
-) -> Result<crate::construction::NativeModule> {
-    let facts = facts_enabled();
-    let mut native = sink::native::NativeSink::new(context);
-    native.no_jump_tables = provided.no_jump_tables;
-    emit_module(
-        Cow::Borrowed(module),
-        target,
-        observe_charge,
-        facts,
-        source,
-        provided,
-        &mut native,
-    )?;
-    if let Some(dir) = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE") {
-        printed_oracle(
-            std::path::Path::new(&dir),
-            module,
-            &native.print().map_err(Error::Llvm)?,
-            false,
-            sink::TextSink::default(),
-            |text| {
-                emit_module(
-                    Cow::Borrowed(module),
-                    target,
-                    observe_charge,
-                    facts,
-                    source,
-                    provided,
-                    text,
-                )
-                .map(|_| ())
-            },
-        )?;
-    }
-    native.finish().map_err(Error::Llvm)
 }
 
 /// Emit source-independent IR whose failure sites bind to the fresh link table.
