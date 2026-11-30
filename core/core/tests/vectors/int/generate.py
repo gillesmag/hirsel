@@ -5,13 +5,31 @@ from pathlib import Path
 
 
 UNARY = ('saturating_neg', 'saturating_abs', 'wrapping_abs', 'signum', 'unsigned_abs',
-         'next_power_of_two', 'reverse_bits', 'count_zeros', 'leading_ones', 'trailing_ones')
+         'next_power_of_two', 'reverse_bits', 'count_zeros', 'leading_ones', 'trailing_ones',
+         'wrapping_neg', 'abs')
 BINARY = ('div_floor', 'div_ceil', 'div_euclid', 'rem_euclid', 'midpoint', 'wrapping_div',
-          'saturating_div')
-COUNT = ('wrapping_shr', 'pow', 'wrapping_pow', 'saturating_pow')
+          'saturating_div', 'wrapping_add', 'wrapping_sub', 'wrapping_mul', 'saturating_add',
+          'saturating_sub', 'saturating_mul')
+OPERATOR = {'sub': '-', 'mul': '*'}
+COUNT = ('wrapping_shr', 'wrapping_shl', 'pow', 'wrapping_pow', 'saturating_pow')
 OPTION = ('checked_neg', 'checked_abs', 'checked_next_power_of_two', 'checked_rem', 'checked_shl',
-          'checked_shr', 'checked_pow')
-OPS = {op: index for index, op in enumerate(UNARY + BINARY + COUNT + OPTION + ('is_power_of_two',))}
+          'checked_shr', 'checked_pow', 'checked_add', 'checked_sub', 'checked_mul', 'checked_div')
+GENERIC = UNARY + BINARY + tuple(OPERATOR) + COUNT + OPTION + ('is_power_of_two',)
+TYPES = tuple(f'{sign}{width}' for sign in 'iu' for width in (8, 16, 32, 64))
+# Unary minus and the conversions are refused on an integer parameter for some members, so
+# each concrete type visits them in its own function.
+CONVERT = tuple(f'{op}_{to}' for op in ('truncate', 'try_narrow') for to in TYPES)
+OPS = {op: index for index, op in enumerate(GENERIC + ('neg',) + CONVERT)}
+
+
+def width(ty):
+    return int(ty[1:])
+
+
+def typed_ops(ty):
+    ops = [f'try_narrow_{to}' for to in TYPES]
+    ops += [f'truncate_{to}' for to in TYPES if width(to) <= width(ty)]
+    return ops + ['neg'] * (ty[0] == 'i')
 
 
 def load():
@@ -19,36 +37,62 @@ def load():
     for line in Path(__file__).with_name('scalar.txt').read_text(encoding='ascii').splitlines():
         ty, row, op, a, b, expected, parity = line.split()
         words = parity.split(',')
+        option = op in OPTION or op.startswith('try_narrow_')
         if (int(row) != len(groups[ty]) + 1 or expected != parity or op not in OPS
-                or len(words) != (2 if op in OPTION else 1)):
+                or len(words) != (2 if option else 1)):
             raise ValueError(f'invalid integer fixture: {line}')
         groups[ty].append((op, a, b, words + ['0'] * (2 - len(words))))
-    if groups.keys() != {f'{sign}{width}' for sign in 'iu' for width in (8, 16, 32, 64)}:
+    if groups.keys() != set(TYPES):
         raise ValueError('integer fixtures must cover all eight types')
-    if any({r[0] for r in rows} != OPS.keys() for rows in groups.values()):
-        raise ValueError('each integer type must exercise every operation')
+    for ty, rows in groups.items():
+        if {r[0] for r in rows} != set(GENERIC) | set(typed_ops(ty)):
+            raise ValueError(f'{ty} must exercise every operation it admits')
     return groups
 
 
 def emit_dispatch():
     print('''fn scalar_words[T: integer](op: u8, scalar_x: T, scalar_y: T, n: u32) -> (u64, u64) {
     match op {''')
-    for op, code in OPS.items():
+    for op in GENERIC:
         if op == 'is_power_of_two':
             expr = 'if int.is_power_of_two(scalar_x) { (1, 0) } else { (0, 0) }'
+        elif op in OPERATOR:
+            expr = f'(scalar_word(scalar_x {OPERATOR[op]} scalar_y), 0)'
         else:
             args = 'scalar_x'
-            if op in BINARY or op == 'checked_rem':
+            if op in BINARY or op in ('checked_rem', 'checked_add', 'checked_sub', 'checked_mul',
+                                      'checked_div'):
                 args += ', scalar_y'
             if op in COUNT or op in ('checked_shl', 'checked_shr', 'checked_pow'):
                 args += ', n'
             call = f'int.{op}({args})'
             expr = f'scalar_option_word({call})' if op in OPTION else f'(scalar_word({call}), 0)'
-        print(f'        {code} => {expr},')
+        print(f'        {OPS[op]} => {expr},')
+    print('        _ => { fail("unknown integer fixture operation") },\n    }\n}')
+
+
+def emit_typed(ty):
+    print(f'''
+fn scalar_typed_{ty}(op: u8, scalar_x: {ty}) -> (u64, u64) {{
+    match op {{''')
+    for op in typed_ops(ty):
+        if op == 'neg':
+            print(f'        {OPS[op]} => (scalar_word(-scalar_x), 0),')
+            continue
+        kind, to = op.rsplit('_', 1)
+        if kind == 'truncate':
+            value, word = to, '(scalar_word(value), 0)'
+        else:
+            value, word = f'Option[{to}]', 'scalar_option_word(value)'
+        print(f'''        {OPS[op]} => {{
+            let value: {value} = int.{kind}(scalar_x)
+            {word}
+        }},''')
     print('        _ => { fail("unknown integer fixture operation") },\n    }\n}')
 
 
 def emit_check(ty, rows):
+    emit_typed(ty)
     print(f'''
 fn scalar_vectors_{ty}() -> Inline[(u8, u64, u64, u64, u64), {len(rows)}] {{
     [''')
@@ -64,7 +108,11 @@ fn scalar_check_{ty}() -> u64 {{
         let (op, a, b, want_first, want_second) = row
         let scalar_x: {ty} = int.truncate(a)
         let scalar_y: {ty} = int.truncate(b)
-        let (first, second) = scalar_words(op, scalar_x, scalar_y, int.truncate(b))
+        let (first, second) = if op < {len(GENERIC)} {{
+            scalar_words(op, scalar_x, scalar_y, int.truncate(b))
+        }} else {{
+            scalar_typed_{ty}(op, scalar_x)
+        }}
         if first != want_first {{
             scalar_mismatch("{ty}", index, 1, first, want_first)
         }}

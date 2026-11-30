@@ -1,7 +1,11 @@
 """Regenerate the exact core integer fixtures with arbitrary-width integers."""
 
 import argparse
+import math
 from pathlib import Path
+
+
+WIDTHS = (8, 16, 32, 64)
 
 
 def cases(width, signed):
@@ -45,8 +49,24 @@ def cases(width, signed):
         yield 'count_zeros', x, 0, (bits.count('0'),)
         yield 'leading_ones', x, 0, (width - len(bits.lstrip('1')),)
         yield 'trailing_ones', x, 0, (width - len(bits.rstrip('1')),)
+        yield 'wrapping_neg', x, 0, (wrap(-x),)
+        if fits(abs(x)):
+            yield 'abs', x, 0, (abs(x),)
+        if signed and fits(-x):
+            yield 'neg', x, 0, (-x,)
+        # int.truncate keeps the low bits and is accepted only into a type no wider than x's.
+        for to_width in WIDTHS:
+            for to_signed in (True, False):
+                to = f'{"i" if to_signed else "u"}{to_width}'
+                to_lo = -(1 << (to_width - 1)) if to_signed else 0
+                to_hi = (1 << (to_width - to_signed)) - 1
+                if to_width <= width:
+                    low = x % (1 << to_width)
+                    yield f'truncate_{to}', x, 0, (low - (low > to_hi) * (1 << to_width),)
+                yield f'try_narrow_{to}', x, 0, (1, x) if to_lo <= x <= to_hi else (0, 0)
         for n in (0, 1, width // 2, width - 1, width, 2**32 - 1):
             yield 'wrapping_shr', x, n, (x // (1 << (n % width)),)
+            yield 'wrapping_shl', x, n, (wrap(x * (1 << (n % width))),)
             yield 'checked_shl', x, n, (1, wrap(x * (1 << n))) if n < width else (0, 0)
             yield 'checked_shr', x, n, (1, x // (1 << n)) if n < width else (0, 0)
         for n in (0, 1, 2, 3, width - 1, width, 2**32 - 1):
@@ -58,6 +78,21 @@ def cases(width, signed):
             yield 'checked_pow', x, n, option(result)
             yield 'wrapping_pow', x, n, (wrap(pow(x, n, modulus)),)
             yield 'saturating_pow', x, n, (bound(result),)
+
+    # Operands around every add, subtract and multiply boundary: root is the largest square
+    # root that fits, and hi // 2 + 1 or lo // 2 doubled (or negated and doubled) crosses a bound.
+    root = math.isqrt(hi)
+    operands = sorted({lo, lo + 1, lo // 2, 0, 1, 2, root, root + 1, hi // 2, hi // 2 + 1, hi - 1, hi}
+                      | ({-2, -1} if signed else set()))
+    for a in operands:
+        for b in operands:
+            for op, exact in (('add', a + b), ('sub', a - b), ('mul', a * b)):
+                if op != 'add' and fits(exact):
+                    yield op, a, b, (exact,)
+                yield f'wrapping_{op}', a, b, (wrap(exact),)
+                yield f'saturating_{op}', a, b, (bound(exact),)
+                yield f'checked_{op}', a, b, option(exact)
+            yield 'checked_div', a, b, option(trunc(a, b)) if b else (0, 0)
 
     pairs = [(lo, hi), (lo, lo), (hi, hi), (lo, 0), (hi, 0), (hi, 2), (lo, 2), (0, 0),
              (3, 2), (hi - 1, hi), (hi, hi - 1)]
@@ -81,7 +116,7 @@ def cases(width, signed):
 
 
 def render():
-    for width in (8, 16, 32, 64):
+    for width in WIDTHS:
         for signed in (True, False):
             ty = f'{"i" if signed else "u"}{width}'
             for row, (op, a, b, result) in enumerate(cases(width, signed), 1):

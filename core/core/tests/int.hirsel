@@ -106,42 +106,42 @@ fn ilog2_all(x: u64, bit: u64) -> bool {
         16)) && (bit >= 32 || ilog2_holds(int.ilog2(c), x, 32)) && ilog2_holds(int.ilog2(x), x, 64)
 }
 
-// expect: run scalar_policy_i8() = 860
+// expect: run scalar_policy_i8() = 3314
 fn scalar_policy_i8() -> u64 {
     scalar_check_i8()
 }
 
-// expect: run scalar_policy_u8() = 517
+// expect: run scalar_policy_u8() = 1558
 fn scalar_policy_u8() -> u64 {
     scalar_check_u8()
 }
 
-// expect: run scalar_policy_i16() = 860
+// expect: run scalar_policy_i16() = 3340
 fn scalar_policy_i16() -> u64 {
     scalar_check_i16()
 }
 
-// expect: run scalar_policy_u16() = 517
+// expect: run scalar_policy_u16() = 1574
 fn scalar_policy_u16() -> u64 {
     scalar_check_u16()
 }
 
-// expect: run scalar_policy_i32() = 860
+// expect: run scalar_policy_i32() = 3368
 fn scalar_policy_i32() -> u64 {
     scalar_check_i32()
 }
 
-// expect: run scalar_policy_u32() = 517
+// expect: run scalar_policy_u32() = 1590
 fn scalar_policy_u32() -> u64 {
     scalar_check_u32()
 }
 
-// expect: run scalar_policy_i64() = 860
+// expect: run scalar_policy_i64() = 3394
 fn scalar_policy_i64() -> u64 {
     scalar_check_i64()
 }
 
-// expect: run scalar_policy_u64() = 517
+// expect: run scalar_policy_u64() = 1606
 fn scalar_policy_u64() -> u64 {
     scalar_check_u64()
 }
@@ -378,4 +378,33 @@ fn scalar_failure_unsigned_power_overflow() -> u64 {
 // expect: run scalar_failure_pow_overflow() = fail Overflow
 fn scalar_failure_pow_overflow() -> i8 {
     int.pow(-4i8, 5)
+}
+
+// SEM-1: `*`, `-` and unary `-` fail with Overflow at the operator. 2^62 * 2 is 2^63, one past
+// i64 MAX; 0 - 1 is below u64's 0; -(-2^31) is 2^31, one past i32 MAX.
+fn scalar_operator_mul(a: i64, b: i64) -> i64 {
+    a * b
+}
+
+// expect: run scalar_failure_mul_i64() = fail Overflow
+fn scalar_failure_mul_i64() -> i64 {
+    scalar_operator_mul(4611686018427387904, 2)
+}
+
+fn scalar_operator_sub(a: u64, b: u64) -> u64 {
+    a - b
+}
+
+// expect: run scalar_failure_sub_u64() = fail Overflow
+fn scalar_failure_sub_u64() -> u64 {
+    scalar_operator_sub(0, 1)
+}
+
+fn scalar_operator_neg(a: i32) -> i32 {
+    -a
+}
+
+// expect: run scalar_failure_neg_i32() = fail Overflow
+fn scalar_failure_neg_i32() -> i32 {
+    scalar_operator_neg(-2147483648)
 }

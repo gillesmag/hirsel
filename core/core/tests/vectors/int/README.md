@@ -7,8 +7,14 @@ Options carry a presence tag and a value. Run `python3 scalar_oracle.py --check`
 to verify the file using arbitrary-width Python arithmetic. The contract
 checks every word as it visits the rows.
 
-The 860 signed and 517 unsigned rows per width cover extrema, division
-signs, shift counts, powers and the integer overflow policies. The worst
+The 3,314 to 3,394 signed and 1,558 to 1,606 unsigned rows per width cover
+extrema, division signs, shift counts, powers, the operators `-` and `*`,
+unary `-`, the checked, wrapping and saturating forms of add, subtract,
+multiply and divide, and `truncate` and `try_narrow` into every type. The
+operands cross each add, subtract and multiply bound: MIN, MAX, -1, 0, the
+largest square root that fits, and halves whose double crosses a bound.
+The trapping forms get a row only where the exact result fits; their
+`Overflow` failures are `scalar_failure_*` laws. The worst
 exponents are computed modulo the destination width for wrapping power.
 For the other policies, the oracle detects overflow once the exact
 magnitude crosses the destination range.
