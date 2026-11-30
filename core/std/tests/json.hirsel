@@ -1278,7 +1278,6 @@ type SchemaRecord: codec {
 
 type SchemaExample {
     document: String,
-    validates: bool,
     decodes: bool
 }
 
@@ -1288,49 +1287,49 @@ fn schema_example(i: u64) -> SchemaExample {
     match i {
         0 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":18446744073709551615,\"payload\":\"TQ==\",\"values\":[-32768,32767],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: true, decodes: true),
+            decodes: true),
         1 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":0,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"é\"},\"tree\":{\"Branch\":[\"Leaf\",{\"Branch\":[]}]},\"maybe\":null,\"score\":1}",
-            validates: true, decodes: true),
+            decodes: true),
         2 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWE=\",\"values\":[0],\"choice\":{\"Multiple\":[1,true]},\"tree\":\"Leaf\",\"maybe\":false}",
-            validates: true, decodes: true),
+            decodes: true),
         3 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\",\"extra\":{}}",
-            validates: false, decodes: true),
+            decodes: true),
         4 => SchemaExample(
             document: "{\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         5 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":18446744073709551616,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         6 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TR==\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         7 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TQ==\\n\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         8 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[32768],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         9 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Empty\":null},\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         10 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"ab\"},\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         11 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1]},\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         12 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true,null]},\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         13 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true],\"extra\":0},\"tree\":\"Leaf\"}",
-            validates: false, decodes: false),
+            decodes: false),
         14 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":\"Empty\",\"tree\":{\"Branch\":[\"Missing\"]}}",
-            validates: false, decodes: false),
+            decodes: false),
         _ => fail("JSON Schema example index"),
     }
 }
@@ -1357,10 +1356,99 @@ fn schema_description_at(doc: json.Json, path: String, description: String) -> b
     }
 }
 
-// Draft 2020-12 reference verdicts for these documents live in schema_example.
-// The expected decoder verdict differs only for an extra record member.
+type SchemaMember: codec {
+    flag: bool
+}
+
+type SchemaMembers: codec {
+    left: SchemaMember,
+    right: SchemaMember
+}
+
+// Evaluate the draft 2020-12 keywords used by the record membership cases.
+fn schema_admits_members(root: json.Json, schema: json.Json, value: json.Json) -> bool {
+    if let Some(Str(reference)) = json.pointer(schema, "/$ref") {
+        let name = text.as_string(reference)
+        let target = option.unwrap(json.pointer(root, string.slice(name, 1, string.byte_len(name))))
+        return schema_admits_members(root, target, value)
+    }
+    if schema_description_at(schema, "/type", "boolean") {
+        return match value {
+            True => true,
+            False => true,
+            _ => false,
+        }
+    }
+    let Obj(members) = value else {
+        return false
+    }
+    let Some(Obj(properties)) = json.pointer(schema, "/properties") else {
+        return false
+    }
+    let Some(Arr(required)) = json.pointer(schema, "/required") else {
+        return false
+    }
+    for name in required {
+        let Str(key) = name else {
+            return false
+        }
+        if let None = json.find(members, text.as_string(key)) {
+            return false
+        }
+    }
+    for member in members {
+        if let Some(property) = json.find(properties, text.as_string(member.key)) {
+            if !schema_admits_members(root, property, member.value) {
+                return false
+            }
+        } else {
+            match json.pointer(schema, "/additionalProperties") {
+                None => {},
+                Some(True) => {},
+                _ => return false,
+            }
+        }
+    }
+    schema_description_at(schema, "/type", "object")
+}
+
+fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: bool) {
+    let mut out: Bytes = list.new()
+    result.unwrap(json.schema(format, list.new(), mut out))
+    let source = result.unwrap(string.from_utf8(take out))
+    region r {
+        let schema = result.unwrap(json.parse(r, source))
+        let cases: Inline[(String, bool), 5] =[
+            ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false}}", true),
+            ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false},\"extra\":{}}", admits_extra),
+            ("{\"left\":{\"flag\":true,\"extra\":[]},\"right\":{\"flag\":false}}", admits_extra),
+            ("{\"left\":{},\"right\":{\"flag\":false}}", false),
+            ("{\"left\":{\"flag\":true},\"right\":{\"flag\":0}}", false),
+        ]
+        for (document, expected) in cases {
+            let value = result.unwrap(json.parse(r, document))
+            let admits = schema_admits_members(schema, schema, value)
+            let decodes = match json.from_string(format, document, 65536) {
+                Ok(_) => true,
+                Error(_) => false,
+            }
+            if admits != expected || decodes != expected {
+                let mut issue = string.from(if admits != expected {
+                    "Wrong schema verdict for "
+                } else {
+                    "Wrong decoder verdict for "
+                })
+                string.push(mut issue, document)
+                fail(take issue)
+            }
+        }
+    }
+}
+
 // expect: run typed_json_schema_contract() = true
 fn typed_json_schema_contract() -> bool {
+    check_schema_member_cases(result.unwrap(json.interop()), true)
+    check_schema_member_cases(result.unwrap(json.typed()), false)
     let format: json.Format[SchemaRecord] = result.unwrap(json.interop())
     let schema = schema_text(format)
     region r {

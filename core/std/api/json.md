@@ -91,14 +91,16 @@ selects the schema for the record's `query` field. Escape `~` as `~0` and
 appears twice, the call returns `UnknownAnnotation` or `DuplicateAnnotation`
 and leaves `out` intact.
 
-Record schemas set `additionalProperties` to false. Fields with a declared
-default and optional fields may be absent. The interop decoder can also read
-records with extra members. Unit variants are tag strings. Payload variants
-are single-member objects keyed by the tag, and multi-field payloads are
-fixed-length arrays in declaration order. A Result uses an `ok` or `error`
-member. Tuple schemas use `prefixItems` and fix `minItems` and `maxItems`
-to the tuple arity. Recursive and shared shapes use local references. A pointer to a
-reference can give that occurrence its own description.
+Record schemas from `typed()` set `additionalProperties` to false. Its decoder
+rejects extra members. Record schemas from `interop()` omit
+`additionalProperties`, and its decoder skips extra members. Fields with a
+declared default and optional fields may be absent. Unit variants are tag
+strings. Payload variants are single-member objects keyed by the tag, and
+multi-field payloads are fixed-length arrays in declaration order. A Result
+uses an `ok` or `error` member. Tuple schemas use `prefixItems` and fix
+`minItems` and `maxItems` to the tuple arity. Recursive and shared shapes use
+local references. A pointer to a reference can give that occurrence its own
+description.
 
 The schema describes parsed JSON values. The decoder also checks the input's
 number spellings, finite float conversion, duplicate members and map keys,

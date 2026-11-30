@@ -223,7 +223,11 @@ fn schema_shape(plan: json.JsonPlan, id: u64, mut w: SchemaWriter) {
 }
 
 fn schema_record(plan: json.JsonPlan, id: u64, fields: List[json.Field], mut w: SchemaWriter) {
-    string.push(mut w.text, "\"type\":\"object\",\"additionalProperties\":false,\"properties\":{")
+    string.push(mut w.text, "\"type\":\"object\",")
+    if plan.profile == Strict {
+        string.push(mut w.text, "\"additionalProperties\":false,")
+    }
+    string.push(mut w.text, "\"properties\":{")
     let path = string.byte_len(w.path)
     string.push(mut w.path, "/properties")
     for i in 0u64 .. list.len(fields) {
