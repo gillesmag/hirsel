@@ -236,14 +236,6 @@ impl OsProcess {
                 None
             };
             let digest = crate::host::inherited::receive_launch_image()?;
-            // Fd 3 is the inherited listener and fd 4 is the control socket.
-            // Take the launcher's dedicated report descriptor before opening grants.
-            let wake_report = if wake {
-                const REPORT_FD: i32 = 5;
-                Some(take_inherited(REPORT_FD)?)
-            } else {
-                None
-            };
             let env = if input.grant_mask & (1 << ENV) != 0 {
                 let operations = input.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
                 (operations.load)(input, describe_mode)?
@@ -365,7 +357,7 @@ impl OsProcess {
             let describe_out = if describe_mode || installing || dry_run {
                 Some(duplicate(input.stdout_fd)?)
             } else {
-                wake_report
+                None
             };
             let directory_ops = input.directory_ops.as_ref();
             let denied = || io::Error::from_raw_os_error(libc::EACCES);

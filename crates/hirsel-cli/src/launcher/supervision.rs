@@ -1,10 +1,11 @@
 //! Child supervision: indexed listeners and children, pipelined Linux exec acknowledgement,
 //! pidfd/cgroup exit watching, serving child endpoints, and cold listener arrivals.
-use super::places::{read_child_outputs, read_report};
+use super::control_session::ChildReport;
+use super::places::read_child_outputs;
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
 use super::session::{
     Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Phase, Refusal,
-    Role, Status, Wire,
+    Role, Status,
 };
 use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
 use super::{Conn, Image, readable, spawn};
@@ -64,8 +65,7 @@ struct Process {
     _front: Option<std::os::unix::net::UnixStream>,
     /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
     opened: Option<HostReply>,
-    /// A serving child's wake report (descriptor 5), the launcher's read end.
-    report: Option<File>,
+    report: ChildReport,
     /// Standard output of a child with a bounded answer.
     answer: Option<(File, u64)>,
     install_target: Option<u64>,
@@ -483,7 +483,7 @@ impl ChildSupervisor {
             endpoint: prepared.endpoint.take(),
             _front: prepared.front.take(),
             opened: None,
-            report: prepared.report.take(),
+            report: ChildReport::default(),
             answer: prepared.answer.take(),
             install_target: prepared.install_target.take(),
             triggers: prepared.triggers.take(),
@@ -819,15 +819,7 @@ impl ChildSupervisor {
         let Some(conn) = process.endpoint.as_mut() else {
             return;
         };
-        conn.fill();
-        let mut replies = Vec::new();
-        while let Some(frame) = conn.frame() {
-            match HostReply::decode(&frame) {
-                Ok(reply) => replies.push(reply),
-                Err(_) => conn.closed = true,
-            }
-        }
-        for reply in replies {
+        for reply in process.report.read(conn, &child.group.name) {
             if matches!(reply, HostReply::Opened(_)) {
                 process.opened = Some(reply.clone());
                 kept.state.store_accepted = false;
@@ -897,7 +889,7 @@ impl ChildSupervisor {
             self.tokens.remove(&conn.watch.token());
             drop(conn);
         }
-        let report = process.report.as_mut().and_then(read_report);
+        let report = process.report.ended(status);
         let (saved_install, output_events) = read_child_outputs(
             child,
             status,

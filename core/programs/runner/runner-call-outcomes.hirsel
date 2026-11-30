@@ -2,6 +2,39 @@ pub fn wake_report_replay() -> runner.ReplayEntry[(), Hd] {
     runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
+// The host lifecycle socket remains live while the Place votes idle. Advance the
+// served monotonic clock from the host clock while wall time stays before the trigger.
+fn wake_clock(take seed: (ClockHand, Clock)) waits {
+    let (take hand, wall) = take seed
+    let mut ticks = take hand
+    let origin = host.mono_ns(wall)
+    loop {
+        std.clock.sleep_ns(wall, IDLE_MS * 1000000u64)
+        clock.advance_to(mut ticks, host.mono_ns(wall) - origin)
+    }
+}
+
+fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Net,
+    take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    let (virtual_time, take hand) = provide.clock(0u64, 1000u64)
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let _ = idle_triggers(dir, virtual_time, random, tasks, 123456u64, None)
+    let (starts, pending): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts)
+    let advancing = task.spawn(tasks, bytes 4096u64, (take hand, wall), wake_clock)
+    let ended = runner.operate(take settings, take stop, result.unwrap(runner.status_root()), None)
+    let _ = task.cancel_join(take advancing)
+    let _ = take pending
+    result.unwrap(std.dir.remove_all(parent, name))
+    let result = (take ended) ?=> Start
+    if let Stopped(Some(123456u64)) = result {
+        Ok(take result)
+    } else {
+        fail("scheduled trigger was lost before the Place stopped")
+    }
+}
+
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
     tasks: Tasks, n: Net) -> Result[(), Exit] waits {
     let run = scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
@@ -13,7 +46,7 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
                     runner.status_root()), None) ?=> Start
                 Ok(ended)
             },
-            Some(mode) if mode == "due" => Ok(Stopped(Some(123456u64))),
+            Some(mode) if mode == "due" => due_place(d, c, r, tasks, n, take stop),
             Some(mode) if mode == "forced" => Ok(Forced(2u64)),
             Some(mode) if mode == "unstarted" => Ok(Unstarted),
             Some(mode) if mode == "error" => Error(Start(Missing("test"))),

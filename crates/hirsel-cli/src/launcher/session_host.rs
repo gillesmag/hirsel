@@ -105,6 +105,10 @@ impl Wire for HostReply {
                 w.u64(*head);
                 w.bytes(name.as_bytes());
             }
+            Self::WakeReport(due) => {
+                w.u32(14);
+                w.option(due, |w, value| w.u64(*value));
+            }
             Self::Deposed(epoch, holder) => {
                 w.u32(13);
                 w.u64(*epoch);
@@ -138,6 +142,7 @@ impl Wire for HostReply {
             11 => Self::InstallRefused(InstallRefusal::get(r)?),
             12 => Self::BackedUp(r.u64()?, r.u64()?, r.u64()?, r.string()?),
             13 => Self::Deposed(r.u64()?, r.bytes()?),
+            14 => Self::WakeReport(r.option(Reader::u64)?),
             _ => return Err(malformed("host reply tag")),
         })
     }

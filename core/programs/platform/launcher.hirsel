@@ -323,7 +323,7 @@ pub type Request: codec + send = Hello
 
 pub type Status: codec + send = Code(i32) | Signal(i32)
 
-// A child's end. `report` is the wake report the child wrote on descriptor 5, if any: a
+// A child's end. `report` is the wake report received on its private lifecycle stream, if any: a
 // `Stopped(next_due)` sends Some(next_due). `readable` is the listener sample the
 // launcher took after the child ended and before it sent this end (§14.3).
 pub type End: codec + send {

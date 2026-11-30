@@ -461,6 +461,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let mut phase: PlacePhase = OpeningPlace
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
+    let mut fenced_drain = false
     let mut next_due: Option[u64] = None
     let mut start_failure: Option[StartError] = None
     let mut idle_state: IdleState = IdleWaiting
@@ -506,11 +507,16 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 if let Some(take problem) = replace(mut start_failure, None) {
                     return Error(take problem)
                 }
-                return Ok(if place_online(phase) {
-                    Stopped(next_due)
-                } else {
-                    Unstarted
-                })
+                if !place_online(phase) {
+                    return Ok(Unstarted)
+                }
+                if launch.wake && fenced_drain {
+                    let Some(take control) = take hosting else {
+                        return Error(Missing("wake lifecycle"))
+                    }
+                    finish_wake(take control, next_due)?
+                }
+                return Ok(Stopped(next_due))
             }
             if serve_done != None {
                 let can_finish = match finishing {
@@ -598,6 +604,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 let started = host.mono_ns(clock)
                 phase = DrainingPlace(was_online)
                 let idle_stop = !none(hold_head)
+                fenced_drain = idle_stop
                 let bounds = if idle_stop {
                     Stop(lag_ms: 0u64, grace_ms: stop_config.grace_ms)
                 } else {
@@ -1029,19 +1036,7 @@ pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, er
         task.cancel(mut waiting)
         let _ = task.join(take waiting)
         match take ended {
-            Ok(Stopped(due)) => {
-                if launch.wake {
-                    let codec: std.codec.Codec[Option[u64]] = std.codec.of()
-                    let mut report: Bytes = list.with_capacity(12u64)
-                    if let Error(_) = std.codec.encode(codec, due, mut report) {
-                        return Error(full)
-                    }
-                    if !launch_emit(report) {
-                        return Error(full)
-                    }
-                }
-                Ok(())
-            },
+            Ok(Stopped(_)) => Ok(()),
             Ok(Unstarted) => Ok(()),
             Ok(Forced(count)) => {
                 let mut line = string.from("place: forced at the drain deadline, ")
@@ -1648,7 +1643,7 @@ pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, B
     | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration)
     | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
     | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
-    u64, u64, u64, String) | PlaceDeposed(u64, Bytes)
+    u64, u64, u64, String) | PlaceDeposed(u64, Bytes) | WakeReport(Option[u64])
 
 pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
     | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)
@@ -1658,7 +1653,7 @@ type HostControl {
     answer: Sender[HostReply],
     sent: Receiver[()],
     reading: Task[()],
-    writing: Task[()],
+    writing: Task[bool],
     ack: Sender[u64],
     acknowledging: Task[()],
 }
@@ -1700,17 +1695,6 @@ fn start_host_control(tasks: Tasks, clock: Clock, n_place: u64, to_head: Sender[
     let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
     Ok(Some(HostControl(answer: take answer, sent: take sent, reading: take reader,
         writing: take writer, ack: take ack, acknowledging: take acknowledging)))
-}
-
-fn host_writer(take writer: HostWriter) -> () waits {
-    let HostWriter(output: take output, responses: take responses, sent: take sent) = take writer
-    let mut socket = take output
-    while let Ok(take host_result) = channel.receive(responses) {
-        if !send_control(mut socket, host_result) {
-            return
-        }
-        let _ = channel.try_send(sent, ())
-    }
 }
 
 fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]) -> Result[

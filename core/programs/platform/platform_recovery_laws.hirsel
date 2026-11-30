@@ -416,3 +416,23 @@ fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
     finish(mut r, old, Code(1i32), None)
     expect(list.len(r.starts) == starts, "Deposed cut: OLD's end started a retry")
 }
+
+// Read the actual final lifecycle frame emitted by the fenced, joined Place.
+pub fn arm_reported_wake(c: Clock, rnd: Random, tasks: Tasks, input: Stdin) -> Result[(),
+    Exit] waits {
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    let raw = result.unwrap(std.io.read_all(input))
+    let WakeReport(due) = result.unwrap(std.codec.decode(codec, raw)) else {
+        return Error(Exit(status: 1u8))
+    }
+    let (vc, ticks) = provide.clock(SECOND_NS, 1000u64)
+    let (to, from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
+    let mut r = rig(c, rnd, 4u64)
+    r.now = Now(wall_ms: 1000u64, mono_ns: SECOND_NS)
+    r.d = Some(driver(tasks, vc, channel.sender(to)))
+    add(mut r, "wake", "tenant")
+    op_wake(mut r, "wake")
+    idle_stop(mut r, "wake", due)
+    expect(waits_on(r).wall_ms == Some(123456u64), "managed drain: catalog wake differs")
+    Ok(())
+}

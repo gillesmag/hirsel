@@ -2429,7 +2429,7 @@ are:
   listeners keep their backlogs, and the restarted host adopts the live children (above).
 - **Descriptors.** An `Exec` child receives only descriptors 0, 1 and 2 (EXEC-1, EXEC-3).
   The launcher retains the group's listening descriptor for ingress and passes the
-  serving child's private control, wake-report and Front descriptors at launch.
+  serving child's private lifecycle and Front descriptors at launch.
 
 A trusted group may hold an approved `Exec` grant to run tools. The launcher's control
 socket belongs to the host. No group child inherits it.
@@ -2438,7 +2438,7 @@ socket belongs to the host. No group child inherits it.
 new session, enters its working directory by descriptor, and passes only its mode's
 descriptors. Standard streams use files or `/dev/null`. The runtime consumes the
 verified image descriptor at entry. A serving child receives its private control endpoint (descriptor 4),
-wake report (5), and connected Front stream (7). HTTP and SSE reach its router through host ingress. A dedicated
+and connected Front stream (7). HTTP and SSE reach its router through host ingress. A dedicated
 raw protocol service may receive a separate listener under its declared network grants.
 
 On Linux, `--set host.lifecycle=MODE` is required; the launcher never falls back silently
@@ -2484,7 +2484,14 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 | describe | `place` | none | none | its answer on stdout |
 | preview | `place` | none | none | its answer on stdout |
 | prepare | `place`, `migrate`, `handles` | the export directory | none | none |
-| serving | the place | the group's store | none for HTTP/SSE | its private endpoint (4) and wake report (5) |
+| serving | the place | the group's store | none for HTTP/SSE | its private lifecycle endpoint (4) |
+
+After the Front idle fence and the serving and head tasks have both joined, the
+managed drain sends one `WakeReport(Option[u64])` on its lifecycle stream and
+waits for the write. The launcher keeps the report on the authenticated serving
+child's inventory row. A second report is a protocol error and invalidates the
+first. Only a proven successful end delivers the report with `Ended`. Without
+that proof the catalog keeps the row Dirty and probes it.
 
 The image's recipe declares its Hirsel grants. The launcher runs children under its
 OS user and uses cgroups for lifecycle management in `--set host.lifecycle=managed` mode. The serving child's private endpoint

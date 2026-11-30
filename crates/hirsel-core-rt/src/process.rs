@@ -177,7 +177,6 @@ pub unsafe extern "C" fn hirsel_core_describe_emit(
     // SAFETY: the launcher pins Config and callback, and the caller pins buffer.
     unsafe {
         if hirsel_core_launch_word(context, 5, 0) == 0
-            && hirsel_core_launch_word(context, 12, 0) == 0
             && hirsel_core_launch_word(context, 15, 0) == 0
             && hirsel_core_launch_word(context, 20, 0) == 0
             && hirsel_core_launch_word(context, 21, 0) == 0

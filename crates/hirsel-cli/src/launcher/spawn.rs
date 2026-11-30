@@ -1,6 +1,6 @@
 use super::ready::Readiness;
 use super::session::{InstallKind, Launch, Mode, Selection, Status};
-use super::{Conn, Image, ImageFile, above_launch_slots, cgroup, pipe, wait_pid};
+use super::{Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr};
@@ -182,7 +182,6 @@ pub(super) struct PreparedChild {
     pub(super) selection: Option<Selection>,
     pub(super) endpoint: Option<Conn>,
     pub(super) front: Option<UnixStream>,
-    pub(super) report: Option<File>,
     pub(super) answer: Option<(File, u64)>,
     pub(super) install_target: Option<u64>,
     pub(super) triggers: Option<(PathBuf, u64)>,
@@ -206,7 +205,6 @@ pub(super) fn spawn_child(
     let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
     let mut endpoint = None;
     let mut front = None;
-    let mut report = None;
     let mut answer = None;
     let mut install_target = None;
     let mut input = None;
@@ -242,7 +240,6 @@ pub(super) fn spawn_child(
                     .env("HIRSEL_RECORD_ID", hex::encode(&recording.id));
             }
             let (ours, theirs) = UnixStream::pair()?;
-            let (read, write) = pipe()?;
             slots.push((above_launch_slots(listener_fd)?, 3));
             let control = if image.resolver.needed() {
                 image.resolver.start(&mut command, Some(&theirs))?
@@ -250,10 +247,8 @@ pub(super) fn spawn_child(
                 theirs
             };
             slots.push((above_launch_slots(control.as_raw_fd())?, 4));
-            slots.push((above_launch_slots(write.as_raw_fd())?, 5));
             front = Some(front_session_pair(&mut slots)?);
             endpoint = Some(Conn::new(poll, ours)?);
-            report = Some(read);
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
             let flag = if let Mode::Preview(..) = launch.mode {
@@ -365,7 +360,6 @@ pub(super) fn spawn_child(
                 },
                 endpoint,
                 front,
-                report,
                 answer,
                 install_target,
                 triggers,

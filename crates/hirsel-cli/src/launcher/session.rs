@@ -120,6 +120,7 @@ pub(crate) enum HostReply {
     InstallRefused(InstallRefusal),
     BackedUp(u64, u64, u64, String),
     Deposed(u64, Vec<u8>),
+    WakeReport(Option<u64>),
 }
 
 pub(crate) use super::places::InstallRefusal;

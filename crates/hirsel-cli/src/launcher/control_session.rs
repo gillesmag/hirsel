@@ -6,7 +6,7 @@ use super::bootstrap;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 #[cfg(test)]
 use super::session::Child;
-use super::session::{self, Event, Request, Wire};
+use super::session::{self, Event, HostReply, Request, Status, Wire};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 #[cfg(test)]
@@ -87,6 +87,52 @@ impl Conn {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => self.closed = true,
             }
+        }
+    }
+}
+
+/// The wake vote belongs to this child and is terminal on its control stream.
+#[derive(Default)]
+pub(super) enum ChildReport {
+    #[default]
+    Awaiting,
+    Received(Option<u64>),
+    ProtocolError,
+}
+
+impl ChildReport {
+    pub(super) fn read(&mut self, conn: &mut Conn, name: &str) -> Vec<HostReply> {
+        let mut replies = Vec::new();
+        if matches!(self, Self::ProtocolError) {
+            return replies;
+        }
+        conn.fill();
+        while let Some(frame) = conn.frame() {
+            match (HostReply::decode(&frame), &*self) {
+                (Ok(HostReply::WakeReport(due)), Self::Awaiting) => *self = Self::Received(due),
+                (Ok(reply), Self::Awaiting) => replies.push(reply),
+                _ => {
+                    *self = Self::ProtocolError;
+                    break;
+                }
+            }
+        }
+        if conn.closed && !conn.input.is_empty() {
+            *self = Self::ProtocolError;
+        }
+        if matches!(self, Self::ProtocolError) {
+            eprintln!("hirsel host: group {name}: Protocol: invalid lifecycle stream");
+            conn.closed = true;
+            conn.input.clear();
+            let _ = conn.stream.shutdown(std::net::Shutdown::Both);
+        }
+        replies
+    }
+
+    pub(super) fn ended(self, status: Status) -> Option<Option<u64>> {
+        match (status, self) {
+            (Status::Code(0), Self::Received(due)) => Some(due),
+            _ => None,
         }
     }
 }

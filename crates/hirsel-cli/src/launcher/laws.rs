@@ -419,9 +419,10 @@ fn group_one_head() {
 /// watch is level-triggered and reports a readable listener once; each inventory repeats it.
 #[test]
 fn end_samples_listener_before_watch() {
-    // At SIGTERM, write the clean report Stopped(Some(2000)) on descriptor 5 and exit 0;
-    // `armed` says the trap is set (a first exec on macOS takes over 100 ms).
-    let clean = "trap 'printf \"\\001\\000\\000\\000\\320\\007\\000\\000\\000\\000\\000\\000\" >&5; exit 0' TERM\n: > armed\nwhile :; do sleep 0.02; done";
+    // A length-prefixed WakeReport(Some(2000)) on the child's private control stream.
+    let report = r#"printf "\020\000\000\000\016\000\000\000\001\000\000\000\320\007\000\000\000\000\000\000" >&4"#;
+    let stopped = format!("trap '{report}; exit 0' TERM\n: > armed\nwhile :; do sleep 0.02; done");
+    let clean = stopped.as_str();
 
     // An arrival during the drain is in the end's sample, so no Arrived follows it.
     let mut rig = rig(&[clean]);
@@ -468,6 +469,40 @@ fn end_samples_listener_before_watch() {
     assert_eq!(rig.until(|e| !e.is_empty()), [Event::Arrived(group())]);
     assert!(rig.idle(Duration::from_millis(100)).is_empty());
     assert_eq!(rig.inventory().1, [group()]);
+    for (script, code) in [
+        (format!("{report}\nexit 1"), 1),
+        (format!("{report}\n{report}\nexit 0"), 0),
+        (
+            format!(
+                r#"{report}
+printf "\001\000" >&4
+exit 0"#
+            ),
+            0,
+        ),
+        (
+            format!(
+                r#"printf "\004\000\000\000\377\000\000\000" >&4
+{report}
+exit 0"#
+            ),
+            0,
+        ),
+    ] {
+        let mut failed = self::rig(&[&script]);
+        let work = failed.work();
+        failed.bind();
+        failed.ask(launch(0, &work, Mode::Serving(1, serve(1, None))));
+        let events = failed.until(|events| ended(events, &serving(1)));
+        assert!(events.contains(&Event::Ended(
+            serving(1),
+            End {
+                status: Status::Code(code),
+                report: None,
+                readable: false,
+            }
+        )));
+    }
 }
 
 /// Send `request` on the host's end and run the launcher until the next event arrives.

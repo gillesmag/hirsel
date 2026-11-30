@@ -79,8 +79,8 @@ fn idle_net(take seed: (Sender[()], Served[NetOp])) waits {
     }
 }
 
-fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, future: u64) ->
-    triggers.Id waits {
+fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, future: Option[
+    u64]) -> triggers.Id waits {
     let mut db = result.unwrap(store.open(tasks, dir, time, random, disk_options()))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(ping_schema(mut declaration))
@@ -92,8 +92,10 @@ fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, 
         call_env) -> Result[triggers.Id, triggers.Error] {
         let id = triggers.write(mut tx, call_env.2, call_env.3, call_env.4, 3u64 * IDLE_MS, At(
             call_env.0))?
-        let _ = triggers.write(mut tx, call_env.2, call_env.3, call_env.4, 3u64 * IDLE_MS, At(
-            call_env.1))?
+        if let Some(next) = call_env.1 {
+            let _ = triggers.write(mut tx, call_env.2, call_env.3, call_env.4, 3u64 * IDLE_MS, At(
+                next))?
+        }
         Ok(id)
     })
     let scheduled = match take schedule {
@@ -103,6 +105,34 @@ fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, 
     result.unwrap(store.durable(mut db, scheduled.ticket))
     result.unwrap(store.close(take db))
     scheduled.value
+}
+
+fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, network: Net,
+    take starts: Sender[u64]) -> runner.PlaceConfig[IdleGrant, Hd, IdleSeed] {
+    let listen = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let stop = runner.Stop(lag_ms: 1000u64, grace_ms: 1000u64)
+    let (entries, _) = idle_entries()
+    let config = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
+        subject: list.new()))
+    let config_grants: runner.Grants[IdleGrant, Hd, IdleSeed] = runner.Grants(attempt: Some(
+        runner.Mint(seed: IdleSeed(clock: virtual_time, starts: take starts), mint: idle_grant,
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
+        bind: None)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    wire.n_pool = 4194304u64
+    runner.PlaceConfig(backing: runner.disk_backing(dir), sizes: {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576u64)
+        supplied_store.checkpoint_bytes = Some(4194304u64)
+        supplied_store.pack_bytes = Some(512u64)
+        supplied_store.group_bytes = Some(1048576u64)
+        supplied_store.group_commits = Some(2u32)
+        take supplied_store
+    }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
+        on_migrate: None, schema: code.describe(ping_schema), session: wire, max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network,
+        tasks: tasks, clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
+        take config_grants), triggers: Some(take config), idle: Some(IDLE_MS))
 }
 
 fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Tasks,
@@ -117,36 +147,12 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
         1000u64
     }
     let future = 2000u64
-    let id = idle_triggers(dir, virtual_time, random, tasks, due, future)
+    let id = idle_triggers(dir, virtual_time, random, tasks, due, Some(future))
     let (network, provider) = provide.net(bytes 4096u64)
     let (accepts, observed_accepts): (Sender[()], Receiver[()]) = channel.new(2u64)
     let serving_net = task.spawn(tasks, bytes 16384u64, (take accepts, take provider), idle_net)
-    let listen = Addr(ip: V4(0x7f000001u32), port: 0u16)
-    let stop = runner.Stop(lag_ms: 1000u64, grace_ms: 1000u64)
     let (starts, started): (Sender[u64], Receiver[u64]) = channel.new(2u64)
-    let (entries, _) = idle_entries()
-    let config = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
-        subject: list.new()))
-    let config_grants: runner.Grants[IdleGrant, Hd, IdleSeed] = runner.Grants(attempt: Some(
-        runner.Mint(seed: IdleSeed(clock: virtual_time, starts: take starts), mint: idle_grant,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-        bind: None)
-    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    wire.n_pool = 4194304u64
-    let settings: runner.PlaceConfig[IdleGrant, Hd, IdleSeed] = runner.PlaceConfig(
-        backing: runner.disk_backing(dir), sizes: {
-        let mut supplied_store = store.default_settings()
-        supplied_store.resident_limit = Some(1048576u64)
-        supplied_store.checkpoint_bytes = Some(4194304u64)
-        supplied_store.pack_bytes = Some(512u64)
-        supplied_store.group_bytes = Some(1048576u64)
-        supplied_store.group_commits = Some(2u32)
-        take supplied_store
-    }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
-        on_migrate: None, schema: code.describe(ping_schema), session: wire, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network,
-        tasks: tasks, clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
-        take config_grants), triggers: Some(take config), idle: Some(IDLE_MS))
+    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
         match channel.receive(phases) {
