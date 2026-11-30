@@ -934,48 +934,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .iter()
                 .any(|s| matches!(s, PStep::Index { .. }))
     }
-    /// Indexing an evaluated expression retains its temporary owner until the
-    /// surrounding expression ends. Plain results are copied before that cleanup.
-    pub(super) fn temporary_index(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
-        let c = self.kids(n);
-        let (mut ty, mut value) = self.expr(c[0], None);
-        while let Some(payload) = self.holder_payload(ty) {
-            let (next, next_value) = self
-                .payload_view_value(ty, value, payload, n)
-                .expect("a holder reads its payload");
-            ty = next;
-            value = next_value;
-        }
-        let (collection, _) = self.indexed_type(ty);
-        let Ok(elem) = self.index_element(collection, n) else {
-            return (ERROR, None);
-        };
-        let index = self.index_operand(c[1]);
-        let viewed = !self.copies(elem);
-        let ty = if viewed {
-            self.t.mk(TyKind::View(elem))
-        } else {
-            elem
-        };
-        let result = (|| {
-            let pointer = value?;
-            let index = index?;
-            let place = self.place_ty(collection, n)?;
-            let element = self.place_ty(elem, n)?;
-            let base = self.address(AddressBase::Value(pointer), &[], place, n);
-            let at = self.index_address(base, collection, index, element, n)?;
-            match self.rep_at(elem, n)? {
-                Rep::None => None,
-                Rep::Scalar(t) => Some(self.read_bits(at, t, n)),
-                Rep::Place(_) if viewed => Some(self.pointer(at, n)),
-                Rep::Place(id) => {
-                    let pointer = self.pointer(at, n);
-                    Some(self.snapshot(pointer, id, n))
-                }
-            }
-        })();
-        (ty, result)
-    }
     pub(super) fn indexed_type(&self, mut ty: TyId) -> (TyId, bool) {
         let mut viewed = false;
         while let TyKind::View(inner) | TyKind::Anchored(inner, _) = self.t.kind(ty) {

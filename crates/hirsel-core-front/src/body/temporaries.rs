@@ -1,6 +1,7 @@
 //! Temporary owners carried by scoped block values (LANG-6). Uses the source
 //! provenance arena and the existing flagged cleanup machinery. Also the temporary a
-//! by-value scalar argument is read into before places are compared (OWN-9).
+//! by-value scalar argument is read into before places are compared (OWN-9), and
+//! the field and index steps of a temporary that is not a place (OWN-8).
 use super::*;
 
 #[derive(Clone, Copy, Default)]
@@ -367,6 +368,76 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 n,
             );
         }
+    }
+    pub(super) fn snapshot(&mut self, from: ValueId, id: TypeId, n: NodeId) -> ValueId {
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        self.copy_to(to, from, id, n);
+        let value = self.pointer(to, n);
+        if let Some(id) = self.descriptors.of(Some(from)) {
+            self.descriptors.values.insert(value, id);
+        }
+        value
+    }
+    /// The base of a field or index step that is not a place. A base that is itself
+    /// such a step is not copied out of the temporary: like a step of a local, it
+    /// is an address in the temporary's storage, or in the storage it views. A view
+    /// keeps its anchor frozen to the end of the statement and an owned temporary
+    /// lives as long, so the storage is unchanged when the last step reads it (OWN-8,
+    /// OWN-10, LANG-6).
+    pub(super) fn temporary_base(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
+        let mut step = n;
+        while self.kind(step) == NodeKind::Group {
+            step = self.kids(step)[0];
+        }
+        if matches!(self.kind(step), NodeKind::Projection | NodeKind::Index) {
+            self.stepped_temporary = Some(step);
+        }
+        let result = self.expr(n, None);
+        self.stepped_temporary = None;
+        result
+    }
+    /// Indexing an evaluated expression retains its temporary owner until the
+    /// surrounding expression ends. Plain results are copied before that cleanup.
+    pub(super) fn temporary_index(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
+        let stepped = self.stepped_temporary.take() == Some(n);
+        let c = self.kids(n);
+        let (mut ty, mut value) = self.temporary_base(c[0]);
+        while let Some(payload) = self.holder_payload(ty) {
+            let (next, next_value) = self
+                .payload_view_value(ty, value, payload, n)
+                .expect("a holder reads its payload");
+            ty = next;
+            value = next_value;
+        }
+        let (collection, _) = self.indexed_type(ty);
+        let Ok(elem) = self.index_element(collection, n) else {
+            return (ERROR, None);
+        };
+        let index = self.index_operand(c[1]);
+        let viewed = !self.copies(elem);
+        let ty = if viewed {
+            self.t.mk(TyKind::View(elem))
+        } else {
+            elem
+        };
+        let result = (|| {
+            let pointer = value?;
+            let index = index?;
+            let place = self.place_ty(collection, n)?;
+            let element = self.place_ty(elem, n)?;
+            let base = self.address(AddressBase::Value(pointer), &[], place, n);
+            let at = self.index_address(base, collection, index, element, n)?;
+            match self.rep_at(elem, n)? {
+                Rep::None => None,
+                Rep::Scalar(t) => Some(self.read_bits(at, t, n)),
+                Rep::Place(_) if viewed || stepped => Some(self.pointer(at, n)),
+                Rep::Place(id) => {
+                    let pointer = self.pointer(at, n);
+                    Some(self.snapshot(pointer, id, n))
+                }
+            }
+        })();
+        (ty, result)
     }
     pub(super) fn install_entry_setup(&mut self) {
         if self.entry_setup.is_empty() {

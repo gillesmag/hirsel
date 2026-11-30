@@ -187,7 +187,7 @@ fn list_slicing(backend: Backend) {
     let cases = include_str!("../../../../core/front/cases/body/list-slice.hirsel");
     for (check, exit) in [
         (
-            "nested()==980202u64 && empty()==0u64 && sized_elements()==110202u64 && unit()==0u64 && resources()==713u64 && stored()==990202u64 && projected_after_join(tasks)==42u64 && shared_row_after_join(tasks)==82u64 && published_after_join(tasks)==74u64 && forwarded_element()==53u64 && indexed_row()==67u64 && mounted_row()==59u64",
+            "nested()==980202u64 && empty()==0u64 && sized_elements()==110202u64 && unit()==0u64 && resources()==713u64 && stored()==990202u64 && projected_after_join(tasks)==42u64 && shared_row_after_join(tasks)==82u64 && published_after_join(tasks)==74u64 && forwarded_element()==53u64 && indexed_row()==67u64 && mounted_row()==59u64 && grid_element(5u64)==47u64",
             0,
         ),
         ("reversed()==0u64", 101),

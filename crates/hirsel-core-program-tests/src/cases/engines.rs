@@ -187,6 +187,21 @@ pub(super) fn app_functions(
                 panic!("{name} copied a projected row: {body}");
             }
         }
+        // Reading one u64 through a field and an index of an unbound result moves
+        // eight bytes: a copy here is the whole array, taken before the index.
+        for name in ["mounted_element", "grid_element"] {
+            let body = test.functions[functions[name].index()]
+                .body
+                .as_ref()
+                .unwrap();
+            assert!(
+                !body
+                    .insts
+                    .iter()
+                    .any(|i| matches!(i, hirsel_core_ir::Inst::Copy { .. })),
+                "{name} copied the row it reads one element of"
+            );
+        }
         let applied = hirsel_core_ir::returnable::apply(&mut test);
         hirsel_core_ir::wf::specialized_module(&test).unwrap();
         for name in ["read_published", "shared_parent", "read_page"] {

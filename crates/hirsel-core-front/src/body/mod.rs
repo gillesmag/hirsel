@@ -1142,6 +1142,9 @@ struct Cx<'c, 'a, 'e> {
     /// denotes it directly, or whether a `copy` operand is plain. The next `place` of
     /// that node reads it without repeating its indices.
     resolved_operand: Option<(NodeId, At)>,
+    /// The field or index step of a temporary that an enclosing step reads a part
+    /// of: it yields its address, and only the part finally read is copied (OWN-8).
+    stepped_temporary: Option<NodeId>,
     /// LANG-18: while a `?=>` path mapper is applied, its one argument is the
     /// error payload already in hand: the mapping node, its type and value.
     mapped_error: Option<(NodeId, TyId, Option<ValueId>)>,
@@ -1330,6 +1333,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             freezes: vec![],
             steps: vec![],
             resolved_operand: None,
+            stepped_temporary: None,
             mapped_error: None,
             depth: 0,
             synth_ty: UNIT,
@@ -2002,15 +2006,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             Rep::None | Rep::Place(_) => {}
         }
         Some(())
-    }
-    pub(super) fn snapshot(&mut self, from: ValueId, id: TypeId, n: NodeId) -> ValueId {
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        self.copy_to(to, from, id, n);
-        let value = self.pointer(to, n);
-        if let Some(id) = self.descriptors.of(Some(from)) {
-            self.descriptors.values.insert(value, id);
-        }
-        value
     }
     /// Return `v`, a value of the body's result type: a declared result is written to
     /// the destination first.

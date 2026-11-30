@@ -201,8 +201,27 @@ fn mounted(m: Mount) -> View[Volume] in m {
     }
 }
 
+// One element of a row of an unbound view is read where the row lies.
+fn mounted_element(m: Mount, index: u64) -> u64 {
+    mounted(m).row[index]
+}
+
 // expect: run mounted_row() = 59
 fn mounted_row() -> u64 {
     let m = Mount(disk: Some(Volume(row: [59u64; 512], name: b"a")))
-    mounted(m).row[5]
+    mounted_element(m, 5)
+}
+
+type Grid {
+    cells: Inline[Inline[u64, 8], 64]
+}
+
+fn grid(n: u64) -> Grid {
+    Grid(cells: [[n; 8]; 64])
+}
+
+// One element of a nested row of an unbound owned result, likewise.
+// expect: run grid_element(5) = 47
+fn grid_element(index: u64) -> u64 {
+    grid(47).cells[index][3]
 }

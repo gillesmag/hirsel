@@ -572,7 +572,8 @@ impl Cx<'_, '_, '_> {
     /// once and read in place. Through a view, or in a region value, a field that is
     /// not plain reads as a view.
     pub(super) fn temporary_field(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
-        let (mut base, mut value) = self.expr(self.kids(n)[0], None);
+        let stepped = self.stepped_temporary.take() == Some(n);
+        let (mut base, mut value) = self.temporary_base(self.kids(n)[0]);
         while let Some(payload) = self.holder_payload(base) {
             let (next, next_value) = self
                 .payload_view_value(base, value, payload, n)
@@ -639,10 +640,7 @@ impl Cx<'_, '_, '_> {
             };
             match self.rep_at(ft, n)? {
                 r @ Rep::Scalar(_) => Some(self.read_bits(address, r.ty()?, n)),
-                Rep::Place(_) if ty != ft => {
-                    if owner {}
-                    Some(self.pointer(address, n))
-                }
+                Rep::Place(_) if ty != ft || stepped => Some(self.pointer(address, n)),
                 Rep::Place(id) => {
                     let p = self.pointer(address, n);
                     Some(self.snapshot(p, id, n))
