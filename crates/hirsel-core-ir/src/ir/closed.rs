@@ -56,4 +56,5 @@ pub const CLOSED: &[&str] = &[
     "provide.stdout_port",
     "provide.stderr_port",
     "provide.size_word",
+    "provide.ip_half",
 ];
