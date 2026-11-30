@@ -257,6 +257,34 @@ fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
         unrefused.is_empty(),
         "production rules with no `// expect: refuse` case in core/front/cases: {unrefused:?}"
     );
+    // Rule IDs stay stable (docs/spec/index.md): an ID the spec shows refusing a program
+    // stays emitted until the spec retires that refusal. A rule dropped or renamed in source
+    // alone goes red here.
+    let mut vanished = BTreeSet::new();
+    for entry in fs::read_dir(repo().join("docs/spec")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        for comment in text.split("// refused:").skip(1) {
+            let id = comment
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if source::rule_id(id) && !references.ids.contains(id) {
+                vanished.insert(format!(
+                    "{id} (docs/spec/{})",
+                    path.file_name().unwrap().to_string_lossy()
+                ));
+            }
+        }
+    }
+    assert!(
+        vanished.is_empty(),
+        "rules the spec shows refused that production source no longer emits: {vanished:?}"
+    );
 }
 #[test]
 fn production_walk_excludes_test_modules_and_includes_macro_literals() {
