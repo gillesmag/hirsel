@@ -12,9 +12,9 @@ use crate::{
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
     provider::deliver,
-    run_stop::{Execution, ExecutionScope},
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::run_stop::{Execution, ExecutionScope};
 use hirsel_rt_kernel::{
     cause,
     entry::Grant,
@@ -769,7 +769,7 @@ fn stopping_a_place_posts_process_tokens_only_to_its_execution() {
     let register = |execution: &Execution| {
         let waiter = Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
         // SAFETY: the caller holds both executions until both registrations drop.
-        let _scope = unsafe { crate::run_stop::ExecutionScope::enter(execution) };
+        let _scope = unsafe { hirsel_rt_kernel::run_stop::ExecutionScope::enter(execution) };
         let registered = Registered::new(waiter.clone());
         (waiter, registered)
     };

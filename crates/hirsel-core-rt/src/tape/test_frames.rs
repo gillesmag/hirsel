@@ -1,5 +1,6 @@
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 
 /// The code revision the tests open tapes as.
 pub(crate) const REVISION: [u8; 32] = {
@@ -47,7 +48,7 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt
     let mut input: *mut Body<'_> = &mut body;
     // SAFETY: the body and its borrows are pinned for the cooperative run.
     let mut execute = || unsafe {
-        crate::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             &mut context,
             root,
             (&mut input as *mut *mut Body<'_>).cast(),

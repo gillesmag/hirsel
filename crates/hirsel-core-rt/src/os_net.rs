@@ -15,10 +15,10 @@ use crate::{
     os_tls::{Handshake, Stream},
     provider::*,
     tls::{HandshakeState, TlsRequest},
-    units::{HostCall, off_slot},
 };
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::units::{HostCall, off_slot};
 use std::{
     io,
     mem::{size_of, zeroed},
@@ -112,7 +112,7 @@ pub(crate) unsafe fn adopt_socket(
     // SAFETY: the run's one worker calls this, and the run pins the socket registry.
     unsafe {
         let poller = (*sockets).poller()?;
-        crate::tasks::attach_net(sockets, poller);
+        hirsel_rt_kernel::tasks::attach_net(sockets, poller);
         Ok((*sockets)
             .insert(owned)
             .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")))
@@ -650,7 +650,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, first: bool) -> Ste
         }
         // ADD sees existing readiness. Later edges remain queued until the
         // registry owner can dispatch the waiter published by arm.
-        crate::tasks::attach_net(n.sockets, (*n.sockets).poller().unwrap());
+        hirsel_rt_kernel::tasks::attach_net(n.sockets, (*n.sockets).poller().unwrap());
         Step {
             kind: STEP_PENDING,
             deadline_ns: deadline.unwrap_or(0),
@@ -763,7 +763,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 if let Err(e) = sockets.arm(key, write, token) {
                     return tls_finish(tls, key, error(e.raw_os_error().unwrap_or(libc::EIO)));
                 }
-                crate::tasks::attach_net(n.sockets, sockets.poller().unwrap());
+                hirsel_rt_kernel::tasks::attach_net(n.sockets, sockets.poller().unwrap());
                 Step {
                     kind: STEP_PENDING,
                     deadline_ns: deadline.unwrap_or(0),

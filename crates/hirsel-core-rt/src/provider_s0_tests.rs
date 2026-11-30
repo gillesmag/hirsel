@@ -3,16 +3,15 @@
 //! and how many scheduler events have been emitted. The oracle is section 3's
 //! state table: wait, resume and abort run at the wake outside any task; issue
 //! and deliver run in the task; deliver runs once per operation.
-use crate::{context, host_file, provider::hirsel_core_host, tasks::*};
-use hirsel_rt_kernel::schedule_script::ScheduleScript;
+use crate::{host_file, provider::hirsel_core_host};
 use hirsel_rt_kernel::{
-    Context, cause, causes,
-    provider::{
-        ABORT_CANCEL, ABORT_DEADLINE, Buffer, Outcome, Provider, Request, STEP_DONE, STEP_PENDING,
-        Step, WAIT_PARK, WAIT_UNTIL, Wait,
-    },
-    readiness::hirsel_core_ready,
-    tasks::{layout::*, *},
+    Context, cause, causes, context, provider, provider::ABORT_CANCEL, provider::ABORT_DEADLINE,
+    provider::Buffer, provider::Outcome, provider::Provider, provider::Request,
+    provider::STEP_DONE, provider::STEP_PENDING, provider::Step, provider::WAIT_PARK,
+    provider::WAIT_UNTIL, provider::Wait, readiness, readiness::hirsel_core_ready,
+    schedule_script::ScheduleScript, steps, tasks, tasks::FIRST_WAITS, tasks::OS_DIRECT,
+    tasks::OS_DIRECT_CALLS, tasks::POLLS_PER_TURN, tasks::SCHEDULER_ENTRY, tasks::checkpoint_at,
+    tasks::continuations::task_stack, tasks::layout::*, tasks::*,
 };
 use std::{
     ptr,
@@ -48,8 +47,7 @@ fn flow_step_bounds_a_private_cancel_loop_and_preserves_the_owner_request() {
                     loop {
                         stage.steps -= 1;
                         // SAFETY: the stage context is private to this item invocation.
-                        if stage.steps <= 0
-                            && unsafe { crate::steps::hirsel_core_step_out(stage, 0) } != 0
+                        if stage.steps <= 0 && unsafe { steps::hirsel_core_step_out(stage, 0) } != 0
                         {
                             return Err(Halt::OutOfTime);
                         }
@@ -149,7 +147,7 @@ impl Rec {
             cb,
             site,
             token,
-            in_task: crate::tasks::in_task(),
+            in_task: tasks::in_task(),
             events: self.events,
         });
         nth
@@ -612,7 +610,7 @@ fn an_old_readiness_cannot_resume_a_rearmed_operation() {
     use std::sync::{Barrier, Mutex};
 
     const TOKEN: u64 = 47;
-    let arms = Mutex::new(hirsel_rt_kernel::readiness::arms::WaitArms::default());
+    let arms = Mutex::new(readiness::arms::WaitArms::default());
     arms.lock().unwrap().insert(TOKEN, ());
     let taken = Arc::new(Barrier::new(2));
     let rearmed = Arc::new(Barrier::new(2));
@@ -2119,7 +2117,7 @@ fn s0_os_callbacks_by_identity_match_the_pointer_calls() {
     for &(callback, operation, site, in_task, answer) in &direct.calls {
         assert_eq!(in_task, callback != WAIT, "{callback} {operation} {site}");
         if callback == WAIT && operation != SLEEP_UNTIL {
-            assert_eq!(answer, u64::from(hirsel_rt_kernel::provider::WAIT_READY));
+            assert_eq!(answer, u64::from(provider::WAIT_READY));
         }
     }
     let sleeps = |site| {

@@ -565,7 +565,7 @@ fn unit_local(take x: u64) -> u64 waits {
         drop(slot_fn_code);
         drop(suspend_fn_code);
         drop(unit_fn_code);
-        hirsel_core_rt::code::worker_park();
+        hirsel_rt_kernel::code::worker_park();
         loader_a.reclaim().unwrap();
         loader_b.reclaim().unwrap();
         assert_eq!(

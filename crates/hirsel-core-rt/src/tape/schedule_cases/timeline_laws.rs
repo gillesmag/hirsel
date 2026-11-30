@@ -12,7 +12,7 @@ pub(super) fn closed_sites(grant: bool) {
             let sites: Vec<_> = run
                 .events
                 .iter()
-                .filter(|e| e.kind == crate::tasks::CANCELLED)
+                .filter(|e| e.kind == hirsel_rt_kernel::tasks::CANCELLED)
                 .map(|e| e.value)
                 .collect();
             assert_eq!(sites, [site], "grant={grant}");
@@ -86,7 +86,10 @@ pub(super) unsafe extern "C" fn clean_arc(
     // SAFETY: Latest supplies its owned node in a live slot. The fixture owns
     // the backing stack storage independently of its count.
     unsafe {
-        crate::counted::decrement(NonNull::new_unchecked(place.cast::<*mut u8>().read()), true)
+        hirsel_rt_kernel::counted::decrement(
+            NonNull::new_unchecked(place.cast::<*mut u8>().read()),
+            true,
+        )
     };
     true
 }

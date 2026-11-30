@@ -48,7 +48,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
                     .on_tape(crate::entry::SECRET, (crate::secret::MAC_PROVIDER, 0))
                     .unwrap();

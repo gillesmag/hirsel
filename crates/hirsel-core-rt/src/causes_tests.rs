@@ -1,4 +1,4 @@
-use crate::context;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{
     Context,
     block::Block,
@@ -342,7 +342,7 @@ fn grant_growth_overrides_original_payer_and_hands_survivors_back() {
 
 #[test]
 fn bound_handover_keeps_cells_own_counted_and_region_bytes_within_parent() {
-    use crate::counted;
+    use hirsel_rt_kernel::counted;
     use hirsel_rt_kernel::region::Region;
     let mut runs = 0;
     for warm in [false, true] {
@@ -398,7 +398,7 @@ fn bound_handover_keeps_cells_own_counted_and_region_bytes_within_parent() {
 
 #[test]
 fn causes_and_resources_c_abi_preserve_complete_chain_and_container_refunds() {
-    use crate::abi::*;
+    use hirsel_rt_kernel::abi::*;
     // SAFETY: these steps reproduce generated root startup, failure propagation,
     // a failing resource drop, and chain delivery, with exact ownership transfers.
     unsafe {

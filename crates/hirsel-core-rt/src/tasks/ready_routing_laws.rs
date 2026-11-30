@@ -1,7 +1,14 @@
 use super::*;
-use crate::{context, provider::*};
+use crate::provider::*;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::provider::*;
 use hirsel_rt_kernel::readiness::arms::ROUTE_WORK;
+use hirsel_rt_kernel::tasks::ChannelTape;
+use hirsel_rt_kernel::tasks::LIVE_PROBE_INTERVAL;
+use hirsel_rt_kernel::tasks::POLLS_PER_TURN;
+use hirsel_rt_kernel::tasks::ROUTE_WAKES;
+use hirsel_rt_kernel::tasks::Scheduler;
+use hirsel_rt_kernel::tasks::State;
 use std::{io::Write, os::unix::net::UnixStream};
 unsafe extern "C" fn no_body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     0

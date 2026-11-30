@@ -1,6 +1,6 @@
 //! Enter a synchronous Place's execution. The operation and result live on the
 //! host stack, which a contained stop always returns to.
-use hirsel_core_rt::run_stop::{ContainedWorker, Execution};
+use hirsel_rt_kernel::run_stop::{ContainedWorker, Execution};
 use hirsel_rt_kernel::{
     Context,
     process::{self, MainResult},

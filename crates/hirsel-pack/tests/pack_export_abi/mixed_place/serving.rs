@@ -1,9 +1,9 @@
 use super::*;
 use hirsel_code::RawCode;
-use hirsel_core_rt::run_stop::ContainedWorker;
 use hirsel_pack::packed_place::{
     PackedError, PackedImage, PackedPlace, PackedSlot, RunnerCall, RunnerOperands, WriteOperands,
 };
+use hirsel_rt_kernel::run_stop::ContainedWorker;
 use std::ffi::c_void;
 
 pub(super) fn caller_entry(loader: &Loader, bytes: &[u8], name: &str) -> RawCode {
@@ -206,7 +206,7 @@ impl FactoryGrants {
 }
 
 pub(super) fn exercise_factory(
-    pool: &hirsel_core_rt::HostPool,
+    pool: &hirsel_rt_kernel::units::HostPool,
     loader: &Loader,
     image: &PackedImage,
 ) {

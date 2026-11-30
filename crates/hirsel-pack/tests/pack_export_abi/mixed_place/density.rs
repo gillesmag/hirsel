@@ -1,7 +1,7 @@
 //! PACK-17 G8c counts the slot and checkout of every installed Place.
 use super::*;
-use hirsel_core_rt::run_stop::ContainedWorker;
 use hirsel_pack::packed_place::{PackedImage, PackedSlot};
+use hirsel_rt_kernel::run_stop::ContainedWorker;
 
 #[test]
 fn dormant_dispatch_places() {

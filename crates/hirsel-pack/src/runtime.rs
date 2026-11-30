@@ -21,7 +21,7 @@ use hirsel_rt_kernel::code::CodePin as RtPin;
 
 /// Dynamic `Code[F]` handle layout (bit 0 == 0).
 /// Offset 0 MUST be the code word and offset 8 MUST be `descriptor` (matches
-/// `hirsel_core_rt::code_ops`). The code word is the distance from this header to the
+/// `hirsel_rt_kernel::code::ops`). The code word is the distance from this header to the
 /// entry, as in a PROG-9 descriptor, so a call decodes either handle the same way.
 #[repr(C)]
 struct DynamicCode {

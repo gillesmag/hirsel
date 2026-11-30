@@ -8,17 +8,13 @@ use hirsel_test_platform::loopback;
 #[cfg(test)]
 hirsel_guard::install!();
 
-pub mod abi;
 pub mod abi_host;
-pub mod abi_tasks;
 #[cfg(test)]
 mod allocator;
 mod argon2id;
-mod backing_observation;
-pub mod channel;
-pub mod code;
+#[cfg(test)]
+mod channel;
 pub mod contain;
-pub mod counted;
 mod coverage;
 mod crc;
 mod crc32c;
@@ -45,17 +41,13 @@ pub mod foreign;
 
 pub mod host;
 pub mod host_file;
-pub(crate) use tasks::host_input;
 pub mod host_ops;
 pub mod isa;
-pub mod latest;
 #[cfg(feature = "record")]
 mod law;
-mod law_timing;
-pub mod limit;
+#[cfg(test)]
+mod limit;
 mod media;
-#[cfg(feature = "prof")]
-mod mem_prof;
 pub mod net;
 pub mod os;
 mod os_net;
@@ -64,33 +56,31 @@ mod os_tls;
 pub mod pack_rows;
 use host::unix_api as os_unix;
 pub use os_tls::packet_cipher::PacketCipher;
-#[cfg(any(test, feature = "charge-observation"))]
-pub mod peak;
+#[cfg(test)]
+mod peak;
 pub mod process;
-#[cfg(feature = "prof")]
-mod prof_stack;
 mod provide;
 pub mod provider;
 mod resolve;
-pub mod run_stop;
-pub use units::HostPool;
 mod scram;
 pub mod secret;
 mod sha1;
 mod sha256;
 mod sha512;
-pub mod shared;
 mod signature;
 #[cfg(all(feature = "standalone", not(test)))]
 mod standalone_allocator;
 mod stdin;
 mod stdin_secret;
-pub mod steps;
+#[cfg(test)]
+mod steps;
 mod stop_signals;
 #[cfg(feature = "record")]
 pub mod tape;
+#[cfg(test)]
 mod task_heap;
-pub mod tasks;
+#[cfg(test)]
+mod tasks;
 mod term_restore;
 #[cfg(feature = "testing")]
 extern crate hirsel_rt_crash_model as _;
@@ -98,20 +88,17 @@ pub mod test_teardown;
 pub mod tls;
 pub mod tls_server;
 mod udp_net;
+#[cfg(test)]
 mod units;
-pub mod units_lang;
+#[cfg(test)]
+mod units_lang;
 mod unix_net;
-mod zero;
-/// The unit connection path's round-trip measurement (`examples/units_conn.rs`).
-#[cfg(not(test))]
-#[doc(hidden)]
-pub use units::ledger::bench::conn_pingpong as units_conn_pingpong;
-pub use units_lang::bench::pingpong as units_lang_pingpong;
 mod xxh3;
+mod zero;
 
+#[cfg(test)]
 mod frame_list;
 
-pub mod context;
 use hirsel_rt_kernel::Context;
 #[cfg(test)]
 mod causes_tests;
@@ -169,11 +156,8 @@ pub mod abi_sites;
 #[cfg(test)]
 mod sites_tests;
 
-#[cfg(feature = "prof")]
-pub(crate) mod prof;
-
-#[cfg(all(feature = "prof", feature = "testing"))]
-pub use prof::testing as prof_testing;
+#[cfg(all(test, feature = "prof"))]
+mod prof;
 
 #[cfg(feature = "prof")]
 #[unsafe(no_mangle)]

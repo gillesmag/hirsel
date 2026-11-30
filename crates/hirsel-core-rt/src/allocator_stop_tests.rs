@@ -1,5 +1,5 @@
 //! Isolated checks for allocator stops and checked diagnostics.
-use crate::context;
+use hirsel_rt_kernel::context;
 #[test]
 #[ignore = "isolated native refusal, invoked by the named parent"]
 fn native_refusal_child() {

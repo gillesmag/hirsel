@@ -1,11 +1,9 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
 use super::Invocation;
-use crate::{
-    provider,
-    tasks::{self, Outside},
-};
+use crate::provider;
 use hirsel_rt_kernel::foreign::{RELEASE_WAIT_OP, WAIT_OP};
+use hirsel_rt_kernel::tasks::{self, Outside};
 use hirsel_rt_kernel::{
     Context,
     provider::{Outcome, Provider, Request, Step, Wait},
@@ -264,7 +262,7 @@ impl State {
 impl Shared {
     fn run(&self) {
         #[cfg(feature = "prof")]
-        let _worker_profile = crate::prof::Worker::enter();
+        let _worker_profile = hirsel_rt_kernel::prof::Worker::enter();
         loop {
             let (index, link, invocation, cancelled) = {
                 let mut state = self.state.lock().unwrap();
@@ -301,7 +299,7 @@ impl Shared {
                     let _interval = {
                         // The running slot keeps the caller's profile data pinned.
                         let (task, site) = (*link.0).profile;
-                        crate::prof::HostInterval::begin(task, site)
+                        hirsel_rt_kernel::prof::HostInterval::begin(task, site)
                     };
                     invocation.issue()
                 }

@@ -17,12 +17,12 @@
 use hirsel_code::{Loader, RawCode};
 use hirsel_compiler::{Caps, Refusal, Request, Service};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::run_stop::Execution;
-use hirsel_core_rt::run_stop::run_contained_worker;
 use hirsel_mod::{Backend, Mask, Module};
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::run_stop::Execution;
+use hirsel_rt_kernel::run_stop::run_contained_worker;
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};

@@ -17,7 +17,7 @@ fn file_issuer_writes_and_reaps() {
     match std::env::var(CHILD).as_deref() {
         Ok("pool") => {
             assert_eq!(
-                crate::units::launch(1, 1, 0, 0, &|| {
+                hirsel_rt_kernel::units::launch(1, 1, 0, 0, &|| {
                     write_law();
                     0
                 }),
@@ -249,15 +249,16 @@ fn reserve_residency(fd: RawFd) {
     use hirsel_rt_kernel::{block, extent::page_bytes};
     use std::ptr::NonNull;
 
-    let context = crate::context::new(16 << 20);
+    let context = hirsel_rt_kernel::context::new(16 << 20);
     let available = context.available();
     for size in [2 * page_bytes() + 1, (2 << 20) + page_bytes()] {
         let charge = size as u64;
         // SAFETY: the task owns this context and the live first buffer.
         let [first, second] = unsafe {
-            let first = crate::abi::hirsel_core_alloc_file_buffer(&context, size, charge, false);
+            let first =
+                hirsel_rt_kernel::abi::hirsel_core_alloc_file_buffer(&context, size, charge, false);
             let first = NonNull::new(first.pointer).unwrap();
-            let second = crate::abi::hirsel_core_alloc_file_partner(
+            let second = hirsel_rt_kernel::abi::hirsel_core_alloc_file_partner(
                 &context,
                 first.as_ptr(),
                 size,

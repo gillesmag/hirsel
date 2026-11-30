@@ -1,6 +1,7 @@
 //! Registration owners stay on the host across contained stops. Each entry
 //! belongs to the resident Execution and borrows a generation's installed table.
 use super::{ContentHash, Context, Execution, Installed, c_void, no_entry};
+use crate::entry::ServingExecution as _;
 use std::io::{self, ErrorKind};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
@@ -67,17 +68,17 @@ impl Drop for RegistrationLease {
     }
 }
 
-impl Execution {
-    /// Install the cold factory's one-shot registration.
+impl RegistrationLease {
+    /// Install the cold factory's one-shot registration on `execution`.
     ///
     /// # Safety
     /// Keep the lease and its table on the host until the root and helpers
     /// retire, including Units draining after a later publication.
-    pub unsafe fn install_runner_bindings(
-        self: &Arc<Self>,
+    pub unsafe fn install(
+        execution: &Arc<Execution>,
         installed: Arc<dyn Installed>,
     ) -> io::Result<RegistrationLease> {
-        let mut records = self
+        let mut records = execution
             .serving_startup()
             .ok_or(ErrorKind::NotFound)?
             .bindings
@@ -87,10 +88,10 @@ impl Execution {
             return Err(ErrorKind::AlreadyExists.into());
         }
         let record = records.allocate(installed)?;
-        records.owner = Arc::downgrade(self);
+        records.owner = Arc::downgrade(execution);
         records.current = Some(Arc::downgrade(&record));
         Ok(RegistrationLease {
-            execution: self.clone(),
+            execution: execution.clone(),
             record,
         })
     }
@@ -101,18 +102,18 @@ impl Execution {
 /// Dropping it abandons the candidate and leaves the current generation alone.
 pub struct StagedRegistration(RegistrationLease);
 
-impl Execution {
+impl StagedRegistration {
     /// Reserve the other slot for a checked candidate on this resident head.
     /// `NotFound` means no Runner on this Execution ever took a registration.
     ///
     /// # Safety
     /// The candidate table and its image stay pinned through the staging Unit
     /// and, if published, through the retirement of its final user.
-    pub unsafe fn stage_runner_bindings(
-        self: &Arc<Self>,
+    pub unsafe fn stage(
+        execution: &Arc<Execution>,
         installed: Arc<dyn Installed>,
     ) -> io::Result<StagedRegistration> {
-        let mut records = self
+        let mut records = execution
             .serving_startup()
             .ok_or(ErrorKind::NotFound)?
             .bindings
@@ -136,7 +137,7 @@ impl Execution {
         let record = records.allocate(installed)?;
         records.other = Some(Other::Staged(Arc::downgrade(&record)));
         Ok(StagedRegistration(RegistrationLease {
-            execution: self.clone(),
+            execution: execution.clone(),
             record,
         }))
     }
@@ -299,12 +300,13 @@ mod laws {
             .unwrap();
         let old: Arc<dyn Installed> = Arc::new(Table(1));
         let new: Arc<dyn Installed> = Arc::new(Table(1));
-        let stage =
-            |table: &Arc<dyn Installed>| unsafe { execution.stage_runner_bindings(table.clone()) };
+        let stage = |table: &Arc<dyn Installed>| unsafe {
+            StagedRegistration::stage(&execution, table.clone())
+        };
         let refusal = |table: &Arc<dyn Installed>| stage(table).err().unwrap().kind();
         let take_next = || unsafe { take(&execution, null_mut(), null_mut(), old.handoff()) };
         assert_eq!(refusal(&new), ErrorKind::NotFound);
-        let cold = unsafe { execution.install_runner_bindings(old.clone()) }.unwrap();
+        let cold = unsafe { RegistrationLease::install(&execution, old.clone()) }.unwrap();
         assert!(
             !serves(&execution, 1, &old),
             "untaken registration dispatched"

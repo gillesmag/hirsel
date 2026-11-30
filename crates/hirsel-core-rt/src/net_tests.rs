@@ -1,11 +1,13 @@
-use crate::{context, entry::*, host_file::Files, net::*, provider::*};
-use hirsel_rt_kernel::{Context, host::sys, provider::*, tasks::clock, tasks::layout::*};
+use crate::{entry::*, host_file::Files, net::*, provider::*};
+use hirsel_rt_kernel::{
+    Context, causes, channel::*, context, entry, host::sys, process, provider::*, tasks,
+    tasks::clock, tasks::continuations::task_waits_for_provider, tasks::layout::*,
+};
 use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    sync::atomic::Ordering,
 };
 pub(crate) fn fds() -> usize {
     std::fs::read_dir(sys::FD_DIR).unwrap().count()
@@ -63,7 +65,7 @@ fn net_laws_child() {
         stderr_fd: 2,
         net_rules: rules.as_ptr(),
         net_rules_len: rules.len(),
-        target: hirsel_rt_kernel::process::View {
+        target: process::View {
             data: b"test-target".as_ptr(),
             len: 11,
         },
@@ -210,13 +212,13 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     let mut os = crate::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
     let provider = os.provider();
     let grants = [
-        hirsel_rt_kernel::entry::Grant {
+        entry::Grant {
             kind: STDIN,
             provider: &provider,
             handle: std::ptr::from_ref(&stream) as u64,
             terminal: false,
         },
-        hirsel_rt_kernel::entry::Grant {
+        entry::Grant {
             kind: CLOCK,
             provider: &provider,
             handle: 0,
@@ -224,7 +226,7 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
         },
     ];
     unsafe extern "C" fn diagnostic(_: *mut u8, _: *const u8, _: usize) {}
-    let config = hirsel_rt_kernel::process::Config {
+    let config = process::Config {
         root_limit: 1 << 20,
         args: ptr::null(),
         args_len: 0,
@@ -1017,11 +1019,6 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
     }
 }
 
-use crate::channel::{
-    Channel, hirsel_core_channel_new, hirsel_core_receiver_drop, hirsel_core_sender_drop,
-    hirsel_core_try_receive, hirsel_core_try_send,
-};
-
 struct SocketScenario {
     key: u64,
     peer: i32,
@@ -1094,7 +1091,7 @@ unsafe extern "C" fn socket_poller(context: *mut Context, out: *mut u8, input: *
 }
 
 unsafe extern "C" fn socket_parent(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    use crate::tasks::*;
+    use hirsel_rt_kernel::tasks::*;
     unsafe {
         let scenario = input.cast::<*mut SocketScenario>().read();
         let mut child_input = scenario;
@@ -1198,8 +1195,8 @@ unsafe fn scheduler_socket_law(context: *mut Context, cancel: bool) {
             sticky: false,
         };
         let mut input = &mut scenario as *mut SocketScenario;
-        hirsel_rt_kernel::causes::task_start(&mut *context).unwrap();
-        let failed = crate::tasks::run_root(
+        causes::task_start(&mut *context).unwrap();
+        let failed = tasks::run_root(
             context,
             socket_parent,
             (&mut input as *mut *mut SocketScenario).cast(),
@@ -1348,7 +1345,8 @@ fn resolve_socket_wait_discards_aborted_helpers() {
 }
 
 unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
-    use crate::{resolve::hirsel_core_host_resolve, tasks::*};
+    use crate::resolve::hirsel_core_host_resolve;
+    use hirsel_rt_kernel::tasks::*;
     use std::net::{IpAddr, Ipv6Addr};
 
     struct Scenario {
@@ -1422,7 +1420,7 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
         let keep = IpAddr::V6(Ipv6Addr::LOCALHOST);
         let mut run = Scenario { net, result: None };
         let mut input = &raw mut run;
-        hirsel_rt_kernel::causes::task_start(&mut *context).unwrap();
+        causes::task_start(&mut *context).unwrap();
         let failed = run_root(
             context,
             supervisor,

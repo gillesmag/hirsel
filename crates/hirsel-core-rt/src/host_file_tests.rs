@@ -1,4 +1,4 @@
-use crate::{abi_host::*, entry::*, process::*, provider::*};
+use crate::{abi_host::*, entry::*, provider::*};
 use hirsel_rt_kernel::{Context, cause, entry::*, object_abi, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
@@ -329,13 +329,12 @@ fn slot_file_fixture<T: Send>(
     directory: File,
     run: impl Fn(&mut crate::provider_tests::Fixture) -> T + Sync,
 ) -> T {
-    use crate::abi::hirsel_core_context_new;
     use crate::os::OsProvider;
     use crate::provider_tests::Fixture;
-    use hirsel_rt_kernel::object_abi::hirsel_core_task_start;
+    use hirsel_rt_kernel::abi::hirsel_core_context_new;
 
     let result = std::sync::Mutex::new(None);
-    let status = crate::units::launch(1, 1, 0, 0, &|| {
+    let status = hirsel_rt_kernel::units::launch(1, 1, 0, 0, &|| {
         let mut os = OsProvider::from_streams(None, None);
         let dir = os.adopt_directory(directory.try_clone().unwrap().into());
         let context = hirsel_core_context_new(1 << 20);
@@ -525,10 +524,8 @@ fn descriptors_on(path: &std::path::Path) -> usize {
 /// exactly the descriptor that OPEN made, so every descriptor is gone at the end.
 #[test]
 fn units_on_every_slot_share_one_provider_handle_table() {
-    use crate::abi::hirsel_core_context_new;
     use crate::os::OsProvider;
-    use hirsel_rt_kernel::object_abi::hirsel_core_context_free;
-    use hirsel_rt_kernel::object_abi::hirsel_core_task_start;
+    use hirsel_rt_kernel::abi::hirsel_core_context_new;
     const UNITS: usize = 4;
     const HELD: usize = 64;
     const ROUNDS: usize = 64;
@@ -545,7 +542,7 @@ fn units_on_every_slot_share_one_provider_handle_table() {
     unsafe impl Sync for Shared {}
     let shared = Shared(provider);
     let handles = std::sync::Mutex::new(Vec::new());
-    let status = crate::units::launch(UNITS, UNITS, 0, 0, &|| {
+    let status = hirsel_rt_kernel::units::launch(UNITS, UNITS, 0, 0, &|| {
         let shared = &shared;
         let provider = &shared.0;
         let context = hirsel_core_context_new(1 << 20);
@@ -665,7 +662,7 @@ fn ring_write_loop_continues_and_retries_the_remainder() {
     let untouched = vec![0xff; 5 * BLOCK];
 
     slot_file_fixture(directory, |_| {
-        let has_ring = crate::units::uses_file_ring();
+        let has_ring = hirsel_rt_kernel::units::uses_file_ring();
         assert_eq!(
             has_ring,
             !hirsel_rt_kernel::host::sys::file_helper_expected()

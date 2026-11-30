@@ -1,6 +1,7 @@
 //! Adapts rustls's synchronous certificate callback to a pending provider step.
 use super::*;
-use crate::{host, tasks::Outside};
+use crate::host;
+use hirsel_rt_kernel::tasks::Outside;
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
     client::Resumption,

@@ -1,4 +1,3 @@
-use crate::{context, counted};
 use hirsel_core_layout::abi_layout::{
     FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, NODE_PAYLOAD, fixed_point,
 };
@@ -6,8 +5,9 @@ use hirsel_rt_kernel::{
     Context,
     block::{self, Block, Descriptor, Point},
     counted::Worklist,
-    object_abi::{self, hirsel_core_release_buffer_enqueue},
+    object_abi::{self},
 };
+use hirsel_rt_kernel::{context, counted};
 use std::ptr::{self, NonNull};
 
 /// A descriptor with its points inline, as the emitters lay it out.

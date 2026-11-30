@@ -1,12 +1,12 @@
 //! Slice 2s laws: contained run stops, fault classification, signal chaining
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
-use crate::{
+use hirsel_rt_kernel::fiber;
+use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
+use hirsel_rt_kernel::{
     run_stop::{Execution, run_contained_worker},
     steps,
 };
-use hirsel_rt_kernel::fiber;
-use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
 
 use hirsel_rt_kernel::{
     process::MainResult,
@@ -304,7 +304,11 @@ fn native_foreign_overflow_child() {
         // with a valid zeroed Request (prof reads `(*request).site`).
         unsafe {
             let mut req: hirsel_rt_kernel::provider::Request = std::mem::zeroed();
-            crate::tasks::host_operation(ptr::null_mut(), &raw mut req, foreign_blow_stack);
+            hirsel_rt_kernel::tasks::host_operation(
+                ptr::null_mut(),
+                &raw mut req,
+                foreign_blow_stack,
+            );
         }
         0
     }
@@ -510,10 +514,10 @@ fn host_signal_stack_is_untouched_and_distinct_from_worker() {
 // ---------------------------------------------------------------------------
 #[test]
 fn returned_stops_release_locks_and_allow_restart() {
-    crate::run_stop::ContainedWorker::scope(run_restarts).unwrap();
+    hirsel_rt_kernel::run_stop::ContainedWorker::scope(run_restarts).unwrap();
 }
 
-fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
+fn run_restarts(worker: &mut hirsel_rt_kernel::run_stop::ContainedWorker) {
     static PROVIDER_LOCK: Mutex<usize> = Mutex::new(0);
 
     unsafe extern "C" fn count_overflow_entry(
@@ -559,9 +563,9 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
             let node = hirsel_rt_kernel::block::Block::graph(&*context, Some(16), 16, 8)
                 .unwrap()
                 .into_raw();
-            crate::counted::initialize(node, false);
+            hirsel_rt_kernel::counted::initialize(node, false);
             node.cast::<u64>().as_ptr().write(u64::MAX);
-            crate::counted::share(node, false);
+            hirsel_rt_kernel::counted::share(node, false);
         }
         0
     }
@@ -574,7 +578,7 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
         other => panic!("expected CountOverflow, got {other:?}"),
     }
 
-    assert!(crate::run_stop::current_execution().is_none());
+    assert!(hirsel_rt_kernel::run_stop::current_execution().is_none());
     drop(gen1);
     // SAFETY: the worker transferred the native cause chain before it stopped.
     unsafe {
@@ -881,7 +885,7 @@ fn stopped_worker_leaves_peer_pin_with_generation() {
     }
     let observed = Arc::new(());
     let generation = Execution::contained();
-    let scope = unsafe { crate::run_stop::ExecutionScope::enter(&generation) };
+    let scope = unsafe { hirsel_rt_kernel::run_stop::ExecutionScope::enter(&generation) };
     let pin = unsafe {
         hirsel_rt_kernel::code::CodePin::from_raw(Arc::into_raw(observed.clone()), release)
     };

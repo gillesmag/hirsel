@@ -1,11 +1,9 @@
 //! FFI-6: the pointer index is retired at issue and the ordinal at delivery.
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
 use super::Thunk;
-use crate::{
-    provider,
-    tasks::{self, Outside},
-};
+use crate::provider;
 use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::tasks::{self, Outside};
 use hirsel_rt_kernel::{
     Context,
     provider::{Outcome, Provider, Request, Step, Wait},

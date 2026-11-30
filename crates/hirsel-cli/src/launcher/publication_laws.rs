@@ -8,11 +8,10 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{FuncId, address::Group};
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
-use hirsel_core_rt::{
-    process,
+use hirsel_rt_kernel::{
+    Context,
     run_stop::{Execution, run_contained_worker},
 };
-use hirsel_rt_kernel::Context;
 use std::{
     collections::BTreeMap,
     fs,

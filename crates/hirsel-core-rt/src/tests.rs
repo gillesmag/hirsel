@@ -1,4 +1,3 @@
-use crate::{abi::*, context};
 use hirsel_core_layout::{abi_layout::*, charge};
 use hirsel_rt_kernel::{
     Context,
@@ -8,6 +7,7 @@ use hirsel_rt_kernel::{
     object_abi::*,
     task_heap::{allocation, release},
 };
+use hirsel_rt_kernel::{abi::*, context};
 
 #[test]
 fn limits_reserve_then_handover_survivors_and_reclaim_records() {
@@ -56,7 +56,7 @@ fn empty_scope_fast_path_refunds_unused_bytes() {
 
 #[test]
 fn ended_parent_with_live_child_forwards_reservations_and_compresses() {
-    let root = crate::limit::Scheduler::root(1024);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(1024);
     let outer = root.reserve(800).unwrap();
     let inner = outer.reserve(600).unwrap();
     let leaf = inner.reserve(400).unwrap();
@@ -219,7 +219,7 @@ fn frozen_prefixes_match_the_emitter_contract() {
     );
     assert_eq!(std::mem::offset_of!(Context, events), CONTEXT_EVENTS);
     assert_eq!(
-        std::mem::offset_of!(crate::tasks::Task, running.arc_runtime),
+        std::mem::offset_of!(hirsel_rt_kernel::tasks::Task, running.arc_runtime),
         TASK_ARC_REPLAY
     );
     assert_eq!(
@@ -544,7 +544,7 @@ fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
     use hirsel_rt_kernel::extent::page_bytes;
     use hirsel_rt_kernel::task_heap::purge;
     let native_page = |block: &Block| block.pointer().addr().get() / page_bytes();
-    let heap = crate::task_heap::new_heap();
+    let heap = hirsel_rt_kernel::task_heap::executing::new_heap();
     let mut first = context::new(LIMIT);
     unsafe { first.share_heap(heap.clone()) };
     let mut second = context::new(LIMIT);

@@ -1,8 +1,8 @@
 //! The M1 ready/gate handshake: Full offers a peer turn but never cancellation.
-use crate::{channel::*, context, tasks::*};
 use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{Context, cause, causes, object_abi, tasks::*};
+use hirsel_rt_kernel::{channel::*, context};
 use std::{
     process::Stdio,
     ptr,
@@ -160,7 +160,7 @@ unsafe extern "C" fn child(ctx: *mut Context, _: *mut u8, input: *mut u8) -> u8 
                     == 1;
                 // Match the inline engines' frozen context gate and hook.
                 if (*ctx).events != 0 {
-                    crate::abi::hirsel_core_arc_unwrapped(ctx, unique);
+                    hirsel_rt_kernel::abi::hirsel_core_arc_unwrapped(ctx, unique);
                 }
                 if unique {
                     break;

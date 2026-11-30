@@ -1,6 +1,7 @@
 //! REPLAY-SPEC 4, 5 and 8. The vectors use an independent encoder and system libxxhash.
 use super::*;
-use crate::{context, host_file, os::OsProvider};
+use crate::{host_file, os::OsProvider};
+use hirsel_rt_kernel::context;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::{cell::Cell as Shared, collections::VecDeque, io::Read};
 #[path = "aead_tests.rs"]
@@ -1732,7 +1733,6 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
             hirsel_core_socket_drop,
         },
     };
-    use hirsel_rt_kernel::Context;
 
     fn row(op: u8, object: u64, args: &[u8], value: u64, payload: &[u8]) -> Frame {
         Frame::Op {

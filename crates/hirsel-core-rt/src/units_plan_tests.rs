@@ -1,4 +1,8 @@
 use super::*;
+use hirsel_rt_kernel::units::plan::KIB;
+use hirsel_rt_kernel::units::plan::MIB;
+use hirsel_rt_kernel::units::plan::ReactorChoice;
+use hirsel_rt_kernel::units::plan::UntiedPlan;
 
 #[test]
 fn plan_derivation_and_envelope_refusal() {
@@ -120,8 +124,8 @@ fn refuse_tight_nproc() {
     };
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &limit) }, 0);
     // Startup must refuse the thread budget before the root runs.
-    let workers = crate::units::workers().unwrap();
-    std::process::exit(i32::from(crate::units::launch(
+    let workers = hirsel_rt_kernel::units::workers().unwrap();
+    std::process::exit(i32::from(hirsel_rt_kernel::units::launch(
         1,
         workers,
         64 * MIB as u64,

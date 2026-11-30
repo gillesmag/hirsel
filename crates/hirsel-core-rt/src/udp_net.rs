@@ -31,7 +31,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use crate::host_input::UdpHandles;
+use hirsel_rt_kernel::tasks::host_input::UdpHandles;
 const OVERSIZE: u8 = 12;
 const EXHAUSTED: u8 = 13;
 
@@ -383,7 +383,7 @@ struct Call {
 }
 
 #[derive(Default)]
-pub(crate) struct Waiters(Mutex<BTreeMap<u64, crate::tasks::Outside>>);
+pub(crate) struct Waiters(Mutex<BTreeMap<u64, hirsel_rt_kernel::tasks::Outside>>);
 
 impl Waiters {
     fn publish(&self, token: u64) {
@@ -391,10 +391,10 @@ impl Waiters {
             .lock()
             .unwrap()
             .entry(token)
-            .or_insert_with(crate::tasks::Outside::begin);
+            .or_insert_with(hirsel_rt_kernel::tasks::Outside::begin);
     }
 
-    fn take(&self, token: u64) -> Option<crate::tasks::Outside> {
+    fn take(&self, token: u64) -> Option<hirsel_rt_kernel::tasks::Outside> {
         self.0.lock().unwrap().remove(&token)
     }
 
@@ -547,7 +547,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
             });
         }
         if runnable {
-            let outside = crate::tasks::Outside::begin();
+            let outside = hirsel_rt_kernel::tasks::Outside::begin();
             files
                 .sockets
                 .udp_poller()
@@ -559,7 +559,10 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
                     if let Err(problem) = files.sockets.arm(socket.readiness, sending, token) {
                         return complete(transport(problem));
                     }
-                    crate::tasks::attach_net(&mut files.sockets, files.sockets.poller().unwrap());
+                    hirsel_rt_kernel::tasks::attach_net(
+                        &mut files.sockets,
+                        files.sockets.poller().unwrap(),
+                    );
                 }
                 Carrier::Member(member) if !sending => {
                     waiters.publish(token);
@@ -741,7 +744,7 @@ unsafe fn create(
         let bytes = options.charge(members) + 8 * members.map_or(1, |n| u64::from(n.get()));
         let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit(Some(bytes)) {
-            crate::abi::hirsel_core_raise_capacity(
+            hirsel_rt_kernel::abi::hirsel_core_raise_capacity(
                 context,
                 site,
                 capacity.requested,
@@ -835,7 +838,7 @@ unsafe fn existing(
         if operation != UDP_SEND && !resource.receiving {
             return fail(DENIED);
         }
-        let charge = |steps| crate::steps::take_many(context, steps, site);
+        let charge = |steps| hirsel_rt_kernel::steps::take_many(context, steps, site);
         let out_of_time = || {
             fail(Outcome {
                 status: 1,

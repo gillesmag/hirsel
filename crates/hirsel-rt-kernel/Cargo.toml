@@ -10,7 +10,11 @@ rust-version.workspace = true
 allocation-count = []
 mimalloc = ["dep:libmimalloc-sys"]
 unit-check = []
-prof = []
+prof = ["dep:hirsel-observation-format"]
+# Only a standalone program owns the process allocator. Rust embeddings keep theirs.
+standalone = []
+sanitizer-asan = ["hirsel-stack/sanitizer-asan"]
+sanitizer-tsan = ["hirsel-stack/sanitizer-tsan"]
 charge-observation = []
 testing = []
 memcheck = []
@@ -23,6 +27,7 @@ hirsel-core-ids = { path = "../hirsel-core-ids" }
 foldhash = { version = "0.2.0", default-features = false }
 hirsel-stack = { path = "../hirsel-stack" }
 hirsel-tape-format = { path = "../hirsel-tape-format", optional = true }
+hirsel-observation-format = { path = "../hirsel-observation-format", optional = true }
 hirsel-core-layout = { path = "../hirsel-core-layout", features = ["abort-renderer"] }
 libc = { version = "0.2", default-features = false }
 

@@ -1,7 +1,7 @@
 //! Provider-rule oracles: confinement of a derived Dir and effect-free delivery replay.
 use super::*;
-use crate::context;
 use hirsel_rt_kernel::cause;
+use hirsel_rt_kernel::context;
 
 #[test]
 fn cap7_temporary_dir_never_widens_its_parent_authority() {

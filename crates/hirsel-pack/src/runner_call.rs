@@ -3,8 +3,8 @@
 use crate::binding::Adapters;
 use crate::packed_place::{Capture, Entry, PackedError};
 use hirsel_code::Refusal;
-use hirsel_core_rt::run_stop::Execution;
 use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::run_stop::Execution;
 use std::ffi::c_void;
 
 pub use hirsel_core_rt::runner_bindings::{RunnerOperands, WriteOperands};

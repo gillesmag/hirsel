@@ -66,7 +66,7 @@ fn sframe_send_import_replays_without_its_key() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let [first, again] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape

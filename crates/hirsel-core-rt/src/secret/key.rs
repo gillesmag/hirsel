@@ -210,7 +210,7 @@ pub unsafe extern "C" fn hirsel_core_secret_wrap(
             return key_error(KEY_DENIED);
         }
         let len = secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64;
-        if !crate::steps::take_work(context, table::AEAD, &[len], site) {
+        if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[len], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let args = KeyRequest {
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             return key_error(KEY_INVALID);
         };
         let blob = crate::tls::bytes(&*blob);
-        if !crate::steps::take_work(context, table::AEAD, &[blob.len() as u64], site) {
+        if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[blob.len() as u64], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
             return key_error(KEY_DENIED);
         }
         let msg_len = (*msg).len as u64;
-        if !crate::steps::take_work(context, alg.work(), &[msg_len], site) {
+        if !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[msg_len], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         #[cfg(feature = "record")]
@@ -393,7 +393,7 @@ unsafe fn secret_aead(
             }) => return key_capacity(requested, available),
         };
         let units = [(*aad).len as u64, (*bytes).len as u64];
-        if !crate::steps::take_work(context, table::AEAD, &units, site) {
+        if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &units, site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let input = AeadInput {

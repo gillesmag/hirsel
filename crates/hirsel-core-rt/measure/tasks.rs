@@ -1,8 +1,8 @@
 //! Runtime ABI/Rust twins. Built by measure-tasks.py with the same pinned rustc
 //! flags on every dependency; this is not a source-language compiler benchmark.
-use hirsel_core_rt::{channel::*, provider::*, tasks::*};
+use hirsel_core_rt::provider::*;
 use hirsel_rt_kernel::{Context, causes};
-use hirsel_rt_kernel::{provider::*, tasks::*};
+use hirsel_rt_kernel::{channel::*, provider::*, tasks::*};
 use std::{
     io::{Read, Write},
     os::fd::AsRawFd,
@@ -266,7 +266,7 @@ unsafe extern "C" fn root(context: *mut Context, out: *mut u8, input: *mut u8) -
 }
 fn core(p: Operation) -> u64 {
     let mut p = p;
-    let mut context = hirsel_core_rt::context::new(1 << 24);
+    let mut context = hirsel_rt_kernel::context::new(1 << 24);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut out = 0u64;

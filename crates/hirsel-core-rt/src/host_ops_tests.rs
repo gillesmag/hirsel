@@ -1,11 +1,9 @@
-use crate::{
-    abi_host::*,
+use crate::{abi_host::*, provider::*};
+use hirsel_rt_kernel::{Context, cause, entry::Grant, object_abi, process::*, provider::*};
+use hirsel_rt_kernel::{
     abi_tasks::{hirsel_core_cancel, hirsel_core_join, hirsel_core_spawn},
     context,
-    process::*,
-    provider::*,
 };
-use hirsel_rt_kernel::{Context, cause, entry::Grant, object_abi, process::*, provider::*};
 use std::{
     fs::File,
     ptr,
@@ -807,7 +805,7 @@ unsafe extern "C" fn cancel_timer_root(context: *mut Context, _: *mut u8, input:
             0,
         );
         assert!(!spawned.task.is_null());
-        crate::tasks::checkpoint();
+        hirsel_rt_kernel::tasks::checkpoint();
         hirsel_core_cancel(context, spawned.task);
         let joined = hirsel_core_join(context, spawned.task, ptr::null_mut(), 123);
         assert_eq!((joined.kind, joined.status), (2, 0));
@@ -878,7 +876,7 @@ fn os_sleep_parks_worker_runs_peer_and_orders_deadlines() {
     hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let started = Instant::now();
     let status = unsafe {
-        crate::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             &mut context,
             timer_root,
             (&input as *const TimerRoot).cast_mut().cast(),
@@ -916,7 +914,7 @@ fn os_sleep_cancelled_while_blocked_returns_cancelled_promptly() {
     hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let began = Instant::now();
     let status = unsafe {
-        crate::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             &mut context,
             cancel_timer_root,
             (&input as *const TimerRoot).cast_mut().cast(),

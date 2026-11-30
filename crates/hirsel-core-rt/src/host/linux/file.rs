@@ -18,7 +18,7 @@ thread_local! {
 
 pub(crate) fn write_ring() -> io::Result<bool> {
     if hirsel_rt_kernel::unit::untied() {
-        return Ok(crate::units::uses_file_ring());
+        return Ok(hirsel_rt_kernel::units::uses_file_ring());
     }
     TIED.with(|r| r.as_ref().map(Option::is_some).map_err(copy_error))
 }
@@ -32,7 +32,7 @@ fn copy_error(e: &io::Error) -> io::Error {
 
 fn with_ring<T>(f: impl FnOnce(&FileRing) -> io::Result<T>) -> io::Result<T> {
     if hirsel_rt_kernel::unit::untied() {
-        let poller = crate::units::file_poller().ok_or(io::ErrorKind::Unsupported)?;
+        let poller = hirsel_rt_kernel::units::file_poller().ok_or(io::ErrorKind::Unsupported)?;
         // SAFETY: only the running pool unit can obtain its slot poller here.
         return f(unsafe { poller.file_ring() }?);
     }
@@ -51,9 +51,9 @@ pub fn register_file_buffers(buffers: &hirsel_core_net::file_ring::FileBuffers) 
 }
 
 unsafe fn request(ring: &FileRing, entry: io_uring::squeue::Entry) -> io::Result<i32> {
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         // SAFETY: caller holds operands until completion on the unit's slot.
-        return unsafe { crate::units::file_request(entry) };
+        return unsafe { hirsel_rt_kernel::units::file_request(entry) };
     }
     unsafe fn finish(context: *const (), result: i32) {
         // SAFETY: the issuer retains its stack cell until this callback.
@@ -151,14 +151,14 @@ pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io:
 
 /// Close the sole owner of `fd`.
 pub(crate) fn close(fd: RawFd) -> io::Result<()> {
-    if let Some(poller) = crate::units::file_poller()
+    if let Some(poller) = hirsel_rt_kernel::units::file_poller()
         // SAFETY: only the current slot owner has this poller. If setup fails
         // before submission, the caller still owns the fd and closes it below.
         && unsafe { poller.file_ring() }.is_ok()
     {
         let entry = io_uring::opcode::Close::new(io_uring::types::Fd(fd)).build();
         // SAFETY: the entry consumes the sole owned descriptor.
-        unsafe { crate::units::file_request(entry) }?;
+        unsafe { hirsel_rt_kernel::units::file_request(entry) }?;
     } else {
         // SAFETY: consumes the sole owned fd. Linux closes even on EINTR;
         // retrying could close a newly reused descriptor.
@@ -190,7 +190,7 @@ pub(crate) unsafe fn read_part(
         .build();
         // SAFETY: the issuing unit stays parked, with fd and the buffer
         // pinned, until the call's CQE.
-        return Ok(unsafe { crate::units::file_request(entry) }? as isize);
+        return Ok(unsafe { hirsel_rt_kernel::units::file_request(entry) }? as isize);
     }
     // SAFETY: by the contract; the syscall completes before return.
     checked(unsafe {
@@ -216,7 +216,7 @@ pub(crate) fn sync(fd: RawFd, directory: bool, ring: bool) -> io::Result<()> {
             .build();
         // SAFETY: the issuing unit stays parked, with fd held by the
         // provider, until the call's CQE.
-        unsafe { crate::units::file_request(entry) }?;
+        unsafe { hirsel_rt_kernel::units::file_request(entry) }?;
         return Ok(());
     }
     let rc = if directory {

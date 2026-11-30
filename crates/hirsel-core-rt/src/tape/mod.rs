@@ -39,14 +39,15 @@ mod reader;
 pub(crate) mod units;
 mod unix;
 mod verdict;
+use hirsel_rt_kernel::recording::fault::{Divergence, Fault, Mismatch};
+use hirsel_rt_kernel::retention::{RETENTION, Retained};
+use hirsel_rt_kernel::{abi_sites, provider::*, readiness, run_stop::stop_static, tasks, unit};
 use reader::FrameReader;
 pub(crate) use verdict::format_verdict;
 use verdict::{FrameEvidence, IssueEvidence};
 pub(crate) mod writer;
 pub(crate) use dispatch::{exec_rules, narrow_exec, narrow_net, net_rules, owns, source};
 pub use error::{OpenError, Refusal};
-use hirsel_rt_kernel::recording::fault::{Divergence, Fault, Mismatch};
-use hirsel_rt_kernel::run_stop::stop_static;
 pub use hirsel_tape_format as format;
 use schedule::TapeState;
 #[cfg(test)]
@@ -63,8 +64,6 @@ use arguments::canonical;
 use close_replay::{CloseKey, Closes, is_close, replay_close};
 use file::ProviderFile;
 use format::*;
-use hirsel_rt_kernel::provider::*;
-use hirsel_rt_kernel::retention::{RETENTION, Retained};
 use record_delivery::record_out;
 use replay_delivery::{ReadSpace, replay_out};
 use std::{collections::BTreeMap, ptr, sync::Mutex};
@@ -176,7 +175,7 @@ struct Recorder {
 #[derive(Clone, Copy)]
 pub(crate) struct ReplayAbort {
     pub(crate) stderr: i32,
-    pub(crate) sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
+    pub(crate) sources: *const abi_sites::SourceTable,
     pub(crate) diagnose: bool,
 }
 // SAFETY: `sources` is immutable and pinned for the replay process's lifetime.
@@ -232,7 +231,7 @@ struct Live {
     takes: units::Takes,
     /// Record: each TCP socket's and listener's snapshot by ordinal, as a
     /// unit operation that carries it to another unit writes it.
-    sockets: BTreeMap<usize, hirsel_rt_kernel::unit::sockets::Snapshot>,
+    sockets: BTreeMap<usize, unit::sockets::Snapshot>,
 }
 
 /// A Record operation between issue and deliver: deliver runs the inner
@@ -697,7 +696,7 @@ impl Tape {
             Mode::Replay => TapeInput::Replay(unsafe { ReplayInput::open(dir, name)? }),
         };
         let (tape, stored) = unsafe { Self::open_with_startup(revision, input, expect)? };
-        crate::tasks::attach_tape(tape.group());
+        tasks::attach_tape(tape.group());
         Ok((tape, stored.arg))
     }
 
@@ -942,7 +941,7 @@ impl Tape {
         args: Option<Vec<u8>>,
         source: Option<(Provider, u64)>,
     ) -> Result<(Provider, u64, Vec<u8>), Fault> {
-        crate::tasks::before_tape_frame(self.group(), false);
+        tasks::before_tape_frame(self.group(), false);
         let mut s = self.cell.state.lock().unwrap();
         if s.generation != self.generation {
             return Err(refuse(Fault::Ended));
@@ -1017,7 +1016,7 @@ impl Tape {
     /// `Diverged(Outcome)` at the END frame), and nothing after it. Either
     /// way the tape's handles end here.
     pub fn end(self, ending: &Ending) -> Result<(), Fault> {
-        crate::tasks::before_tape_frame(self.group(), true);
+        tasks::before_tape_frame(self.group(), true);
         let result = self.finish(Seal::Explicit(ending));
         std::mem::forget(self);
         match result {
@@ -1030,13 +1029,13 @@ impl Tape {
         self,
         ending: &Ending,
     ) -> Result<Option<(u64, IoError)>, Fault> {
-        crate::tasks::before_tape_frame(self.group(), true);
+        tasks::before_tape_frame(self.group(), true);
         let result = self.finish(Seal::Explicit(ending));
         std::mem::forget(self);
         result
     }
     fn finish(&self, seal: Seal<'_>) -> Result<Option<(u64, IoError)>, Fault> {
-        crate::tasks::detach_tape(self.group());
+        tasks::detach_tape(self.group());
         finish(self.cell, self.generation, seal)
     }
 }
@@ -1245,7 +1244,7 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
     let close = is_close(r.operation)
         && !(r.operation == CLOSE && r.mode == crate::udp_net::record::CLOSE_MODE);
     if !close && schedule::member(cell, generation_of(h)) {
-        crate::tasks::before_commit();
+        tasks::before_commit();
     }
     let key = r as *mut Request as usize;
     let mut s = cell.state.lock().unwrap();
@@ -1275,7 +1274,7 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
     // Dropping a handle does not contribute a scheduling event.
     if !close {
         let position = live.schedule.events;
-        live.commit(task, crate::tasks::group_index);
+        live.commit(task, tasks::group_index);
         live.schedule.last = position;
     }
     if live.mode == Mode::Replay {
@@ -1470,7 +1469,7 @@ unsafe fn replay(
             op,
             SYNC | SYNC_DIR | RESOLVE | CRED_FETCH | UDP_RECV | UDP_SEND
         );
-        if (parks || stream_wait(op) || unix::can_park(op)) && !crate::tasks::has_provider_task() {
+        if (parks || stream_wait(op) || unix::can_park(op)) && !tasks::has_provider_task() {
             if !matches!(rep.peek()?, Frame::Done { gap, task: t, .. }
                 if *t == task && live.schedule.last.checked_add(*gap) == Some(live.schedule.events))
             {
@@ -1480,7 +1479,7 @@ unsafe fn replay(
                 ));
                 return Err(rep.diverged(Mismatch::Schedule));
             }
-            hirsel_rt_kernel::readiness::hirsel_core_ready(token);
+            readiness::hirsel_core_ready(token);
         }
         return Ok(pending());
     };

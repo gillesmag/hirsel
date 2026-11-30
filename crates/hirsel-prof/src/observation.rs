@@ -636,7 +636,7 @@ mod tests {
         let exact_path = dir.path().join("exact.observations");
         std::fs::write(
             &exact_path,
-            hirsel_core_rt::prof_testing::mapping_stream(RECORD_BYTES * 2, &[&exact_payload]),
+            hirsel_rt_kernel::prof::testing::mapping_stream(RECORD_BYTES * 2, &[&exact_payload]),
         )
         .unwrap();
         let exact = Observation::read(&exact_path).unwrap();
@@ -651,7 +651,7 @@ mod tests {
         let over_path = dir.path().join("over.observations");
         std::fs::write(
             &over_path,
-            hirsel_core_rt::prof_testing::mapping_stream(RECORD_BYTES * 2, &[&over_payload]),
+            hirsel_rt_kernel::prof::testing::mapping_stream(RECORD_BYTES * 2, &[&over_payload]),
         )
         .unwrap();
         let over = Observation::read(&over_path).unwrap();

@@ -5,6 +5,7 @@ use super::*;
 use crate::tls_server::{
     hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_server_name,
 };
+use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
 
 macro_rules! fixtures {

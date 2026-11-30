@@ -64,7 +64,7 @@ pub(super) unsafe fn start(
         match unsafe { open(context, stream, run, abort) } {
             Ok(ready) => {
                 // SAFETY: forwarded.
-                unsafe { crate::units_lang::replay::start_helper(context, ready) }
+                unsafe { hirsel_rt_kernel::units_lang::replay::start_helper(context, ready) }
             }
             Err(Opened::Verdict(line)) => verdicts::ended(&unit, Some(line)),
             Err(Opened::Refused(why)) => refuse(abort, why),

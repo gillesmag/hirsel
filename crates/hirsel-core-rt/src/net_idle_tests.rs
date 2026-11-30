@@ -64,7 +64,7 @@ unsafe extern "C" fn short_wake_reader(context: *mut Context, _: *mut u8, input:
 }
 
 unsafe extern "C" fn short_wake_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    use crate::tasks::*;
+    use hirsel_rt_kernel::tasks::*;
     // SAFETY: run_root pins the scenario through this body.
     unsafe {
         let mut child_input = input.cast::<*mut ShortWakeScenario>().read();
@@ -122,7 +122,7 @@ unsafe fn short_wake_law(context: *mut Context) {
         });
         let mut input = &raw mut scenario;
         hirsel_rt_kernel::causes::task_start(&mut *context).unwrap();
-        let failed = crate::tasks::run_root(
+        let failed = hirsel_rt_kernel::tasks::run_root(
             context,
             short_wake_root,
             (&raw mut input).cast(),

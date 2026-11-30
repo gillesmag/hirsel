@@ -209,7 +209,8 @@ pub fn call_via_bind() -> Big {
 
             // Bind the process-lifetime observer, then call it via a CodeSlot.
             let desc = (&raw const **observer).cast();
-            let obs_code_word = unsafe { hirsel_core_rt::code::hirsel_core_code_bind(desc) }.addr();
+            let obs_code_word =
+                unsafe { hirsel_rt_kernel::code::hirsel_core_code_bind(desc) }.addr();
             assert_eq!(obs_code_word, desc.addr() | 1);
             let mut slot_out = MaybeUninit::<[u64; 4]>::uninit();
             let st = unsafe { slot_fn(ctx, slot_out.as_mut_ptr(), loader_id, &obs_code_word) };
@@ -251,7 +252,7 @@ pub fn call_via_bind() -> Big {
                 "{backend:?}: loaded descriptor code word"
             );
             let sum_handle =
-                unsafe { hirsel_core_rt::code::hirsel_core_code_bind(sum_desc.cast()) };
+                unsafe { hirsel_rt_kernel::code::hirsel_core_code_bind(sum_desc.cast()) };
             assert!(!sum_handle.is_null());
             let sum_code_word = sum_handle.addr();
             assert_eq!(
@@ -260,7 +261,7 @@ pub fn call_via_bind() -> Big {
                 "{backend:?}: loaded handle is counted"
             );
             let st3 = unsafe { probe_fn(ctx, loaded_out.as_mut_ptr(), &sum_code_word) };
-            unsafe { hirsel_core_rt::code::hirsel_core_code_drop(sum_handle) };
+            unsafe { hirsel_rt_kernel::code::hirsel_core_code_drop(sum_handle) };
             assert_eq!(st3, 0, "{backend:?}: probe_overlap loaded callee failed");
             assert_eq!(unsafe { loaded_out.assume_init() }, [22, 44, 66, 88]);
 
@@ -328,7 +329,7 @@ pub fn roundtrip(value: u64) -> u64 {
 
 #[test]
 fn returned_code_owns_the_callback_after_factory_retirement() {
-    use hirsel_core_rt::code::hirsel_core_code_bind;
+    use hirsel_rt_kernel::code::hirsel_core_code_bind;
     type Relay = unsafe extern "C" fn(*mut Context, *mut usize, *mut usize) -> u8;
     type Consume = unsafe extern "C" fn(*mut Context, *mut u64, *mut usize) -> u8;
     let _alone = alone();

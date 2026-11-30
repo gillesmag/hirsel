@@ -215,7 +215,7 @@ impl Live {
     /// A unit operation's commit, as a host operation's.
     fn unit_commit(&mut self, task: u64) {
         let position = self.schedule.events;
-        self.commit(task, crate::tasks::group_index);
+        self.commit(task, hirsel_rt_kernel::tasks::group_index);
         self.schedule.last = position;
     }
 
@@ -271,7 +271,7 @@ pub(crate) fn current_stream() -> u32 {
 /// The running unit's stream and its next seal (or unwrap) ordinal, counted
 /// in record and replay alike, so a replay designates as its recording did.
 pub(crate) fn next_designation(unwrap: bool) -> (u32, u64) {
-    crate::tasks::provider_group()
+    hirsel_rt_kernel::tasks::provider_group()
         .and_then(|group| {
             group.with(|live| {
                 let stream = stream(live);
@@ -510,7 +510,7 @@ fn layout(conn: usize) -> Option<(u64, Vec<[u64; 4]>)> {
 /// there, then `cap`, room `b`, the item's logical size, its flat bytes and
 /// its owner rows, from which a replay builds the client's stand-in.
 pub(super) fn client_snapshot(word: u64, ordinal: u64) -> Result<Vec<u8>, &'static str> {
-    let conn = crate::units_lang::takes::client_conn(word);
+    let conn = hirsel_rt_kernel::units_lang::takes::client_conn(word);
     conns(|c| {
         let e = c.get(&conn).ok_or(UNNAMED)?;
         let mut out = vec![0];
@@ -720,7 +720,7 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
             ..
         } if group.is_some() => unsafe {
             item_grants(
-                crate::tasks::current_context(),
+                hirsel_rt_kernel::tasks::current_context(),
                 files,
                 conn,
                 flat,

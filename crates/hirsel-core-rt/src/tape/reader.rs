@@ -35,13 +35,13 @@ impl FrameReader {
     }
 
     fn take_block_storage(blocks: &mut StreamBlocks) {
-        if let Some(memory) = crate::units::memory() {
+        if let Some(memory) = hirsel_rt_kernel::units::memory() {
             blocks.swap_buffer(&mut memory.take_tape_buffer());
         }
     }
 
     fn keep_block_storage(&mut self) {
-        if let Some(memory) = crate::units::memory() {
+        if let Some(memory) = hirsel_rt_kernel::units::memory() {
             let mut bytes = Vec::new();
             self.blocks.swap_buffer(&mut bytes);
             memory.put_tape_buffer(bytes);

@@ -8,8 +8,8 @@
 //! as a `TAKE`, and so is every take that got something: a replay reads no
 //! socket.
 use super::*;
-use crate::channel::Channel;
 use hirsel_core_net::SharedTaken;
+use hirsel_rt_kernel::channel::Channel;
 #[cfg(feature = "record")]
 use hirsel_rt_kernel::recording::group::Group;
 use hirsel_rt_kernel::tasks::shared_receives::SharedReceives;
@@ -49,7 +49,7 @@ pub(crate) struct Sets(Vec<Option<Box<Set>>>);
 /// The running task's run's sets, made at its first shared receive; null
 /// outside a task.
 fn sets() -> *mut Sets {
-    let slot = crate::tasks::shared_receives();
+    let slot = hirsel_rt_kernel::tasks::shared_receives();
     if slot.is_null() {
         return std::ptr::null_mut();
     }
@@ -65,7 +65,7 @@ impl SharedReceives for Sets {
             // SAFETY: the set holds a sender, which pins the channel.
             set.armed
                 && set.members.values().any(|member| member.done.is_none())
-                && unsafe { crate::channel::open(set.channel) }
+                && unsafe { hirsel_rt_kernel::channel::open(set.channel) }
         })
     }
 
@@ -82,7 +82,7 @@ impl SharedReceives for Sets {
                 // SAFETY: as for a live publication.
                 let delivered = set.is_some_and(|set| unsafe {
                     set.armed = false;
-                    crate::channel::deliver_note(set.channel, set.note)
+                    hirsel_rt_kernel::channel::deliver_note(set.channel, set.note)
                 });
                 if !delivered {
                     shared::mismatch(group, &frame, "a wake of no shared receive with room");
@@ -98,7 +98,7 @@ impl SharedReceives for Sets {
             unsafe {
                 if set.armed
                     && (*set.files).sockets.shared_pending(set.reactor)
-                    && crate::channel::deliver_note(set.channel, set.note)
+                    && hirsel_rt_kernel::channel::deliver_note(set.channel, set.note)
                 {
                     set.armed = false;
                     published = true;
@@ -134,7 +134,7 @@ unsafe fn set_of(key: u64) -> &'static mut Set {
 unsafe fn source(files: *mut host_file::Files, carrier: u64) -> Option<u64> {
     #[cfg(feature = "record")]
     {
-        if crate::tasks::current_group().is_some_and(|group| group.replaying()) {
+        if hirsel_rt_kernel::tasks::current_group().is_some_and(|group| group.replaying()) {
             return None;
         }
         // SAFETY: the run pins its files.
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
         let set = Set {
             files,
             reactor: (*files).sockets.shared_open(),
-            channel: crate::channel::hirsel_core_channel_sender(channel),
+            channel: hirsel_rt_kernel::channel::hirsel_core_channel_sender(channel),
             note,
             armed: true,
             members: BTreeMap::new(),
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_add(
                 hirsel_core_socket_drop(context, half);
                 return crate::os_net::error(e.raw_os_error().unwrap_or(libc::EIO));
             }
-            crate::tasks::attach_net(&raw mut (*files).sockets, poller);
+            hirsel_rt_kernel::tasks::attach_net(&raw mut (*files).sockets, poller);
         }
         set.members.insert(
             name,
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_take(
         }
         let out = std::slice::from_raw_parts_mut(buffer.data.add(buffer.len), room);
         #[cfg(feature = "record")]
-        let group = crate::tasks::current_group();
+        let group = hirsel_rt_kernel::tasks::current_group();
         // Each take is an in-operation take point, whatever it finds.
         #[cfg(feature = "record")]
         Group::reach(group);
@@ -396,6 +396,6 @@ pub(crate) unsafe fn drop_shared(key: u64) {
             release(set.files, member.carrier);
         }
         (*set.files).sockets.shared_close(set.reactor);
-        crate::channel::hirsel_core_sender_drop(set.channel);
+        hirsel_rt_kernel::channel::hirsel_core_sender_drop(set.channel);
     }
 }

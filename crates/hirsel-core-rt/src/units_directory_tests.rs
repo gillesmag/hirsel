@@ -1,5 +1,16 @@
-use super::super::plan::{HostEnvelope, ReactorChoice};
 use super::*;
+use hirsel_rt_kernel::units::LIVE;
+use hirsel_rt_kernel::units::current;
+use hirsel_rt_kernel::units::directory::SpawnErr;
+use hirsel_rt_kernel::units::directory::spawn_job;
+use hirsel_rt_kernel::units::here;
+use hirsel_rt_kernel::units::launch;
+use hirsel_rt_kernel::units::park;
+use hirsel_rt_kernel::units::plan::UntiedPlan;
+use hirsel_rt_kernel::units::wake;
+use hirsel_rt_kernel::{host::envelope::HostEnvelope, units::plan::ReactorChoice};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
 
 const CAPACITY: &str = "HIRSEL_TEST_UNIT_DIRECTORY_CAPACITY";
@@ -66,7 +77,7 @@ fn run_directory_case() {
             let remain = remain.clone();
             let highest = highest.clone();
             assert!(
-                spawn_job(crate::units::one_turn(move || {
+                spawn_job(hirsel_rt_kernel::units::one_turn(move || {
                     highest.fetch_max(current(), Ordering::Relaxed);
                     if remain.fetch_sub(1, Ordering::AcqRel) == 1 {
                         hirsel_rt_kernel::unit::wake_key(owner);
@@ -76,7 +87,7 @@ fn run_directory_case() {
             );
         }
         assert!(matches!(
-            spawn_job(crate::units::one_turn(|| panic!("the refused helper ran"))),
+            spawn_job(hirsel_rt_kernel::units::one_turn(|| panic!("the refused helper ran"))),
             Err(SpawnErr::Exhausted { live, max_units, physical })
                 if live == capacity as usize && max_units == capacity && physical == (capacity == 64)
         ));
@@ -94,7 +105,7 @@ fn run_directory_case() {
         unsafe impl Send for Pinned {}
         let pinned = Pinned(&reply);
         assert!(
-            spawn_job(crate::units::one_turn(move || {
+            spawn_job(hirsel_rt_kernel::units::one_turn(move || {
                 let pinned = pinned;
                 assert!(current() < capacity);
                 // SAFETY: the root awaits this sole completion.

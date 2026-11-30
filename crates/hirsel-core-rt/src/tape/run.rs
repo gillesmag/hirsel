@@ -612,7 +612,7 @@ unsafe fn run_recording<const UNITS: bool>(
         let _laws = crate::law::Run::start(sources);
         if let Some((path, mode, unit)) = pinned_replay(&*input) {
             #[cfg(feature = "prof")]
-            let _profile = crate::prof::Run::start_replay();
+            let _profile = hirsel_rt_kernel::prof::Run::start_replay();
             return on_pool(UNITS, input, &|input| {
                 run_taped(
                     input,
@@ -648,7 +648,7 @@ unsafe fn run_recording<const UNITS: bool>(
             },
         };
         #[cfg(feature = "prof")]
-        let _profile = crate::prof::Run::start();
+        let _profile = hirsel_rt_kernel::prof::Run::start();
         super::writer::start();
         // Each helper unit's recorder writes its own stream of this file.
         let status = on_pool(UNITS, input, &|input| {
@@ -696,7 +696,7 @@ pub unsafe extern "C" fn hirsel_core_os_replay(
     spawns: *const u64,
 ) -> u8 {
     #[cfg(feature = "prof")]
-    let _profile = crate::prof::Run::start_replay();
+    let _profile = hirsel_rt_kernel::prof::Run::start_replay();
     // SAFETY: every pointer is a borrowed generated startup operand.
     unsafe {
         identities::install(descriptors);

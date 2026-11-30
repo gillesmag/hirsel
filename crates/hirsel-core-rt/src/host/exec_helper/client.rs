@@ -3,9 +3,9 @@
 use super::spawn::{self, Started};
 use super::wire::{self, Fields, Frame, Inbox};
 use crate::host::exec::{Signal, SpawnError, SpawnInput, Termination};
-use crate::run_stop::Execution;
-use crate::tasks::Outside;
+use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::run_stop::Stop;
+use hirsel_rt_kernel::tasks::Outside;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::io;
@@ -131,7 +131,9 @@ impl Helper {
     }
 
     pub(super) fn spawn(&self, input: SpawnInput) -> Result<(Pipes, Proc), SpawnError> {
-        crate::units::off_slot(crate::units::HostCall::Bounded, || self.spawn_now(input))
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
+            self.spawn_now(input)
+        })
     }
 
     fn spawn_now(&self, input: SpawnInput) -> Result<(Pipes, Proc), SpawnError> {

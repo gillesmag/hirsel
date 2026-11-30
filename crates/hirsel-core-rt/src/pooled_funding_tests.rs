@@ -41,7 +41,7 @@ fn pooled_siblings_refund_only_the_original_unit_across_migration_and_retirement
             let first = pool.clone();
             let (parked, cell, zero) = std::thread::spawn(move || {
                 // SAFETY: worker A has exclusive custody until unbinding below.
-                let mut root = unsafe { first.root(128, &crate::limit::OPERATIONS) };
+                let mut root = unsafe { first.root(128, &hirsel_rt_kernel::limit::OPERATIONS) };
                 root.native();
                 if nested {
                     root.enter(64).unwrap();
@@ -61,7 +61,7 @@ fn pooled_siblings_refund_only_the_original_unit_across_migration_and_retirement
             let second = pool.clone();
             std::thread::spawn(move || {
                 // SAFETY: worker B owns this fresh root through its final drop.
-                let root = unsafe { second.root(128, &crate::limit::OPERATIONS) };
+                let root = unsafe { second.root(128, &hirsel_rt_kernel::limit::OPERATIONS) };
                 root.bind();
                 let payer = unsafe { root.unit_charge(19).unwrap() };
                 assert!(cell.take_charge(payer).is_none());
@@ -92,7 +92,7 @@ fn pooled_pages_survive_their_spawner_and_reclaim_every_vacancy() {
     // More than two full pages, regardless of the host's Domain layout.
     for i in 0..385 {
         // SAFETY: the test owns each distinct Unit until its root retires.
-        let root = unsafe { pool.root(997, &crate::limit::OPERATIONS) };
+        let root = unsafe { pool.root(997, &hirsel_rt_kernel::limit::OPERATIONS) };
         let bytes = i + 1;
         let payer = unsafe { root.unit_charge(bytes).unwrap() };
         charges.push(ChargeCell::new(Charge::new(payer, bytes)));
@@ -118,7 +118,7 @@ fn unit_take_releases_the_retired_payers_last_page() {
     let pool = Arc::new(DomainPool::default());
     let observer = Arc::downgrade(&pool);
     // SAFETY: this worker owns both the Unit and its original connection charge.
-    let root = unsafe { pool.root(128, &crate::limit::OPERATIONS) };
+    let root = unsafe { pool.root(128, &hirsel_rt_kernel::limit::OPERATIONS) };
     let payer = unsafe { root.unit_charge(23).unwrap() };
     drop((root, pool));
     assert!(observer.upgrade().is_some());
@@ -155,7 +155,7 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
     let owner = CauseData::new(b"park", &sites).unwrap();
     for nested in [false, true] {
         for abandon in [false, true] {
-            let mut context = crate::context::new(4096);
+            let mut context = hirsel_rt_kernel::context::new(4096);
             context.current.native();
             let original = context.current.clone();
             causes::task_start(&mut context).unwrap();
@@ -169,7 +169,7 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
             context.host_files = HostFiles::Helper(&abi.files);
             // SAFETY: no guest runs and the file slot stays pinned in abi.
             unsafe {
-                context.share_heap(crate::task_heap::new_heap());
+                context.share_heap(hirsel_rt_kernel::task_heap::executing::new_heap());
                 context.detach_shared_heap();
                 abi.park(context);
             }

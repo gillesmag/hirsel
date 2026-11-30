@@ -1,19 +1,19 @@
 //! Rust fixture for the C `-Wl,--wrap=exit,--wrap=_exit,--wrap=mprotect,--wrap=munmap,--wrap=malloc`
 //! fault harness (Slice 2s laws). Links against the embed-slot `hirsel-core-rt`
 //! (`features = []`).
-use hirsel_core_rt::channel::hirsel_core_channel_new;
-use hirsel_core_rt::channel::hirsel_core_receive;
-use hirsel_core_rt::counted;
 use hirsel_core_rt::isa;
-use hirsel_core_rt::run_stop::Execution;
-use hirsel_core_rt::run_stop::run_contained_worker;
-use hirsel_core_rt::steps;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::allocator::try_allocate_raw;
 use hirsel_rt_kernel::block::Block;
+use hirsel_rt_kernel::channel::hirsel_core_channel_new;
+use hirsel_rt_kernel::channel::hirsel_core_receive;
+use hirsel_rt_kernel::counted;
 use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::run_stop::Execution;
+use hirsel_rt_kernel::run_stop::run_contained_worker;
+use hirsel_rt_kernel::steps;
 use hirsel_rt_kernel::steps::EMBED_QUANTUM;
 use hirsel_rt_kernel::tasks::layout::ValueLayout;
 use hirsel_rt_kernel::worker_fault::{RUNTIME_ROOM, room};

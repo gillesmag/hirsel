@@ -39,7 +39,7 @@ unsafe fn wait(n: &mut NetworkRequest, key: u64, write: bool, token: u64) -> Res
         if let Err(e) = sockets.arm(key, write, token) {
             return Err(error(e.raw_os_error().unwrap_or(libc::EIO)));
         }
-        crate::tasks::attach_net(n.sockets, sockets.poller().unwrap());
+        hirsel_rt_kernel::tasks::attach_net(n.sockets, sockets.poller().unwrap());
         Ok(Step {
             kind: STEP_PENDING,
             deadline_ns: due.host().unwrap_or(0),
@@ -123,9 +123,10 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
             };
             let chain = std::mem::take(&mut state.chain);
             let alpn = std::mem::take(&mut state.alpn);
-            let started = crate::units::off_slot(crate::units::HostCall::Bounded, move || {
-                server::start(fd, *accepted, chain, &document[..], alpn)
-            });
+            let started = hirsel_rt_kernel::units::off_slot(
+                hirsel_rt_kernel::units::HostCall::Bounded,
+                move || server::start(fd, *accepted, chain, &document[..], alpn),
+            );
             match started {
                 Ok(handshake) => state.handshake = Some(handshake),
                 Err(outcome) => return accept_finish(tls, key, outcome),

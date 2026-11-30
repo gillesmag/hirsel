@@ -255,9 +255,9 @@ pub(crate) fn private_bind(fd: BorrowedFd<'_>, parent: OwnedFd, name: &str) -> R
         let fd = unsafe { BorrowedFd::borrow_raw(fd) };
         hirsel_core_net::unix::bind_in(fd, parent.as_fd(), &leaf).map_err(host)
     };
-    if crate::units::in_unit() {
+    if hirsel_rt_kernel::units::in_unit() {
         // Its own transient thread, since the bind changes that thread's cwd.
-        crate::units::off_slot(crate::units::HostCall::PeerWait, bind)
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::PeerWait, bind)
     } else {
         std::thread::scope(|scope| {
             std::thread::Builder::new()

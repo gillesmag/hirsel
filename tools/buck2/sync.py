@@ -825,7 +825,7 @@ def generate(out_root: pathlib.Path, parts=tuple(generated.PARTS)) -> dict[str, 
     product_inputs = generated.Reads(ROOT)
     slots = archive_slots(product_inputs)
     runtime_features = [slot["features"] for slot in slots.values()]
-    runtime_features.extend([["standalone", "allocation-count"], *NATIVE_RUNTIME_FIXTURES.values()])
+    runtime_features.extend([["standalone", "allocation-count"], ["record"], *NATIVE_RUNTIME_FIXTURES.values()])
     env = rust_environment.environment(ROOT)
     cargo_home = rust_environment.cargo_home(ROOT, env)
     with tempfile.TemporaryDirectory(prefix="hirsel-sync-cargo-") as temporary:

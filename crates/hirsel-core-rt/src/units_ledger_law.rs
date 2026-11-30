@@ -526,7 +526,7 @@ fn replay(sc: &Scenario) -> Option<String> {
             i = k;
             if let Some(lim) = l.strip_prefix("root ") {
                 let mut r = Box::new(UnitCtx::root(|| {
-                    crate::limit::Scheduler::root(lim.parse().unwrap())
+                    hirsel_rt_kernel::limit::Scheduler::root(lim.parse().unwrap())
                 }));
                 r.hook();
                 run.by_label.insert("U0".into(), 0);

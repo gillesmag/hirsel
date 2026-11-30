@@ -1,5 +1,5 @@
 use hirsel_core_layout::charge;
-use hirsel_core_rt::counted;
+use hirsel_rt_kernel::counted;
 use hirsel_rt_kernel::{Context, block::Block, region::Region};
 use std::{hint::black_box, ptr, rc::Rc};
 
@@ -15,7 +15,7 @@ unsafe fn release(node: ptr::NonNull<u8>) {
 }
 
 fn allocation<const N: usize>(runtime: bool) -> u64 {
-    let ctx = hirsel_core_rt::context::new(u64::MAX);
+    let ctx = hirsel_rt_kernel::context::new(u64::MAX);
     let mut sum = 0;
     for i in 0..COUNT {
         if runtime {
@@ -59,8 +59,8 @@ fn matched_allocation<
     const CURRENT: bool,
     const DIFFERENT: bool,
 >() -> u64 {
-    let ctx = hirsel_core_rt::context::new(u64::MAX);
-    let origin = hirsel_core_rt::context::new(u64::MAX);
+    let ctx = hirsel_rt_kernel::context::new(u64::MAX);
+    let origin = hirsel_rt_kernel::context::new(u64::MAX);
     let paid = if DIFFERENT { &origin } else { &ctx };
     let mut sum = 0;
     for i in 0..COUNT {
@@ -117,7 +117,7 @@ unsafe fn field<T>(base: *mut u8, offset: usize) -> *mut T {
 #[inline(never)]
 fn emitted_region() -> u64 {
     use hirsel_core_layout::abi_layout::*;
-    let ctx = hirsel_core_rt::context::new(u64::MAX);
+    let ctx = hirsel_rt_kernel::context::new(u64::MAX);
     let mut region = Region::open(&ctx);
     let mut sum = 0;
     for i in 0..COUNT {
@@ -188,7 +188,7 @@ fn allocation_mode<const N: usize>(mode: &str) -> u64 {
 
 #[inline(never)]
 fn emitted_growth() -> u64 {
-    let ctx = hirsel_core_rt::context::new(u64::MAX);
+    let ctx = hirsel_rt_kernel::context::new(u64::MAX);
     let mut data: *mut u64 = ptr::null_mut();
     let mut len = 0usize;
     let mut capacity = 0usize;
@@ -281,7 +281,7 @@ fn matched_growth() -> u64 {
 
 #[inline(never)]
 fn wrapped_growth() -> u64 {
-    let ctx = hirsel_core_rt::context::new(u64::MAX);
+    let ctx = hirsel_rt_kernel::context::new(u64::MAX);
     let mut storage: Option<Block> = None;
     let mut capacity = 0;
     for i in 0..COUNT {
@@ -333,7 +333,7 @@ fn wrapped_growth() -> u64 {
 fn region(runtime: bool) -> u64 {
     let mut sum = 0;
     if runtime {
-        let ctx = hirsel_core_rt::context::new(u64::MAX);
+        let ctx = hirsel_rt_kernel::context::new(u64::MAX);
         let mut region = Region::open(&ctx);
         for i in 0..COUNT {
             let p = region.allocate(&ctx, 8, 8, Some(8)).unwrap();
@@ -364,7 +364,7 @@ fn region(runtime: bool) -> u64 {
 
 fn counted(runtime: bool) -> u64 {
     if runtime {
-        let ctx = hirsel_core_rt::context::new(64);
+        let ctx = hirsel_rt_kernel::context::new(64);
         let node = Block::new(&ctx, Some(16), 16, 8).unwrap().into_raw();
         // SAFETY: the fixture owns an initialized immutable u64 and exact holders.
         unsafe {
@@ -418,7 +418,7 @@ fn scoped_allocation(ctx: &mut Context) {
 
 #[inline(never)]
 fn material_scope<const BOUND: bool, const ALLOCATE: bool, const C_ABI: bool>() -> u64 {
-    let mut ctx = hirsel_core_rt::context::new(if BOUND { 1024 } else { 64 });
+    let mut ctx = hirsel_rt_kernel::context::new(if BOUND { 1024 } else { 64 });
     let mut sum = 0;
     for _ in 0..COUNT {
         let bytes = black_box(64);
@@ -426,7 +426,7 @@ fn material_scope<const BOUND: bool, const ALLOCATE: bool, const C_ABI: bool>() 
             if C_ABI {
                 // SAFETY: the benchmark owns its live native context and matching exit.
                 let admitted =
-                    unsafe { hirsel_core_rt::abi::hirsel_core_limit_enter(&mut ctx, bytes) };
+                    unsafe { hirsel_rt_kernel::abi::hirsel_core_limit_enter(&mut ctx, bytes) };
                 assert!(!admitted.pointer.is_null());
             } else {
                 ctx.limit_enter(bytes).unwrap();
@@ -464,7 +464,7 @@ fn limits(mode: &str) -> u64 {
     } else if mode == "full" {
         material_scope::<true, false, false>()
     } else if mode == "runtime" {
-        let ctx = hirsel_core_rt::context::new(1024);
+        let ctx = hirsel_rt_kernel::context::new(1024);
         let mut sum = 0;
         for _ in 0..COUNT {
             // SAFETY: no operation in this statically empty body can retain a

@@ -154,7 +154,7 @@ impl Call {
                     output.data.cast::<u64>().add(output.len).write(handle);
                     output.len += 1;
                 }
-                crate::tasks::attach_net(&mut files.sockets, poller);
+                hirsel_rt_kernel::tasks::attach_net(&mut files.sockets, poller);
                 return Outcome::default();
             }
             let pool = match ReceivePool::new(self.options) {
@@ -199,7 +199,7 @@ impl Call {
         // SAFETY: the current request exclusively owns both typed output carriers.
         let (bytes, packets) = unsafe { (&mut *self.bytes, &mut *self.packets) };
         let poller = sockets.udp_poller()?;
-        crate::tasks::attach_net(sockets, poller.clone());
+        hirsel_rt_kernel::tasks::attach_net(sockets, poller.clone());
         let mut budget = poller.udp_turn_budget();
         let mut n = 0;
         while packets.len < packets.capacity {

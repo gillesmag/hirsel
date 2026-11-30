@@ -253,7 +253,7 @@ fn closed_generic_registration_keys() {
             let installed = loader.image(&bytes, true).unwrap();
             let ptr = installed.descriptor(&entry.identity).unwrap();
             // SAFETY: installed owns the validated descriptor for this call.
-            assert!(unsafe { hirsel_core_rt::code::hirsel_core_code_bind(ptr) }.is_null());
+            assert!(unsafe { hirsel_rt_kernel::code::hirsel_core_code_bind(ptr) }.is_null());
             assert!(matches!(
                 loader.load_entry_raw(&bytes, &entry.identity, &entry.signature, entry.waits, true),
                 Err(hirsel_code::Refusal::NoEntry)
@@ -297,10 +297,10 @@ fn mixed_place_registration_uses_its_activation_budget() {
         );
         return;
     }
-    hirsel_core_rt::HostPool::scope(2, 128 << 20, exercise_mixed_place).unwrap();
+    hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, exercise_mixed_place).unwrap();
 }
 
-fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
+fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
     let _alone = alone();
     let root = hirsel_core_driver::ExportSelection::plain(
         DefPath::from_full("local/mixed@1/main/place").unwrap(),

@@ -1,5 +1,6 @@
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 
 #[test]
 fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {

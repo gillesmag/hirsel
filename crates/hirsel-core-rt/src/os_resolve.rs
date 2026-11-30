@@ -4,7 +4,6 @@ use crate::{
     os_net::{Operations, signal},
     provider::*,
     resolve::{ResolveRequest, append, spare},
-    tasks::Outside,
 };
 use hirsel_core_net::{
     Name,
@@ -12,6 +11,7 @@ use hirsel_core_net::{
 };
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::tasks::Outside;
 use std::{
     os::fd::OwnedFd,
     sync::{Arc, Mutex},
@@ -75,7 +75,11 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         // SAFETY: submission is synchronous, does not yield, and the helper
         // receives owned data. Spawn on the host stack, like file sync.
         let outcome = unsafe {
-            crate::tasks::host_operation((&raw mut submit).cast(), request, submit_on_stack)
+            hirsel_rt_kernel::tasks::host_operation(
+                (&raw mut submit).cast(),
+                request,
+                submit_on_stack,
+            )
         };
         if outcome.error != IoError::OK {
             return done(outcome);

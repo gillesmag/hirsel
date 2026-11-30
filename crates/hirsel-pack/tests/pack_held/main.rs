@@ -726,7 +726,8 @@ fn latest_keeps_root_recipe_until_last_handle_drop() {
 
 #[test]
 fn parked_worker_releases_dropped_slot_image() {
-    use hirsel_core_rt::{code, entry, host_ops, os, provider};
+    use hirsel_core_rt::{entry, host_ops, os, provider};
+    use hirsel_rt_kernel::code;
     let _alone = alone();
     let (loader, pool) = primary_loader();
     let module = compile_pack_module(

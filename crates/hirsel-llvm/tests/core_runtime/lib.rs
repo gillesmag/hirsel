@@ -27,11 +27,11 @@ pub unsafe extern "C" fn hirsel_core_test_run_available(
 // Keep the actual native runtime entry points in this staticlib.
 #[used]
 static CONTEXT: extern "C" fn(u64) -> *mut hirsel_rt_kernel::Context =
-    hirsel_core_rt::abi::hirsel_core_context_new;
+    hirsel_rt_kernel::abi::hirsel_core_context_new;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_test_context_new(bytes: u64) -> *mut hirsel_rt_kernel::Context {
-    let mut context = hirsel_core_rt::context::new(288);
+    let mut context = hirsel_rt_kernel::context::new(288);
     hirsel_rt_kernel::causes::task_start(&mut context).expect("fixture startup allowance");
     // Keep the payer domain registered by task_start while exposing the
     // requested fixture allowance, including u64::MAX rows.
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn hirsel_core_test_run(
 ) -> u8 {
     // SAFETY: the fixture supplies the exact initialized input/result carriers.
     unsafe {
-        hirsel_core_rt::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             context,
             body,
             input,
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn hirsel_core_test_run_events(
 ) -> u8 {
     // SAFETY: the caller supplies initialized carriers and a bounded recorder.
     unsafe {
-        hirsel_core_rt::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             context,
             body,
             input,
@@ -175,9 +175,9 @@ pub unsafe extern "C" fn hirsel_core_test_reset_limit(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_observe_begin(
     context: *const hirsel_rt_kernel::Context,
-) -> *mut hirsel_core_rt::peak::Run {
+) -> *mut hirsel_rt_kernel::peak::Run {
     // SAFETY: fixture pins its root for the whole observation.
-    Box::into_raw(Box::new(hirsel_core_rt::peak::Run::start_test_interval(
+    Box::into_raw(Box::new(hirsel_rt_kernel::peak::Run::start_test_interval(
         unsafe { &*context },
     )))
 }
@@ -185,11 +185,11 @@ pub unsafe extern "C" fn hirsel_core_test_observe_begin(
 /// Observation is the live unique result of test_observe_begin on this worker.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_observe_end(
-    observation: *mut hirsel_core_rt::peak::Run,
+    observation: *mut hirsel_rt_kernel::peak::Run,
 ) -> u64 {
     // SAFETY: fixture ends and consumes exactly its own guard.
     drop(unsafe { Box::from_raw(observation) });
-    hirsel_core_rt::abi::hirsel_core_peak_charge()
+    hirsel_rt_kernel::abi::hirsel_core_peak_charge()
 }
 
 /// # Safety

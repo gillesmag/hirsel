@@ -9,6 +9,7 @@ use crate::{
     },
     tasks_tests::{layout, value},
 };
+use hirsel_rt_kernel::tasks::channel_deadline_registered;
 use hirsel_rt_kernel::{
     entry::Grant,
     object_abi,

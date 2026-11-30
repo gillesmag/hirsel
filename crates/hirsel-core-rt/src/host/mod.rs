@@ -18,7 +18,7 @@ pub(crate) fn embed_exec(
     _: &[hirsel_core_net::exec::Request],
     _: &[u8],
     _: u32,
-    _: &std::sync::Arc<crate::run_stop::Execution>,
+    _: &std::sync::Arc<hirsel_rt_kernel::run_stop::Execution>,
 ) -> Result<Box<[crate::exec::Grant]>, String> {
     Ok(Box::default())
 }
@@ -52,7 +52,7 @@ pub(crate) fn write_ring() -> std::io::Result<bool> {
     #[cfg(target_os = "linux")]
     return linux::file::write_ring();
     #[cfg(target_vendor = "apple")]
-    Ok(crate::units::uses_file_ring())
+    Ok(hirsel_rt_kernel::units::uses_file_ring())
 }
 #[cfg(target_vendor = "apple")]
 use darwin as provider;

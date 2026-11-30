@@ -15,7 +15,7 @@ pub(super) static SERVERS: Waits = Mutex::new(BTreeMap::new());
 
 /// Register the running task's wait `token` on cell `state`.
 pub(super) fn register(waits: &Waits, token: u64, state: *mut u8) {
-    lock(waits).insert(token, (state.addr(), crate::tasks::run_tag()));
+    lock(waits).insert(token, (state.addr(), hirsel_rt_kernel::tasks::run_tag()));
 }
 
 use hirsel_rt_kernel::cell::Scope;

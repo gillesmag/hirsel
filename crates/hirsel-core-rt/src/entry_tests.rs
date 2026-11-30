@@ -1,4 +1,5 @@
-use crate::{context, entry::*, process::*, provider::*};
+use crate::{entry::*, process::*, provider::*};
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause, entry::*, isolate, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
@@ -7,7 +8,7 @@ fn invalid_untied_worker_count_refuses_startup() {
     const CASE: &str = "entry_tests::invalid_untied_worker_count_refuses_startup";
     const CHILD: &str = "HIRSEL_TEST_UNTIED_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let _ = crate::units::workers();
+        let _ = hirsel_rt_kernel::units::workers();
         return;
     }
     for value in ["abc", "0"] {

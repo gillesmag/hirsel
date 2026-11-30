@@ -1,5 +1,5 @@
 use super::*;
-use crate::context;
+use hirsel_rt_kernel::context;
 
 #[test]
 fn equal_keys_take_lower_port_first_and_do_not_overtake_an_empty_lower_port() {

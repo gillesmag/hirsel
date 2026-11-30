@@ -67,7 +67,7 @@ pub unsafe extern "C" fn hirsel_core_argon2id(
         return Argon2Outcome::capacity(len, spare);
     }
     // SAFETY: the executing task owns context and this call's source site.
-    if !unsafe { crate::steps::take_many(context, plan.steps(), site) } {
+    if !unsafe { hirsel_rt_kernel::steps::take_many(context, plan.steps(), site) } {
         return Argon2Outcome {
             status: 1,
             ..Argon2Outcome::default()

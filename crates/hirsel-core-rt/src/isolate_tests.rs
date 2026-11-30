@@ -1,4 +1,4 @@
-use crate::context;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{
     Context,
     cause::{self, Cause},
@@ -200,17 +200,25 @@ fn out_of_time_primary_bypasses_only_isolates_in_its_bound() {
     unsafe {
         let resource = causes::resource_new(&context, 8, 72, 8, 8).unwrap();
         assert!(hirsel_core_isolate_enter(&mut context).entered);
-        assert!(crate::steps::hirsel_core_step_enter(&mut context, 0));
+        assert!(hirsel_rt_kernel::steps::hirsel_core_step_enter(
+            &mut context,
+            0
+        ));
         assert!(hirsel_core_isolate_enter(&mut context).entered);
         context.steps -= 1;
-        assert_eq!(crate::steps::hirsel_core_step_out(&mut context, 41), 1);
+        assert_eq!(
+            hirsel_rt_kernel::steps::hirsel_core_step_out(&mut context, 41),
+            1
+        );
         causes::finalizer_begin(&mut context, resource);
         causes::record(&mut context, Cause::new(cause::DIVISION, 42));
         causes::finalizer_end(&mut context, resource);
         causes::resource_free(resource, 8);
         let inner = hirsel_core_isolate_catch(&mut context);
         assert_eq!((inner.causes.is_null(), inner.status), (true, 1));
-        assert!(!crate::steps::hirsel_core_step_catch(&mut context));
+        assert!(!hirsel_rt_kernel::steps::hirsel_core_step_catch(
+            &mut context
+        ));
         let outer = hirsel_core_isolate_catch(&mut context);
         assert_eq!(outer.status, 0);
         let chain = Causes::from_raw(outer.causes);

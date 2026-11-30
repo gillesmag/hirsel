@@ -397,7 +397,7 @@ is not counted as an independent oracle.
   `used == 0`, and the native ledger read after teardown (3226).
   - Source: MEM-19 and MEM-23. This is the class of the H1 cell leak.
 - **O4d: real memory ≤ charge.** Under the charge-observation runtime
-  (`crates/hirsel-core-rt/src/peak.rs`), the native backing each scope retains is at most its
+  (`crates/hirsel-rt-kernel/src/peak.rs`), the native backing each scope retains is at most its
   charged bytes plus the observer's reported slack.
   - Source: MEM-28's upper-bound rule. It catches allocations that hold real memory with no
     charge, as H1's 468 B per 32 B cell did.
@@ -534,9 +534,9 @@ The correctness worker records the job's outcome and evidence independently. See
 | step floor, per-build repeat, injected refusal, native ≤ evaluator bytes | `check_metering`, `evaluator_meter` and `native_meter` in `core/tools/std_contracts.py` | none |
 | a row per build pair | `engines_agree` in `std_native.py` | adopt its row format for O2 |
 | the evaluator's report and meter | `Report.steps`, `step_floor` and `step_refusal`, and `StepMeter`, in `crates/hirsel-core-eval` | add the O3b tally beside `take_work` in `metering.rs`, behind `HIRSEL_TEST_WORK_TALLY` |
-| native step report and ceiling | `hirsel_core_test_step_report` and `HIRSEL_TEST_WORK_CEILING` in `crates/hirsel-core-rt/src/steps.rs` | none |
+| native step report and ceiling | `hirsel_core_test_step_report` and `HIRSEL_TEST_WORK_CEILING` in `crates/hirsel-rt-kernel/src/steps.rs` | none |
 | the timeout cap | `SEED_TIMEOUT_SECONDS` in `tools/sim-campaign` | none: the same 300 s per run |
-| real memory against charge | `crates/hirsel-core-rt/src/peak.rs` | none |
+| real memory against charge | `crates/hirsel-rt-kernel/src/peak.rs` | none |
 
 The Core IR differential in `crates/hirsel-cranelift/tests/support/providers.rs` is **not**
 the place to generate programs. Clone, `==` and drop glue are made by the front

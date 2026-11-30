@@ -58,7 +58,7 @@ pub unsafe extern "C" fn hirsel_core_test_db_teardown(
     // Isolate memory and step budgets from the test's inner `bound bytes` /
     // step bounds while preserving the task's primary cause cell.
     let budget = ctx.root_limit.max(128 * 1024 * 1024);
-    let teardown_funding = crate::limit::Scheduler::root(budget);
+    let teardown_funding = hirsel_rt_kernel::limit::Scheduler::root(budget);
     let previous_funding = std::mem::replace(&mut ctx.current, teardown_funding);
     ctx.current.bind();
     let previous_steps = ctx.steps;

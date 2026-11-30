@@ -231,7 +231,7 @@ fn run(sources: bool) {
             actual.len()
         );
         hashes.push(digest);
-        hirsel_core_rt::run_stop::ContainedWorker::scope(|runtime| {
+        hirsel_rt_kernel::run_stop::ContainedWorker::scope(|runtime| {
             let slot = PackedSlot::new(loader).unwrap();
             let staged = slot.stage(runtime, 0, &image, 64 << 20, 4 << 20).unwrap();
             let mut place = staged.publish(runtime).unwrap();

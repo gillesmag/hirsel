@@ -44,11 +44,11 @@ pub(super) unsafe fn on_pool(
     struct Pinned(*const OsConfig);
     // SAFETY: the caller pins the configuration for the launch.
     unsafe impl Sync for Pinned {}
-    if units && let Some(w) = crate::units::workers() {
+    if units && let Some(w) = hirsel_rt_kernel::units::workers() {
         // SAFETY: the caller pins the configuration for the launch.
         let config = unsafe { &*input };
         let input = Pinned(input);
-        crate::units::launch(1, w, config.root_limit, config.stderr_fd, &move || {
+        hirsel_rt_kernel::units::launch(1, w, config.root_limit, config.stderr_fd, &move || {
             let (Root(run), Pinned(input)) = (root, &input);
             run(*input)
         })

@@ -1,4 +1,4 @@
-use super::{CASES, run_one};
+use super::{cases, run_one};
 use std::process::Command;
 
 /// Run `case` over seeds in child processes (one schedule each, on the
@@ -26,7 +26,7 @@ fn search(case: &str) -> (Option<(u64, String)>, u64, u64, u64) {
     let mut completed = 0u64;
     let mut reached_goal = 0u64;
     let cpus = hirsel_rt_kernel::host::sys::allowed_cpus();
-    let case_index = CASES.iter().position(|entry| entry.name == case).unwrap();
+    let case_index = cases().position(|entry| entry.name == case).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let exe = std::env::current_exe().unwrap();
     let test = format!("units::check::tests::{case}");
@@ -107,7 +107,7 @@ fn check(case: &str) {
         }
         let seed = std::env::var("HIRSEL_CHECK_SEED").unwrap().parse().unwrap();
         let out = std::env::var("HIRSEL_CHECK_OUT").unwrap();
-        run_one(CASES.iter().find(|c| c.name == case).unwrap(), seed, &out);
+        run_one(cases().find(|c| c.name == case).unwrap(), seed, &out);
     }
     let t = std::time::Instant::now();
     let (found, ran, completed, reached_goal) = search(case);

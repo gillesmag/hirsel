@@ -13,12 +13,14 @@ fn units_lang_echo() {
 pub(crate) fn check_published_port_reuse() {
     use super::*;
     use hirsel_rt_kernel::{
+        Context, causes,
         tasks::{
-            SchedulerProvider,
+            self, SchedulerProvider,
             layout::{TaskLayout, ValueLayout},
         },
-        unit::{cross::Cross, current_key, ledger::PortRef},
+        unit::{UnitKey, cross::Cross, current_key, ledger::PortRef, spawn::SpawnEntry},
     };
+    use std::ptr;
 
     thread_local! {
         static OLD: std::cell::RefCell<Option<(UnitKey, PortRef)>> = const { std::cell::RefCell::new(None) };
@@ -84,7 +86,7 @@ pub(crate) fn check_published_port_reuse() {
         0
     }
 
-    let mut context = crate::context::new(1 << 20);
+    let mut context = hirsel_rt_kernel::context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let mut input = 0;
     let mut result = 0;

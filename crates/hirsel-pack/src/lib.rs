@@ -7,8 +7,8 @@
 
 use hirsel_code::Config;
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::run_stop::Execution;
 use hirsel_mod::Mask;
+use hirsel_rt_kernel::run_stop::Execution;
 
 mod binding;
 mod bound_worker;

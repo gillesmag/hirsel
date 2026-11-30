@@ -2,7 +2,7 @@
 //! through a chain of `stages` stages, each mixing its item `rounds` times,
 //! and pulls them from the sink. Prints the wall time and a checksum.
 use super::*;
-use crate::context;
+use hirsel_rt_kernel::context;
 
 fn mix(mut x: u64, rounds: u64) -> u64 {
     for _ in 0..rounds {
@@ -30,7 +30,7 @@ fn pipeline(stages: usize, items: u64, rounds: u64) -> u64 {
                 move |stage: &mut hirsel_rt_kernel::Context, _, x: &u64| {
                     // Native loops charge a step per round. Debit the same
                     // steps while keeping the Rust mixing loop unchanged.
-                    if !unsafe { crate::steps::take_many(stage, rounds, 0) } {
+                    if !unsafe { hirsel_rt_kernel::steps::take_many(stage, rounds, 0) } {
                         return Err(Halt::OutOfTime);
                     }
                     Ok(Some(mix(*x, rounds)))
@@ -74,7 +74,8 @@ pub fn pool_pipeline(pool: bool, stages: usize, items: u64, rounds: u64) -> u8 {
         let start = std::time::Instant::now();
         let sum = pipeline(stages, items, rounds);
         let ns = start.elapsed().as_nanos();
-        let workers = crate::units::running().map_or(0, |_| crate::units::pool().w);
+        let workers =
+            hirsel_rt_kernel::units::running().map_or(0, |_| hirsel_rt_kernel::units::pool().w);
         eprintln!(
             "flow_pool workers={workers} stages={stages} items={items} rounds={rounds} ns={ns} sum={sum}"
         );
@@ -83,6 +84,6 @@ pub fn pool_pipeline(pool: bool, stages: usize, items: u64, rounds: u64) -> u8 {
     if !pool {
         return once();
     }
-    let w = crate::units::workers().expect("set HIRSEL_UNTIED to the worker count");
-    crate::units::launch(1, w, 0, 0, &once)
+    let w = hirsel_rt_kernel::units::workers().expect("set HIRSEL_UNTIED to the worker count");
+    hirsel_rt_kernel::units::launch(1, w, 0, 0, &once)
 }

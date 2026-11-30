@@ -406,6 +406,7 @@ fn function(raw: &str, name: &str, definition: Option<&str>, hirsel_unit: bool) 
         "hirsel"
     } else if raw.starts_with("hirsel_")
         || name.contains("hirsel_core_rt::")
+        || name.contains("hirsel_rt_kernel::")
         || name.contains("hirsel_stack::")
     {
         "runtime"

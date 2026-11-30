@@ -1,5 +1,9 @@
 use super::*;
-use crate::{
+use hirsel_rt_kernel::extent::HeapStock;
+use hirsel_rt_kernel::fiber::stock::StackStock;
+use hirsel_rt_kernel::units::memory::Memory;
+use hirsel_rt_kernel::units::memory::Reclaim;
+use hirsel_rt_kernel::{
     context,
     units::{
         here,
@@ -7,8 +11,6 @@ use crate::{
         plan::{HostEnvelope, ReactorChoice, UntiedPlan},
     },
 };
-use hirsel_rt_kernel::extent::HeapStock;
-use hirsel_rt_kernel::fiber::stock::StackStock;
 
 const MIB: usize = 1 << 20;
 
@@ -66,7 +68,7 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
             stack.call(|| grow(128));
         }
         assert!(stack.committed_bytes() >= 2 * MIB);
-        let mut fibers = crate::units::Stock::default();
+        let mut fibers = hirsel_rt_kernel::units::Stock::default();
         fibers.recycle(stack);
         assert_eq!(
             memory.retention.lock().unwrap().used,
@@ -90,7 +92,7 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
         assert_eq!(memory.retention.lock().unwrap().peak, 4 * MIB);
 
         // An emptied dedicated extent is shared stock as well.
-        use hirsel_rt_kernel::{Context, block};
+        use hirsel_rt_kernel::block;
         let context = context::with_unit_heap(MIB as u64, context::default_keys());
         let bytes = 128 * 1024;
         let payer = unsafe { context.current.payer() };
@@ -168,7 +170,7 @@ fn ready_scratch_uses_byte_bounds() {
         let arrivals = unit.extensions().arrivals.lock().unwrap();
         assert!(arrivals.spare.capacity() * entry <= 4096);
         assert!(arrivals.queued.capacity() * entry <= 4096);
-        crate::tasks::check_ready_scratch();
+        hirsel_rt_kernel::tasks::check_ready_scratch();
     });
 }
 
@@ -199,17 +201,17 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
     const UNITS: usize = 50_000;
     static PARKED: AtomicUsize = AtomicUsize::new(0);
     static ENDED: AtomicUsize = AtomicUsize::new(0);
-    static UNIT: [std::sync::atomic::AtomicPtr<crate::units::Unit>; UNITS] =
+    static UNIT: [std::sync::atomic::AtomicPtr<hirsel_rt_kernel::units::Unit>; UNITS] =
         [const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; UNITS];
     static SENT: [std::sync::atomic::AtomicU64; UNITS] =
         [const { std::sync::atomic::AtomicU64::new(0) }; UNITS];
     static ANSWER: [std::sync::atomic::AtomicU64; UNITS] =
         [const { std::sync::atomic::AtomicU64::new(0) }; UNITS];
     let until = |ready: &dyn Fn() -> bool| {
-        let limit = crate::units::now() + 60_000_000_000;
+        let limit = hirsel_rt_kernel::units::now() + 60_000_000_000;
         while !ready() {
-            assert!(crate::units::now() < limit);
-            crate::units::park(Some(crate::units::now() + 1_000_000));
+            assert!(hirsel_rt_kernel::units::now() < limit);
+            hirsel_rt_kernel::units::park(Some(hirsel_rt_kernel::units::now() + 1_000_000));
         }
     };
     run(plan(), || {
@@ -217,20 +219,22 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
         for i in 0..UNITS {
             // Each Unit keeps 1 KiB of its own across the park.
             let mut live = Some(vec![(i % 251) as u8; 1024]);
-            let job = crate::units::Job::Turns(Box::new(Box::new(move || {
-                let Some(kept) = live.take_if(|_| !UNIT[i].load(Ordering::Acquire).is_null())
-                else {
-                    let me = std::ptr::from_ref(&*crate::units::running().unwrap()).cast_mut();
-                    UNIT[i].store(me, Ordering::Release);
-                    PARKED.fetch_add(1, Ordering::AcqRel);
-                    return crate::tasks::Turn::Parked(None);
-                };
-                let sum: u64 = kept.iter().map(|&b| u64::from(b)).sum();
-                ANSWER[i].store(SENT[i].load(Ordering::Acquire) + sum, Ordering::Release);
-                ENDED.fetch_add(1, Ordering::AcqRel);
-                crate::tasks::Turn::Done(())
-            })));
-            assert!(crate::units::spawn_job(job).is_ok());
+            let job =
+                hirsel_rt_kernel::units::directory::Job::Turns(Box::new(Box::new(move || {
+                    let Some(kept) = live.take_if(|_| !UNIT[i].load(Ordering::Acquire).is_null())
+                    else {
+                        let me = std::ptr::from_ref(&*hirsel_rt_kernel::units::running().unwrap())
+                            .cast_mut();
+                        UNIT[i].store(me, Ordering::Release);
+                        PARKED.fetch_add(1, Ordering::AcqRel);
+                        return hirsel_rt_kernel::tasks::root_run::Turn::Parked(None);
+                    };
+                    let sum: u64 = kept.iter().map(|&b| u64::from(b)).sum();
+                    ANSWER[i].store(SENT[i].load(Ordering::Acquire) + sum, Ordering::Release);
+                    ENDED.fetch_add(1, Ordering::AcqRel);
+                    hirsel_rt_kernel::tasks::root_run::Turn::Done(())
+                })));
+            assert!(hirsel_rt_kernel::units::spawn_job(job).is_ok());
         }
         // Only the root, which runs this body, is left on a stack.
         until(&|| {
@@ -240,7 +244,7 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
         for i in 0..UNITS {
             SENT[i].store(7 * i as u64 + 1, Ordering::Release);
             // SAFETY: Unit records are never freed.
-            crate::units::wake(unsafe { &*UNIT[i].load(Ordering::Acquire) });
+            hirsel_rt_kernel::units::wake(unsafe { &*UNIT[i].load(Ordering::Acquire) });
         }
         until(&|| ENDED.load(Ordering::Acquire) == UNITS);
         for i in 0..UNITS {

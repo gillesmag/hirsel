@@ -3,7 +3,7 @@
 //! `Sealed` ends only that unit. When every started stream has ended, the
 //! replay writes one line per stream whose verdict is not `Sealed`, ordered by
 //! spawn-index path compared numerically, and exits 1 if it wrote any.
-use crate::units::Reply;
+use hirsel_rt_kernel::units::Reply;
 use std::sync::{Condvar, Mutex};
 
 struct Waiter(*const Reply);
@@ -54,7 +54,7 @@ pub(crate) fn unstarted(unit: &str, line: String) {
 /// A helper's replay ended at its verdict. The pool can run another unit
 /// while this one stays parked until the process exits.
 pub(crate) fn park() -> ! {
-    if crate::units::in_unit() {
+    if hirsel_rt_kernel::units::in_unit() {
         Reply::new().wait();
         unreachable!("a reply without a producer cannot complete");
     }
@@ -66,7 +66,7 @@ pub(crate) fn park() -> ! {
 /// Wait for each started stream, then print verdicts other than Sealed
 /// in unit-name order. True when the replay must exit 1.
 pub(crate) fn conclude(stderr: i32, root: Option<String>) -> bool {
-    if crate::units::in_unit() {
+    if hirsel_rt_kernel::units::in_unit() {
         let reply = Reply::new();
         let needs_wait = {
             let mut board = BOARD.lock().unwrap();

@@ -1,11 +1,7 @@
-use crate::{abi::*, channel::*, context, tasks::*};
-use hirsel_rt_kernel::tasks::{Event, SchedulerProvider, layout::*};
 use hirsel_rt_kernel::{
-    Context,
-    block::Block,
-    cause::{self, CANCELLED},
-    causes,
-    object_abi::*,
+    Context, abi::ARC_HOOK_CALLS, abi::*, block, block::Block, cause, cause::CANCELLED, causes,
+    channel::*, context, counted, object_abi::*, tasks::Event, tasks::POLLS_PER_TURN,
+    tasks::SchedulerProvider, tasks::layout::*, tasks::*,
 };
 use std::ptr;
 #[path = "task_test_layout.rs"]
@@ -435,7 +431,7 @@ unsafe extern "C" fn clean_resource(
     context: *mut Context,
     value: *mut u8,
     _: *mut u64,
-    list: *mut hirsel_rt_kernel::counted::Worklist,
+    list: *mut counted::Worklist,
 ) -> bool {
     // SAFETY: the drain transfers the value as `drop_resource` expects.
     unsafe {
@@ -886,7 +882,7 @@ fn inline_arc_count_operations_publish_the_same_events_as_runtime_entries() {
             if (*context).events != 0 {
                 hirsel_core_arc_released(context, last);
             }
-            hirsel_rt_kernel::block::free(node, 16);
+            block::free(node, 16);
             out.cast::<u64>().write(u64::from(unique && last));
         }
         0

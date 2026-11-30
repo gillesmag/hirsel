@@ -478,8 +478,8 @@ pub unsafe extern "C" fn hirsel_core_exec_wait(
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
         if let Some(value) = proc.cached {
             hirsel_rt_kernel::process::deny_describe_capability(context);
-            crate::tasks::before_provider_entry();
-            if crate::tasks::check_cancel(context, site) != 0 {
+            hirsel_rt_kernel::tasks::before_provider_entry();
+            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
                 return Outcome::CANCELLED;
             }
             if !crate::provide::socket_live(&proc.provider, proc.handle) {
@@ -519,8 +519,8 @@ pub unsafe extern "C" fn hirsel_core_exec_signal(
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
         if proc.cached.is_some() {
             hirsel_rt_kernel::process::deny_describe_capability(context);
-            crate::tasks::before_provider_entry();
-            if crate::tasks::check_cancel(context, site) != 0 {
+            hirsel_rt_kernel::tasks::before_provider_entry();
+            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
                 return Outcome::CANCELLED;
             }
             if !crate::provide::socket_live(&proc.provider, proc.handle) {

@@ -18,9 +18,12 @@
 //! cover a short read that keeps its progress, a resume that is Pending
 //! again, a paired send, readiness given inside `issue` (before the task
 //! returns its stack), EOF, and a cancellation after issue.
+use hirsel_rt_kernel::tasks::frame::hirsel_core_frame_record;
+use hirsel_rt_kernel::tasks::zero_block;
 
 use super::{FLAG, now, served, sleep_producer};
-use crate::{context, host_file, tasks::*};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{
     Context,
@@ -597,7 +600,7 @@ mod receiving {
     #[derive(Clone, Copy)]
     struct Job {
         returnable: bool,
-        channel: *mut crate::channel::Channel,
+        channel: *mut hirsel_rt_kernel::channel::Channel,
         parks: *mut u64,
     }
 
@@ -704,7 +707,7 @@ mod receiving {
             loop {
                 let item = (&raw mut (*a).item).cast::<u8>();
                 let got = if job.returnable {
-                    crate::channel::hirsel_core_receive_rec(
+                    hirsel_rt_kernel::channel::hirsel_core_receive_rec(
                         context,
                         &raw mut (*a).child,
                         job.channel,
@@ -712,7 +715,7 @@ mod receiving {
                         0,
                     )
                 } else {
-                    crate::channel::hirsel_core_receive(context, job.channel, item, 0)
+                    hirsel_rt_kernel::channel::hirsel_core_receive(context, job.channel, item, 0)
                 };
                 if (&raw const (*a).child).read_volatile() != 0 {
                     (*a).word = 1;
@@ -754,7 +757,8 @@ mod receiving {
                     clean: None,
                 };
                 let open = |context| {
-                    let made = crate::channel::hirsel_core_channel_new(context, 1, item, 0);
+                    let made =
+                        hirsel_rt_kernel::channel::hirsel_core_channel_new(context, 1, item, 0);
                     assert_eq!(made.status, 0);
                     made.sender
                 };
@@ -779,7 +783,7 @@ mod receiving {
                 let task = spawn(context, &mut job);
                 scribble_turn(context);
                 for mut value in 1u64..=3 {
-                    let sent = crate::channel::hirsel_core_send(
+                    let sent = hirsel_rt_kernel::channel::hirsel_core_send(
                         context,
                         channel,
                         (&raw mut value).cast(),
@@ -788,10 +792,10 @@ mod receiving {
                     assert!(sent.transferred && sent.status == 0);
                     scribble_turn(context);
                 }
-                crate::channel::hirsel_core_sender_drop(channel);
+                hirsel_rt_kernel::channel::hirsel_core_sender_drop(channel);
                 join(context, task, true);
                 assert_eq!(
-                    crate::channel::hirsel_core_receiver_drop(context, channel),
+                    hirsel_rt_kernel::channel::hirsel_core_receiver_drop(context, channel),
                     0
                 );
                 let silent = open(context);
@@ -804,9 +808,9 @@ mod receiving {
                 scribble_turn(context);
                 hirsel_core_cancel(context, task);
                 join(context, task, true);
-                crate::channel::hirsel_core_sender_drop(silent);
+                hirsel_rt_kernel::channel::hirsel_core_sender_drop(silent);
                 assert_eq!(
-                    crate::channel::hirsel_core_receiver_drop(context, silent),
+                    hirsel_rt_kernel::channel::hirsel_core_receiver_drop(context, silent),
                     0
                 );
             }

@@ -1,6 +1,7 @@
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
 use hirsel_core_net::{ImportRefusal, ImportUse};
+use hirsel_rt_kernel::context;
 
 #[test]
 fn media_import_marks_follow_secret_aliases() {

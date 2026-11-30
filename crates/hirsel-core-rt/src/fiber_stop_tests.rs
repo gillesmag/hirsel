@@ -114,7 +114,7 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
     let budget: &'static _ = Box::leak(Box::new(
         hirsel_rt_kernel::retention::Budget::with_headroom(one),
     ));
-    let mut stock = crate::units::Stock::with_budget(budget);
+    let mut stock = hirsel_rt_kernel::units::Stock::with_budget(budget);
     let touch = |stack: &hirsel_rt_kernel::fiber::Stack, value: Option<u64>| {
         unsafe { hirsel_rt_kernel::fiber::guard(stack.bounds()) };
         // SAFETY: half way down the current stack's reservation, above its guard page.
@@ -205,7 +205,7 @@ fn network_idle_returns_cached_stack_pages_and_keeps_the_reservations() {
     let budget = Box::leak(Box::new(
         hirsel_rt_kernel::retention::Budget::with_headroom(2 * reservation),
     ));
-    let mut stock = crate::units::Stock::with_budget(budget);
+    let mut stock = hirsel_rt_kernel::units::Stock::with_budget(budget);
     let stack = stock.take();
     let other = stock.take();
     // SAFETY: the test owns the two idle stacks and these pages are writable.

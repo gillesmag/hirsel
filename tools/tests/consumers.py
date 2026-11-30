@@ -73,7 +73,7 @@ class Consumers(unittest.TestCase):
                        'archives': 'root//:hirsel-core-rt-archives',
                        'paths': ['aarch64-apple-darwin/libhirsel_core_rt.a'],
                        'buck.deps': ['root//:hirsel-core-rt-archives']}}
-        selected = consumers.select(ROOT, ['crates/hirsel-core-rt/src/abi.rs'], graph, {},
+        selected = consumers.select(ROOT, ['crates/hirsel-core-rt/src/lib.rs'], graph, {},
                                     {'root//:hirsel-core-rt': 'direct source owner'})
         self.assertIn(law, selected)
         selected = consumers.select(ROOT, ['crates/hirsel-core-syntax/src/lexer.rs'], graph, {},

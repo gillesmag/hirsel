@@ -1,4 +1,4 @@
-use crate::context;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, block::Block, funding::Payer, limit::Capacity, object_abi};
 use std::{cell::Cell, ptr::NonNull};
 
@@ -134,7 +134,7 @@ fn settlement_resolves_again_after_owner_event_and_outer_rank_handover() {
 #[test]
 fn forwarded_lexical_parent_uses_the_unchanged_general_union() {
     fn run(general: bool) -> Vec<Vec<String>> {
-        let root = crate::limit::Scheduler::root(1024);
+        let root = hirsel_rt_kernel::limit::Scheduler::root(1024);
         let outer = root.reserve(512).unwrap();
         let child = outer.reserve(256).unwrap();
         // SAFETY: this owner is closing its live reservation.
@@ -155,16 +155,16 @@ fn forwarded_lexical_parent_uses_the_unchanged_general_union() {
 
 #[test]
 fn a_join_result_grows_from_the_joiners_bound_while_its_funder_is_live() {
-    use crate::{
+    use crate::tasks_tests::{layout, run, value};
+    use hirsel_rt_kernel::{
         abi::*,
         channel::*,
         tasks::{
             REFUND, SPAWN, checkpoint, hirsel_core_check_cancel, hirsel_core_join,
             hirsel_core_spawn,
         },
-        tasks_tests::{layout, run, value},
     };
-    use std::{mem::MaybeUninit, ptr};
+    use std::mem::MaybeUninit;
 
     #[repr(C)]
     struct List {
@@ -313,7 +313,7 @@ fn flow_stage_refuses_an_item_that_cannot_enter_the_copied_bound() {
     let mut flow = Reference::<u64>::default();
     let sink = flow.sink().unwrap();
     // SAFETY: the fixture owns the context and closes the bound after wiring.
-    assert!(unsafe { crate::steps::hirsel_core_step_enter(&mut context, 2500) });
+    assert!(unsafe { hirsel_rt_kernel::steps::hirsel_core_step_enter(&mut context, 2500) });
     let stage = flow
         .stage(
             &context,
@@ -332,7 +332,7 @@ fn flow_stage_refuses_an_item_that_cannot_enter_the_copied_bound() {
         )
         .unwrap();
     // SAFETY: no parent steps elapsed inside the fixture's wiring bound.
-    unsafe { crate::steps::hirsel_core_step_leave(&mut context) };
+    unsafe { hirsel_rt_kernel::steps::hirsel_core_step_leave(&mut context) };
     let input = flow.port(&context, stage, 4, 8).unwrap();
     for x in 1..=3 {
         flow.push(input, x, x).unwrap();

@@ -1,6 +1,8 @@
 //! Process entry. The generated entry thunk runs main and all its cleanup before
 //! returning a MainResult. Only this boundary turns an outcome into an exit code.
-use crate::{context, host_file};
+use crate::entry::ServingExecution as _;
+use crate::host_file;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause::Cause, causes, process::stop, provider::Provider};
 
 use hirsel_rt_kernel::process::{MainResult, View};
@@ -69,7 +71,7 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
             return crate::tape::managed::take_front(context);
         }
     }
-    let fd = crate::run_stop::current_execution()
+    let fd = hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
         .and_then(|s| s.front.lock().unwrap().take());
     unsafe { adopt_startup_stream(context, fd) }
@@ -107,7 +109,7 @@ pub unsafe extern "C" fn hirsel_core_lifecycle_session(context: *mut Context) ->
             return std::mem::take(&mut files.managed_control.0);
         }
     }
-    let fd = crate::run_stop::current_execution()
+    let fd = hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
         .and_then(|s| s.control.lock().unwrap().take());
     unsafe { adopt_startup_stream(context, fd) }
@@ -125,7 +127,7 @@ pub unsafe extern "C" fn hirsel_core_startup_scratch(context: *mut Context) -> u
             return std::mem::take(&mut files.managed_control.1);
         }
     }
-    crate::run_stop::current_execution()
+    hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
         .map_or(0, |s| unsafe { s.take_scratch(&*(*context).run) })
 }
@@ -138,7 +140,7 @@ pub unsafe extern "C" fn hirsel_core_serving_fields(
     _context: *const Context,
     output: *mut hirsel_rt_kernel::provider::Buffer,
 ) {
-    let fields = crate::run_stop::current_execution()
+    let fields = hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
         .map_or(&[][..], |s| s.take_serving_fields());
     unsafe {
@@ -378,7 +380,7 @@ unsafe fn with_foreign(
 }
 
 fn map_hash_key() -> std::io::Result<[u8; 16]> {
-    match crate::run_stop::current_execution() {
+    match hirsel_rt_kernel::run_stop::current_execution() {
         Some(execution) => execution.map_seed(fresh_map_hash_key),
         None => fresh_map_hash_key(),
     }
@@ -417,18 +419,18 @@ unsafe fn run_config(
         &mut RunMain<'_>,
     ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
 ) -> u8 {
-    let standalone_gen = crate::run_stop::Execution::standalone();
+    let standalone_gen = hirsel_rt_kernel::run_stop::Execution::standalone();
     // An untied pool attaches its run's generation to every worker thread
     // before any unit runs; a scope entered here would be bound to whichever
     // worker the root unit started on, not to the unit.
-    let _scope = if crate::run_stop::current_execution().is_some() {
+    let _scope = if hirsel_rt_kernel::run_stop::current_execution().is_some() {
         None
     } else {
         // SAFETY: `standalone_gen` lives for the entire duration of `run_config`.
-        Some(unsafe { crate::run_stop::ExecutionScope::enter(&standalone_gen) })
+        Some(unsafe { hirsel_rt_kernel::run_stop::ExecutionScope::enter(&standalone_gen) })
     };
     if let Some(startup) = unsafe { crate::entry::launch_host(config) }
-        && let Some(owner) = crate::run_stop::current_execution()
+        && let Some(owner) = hirsel_rt_kernel::run_stop::current_execution()
         && owner.install_serving_startup(startup.clone()).is_err()
     {
         return NOT_STARTED;
@@ -437,7 +439,7 @@ unsafe fn run_config(
     match unsafe { run_config_inner(config, entry, run) } {
         Ok(status) => status,
         Err(hirsel_rt_kernel::run_stop::EndReason::RunStop(reason)) => {
-            if crate::run_stop::is_contained() {
+            if hirsel_rt_kernel::run_stop::is_contained() {
                 NOT_STARTED
             } else {
                 stop(reason.as_bytes())
@@ -467,7 +469,7 @@ pub(crate) unsafe fn run_config_contained_with_foreign(
     config: &Config,
     entry: Entry,
     waits: bool,
-    _generation: &crate::run_stop::Execution,
+    _generation: &hirsel_rt_kernel::run_stop::Execution,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe {
@@ -486,7 +488,8 @@ unsafe fn run_config_inner(
     ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     #[cfg(not(feature = "standalone"))]
-    let measured = if crate::run_stop::is_contained() && config.scheduler.event.is_none() {
+    let measured = if hirsel_rt_kernel::run_stop::is_contained() && config.scheduler.event.is_none()
+    {
         crate::embed::measure::provider().map(|scheduler| Config {
             scheduler,
             ..*config
@@ -541,9 +544,9 @@ unsafe fn run_prepared_config(
                 return Ok(NOT_STARTED);
             }
         };
-        let _pipe_policy = (!crate::run_stop::is_contained()).then(PipePolicy::enter);
+        let _pipe_policy = (!hirsel_rt_kernel::run_stop::is_contained()).then(PipePolicy::enter);
         #[cfg(feature = "prof")]
-        let _worker_profile = crate::prof::Worker::enter();
+        let _worker_profile = hirsel_rt_kernel::prof::Worker::enter();
         let mut context =
             context::with_unit_heap(config.root_limit, hirsel_rt_kernel::map_keys(&key));
         #[cfg(feature = "testing")]
@@ -554,11 +557,11 @@ unsafe fn run_prepared_config(
             context.step_observation = Some(hirsel_rt_kernel::steps::Observation::new(inject));
         }
         #[cfg(feature = "prof")]
-        crate::mem_prof::root(context.limit_record().addr(), context.available());
+        hirsel_rt_kernel::mem_prof::root(context.limit_record().addr(), context.available());
         context.executable_entry = true;
         context.run = config;
         #[cfg(feature = "charge-observation")]
-        let _observation = crate::peak::Run::start(&context);
+        let _observation = hirsel_rt_kernel::peak::Run::start(&context);
         let mut files = host_file::Files::default();
         context.host_files = files.handle().into();
         if let Err(capacity) = causes::task_start(&mut context) {
@@ -573,18 +576,24 @@ unsafe fn run_prepared_config(
             if let Some(close) = config.close_grants {
                 close(config.state);
             }
+            context.release();
             return Ok(NOT_STARTED);
         }
         let mut result = MainResult::default();
         let mut main = |context: &mut Context| {
             #[cfg(feature = "charge-observation")]
-            crate::peak::checkpoint("startup");
+            hirsel_rt_kernel::peak::checkpoint("startup");
             let previous_fd = hirsel_rt_kernel::process::set_stop_fd(if config.stop_fd == 0 {
                 2
             } else {
                 config.stop_fd
             });
-            let failed = crate::host_input::enter_root(context, config, entry, &mut result);
+            let failed = hirsel_rt_kernel::tasks::host_input::enter_root(
+                context,
+                config,
+                entry,
+                &mut result,
+            );
             match failed {
                 Ok(failed) => Ok((failed, previous_fd)),
                 Err(end) => {
@@ -600,13 +609,15 @@ unsafe fn run_prepared_config(
                 // without running Hirsel cleanup or diagnostics.
                 // On standalone RunStop, caller invokes process::stop before
                 // close_grants, matching FAIL-15.
-                if crate::run_stop::is_contained() {
+                if hirsel_rt_kernel::run_stop::is_contained() {
                     drop(take_text(&mut result));
                     files.close_all(&mut context);
-                    drop(context);
+                    context.release();
                     if let Some(close) = config.close_grants {
                         close(config.state);
                     }
+                } else {
+                    context.release();
                 }
                 return Err(end);
             }
@@ -618,11 +629,12 @@ unsafe fn run_prepared_config(
                 if let Some(close) = config.close_grants {
                     close(config.state);
                 }
+                context.release();
                 return Ok(NOT_STARTED);
             }
         };
         #[cfg(feature = "charge-observation")]
-        crate::peak::checkpoint("main");
+        hirsel_rt_kernel::peak::checkpoint("main");
         hirsel_rt_kernel::process::set_stop_fd(previous_fd);
         let text = take_text(&mut result);
         let status = if failed != 0 {
@@ -676,7 +688,7 @@ unsafe fn run_prepared_config(
                         context.current.clone(),
                     )
                 });
-        drop(context);
+        context.release();
         if let Some(close) = config.close_grants {
             close(config.state);
         }

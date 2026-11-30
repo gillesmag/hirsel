@@ -253,7 +253,7 @@ fn held_evaluation(reason: u8, expected: u8) {
         buffer: net::empty_buffer(),
         site: 0,
     };
-    let token = crate::tasks::operation_token();
+    let token = hirsel_rt_kernel::tasks::operation_token();
     with_trust(trust, || {
         // SAFETY: the fixture pins the request, registry and session through
         // abort, and polls the registry only between callbacks.

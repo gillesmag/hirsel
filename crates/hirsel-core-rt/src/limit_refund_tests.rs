@@ -1,4 +1,4 @@
-use crate::context;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, block::Block, funding::Funding, limit::Capacity, object_abi};
 use std::{cell::Cell, ptr::NonNull, sync::atomic::Ordering};
 
@@ -176,7 +176,7 @@ fn dirty_inbox_aggregates_bytes_and_zero_pins_among_many_clean_records() {
 #[test]
 fn many_handed_over_limits_refund_only_at_the_recipient_event() {
     const CHILDREN: u64 = 96;
-    let root = crate::limit::Scheduler::root(CHILDREN * 32);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(CHILDREN * 32);
     let mut children = Vec::new();
     let mut early = Vec::new();
     let mut late = Vec::new();
@@ -210,7 +210,7 @@ fn many_handed_over_limits_refund_only_at_the_recipient_event() {
 
 #[test]
 fn owner_inboxes_and_handover_preserve_the_next_owner_event() {
-    let root = crate::limit::Scheduler::root(64);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
     let mut context = context::with_funding(child, context::default_keys());
@@ -231,7 +231,7 @@ fn owner_inboxes_and_handover_preserve_the_next_owner_event() {
 
 #[test]
 fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
-    let root = crate::limit::Scheduler::root(64);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
     let context = context::with_funding(child, context::default_keys());
@@ -258,7 +258,7 @@ fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
 
 #[test]
 fn finished_owner_inboxes_are_reclaimed_under_task_churn() {
-    let root = crate::limit::Scheduler::root(64);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(64);
     for owner in 1..1000 {
         let mut child = root.reserve(0).unwrap();
         child.task_owner(owner);
@@ -272,14 +272,13 @@ fn finished_owner_inboxes_are_reclaimed_under_task_churn() {
 
 #[test]
 fn returned_grant_storage_grows_from_the_finalizers_task_after_hand_back() {
-    use crate::{
-        abi::*,
+    use crate::tasks_tests::{layout, run, value};
+    use hirsel_rt_kernel::{
         channel::*,
         tasks::{
             CHECK_CANCEL, REFUND, SPAWN, checkpoint, hirsel_core_check_cancel, hirsel_core_join,
             hirsel_core_spawn,
         },
-        tasks_tests::{layout, run, value},
     };
     use std::mem::MaybeUninit;
 
@@ -384,10 +383,10 @@ enum HandoverOrder {
 }
 
 fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Event>) {
-    use crate::{
+    use crate::tasks_tests::{layout, run};
+    use hirsel_rt_kernel::{
         abi::*,
         tasks::{checkpoint, hirsel_core_check_cancel, hirsel_core_join, hirsel_core_spawn},
-        tasks_tests::{layout, run},
     };
     use std::ptr;
 
@@ -523,7 +522,7 @@ fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Ev
 
 #[test]
 fn handover_is_visible_at_the_next_event_before_the_child_ends() {
-    use crate::tasks::{CAPACITY, CHECK_CANCEL, END, REFUND, SPAWN};
+    use hirsel_rt_kernel::tasks::{CAPACITY, CHECK_CANCEL, END, REFUND, SPAWN};
     for (order, want) in [
         (
             HandoverOrder::BeforeCheck,
@@ -552,7 +551,7 @@ fn handover_is_visible_at_the_next_event_before_the_child_ends() {
 
 #[test]
 fn private_arc_share_folds_only_credits_posted_before_it() {
-    use crate::tasks::{ARC_SHARE, CAPACITY, REFUND, SPAWN};
+    use hirsel_rt_kernel::tasks::{ARC_SHARE, CAPACITY, REFUND, SPAWN};
     for (order, want) in [
         (
             HandoverOrder::BeforeShare,
@@ -584,7 +583,7 @@ fn private_arc_share_folds_only_credits_posted_before_it() {
 
 #[test]
 fn a_refund_after_handover_and_before_end_goes_to_the_next_owner_event() {
-    use crate::tasks::{CHECK_CANCEL, END, REFUND, SPAWN};
+    use hirsel_rt_kernel::tasks::{CHECK_CANCEL, END, REFUND, SPAWN};
 
     let (paid, events) = handover_order(HandoverOrder::RefundBeforeEnd);
     assert_eq!(paid, 1);
@@ -617,7 +616,7 @@ fn a_refund_after_handover_and_before_end_goes_to_the_next_owner_event() {
 /// hand-over that leaves the joined record's slots behind.
 #[test]
 fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
-    let root = crate::limit::Scheduler::root(96);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(96);
     let routed = || root.routed();
     let a = root.reserve(32).unwrap();
     a.task_owner(1);
@@ -674,7 +673,7 @@ fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
 /// then rewrites the inbox head and drops the newest root's queued slot.
 #[test]
 fn moving_a_middle_root_keeps_the_roots_queued_before_it() {
-    let root = crate::limit::Scheduler::root(96);
+    let root = hirsel_rt_kernel::limit::Scheduler::root(96);
     let routed = || root.routed();
     let contexts: Vec<Context> = (0..3)
         .map(|_| {

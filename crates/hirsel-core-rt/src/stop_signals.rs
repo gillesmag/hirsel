@@ -42,15 +42,16 @@ impl StopSignals {
     fn install() -> io::Result<Self> {
         // The relay's start and its lock wait off the slot. The relay keeps
         // `state` while this user holds it.
-        let state = crate::units::off_slot(crate::units::HostCall::System, || {
-            let mut active = ACTIVE.lock().unwrap();
-            if active.is_none() {
-                *active = Some(Relay::install()?);
-            }
-            let relay = active.as_mut().unwrap();
-            relay.users += 1;
-            io::Result::Ok(relay.state.clone())
-        })?;
+        let state =
+            hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::System, || {
+                let mut active = ACTIVE.lock().unwrap();
+                if active.is_none() {
+                    *active = Some(Relay::install()?);
+                }
+                let relay = active.as_mut().unwrap();
+                relay.users += 1;
+                io::Result::Ok(relay.state.clone())
+            })?;
         Ok(Self {
             provider: Provider {
                 state: Arc::as_ptr(&state).cast_mut().cast(),
@@ -76,7 +77,7 @@ impl Drop for StopSignals {
 
 fn release() {
     // The last user joins the relay thread, off the slot.
-    crate::units::off_slot(crate::units::HostCall::System, || {
+    hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::System, || {
         let mut active = ACTIVE.lock().unwrap();
         let relay = active.as_mut().unwrap();
         relay.users -= 1;

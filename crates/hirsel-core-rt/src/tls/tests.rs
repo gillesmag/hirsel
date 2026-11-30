@@ -5,8 +5,9 @@ mod platform;
 mod server;
 mod settings;
 use super::*;
-use crate::{context, entry::*, host_file, net::*, tasks::*};
+use crate::{entry::*, host_file, net::*};
 use hirsel_core_net::{Rule, RuleView, TlsRule};
+use hirsel_rt_kernel::{causes, context, steps, tasks::*};
 use rustls::{
     AlertDescription, HandshakeKind, ServerConfig, ServerConnection, StreamOwned,
     SupportedProtocolVersion,
@@ -556,7 +557,7 @@ unsafe extern "C" fn cancel_handshake(context: *mut Context, _: *mut u8, input: 
         );
         assert!(!child.task.is_null());
         checkpoint();
-        assert!(task_waits_for_provider(child.task));
+        assert!(continuations::task_waits_for_provider(child.task));
         hirsel_core_cancel(context, child.task);
         let joined = hirsel_core_join(context, child.task, ptr::null_mut(), 5);
         assert_eq!((joined.kind, joined.status), (0, 0));
@@ -597,7 +598,7 @@ fn release_on_exit(run: &mut Run) {
     };
     let mut input = &raw mut scenario;
     unsafe {
-        hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
+        causes::task_start(&mut run.context).unwrap();
         let status = run_root(
             &raw mut *run.context,
             cancel_handshake,
@@ -1256,11 +1257,11 @@ fn scram_checks(run: &mut Run) {
         let server = [server_prefix, field].concat();
         let context = &raw mut *run.context;
         // The compiler charges the call before entering the adapter.
-        assert!(unsafe { crate::steps::hirsel_core_step_enter(context, 1) });
-        assert!(unsafe { crate::steps::take_many(context, 1, 1) });
+        assert!(unsafe { steps::hirsel_core_step_enter(context, 1) });
+        assert!(unsafe { steps::take_many(context, 1, 1) });
         let refused = run.scram_send(key, secret, CLIENT_FIRST, &server);
         assert_eq!((refused.status, refused.error.tag), (0, tag));
-        unsafe { crate::steps::hirsel_core_step_leave(context) };
+        unsafe { steps::hirsel_core_step_leave(context) };
     };
     for (field, tag) in [
         (b"4095".as_slice(), 3),
@@ -1319,7 +1320,7 @@ fn scram_checks(run: &mut Run) {
 }
 
 fn scram_iteration_steps(run: &mut Run) {
-    hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
+    causes::task_start(&mut run.context).unwrap();
     let secret = run.seal_secret(b"pencil", b"tls_send(alpha.test)");
     for budget in [4097, 4096] {
         let (key, peer) = run.scram_peer(
@@ -1328,16 +1329,16 @@ fn scram_iteration_steps(run: &mut Run) {
             if budget == 4097 { 106 } else { 0 },
         );
         let context = &raw mut *run.context;
-        assert!(unsafe { crate::steps::hirsel_core_step_enter(context, budget) });
-        assert!(unsafe { crate::steps::take_many(context, 1, 1) });
+        assert!(unsafe { steps::hirsel_core_step_enter(context, budget) });
+        assert!(unsafe { steps::take_many(context, 1, 1) });
         let result = run.scram_send(key, secret, CLIENT_FIRST, SERVER_FIRST);
         if budget == 4097 {
             assert_eq!((result.status, result.error), (0, IoError::OK));
-            unsafe { crate::steps::hirsel_core_step_leave(context) };
+            unsafe { steps::hirsel_core_step_leave(context) };
             assert!(run.scram_verify(result.value, SERVER_FINAL));
         } else {
             assert_ne!(result.status, 0);
-            assert!(unsafe { crate::steps::hirsel_core_step_catch(context) });
+            assert!(unsafe { steps::hirsel_core_step_catch(context) });
         }
         run.release_halves(key);
         let observed = peer.join().unwrap();

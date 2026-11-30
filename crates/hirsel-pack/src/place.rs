@@ -1,7 +1,7 @@
 //! A synchronous Place's activation authority and its generation-bound invocation state.
 use hirsel_code::{Checkout, Loader, Refusal, Registered, Signature, Slot, Stop, Worker};
-use hirsel_core_rt::run_stop::Execution;
 use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::run_stop::Execution;
 
 /// The host retains the slot across replacements. Each activation gives its caller
 /// a checkout, an independent execution in this pool and its own launch bindings.

@@ -1,346 +1,18 @@
-//! Optional MEM-19 balances and native backing observations. Shipping builds
-//! omit the module and all hooks. An active observer follows its running unit across workers.
-use crate::context;
+//! Tests of the kernel module of the same name that run against the whole runtime.
+use hirsel_rt_kernel::peak::Figures;
+use hirsel_rt_kernel::peak::LAST;
+use hirsel_rt_kernel::peak::LAST_REPORT;
+use hirsel_rt_kernel::peak::checkpoint;
+use hirsel_rt_kernel::peak::sample;
+use hirsel_rt_kernel::peak::with_active;
+
+use hirsel_rt_kernel::peak::*;
+
+use hirsel_rt_kernel::context;
+
 use hirsel_core_layout::abi_layout;
-use hirsel_rt_kernel::{Context, funding::Funding, object_abi, region};
-use std::{
-    cell::{Cell, RefCell},
-    collections::BTreeMap,
-    fmt::Write,
-};
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-struct Figures {
-    charged: u64,
-    retained: u64,
-    slack: u64,
-}
-impl Figures {
-    fn include(&mut self, value: Self) {
-        self.charged = self.charged.max(value.charged);
-        self.retained = self.retained.max(value.retained);
-        self.slack = self.slack.max(value.slack);
-    }
-    fn json(self, out: &mut String, prefix: &str) {
-        write!(
-            out,
-            "\"{prefix}charged_bytes\":{},\"{prefix}retained_bytes\":{},\"{prefix}slack_bytes\":{}",
-            self.charged, self.retained, self.slack
-        )
-        .unwrap();
-    }
-}
-struct Phase {
-    name: String,
-    current: Figures,
-    peak: Figures,
-}
-struct Region {
-    pointer: *const region::Region,
-    reserved: u64,
-    slack: u64,
-}
-struct Observation {
-    root: Funding,
-    allowance: Option<u64>,
-    current: Figures,
-    peak: Figures,
-    phase_peak: Figures,
-    allocations: BTreeMap<usize, usize>,
-    regions: BTreeMap<usize, Region>,
-    phases: Vec<Phase>,
-}
-impl Observation {
-    fn sample(&mut self) {
-        self.current.charged = self
-            .allowance
-            .unwrap_or_else(|| self.root.observation_capacity())
-            .wrapping_sub(self.root.available());
-        self.peak.include(self.current);
-        self.phase_peak.include(self.current);
-    }
-    fn refresh_regions(&mut self, borrowed: Option<usize>) {
-        for (&key, r) in &mut self.regions {
-            if Some(key) != borrowed {
-                // SAFETY: opaque ABI regions stay pinned and live until removal.
-                // Emitted checkpoints have no Rust region borrow in progress;
-                // a runtime region method supplies its own tail instead of aliasing it.
-                let region = unsafe { &*r.pointer };
-                r.slack = region.slack() as u64;
-            }
-        }
-        self.current.slack = self.regions.values().map(|r| r.slack).sum();
-    }
-    fn checkpoint(&mut self, name: &str) {
-        self.refresh_regions(None);
-        self.sample();
-        self.phases.push(Phase {
-            name: name.into(),
-            current: self.current,
-            peak: self.phase_peak,
-        });
-        self.phase_peak = self.current;
-    }
-    fn json(&self) -> String {
-        let mut out = format!(
-            "{{\"observation_mode\":true,\"metric_version\":2,\"peak_root_reserved_bytes\":{},",
-            self.peak.charged
-        );
-        self.current.json(&mut out, "");
-        out.push(',');
-        self.peak.json(&mut out, "peak_");
-        out.push_str(",\"charged_scope\":\"MEM-19 root reservations including bounds/tasks/grants/startup\",\"retained_scope\":\"live backing requests, not RSS or freed allocator arenas\",\"slack_scope\":\"unassigned region chunk tails, not capacity-length or trim waste\",\"phases\":[");
-        for (i, phase) in self.phases.iter().enumerate() {
-            if i != 0 {
-                out.push(',');
-            }
-            out.push_str("{\"name\":");
-            json_string(&mut out, &phase.name);
-            out.push(',');
-            phase.current.json(&mut out, "");
-            out.push(',');
-            phase.peak.json(&mut out, "peak_");
-            out.push('}');
-        }
-        out.push_str("]}\n");
-        out
-    }
-}
-fn json_string(out: &mut String, value: &str) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => write!(out, "\\u{:04x}", c as u32).unwrap(),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-thread_local! {
-    static THREAD_STACK: Stack = const { Stack(RefCell::new(Vec::new())) };
-    static LAST: Cell<u64> = const { Cell::new(0) };
-    static LAST_REPORT: RefCell<String> = const { RefCell::new(String::new()) };
-    static STACK_LIKE: Cell<bool> = const { Cell::new(false) };
-}
-#[derive(Default)]
-pub(crate) struct Stack(RefCell<Vec<Observation>>);
-
-fn with_active<R>(f: impl FnOnce(&RefCell<Vec<Observation>>) -> R) -> R {
-    if let Some(unit) = crate::units::running() {
-        f(&unit.observations.0)
-    } else {
-        THREAD_STACK.with(|stack| f(&stack.0))
-    }
-}
-
-/// While held, a backing request stands in for a task stack and is not
-/// retained backing: a stack is not one, and whether a waiting task keeps its
-/// stack is not observable (tasks.md, "Every charged byte has one payer").
-pub(crate) struct StackLike(());
-impl StackLike {
-    pub(crate) fn hold() -> Self {
-        STACK_LIKE.set(true);
-        Self(())
-    }
-}
-impl Drop for StackLike {
-    fn drop(&mut self) {
-        STACK_LIKE.set(false);
-    }
-}
-/// Retains the original root through forwarding; restores nested host observations.
-pub struct Run(std::marker::PhantomData<std::rc::Rc<()>>);
-impl Run {
-    pub fn start(context: &Context) -> Self {
-        Self::begin(context, None)
-    }
-    /// Sample fixtures exclude prepaid process startup and close this interval
-    /// before releasing it. Shipping reports always observe the complete root.
-    #[cfg(feature = "testing")]
-    pub fn start_test_interval(context: &Context) -> Self {
-        Self::begin(context, Some(context.available()))
-    }
-    fn begin(context: &Context, allowance: Option<u64>) -> Self {
-        with_active(|active| {
-            active.borrow_mut().push(Observation {
-                root: context.current.clone(),
-                allowance,
-                current: Figures::default(),
-                peak: Figures::default(),
-                phase_peak: Figures::default(),
-                allocations: BTreeMap::new(),
-                regions: BTreeMap::new(),
-                phases: Vec::new(),
-            })
-        });
-        LAST.set(0);
-        LAST_REPORT.with(|report| report.borrow_mut().clear());
-        checkpoint("run_start");
-        Self(std::marker::PhantomData)
-    }
-}
-impl Drop for Run {
-    fn drop(&mut self) {
-        with_active(|active| {
-            let mut observation = active.borrow_mut().pop().unwrap();
-            observation.checkpoint("run_end");
-            LAST.set(observation.peak.charged);
-            LAST_REPORT.with(|report| *report.borrow_mut() = observation.json());
-        });
-    }
-}
-#[inline]
-pub(crate) fn sample() {
-    with_active(|active| {
-        if let Some(o) = active.borrow_mut().last_mut() {
-            o.sample();
-        }
-    });
-}
-pub(crate) fn checkpoint(name: &str) {
-    with_active(|active| {
-        if let Some(o) = active.borrow_mut().last_mut() {
-            o.checkpoint(name);
-        }
-    });
-}
-pub(crate) fn allocated(pointer: *const u8, bytes: usize) {
-    if STACK_LIKE.get() {
-        return;
-    }
-    with_active(|active| {
-        if let Some(o) = active.borrow_mut().last_mut() {
-            o.allocations.insert(pointer.addr(), bytes);
-            o.current.retained += bytes as u64;
-            o.sample();
-        }
-    });
-}
-pub(crate) fn resized(pointer: *const u8, bytes: usize) {
-    with_active(|active| {
-        for o in active.borrow_mut().iter_mut().rev() {
-            if let Some(size) = o.allocations.get_mut(&pointer.addr()) {
-                o.current.retained = o.current.retained - *size as u64 + bytes as u64;
-                *size = bytes;
-                o.sample();
-                break;
-            }
-        }
-    });
-}
-pub(crate) fn deallocated(pointer: *const u8) {
-    with_active(|active| {
-        // A nested host run can release backing allocated by an enclosing run.
-        // Attribute that free to its owning observation, not the current one.
-        for o in active.borrow_mut().iter_mut().rev() {
-            if let Some(bytes) = o.allocations.remove(&pointer.addr()) {
-                o.current.retained -= bytes as u64;
-                o.sample();
-                break;
-            }
-        }
-    });
-}
-/// # Safety
-/// ABI region is pinned until Drop; its cursor/end remain live at each sample.
-pub(crate) unsafe fn region_open(pointer: *const region::Region) {
-    with_active(|active| {
-        if let Some(o) = active.borrow_mut().last_mut() {
-            o.regions.insert(
-                pointer.addr(),
-                Region {
-                    pointer,
-                    reserved: 0,
-                    slack: 0,
-                },
-            );
-            o.sample();
-        }
-    });
-}
-pub(crate) fn region_refill(region: &region::Region, chunk: usize) {
-    let key = std::ptr::from_ref(region).addr();
-    with_active(|active| {
-        for o in active.borrow_mut().iter_mut().rev() {
-            if let Some(r) = o.regions.get_mut(&key) {
-                r.reserved += chunk as u64;
-                r.slack = region.slack() as u64;
-                o.current.retained += chunk as u64;
-                o.refresh_regions(Some(key));
-                o.sample();
-                break;
-            }
-        }
-    });
-}
-pub(crate) fn region_close(pointer: *const region::Region) {
-    with_active(|active| {
-        for o in active.borrow_mut().iter_mut().rev() {
-            if let Some(r) = o.regions.remove(&pointer.addr()) {
-                o.current.retained -= r.reserved;
-                o.refresh_regions(None);
-                o.sample();
-                break;
-            }
-        }
-    });
-}
-/// Samples an emitted debit. No status/admission/refund delivery/event.
-#[cfg(feature = "charge-observation")]
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_observe_charge() {
-    with_active(|active| {
-        if let Some(o) = active.borrow_mut().last_mut() {
-            o.refresh_regions(None);
-            o.sample();
-        }
-    });
-}
-/// Last completed run's root peak reservation, including bound/task/grant reserves.
-#[cfg(feature = "charge-observation")]
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_peak_charge() -> u64 {
-    LAST.get()
-}
-/// Borrow the last completed report's UTF-8 bytes until an observed run next
-/// starts or completes on this worker. No admission/event/failure status. `len` is an out pointer.
-/// # Safety
-/// `len` points to writable usize storage; caller does not mutate the returned bytes.
-#[cfg(feature = "charge-observation")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_memory_report(len: *mut usize) -> *const u8 {
-    LAST_REPORT.with(|report| {
-        let report = report.borrow();
-        let text = if report.is_empty() {
-            EMPTY_REPORT
-        } else {
-            &report
-        };
-        // SAFETY: caller supplies the writable length destination.
-        unsafe {
-            *len = text.len();
-        }
-        text.as_ptr()
-    })
-}
-#[cfg(feature = "charge-observation")]
-const EMPTY_REPORT: &str = "{\"observation_mode\":true,\"metric_version\":2,\"peak_root_reserved_bytes\":0,\"charged_bytes\":0,\"retained_bytes\":0,\"slack_bytes\":0,\"peak_charged_bytes\":0,\"peak_retained_bytes\":0,\"peak_slack_bytes\":0,\"phases\":[]}\n";
-/// Record a native harness phase endpoint and start the next peak interval.
-/// No language operation, admission, refund delivery or scheduler event.
-/// # Safety
-/// `name` borrows `len` readable UTF-8 bytes for the duration of this call.
-#[cfg(feature = "charge-observation")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_memory_checkpoint(name: *const u8, len: usize) {
-    // SAFETY: the native harness provides a live UTF-8 label view.
-    let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, len)) };
-    checkpoint(name);
-}
+use hirsel_rt_kernel::{Context, object_abi, region};
 
 #[cfg(test)]
 mod tests {
@@ -413,9 +85,9 @@ mod tests {
     }
     #[test]
     fn shared_path_release_keeps_exact_peak_retained_and_child_refund_order() {
-        use crate::counted;
         use crate::counted_tests::{Fixed, LEAF, at};
         use hirsel_rt_kernel::block;
+        use hirsel_rt_kernel::counted;
         use std::ptr::NonNull;
         unsafe extern "C" fn path(
             context: *mut Context,
@@ -564,7 +236,7 @@ mod tests {
         let context = context::new(1000);
         let run = Run::start(&context);
         // SAFETY: this context remains live and task-local through open.
-        let region = unsafe { crate::abi::hirsel_core_region_open(&context) };
+        let region = unsafe { hirsel_rt_kernel::abi::hirsel_core_region_open(&context) };
         let metadata = size_of::<region::Region>() as u64;
         let granule = region::GRANULE as u64;
         // SAFETY: the opaque pinned ABI region is live until close. All queried
@@ -612,7 +284,7 @@ mod tests {
                     slack: granule - 8
                 }
             );
-            crate::abi::hirsel_core_region_close(region);
+            hirsel_rt_kernel::abi::hirsel_core_region_close(region);
         }
         assert_eq!(figures(), Figures::default());
         drop(run);
@@ -719,7 +391,7 @@ mod tests {
         let context = context::new(1000);
         let run = Run::start(&context);
         context.current.admit(Some(40)).unwrap();
-        let storage = crate::tasks::Storage::new(33, 8);
+        let storage = hirsel_rt_kernel::tasks::Storage::new(33, 8);
         assert_eq!(
             figures(),
             Figures {
@@ -765,7 +437,7 @@ mod tests {
         let context = context::new(1000);
         let outer = Run::start(&context);
         // SAFETY: this context remains live and task-local through open.
-        let region = unsafe { crate::abi::hirsel_core_region_open(&context) };
+        let region = unsafe { hirsel_rt_kernel::abi::hirsel_core_region_open(&context) };
         // SAFETY: this native handle remains pinned through its unique close.
         unsafe {
             object_abi::hirsel_core_region_alloc(&context, region, 8, 8, 8, false);
@@ -774,7 +446,7 @@ mod tests {
         assert_eq!(figures().charged, 8);
         // SAFETY: no region mutation is in progress; the same task still owns it.
         unsafe {
-            crate::abi::hirsel_core_region_close(region);
+            hirsel_rt_kernel::abi::hirsel_core_region_close(region);
         }
         drop(inner);
         assert_eq!(figures(), Figures::default());

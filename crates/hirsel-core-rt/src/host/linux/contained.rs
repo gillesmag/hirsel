@@ -1,9 +1,6 @@
 //! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
 //! the calling task's instances.
-use crate::{
-    foreign::handles::{Argument, Operands},
-    steps, tasks,
-};
+use crate::foreign::handles::{Argument, Operands};
 use hirsel_core_contained::{
     load::{ImageEngine, is_host_memory},
     wasmtime::{
@@ -18,6 +15,7 @@ use hirsel_rt_kernel::{
     funding::Payer,
     limit::Capacity,
 };
+use hirsel_rt_kernel::{steps, tasks};
 use std::{
     any::Any,
     collections::HashMap,

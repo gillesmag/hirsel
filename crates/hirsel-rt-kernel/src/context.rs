@@ -388,6 +388,10 @@ impl Context {
         self.admitting.set(None);
         value
     }
+
+    /// Drops the context in the kernel, so its owner carries no second drop path.
+    #[inline(never)]
+    pub fn release(self) {}
 }
 
 impl Drop for Context {
@@ -413,4 +417,26 @@ impl Drop for Context {
             unsafe { heap.close() };
         }
     }
+}
+
+pub fn new(bytes: u64) -> Context {
+    with_funding(crate::limit::Scheduler::root(bytes), default_keys())
+}
+
+pub fn default_keys() -> MapKeys {
+    static DEFAULT_KEYS: std::sync::OnceLock<MapKeys> = std::sync::OnceLock::new();
+    *DEFAULT_KEYS.get_or_init(|| crate::map_keys(&[0; 16]))
+}
+
+pub fn with_funding(current: Funding, keys: MapKeys) -> Context {
+    // SAFETY: the scheduler owns this domain and new_heap constructs a fresh task heap.
+    unsafe { Context::with_funding(current, keys, crate::task_heap::executing::new_heap) }
+}
+
+pub fn with_unit_heap(bytes: u64, keys: MapKeys) -> Context {
+    let mut context = with_funding(crate::limit::Scheduler::root(bytes), keys);
+    if let Some(heap) = crate::units::heap_for_context() {
+        unsafe { context.share_heap(heap) };
+    }
+    context
 }

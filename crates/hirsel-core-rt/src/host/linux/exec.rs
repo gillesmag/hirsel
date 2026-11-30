@@ -92,7 +92,7 @@ struct Child {
     pid: libc::pid_t,
     fd: OwnedFd,
     disposition: Disposition,
-    waiter: Option<(crate::tasks::Outside, u64)>,
+    waiter: Option<(hirsel_rt_kernel::tasks::Outside, u64)>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -173,7 +173,7 @@ impl Supervisor {
         failure: Option<SetupStep>,
     ) -> Result<Spawned, SpawnError> {
         // The spawner thread starts the child; this unit waits off the slot.
-        crate::units::off_slot(crate::units::HostCall::Bounded, || {
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
             self.spawn_now(input, failure)
         })
     }
@@ -268,7 +268,7 @@ impl Process {
             self.termination = Some(status);
             self.shared.wake();
         } else if let Some(token) = token {
-            child.waiter = Some((crate::tasks::Outside::begin(), token));
+            child.waiter = Some((hirsel_rt_kernel::tasks::Outside::begin(), token));
         }
         Ok(self.termination)
     }

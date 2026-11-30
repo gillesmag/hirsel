@@ -307,21 +307,8 @@
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },
-  "crates/hirsel-core-rt/src/abi.rs": {
-    "lines": 1393
-  },
-  "crates/hirsel-core-rt/src/entry.rs": {
-    "lines": 1230,
-    "raise_revision": 2,
-    "reason": "cli-s2-prims-2712"
-  },
   "crates/hirsel-core-rt/src/host_ops_tests.rs": {
     "lines": 1051
-  },
-  "crates/hirsel-core-rt/src/limit.rs": {
-    "lines": 1307,
-    "raise_revision": 5,
-    "reason": "run-budget-grant-accounting-3203"
   },
   "crates/hirsel-core-rt/src/net.rs": {
     "lines": 1397,
@@ -359,14 +346,6 @@
     "raise_revision": 4,
     "reason": "unit-tapes-u3b-2616: the RL8 module"
   },
-  "crates/hirsel-core-rt/src/task_heap.rs": {
-    "lines": 2478
-  },
-  "crates/hirsel-core-rt/src/tasks.rs": {
-    "lines": 4380,
-    "raise_revision": 3,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
-  },
   "crates/hirsel-core-rt/src/tasks_tests.rs": {
     "lines": 1088
   },
@@ -374,27 +353,9 @@
     "lines": 1052
   },
   "crates/hirsel-core-rt/src/tls/tests.rs": {
-    "lines": 1621,
-    "raise_revision": 2,
-    "reason": "cli-s1a-launch-2709"
-  },
-  "crates/hirsel-core-rt/src/units.rs": {
-    "lines": 1394
-  },
-  "crates/hirsel-core-rt/src/units_check.rs": {
-    "lines": 1334,
+    "lines": 1466,
     "raise_revision": 3,
-    "reason": "packing-p2-hot-abi-3281"
-  },
-  "crates/hirsel-core-rt/src/units_lang.rs": {
-    "lines": 1384,
-    "raise_revision": 5,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
-  },
-  "crates/hirsel-core-rt/src/units_ledger.rs": {
-    "lines": 1655,
-    "raise_revision": 1,
-    "reason": "unit-tapes-u3b-2616: RL8 take points and the hold hook"
+    "reason": "run-crate-split-r2-3769: kernel import line"
   },
   "crates/hirsel-core-syntax/src/derive.rs": {
     "lines": 1694,
@@ -459,5 +420,11 @@
     "lines": 2964,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
+  },
+  "crates/hirsel-rt-kernel/src/tasks/mod.rs": {
+    "lines": 3200
+  },
+  "crates/hirsel-rt-kernel/src/units_check.rs": {
+    "lines": 1262
   }
 }

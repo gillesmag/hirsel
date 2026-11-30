@@ -1,7 +1,7 @@
 //! Runner-only imports on the current Execution's pinned serving installation.
-use crate::run_stop::Execution;
 use hirsel_core_ids::ContentHash;
 use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::run_stop::Execution;
 use std::ffi::c_void;
 mod leases;
 pub(crate) use leases::Registrations;
@@ -62,7 +62,8 @@ pub trait Installed: Send + Sync {
 }
 
 fn owner(context: &Context) -> Option<&Execution> {
-    crate::run_stop::current_execution().filter(|execution| execution.owns_context(context))
+    hirsel_rt_kernel::run_stop::current_execution()
+        .filter(|execution| execution.owns_context(context))
 }
 
 /// Raise the checked Runner refusal on the calling task.

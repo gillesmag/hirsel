@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use hirsel_code::{Code, Loader, Refusal, Signature};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::run_stop::{Execution, run_contained_worker};
 use hirsel_mod::{Backend, Entry, Fixup, Header, Import, Kind, Mask, NO_DESCRIPTOR, Span};
 use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::run_stop::{Execution, run_contained_worker};
 use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 use super::*;
@@ -562,7 +562,6 @@ unsafe fn shared_core_inheriting_helper(
 fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     use hirsel_core_layout::source_positions;
     use hirsel_core_rt::abi_sites;
-    use hirsel_rt_kernel::Context;
     use hirsel_rt_kernel::block::Block;
     use hirsel_rt_kernel::cause::Cause;
     use hirsel_rt_kernel::causes;
@@ -622,7 +621,7 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
 
     // Set up a task context with 5 prepaid cells (1 primary + 4 resources whose
     // finalizer cells let us build one multi-cause chain cleanly under zero payer room).
-    let mut ctx = hirsel_core_rt::context::new(8192);
+    let mut ctx = hirsel_rt_kernel::context::new(8192);
     causes::task_start(&mut ctx).unwrap();
     let after_task_start = ctx.available();
 
@@ -814,11 +813,8 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
 fn l2_cause_surviving_reuse_churn_100k() {
     use hirsel_core_layout::source_positions;
     use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::causes::{self, Causes};
     use hirsel_rt_kernel::object_abi::hirsel_core_causes_take;
-    use hirsel_rt_kernel::{
-        Context,
-        causes::{self, Causes},
-    };
 
     let _alone = alone();
     let loader = loader();
@@ -842,7 +838,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
         })
         .collect();
 
-    let mut ctx = hirsel_core_rt::context::new(4096);
+    let mut ctx = hirsel_rt_kernel::context::new(4096);
     causes::task_start(&mut ctx).unwrap();
     let baseline_avail = ctx.available();
 

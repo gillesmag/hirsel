@@ -1,5 +1,6 @@
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 
 /// A task that takes one tape frame of its own: a clock read.
 #[derive(Clone, Copy)]
@@ -145,7 +146,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
         };
         // SAFETY: the job and `seen` outlive the join below.
         let task = unsafe {
-            crate::tasks::hirsel_core_spawn(
+            hirsel_rt_kernel::tasks::hirsel_core_spawn(
                 context,
                 0,
                 1 << 16,
@@ -172,7 +173,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
         assert!(!task.is_null(), "spawn failed: {:?}", last_fault());
         obs.push(plain(file, SYNC, 0, &[]));
         // SAFETY: the task is this one's child.
-        unsafe { crate::tasks::hirsel_core_join(context, task, ptr::null_mut(), 0) };
+        unsafe { hirsel_rt_kernel::tasks::hirsel_core_join(context, task, ptr::null_mut(), 0) };
         obs.push(plain(file, TRY_LOCK, 0, &[]));
         obs.push(plain(file, UNLOCK, 0, &[]));
         obs.push(plain(file, CLOSE, 0, &[]));

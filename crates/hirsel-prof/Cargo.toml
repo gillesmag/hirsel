@@ -22,5 +22,6 @@ tempfile = "3.27"
 
 [dev-dependencies]
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["prof", "testing"] }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["prof", "testing"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["write"] }
 hirsel-guard = { path = "../hirsel-guard" }

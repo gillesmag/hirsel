@@ -11,6 +11,7 @@ pub(crate) mod payload;
 mod quiet;
 use cells::{Cells, WITHDRAWN, cell, live};
 pub(crate) use cells::{RETIRED, pinned};
+use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
 pub(crate) mod random;
 mod replies;
@@ -822,7 +823,7 @@ unsafe fn collect(
 
 fn ready_all(tokens: Vec<u64>) {
     for token in tokens {
-        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
+        readiness::hirsel_core_ready(token);
     }
 }
 
@@ -1086,8 +1087,7 @@ unsafe extern "C" fn deliver(_: *mut u8, request: *mut Request, outcome: Outcome
     if outcome.status == 1 {
         // SAFETY: deliver runs in the task, which owns its context.
         unsafe {
-            let observed =
-                crate::tasks::check_cancel(crate::tasks::current_context(), (*request).site);
+            let observed = tasks::check_cancel(tasks::current_context(), (*request).site);
             debug_assert_eq!(observed, 1);
         }
     }
@@ -1260,7 +1260,7 @@ pub unsafe extern "C" fn hirsel_core_process_trigger(
         std::mem::take(&mut process.waiters)
     };
     for token in waiters {
-        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
+        readiness::hirsel_core_ready(token);
     }
     Outcome::default()
 }
@@ -1553,7 +1553,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         .calls
         .get(&id)
         .is_some_and(|call| !call.finished && call.answer.is_none());
-    if foreign || !live || crate::tasks::call_cancelled(p.calls[&id].token) {
+    if foreign || !live || tasks::call_cancelled(p.calls[&id].token) {
         let token = if foreign { p.close_call(id) } else { None };
         p.free_staged(id);
         p.prune(id);
@@ -1614,7 +1614,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         });
         let Ok(start) = reserved else {
             drop(p);
-            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
+            run_stop::stop_static(b"HostHandles");
         };
         sequence = start..start + count;
         p.used += needed;

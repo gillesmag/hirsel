@@ -151,8 +151,9 @@ fn client(live: &mut Live, c: &mut format::Cursor<'_>) -> Result<u64, Unpacked> 
     if ordinal != live.unit_object() {
         return Err(Unpacked::Layout);
     }
-    let (conn, word) = crate::units_lang::replay::stand_in(cap, logical, room, bytes, &owners)
-        .ok_or(Unpacked::Layout)?;
+    let (conn, word) =
+        hirsel_rt_kernel::units_lang::replay::stand_in(cap, logical, room, bytes, &owners)
+            .ok_or(Unpacked::Layout)?;
     let of = super::super::StandIn {
         stream,
         ordinal: of,
@@ -231,7 +232,7 @@ fn shared(live: &mut Live, at: Receiver<'_>, c: &mut format::Cursor<'_>) -> Resu
         (flat, bytes, owners)
     };
     // SAFETY: `flat` holds `bytes` flat bytes plus live `SEQ` element bytes laid out by `owners`.
-    let node = unsafe { crate::shared::replay_stand_in(&flat, bytes, &owners) } as usize;
+    let node = unsafe { hirsel_rt_kernel::shared::replay_stand_in(&flat, bytes, &owners) } as usize;
     super::super::shared_stand_in(
         live,
         node,

@@ -40,7 +40,7 @@ pub(crate) fn how(flags: i32, refuse: Refuse) -> How {
 /// Open `path` beneath the directory `fd` as `how` describes, through the
 /// unit's file ring when its pool owns one.
 pub(crate) fn open_beneath(fd: RawFd, path: &CStr, how: &How) -> io::Result<OwnedFd> {
-    let raw = if crate::units::uses_file_ring() {
+    let raw = if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::OpenAt2::new(
             io_uring::types::Fd(fd),
             path.as_ptr(),
@@ -48,7 +48,7 @@ pub(crate) fn open_beneath(fd: RawFd, path: &CStr, how: &How) -> io::Result<Owne
         )
         .build();
         // SAFETY: the provider holds fd, and path and how are live through the CQE.
-        unsafe { crate::units::file_request(entry) }?
+        unsafe { hirsel_rt_kernel::units::file_request(entry) }?
     } else {
         // SAFETY: openat2 reads the pinned path and open_how for the call only.
         let raw =
@@ -76,7 +76,7 @@ fn checked(rc: libc::c_int) -> io::Result<i32> {
 /// parent's.
 pub(crate) fn leaf_mode(parent: RawFd, name: &CStr) -> io::Result<Option<libc::mode_t>> {
     let mut st = std::mem::MaybeUninit::<libc::statx>::zeroed();
-    let done = if crate::units::uses_file_ring() {
+    let done = if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::Statx::new(
             io_uring::types::Fd(parent),
             name.as_ptr(),
@@ -86,7 +86,7 @@ pub(crate) fn leaf_mode(parent: RawFd, name: &CStr) -> io::Result<Option<libc::m
         .mask(libc::STATX_TYPE)
         .build();
         // SAFETY: the caller holds parent, and name and the output live through the CQE.
-        unsafe { crate::units::file_request(entry) }.map(drop)
+        unsafe { hirsel_rt_kernel::units::file_request(entry) }.map(drop)
     } else {
         // SAFETY: statx reads the pinned name and initializes the pinned output.
         checked(unsafe {
@@ -117,7 +117,7 @@ pub(crate) fn rename_at(
     to: RawFd,
     to_name: &CStr,
 ) -> io::Result<()> {
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::RenameAt::new(
             io_uring::types::Fd(from),
             from_name.as_ptr(),
@@ -126,7 +126,7 @@ pub(crate) fn rename_at(
         )
         .build();
         // SAFETY: the caller holds both parents, and both names live through the CQE.
-        return unsafe { crate::units::file_request(entry) }.map(drop);
+        return unsafe { hirsel_rt_kernel::units::file_request(entry) }.map(drop);
     }
     // SAFETY: pinned parents and NUL-terminated leaves.
     checked(unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) }).map(drop)
@@ -134,12 +134,12 @@ pub(crate) fn rename_at(
 
 /// `mkdirat` of one validated component in its confined parent.
 pub(crate) fn mkdir_at(parent: RawFd, name: &CStr, mode: libc::mode_t) -> io::Result<()> {
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::MkDirAt::new(io_uring::types::Fd(parent), name.as_ptr())
             .mode(mode)
             .build();
         // SAFETY: the caller holds parent, and name lives through the CQE.
-        return unsafe { crate::units::file_request(entry) }.map(drop);
+        return unsafe { hirsel_rt_kernel::units::file_request(entry) }.map(drop);
     }
     // SAFETY: pinned parent and NUL-terminated leaf.
     checked(unsafe { libc::mkdirat(parent, name.as_ptr(), mode) }).map(drop)
@@ -148,12 +148,12 @@ pub(crate) fn mkdir_at(parent: RawFd, name: &CStr, mode: libc::mode_t) -> io::Re
 /// `unlinkat` of one validated component in its confined parent. It never
 /// follows a final link.
 pub(crate) fn unlink_at(parent: RawFd, name: &CStr, flags: i32) -> io::Result<()> {
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::UnlinkAt::new(io_uring::types::Fd(parent), name.as_ptr())
             .flags(flags)
             .build();
         // SAFETY: the caller holds parent, and name lives through the CQE.
-        return unsafe { crate::units::file_request(entry) }.map(drop);
+        return unsafe { hirsel_rt_kernel::units::file_request(entry) }.map(drop);
     }
     // SAFETY: pinned parent and NUL-terminated leaf.
     checked(unsafe { libc::unlinkat(parent, name.as_ptr(), flags) }).map(drop)

@@ -1,10 +1,10 @@
 use super::*;
-use crate::{
+use hirsel_rt_kernel::schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary};
+use hirsel_rt_kernel::{cause, tasks::SchedulerProvider};
+use hirsel_rt_kernel::{
     context,
     tasks::{self, hirsel_core_check_cancel, run_root},
 };
-use hirsel_rt_kernel::schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary};
-use hirsel_rt_kernel::{cause, tasks::SchedulerProvider};
 use std::{
     ptr,
     sync::{Arc, Condvar, Mutex},
@@ -176,7 +176,9 @@ unsafe extern "C" fn check_cancel_until_out_of_time(
     loop {
         unsafe {
             (*context).steps -= 1;
-            if (*context).steps <= 0 && crate::steps::hirsel_core_step_out(context, 0) != 0 {
+            if (*context).steps <= 0
+                && hirsel_rt_kernel::steps::hirsel_core_step_out(context, 0) != 0
+            {
                 return 1;
             }
             assert_eq!(hirsel_core_check_cancel(context, 0), 0);

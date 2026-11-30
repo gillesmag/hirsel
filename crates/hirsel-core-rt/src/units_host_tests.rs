@@ -1,5 +1,7 @@
 use super::*;
-use crate::units::{
+use hirsel_rt_kernel::units::host_calls::HostCall;
+use hirsel_rt_kernel::units::host_calls::off_slot;
+use hirsel_rt_kernel::units::{
     here,
     launch::launch_planned,
     now, one_turn, park,
@@ -217,9 +219,9 @@ fn replay_verdicts() -> ! {
 // Each fresh process runs both roots on one slot. Once a helper returns,
 // retirement finishes on that same slot before another root can spawn.
 fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>, reuse: bool) {
-    use crate::run_stop::{Execution, current_execution};
     use hirsel_rt_kernel::funding::{Funding, charge::Charge};
     use hirsel_rt_kernel::run_stop::EndReason;
+    use hirsel_rt_kernel::run_stop::{Execution, current_execution};
     use std::sync::OnceLock;
     // The case runs the old and new Unit on one worker. The retained handle
     // lets the test observe the old account before its next owner take.
@@ -254,7 +256,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
                         .is_ok()
                 );
                 // SAFETY: this Unit owns the new account and its outstanding charge.
-                let old = unsafe { Funding::root(193, &crate::limit::OPERATIONS) };
+                let old = unsafe { Funding::root(193, &hirsel_rt_kernel::limit::OPERATIONS) };
                 let payer = unsafe { old.unit_charge(37).unwrap() };
                 SURVIVOR.with_borrow_mut(|slot| *slot = Some((old, Charge::new(payer, 37))));
                 OLD_ID.set(running().unwrap().id()).unwrap();
@@ -278,7 +280,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
             if reuse {
                 assert_eq!(Some(&id), OLD_ID.get());
                 // SAFETY: this Unit owns its sibling account; the old account is idle.
-                let sibling = unsafe { Funding::root(271, &crate::limit::OPERATIONS) };
+                let sibling = unsafe { Funding::root(271, &hirsel_rt_kernel::limit::OPERATIONS) };
                 let sibling_charge = unsafe { sibling.unit_charge(13).unwrap() };
                 sibling.bind();
                 let (old, charge) = SURVIVOR.take().unwrap();
@@ -306,11 +308,14 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
         until(|| LIVE_ID.get().is_some());
         assert!(FIRST.get().unwrap().request_host_stop());
         let helper = pool().units.get(*LIVE_ID.get().unwrap()).unwrap();
-        assert_eq!(helper.phase(), crate::units::PARKED);
+        assert_eq!(helper.phase(), hirsel_rt_kernel::units::PARKED);
         if reuse {
             // This worker owns the only slot. Inspect the wake before it can dispatch.
             OLD_WAITER.get().unwrap().ready_port();
-            STALE_POST_QUEUED.store(helper.phase() != crate::units::PARKED, Ordering::Relaxed);
+            STALE_POST_QUEUED.store(
+                helper.phase() != hirsel_rt_kernel::units::PARKED,
+                Ordering::Relaxed,
+            );
         }
         until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);
         assert!(
@@ -325,7 +330,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
     let first = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(first)))));
     let second = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(second)))));
     assert!(FIRST.set(first).is_ok() && SECOND.set(second).is_ok());
-    crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
+    hirsel_rt_kernel::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
     assert_eq!(SECOND_ENDED.load(Ordering::Acquire), 1);
     assert!(
         !STALE_POST_QUEUED.load(Ordering::Relaxed),
@@ -354,8 +359,8 @@ fn check_host_case(case: &str) {
 // wait stops its own Place by name. A sibling Place's root, already counted,
 // keeps waiting on its stack, and its Units that wait without one still wake.
 fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
-    use crate::run_stop::{Execution, current_execution};
     use hirsel_rt_kernel::run_stop::EndReason;
+    use hirsel_rt_kernel::run_stop::{Execution, current_execution};
     use std::sync::{
         OnceLock,
         atomic::{AtomicPtr, AtomicU64},
@@ -367,17 +372,17 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     static PEER_RETURNED: AtomicUsize = AtomicUsize::new(0);
     static REFUSED: AtomicUsize = AtomicUsize::new(0);
     static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);
-    static UNIT: [AtomicPtr<crate::units::Unit>; WAITS] =
+    static UNIT: [AtomicPtr<hirsel_rt_kernel::units::Unit>; WAITS] =
         [const { AtomicPtr::new(std::ptr::null_mut()) }; WAITS];
     static SENT: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
     static ANSWER: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
     let named = |owner: &Execution| matches!(owner.end_reason(), Some(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits");
     unsafe extern "C" fn waiting_peer(_: *mut crate::Context, _: *mut u8, _: *mut u8) -> u8 {
-        let task = crate::tasks::current_task();
+        let task = hirsel_rt_kernel::tasks::current_task();
         HELD.set(running().unwrap().id()).unwrap();
         loop {
             // SAFETY: the guest owns the active task and waits on its empty inbox.
-            let parked = unsafe { crate::tasks::park_unit_alone(task, false, || false) };
+            let parked = unsafe { hirsel_rt_kernel::tasks::park_unit_alone(task, false, || false) };
             if !parked || hirsel_rt_kernel::run_stop::is_ended() {
                 PEER_RETURNED.store(1, Ordering::Release);
                 return 0;
@@ -392,8 +397,9 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
         until(|| STACKLESS.load(Ordering::Acquire) == WAITS);
         spawn(|| assert_guest_stack_stop(waiting_peer));
         until(|| {
-            HELD.get()
-                .is_some_and(|&id| pool().units.get(id).unwrap().phase() == crate::units::PARKED)
+            HELD.get().is_some_and(|&id| {
+                pool().units.get(id).unwrap().phase() == hirsel_rt_kernel::units::PARKED
+            })
         });
         assert_eq!(owner.end_reason(), None);
         spawn(move || {
@@ -412,19 +418,20 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     let second = move || {
         let owner = current_execution().unwrap();
         for i in 0..WAITS {
-            let job = crate::units::Job::Turns(Box::new(Box::new(move || {
-                if UNIT[i].load(Ordering::Acquire).is_null() {
-                    UNIT[i].store(
-                        std::ptr::from_ref(&*running().unwrap()).cast_mut(),
-                        Ordering::Release,
-                    );
-                    STACKLESS.fetch_add(1, Ordering::AcqRel);
-                    return crate::tasks::Turn::Parked(None);
-                }
-                ANSWER[i].store(SENT[i].load(Ordering::Acquire) + 1, Ordering::Release);
-                STACKLESS.fetch_sub(1, Ordering::AcqRel);
-                crate::tasks::Turn::Done(())
-            })));
+            let job =
+                hirsel_rt_kernel::units::directory::Job::Turns(Box::new(Box::new(move || {
+                    if UNIT[i].load(Ordering::Acquire).is_null() {
+                        UNIT[i].store(
+                            std::ptr::from_ref(&*running().unwrap()).cast_mut(),
+                            Ordering::Release,
+                        );
+                        STACKLESS.fetch_add(1, Ordering::AcqRel);
+                        return hirsel_rt_kernel::tasks::root_run::Turn::Parked(None);
+                    }
+                    ANSWER[i].store(SENT[i].load(Ordering::Acquire) + 1, Ordering::Release);
+                    STACKLESS.fetch_sub(1, Ordering::AcqRel);
+                    hirsel_rt_kernel::tasks::root_run::Turn::Done(())
+                })));
             assert!(spawn_job(job).is_ok());
         }
         until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);
@@ -450,7 +457,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     let first = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(first)))));
     let second = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(second)))));
     assert!(FIRST.set(first).is_ok());
-    crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
+    hirsel_rt_kernel::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
     assert_eq!(FIRST_ENDED.load(Ordering::Acquire), 1);
     assert_eq!(
         PEER_RETURNED.load(Ordering::Acquire),
@@ -485,8 +492,8 @@ fn off_pool_registration_workers_settle_separately() {
 }
 
 fn off_pool_refunds() -> bool {
-    use crate::run_stop::ContainedWorker;
     use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell};
+    use hirsel_rt_kernel::run_stop::ContainedWorker;
     use std::sync::{Barrier, mpsc};
 
     let (to_left, left) = mpsc::channel();
@@ -498,7 +505,7 @@ fn off_pool_refunds() -> bool {
                      receive: mpsc::Receiver<Arc<ChargeCell>>| {
             ContainedWorker::scope(move |_| {
                 assert!(hirsel_rt_kernel::unit::untied() && running().is_none());
-                let funding = crate::limit::Scheduler::root(128);
+                let funding = hirsel_rt_kernel::limit::Scheduler::root(128);
                 // SAFETY: each worker owns its domain for both charge and drain.
                 let payer = unsafe { funding.payer() };
                 payer.admit(Some(32)).unwrap();
@@ -523,14 +530,14 @@ fn admitted_root_ends_after_its_last_helper() {
 }
 
 fn exercise_live_admission() {
-    use crate::run_stop::{Execution, current_execution};
+    use hirsel_rt_kernel::run_stop::{Execution, current_execution};
     use std::sync::mpsc;
 
-    crate::HostPool::scope(1, 64 << 20, |_| {
+    hirsel_rt_kernel::units::HostPool::scope(1, 64 << 20, |_| {
         let first = Arc::new(Execution::contained());
         let (helper, started) = mpsc::channel();
         let (first_done, first_ended) = mpsc::channel();
-        crate::units::directory::admit_root(
+        hirsel_rt_kernel::units::directory::admit_root(
             first.clone(),
             one_turn(move || {
                 spawn(move || {
@@ -544,11 +551,16 @@ fn exercise_live_admission() {
         )
         .unwrap();
         started.recv().unwrap();
-        assert!(crate::HostPool::scope(1, 64 << 20, |_| panic!("second pool started")).is_err());
+        assert!(
+            hirsel_rt_kernel::units::HostPool::scope(1, 64 << 20, |_| panic!(
+                "second pool started"
+            ))
+            .is_err()
+        );
 
         let second = Arc::new(Execution::contained());
         let (sibling, retired) = mpsc::channel();
-        crate::units::directory::admit_root(
+        hirsel_rt_kernel::units::directory::admit_root(
             second.clone(),
             one_turn(|| assert!(!current_execution().unwrap().is_ended())),
             Box::new(move || sibling.send(()).unwrap()),
@@ -566,8 +578,8 @@ fn exercise_live_admission() {
 // When the stack budget stops its Place, the dispatcher must take control
 // before that loop can commit a second park.
 fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
-    use crate::{run_stop::Execution, tasks};
     use hirsel_rt_kernel::Context;
+    use hirsel_rt_kernel::{run_stop::Execution, tasks};
     static ENTERED: AtomicUsize = AtomicUsize::new(0);
     static RESUMED: AtomicUsize = AtomicUsize::new(0);
 
@@ -590,7 +602,7 @@ fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_cor
         assert_guest_stack_stop(body);
         0
     });
-    crate::units::launch::launch_executions(plan, pollers, &[&owner], 0).unwrap();
+    hirsel_rt_kernel::units::launch::launch_executions(plan, pollers, &[&owner], 0).unwrap();
     assert_eq!(
         ENTERED.load(Ordering::Acquire),
         1,
@@ -610,8 +622,8 @@ fn stackful_guest_wait_delivers_its_stack_budget_refusal() {
 }
 
 fn assert_guest_stack_stop(body: hirsel_rt_kernel::tasks::layout::Body) {
-    use crate::{context, tasks};
     use hirsel_rt_kernel::run_stop::EndReason;
+    use hirsel_rt_kernel::{context, tasks};
     let mut ctx = context::new(1 << 20);
     let mut empty = 0;
     // SAFETY: both zero-size operands stay live until the dispatcher returns.

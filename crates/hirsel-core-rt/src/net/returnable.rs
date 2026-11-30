@@ -1,6 +1,6 @@
 //! Socket calls whose waiting state outlives the worker turn.
 use super::*;
-use crate::tasks::NetHome;
+use hirsel_rt_kernel::tasks::NetHome;
 
 // The task frame reserves exactly one owned request for a parked call.
 const _: () = assert!(
@@ -35,7 +35,8 @@ unsafe fn returnable_op(
     site: u64,
 ) -> Outcome {
     unsafe {
-        let this: *mut OwnedNet = crate::tasks::held_network(&*context, *word == 0).cast();
+        let this: *mut OwnedNet =
+            hirsel_rt_kernel::tasks::held_network(&*context, *word == 0).cast();
         let outcome = if *word == 0 {
             if let Err(outcome) = OwnedNet::init(
                 this,
@@ -50,12 +51,12 @@ unsafe fn returnable_op(
                 deadline_ns,
                 site,
             ) {
-                crate::tasks::finish_wait();
+                hirsel_rt_kernel::tasks::finish_wait();
                 return outcome.outcome();
             }
             crate::provider::returnable(context, &(*this).provider, &raw mut (*this).request)
         } else {
-            crate::tasks::resume_returnable(context)
+            hirsel_rt_kernel::tasks::resume_returnable(context)
         };
         match outcome {
             Some(outcome) => {
@@ -63,7 +64,7 @@ unsafe fn returnable_op(
                 // Only an accept reads the routing, and it is never returnable.
                 let delivered =
                     OwnedNet::finish(this, context, operand, Routing::default(), outcome);
-                crate::tasks::finish_wait();
+                hirsel_rt_kernel::tasks::finish_wait();
                 delivered.outcome()
             }
             None => {

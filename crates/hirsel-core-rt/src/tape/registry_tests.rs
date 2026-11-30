@@ -1,14 +1,12 @@
 use super::*;
-use crate::{
-    host_file,
-    tasks::{hirsel_core_join, hirsel_core_spawn},
-};
+use crate::host_file;
 use hirsel_core_net::{
     agreement_registry::{AgreementRegistry, ShareTicket},
     key_agreement::{Group, KeyShare},
     tls_kdf::Side,
 };
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
+use hirsel_rt_kernel::tasks::{hirsel_core_join, hirsel_core_spawn};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering::Relaxed},
@@ -126,7 +124,7 @@ fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let registry = Arc::new(AgreementRegistry::default());
                 let mut first = prepare(&registry, 0, 0x31, b);

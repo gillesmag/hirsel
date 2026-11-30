@@ -281,11 +281,14 @@ impl Hooks for TapeHooks {
         inner: Option<u64>,
         rules: hirsel_core_net::exec::ExecRules,
     ) -> u64 {
-        crate::tasks::before_commit();
+        hirsel_rt_kernel::tasks::before_commit();
         let mut state = cell.state.lock().unwrap();
         let generation = state.generation;
         let live = state.live.as_mut().unwrap();
-        live.commit(super::schedule::task(cell), crate::tasks::group_index);
+        live.commit(
+            super::schedule::task(cell),
+            hirsel_rt_kernel::tasks::group_index,
+        );
         let inner =
             live.objects[ordinal_of(parent) - 1]
                 .inner
@@ -304,12 +307,12 @@ impl Hooks for TapeHooks {
     }
 
     fn narrow_net(&self, cell: &'static Cell, parent: u64, rules: u64) -> (u64, Group) {
-        crate::tasks::before_commit();
+        hirsel_rt_kernel::tasks::before_commit();
         let mut state = cell.state.lock().unwrap();
         let generation = state.generation;
         let live = state.live.as_mut().unwrap();
         let task = super::schedule::task(cell);
-        live.commit(task, crate::tasks::group_index);
+        live.commit(task, hirsel_rt_kernel::tasks::group_index);
         let inner = live.objects[ordinal_of(parent) - 1]
             .inner
             .map(|source| Inner {
@@ -517,18 +520,18 @@ impl Live {
 }
 
 pub(super) fn task(cell: &Cell) -> u64 {
-    crate::tasks::provider_group()
+    hirsel_rt_kernel::tasks::provider_group()
         .filter(|g| ptr::eq(g.cell(), cell))
         .map_or(0, |g| g.task)
 }
 pub(super) fn task_from_live() -> u64 {
-    crate::tasks::provider_group().map_or(0, |g| g.task)
+    hirsel_rt_kernel::tasks::provider_group().map_or(0, |g| g.task)
 }
 
 pub(super) fn member(cell: &Cell, generation: u32) -> bool {
-    match crate::tasks::provider_group() {
+    match hirsel_rt_kernel::tasks::provider_group() {
         Some(group) => ptr::eq(group.cell(), cell) && group.generation == generation,
-        None => !crate::tasks::has_provider_task(),
+        None => !hirsel_rt_kernel::tasks::has_provider_task(),
     }
 }
 

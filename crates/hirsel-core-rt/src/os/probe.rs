@@ -17,7 +17,12 @@ pub(crate) fn answer(outcome: &Outcome) -> u64 {
         | outcome.written << 48
 }
 pub(crate) fn note(callback: u8, request: *const Request, answer: u64) {
-    record(callback, request, answer, crate::tasks::in_task());
+    record(
+        callback,
+        request,
+        answer,
+        hirsel_rt_kernel::tasks::in_task(),
+    );
 }
 /// A note for a `wait` a direct call form runs in place of the callback,
 /// which the scheduler always calls with no task current.

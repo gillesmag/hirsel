@@ -97,7 +97,8 @@ fn foreign_host_call_canonicalizes_nan_and_restores_floats() {
 
 #[test]
 fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
-    use crate::{foreign::hirsel_core_foreign_wait, tasks::*};
+    use crate::foreign::hirsel_core_foreign_wait;
+    use hirsel_rt_kernel::tasks::*;
     use std::sync::{Condvar, Mutex};
 
     type Gate = (Mutex<bool>, Condvar);

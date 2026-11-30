@@ -1,6 +1,6 @@
 //! The common native boundary for the C thunks emitted by the linker.
-use crate::tasks;
 use hirsel_rt_kernel::cause;
+use hirsel_rt_kernel::tasks;
 
 pub(crate) mod handles;
 pub(crate) mod helpers;

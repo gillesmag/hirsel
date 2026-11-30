@@ -34,7 +34,7 @@ unsafe extern "C" fn issue(_: *mut u8, _: *mut Request, token: u64) -> Step {
 }
 
 unsafe extern "C" fn resume(state: *mut u8, _: *mut Request, _: u64) -> Step {
-    assert!(!crate::tasks::in_task());
+    assert!(!hirsel_rt_kernel::tasks::in_task());
     // SAFETY: the synchronous provider callback borrows the pinned context.
     unsafe {
         let callback = &mut *state.cast::<Callback>();

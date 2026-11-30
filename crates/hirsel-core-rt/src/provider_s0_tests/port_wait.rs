@@ -1,11 +1,14 @@
 use super::*;
+use hirsel_rt_kernel::tasks::continuations::Continuations;
+use hirsel_rt_kernel::tasks::root_run::RootRun;
+use hirsel_rt_kernel::tasks::root_run::Turn;
 
 /// A stack-free port wait, then a provider that readies its token inside issue.
 pub(crate) fn issue_after_port_wait() -> u8 {
-    use crate::units_lang::{
+    use hirsel_rt_kernel::unit::{cross::Cross, ledger::UnitCtx};
+    use hirsel_rt_kernel::units_lang::{
         ClientH, InboxH, hirsel_core_conn_new, hirsel_core_conn_receive_rec, hirsel_core_inbox_drop,
     };
-    use hirsel_rt_kernel::unit::{cross::Cross, ledger::UnitCtx};
 
     struct Input {
         word: u64,
@@ -67,7 +70,8 @@ pub(crate) fn issue_after_port_wait() -> u8 {
             inbox: ptr::null_mut(),
             client: ptr::null_mut(),
         });
-        let mut bindings = crate::tasks::RootBindings::new(directory.as_ref(), None);
+        let mut bindings =
+            hirsel_rt_kernel::tasks::root_run::RootBindings::new(directory.as_ref(), None);
         let (mut run, registration, first) = RootRun::begin(
             &mut bindings,
             &mut context,

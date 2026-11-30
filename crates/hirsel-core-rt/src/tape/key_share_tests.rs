@@ -24,7 +24,7 @@ fn host_key_share_public_points_replay() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let files = &mut *host_file::files(context);
                 files.secret_mac_tape = Some(tape.secret_mac());
                 let random = files.registry.grant(crate::secret::MAC_PROVIDER, 0);

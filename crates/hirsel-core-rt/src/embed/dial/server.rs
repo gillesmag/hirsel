@@ -1,12 +1,12 @@
 //! Place-side dialer for the native embed ABI fixtures.
 use super::{BYTES_ROWS, push_released, round8, wait_on_thread};
-use crate::units_lang::ClientH;
 use hirsel_core_layout::cross::CLIENT;
 use hirsel_rt_kernel::unit::ledger::{
     Took, UnitCtx,
     conn::{Client, Inbox, Sent},
 };
 use hirsel_rt_kernel::unit::packing::CrossSend;
+use hirsel_rt_kernel::units_lang::ClientH;
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,

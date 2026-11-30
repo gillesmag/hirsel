@@ -1,6 +1,6 @@
-use crate::{abi::*, host_file, os::OsProvider, process::*, provider::*};
+use crate::{host_file, os::OsProvider, process::*, provider::*};
 use hirsel_rt_kernel::process::{Config, MainResult};
-use hirsel_rt_kernel::{Context, cause, causes, object_abi::*, provider::*};
+use hirsel_rt_kernel::{Context, abi::*, cause, causes, object_abi::*, provider::*, tasks};
 use std::{fs::File, os::fd::OwnedFd};
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
@@ -614,7 +614,7 @@ pub(super) fn config(args: *const Buffer, args_len: usize, stderr: &mut Vec<u8>)
         state: (stderr as *mut Vec<u8>).cast(),
         diagnostic,
         describe: None,
-        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
+        scheduler: tasks::SchedulerProvider::default(),
         stop_fd: 2,
         capabilities: std::ptr::null(),
         capabilities_len: 0,
@@ -825,7 +825,7 @@ fn issued_operations_deliver_even_when_cancellation_arrives_at_delivery() {
         assert_eq!((out.status, out.written, out.error.tag), (0, 2, 5));
         assert_eq!(state.points, [0, 1]);
         assert_eq!(state.effect, b"ab");
-        assert_eq!(crate::tasks::hirsel_core_check_cancel(f.context, 20), 1);
+        assert_eq!(tasks::hirsel_core_check_cancel(f.context, 20), 1);
     }
 }
 #[test]

@@ -1,6 +1,7 @@
 //! EXEC-4: the provider verifies and runs the pinned image in place.
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 
 fn exec_bytes(prefix: &[u8]) -> Buffer {
     Buffer {

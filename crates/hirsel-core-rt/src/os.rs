@@ -135,13 +135,14 @@ impl OsProvider {
     /// Only run configuration can acquire a root from an ambient host path.
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub fn grant(&mut self, path: &Path) -> io::Result<u64> {
-        let file = crate::units::off_slot(crate::units::HostCall::PeerWait, || {
-            let file = std::fs::File::open(path)?;
-            if !file.metadata()?.is_dir() {
-                return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
-            }
-            Ok(file)
-        })?;
+        let file =
+            hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::PeerWait, || {
+                let file = std::fs::File::open(path)?;
+                if !file.metadata()?.is_dir() {
+                    return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
+                }
+                Ok(file)
+            })?;
         Ok(self.insert_directory(file.into()))
     }
     pub(crate) fn adopt(&mut self, directory: OwnedFd) -> io::Result<u64> {
@@ -155,7 +156,7 @@ impl OsProvider {
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub(crate) fn probe_directory(&self, handle: u64) -> io::Result<()> {
         let directory = self.directory(handle);
-        crate::units::off_slot(crate::units::HostCall::Bounded, || {
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
             drop(beneath(directory, b".", host::path::DIRECTORY_HANDLE)?);
             Ok(())
         })
@@ -311,7 +312,7 @@ impl OsProvider {
                                 data,
                                 spare,
                                 at,
-                                crate::units::uses_file_ring(),
+                                hirsel_rt_kernel::units::uses_file_ring(),
                             )
                         }?,
                     };
@@ -479,7 +480,7 @@ pub(crate) unsafe fn epoch(state: *mut u8) -> u64 {
 /// pointer calls (`tasks::own_callbacks`).
 #[inline(always)]
 pub(crate) fn owns(provider: &Provider) -> bool {
-    crate::tasks::own_callbacks(
+    hirsel_rt_kernel::tasks::own_callbacks(
         std::ptr::fn_addr_eq(provider.wait, WAIT)
             && std::ptr::fn_addr_eq(provider.issue, ISSUE)
             && std::ptr::fn_addr_eq(provider.deliver, crate::provider::DELIVER),
@@ -511,7 +512,7 @@ pub(crate) unsafe fn clock(state: *mut u8, request: *mut Request) -> Outcome {
         if let Some(outcome) = read_clock(state, (*request).operation) {
             return outcome;
         }
-        crate::tasks::host_operation(state, request, clock_on_stack)
+        hirsel_rt_kernel::tasks::host_operation(state, request, clock_on_stack)
     }
 }
 /// A clock read that failed stops (`Clock`) on the host stack.
@@ -684,7 +685,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
             (EXEC_SPAWN, _) => {
                 let spawn = crate::exec_runtime::operations(request).spawn;
                 return Step {
-                    outcome: crate::tasks::host_operation(state, request, spawn),
+                    outcome: hirsel_rt_kernel::tasks::host_operation(state, request, spawn),
                     ..Step::default()
                 };
             }
@@ -758,7 +759,8 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
         probe::note(probe::ISSUE, request, probe::answer(&step.outcome));
         return step;
     }
-    let outcome = unsafe { crate::tasks::host_operation(state, request, issue_on_stack) };
+    let outcome =
+        unsafe { hirsel_rt_kernel::tasks::host_operation(state, request, issue_on_stack) };
     #[cfg(test)]
     probe::note(probe::ISSUE, request, probe::answer(&outcome));
     Step {
@@ -853,7 +855,7 @@ unsafe extern "C" fn issue_on_stack(state: *mut u8, request: *mut Request) -> Ou
             off_slot_issue(
                 state,
                 request,
-                crate::units::HostCall::PeerWait,
+                hirsel_rt_kernel::units::HostCall::PeerWait,
                 issue_stream,
             )
         },
@@ -886,7 +888,7 @@ unsafe extern "C" fn issue_stream(state: *mut u8, request: *mut Request) -> Outc
 
 // The directory provider owns the scheduling policy for its descriptors.
 unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcome {
-    use crate::units::HostCall;
+    use hirsel_rt_kernel::units::HostCall;
     // SAFETY: issue owns the request and its provider for this call.
     let (os, r) = unsafe { (&*state.cast::<OsProvider>(), &*request) };
     if matches!(r.operation, TRY_LOCK | TRY_LOCK_SHARED | UNLOCK) {
@@ -903,7 +905,7 @@ unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcom
         _ => HostCall::Bounded,
     };
     if class == HostCall::Bounded
-        && crate::units::uses_file_ring()
+        && hirsel_rt_kernel::units::uses_file_ring()
         && matches!(
             r.operation,
             OPEN | OPEN_DIR
@@ -931,7 +933,7 @@ unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcom
 unsafe fn off_slot_issue(
     state: *mut u8,
     request: *mut Request,
-    class: crate::units::HostCall,
+    class: hirsel_rt_kernel::units::HostCall,
     operation: IssueFile,
 ) -> Outcome {
     struct Issue(*mut u8, *mut Request);
@@ -939,7 +941,7 @@ unsafe fn off_slot_issue(
     // helper returns.
     unsafe impl Send for Issue {}
     let issue = Issue(state, request);
-    crate::units::off_slot(class, move || {
+    hirsel_rt_kernel::units::off_slot(class, move || {
         let issue = issue;
         // SAFETY: forwarded caller contract.
         unsafe { operation(issue.0, issue.1) }
@@ -961,7 +963,7 @@ fn request_outcome(result: io::Result<Outcome>) -> Outcome {
 /// One sync of `fd`, never retried (§3.3b): a ring host issues one ring FSYNC
 /// from the unit's slot, and a helper host makes the call off the slot.
 fn sync(fd: i32, directory: bool) -> io::Result<()> {
-    crate::host::file::sync(fd, directory, crate::units::uses_file_ring())
+    crate::host::file::sync(fd, directory, hirsel_rt_kernel::units::uses_file_ring())
 }
 
 fn syscall(rc: isize) -> io::Result<isize> {

@@ -121,7 +121,12 @@ unsafe fn mac(
         }
         let data = crate::tls::bytes(&*data);
         let algorithm = profile.algorithm();
-        if !crate::steps::take_work(context, algorithm.work(), &[data.len() as u64], site) {
+        if !hirsel_rt_kernel::steps::take_work(
+            context,
+            algorithm.work(),
+            &[data.len() as u64],
+            site,
+        ) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let args = MacRequest {

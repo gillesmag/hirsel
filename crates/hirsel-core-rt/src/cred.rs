@@ -8,11 +8,12 @@ use crate::{
     os_net::Operations,
     provider::*,
     secret::{Made, Origin, Secret},
-    tasks::Outside,
 };
 use hirsel_core_net::{CredGrant, CredSource, SecretPolicy, StsSource, secret_aead::SecretBytes};
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
+use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{Context, provider::*};
+use hirsel_rt_kernel::{run_stop, tasks};
 use rustls::{
     ClientConfig,
     client::UnbufferedClientConnection,
@@ -202,9 +203,8 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
             source: cred.source.clone(),
         };
         // SAFETY: submission is synchronous and hands the helper owned data.
-        let outcome = unsafe {
-            crate::tasks::host_operation((&raw mut submit).cast(), request, submit_on_stack)
-        };
+        let outcome =
+            unsafe { tasks::host_operation((&raw mut submit).cast(), request, submit_on_stack) };
         if outcome.error != IoError::OK {
             return done(outcome);
         }
@@ -296,7 +296,7 @@ fn remaining(deadline: Option<u64>) -> Result<Option<Duration>, Outcome> {
     let Some(at) = deadline else {
         return Ok(None);
     };
-    let now = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+    let now = tasks::clock::monotonic_ns();
     if at <= now {
         return Err(net(NET_TIMED_OUT));
     }
@@ -960,7 +960,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             return outcome;
         }
         let (Some(fetched), Some(grant)) = (fetch.fetched.take(), grant) else {
-            hirsel_rt_kernel::run_stop::stop_static(b"CredFetch")
+            run_stop::stop_static(b"CredFetch")
         };
         if spare(key_id) < fetched.key_id.len() || spare(token) < fetched.token.len() {
             return failure(

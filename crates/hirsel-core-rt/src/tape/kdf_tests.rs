@@ -11,9 +11,11 @@ use crate::{
         key::hirsel_core_secret_wrap,
         sink::MacTape,
     },
-    steps::{hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave},
 };
 use hirsel_core_net::{SecretGrant, SecretPolicy};
+use hirsel_rt_kernel::steps::{
+    hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave,
+};
 
 const IKM: &[u8] = &[0x0b; 22];
 const PASSWORD: &[u8] = b"password";
@@ -79,7 +81,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let [ikm, password] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
                         .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
@@ -183,7 +185,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
 
                 (*context).limit_enter(0).unwrap();
                 assert!(hirsel_core_step_enter(context, 512));
-                assert!(crate::steps::take_many(context, 1, 11));
+                assert!(hirsel_rt_kernel::steps::take_many(context, 1, 11));
                 assert_ne!(argon(password, b"mac").status, 0);
                 assert!(hirsel_core_step_catch(context));
                 (*context).limit_exit();
@@ -231,10 +233,10 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
 
                 (*context).limit_enter(CHARGE).unwrap();
                 assert!(hirsel_core_step_enter(context, 513));
-                assert!(crate::steps::take_many(context, 1, 11));
+                assert!(hirsel_rt_kernel::steps::take_many(context, 1, 11));
                 let argon_child = argon(password, b"mac");
                 assert_eq!(argon_child.error.tag, 0);
-                assert_eq!(crate::steps::remaining(&*context), Some(0));
+                assert_eq!(hirsel_rt_kernel::steps::remaining(&*context), Some(0));
                 hirsel_core_step_leave(context);
                 assert_eq!((*context).available(), CHARGE - 64);
                 mac(argon_child.value, ARGON_MAC);
@@ -323,7 +325,7 @@ fn no_key_in_recording() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
                     .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
                     .unwrap();

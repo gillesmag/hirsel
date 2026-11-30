@@ -1,17 +1,19 @@
 //! S1's bypass law runs both the S2 scheduling cases and the no-host laws.
 use super::{tests::*, *};
+use hirsel_rt_kernel::{abi, counted, latest, tasks};
 mod callback;
 pub(crate) mod channel_deadline;
 mod fifo;
 mod ports;
 mod precedence;
 mod timeline_laws;
-use crate::{channel::*, context, host_file, tasks::*};
+use crate::host_file;
 use channel_deadline::{layout, value};
 use hirsel_rt_kernel::readiness::hirsel_core_ready;
 use hirsel_rt_kernel::schedule_script::ScheduleScript;
 use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
 use hirsel_rt_kernel::{Context, block::Block, cause, causes, object_abi, recording::group::Turn};
+use hirsel_rt_kernel::{channel::*, context, tasks::*};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
 use timeline_laws::{arc_switch, clean_arc, closed_sites, latest_pair, positioned_wait};
 
@@ -46,7 +48,7 @@ impl Script {
             if s.waited.insert(token) {
                 Wait {
                     kind: WAIT_UNTIL,
-                    deadline_ns: hirsel_rt_kernel::tasks::clock::monotonic_ns() + 1_000_000,
+                    deadline_ns: tasks::clock::monotonic_ns() + 1_000_000,
                 }
             } else {
                 Wait::default()
@@ -127,7 +129,7 @@ unsafe extern "C" fn sleeper(context: *mut Context, _: *mut u8, input: *mut u8) 
             &[],
             empty_buffer(),
         );
-        crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+        tasks::event(tasks::CHECK_CANCEL, 0, 0);
         let outcome = hirsel_core_host(context, &job.provider, &mut r);
         (*job.observations).push((job.number, outcome.value, outcome.status, outcome.error));
         let mut n = job.number;
@@ -135,8 +137,8 @@ unsafe extern "C" fn sleeper(context: *mut Context, _: *mut u8, input: *mut u8) 
             hirsel_core_send(context, job.sender, (&mut n as *mut u64).cast(), 0);
         }
         hirsel_core_sender_drop(job.sender);
-        crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
-        crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+        tasks::event(tasks::CHECK_CANCEL, 0, 0);
+        tasks::event(tasks::CHECK_CANCEL, 0, 0);
         outcome.status
     }
 }
@@ -600,7 +602,7 @@ unsafe extern "C" fn actor(context: *mut Context, _: *mut u8, input: *mut u8) ->
             }
             Scenario::Arc => {
                 let node = NonNull::new_unchecked(actor.node);
-                (*actor.timeline).arc_last = Some(crate::counted::decrement(node, true));
+                (*actor.timeline).arc_last = Some(counted::decrement(node, true));
                 0
             }
         }
@@ -655,7 +657,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             }
             Scenario::Wait { .. } | Scenario::Latest | Scenario::CancelWait => {
                 if matches!((*timeline).scenario, Scenario::Latest) {
-                    latest = crate::latest::hirsel_core_latest_new(context, node, clean_arc).latest;
+                    latest = latest::hirsel_core_latest_new(context, node, clean_arc).latest;
                 }
                 let source = (*timeline).script.provider();
                 let provider = tape.on_tape(crate::entry::CLOCK, (source, 0)).unwrap();
@@ -670,8 +672,8 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             Scenario::Arc => {
                 let block = Block::new(&*context, Some(8), 8, 8).unwrap();
                 let node = block.into_raw();
-                crate::counted::initialize(node, true);
-                crate::counted::share(node, true);
+                counted::initialize(node, true);
+                counted::share(node, true);
                 arc_block = Some(node);
                 Actor {
                     timeline,
@@ -754,7 +756,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             }
             Scenario::Latest => {
                 checkpoint();
-                held = crate::latest::hirsel_core_latest_read(latest);
+                held = latest::hirsel_core_latest_read(latest);
                 if record {
                     hirsel_core_ready((*timeline).script.armed.unwrap());
                 }
@@ -785,7 +787,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             }
             Scenario::Arc => {
                 checkpoint();
-                (*timeline).arc_unique = Some(crate::counted::try_unwrap(arc_block.unwrap(), true));
+                (*timeline).arc_unique = Some(counted::try_unwrap(arc_block.unwrap(), true));
             }
             Scenario::Pipe { .. } => {
                 hirsel_core_join(context, second, ptr::null_mut(), 0);
@@ -801,8 +803,8 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             (*timeline).arc_refund = (*context).current.available() - before;
         }
         if !latest.is_null() {
-            crate::counted::decrement(NonNull::new_unchecked(held), true);
-            crate::latest::hirsel_core_latest_drop(context, latest);
+            counted::decrement(NonNull::new_unchecked(held), true);
+            latest::hirsel_core_latest_drop(context, latest);
         }
         if let Some(tape) = opened {
             (*timeline).result = Some(tape.end(&ending()));
@@ -939,7 +941,7 @@ fn cancelling_a_provider_wait_does_not_wake_it_or_credit_its_reservation() {
         assert_eq!(
             run.events
                 .iter()
-                .filter(|e| e.kind == crate::tasks::CANCELLED)
+                .filter(|e| e.kind == tasks::CANCELLED)
                 .count(),
             1
         );
@@ -1246,16 +1248,12 @@ unsafe extern "C" fn pool_replay_child(context: *mut Context, out: *mut u8, inpu
             barrier.wait();
         }
         assert_eq!((*context).available(), 64);
-        assert!(
-            !crate::abi::hirsel_core_limit_enter(context, 32)
-                .pointer
-                .is_null()
-        );
+        assert!(!abi::hirsel_core_limit_enter(context, 32).pointer.is_null());
         let block = Block::new(&*context, Some(24), 24, 8).unwrap();
         assert_eq!((*context).available(), 8);
         let failed = job.index % 2 == 1;
         if failed {
-            let refusal = crate::abi::hirsel_core_limit_enter(context, 9);
+            let refusal = abi::hirsel_core_limit_enter(context, 9);
             assert!(refusal.pointer.is_null());
             assert_eq!(
                 (refusal.capacity.requested, refusal.capacity.available),

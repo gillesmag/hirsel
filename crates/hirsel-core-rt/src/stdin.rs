@@ -1,6 +1,7 @@
 //! One helper owns the input stream. A pending read borrows no bytes from a
 //! task's stack until the scheduler delivers a fragment to that task.
-use crate::{entry, provider::*, tasks::Outside};
+use crate::{entry, provider::*};
+use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{
     Context,
     host::sys::{self, Notice},

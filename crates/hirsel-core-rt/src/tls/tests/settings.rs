@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
 
 fn malformed_case(case: usize) {
     let detail = [1, 1, 2, 3, 3][case];

@@ -1,5 +1,6 @@
 use super::*;
-use crate::{context, host_file};
+use crate::host_file;
+use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 
 pub(super) fn value<T>(logical: u64) -> ValueLayout {

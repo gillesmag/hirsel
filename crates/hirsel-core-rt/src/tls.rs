@@ -212,7 +212,7 @@ unsafe fn connect(
             && !crate::host::trust::platform_tls()
             && source.as_ref().is_some_and(crate::os::owns)
         {
-            if crate::tasks::check_cancel(context, site) != 0 {
+            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
                 net::hirsel_core_socket_drop(context, key);
                 return Outcome::CANCELLED;
             }

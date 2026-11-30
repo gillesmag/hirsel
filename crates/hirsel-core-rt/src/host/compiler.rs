@@ -1,8 +1,8 @@
 //! Each designation has a funded helper pool and a bounded FIFO. Only owned
 //! input and completion state cross to helpers. The task owns its reply.
 use crate::entry::{CompilerBinding, CompilerOperations};
-use crate::tasks::Outside;
 use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
+use hirsel_rt_kernel::tasks::Outside;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{
@@ -78,7 +78,7 @@ pub static hirsel_core_os_compiler_ops: CompilerOperations = CompilerOperations 
     },
     step: |request, token, issue| unsafe {
         if issue {
-            crate::tasks::on_host_stack(
+            hirsel_rt_kernel::tasks::on_host_stack(
                 false,
                 #[cfg(feature = "prof")]
                 request.site,

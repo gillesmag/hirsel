@@ -6,12 +6,12 @@
 
 use hirsel_code::Signature;
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::run_stop::ContainedWorker;
-use hirsel_core_rt::run_stop::Execution;
 use hirsel_mod::Mask;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
+use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 hirsel_guard::install!();
@@ -153,7 +153,7 @@ fn drive(runtime: &mut ContainedWorker) {
         }
     }
     worker.park();
-    hirsel_core_rt::code::worker_park();
+    hirsel_rt_kernel::code::worker_park();
     drop(module);
     loader.reclaim();
     println!(

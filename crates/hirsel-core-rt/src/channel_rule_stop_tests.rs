@@ -1,8 +1,9 @@
 //! FAIL-15 full counters stop the process before cleanup or join delivery.
 use super::*;
-use crate::{process::*, tasks::*};
+use crate::process::*;
+use hirsel_rt_kernel::process::*;
 use hirsel_rt_kernel::tasks::layout::TaskLayout;
-use hirsel_rt_kernel::{process::*, tasks::*};
+use hirsel_rt_kernel::tasks::*;
 #[derive(Clone, Copy)]
 enum Stop {
     Rc,
@@ -37,9 +38,9 @@ unsafe extern "C" fn child_body(context: *mut Context, _: *mut u8, input: *mut u
                 let node = hirsel_rt_kernel::block::Block::graph(&*context, Some(16), 16, 8)
                     .unwrap()
                     .into_raw();
-                crate::counted::initialize(node, atomic);
+                hirsel_rt_kernel::counted::initialize(node, atomic);
                 node.cast::<u64>().as_ptr().write(u64::MAX);
-                crate::counted::share(node, atomic);
+                hirsel_rt_kernel::counted::share(node, atomic);
             }
             Stop::Sender => {
                 let queue = hirsel_core_channel_new(context, 1, scalar::<()>(), 1);

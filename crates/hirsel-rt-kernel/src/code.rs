@@ -406,3 +406,13 @@ impl Drop for ExecutionPin {
         }
     }
 }
+
+pub mod held;
+mod ops;
+pub(crate) use ops::promote_worker_borrows;
+pub use ops::{
+    hirsel_core_code_activate, hirsel_core_code_bind, hirsel_core_code_dispatch_begin,
+    hirsel_core_code_dispatch_end, hirsel_core_code_drop, hirsel_core_code_identity,
+    hirsel_core_code_load, hirsel_core_code_revision, hirsel_core_code_share,
+    hirsel_core_code_slot_drop, hirsel_core_code_slot_new, worker_park,
+};

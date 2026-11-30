@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(crate) fn stat(fd: BorrowedFd<'_>) -> io::Result<Outcome> {
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         let st = statx_fd(fd, libc::STATX_TYPE | libc::STATX_SIZE | libc::STATX_MTIME)?;
         return stat_outcome(
             st.stx_size,
@@ -22,7 +22,7 @@ pub(crate) fn stat(fd: BorrowedFd<'_>) -> io::Result<Outcome> {
 
 pub(super) fn statx_fd(fd: BorrowedFd<'_>, mask: u32) -> io::Result<libc::statx> {
     let mut st = std::mem::MaybeUninit::<libc::statx>::zeroed();
-    if crate::units::uses_file_ring() {
+    if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::Statx::new(
             io_uring::types::Fd(fd.as_raw_fd()),
             c"".as_ptr(),
@@ -32,7 +32,7 @@ pub(super) fn statx_fd(fd: BorrowedFd<'_>, mask: u32) -> io::Result<libc::statx>
         .mask(mask)
         .build();
         // SAFETY: the caller owns fd and statx storage lives through the CQE.
-        unsafe { crate::units::file_request(entry) }?;
+        unsafe { hirsel_rt_kernel::units::file_request(entry) }?;
     } else {
         // SAFETY: statx reads the empty name and initializes the pinned output.
         let rc = unsafe {

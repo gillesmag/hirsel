@@ -28,8 +28,8 @@ pub(crate) unsafe fn refused(context: *mut Context, site: u64, errno: i32) -> Ou
     // SAFETY: the caller owns this task's entry and context.
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        crate::tasks::before_provider_entry();
-        if crate::tasks::check_cancel(context, site) != 0 {
+        hirsel_rt_kernel::tasks::before_provider_entry();
+        if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
             return Outcome::CANCELLED;
         }
     }

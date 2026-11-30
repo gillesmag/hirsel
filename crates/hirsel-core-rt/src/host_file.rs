@@ -968,7 +968,7 @@ pub(crate) unsafe fn args<'a>(context: *const Context, args: u64) -> &'a [Buffer
 extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
     // SAFETY: the fixture owns the active Unit's turn and registry slot.
     let files = unsafe {
-        crate::tasks::current_context()
+        hirsel_rt_kernel::tasks::current_context()
             .as_ref()
             .expect("admission sweep requires a running task")
             .host_files

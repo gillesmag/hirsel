@@ -15,7 +15,7 @@ required-features = ["record"]
 
 [features]
 # Only a standalone program owns the process allocator. Rust embeddings keep theirs.
-standalone = []
+standalone = ["hirsel-rt-kernel/standalone"]
 record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record"]
 prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof"]
 testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
@@ -23,8 +23,8 @@ memcheck = ["hirsel-rt-kernel/memcheck"]
 charge-observation = ["hirsel-rt-kernel/charge-observation"]
 allocation-count = ["hirsel-rt-kernel/allocation-count"]
 mimalloc = ["hirsel-rt-kernel/mimalloc"]
-sanitizer-asan = ["hirsel-stack/sanitizer-asan"]
-sanitizer-tsan = ["hirsel-stack/sanitizer-tsan"]
+sanitizer-asan = ["hirsel-stack/sanitizer-asan", "hirsel-rt-kernel/sanitizer-asan"]
+sanitizer-tsan = ["hirsel-stack/sanitizer-tsan", "hirsel-rt-kernel/sanitizer-tsan"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }

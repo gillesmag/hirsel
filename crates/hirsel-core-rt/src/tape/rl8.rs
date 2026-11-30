@@ -19,12 +19,12 @@
 //! - ordinals: `conn.new` gives the connection (and its inbox) one, then its
 //!   client the next (2553's logged reading).
 use super::*;
-use crate::units_lang::{
+use format::TakePoint::{self, Operation};
+use hirsel_rt_kernel::unit::cross::Cross;
+use hirsel_rt_kernel::units_lang::{
     hirsel_core_client_drop, hirsel_core_conn_new, hirsel_core_conn_receive, hirsel_core_conn_send,
     hirsel_core_inbox_drop, hold,
 };
-use format::TakePoint::{self, Operation};
-use hirsel_rt_kernel::unit::cross::Cross;
 
 const PLAIN: Cross = Cross {
     bytes: 8,
@@ -109,7 +109,9 @@ fn record(conns: usize, script: &[Act]) -> (Vec<Option<u64>>, Vec<Frame>) {
                             n => panic!("{step:?}: outcome {n}"),
                         });
                     }
-                    Act::Event => crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0),
+                    Act::Event => {
+                        hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0)
+                    }
                     Act::DropInbox(c) => {
                         let s = hirsel_core_inbox_drop(context, inboxes[c].take().unwrap());
                         assert_eq!(s, 0, "{step:?}");
@@ -391,7 +393,7 @@ fn rl8_refund_from_another_unit() {
             })
             .join()
             .unwrap();
-            crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
         }
@@ -454,7 +456,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             })
             .join()
             .unwrap();
-            crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
         }
@@ -498,7 +500,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             // leaving child at 48 available.
             (*context).current.drain();
             assert_eq!(child.available(), 48, "foreign post held until refund take");
-            crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             assert_eq!(child.available(), 64, "refund take credited limit 2");
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
@@ -526,7 +528,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             .unwrap();
             std::mem::forget(block);
             assert_eq!(child.available(), 48);
-            crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             assert_eq!(child.available(), 64, "refund take credited limit 2");
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
@@ -541,7 +543,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             drop((*context).current.reserve(64).unwrap());
             let child = (*context).current.reserve(64).unwrap();
-            crate::tasks::event(crate::tasks::CHECK_CANCEL, 0, 0);
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             drop(child);
             assert_eq!(
                 tape.end(&Ending::returned(&0u32.to_le_bytes())),

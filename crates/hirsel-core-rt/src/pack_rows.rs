@@ -5,11 +5,7 @@
 #![allow(non_upper_case_globals)]
 
 mod functions {
-    pub(super) use crate::abi::*;
     pub(super) use crate::argon2id::*;
-    pub(super) use crate::channel::*;
-    pub(super) use crate::code::held::*;
-    pub(super) use crate::code::*;
     pub(super) use crate::contain::*;
     pub(super) use crate::crc::*;
     pub(super) use crate::crc32c::*;
@@ -23,7 +19,6 @@ mod functions {
     pub(super) use crate::foreign::*;
     pub(super) use crate::host_file::*;
     pub(super) use crate::host_ops::*;
-    pub(super) use crate::latest::*;
     pub(super) use crate::media::agreement::*;
     pub(super) use crate::media::import::*;
     pub(super) use crate::media::packet::*;
@@ -49,26 +44,31 @@ mod functions {
     pub(super) use crate::sha1::*;
     pub(super) use crate::sha256::*;
     pub(super) use crate::sha512::*;
-    pub(super) use crate::shared::*;
     pub(super) use crate::signature::*;
     pub(super) use crate::stdin::*;
     pub(super) use crate::stdin_secret::*;
-    pub(super) use crate::steps::*;
-    pub(super) use crate::tasks::frame::*;
-    pub(super) use crate::tasks::*;
     pub(super) use crate::test_teardown::*;
     pub(super) use crate::tls::*;
     pub(super) use crate::tls_server::*;
     pub(super) use crate::udp_net::abi::*;
-    pub(super) use crate::units_lang::*;
     pub(super) use crate::unix_net::*;
     pub(super) use crate::xxh3::*;
     pub(super) use crate::zero::*;
+    pub(super) use hirsel_rt_kernel::abi::*;
     pub(super) use hirsel_rt_kernel::causes::*;
+    pub(super) use hirsel_rt_kernel::channel::*;
+    pub(super) use hirsel_rt_kernel::code::held::*;
+    pub(super) use hirsel_rt_kernel::code::*;
     pub(super) use hirsel_rt_kernel::glue::*;
     pub(super) use hirsel_rt_kernel::isolate::*;
+    pub(super) use hirsel_rt_kernel::latest::*;
     pub(super) use hirsel_rt_kernel::object_abi::*;
+    pub(super) use hirsel_rt_kernel::shared::*;
     pub(super) use hirsel_rt_kernel::stack::*;
+    pub(super) use hirsel_rt_kernel::steps::*;
+    pub(super) use hirsel_rt_kernel::tasks::frame::*;
+    pub(super) use hirsel_rt_kernel::tasks::*;
+    pub(super) use hirsel_rt_kernel::units_lang::*;
     pub(super) use libc::{memcmp, memcpy, memmove, memset};
 
     #[expect(unsafe_code, reason = "libc declarations for the native linker")]

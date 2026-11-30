@@ -1,7 +1,7 @@
 //! The owner-driven CONC-14 reference. A merge sees FIFO positions, including
 //! the marks between items. Taking an item is the only operation that frees a slot.
-use crate::context;
 use hirsel_rt_kernel::cause;
+use hirsel_rt_kernel::context;
 #[doc(hidden)]
 pub mod bench;
 pub(crate) mod native;
@@ -461,28 +461,32 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
             .item_steps
             .checked_sub(BESIDE_MIN_STEPS)
             .filter(|_| self.beside());
-        let mut stage = crate::tasks::private_flow_step(|| context::new(charge.working));
+        let mut stage = hirsel_rt_kernel::tasks::private_flow_step(|| context::new(charge.working));
         stage.primary = Some(hirsel_rt_kernel::causes::Cell::startup(unsafe {
             stage.current.payer()
         }));
         stage.run = context.run;
-        crate::steps::copy(&mut stage, context);
+        hirsel_rt_kernel::steps::copy(&mut stage, context);
         self.stages.push(Stage {
             input,
             output,
             body: Box::new(move |key, input| {
-                crate::tasks::private_flow_step(|| {
+                hirsel_rt_kernel::tasks::private_flow_step(|| {
                     stage.current.bind();
                     // SAFETY: the reference exclusively owns this context, and no
                     // stage code can park or enter another task.
                     unsafe {
-                        if !crate::steps::hirsel_core_step_enter(&mut stage, charge.item_steps) {
+                        if !hirsel_rt_kernel::steps::hirsel_core_step_enter(
+                            &mut stage,
+                            charge.item_steps,
+                        ) {
                             return (Err(Halt::OutOfTime), false);
                         }
                         let result = body(&mut stage, key, input);
-                        let expensive = beside_at
-                            .is_some_and(|at| crate::steps::remaining(&stage).unwrap() <= at);
-                        crate::steps::hirsel_core_step_leave(&mut stage);
+                        let expensive = beside_at.is_some_and(|at| {
+                            hirsel_rt_kernel::steps::remaining(&stage).unwrap() <= at
+                        });
+                        hirsel_rt_kernel::steps::hirsel_core_step_leave(&mut stage);
                         let result = match stage.causes.iter().next() {
                             Some(cause) if cause.kind() == cause::OUT_OF_TIME => {
                                 Err(Halt::OutOfTime)
@@ -626,10 +630,10 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
     /// input port, so each stage makes the same calls in the same order.
     fn beside(&self) -> bool {
         #[cfg(any(test, feature = "testing"))]
-        if crate::tasks::flow_script().is_some() {
+        if hirsel_rt_kernel::tasks::flow_script().is_some() {
             return false;
         }
-        crate::units::running().is_some_and(|_| crate::units::pool().w > 1)
+        hirsel_rt_kernel::units::running().is_some_and(|_| hirsel_rt_kernel::units::pool().w > 1)
     }
 
     fn step_ready(&mut self) -> bool {
@@ -668,14 +672,14 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         // SAFETY: stage code cannot park. Each call writes only its own stage
         // and reads only its own input port's head, and the flow's owner
         // stays parked until every call returns.
-        if !unsafe { crate::tasks::run_beside(&mut jobs) } {
+        if !unsafe { hirsel_rt_kernel::tasks::run_beside(&mut jobs) } {
             jobs.iter_mut().for_each(|call| call());
         }
     }
 
     fn step_one(&mut self) -> bool {
         #[cfg(any(test, feature = "testing"))]
-        if let Some((script, domain)) = crate::tasks::flow_script() {
+        if let Some((script, domain)) = hirsel_rt_kernel::tasks::flow_script() {
             use hirsel_rt_kernel::schedule_script::{FlowStep, PausePoint, StepBoundary};
             let enabled: Vec<_> = (0..self.stages.len())
                 .filter_map(|stage| self.enabled(stage, false).map(|head| (stage, head)))
@@ -726,7 +730,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
 
     fn lazy(&self) -> bool {
         #[cfg(any(test, feature = "testing"))]
-        if let Some((script, _)) = crate::tasks::flow_script() {
+        if let Some((script, _)) = hirsel_rt_kernel::tasks::flow_script() {
             return script.flow_mode() == hirsel_rt_kernel::schedule_script::FlowMode::Lazy;
         }
         self.beside()

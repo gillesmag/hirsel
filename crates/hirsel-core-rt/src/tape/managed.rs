@@ -1,6 +1,6 @@
 use super::{Fault, Tape};
 use crate::{
-    entry::{self, ServingStartup},
+    entry::{self, ServingExecution as _, ServingStartup},
     host_file,
 };
 use hirsel_rt_kernel::{Context, process::Config};
@@ -16,7 +16,7 @@ pub(super) unsafe fn install(
 ) -> Result<(), Fault> {
     // SAFETY: the caller pins the run's context, provider and launch handles.
     unsafe {
-        let owner = crate::run_stop::current_execution().ok_or(Fault::Corrupt)?;
+        let owner = hirsel_rt_kernel::run_stop::current_execution().ok_or(Fault::Corrupt)?;
         let startup = host
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(ServingStartup::replay(launch)));

@@ -160,7 +160,7 @@ unsafe fn derive(
             return INVALID;
         };
         let (len, steps, working) = derivation.charges();
-        if steps != 0 && !crate::steps::take_many(context, steps, site) {
+        if steps != 0 && !hirsel_rt_kernel::steps::take_many(context, steps, site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let child_size = SecretGrant::logical_size(child.send(), len).unwrap();

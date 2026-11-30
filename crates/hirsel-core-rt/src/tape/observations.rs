@@ -9,7 +9,7 @@ fn observe_handles(
     reserve: &dyn Fn() -> Option<u64>,
     private: &dyn Fn() -> u64,
 ) -> Option<u64> {
-    let Some(group) = crate::tasks::provider_group() else {
+    let Some(group) = hirsel_rt_kernel::tasks::provider_group() else {
         return reserve();
     };
     let mut key = None;
@@ -49,7 +49,7 @@ fn observe_deadline(
     let Some((provider, clock, at)) = until else {
         return Due::Never;
     };
-    let group = crate::tasks::provider_group().filter(|_| owns(&provider));
+    let group = hirsel_rt_kernel::tasks::provider_group().filter(|_| owns(&provider));
     let Some(group) = group else {
         return sample();
     };
@@ -100,7 +100,7 @@ impl Live {
         if self.fault.is_some() {
             return None;
         }
-        let point = if crate::tasks::provider_pump() {
+        let point = if hirsel_rt_kernel::tasks::provider_pump() {
             TakePoint::Pump
         } else {
             TakePoint::Operation

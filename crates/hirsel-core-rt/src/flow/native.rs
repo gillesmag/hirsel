@@ -1,9 +1,9 @@
 //! Native entry for the erased owner graph. The compiler supplies each plain
 //! value's layout and adapts the stage's callable to the fixed transform ABI.
 use super::*;
-use crate::{context, tasks::Storage};
 use hirsel_core_layout::flow::Op;
 use hirsel_rt_kernel::{Context, cause, causes};
+use hirsel_rt_kernel::{context, tasks::Storage};
 
 #[cfg(test)]
 #[path = "fixtures.rs"]
@@ -358,7 +358,7 @@ unsafe fn run_flow_cases(bytes: u64, state: *mut u8, body: FlowCases) {
     let mut call = Call { state, body };
     // SAFETY: the root and callback state are pinned until the run ends.
     unsafe {
-        crate::tasks::run_root(
+        hirsel_rt_kernel::tasks::run_root(
             &mut context,
             invoke,
             (&raw mut call).cast(),
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn hirsel_core_test_flow_run_pool(
     body: FlowCases,
 ) {
     let state = state.expose_provenance();
-    crate::units::launch(1, host_size(workers), 0, 0, &|| {
+    hirsel_rt_kernel::units::launch(1, host_size(workers), 0, 0, &|| {
         // SAFETY: by the contract.
         unsafe { run_flow_cases(bytes, std::ptr::with_exposed_provenance_mut(state), body) };
         0

@@ -1,0 +1,531 @@
+//! Unit identity publication and reuse. Records outlive their registrations.
+use super::*;
+
+const CHUNK: usize = 256;
+const CHUNKS_PER_GROUP: usize = 256;
+/// The index pins the occupant through its last dispatch. A foreign reader
+/// takes a pin under the chunk lock and then checks the generation on the
+/// occupant itself. A reused ID can therefore publish a new record while
+/// old port publishers or directory readers still hold the previous one.
+pub(crate) type UnitPin = crate::unit::ledger::PortOwner<Unit>;
+
+pub struct Chunk(Mutex<[Option<UnitPin>; CHUNK]>);
+
+impl Chunk {
+    fn new() -> Self {
+        Self(Mutex::new([const { None }; CHUNK]))
+    }
+
+    fn get(&self, id: u32) -> Option<UnitPin> {
+        self.0.lock().unwrap()[id as usize % CHUNK].clone()
+    }
+}
+
+type Group = [OnceLock<Box<Chunk>>; CHUNKS_PER_GROUP];
+
+pub struct UnitDirectory {
+    first_group: OnceLock<Box<[OnceLock<Box<Chunk>>]>>,
+    first_group_len: usize,
+    overflow: Box<[OnceLock<Box<Group>>]>,
+    capacity: u32,
+    // Serialize ID reuse and the live count with retirement so a concurrent
+    // spawner never sees a full directory while a slot is being returned.
+    claims: Mutex<Claims>,
+}
+
+pub(super) struct RootOwner {
+    pub(super) execution: Arc<crate::run_stop::Execution>,
+    pub(super) ended: Box<dyn FnOnce() + Send>,
+    pub(super) units: usize,
+}
+
+struct Claims {
+    hosted: std::collections::HashMap<usize, RootOwner>,
+    admitting: bool,
+    next: u32,
+    spare: Vec<UnitKey>,
+}
+
+impl UnitDirectory {
+    pub(super) fn new(initial: usize, capacity: u32, logical_units_hint: u64) -> Self {
+        let hinted_units = logical_units_hint.min(u64::from(capacity)) as usize;
+        let first_group_len = hinted_units.div_ceil(CHUNK).min(CHUNKS_PER_GROUP);
+        let remaining_chunks = (capacity as usize).div_ceil(CHUNK) - first_group_len;
+        let groups = remaining_chunks.div_ceil(CHUNKS_PER_GROUP);
+        Self {
+            first_group: OnceLock::new(),
+            first_group_len,
+            overflow: (0..groups).map(|_| OnceLock::new()).collect(),
+            capacity,
+            claims: Mutex::new(Claims {
+                hosted: Default::default(),
+                admitting: false,
+                next: initial as u32,
+                spare: Vec::new(),
+            }),
+        }
+    }
+
+    fn chunk_position(&self, id: u32) -> (usize, usize) {
+        let chunk = id as usize / CHUNK;
+        match chunk.checked_sub(self.first_group_len) {
+            Some(overflow) => (1 + overflow / CHUNKS_PER_GROUP, overflow % CHUNKS_PER_GROUP),
+            None => (0, chunk),
+        }
+    }
+
+    pub fn chunk(&self, id: u32) -> Option<&Chunk> {
+        if id >= self.capacity {
+            return None;
+        }
+        let (group, chunk) = self.chunk_position(id);
+        let pointers: &[OnceLock<Box<Chunk>>] = if group == 0 {
+            self.first_group.get()?
+        } else {
+            self.overflow[group - 1].get()?.as_ref()
+        };
+        pointers[chunk].get().map(Box::as_ref)
+    }
+
+    pub fn get(&self, id: u32) -> Option<UnitPin> {
+        self.chunk(id)?.get(id)
+    }
+
+    #[cfg(feature = "unit-check")]
+    pub(super) fn raw(&self, id: u32) -> Option<UnitPin> {
+        self.chunk(id)?
+            .0
+            .peek(|entries| entries[id as usize % CHUNK].clone())
+            .flatten()
+    }
+
+    fn install(&self, occupant: UnitPin) {
+        let id = occupant.id();
+        let (group, chunk) = self.chunk_position(id);
+        let pointers: &[OnceLock<Box<Chunk>>] = if group == 0 {
+            self.first_group
+                .get_or_init(|| (0..self.first_group_len).map(|_| OnceLock::new()).collect())
+        } else {
+            self.overflow[group - 1]
+                .get_or_init(|| Box::new([const { OnceLock::new() }; CHUNKS_PER_GROUP]))
+                .as_ref()
+        };
+        let chunk = pointers[chunk].get_or_init(|| Box::new(Chunk::new()));
+        let previous = chunk.0.lock().unwrap()[id as usize % CHUNK].replace(occupant);
+        debug_assert!(previous.is_none());
+    }
+
+    pub(super) fn open_admission(&self) {
+        self.claims.lock().unwrap().admitting = true;
+    }
+
+    pub(super) fn close_admission(&self) {
+        let owners = {
+            let mut claims = self.claims.lock().unwrap();
+            claims.admitting = false;
+            claims
+                .hosted
+                .values()
+                .map(|root| root.execution.clone())
+                .collect::<Vec<_>>()
+        };
+        // A stop wakes through this directory, so release the claims lock first.
+        for owner in owners {
+            owner.request_host_stop();
+        }
+        if LIVE.load(Ordering::SeqCst) == 0 {
+            host_calls::stop_pool(pool());
+        }
+    }
+
+    fn claim_locked(&self, claims: &mut Claims) -> Result<UnitKey, usize> {
+        let live = LIVE.load(Ordering::SeqCst);
+        let claim = if let Some(spare) = claims.spare.pop() {
+            spare
+        } else if claims.next < self.capacity {
+            let id = claims.next;
+            claims.next += 1;
+            UnitKey::new(id, 0)
+        } else {
+            return Err(live);
+        };
+        LIVE.fetch_add(1, Ordering::SeqCst);
+        Ok(claim)
+    }
+
+    pub(super) fn wake_execution(&self, end: &crate::run_stop::RunEnd) {
+        // Retirement and reuse cannot change the owner between this match and
+        // the wake. A concurrently admitted Unit is already on its way to run.
+        let claims = self.claims.lock().unwrap();
+        // Both Generation and its RunEnd are offset-zero prefixes of Execution.
+        let owner = std::ptr::from_ref(end)
+            .cast::<crate::run_stop::Execution>()
+            .cast_mut();
+        for id in 0..claims.next {
+            if let Some(unit) = self.get(id)
+                && unit.execution.load(Ordering::Acquire) == owner
+            {
+                wake(&unit);
+            }
+        }
+    }
+
+    /// Publish a finished helper's free record and release its live count.
+    /// True when there is no further work and admission is closed.
+    pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
+        let mut claims = self.claims.lock().unwrap();
+        // SAFETY: retirement owns this live record until it publishes the spare.
+        let execution = unsafe { &*up.0 }
+            .execution
+            .swap(ptr::null_mut(), Ordering::AcqRel);
+        let key = execution.addr();
+        let last = claims.hosted.get_mut(&key).is_some_and(|owner| {
+            owner.units -= 1;
+            owner.units == 0
+        });
+        let owner = if last {
+            claims.hosted.remove(&key)
+        } else {
+            None
+        };
+        // The retiring dispatch still owns the occupant through the index.
+        let unit = unsafe { &*up.0 };
+        let key = unit.key();
+        let abandoned = unit.dispatch.take();
+        let chunk = self.chunk(key.slot()).expect("retiring Unit");
+        let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
+        if let Some(next) = key.generation().checked_add(1) {
+            claims.spare.push(UnitKey::new(key.slot(), next));
+        }
+        let stop = LIVE.fetch_sub(1, Ordering::SeqCst) == 1 && !claims.admitting;
+        drop(claims);
+        drop(abandoned);
+        drop(occupant);
+        if let Some(owner) = owner {
+            (owner.ended)();
+        }
+        stop
+    }
+}
+
+/// A claimed Unit either enters a new turn or resumes the turn on its
+/// suspended stack. A stack-free job never owns both between claims.
+#[derive(Default)]
+pub(super) enum Dispatch {
+    #[default]
+    Root,
+    Job(Job),
+    Suspended(UnitStack),
+}
+
+/// The same owners in one word. Each is a pointer aligned to at least eight
+/// bytes, so its low bits name the variant.
+#[derive(Default)]
+pub(super) struct DispatchSlot(Cell<usize>);
+
+const HOST: usize = 1;
+const LAUNCH: usize = 2;
+const RUNNING: usize = 3;
+const SUSPENDED: usize = 4;
+#[cfg(feature = "unit-check")]
+const TURNS: usize = 5;
+const OWNER: usize = !7;
+
+impl DispatchSlot {
+    pub(super) fn set(&self, dispatch: Dispatch) {
+        let word = match dispatch {
+            Dispatch::Root => 0,
+            Dispatch::Job(Job::Host(body)) => Box::into_raw(body).addr() | HOST,
+            Dispatch::Job(Job::Helper(helper)) => {
+                let (owner, launch) = helper.into_raw();
+                owner | if launch { LAUNCH } else { RUNNING }
+            }
+            #[cfg(feature = "unit-check")]
+            Dispatch::Job(Job::Turns(body)) => Box::into_raw(body).addr() | TURNS,
+            Dispatch::Suspended(stack) => stack.into_raw() | SUSPENDED,
+        };
+        let previous = self.0.replace(word);
+        debug_assert_eq!(previous, 0, "replaced an owned dispatch");
+    }
+
+    pub(super) fn take(&self) -> Dispatch {
+        let word = self.0.take();
+        let owner = word & OWNER;
+        // SAFETY: set stored exactly one owner of the tagged kind.
+        unsafe {
+            match word & !OWNER {
+                HOST => Dispatch::Job(Job::Host(Box::from_raw(ptr::with_exposed_provenance_mut(
+                    owner,
+                )))),
+                LAUNCH => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
+                    owner, true,
+                ))),
+                RUNNING => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
+                    owner, false,
+                ))),
+                SUSPENDED => Dispatch::Suspended(UnitStack::from_raw(owner)),
+                #[cfg(feature = "unit-check")]
+                TURNS => Dispatch::Job(Job::Turns(Box::from_raw(
+                    ptr::with_exposed_provenance_mut(owner),
+                ))),
+                _ => Dispatch::Root,
+            }
+        }
+    }
+}
+
+impl Drop for DispatchSlot {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
+}
+
+pub enum Job {
+    Host(Box<Box<dyn FnOnce() + Send>>),
+    Helper(crate::units_lang::HelperJob),
+    #[cfg(feature = "unit-check")]
+    Turns(Box<Box<dyn FnMut() -> crate::tasks::Turn + Send>>),
+}
+impl Job {
+    pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
+        match self {
+            Self::Host(body) => {
+                body();
+                None
+            }
+            Self::Helper(helper) => helper.turn().map(|(job, at)| (Self::Helper(job), at)),
+            #[cfg(feature = "unit-check")]
+            Self::Turns(mut body) => match body() {
+                crate::tasks::Turn::Parked(at) => Some((Self::Turns(body), at)),
+                crate::tasks::Turn::Done(()) => None,
+            },
+        }
+    }
+}
+
+pub enum SpawnErr {
+    NotPooled(Job),
+    Exhausted {
+        live: usize,
+        max_units: u32,
+        physical: bool,
+    },
+}
+
+/// Run a new helper beside the caller. Claim its directory slot before
+/// changing LIVE, allocating a record or publishing runnable work.
+pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
+    if !untied() || cur().is_null() {
+        return Err(SpawnErr::NotPooled(job));
+    }
+    let p = pool();
+    // SAFETY: the caller is the running Unit until it yields.
+    let execution = unsafe { &*cur() }.execution();
+    let claim = {
+        let mut claims = p.units.claims.lock().unwrap();
+        if LIVE.load(Ordering::SeqCst) == 0 {
+            drop(claims);
+            crate::run_stop::stop_static(b"UnitAfterStop");
+        }
+        match p.units.claim_locked(&mut claims) {
+            Ok(claim) => {
+                if let Some(root) = claims.hosted.get_mut(&ptr::from_ref(execution).addr()) {
+                    root.units += 1;
+                }
+                claim
+            }
+            Err(live) => {
+                return Err(SpawnErr::Exhausted {
+                    live,
+                    max_units: p.plan.max_units,
+                    physical: p.plan.physical_unit_limit,
+                });
+            }
+        }
+    };
+    publish_job(p, claim, execution, job);
+    Ok(())
+}
+
+/// Reserve the execution and its root id in the same admission transaction.
+pub fn admit_root(
+    execution: Arc<crate::run_stop::Execution>,
+    job: Job,
+    ended: Box<dyn FnOnce() + Send>,
+) -> std::io::Result<()> {
+    let p = pool();
+    let key = Arc::as_ptr(&execution).addr();
+    let claim = {
+        let mut claims = p.units.claims.lock().unwrap();
+        if !claims.admitting {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        if claims.hosted.contains_key(&key) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let claim = p
+            .units
+            .claim_locked(&mut claims)
+            .map_err(|_| std::io::ErrorKind::WouldBlock)?;
+        claims.hosted.insert(
+            key,
+            RootOwner {
+                execution: execution.clone(),
+                ended,
+                units: 1,
+            },
+        );
+        claim
+    };
+    publish_job(p, claim, &execution, job);
+    Ok(())
+}
+
+fn publish_job(p: &'static Pool, key: UnitKey, execution: &crate::run_stop::Execution, job: Job) {
+    let record = match &job {
+        Job::Helper(helper) => helper.directory_record(),
+        _ => UnitPin::dormant(Unit::unpublished()),
+    };
+    publish_unit(p, record, key, execution, Dispatch::Job(job));
+}
+
+pub fn spawn_language_job(job: Job) {
+    match spawn_job(job) {
+        Ok(()) => {}
+        Err(SpawnErr::NotPooled(job)) => {
+            crate::tasks::spawn_unit_thread(job);
+        }
+        Err(SpawnErr::Exhausted {
+            live,
+            max_units,
+            physical,
+        }) => {
+            if !crate::run_stop::is_contained() {
+                crate::process::diagnostic(
+                    crate::process::stop_fd(),
+                    format!("untied unit limit: live={live} max_units={max_units}\n").as_bytes(),
+                );
+            }
+            crate::run_stop::raise(crate::run_stop::Stop::from_static(if physical {
+                b"HostMemory"
+            } else {
+                b"UnitIdSpace"
+            }));
+        }
+    }
+}
+
+pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
+    publish_unit(
+        pool(),
+        UnitPin::dormant(Unit::unpublished()),
+        UnitKey::new(id, 0),
+        execution,
+        Dispatch::Root,
+    );
+}
+
+impl Unit {
+    /// A public port can exist before its pool key is assigned. Readers of
+    /// the directory can see the header only after publish_unit installs it.
+    pub(crate) fn unpublished() -> Self {
+        Self {
+            id: std::sync::atomic::AtomicU32::new(NONE),
+            #[cfg(feature = "testing")]
+            observed_queue_ns: AtomicU64::new(0),
+            #[cfg(feature = "testing")]
+            observed_queue_cpu: AtomicU32::new(u32::MAX),
+            extensions: OnceBox::new(),
+            state: AtomicU64::new(0),
+            inside: AtomicBool::new(false),
+            #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
+            observations: Default::default(),
+            execution: AtomicPtr::new(ptr::null_mut()),
+            dispatch: DispatchSlot::default(),
+            sanitizer: hirsel_stack::sanitizer::FiberState::new(),
+        }
+    }
+}
+
+fn publish_unit(
+    p: &'static Pool,
+    unit: UnitPin,
+    key: UnitKey,
+    execution: &crate::run_stop::Execution,
+    dispatch: Dispatch,
+) {
+    // Only the spawner can initialize the unpublished record. The chunk lock
+    // publishes all of these fields before the first lookup or enqueue.
+    assert_eq!(
+        unit.id.swap(key.slot(), Ordering::Relaxed),
+        NONE,
+        "Unit published twice"
+    );
+    unit.execution
+        .store(ptr::from_ref(execution).cast_mut(), Ordering::Relaxed);
+    unit.state.store(
+        u64::from(key.generation()) << 32 | QUEUED,
+        Ordering::Relaxed,
+    );
+    unit.dispatch.set(dispatch);
+    if xstats_enabled() {
+        // SAFETY: this fresh Unit is unpublished.
+        unsafe { unit.local() }.created_ns.set(Some(now()));
+    }
+    p.units.install(unit.clone());
+    if xstats_enabled() {
+        add_stat(S_CREATED, 1);
+        // SAFETY: the initial claim has not put this Unit on a worker yet.
+        add_stat(
+            S_CREATE_NS,
+            now() - unsafe { unit.local() }.created_ns.get().unwrap(),
+        );
+    }
+    enqueue(p, &unit);
+}
+
+/// An optional owner installed once by any thread and freed with its record.
+pub(super) struct OnceBox<T>(std::sync::atomic::AtomicPtr<T>);
+
+impl<T> OnceBox<T> {
+    pub(super) const fn new() -> Self {
+        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    pub(super) fn get(&self) -> Option<&T> {
+        // SAFETY: an installed owner lives until the record drops.
+        unsafe { self.0.load(Ordering::Acquire).as_ref() }
+    }
+
+    pub(super) fn get_or_init(&self, make: fn() -> Box<T>) -> &T {
+        if let Some(installed) = self.get() {
+            return installed;
+        }
+        let made = Box::into_raw(make());
+        let installed = match self.0.compare_exchange(
+            std::ptr::null_mut(),
+            made,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => made,
+            Err(first) => {
+                // SAFETY: the losing owner was never shared.
+                drop(unsafe { Box::from_raw(made) });
+                first
+            }
+        };
+        // SAFETY: as in get.
+        unsafe { &*installed }
+    }
+}
+
+impl<T> Drop for OnceBox<T> {
+    fn drop(&mut self) {
+        let installed = *self.0.get_mut();
+        if !installed.is_null() {
+            // SAFETY: the record's last owner frees what get_or_init installed.
+            drop(unsafe { Box::from_raw(installed) });
+        }
+    }
+}

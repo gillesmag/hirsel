@@ -1,7 +1,8 @@
 //! FAIL-2/PROG-3: report linked sites late, retaining origin through cleanup/join.
-use crate::{abi::*, abi_sites::*, entry::*, tasks::*};
+use crate::{abi_sites::*, entry::*};
 use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
+use hirsel_rt_kernel::tasks::*;
 use hirsel_rt_kernel::{
     Context,
     abi_sites::*,
@@ -254,7 +255,7 @@ unsafe extern "C" fn cancelled(ctx: *mut Context, _: *const Config, _: *mut Main
         (*ctx)
             .cancel_requested
             .store(true, std::sync::atomic::Ordering::Release);
-        crate::tasks::hirsel_core_check_cancel(ctx, PRIMARY)
+        hirsel_rt_kernel::tasks::hirsel_core_check_cancel(ctx, PRIMARY)
     }
 }
 #[test]

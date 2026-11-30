@@ -76,7 +76,7 @@ fn recorded_srtp_child_supplies_packet_on_replay() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
-                crate::tasks::attach_tape(tape.group());
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
 
                 let mut live_child = None;

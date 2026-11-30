@@ -1,6 +1,6 @@
-use crate::context;
 use hirsel_core_layout::charge;
-use hirsel_rt_kernel::{Context, block::Block, object_abi, region::Region};
+use hirsel_rt_kernel::context;
+use hirsel_rt_kernel::{block::Block, object_abi, region::Region};
 
 #[test]
 fn physical_chunk_sizes_do_not_change_capacity_or_move_stable_bytes() {
@@ -103,7 +103,7 @@ fn explicitly_reserved_empty_spans_pay_the_header_and_finish_refunds_nothing() {
 
 #[test]
 fn region_c_abi_preserves_prefix_and_refunds_lowered_charge() {
-    use crate::abi::*;
+    use hirsel_rt_kernel::abi::*;
     // SAFETY: follows the C allocation ownership and sole-writer trim contract.
     unsafe {
         let ctx = hirsel_core_context_new(128);
@@ -299,7 +299,7 @@ fn region_cache_retires_backing_after_two_smaller_uses() {
 
 #[test]
 fn region_slot_opens_only_after_admission_and_refunds_the_handed_over_payer() {
-    use crate::abi::*;
+    use hirsel_rt_kernel::abi::*;
     // SAFETY: the slot belongs to this context, starts empty and holds its only Region.
     unsafe {
         let ctx = hirsel_core_context_new(128);

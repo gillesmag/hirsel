@@ -161,7 +161,7 @@ fn serve(socket: OwnedFd) {
     let mut children: HashMap<u64, Process> = HashMap::new();
     'serve: loop {
         // Every wake rescans every child, so readies already taken are spent.
-        crate::tasks::clear_alone();
+        hirsel_rt_kernel::tasks::clear_alone();
         loop {
             match inbox_rx.try_recv() {
                 Ok(Some(Request::Spawn { id, input })) => {

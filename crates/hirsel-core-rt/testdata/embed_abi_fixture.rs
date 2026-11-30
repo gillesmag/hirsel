@@ -8,6 +8,7 @@ use hirsel_core_rt::entry::DIR;
 use hirsel_core_rt::entry::PROCESS;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
+use hirsel_rt_kernel::run_stop;
 use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
 use std::{
     collections::HashMap,

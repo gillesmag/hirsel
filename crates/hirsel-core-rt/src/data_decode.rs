@@ -1,7 +1,7 @@
 //! FORM data_decode. A task owns its uncommitted decode image across step
 //! checkpoints and task-heap allocations, either of which can abandon a fiber.
-use crate::steps;
 use hirsel_data::{ErrorKind, Limits, ReadFault, guest::Plan, image::Image};
+use hirsel_rt_kernel::steps;
 use hirsel_rt_kernel::{Context, block, causes};
 use std::{mem::ManuallyDrop, ptr::NonNull};
 
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     // SAFETY: preparation borrows the inputs synchronously. It admits scratch
     // without scheduling. The only data returned on the stack is a status.
     let result = unsafe {
-        crate::tasks::on_host_stack(
+        hirsel_rt_kernel::tasks::on_host_stack(
             false,
             #[cfg(feature = "prof")]
             site,

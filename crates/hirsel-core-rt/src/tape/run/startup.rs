@@ -65,7 +65,7 @@ unsafe fn record_header(
             charge_policy: 0,
             limit: (*config).root_limit,
             bound: 0,
-            chooser: crate::tasks::recorded_chooser(),
+            chooser: hirsel_rt_kernel::tasks::recorded_chooser(),
             arg,
             net_rules,
             secret_grants,
@@ -96,7 +96,7 @@ unsafe fn prepare_root(
     context: *mut Context,
     config: *const Config,
     entry: Entry,
-) -> Result<crate::tasks::UnitGroup, u8> {
+) -> Result<hirsel_rt_kernel::tasks::UnitGroup, u8> {
     if !std::ptr::fn_addr_eq(entry, invoke as Entry) {
         return Ok(None);
     }

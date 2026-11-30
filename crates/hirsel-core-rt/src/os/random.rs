@@ -21,10 +21,13 @@ pub(super) fn issue(request: &mut Request) -> Outcome {
     let result = match draw(request, hirsel_rt_kernel::host::sys::RANDOM_NOWAIT) {
         Err(error) if error.raw_os_error() == Some(libc::EAGAIN) => {
             let pinned = Pinned(request);
-            crate::units::off_slot(crate::units::HostCall::System, move || {
-                let pinned = pinned;
-                draw(pinned.0, 0)
-            })
+            hirsel_rt_kernel::units::off_slot(
+                hirsel_rt_kernel::units::HostCall::System,
+                move || {
+                    let pinned = pinned;
+                    draw(pinned.0, 0)
+                },
+            )
         }
         result => result,
     };

@@ -4,6 +4,7 @@
 //! Only the custodian changes open free lists. Foreign workers publish
 //! returned slots, and an outstanding slot pins its page until collection.
 mod dedicated;
+pub mod executing;
 mod idle;
 mod page;
 pub mod release;

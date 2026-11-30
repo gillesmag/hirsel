@@ -20,13 +20,10 @@ pub(crate) use startup::{StartupError, report_startup, take_inherited};
 mod describe;
 use describe::describe_output;
 
-use crate::{
-    os::OsProvider,
-    stop_signals::StopSignals,
-    units::{HostCall, off_slot},
-};
+use crate::{os::OsProvider, stop_signals::StopSignals};
 use hirsel_core_ids::{host_op::DIR_READ_ONLY, launch::Metadata};
 use hirsel_rt_kernel::entry::{Grant, Requirement};
+use hirsel_rt_kernel::units::{HostCall, off_slot};
 use hirsel_rt_kernel::{
     Context, cause,
     process::{Config, View},
@@ -158,6 +155,16 @@ pub struct OsProcess {
 
 pub use launch_options::ServingStartup;
 pub(crate) type ServingSlots = fn((OwnedFd, OwnedFd), u64, &Metadata) -> ServingStartup;
+
+/// Reads back the startup resources this runtime installed on an Execution.
+pub(crate) trait ServingExecution {
+    fn serving_startup(&self) -> Option<&ServingStartup>;
+}
+impl ServingExecution for hirsel_rt_kernel::run_stop::Execution {
+    fn serving_startup(&self) -> Option<&ServingStartup> {
+        self.startup()?.downcast_ref()
+    }
+}
 
 /// The callback and its state are installed together by the OS launcher.
 pub(crate) unsafe fn launch_host<'a>(
@@ -846,7 +853,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_units(
 }
 
 pub(crate) fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
-    if let Some(memory) = crate::units::memory() {
+    if let Some(memory) = hirsel_rt_kernel::units::memory() {
         memory.native_metadata(target, n_place, describe)
     } else {
         hirsel_rt_kernel::host::native_metadata(target, n_place, describe)
@@ -886,17 +893,23 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     run: impl Fn(&Config, hirsel_rt_kernel::process::Entry) -> u8 + Sync,
 ) -> u8 {
     #[cfg(feature = "prof")]
-    let _profile = crate::prof::Run::start();
-    if UNITS && let Some(w) = crate::units::workers() {
+    let _profile = hirsel_rt_kernel::prof::Run::start();
+    if UNITS && let Some(w) = hirsel_rt_kernel::units::workers() {
         struct Shared<T>(T);
         // SAFETY: the caller pins the configuration and tables for the whole launch.
         unsafe impl<T> Sync for Shared<T> {}
         // SAFETY: the root unit borrows the pinned tables until its run returns.
         let (config, shared) = unsafe { (&*input, Shared((&*input, parameter_names, sources))) };
-        return crate::units::launch(1, w, config.root_limit, config.stderr_fd, &|| unsafe {
-            let &Shared((config, names, sources)) = std::convert::identity(&shared);
-            run_sourced(config, names, sources, entry, launch_metadata, &run)
-        });
+        return hirsel_rt_kernel::units::launch(
+            1,
+            w,
+            config.root_limit,
+            config.stderr_fd,
+            &|| unsafe {
+                let &Shared((config, names, sources)) = std::convert::identity(&shared);
+                run_sourced(config, names, sources, entry, launch_metadata, &run)
+            },
+        );
     }
     // SAFETY: all configuration and source storage is pinned by the caller.
     unsafe {

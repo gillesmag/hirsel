@@ -7,9 +7,9 @@ use crate::{
 };
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
-use hirsel_core_rt::run_stop::{ContainedWorker, DormantExecution, Execution};
 use hirsel_core_rt::runner_bindings::{RegistrationLease, StagedRegistration};
 use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
+use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};
 use std::sync::{Arc, Mutex, Weak};
 
 /// A checked registration root and its private candidates, shared by every
@@ -274,9 +274,7 @@ impl PackedSlot {
                     // SAFETY: the stage and its publication hold the table, its image
                     // and the lease together, and drop the lease first.
                     match unsafe {
-                        activation
-                            .execution
-                            .stage_runner_bindings(Arc::new(directory))
+                        StagedRegistration::stage(&activation.execution, Arc::new(directory))
                     } {
                         Ok(staged) => lease = Some(staged),
                         // A head called only by its host has no Runner dispatch to protect.
@@ -517,7 +515,7 @@ impl PackedPlace {
     pub unsafe fn serve<T: Send + 'static>(
         mut self,
         worker: &mut Worker,
-        pool: &hirsel_core_rt::HostPool,
+        pool: &hirsel_rt_kernel::units::HostPool,
         backing: T,
         configure: impl FnOnce(&mut T) -> hirsel_rt_kernel::process::Config,
         ended: impl FnOnce(Result<u8, PackedError>) + Send + 'static,
@@ -547,8 +545,9 @@ impl PackedPlace {
                         table: activation.storage.table() as usize,
                         transfer,
                     };
-                    self.lease =
-                        Some(unsafe { execution.install_runner_bindings(Arc::new(directory)) }?);
+                    self.lease = Some(unsafe {
+                        RegistrationLease::install(&execution, Arc::new(directory))
+                    }?);
                 }
                 // SAFETY: the loader checked the factory ABI. The retirement callback
                 // retains the installed image and every grant through the last Unit.
