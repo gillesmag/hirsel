@@ -519,10 +519,10 @@ old CLI.
 A copied new compiler beside the registration uses these products/runtime from
 any working directory; moving the entire installation preserves relative paths.
 
-`fmt [--check] <package-dir>` formats every .hirsel source recursively through
-core-syntax's package formatter. Check mode prints differing paths and exits 1
+`fmt [--check] <FILE|DIR>...` formats each file, and every .hirsel source below each
+directory, through core-syntax's `format_paths`. Check mode prints differing paths and exits 1
 without writing. Write mode prints changed paths. A syntax refusal exits 1 and
-changes no file in the package; a resource refusal exits 2. Use --signatures for
+changes no file in the batch; a resource refusal exits 2. Use --signatures for
 core declaration headers without bodies. The public formatter does not exempt
 coordinate-bearing diagnostic fixtures selected by a developer.
 

@@ -311,32 +311,38 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                 FormatAction::Write
             };
             let explicit_data = request.options.contains(&FmtOption::FmtData);
-            let data_file = request
-                .positional
-                .as_deref()
-                .is_some_and(|p| Path::new(p).extension().is_some_and(|ext| ext == "hcfg"));
-            let mode = if explicit_data || data_file {
-                if request.options.contains(&FmtOption::Signatures) {
-                    return Err("data and signature modes are mutually exclusive".into());
-                }
-                if request
-                    .positional
-                    .as_deref()
-                    .is_some_and(|p| Path::new(p).is_dir())
-                {
-                    return Err("data formatting requires a file or --stdin".into());
-                }
+            let signatures = request.options.contains(&FmtOption::Signatures);
+            if explicit_data && signatures {
+                return Err("data and signature modes are mutually exclusive".into());
+            }
+            let source_mode = if explicit_data {
                 ParseMode::Data
-            } else if request.options.contains(&FmtOption::Signatures) {
+            } else if signatures {
                 ParseMode::Signatures
             } else {
                 ParseMode::Source
             };
             let stdin = request.options.contains(&FmtOption::FmtStdin);
-            let status = match (stdin, request.positional.as_deref()) {
-                (true, None) => crate::cli_tools::format_stdin(action, mode)?,
-                (false, Some(path)) => crate::cli_tools::format(Path::new(path), action, mode)?,
-                _ => return Err("fmt requires one of FILE, DIR, or --stdin".into()),
+            let mut paths = vec![];
+            for path in request.positional.iter().chain(&request.arguments) {
+                let path = PathBuf::from(path);
+                let mode = if path.extension().is_some_and(|ext| ext == "hcfg") {
+                    if signatures {
+                        return Err("data and signature modes are mutually exclusive".into());
+                    }
+                    ParseMode::Data
+                } else {
+                    source_mode
+                };
+                if mode == ParseMode::Data && path.is_dir() {
+                    return Err("data formatting requires files or --stdin".into());
+                }
+                paths.push((path, mode));
+            }
+            let status = match (stdin, paths.is_empty()) {
+                (true, true) => crate::cli_tools::format_stdin(action, source_mode)?,
+                (false, false) => crate::cli_tools::format(&paths, action)?,
+                _ => return Err("fmt requires paths (FILE or DIR) or --stdin".into()),
             };
             conclude(Outcome::Exit(status))
         }

@@ -1,22 +1,22 @@
 //! User formatting and explanations call the canonical syntax/spec libraries.
 use hirsel_core_driver::diagnostics::render_span;
 use hirsel_core_syntax::{
-    Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_files, format_package,
-    format_verified, parse_bytes,
+    Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_paths, format_verified,
+    parse_bytes,
 };
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub fn format(path: &Path, action: FormatAction, mode: ParseMode) -> io::Result<i32> {
-    let report = if path.metadata()?.is_dir() {
-        format_package(path, mode, action)?
-    } else {
-        format_files(&[(path.to_owned(), mode)], action)?
-    };
+pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Result<i32> {
+    let report = format_paths(paths, action)?;
     if report.files.is_empty() {
+        let paths: Vec<_> = paths
+            .iter()
+            .map(|(path, _)| path.display().to_string())
+            .collect();
         return Err(io::Error::other(format!(
             "no .hirsel sources in {}",
-            path.display()
+            paths.join(", ")
         )));
     }
     for path in &report.differing {

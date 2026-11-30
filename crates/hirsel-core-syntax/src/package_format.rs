@@ -25,13 +25,18 @@ pub struct FormatReport {
     pub refused: Vec<FormatRefusal>,
 }
 
-/// Format every .hirsel source recursively, in deterministic path order.
-/// File symlinks are sources; directory symlinks are not followed.
-/// `mode` selects ordinary packages or core declarations. Diagnostic fixtures are
-/// sources too: any exemptions belong to the caller, not the package formatter.
-pub fn format_package(
-    root: &Path,
-    mode: ParseMode,
+/// Format every input, in deterministic path order. A file input is a source in
+/// its given mode. A directory input contributes every .hirsel source below it,
+/// recursively: file symlinks are sources; directory symlinks are not followed.
+/// Diagnostic fixtures are sources too: any exemptions belong to the caller.
+///
+/// Parse and prepare every input before writing any. Check never modifies a file.
+/// A parse/resource refusal returns a report and writes nothing. A read or
+/// equivalence failure returns Err before any write. Write-time I/O errors may
+/// leave earlier successfully written files.
+/// Repeated paths are formatted once; giving two modes for one path is invalid.
+pub fn format_paths(
+    paths: &[(PathBuf, ParseMode)],
     action: FormatAction,
 ) -> io::Result<FormatReport> {
     fn discover(
@@ -52,20 +57,13 @@ pub fn format_package(
         Ok(())
     }
     let mut inputs = vec![];
-    discover(root, mode, &mut inputs)?;
-    format_files(&inputs, action)
-}
-
-/// Parse and prepare every input before writing any. Check never modifies a file.
-/// A parse/resource refusal returns a report and writes nothing. A read or
-/// equivalence failure returns Err before any write. Write-time I/O errors may
-/// leave earlier successfully written files.
-/// Repeated paths are formatted once; giving two modes for one path is invalid.
-pub fn format_files(
-    inputs: &[(PathBuf, ParseMode)],
-    action: FormatAction,
-) -> io::Result<FormatReport> {
-    let mut inputs = inputs.to_vec();
+    for (path, mode) in paths {
+        if path.metadata()?.is_dir() {
+            discover(path, *mode, &mut inputs)?;
+        } else {
+            inputs.push((path.clone(), *mode));
+        }
+    }
     inputs.sort_by(|a, b| a.0.cmp(&b.0));
     for pair in inputs.windows(2) {
         if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
@@ -116,6 +114,9 @@ mod tests {
             fs::create_dir(root.path().join("nested")).unwrap();
             Self(root)
         }
+        fn format(&self, mode: ParseMode, action: FormatAction) -> io::Result<FormatReport> {
+            format_paths(&[(self.0.path().to_owned(), mode)], action)
+        }
         fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
             let path = self.0.path().join(name);
             fs::write(&path, bytes).unwrap();
@@ -128,15 +129,15 @@ mod tests {
         let a = dir.write("a.hirsel", b"fn a(){1}");
         let b = dir.write("nested/b.hirsel", b"fn b(){}\n");
         dir.write("ignored.txt", b"not source");
-        let report = format_package(dir.0.path(), ParseMode::Source, FormatAction::Check).unwrap();
+        let report = dir.format(ParseMode::Source, FormatAction::Check).unwrap();
         assert_eq!(report.files, [a.clone(), b.clone()]);
         assert_eq!(report.differing, [a.clone(), b.clone()]);
         assert!(report.refused.is_empty());
         assert_eq!(fs::read(&a).unwrap(), b"fn a(){1}");
-        let written = format_package(dir.0.path(), ParseMode::Source, FormatAction::Write).unwrap();
+        let written = dir.format(ParseMode::Source, FormatAction::Write).unwrap();
         assert_eq!(written.differing, report.differing);
         assert_eq!(fs::read_to_string(a).unwrap(), "fn a() {\n    1\n}\n");
-        let clean = format_package(dir.0.path(), ParseMode::Source, FormatAction::Check).unwrap();
+        let clean = dir.format(ParseMode::Source, FormatAction::Check).unwrap();
         assert!(clean.differing.is_empty());
         assert!(clean.refused.is_empty());
     }
@@ -146,8 +147,7 @@ mod tests {
             let dir = Directory::new();
             let a = dir.write("a.hirsel", b"fn a(){1}");
             let b = dir.write("nested/b.hirsel", bad);
-            let report =
-                format_package(dir.0.path(), ParseMode::Source, FormatAction::Write).unwrap();
+            let report = dir.format(ParseMode::Source, FormatAction::Write).unwrap();
             assert_eq!(report.differing, [a.clone()]);
             assert_eq!(report.refused.len(), 1);
             assert_eq!(report.refused[0].path, b);
@@ -161,21 +161,21 @@ mod tests {
         let dir = Directory::new();
         let a = dir.write("a.hirsel", b"pub fn f(x:u64)->u64");
         assert_eq!(
-            format_package(dir.0.path(), ParseMode::Source, FormatAction::Write)
+            dir.format(ParseMode::Source, FormatAction::Write)
                 .unwrap()
                 .refused
                 .len(),
             1
         );
         assert!(
-            format_package(dir.0.path(), ParseMode::Signatures, FormatAction::Write)
+            dir.format(ParseMode::Signatures, FormatAction::Write)
                 .unwrap()
                 .refused
                 .is_empty()
         );
         assert_eq!(fs::read_to_string(&a).unwrap(), "pub fn f(x: u64) -> u64\n");
         assert!(
-            format_files(
+            format_paths(
                 &[(a.clone(), ParseMode::Source), (a, ParseMode::Signatures)],
                 FormatAction::Write
             )
@@ -183,7 +183,7 @@ mod tests {
         );
         let a = dir.write("a.hirsel", b"fn a(){1}");
         assert!(
-            format_files(
+            format_paths(
                 &[
                     (a.clone(), ParseMode::Source),
                     (dir.0.path().join("z.hirsel"), ParseMode::Source)
@@ -203,7 +203,7 @@ mod tests {
         symlink(dir.0.path(), dir.0.path().join("nested/cycle")).unwrap();
         let link = dir.0.path().join("b.hirsel");
         symlink(&file, &link).unwrap();
-        let report = format_package(dir.0.path(), ParseMode::Source, FormatAction::Check).unwrap();
+        let report = dir.format(ParseMode::Source, FormatAction::Check).unwrap();
         assert_eq!(report.files, [file, link]);
     }
 }

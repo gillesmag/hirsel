@@ -42,9 +42,10 @@ check item-relative anchors, recovery and idempotence.
 `hirsel-core-syntax FILE [--signatures]` writes canonical text to stdout. Invalid source
 prints located rule diagnostics and exits unsuccessfully without formatted output.
 
-`format_package(root, mode, FormatAction::{Check, Write})` discovers all `.hirsel`
-files recursively; symlink directories are not followed. `format_files` takes explicit
-`(PathBuf, ParseMode)` inputs. Both return `FormatReport { files, differing, refused }`
+`format_paths(inputs, FormatAction::{Check, Write})` takes `(PathBuf, ParseMode)`
+inputs. A file input is a source; a directory input contributes every `.hirsel` file
+below it, recursively, and symlink directories are not followed. It returns
+`FormatReport { files, differing, refused }`
 in sorted path order. A `FormatRefusal` contains its path, syntax diagnostics and
 optional resource refusal. Check never writes. Write prepares every input first and
 writes nothing when any source refuses, an equivalence check fails or a read fails. A write-time I/O failure is

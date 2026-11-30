@@ -49,6 +49,29 @@ fn fmt_files_match_check_sites_and_prepare_the_whole_directory_before_writing() 
     let (status, _, stderr) = run(&["fmt", good.to_str().unwrap()]);
     assert_eq!(status, Some(0), "{stderr}");
     assert_eq!(std::fs::read(&good).unwrap(), b"fn a() {\n    1\n}\n");
+
+    // Write mode takes several paths and walks a directory as --check does.
+    let tree = dir.path().join("tree");
+    std::fs::create_dir_all(tree.join("nested")).unwrap();
+    let file = dir.path().join("b.hirsel");
+    let walked = tree.join("nested/c.hirsel");
+    let skipped = tree.join("nested/c.txt");
+    for path in [&file, &walked, &skipped] {
+        std::fs::write(path, b"fn b(){2}").unwrap();
+    }
+    let paths = [file.to_str().unwrap(), tree.to_str().unwrap()];
+    let (status, stdout, stderr) = run(&["fmt", "--check", paths[0], paths[1]]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("{}\n{}\n", file.display(), walked.display())
+    );
+    let (status, _, stderr) = run(&["fmt", paths[0], paths[1]]);
+    assert_eq!(status, Some(0), "{stderr}");
+    for path in [&file, &walked] {
+        assert_eq!(std::fs::read(path).unwrap(), b"fn b() {\n    2\n}\n");
+    }
+    assert_eq!(std::fs::read(&skipped).unwrap(), b"fn b(){2}");
 }
 
 #[test]

@@ -384,8 +384,8 @@ commands! {
         New(NewOption), One: HELP, Lib, Place;
     "env", "env [--json] [options]", "Report the compiler and selected installation, products and runtime.";
         Compiler(CompilerOption), None: HELP, Json, CoreProduct, Runtime, Target;
-    "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR|--stdin>", "Format a source file, a source directory, or standard input.";
-        Fmt(FmtOption), One: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
+    "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR>... | --stdin", "Format source files, source directories, or standard input.";
+        Fmt(FmtOption), Many: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
     "explain", "explain RULE|MODULE|debug-lines|primer | explain --list [--json]", "Explain specification rules and find library declarations.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
     "sdk", "sdk <ts|json|swift|swift-remote|ts-protocol>", "Export bindings or the schema for a place.";

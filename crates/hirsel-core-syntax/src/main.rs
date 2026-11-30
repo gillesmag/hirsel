@@ -1,7 +1,7 @@
 //! Internal formatter entry used by the formatting gate; the user CLI lives in the driver.
 hirsel_guard::install!();
 use hirsel_core_syntax::{
-    FormatAction, ParseMode, Symbols, format_files, format_verified, parse_bytes,
+    FormatAction, ParseMode, Symbols, format_paths, format_verified, parse_bytes,
 };
 use std::{io::Write, path::PathBuf, process::ExitCode};
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
@@ -29,7 +29,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         return Err("usage: hirsel-core-syntax [--check|--write] [--signatures] FILE...".into());
     }
     if let Some(action) = action {
-        let report = format_files(
+        let report = format_paths(
             &paths.into_iter().map(|p| (p, mode)).collect::<Vec<_>>(),
             action,
         )?;
