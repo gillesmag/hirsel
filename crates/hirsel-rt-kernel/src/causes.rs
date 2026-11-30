@@ -64,12 +64,10 @@ pub struct Cell {
     pub(crate) cause: Cause,
     next: *mut Cell,
     owner: usize,
-    funding: Payer,
+    /// A startup cell holds no charge. Other cells retain their original payer.
+    funding: Option<Payer>,
     pair: OwnerPair,
     finish_reservation: Option<fn(Payer, u64)>,
-    /// The cell has no charge against its funding record.
-    startup: bool,
-    unwrap_detail: hirsel_core_layout::show::AbortDetail,
     #[cfg(any(
         feature = "unit-check",
         feature = "charge-observation",
@@ -77,6 +75,16 @@ pub struct Cell {
     ))]
     observer: &'static dyn crate::funding::Operations,
 }
+
+#[cfg(all(
+    target_pointer_width = "64",
+    not(any(
+        feature = "unit-check",
+        feature = "charge-observation",
+        feature = "prof"
+    ))
+))]
+const _: () = assert!(size_of::<Cell>() == 80);
 
 const _: () = {
     assert!(std::mem::offset_of!(Cell, cause) == abi_layout::CAUSE_CELL_VALUE);
@@ -87,105 +95,12 @@ const _: () = {
     assert!(std::mem::align_of::<OwnerPair>() >= 8);
 };
 
-/// Exclusive raw-pointer owner of a heap-allocated [`Cell`], avoiding `Box`
-/// noalias retagging over the inline [`OwnerPair`] address stored in `owner`.
-pub struct OwnedCell(NonNull<Cell>);
-
-impl OwnedCell {
-    fn alloc(cell: Cell) -> Self {
-        let raw = Box::into_raw(Box::new(cell));
-        // SAFETY: `Box::into_raw` is non-null.
-        Self(unsafe { NonNull::new_unchecked(raw) })
-    }
-
-    pub fn as_ptr(&self) -> *mut Cell {
-        self.0.as_ptr()
-    }
-
-    pub fn into_raw(self) -> *mut Cell {
-        let ptr = self.0.as_ptr();
-        std::mem::forget(self);
-        ptr
-    }
-
-    pub unsafe fn from_raw(ptr: *mut Cell) -> Self {
-        // SAFETY: caller transfers an exclusively owned `Cell` allocation.
-        Self(unsafe { NonNull::new_unchecked(ptr) })
-    }
-}
-
-impl std::ops::Deref for OwnedCell {
-    type Target = Cell;
-    fn deref(&self) -> &Cell {
-        // SAFETY: `self` exclusively owns this live `Cell`.
-        unsafe { self.0.as_ref() }
-    }
-}
-
-impl std::ops::DerefMut for OwnedCell {
-    fn deref_mut(&mut self) -> &mut Cell {
-        // SAFETY: `self` exclusively owns this live `Cell`.
-        unsafe { self.0.as_mut() }
-    }
-}
-
-impl Drop for OwnedCell {
-    #[inline(never)]
-    fn drop(&mut self) {
-        // SAFETY: `self` owns this `Box`-allocated `Cell` exclusively.
-        unsafe { drop(Box::from_raw(self.0.as_ptr())) };
-    }
-}
-
-/// Reusable uninitialized heap storage for an isolate's reserved [`Cell`].
-pub struct ReservedStorage(NonNull<MaybeUninit<Cell>>);
-
-impl ReservedStorage {
-    pub fn new_uninit() -> Self {
-        let raw = Box::into_raw(Box::new_uninit());
-        // SAFETY: `Box::into_raw` is non-null.
-        Self(unsafe { NonNull::new_unchecked(raw) })
-    }
-
-    pub fn write(self, cell: Cell) -> OwnedCell {
-        let ptr = self.0.as_ptr().cast::<Cell>();
-        std::mem::forget(self);
-        // SAFETY: `ptr` is valid, aligned, exclusively owned uninitialized `Cell` storage.
-        unsafe { ptr.write(cell) };
-        // SAFETY: `ptr` is non-null and now initialized.
-        OwnedCell(unsafe { NonNull::new_unchecked(ptr) })
-    }
-}
-
-impl Drop for ReservedStorage {
-    fn drop(&mut self) {
-        // SAFETY: `self` owns this `Box`-allocated `MaybeUninit<Cell>` exclusively.
-        unsafe { drop(Box::from_raw(self.0.as_ptr())) };
-    }
-}
+#[path = "causes_storage.rs"]
+mod storage;
+use storage::DisplayBytes;
+pub use storage::{OwnedCell, ReservedStorage};
 
 impl Cell {
-    /// The diagnostic stays in the cell across cleanup and task join.
-    pub fn unwrap_detail(&self) -> hirsel_core_layout::show::AbortDetail {
-        self.unwrap_detail
-    }
-
-    /// # Safety
-    /// `cell` must be live, exclusively owned and pinned until dropped.
-    pub unsafe fn set_unwrap_detail(
-        cell: *mut Self,
-        detail: hirsel_core_layout::show::AbortDetail,
-    ) {
-        // SAFETY: the cell is pinned, so its view can borrow the inline bytes.
-        unsafe {
-            (*cell).unwrap_detail = detail;
-            let text = (*cell).unwrap_detail.as_str();
-            if !text.is_empty() {
-                (*cell).cause.message.data = text.as_ptr().cast_mut();
-                (*cell).cause.message.len = text.len() as u64;
-            }
-        }
-    }
     /// # Safety
     /// The caller transfers every backing reference encoded by the value and has
     /// disposed of any previous message in the cell.
@@ -203,7 +118,7 @@ impl Cell {
             cause: Cause::default(),
             next: ptr::null_mut(),
             owner: 0,
-            funding,
+            funding: Some(funding),
             #[cfg(any(
                 feature = "unit-check",
                 feature = "charge-observation",
@@ -212,16 +127,17 @@ impl Cell {
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
             finish_reservation: None,
-            startup: false,
-            unwrap_detail: Default::default(),
         });
         #[cfg(any(
             feature = "unit-check",
             feature = "charge-observation",
             feature = "prof"
         ))]
-        cell.observer
-            .object_allocated(cell.as_ptr().cast(), size_of::<Self>(), true);
+        cell.observer.object_allocated(
+            cell.as_ptr().cast(),
+            size_of::<Self>() + size_of::<DisplayBytes>(),
+            true,
+        );
         cell
     }
 
@@ -233,7 +149,7 @@ impl Cell {
             cause: Cause::default(),
             next: ptr::null_mut(),
             owner: 0,
-            funding,
+            funding: Some(funding),
             #[cfg(any(
                 feature = "unit-check",
                 feature = "charge-observation",
@@ -242,8 +158,6 @@ impl Cell {
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
             finish_reservation: Some(finish),
-            startup: false,
-            unwrap_detail: Default::default(),
         }
     }
 
@@ -252,7 +166,7 @@ impl Cell {
             cause: Cause::default(),
             next: ptr::null_mut(),
             owner: 0,
-            funding,
+            funding: None,
             #[cfg(any(
                 feature = "unit-check",
                 feature = "charge-observation",
@@ -261,16 +175,15 @@ impl Cell {
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
             finish_reservation: None,
-            startup: true,
-            unwrap_detail: Default::default(),
         })
     }
 
     #[cfg(feature = "testing")]
     pub fn exclude_startup_from_test_limit(&mut self) {
-        if self.finish_reservation.is_none() && !self.startup {
-            self.funding.refund(charge::CAUSE_CELL);
-            self.startup = true;
+        if self.finish_reservation.is_none()
+            && let Some(payer) = self.funding.take()
+        {
+            payer.refund(charge::CAUSE_CELL);
         }
     }
 
@@ -428,10 +341,12 @@ impl Drop for Cell {
         // may have ended (a caught failure's cell is dropped when its Context
         // retires): its handover returns the charge to the live limit the
         // record leads to (MEM-20).
-        if let Some(finish) = self.finish_reservation {
-            finish(self.funding, charge::CAUSE_CELL);
-        } else if !self.startup {
-            self.funding.refund(charge::CAUSE_CELL);
+        if let Some(payer) = self.funding {
+            if let Some(finish) = self.finish_reservation {
+                finish(payer, charge::CAUSE_CELL);
+            } else {
+                payer.refund(charge::CAUSE_CELL);
+            }
         }
         #[cfg(any(
             feature = "unit-check",
@@ -440,8 +355,8 @@ impl Drop for Cell {
         ))]
         self.observer.object_freed(
             (self as *const Self).cast(),
-            size_of::<Self>(),
-            !self.startup && self.finish_reservation.is_none(),
+            size_of::<Self>() + size_of::<DisplayBytes>(),
+            self.funding.is_some() && self.finish_reservation.is_none(),
         );
     }
 }

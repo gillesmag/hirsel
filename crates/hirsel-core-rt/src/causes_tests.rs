@@ -629,3 +629,56 @@ fn extracted_resource_runs_host_construction_recipe() {
     }
     assert_eq!(version, 1);
 }
+
+#[test]
+fn prepaid_unwrap_displays_survive_exhaustion_and_sibling_reuse() {
+    use hirsel_core_layout::{
+        PhysicalLayout, charge,
+        show::{Node, Show},
+    };
+
+    fn capture(text: &str) -> causes::OwnedCell {
+        let show = Show {
+            nodes: vec![Node::Text(text.to_owned())],
+            ..Show::default()
+        };
+        let program = show.abort_program(PhysicalLayout::Native64);
+        let mut ctx = context::new(charge::TASK_RECORD + charge::CAUSE_CELL);
+        causes::task_start(&mut ctx).unwrap();
+        assert_eq!(ctx.available(), 0);
+        let attempts = ctx.current.attempts();
+        // SAFETY: the text program reads no operand and the fresh task owns its cause.
+        unsafe {
+            object_abi::hirsel_core_raise_unwrap(
+                &mut ctx,
+                0,
+                ptr::null(),
+                program.as_ptr(),
+                program.len(),
+            );
+        }
+        assert_eq!(ctx.current.attempts(), attempts);
+        let cell = ctx.causes.take_first().unwrap();
+        assert_eq!(cell.unwrap_detail().as_str(), text);
+        let hot = cell.as_ptr().addr();
+        let diagnostic = cell.cause().message.data.addr();
+        assert!(
+            !(hot..hot + size_of::<causes::Cell>()).contains(&diagnostic),
+            "prepaid diagnostic bytes occupy the hot cause slot"
+        );
+        cell
+    }
+
+    // One worker can retain more live failed causes than a whole pool has
+    // workers. Crossing an extent also checks that reuse preserves other pages.
+    let messages: Vec<_> = (0..513).map(|id| format!("{id:0256}")).collect();
+    let survivors: Vec<_> = messages.iter().map(|text| capture(text)).collect();
+    for (i, (cell, text)) in survivors.into_iter().zip(messages).enumerate() {
+        if i % 2 == 0 {
+            drop(capture("reused sibling"));
+        }
+        assert_eq!(cell.unwrap_detail().as_str(), text);
+    }
+    // The observed runtime adds a data pointer and vtable to the service cell.
+    assert_eq!(size_of::<causes::Cell>(), 80 + 2 * size_of::<usize>());
+}

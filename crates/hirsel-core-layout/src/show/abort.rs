@@ -8,7 +8,7 @@ use std::ffi::c_void;
 /// Read-only renderer compiled into the freestanding compute runtime.
 pub const PORTABLE_RENDERER: &str = include_str!("abort.c");
 
-const DETAIL_BYTES: usize = 256;
+pub const DETAIL_BYTES: usize = 256;
 
 /// Text captured before cleaning the failed operand. The cause owns these
 /// bytes in its prepaid cell.
@@ -28,6 +28,17 @@ impl Default for AbortDetail {
 }
 
 impl AbortDetail {
+    /// Copy a display already bounded by the renderer when its cause is transferred.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut detail = Self::default();
+        detail
+            .bytes
+            .get_mut(..text.len())?
+            .copy_from_slice(text.as_bytes());
+        detail.len = text.len() as u16;
+        Some(detail)
+    }
+
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.bytes[..self.len as usize]).expect("diagnostic UTF-8")
     }
