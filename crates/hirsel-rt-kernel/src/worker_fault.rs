@@ -257,13 +257,16 @@ impl Drop for GenerationScope {
 }
 
 /// Set or clear the current fiber's worker-host resume pointer (`&mut run.idle`).
+/// Only the owning worker writes its slot's pointer, and only that worker and
+/// its own signal handler read it, so a load and a store replace a locked swap.
 #[inline(always)]
 /// # Safety
 /// The worker pins the saved stack slot until it clears or replaces this pointer.
 pub unsafe fn set_idle_ptr(idle: *const *mut u8) -> *mut *mut u8 {
     if idle.is_null() {
         if let Some(slot) = current_slot() {
-            let prev = slot.idle_ptr.swap(ptr::null_mut(), Ordering::Relaxed);
+            let prev = slot.idle_ptr.load(Ordering::Relaxed);
+            slot.idle_ptr.store(ptr::null_mut(), Ordering::Relaxed);
             compiler_fence(Ordering::SeqCst);
             release_slot_if_idle();
             return prev;
@@ -271,7 +274,8 @@ pub unsafe fn set_idle_ptr(idle: *const *mut u8) -> *mut *mut u8 {
         return ptr::null_mut();
     }
     let slot = current_slot_or_acquire();
-    let prev = slot.idle_ptr.swap(idle.cast_mut(), Ordering::Relaxed);
+    let prev = slot.idle_ptr.load(Ordering::Relaxed);
+    slot.idle_ptr.store(idle.cast_mut(), Ordering::Relaxed);
     compiler_fence(Ordering::SeqCst);
     prev
 }
