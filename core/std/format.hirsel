@@ -18,15 +18,7 @@ pub fn field(mut out: String, text: String, width: u64, fill: char, align: Align
             }
             byte_count
         },
-        ScalarWidth => {
-            let mut count: u64 = 0
-            let mut at: u64 = 0
-            while let Some((_, next)) = string.next_scalar(text, at) {
-                count += 1
-                at = next
-            }
-            count
-        },
+        ScalarWidth => string.scalar_count(text),
     }
     let padding = width - order.min(width, used)
     let Some(fill_bytes) = int.checked_mul(padding, fill_width) else {
@@ -44,12 +36,8 @@ pub fn field(mut out: String, text: String, width: u64, fill: char, align: Align
         Right => padding,
         Center => padding / 2,
     }
-    for _ in 0u64 .. before {
-        string.push_char(mut out, fill)
-    }
+    string.push_fill(mut out, fill, before)
     string.push(mut out, text)
-    for _ in before .. padding {
-        string.push_char(mut out, fill)
-    }
+    string.push_fill(mut out, fill, padding - before)
     Ok(())
 }

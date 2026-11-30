@@ -1,0 +1,135 @@
+// library: std
+// expect: accept
+// expect: run format_places() = true
+// expect: run format_values() = true
+// expect: run format_floats() = true
+// expect: run format_budget() = true
+// FAIL-16 leaves the replacement primary cause cell with the task. Its 32
+// bytes (MEM-24) are the entire live charge after either caught failure.
+// expect: run format_failure() = true used 32
+// expect: run format_overflow() = true used 32
+fn decimal_value[T: integer](x: T) -> String {
+    "\(x:d)"
+}
+
+fn floating[F: float](x: F) -> String {
+    "\(x)"
+}
+
+fn counter(mut value: u64) -> u64 {
+    value += 1
+    value
+}
+
+fn format_values() -> bool {
+    let mut n = 0u64
+    let low = -9223372036854775808i64
+    let high = 18446744073709551615u64
+    let text = string.from("x")
+    let aligned = "\(string.slice("aé", 1, 3):^4)\(text:>3)\("€":<2)"
+    let values = "\(counter(mut n)):\(counter(mut n):02d)\(true)/\('🐏')"
+    let hex = "\((7 : u16):04x)/\(255u8:016X)/\(high:x)"
+    values == "1:02true/🐏" && n == 2 && aligned == " é    x€ " && text == "x" && hex ==
+        "0007/00000000000000FF/ffffffffffffffff" && decimal_value(low) == "-9223372036854775808" &&
+        decimal_value(high) == "18446744073709551615" && "\(-7i8:04d)" == "-007" && r#"\(text)"# ==
+        "\\(text)"
+}
+
+fn format_floats() -> bool {
+    // Ryū f2s exact halfway vector; the widened binary64 shortest is 0.000244140625.
+    let single = float.from_bits32(0x39800000)
+    let tiny = float.from_bits64(1)
+    let mut reference = string.new()
+    std.float.push_f64(mut reference, tiny)
+    floating(single) == "0.00024414062" && floating(tiny) == reference &&
+        "\(-0f64) \(float.from_bits64(0x7ff0000000000000)) \(float.from_bits32(0xff800000)) \(float.from_bits64(0xfff8000000000001))" ==
+        "-0 inf -inf NaN" && "\(9.996f64:.2f) \(0.125f64:.2f) \(0.375f32:.2f) \(-0f32:.2f)" ==
+        "10.00 0.12 0.38 -0.00" && "\(0.1f64:.20f)" == "0.10000000000000000555"
+}
+
+fn format_budget() -> bool {
+    // Six bytes round to eight. A conservative scalar estimate or a temporary copy
+    // would refuse this exact budget. An empty field needs no backing at all.
+    let empty = ""
+    let zero = result.unwrap(bound bytes 0 {
+        let rendered = "\(empty)"
+        rendered == "" && list.capacity(string.as_bytes(rendered)) == 0 && list.capacity(
+            string.as_bytes("static")) == 0
+    })
+    let exact = result.unwrap(bound bytes 8 {
+        let rendered = "é\(255u8:04x)"
+        rendered == "é00ff" && list.capacity(string.as_bytes(rendered)) == 6
+    })
+    zero && exact
+}
+
+fn format_failure() -> bool {
+    // The operand's eight-byte owner is live during admission. Refusing the next
+    // eight bytes must unwind that owner and leave only the task’s cause cell.
+    let denied = isolate(fn() -> Result[u64, Capacity] {
+        bound bytes 15 {
+            string.byte_len("!\(string.from("held"))")
+        }
+    })
+    match denied {
+        Ok(Error(causes)) => {
+            for c in causes {
+                if let Capacity(k) = c.kind {
+                    return k.requested == 8 && k.available == 7
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn format_overflow() -> bool {
+    let failed = isolate(fn() -> u64 {
+        string.byte_len("!\("":<18446744073709551615)")
+    })
+    match failed {
+        Ok(Error(causes)) => {
+            for c in causes {
+                if let Overflow = c.kind {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn next(mut i: u64) -> u64 {
+    i += 1
+    i - 1
+}
+
+fn omitted(mut i: u64) -> Result[String, u64] {
+    let bad: Result[u64, u64] = Error(7)
+    Ok("\(next(mut i))\(bad?)\(next(mut i))")
+}
+
+fn format_places() -> bool {
+    let mut i = 0u64
+    let xs: Inline[u64, 3] =[1, 2, 3]
+    let first = "\((xs[next(mut i)]))"
+    if first != "1" || i != 1 {
+        return false
+    }
+    let s = string.from("éa")
+    let v = string.slice(s, 0, 2)
+    let as_text = region r {
+        let t = text.copy_in(r, "text")
+        "\(t)\(v)\(view s)"
+    }
+    if as_text != "textééa" {
+        return false
+    }
+    let result = omitted(mut i)
+    match result {
+        Error(code) => code == 7 && i == 2,
+        Ok(_) => false,
+    }
+}

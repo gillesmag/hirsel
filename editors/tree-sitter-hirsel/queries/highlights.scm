@@ -130,6 +130,9 @@
 (line_comment) @comment
 
 [
+  (format_start)
+  (format_middle)
+  (format_end)
   (string_literal)
   (raw_string_literal)
   (byte_string_literal)

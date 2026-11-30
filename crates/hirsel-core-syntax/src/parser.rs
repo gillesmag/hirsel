@@ -5,6 +5,7 @@ mod borrowed;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
 mod document;
+mod interpolation;
 mod recovery;
 mod subject;
 
@@ -148,40 +149,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         } else {
             self.expected(word)
         }
-    }
-    fn fail_expected<T>(
-        &mut self,
-        rule: &str,
-        required: &str,
-        message: impl Into<String>,
-    ) -> Parsed<T> {
-        if BORROWED {
-            return self.data_refusal(self.current.span);
-        }
-        if self.newline() && line_continuation(self.word(0)) {
-            return self.fail("LANG-4", "this position cannot continue across a newline");
-        }
-        let declared = if self.eof() {
-            "end of file"
-        } else {
-            self.text_token(self.index())
-        };
-        let d = Diagnostic::error(rule, self.token(0).span, message)
-            .with_comparison(declared, required);
-        self.diagnostics.push(d);
-        Err(())
-    }
-    fn data_refusal<T>(&mut self, at: Span) -> Parsed<T> {
-        self.data_error.get_or_insert(at);
-        Err(())
-    }
-    fn fail<T>(&mut self, rule: &str, message: impl Into<String>) -> Parsed<T> {
-        if BORROWED {
-            return self.data_refusal(self.current.span);
-        }
-        self.diagnostics
-            .push(Diagnostic::error(rule, self.token(0).span, message));
-        Err(())
     }
     #[inline]
     fn name(&mut self) -> Parsed<TokenId> {
@@ -1094,6 +1061,15 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
     }
     fn compound_primary_inner(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
+        if matches!(
+            self.current.kind,
+            TokenKind::FormatEnd | TokenKind::FormatMiddle
+        ) {
+            return self.missing_field_expression();
+        }
+        if self.current.kind == TokenKind::FormatStart {
+            return self.interpolation(s);
+        }
         if self.at(sym::BYTES) && self.word(1) == sym::LBRACKET {
             return self.bytes_of();
         }

@@ -157,3 +157,46 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             && !(self.at(sym::SCOPED) && self.word(1) == sym::FN)
     }
 }
+
+impl<const BORROWED: bool> Parser<'_, BORROWED> {
+    pub(super) fn fail_expected<T>(
+        &mut self,
+        rule: &str,
+        required: &str,
+        message: impl Into<String>,
+    ) -> Parsed<T> {
+        if BORROWED {
+            return self.data_refusal(self.current.span);
+        }
+        if self.current.kind == TokenKind::Invalid {
+            return Err(());
+        }
+        if self.newline() && line_continuation(self.word(0)) {
+            return self.fail("LANG-4", "this position cannot continue across a newline");
+        }
+        let declared = if self.eof() {
+            "end of file"
+        } else {
+            self.text_token(self.index())
+        };
+        let d = Diagnostic::error(rule, self.token(0).span, message)
+            .with_comparison(declared, required);
+        self.diagnostics.push(d);
+        Err(())
+    }
+    pub(super) fn data_refusal<T>(&mut self, at: Span) -> Parsed<T> {
+        self.data_error.get_or_insert(at);
+        Err(())
+    }
+    pub(super) fn fail<T>(&mut self, rule: &str, message: impl Into<String>) -> Parsed<T> {
+        if BORROWED {
+            return self.data_refusal(self.current.span);
+        }
+        if self.current.kind == TokenKind::Invalid {
+            return Err(());
+        }
+        self.diagnostics
+            .push(Diagnostic::error(rule, self.token(0).span, message));
+        Err(())
+    }
+}

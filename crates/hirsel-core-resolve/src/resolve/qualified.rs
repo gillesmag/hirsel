@@ -53,3 +53,61 @@ impl Resolver<'_, '_> {
         m.map(Target::Module)
     }
 }
+
+impl Resolver<'_, '_> {
+    pub(super) fn qualified_member(
+        &mut self,
+        scope: PackageKey,
+        n: NodeId,
+        module: ModuleId,
+        token: TokenId,
+        ns: Namespace,
+        construct: bool,
+    ) -> Option<Target> {
+        let name = self.name(token);
+        let mut candidates =
+            self.index
+                .member_rows_from(self.module, scope, module, name, ns, false);
+        let mut first = candidates.next();
+        let mut second = candidates.next();
+        if first.is_none() && construct {
+            let mut cs = self.index.member_rows_from(
+                self.module,
+                scope,
+                module,
+                name,
+                Namespace::Type,
+                true,
+            );
+            first = cs.next();
+            second = cs.next();
+        }
+        if second.is_some() {
+            self.record(
+                n,
+                ns,
+                LookupScope::Module(module),
+                name,
+                construct,
+                LookupResult::Ambiguous,
+            );
+            let mut d = Refusal::new("LANG-7", self.site(n), "ambiguous module extension member");
+            d = d.with_comparison(
+                "multiple visible extension members",
+                "one unambiguous member",
+            );
+            d.causal.extend(
+                self.index
+                    .member_rows_from(self.module, scope, module, name, ns, construct)
+                    .map(|(_, d)| Cause {
+                        site: d.site,
+                        role: CausalRole::ConflictsHere,
+                    }),
+            );
+            self.out.diagnostics.push(d);
+            Some(Target::Missing)
+        } else {
+            self.selected(n, LookupScope::Module(module), name, ns, construct, first)
+        }
+    }
+}

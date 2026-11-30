@@ -233,6 +233,23 @@ impl Code<'_> {
                 });
                 None
             }
+            NumericOp::FloatBits => {
+                let (mode, operand) = if input == Ty::Scalar(Scalar::F32) {
+                    (
+                        ConvertMode::Widen,
+                        self.convert(u32_ty, ConvertMode::Reinterpret, a),
+                    )
+                } else {
+                    (ConvertMode::Reinterpret, a)
+                };
+                self.emit(Inst::Convert {
+                    result,
+                    flag: None,
+                    mode,
+                    operand,
+                });
+                None
+            }
             NumericOp::Convert(mode) => {
                 self.emit(Inst::Convert {
                     result,

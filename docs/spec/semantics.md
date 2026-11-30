@@ -76,8 +76,41 @@ that would split a scalar, and so does `string.truncate(mut s, n)`, which keeps 
 `n` bytes, never shrinks the capacity and fails with `Bounds` past the length.
 `string.reserve(mut s, n)` grows the capacity to at least the length plus `n`, as
 `list.reserve` does (SEM-4). Equality, order and hashing are bytewise;
-normalisation is explicit. String formatting is ordinary calls; there are no format
-strings.
+normalisation is explicit.
+
+In a cooked string, `\(expression)` emits text. The default renderers read `String`,
+its views and `Text` as UTF-8, encode a `char` as one scalar, and write `bool` as
+`true` or `false`. All eight integer types render in decimal. Each float width uses
+its own shortest round-trip decimal with no exponent, including `-0`, `NaN`, `inf`
+and `-inf`. Other types require an explicit conversion. Text has no implicit
+escaping for an enclosing protocol.
+
+`d` selects decimal, and `x` or `X` selects lower- or uppercase hex for an unsigned
+integer. A zero-prefixed width pads after the sign to the requested total width.
+`.Nf` rounds a float to N fractional digits, ties to even. Text alignment `<N`,
+`>N` and `^N` pads with spaces to N Unicode scalars on the right, left or both
+sides respectively. Odd center padding puts the extra space on the right. A width
+never clips a value. Refuse an incompatible type at its field.
+
+Evaluate the destination place, then the fields once in source order. Views keep their
+anchors frozen through rendering. An operand can fail or return before any outer
+output. Prepare the exact UTF-8 length with checked arithmetic before admission.
+A literal without fields is static. An empty dynamic result admits no bytes. A
+nonempty owned result allocates one backing with `string.with_capacity` and its
+ordinary rounded charge. Unwinding releases unpublished storage and its charge.
+
+The resolved core `string.push(mut out, literal)` emits the checked literal directly
+into a reservation on `out`. With enough spare capacity it allocates nothing.
+Otherwise it grows once under MEM-26. Publish the suffix length once after writing
+all bytes and paying the required copy debits. Failure before publication preserves
+the old logical bytes. A successful reservation may have changed the capacity.
+A nonliteral operand uses ordinary string copy. A user-defined function of the
+same name has ordinary call behavior.
+
+`std.format.write(mut w, literal)?` writes the prepared pieces to the supplied
+`std.io.Out` without a whole-result string. It may wait, and a write failure may
+expose a prefix. The writer's flush-relative `written` and pending suffix retain
+their ordinary meanings. Flushing is explicit.
 
 ### SEM-4: Lists
 

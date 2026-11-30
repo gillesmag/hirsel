@@ -1,0 +1,465 @@
+// The slow path: the digits as a big decimal, shifted by powers of two until it is in
+// [1/2, 1), then by the mantissa width, and rounded (Rust dec2flt's slow.rs and decimal.rs,
+// Go's decimal.go). Digits past 768 are dropped and remembered in `truncated`.
+pub const DIGITS: u64 = 768
+
+/// 0.d[0]d[1]..d[count-1] x 10^point, each d a digit value.
+pub type Decimal {
+    digits: Inline[u8, 768],
+    count: u64,
+    point: i64,
+    truncated: bool
+}
+
+/// Appends digit x; past DIGITS only the count grows.
+pub fn add_digit(mut d: Decimal, x: u8) {
+    if d.count < DIGITS {
+        d.digits[d.count] = x
+    }
+    d.count += 1
+}
+
+fn trim(mut d: Decimal) {
+    while d.count != 0 && d.digits[d.count - 1] == 0 {
+        d.count -= 1
+    }
+}
+
+/// d divided by 2^k, k at most 60.
+///
+/// Every `10 * v + x` here has v below 2^k <= 2^60 and x <= 9, so it is below 2^64 - 2^62 and
+/// the wrapping forms are exact (Rust's dec2flt decimal.rs uses plain arithmetic here too).
+/// Checked forms would add an unreachable overflow branch to each digit step.
+pub fn shift_right(mut d: Decimal, k: u64) {
+    let mut r: u64 = 0
+    let mut w: u64 = 0
+    let mut v: u64 = 0
+    while v >> k == 0 {
+        if r < d.count {
+            let x: u64 = int.widen(d.digits[r])
+            v = int.wrapping_add(int.wrapping_mul(v, 10), x)
+            r += 1
+        } else if v == 0 {
+            return
+        } else {
+            while v >> k == 0 {
+                v = int.wrapping_mul(v, 10)
+                r += 1
+            }
+            break
+        }
+    }
+    let consumed: i64 = int.narrow(r)
+    d.point -= consumed - 1
+    if d.point < -2047 {
+        d.count = 0
+        d.point = 0
+        d.truncated = false
+        return
+    }
+    let mask: u64 = (1 << k) - 1
+    while r < d.count {
+        let x: u64 = int.widen(d.digits[r])
+        let next: u8 = int.narrow(v >> k)
+        v = int.wrapping_add(int.wrapping_mul(v & mask, 10), x)
+        r += 1
+        d.digits[w] = next
+        w += 1
+    }
+    while v > 0 {
+        let next: u8 = int.narrow(v >> k)
+        v = int.wrapping_mul(v & mask, 10)
+        if w < DIGITS {
+            d.digits[w] = next
+            w += 1
+        } else if next > 0 {
+            d.truncated = true
+        }
+    }
+    d.count = w
+    trim(mut d)
+}
+
+/// d multiplied by 2^k, k at most 60, written from the last digit back.
+pub fn shift_left(mut d: Decimal, k: u64) {
+    if d.count == 0 {
+        return
+    }
+    let added = new_digits(d, k)
+    let mut r = d.count
+    let mut w = d.count + added
+    let mut v: u64 = 0
+    while r != 0 {
+        r -= 1
+        w -= 1
+        let x: u64 = int.widen(d.digits[r])
+        v += x << k
+        let quotient = v / 10
+        let digit: u8 = int.narrow(v - 10 * quotient)
+        if w < DIGITS {
+            d.digits[w] = digit
+        } else if digit > 0 {
+            d.truncated = true
+        }
+        v = quotient
+    }
+    while v > 0 {
+        w -= 1
+        let quotient = v / 10
+        let digit: u8 = int.narrow(v - 10 * quotient)
+        if w < DIGITS {
+            d.digits[w] = digit
+        } else if digit > 0 {
+            d.truncated = true
+        }
+        v = quotient
+    }
+    d.count += added
+    if d.count > DIGITS {
+        d.count = DIGITS
+    }
+    let grown: i64 = int.narrow(added)
+    d.point += grown
+    trim(mut d)
+}
+
+/// How many digits multiplying d by 2^k adds in front: k + 1 - len(5^k), less one when
+/// d's digits are below those of 5^k (Rust and Go read this from a table; here the digits
+/// of 5^k are computed, at most 42 of them).
+fn new_digits(d: Decimal, k: u64) -> u64 {
+    let mut p: Inline[u8, 42] =[0; 42]
+    p[0] = 1
+    let mut len: u64 = 1
+    for _ in 0 .. k {
+        // p = p x 5, from the last digit back.
+        let mut carry: u8 = 0
+        let mut i = len
+        while i > 0 {
+            i -= 1
+            let x = p[i] * 5 + carry
+            p[i] = x % 10
+            carry = x / 10
+        }
+        if carry > 0 {
+            let mut j = len
+            while j > 0 {
+                p[j] = p[j - 1]
+                j -= 1
+            }
+            p[0] = carry
+            len += 1
+        }
+    }
+    let whole = k + 1 - len
+    for i in 0 .. len {
+        if i >= d.count {
+            return whole - 1
+        }
+        if d.digits[i] != p[i] {
+            return if d.digits[i] < p[i] {
+                whole - 1
+            } else {
+                whole
+            }
+        }
+    }
+    whole
+}
+
+/// A finite f64's magnitude as m x 2^e.
+fn parts(bits: u64) -> (u64, i64) {
+    let biased = (bits >> 52) & 0x7ff
+    let fraction = bits & 0xfffffffffffff
+    if biased == 0 {
+        (fraction, -1074)
+    } else {
+        let b: i64 = int.narrow(biased)
+        (fraction | 4503599627370496, b - 1075)
+    }
+}
+
+// Fixed-precision formatting follows Rust's core::num::flt2dec exact mode.
+/// m x 2^e exactly, as a Decimal. A binary64 value has at most 767 significant digits.
+fn exact(m: u64, e: i64) -> Decimal {
+    let mut d = Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
+    if m == 0 {
+        return d
+    }
+    let mut t: Inline[u8, 20] =[0; 20]
+    let len = digits_of(m, mut t)
+    for i in 0 .. len {
+        add_digit(mut d, t[i])
+    }
+    d.point = int.narrow(len)
+    trim(mut d)
+    let mut k = e
+    while k > 0 {
+        let step: i64 = if k > 60 {
+            60
+        } else {
+            k
+        }
+        shift_left(mut d, int.narrow(step))
+        k -= step
+    }
+    while k < 0 {
+        let step: i64 = if k < -60 {
+            60
+        } else {
+            -k
+        }
+        shift_right(mut d, int.narrow(step))
+        k += step
+    }
+    d
+}
+
+/// The decimal digits of v > 0 into t, most significant first; returns their count.
+fn digits_of(v: u64, mut t: Inline[u8, 20]) -> u64 {
+    if v == 0 {
+        return 0
+    }
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let start = int.radix_digits(v, 10, mut digits)
+    for i in start .. 64 {
+        t[i - start] = digits[i] - b'0'
+    }
+    64 - start
+}
+
+// 5^k for k in 0..=27, the powers below 2^64.
+/// m x 2^e x 10^digits rounded half to even, when digits <= 19 and that is m x 5^digits
+/// shifted right by 1 to 63 bits into a u64; None elsewhere. Exact: the remainder is
+/// the bits shifted out.
+fn fixed_scaled(m: u64, e: i64, digits: u64) -> Option[u64] {
+    if digits > 19 || m == 0 {
+        return None
+    }
+    let d: i64 = int.narrow(digits)
+    let shift = -e - d
+    if shift < 1 || shift > 63 {
+        return None
+    }
+    let (hi, lo) = int.mul_wide(m, ryu.power5(digits))
+    let s: u64 = int.narrow(shift)
+    let q = (hi << (64 - s)) | (lo >> s)
+    // The rounded value must fit too.
+    if hi >> s != 0 || q == 0xffffffffffffffff {
+        return None
+    }
+    let rest = lo & ((1u64 << s) - 1)
+    let half: u64 = 1 << (s - 1)
+    if rest > half || (rest == half && (q & 1) == 1) {
+        Some(q + 1)
+    } else {
+        Some(q)
+    }
+}
+
+pkg type Field {
+    digits: Decimal,
+    fraction: u64,
+    negative: bool,
+    special: u8
+}
+
+fn coefficient(c: u64, power: i64) -> Decimal {
+    let mut d = Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
+    let mut buf: Inline[u8, 20] =[0; 20]
+    d.count = digits_of(c, mut buf)
+    for i in 0 .. d.count {
+        d.digits[i] = buf[i]
+    }
+    let n: i64 = int.narrow(d.count)
+    d.point = n + power
+    trim(mut d)
+    d
+}
+
+// The last retained digit is just before point + precision. Round before
+// sizing, since 99.99 at one place needs a new whole digit.
+fn round_fixed(mut d: Decimal, precision: u64) {
+    let count: i64 = int.narrow(d.count)
+    if d.count == 0 || d.point >= count || precision >= (int.narrow(count - d.point) : u64) {
+        return
+    }
+    let cut = d.point + (int.narrow(precision) : i64)
+    if cut < 0 {
+        d.count = 0
+        d.point = 0
+        return
+    }
+    let at: u64 = int.narrow(cut)
+    let digit = d.digits[at]
+    let up = digit > 5 || (digit == 5 && (at + 1 < d.count || (at > 0 && d.digits[at - 1] & 1 !=
+        0)))
+    d.count = at
+    if up {
+        while d.count != 0 && d.digits[d.count - 1] == 9 {
+            d.count -= 1
+        }
+        if d.count == 0 {
+            d.point += 1
+            d.digits[0] = 1
+            d.count = 1
+        } else {
+            d.digits[d.count - 1] += 1
+        }
+    }
+    trim(mut d)
+    if d.count == 0 {
+        d.point = 0
+    }
+}
+
+fn nonfinite(bits: u64) -> Field {
+    let nan = bits & 0xfffffffffffff != 0
+    Field(digits: coefficient(0, 0), fraction: 0, negative: !nan && bits >> 63 != 0,
+        special: if nan {
+        1
+    } else {
+        2
+    })
+}
+
+fn fixed(bits: u64, precision: u64) -> Field {
+    if bits & 0x7ff0000000000000 == 0x7ff0000000000000 {
+        return nonfinite(bits)
+    }
+    let (m, e) = parts(bits)
+    let digits = if let Some(q) = fixed_scaled(m, e, precision) {
+        coefficient(q, -(int.narrow(precision) : i64))
+    } else {
+        let mut d = exact(m, e)
+        round_fixed(mut d, precision)
+        d
+    }
+    Field(digits, fraction: precision, negative: bits >> 63 != 0, special: 0)
+}
+
+// F determines the original precision even in an unspecialized generic body.
+pkg fn prepare[F: float](raw: u64, use_fixed: bool, precision: u64) -> Field {
+    let single = bytes[F] == 4
+    let bits = if single {
+        float.to_bits64(float.widen(float.from_bits32(int.truncate(raw))))
+    } else {
+        raw
+    }
+    if use_fixed {
+        return fixed(bits, precision)
+    }
+    if bits & 0x7ff0000000000000 == 0x7ff0000000000000 {
+        return nonfinite(bits)
+    }
+    let (c, p) = if single {
+        ryu.shortest32(int.truncate(raw))
+    } else {
+        ryu.shortest64(bits)
+    }
+    Field(digits: coefficient(c, p), fraction: if p < 0 {
+        int.narrow(-p)
+    } else {
+        0
+    }, negative: bits >> 63 != 0, special: 0)
+}
+
+fn whole_digits(d: Decimal) -> u64 {
+    if d.count != 0 && d.point > 0 {
+        int.narrow(d.point)
+    } else {
+        1
+    }
+}
+
+fn prefix_size(field: Field) -> u64 {
+    let sign = if field.negative {
+        1u64
+    } else {
+        0
+    }
+    if field.special != 0 {
+        return sign + 3
+    }
+    let whole = sign + whole_digits(field.digits)
+    if field.fraction == 0 {
+        whole
+    } else {
+        whole + 1
+    }
+}
+
+pkg fn size(field: Field) -> u64 {
+    prefix_size(field) + field.fraction
+}
+
+pub fn push_fixed64(mut out: String, value: f64, precision: u64) {
+    let field = fixed(float.to_bits64(value), precision)
+    if int.checked_add(prefix_size(field), field.fraction) == None {
+        fail("float.push_fixed64: text length overflows u64")
+    }
+    emit(mut out, field)
+}
+
+fn emit_digits(mut out: String, d: Decimal, begin: u64, end: u64) {
+    for i in begin .. end {
+        let scalar: u32 = int.widen(b'0' + d.digits[i])
+        string.push_char(mut out, option.unwrap(char.from_u32(scalar)))
+    }
+}
+
+pkg fn emit(mut out: String, field: Field) {
+    if field.negative {
+        string.push(mut out, "-")
+    }
+    if field.special != 0 {
+        return string.push(mut out, if field.special == 1 {
+            "NaN"
+        } else {
+            "inf"
+        })
+    }
+    let whole = whole_digits(field.digits)
+    let count = field.digits.count
+    let split: u64 = if field.digits.point > 0 {
+        let point: u64 = int.narrow(field.digits.point)
+        if count < point {
+            count
+        } else {
+            point
+        }
+    } else {
+        0
+    }
+    emit_digits(mut out, field.digits, 0, split)
+    push_zeros(mut out, whole - split)
+    if field.fraction != 0 {
+        string.push(mut out, ".")
+        let lead: u64 = if field.digits.point < 0 && count != 0 {
+            int.narrow(-field.digits.point)
+        } else {
+            0
+        }
+        push_zeros(mut out, lead)
+        emit_digits(mut out, field.digits, split, count)
+        push_zeros(mut out, field.fraction - lead - (count - split))
+    }
+}
+
+pub fn push_zeros(mut out: String, n: u64) {
+    write_zeros(mut out, n, scoped fn(mut s: String, text: String) {
+        string.push(mut s, text)
+    })
+}
+
+pub fn write_zeros[T](mut s: T, n: u64, text: scoped fn(mut T, String)) {
+    let zeros = "00000000000000000000000000000000"
+    let mut left = n
+    while left > 32 {
+        text(mut s, zeros)
+        left -= 32
+    }
+    if left == 0 {
+        return
+    }
+    text(mut s, string.slice(zeros, 0, left))
+}

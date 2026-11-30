@@ -1,0 +1,479 @@
+pub fn shortest64(bits: u64) -> (u64, i64) {
+    let biased: i64 = int.truncate((bits >> 52) & 0x7ff)
+    if biased == 2047 {
+        fail("float.shortest64: x is not finite")
+    }
+    let fraction = bits & 0xfffffffffffff
+    if biased == 0 && fraction == 0 {
+        return (0, 0)
+    }
+    ryu64(fraction, biased)
+}
+
+pub fn shortest32(bits: u32) -> (u64, i64) {
+    let biased: i64 = int.widen((bits >> 23) & 255)
+    if biased == 255 {
+        fail("float.shortest32: x is not finite")
+    }
+    let fraction = bits & 0x7fffff
+    if biased == 0 && fraction == 0 {
+        return (0, 0)
+    }
+    ryu32(fraction, biased)
+}
+
+// Binary32 interval scaling and digit removal adapted from Ryū f2s.rs.
+// Copyright 2018 Ulf Adams, Apache-2.0. See third-party/NOTICES.md.
+fn ryu32(fraction: u32, biased: i64) -> (u64, i64) {
+    let (m, e) = if biased == 0 {
+        (fraction, -151i64)
+    } else {
+        (fraction | 0x800000, biased - 152)
+    }
+    // Use two extra bits to represent both endpoints exactly. Only powers
+    // of two above the smallest normal have a narrower gap below them.
+    let center = m << 2
+    let upper = center + 2
+    let wider_below = fraction != 0 || biased <= 1
+    let lower = center - if wider_below {
+        2
+    } else {
+        1
+    }
+    let even = m & 1 == 0
+    let mut vr: u32 = 0
+    let mut vp: u32 = 0
+    let mut vm: u32 = 0
+    let mut vr_exact = false
+    let mut vm_exact = false
+    let mut last: u32 = 0
+    let scale_power = if e >= 0 {
+        let q = (e * 78913) >> 18
+        let shift = q + ryu_pow5_bits(q) + 60 - e
+        let factor = WIDE_POWER5.ryu32_inv[int.truncate(q)]
+        vr = ryu32_mul_shift(center, factor, shift)
+        vp = ryu32_mul_shift(upper, factor, shift)
+        vm = ryu32_mul_shift(lower, factor, shift)
+        if q != 0 && (vp - 1) / 10 <= vm / 10 {
+            let finer = q - 1
+            let finer_shift = finer + ryu_pow5_bits(finer) + 60 - e
+            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32_inv[int.truncate(finer)],
+                finer_shift) % 10
+        }
+        if q <= 9 {
+            let divisor: u32 = int.truncate(POW5_U64[int.truncate(q)])
+            if center % 5 == 0 {
+                vr_exact = center % divisor == 0
+            } else if even {
+                vm_exact = lower % divisor == 0
+            } else if upper % divisor == 0 {
+                vp -= 1
+            }
+        }
+        q
+    } else {
+        let q = ((-e) * 732923) >> 20
+        let i = -e - q
+        let shift = q + 61 - ryu_pow5_bits(i)
+        let factor = WIDE_POWER5.ryu32[int.truncate(i)]
+        vr = ryu32_mul_shift(center, factor, shift)
+        vp = ryu32_mul_shift(upper, factor, shift)
+        vm = ryu32_mul_shift(lower, factor, shift)
+        if q != 0 && (vp - 1) / 10 <= vm / 10 {
+            let finer = i + 1
+            let finer_shift = q + 60 - ryu_pow5_bits(finer)
+            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32[int.truncate(finer)], finer_shift) % 10
+        }
+        if q <= 1 {
+            vr_exact = true
+            if even {
+                vm_exact = wider_below
+            } else {
+                vp -= 1
+            }
+        } else if q < 31 {
+            let zero_bits: u32 = int.truncate(q - 1)
+            vr_exact = (center & ((1u32 << zero_bits) - 1)) == 0
+        }
+        q + e
+    }
+    // Remove a digit while the resulting interval still contains a candidate.
+    let mut removed: i64 = 0
+    if vm_exact || vr_exact {
+        while vp / 10 > vm / 10 {
+            vm_exact = vm_exact && vm % 10 == 0
+            vr_exact = vr_exact && last == 0
+            last = vr % 10
+            vr /= 10
+            vp /= 10
+            vm /= 10
+            removed += 1
+        }
+        if vm_exact {
+            while vm % 10 == 0 {
+                vr_exact = vr_exact && last == 0
+                last = vr % 10
+                vr /= 10
+                vm /= 10
+                removed += 1
+            }
+        }
+        if vr_exact && last == 5 && vr & 1 == 0 {
+            last = 4
+        }
+    } else {
+        while vp / 10 > vm / 10 {
+            last = vr % 10
+            vr /= 10
+            vp /= 10
+            vm /= 10
+            removed += 1
+        }
+    }
+    if (vr == vm && !vm_exact) || last >= 5 {
+        vr += 1
+    }
+    strip(int.widen(vr), scale_power + removed)
+}
+
+// A power of five scaled into [2^182, 2^183) and rounded down in three
+// base-2^61 limbs. Three spare bits per limb leave room to multiply by five
+// or bring down a division remainder.
+type Power5 {
+    hi: u64,
+    mid: u64,
+    lo: u64,
+}
+
+const POWER5_ONE: Power5 = Power5(hi: 1u64 << 60, mid: 0, lo: 0)
+
+const LIMB_MASK: u64 = (1u64 << 61) - 1
+
+fn power5_mul(p: Power5, shift: u64) -> Power5 {
+    let lo = p.lo * 5
+    let mid = p.mid * 5 + (lo >> 61)
+    let hi = p.hi * 5 + (mid >> 61)
+    let join = 61 - shift
+    let next_mid = ((hi << join) | ((mid & LIMB_MASK) >> shift)) & LIMB_MASK
+    let next_lo = ((mid << join) | ((lo & LIMB_MASK) >> shift)) & LIMB_MASK
+    Power5(hi: hi >> shift, mid: next_mid, lo: next_lo)
+}
+
+fn power5_div(p: Power5, shift: u64) -> Power5 {
+    let join = 61 - shift
+    let hi = (p.hi << shift) | (p.mid >> join)
+    let mid = (((p.mid << shift) | (p.lo >> join)) & LIMB_MASK) | ((hi % 5) << 61)
+    let lo = ((p.lo << shift) & LIMB_MASK) | ((mid % 5) << 61)
+    Power5(hi: hi / 5, mid: mid / 5, lo: lo / 5)
+}
+
+// Each recurrence rounds down by less than one low-limb unit. Any later
+// normalized power can amplify a unit by less than two, the ratio of
+// two significands in [1, 2). After at most 342 steps the error is below
+// 1024 units. Refuse if that error could change the top 128 bits.
+fn power5_prefix(p: Power5) -> (u64, u64) {
+    if (p.lo & ((1u64 << 55) - 1)) >= (1u64 << 55) - 1024 {
+        core.fail("power of five needs more guard bits")
+    }
+    ((p.hi << 3) | (p.mid >> 58), (p.mid << 6) | (p.lo >> 55))
+}
+
+fn power5_round_up(hi: u64, lo: u64) -> (u64, u64) {
+    let next = int.wrapping_add(lo, 1)
+    (if next == 0 {
+        hi + 1
+    } else {
+        hi
+    }, next)
+}
+
+type WidePower5Tables {
+    parse: Inline[(u64, u64), 651],
+    ryu32: Inline[u64, 48],
+    ryu32_inv: Inline[u64, 31],
+    ryu64: Inline[(u64, u64), 326],
+    ryu64_inv: Inline[(u64, u64), 291],
+}
+
+const WIDE_POWER5: WidePower5Tables = wide_power5_tables()
+
+fn wide_power5_tables() -> WidePower5Tables {
+    let mut tables = WidePower5Tables(
+        parse: [(0, 0); 651],
+        ryu32: [0; 48],
+        ryu32_inv: [0; 31],
+        ryu64: [(0, 0); 326],
+        ryu64_inv: [(0, 0); 291],
+    )
+    // Ryū's reciprocal of 1 has one more bit than its other reciprocals.
+    tables.ryu32_inv[0] = (1u64 << 61) + 1
+    tables.ryu64_inv[0] = (1u64 << 61, 1)
+    let mut p = POWER5_ONE
+    let mut inv = POWER5_ONE
+    let mut prev_bits: u64 = 1
+    for q in 0u64 .. 343 {
+        let bits: u64 = int.truncate(ryu_pow5_bits(int.truncate(q)))
+        // The change in bit length determines how to renormalize both powers.
+        let shift = bits - prev_bits
+        if q < 326 {
+            if q != 0 {
+                p = power5_mul(p, shift)
+            }
+            let (hi, lo) = power5_prefix(p)
+            if q <= 308 {
+                tables.parse[342 + q] = (hi, lo)
+            }
+            if q < 48 {
+                tables.ryu32[q] = hi >> 3
+            }
+            tables.ryu64[q] = (hi >> 3, (hi << 61) | (lo >> 3))
+        }
+        if q != 0 {
+            inv = power5_div(inv, if q == 1 {
+                bits
+            } else {
+                shift
+            })
+            let (hi, lo) = power5_prefix(inv)
+            // The parser rounds its first 27 reciprocals up. Ryū rounds all
+            // reciprocals up at its own precision.
+            tables.parse[342 - q] = if q <= 27 {
+                power5_round_up(hi, lo)
+            } else {
+                (hi, lo)
+            }
+            if q < 31 {
+                tables.ryu32_inv[q] = (hi >> 3) + 1
+            }
+            if q < 291 {
+                tables.ryu64_inv[q] = power5_round_up(hi >> 3, (hi << 61) | (lo >> 3))
+            }
+        }
+        prev_bits = bits
+    }
+    tables
+}
+
+fn ryu_pow5_bits(n: i64) -> i64 {
+    ((n * 1217359) >> 19) + 1
+}
+
+// The scaled value fits u32 and the shift is between 32 and 64. Each
+// partial product fits u64, including their sum after dropping the low limb.
+fn ryu32_mul_shift(m: u32, factor: u64, shift: i64) -> u32 {
+    let value: u64 = int.widen(m)
+    let low = int.wrapping_mul(value, factor & 0xffffffff)
+    let high = int.wrapping_mul(value, factor >> 32)
+    let sum = int.wrapping_add(high, low >> 32)
+    let distance: u64 = int.truncate(shift - 32)
+    int.truncate(sum >> distance)
+}
+
+const POW5_U64: Inline[u64, 28] = integer_powers5()
+
+fn integer_powers5() -> Inline[u64, 28] {
+    let mut powers: Inline[u64, 28] =[1; 28]
+    let mut value: u64 = 1
+    for i in 1u64 .. 28 {
+        value *= 5
+        powers[i] = value
+    }
+    powers
+}
+
+// Binary64 interval scaling and digit removal adapted from Ryū d2s.rs and
+// d2s_intrinsics.rs. Copyright 2018 Ulf Adams, Apache-2.0. See third-party/NOTICES.md.
+fn ryu64(fraction: u64, biased: i64) -> (u64, i64) {
+    // Use two extra bits to represent both endpoints exactly. Only powers
+    // of two above the smallest normal have a narrower gap below them.
+    let (m, e) = if biased == 0 {
+        (fraction, -1076i64)
+    } else {
+        (fraction | 0x10000000000000, biased - 1077)
+    }
+    let center = m << 2
+    let upper = center + 2
+    let wider_below = fraction != 0 || biased <= 1
+    let lower = center - if wider_below {
+        2
+    } else {
+        1
+    }
+    let even = m & 1 == 0
+    let mut vr: u64 = 0
+    let mut vp: u64 = 0
+    let mut vm: u64 = 0
+    let mut vr_exact = false
+    let mut vm_exact = false
+    let scale_power = if e >= 0 {
+        let q = ((e * 78913) >> 18) - if e > 3 {
+            1
+        } else {
+            0
+        }
+        let shift = q + ryu_pow5_bits(q) + 124 - e
+        let (hi, lo) = WIDE_POWER5.ryu64_inv[int.truncate(q)]
+        vr = ryu64_mul_shift(center, hi, lo, shift)
+        vp = ryu64_mul_shift(upper, hi, lo, shift)
+        vm = ryu64_mul_shift(lower, hi, lo, shift)
+        if q <= 21 {
+            let divisor = POW5_U64[int.truncate(q)]
+            if center % 5 == 0 {
+                vr_exact = center % divisor == 0
+            } else if even {
+                vm_exact = lower % divisor == 0
+            } else if upper % divisor == 0 {
+                vp -= 1
+            }
+        }
+        q
+    } else {
+        let q = (((-e) * 732923) >> 20) - if e < -1 {
+            1
+        } else {
+            0
+        }
+        let i = -e - q
+        let shift = q + 125 - ryu_pow5_bits(i)
+        let (hi, lo) = WIDE_POWER5.ryu64[int.truncate(i)]
+        vr = ryu64_mul_shift(center, hi, lo, shift)
+        vp = ryu64_mul_shift(upper, hi, lo, shift)
+        vm = ryu64_mul_shift(lower, hi, lo, shift)
+        if q <= 1 {
+            vr_exact = true
+            if even {
+                vm_exact = wider_below
+            } else {
+                vp -= 1
+            }
+        } else if q < 63 {
+            let zero_bits: u64 = int.truncate(q)
+            vr_exact = (center & ((1u64 << zero_bits) - 1)) == 0
+        }
+        q + e
+    }
+    // An exact lower endpoint belongs to the interval. Move the strict bound
+    // down one so (below, vp] describes both kinds of interval.
+    let below = vm - if vm_exact {
+        1
+    } else {
+        0
+    }
+    let removed = decimal_interval_places(below, vp)
+    let (scale, reciprocal) = DECIMAL[removed]
+    let center_digits = decimal_quotient(vr, scale, reciprocal)
+    let center_at_scale = int.wrapping_mul(center_digits, scale)
+    let remainder = vr - center_at_scale
+    let halfway = scale >> 1
+    let rounds_up = removed != 0 && (remainder > halfway || (remainder == halfway && (!vr_exact ||
+        center_digits & 1 != 0)))
+    let c = if center_at_scale <= below || rounds_up {
+        center_digits + 1
+    } else {
+        center_digits
+    }
+    (c, scale_power + int.truncate(removed))
+}
+
+const DECIMAL: Inline[(u64, u64), 20] = decimal_reciprocals()
+
+fn decimal_reciprocals() -> Inline[(u64, u64), 20] {
+    let mut table: Inline[(u64, u64), 20] =[(1, 0xffffffffffffffff); 20]
+    let mut scale: u64 = 1
+    for i in 1u64 .. 20 {
+        scale *= 10
+        table[i] = (scale, 0xffffffffffffffffu64 / scale)
+    }
+    table
+}
+
+// The high limb gives floor(n / scale) or one less. The product therefore
+// fits in n, and one remainder comparison corrects the rounded-down reciprocal.
+pub fn decimal_quotient(n: u64, scale: u64, reciprocal: u64) -> u64 {
+    let (q, _) = int.mul_wide(n, reciprocal)
+    let correction: u64 = if n - int.wrapping_mul(q, scale) >= scale {
+        1
+    } else {
+        0
+    }
+    q + correction
+}
+
+fn decimal_interval_places(below: u64, upper: u64) -> u64 {
+    // Ryū maps each binary unit to fewer than 100 decimal units.
+    // The endpoints span at most four binary units.
+    let span = upper - below
+    let width: u64 = if span < 10 {
+        1
+    } else if span < 100 {
+        2
+    } else {
+        3
+    }
+    let (scale, reciprocal) = DECIMAL[width]
+    let boundary = decimal_quotient(upper, scale, reciprocal)
+    if int.wrapping_mul(boundary, scale) > below {
+        return width + decimal_trailing_places(boundary)
+    }
+    width - 1
+}
+
+// Probe powers of ten in descending groups. When a power divides n,
+// remove it before testing the next group.
+fn decimal_trailing_places(value: u64) -> u64 {
+    let mut n = value
+    let mut places: u64 = 0
+    while n % 100000000 == 0 {
+        n /= 100000000
+        places += 8
+    }
+    if n % 10000 == 0 {
+        n /= 10000
+        places += 4
+    }
+    if n % 100 == 0 {
+        n /= 100
+        places += 2
+    }
+    if n % 10 == 0 {
+        places += 1
+    }
+    places
+}
+
+// The shift is in 118..=125. After dropping the lowest 64 bits, the
+// remaining product is m × hi plus the upper limb of m × lo.
+fn ryu64_mul_shift(m: u64, hi: u64, lo: u64, shift: i64) -> u64 {
+    let (low_high, _) = int.mul_wide(m, lo)
+    let (high, low) = int.mul_wide(m, hi)
+    let sum = int.wrapping_add(low, low_high)
+    let top = if sum < low {
+        high + 1
+    } else {
+        high
+    }
+    let distance: u64 = int.truncate(shift - 64)
+    (top << (64 - distance)) | (sum >> distance)
+}
+
+fn strip(c: u64, p: i64) -> (u64, i64) {
+    let mut v = c
+    let mut q = p
+    while v % 10 == 0 {
+        v = v / 10
+        q += 1
+    }
+    (v, q)
+}
+
+pub fn parse_factor(index: u64) -> (u64, u64) {
+    WIDE_POWER5.parse[index]
+}
+
+pub fn power5(n: u64) -> u64 {
+    POW5_U64[n]
+}
+
+pub fn decimal_power(n: u64) -> (u64, u64) {
+    DECIMAL[n]
+}

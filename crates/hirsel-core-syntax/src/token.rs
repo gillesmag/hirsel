@@ -93,6 +93,10 @@ pub enum TokenKind {
     DocLine,
     Invalid,
     Eof,
+    FormatStart,
+    FormatMiddle,
+    FormatEnd,
+    FormatSpec,
 }
 impl TokenKind {
     #[inline]

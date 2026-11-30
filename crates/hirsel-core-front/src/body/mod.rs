@@ -63,6 +63,7 @@ pub(crate) mod flow;
 mod frame_lists;
 mod frame_strings;
 mod growth;
+mod interpolation;
 mod joins;
 pub(crate) mod key_glue;
 mod lists;
@@ -2728,6 +2729,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.rigid_literal(n, w.ty, family)
             }
             NodeKind::Literal => self.literal(n, want, false),
+            NodeKind::Interpolation => self.interpolation(n),
             NodeKind::BytesOf => self.bytes_of(n, c[0]),
             NodeKind::Unit => (UNIT, None),
             NodeKind::Path => self.path(n, want),
@@ -2868,30 +2870,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn gap_ty(&mut self, n: NodeId, what: &'static str) -> (TyId, Option<ValueId>) {
         self.gap(n, what);
         (ERROR, None)
-    }
-
-    /// Whether `n` has a type without an expected one (LANG-11): everything but a
-    /// literal operand (LANG-21). Memoised per node, so
-    /// operator chains stay linear.
-    fn synthesises(&mut self, n: NodeId) -> bool {
-        self.out.counts.nodes += 1;
-        match self.synth[(n.0 - self.item.range.nodes.start) as usize] {
-            1 => return true,
-            2 => return false,
-            _ => {}
-        }
-        let c = self.kids(n);
-        let r = match self.kind(n) {
-            NodeKind::Literal => !self.unsuffixed_number(n),
-            NodeKind::Group => self.synthesises(c[0]),
-            // LANG-21: a literal operand is an unsuffixed number, or a unary `-` or `~`,
-            // a binary operator or parentheses over literal operands only.
-            NodeKind::Unary => !matches!(self.token_text(n), "-" | "~") || self.synthesises(c[0]),
-            NodeKind::Binary => self.synthesises(c[0]) || self.synthesises(c[1]),
-            _ => true,
-        };
-        self.synth[(n.0 - self.item.range.nodes.start) as usize] = if r { 1 } else { 2 };
-        r
     }
 }
 

@@ -2,7 +2,7 @@
 // over its core conversions (from_int, to_int, widen, narrow, to_bits32/64,
 // from_bits32/64; core/core/float.hirsel).
 //
-// Decimal parsing rounds directly to the requested precision.
+// decimal.Decimal parsing rounds directly to the requested precision.
 //
 // Parsing (Rust core::num::dec2flt, Go strconv.ParseFloat). The decimal mantissa is read
 // into a u64 (19 significant digits) and a decimal exponent.
@@ -420,7 +420,7 @@ fn power(q: i64) -> i64 {
 fn product(q: i64, w: u64, precision: u64) -> (u64, u64) {
     let mask = ALL_ONES >> precision
     let index: u64 = int.narrow(q + 342)
-    let (hi5, lo5) = WIDE_POWER5.parse[index]
+    let (hi5, lo5) = ryu.parse_factor(index)
     let (hi, lo) = int.mul_wide(w, hi5)
     let mut high = hi
     let mut low = lo
@@ -437,19 +437,6 @@ fn product(q: i64, w: u64, precision: u64) -> (u64, u64) {
 /// The leading zero bits of x, which is not 0.
 fn leading_zeros(x: u64) -> u64 {
     int.widen(int.leading_zeros(x))
-}
-
-// The slow path: the digits as a big decimal, shifted by powers of two until it is in
-// [1/2, 1), then by the mantissa width, and rounded (Rust dec2flt's slow.rs and decimal.rs,
-// Go's decimal.go). Digits past 768 are dropped and remembered in `truncated`.
-const DIGITS: u64 = 768
-
-/// 0.d[0]d[1]..d[count-1] x 10^point, each d a digit value.
-type Decimal {
-    digits: Inline[u8, 768],
-    count: u64,
-    point: i64,
-    truncated: bool
 }
 
 /// The binary shift that moves the decimal point by at most n places, 60 past 18.
@@ -475,7 +462,7 @@ fn shift_for(n: i64) -> u64 {
 }
 
 fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) {
-    let mut d = decimal(b, at, written)
+    let mut d = read_decimal(b, at, written)
     if d.count == 0 || d.point < -324 {
         return (0, 0)
     }
@@ -485,7 +472,7 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
     let mut e2: i64 = 0
     while d.point > 0 {
         let k = shift_for(d.point)
-        shift_right(mut d, k)
+        decimal.shift_right(mut d, k)
         if d.point < -2047 {
             return (0, 0)
         }
@@ -505,7 +492,7 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
         } else {
             shift_for(-d.point)
         }
-        shift_left(mut d, k)
+        decimal.shift_left(mut d, k)
         if d.point > 2047 {
             return (0, fmt.inf)
         }
@@ -518,17 +505,17 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
         if k > 60 {
             k = 60
         }
-        shift_right(mut d, int.narrow(k))
+        decimal.shift_right(mut d, int.narrow(k))
         e2 += k
     }
     if e2 - fmt.min_exp >= fmt.inf {
         return (0, fmt.inf)
     }
-    shift_left(mut d, fmt.bits + 1)
+    decimal.shift_left(mut d, fmt.bits + 1)
     let mut m = round_decimal(d)
     let top: u64 = 1 << (fmt.bits + 1)
     if m >= top {
-        shift_right(mut d, 1)
+        decimal.shift_right(mut d, 1)
         e2 += 1
         m = round_decimal(d)
         if e2 - fmt.min_exp >= fmt.inf {
@@ -543,16 +530,16 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
     (m & (hidden - 1), p2)
 }
 
-/// The digits of b[at..], which `scan` accepted, as a Decimal.
-fn decimal(b: Bytes, at: u64, written: WrittenExponent) -> Decimal {
-    let mut d = Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
+/// The digits of b[at..], which `scan` accepted, as a decimal.Decimal.
+fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal {
+    let mut d = decimal.Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
     let n = list.len(b)
     let mut i = at
     while i < n && b[i] == b'0' {
         i += 1
     }
     while i < n && int.is_ascii_digit(b[i]) {
-        add_digit(mut d, b[i] - b'0')
+        decimal.add_digit(mut d, b[i] - b'0')
         i += 1
     }
     if i < n && b[i] == b'.' {
@@ -564,7 +551,7 @@ fn decimal(b: Bytes, at: u64, written: WrittenExponent) -> Decimal {
             }
         }
         while i < n && int.is_ascii_digit(b[i]) {
-            add_digit(mut d, b[i] - b'0')
+            decimal.add_digit(mut d, b[i] - b'0')
             i += 1
         }
         let read: i64 = int.narrow(i - first)
@@ -585,31 +572,17 @@ fn decimal(b: Bytes, at: u64, written: WrittenExponent) -> Decimal {
         d.count -= zeros
         let moved: i64 = int.narrow(zeros + d.count)
         d.point += moved
-        if d.count > DIGITS {
+        if d.count > decimal.DIGITS {
             d.truncated = true
-            d.count = DIGITS
+            d.count = decimal.DIGITS
         }
     }
     d.point = add_written(d.point, written)
     d
 }
 
-/// Appends digit x; past DIGITS only the count grows.
-fn add_digit(mut d: Decimal, x: u8) {
-    if d.count < DIGITS {
-        d.digits[d.count] = x
-    }
-    d.count += 1
-}
-
-fn trim(mut d: Decimal) {
-    while d.count != 0 && d.digits[d.count - 1] == 0 {
-        d.count -= 1
-    }
-}
-
 /// The integer part of d, rounded half to even; all ones when it has more than 18 digits.
-fn round_decimal(d: Decimal) -> u64 {
+fn round_decimal(d: decimal.Decimal) -> u64 {
     if d.count == 0 || d.point < 0 {
         return 0
     }
@@ -636,147 +609,6 @@ fn round_decimal(d: Decimal) -> u64 {
         v += 1
     }
     v
-}
-
-/// d divided by 2^k, k at most 60.
-///
-/// Every `10 * v + x` here has v below 2^k <= 2^60 and x <= 9, so it is below 2^64 - 2^62 and
-/// the wrapping forms are exact (Rust's dec2flt decimal.rs uses plain arithmetic here too).
-/// Checked forms would add an unreachable overflow branch to each digit step.
-fn shift_right(mut d: Decimal, k: u64) {
-    let mut r: u64 = 0
-    let mut w: u64 = 0
-    let mut v: u64 = 0
-    while v >> k == 0 {
-        if r < d.count {
-            let x: u64 = int.widen(d.digits[r])
-            v = int.wrapping_add(int.wrapping_mul(v, 10), x)
-            r += 1
-        } else if v == 0 {
-            return
-        } else {
-            while v >> k == 0 {
-                v = int.wrapping_mul(v, 10)
-                r += 1
-            }
-            break
-        }
-    }
-    let consumed: i64 = int.narrow(r)
-    d.point -= consumed - 1
-    if d.point < -2047 {
-        d.count = 0
-        d.point = 0
-        d.truncated = false
-        return
-    }
-    let mask: u64 = (1 << k) - 1
-    while r < d.count {
-        let x: u64 = int.widen(d.digits[r])
-        let next: u8 = int.narrow(v >> k)
-        v = int.wrapping_add(int.wrapping_mul(v & mask, 10), x)
-        r += 1
-        d.digits[w] = next
-        w += 1
-    }
-    while v > 0 {
-        let next: u8 = int.narrow(v >> k)
-        v = int.wrapping_mul(v & mask, 10)
-        if w < DIGITS {
-            d.digits[w] = next
-            w += 1
-        } else if next > 0 {
-            d.truncated = true
-        }
-    }
-    d.count = w
-    trim(mut d)
-}
-
-/// d multiplied by 2^k, k at most 60, written from the last digit back.
-fn shift_left(mut d: Decimal, k: u64) {
-    if d.count == 0 {
-        return
-    }
-    let added = new_digits(d, k)
-    let mut r = d.count
-    let mut w = d.count + added
-    let mut v: u64 = 0
-    while r != 0 {
-        r -= 1
-        w -= 1
-        let x: u64 = int.widen(d.digits[r])
-        v += x << k
-        let quotient = v / 10
-        let digit: u8 = int.narrow(v - 10 * quotient)
-        if w < DIGITS {
-            d.digits[w] = digit
-        } else if digit > 0 {
-            d.truncated = true
-        }
-        v = quotient
-    }
-    while v > 0 {
-        w -= 1
-        let quotient = v / 10
-        let digit: u8 = int.narrow(v - 10 * quotient)
-        if w < DIGITS {
-            d.digits[w] = digit
-        } else if digit > 0 {
-            d.truncated = true
-        }
-        v = quotient
-    }
-    d.count += added
-    if d.count > DIGITS {
-        d.count = DIGITS
-    }
-    let grown: i64 = int.narrow(added)
-    d.point += grown
-    trim(mut d)
-}
-
-/// How many digits multiplying d by 2^k adds in front: k + 1 - len(5^k), less one when
-/// d's digits are below those of 5^k (Rust and Go read this from a table; here the digits
-/// of 5^k are computed, at most 42 of them).
-fn new_digits(d: Decimal, k: u64) -> u64 {
-    let mut p: Inline[u8, 42] =[0; 42]
-    p[0] = 1
-    let mut len: u64 = 1
-    for _ in 0 .. k {
-        // p = p x 5, from the last digit back.
-        let mut carry: u8 = 0
-        let mut i = len
-        while i > 0 {
-            i -= 1
-            let x = p[i] * 5 + carry
-            p[i] = x % 10
-            carry = x / 10
-        }
-        if carry > 0 {
-            let mut j = len
-            while j > 0 {
-                p[j] = p[j - 1]
-                j -= 1
-            }
-            p[0] = carry
-            len += 1
-        }
-    }
-    let whole = k + 1 - len
-    for i in 0 .. len {
-        if i >= d.count {
-            return whole - 1
-        }
-        if d.digits[i] != p[i] {
-            return if d.digits[i] < p[i] {
-                whole - 1
-            } else {
-                whole
-            }
-        }
-    }
-    whole
 }
 
 /// Exact powers of ten for the fast path.
@@ -850,9 +682,7 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
     if layout.fractional {
         string.push(mut s, decimal_point(layout.whole))
     }
-    write_zeros(mut s, layout.zeros, scoped fn(mut out: String, text: String) {
-        string.push(mut out, text)
-    })
+    decimal.push_zeros(mut s, layout.zeros)
     if layout.fractional {
         string.push_u64(mut s, layout.fraction)
     } else if json && !layout.scientific {
@@ -886,7 +716,7 @@ pub fn write_json_f64[T](mut out: T, x: f64, text: scoped fn(mut T, String), dig
     if layout.fractional {
         text(mut out, decimal_point(layout.whole))
     }
-    write_zeros(mut out, layout.zeros, text)
+    decimal.write_zeros(mut out, layout.zeros, text)
     if layout.fractional {
         digits(mut out, layout.fraction)
     } else if !layout.scientific {
@@ -927,8 +757,8 @@ fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout {
         } else {
             int.narrow(width - point)
         }
-        let (scale, reciprocal) = DECIMAL[places]
-        whole = decimal_quotient(c, scale, reciprocal)
+        let (scale, reciprocal) = ryu.decimal_power(places)
+        whole = ryu.decimal_quotient(c, scale, reciprocal)
         fraction = c - int.wrapping_mul(whole, scale)
     }
     let zeros: u64 = if places != 0 {
@@ -966,7 +796,7 @@ fn decimal_len(v: u64) -> u64 {
     // For bit widths 1 through 64 this is floor(bits * log10(2)).
     // Values of one bit width span at most one decimal boundary.
     let digits = (bits * 1233) >> 12
-    let (boundary, _) = DECIMAL[digits]
+    let (boundary, _) = ryu.decimal_power(digits)
     if value < boundary {
         digits
     } else {
@@ -974,122 +804,15 @@ fn decimal_len(v: u64) -> u64 {
     }
 }
 
-fn write_zeros[T](mut s: T, n: u64, text: scoped fn(mut T, String)) {
-    let zeros = "00000000000000000000000000000000"
-    let mut left = n
-    while left > 32 {
-        text(mut s, zeros)
-        left -= 32
-    }
-    if left == 0 {
-        return
-    }
-    text(mut s, string.slice(zeros, 0, left))
-}
-
 /// Appends x rounded to `digits` places after the point, as Rust's `{:.N}` prints an f64:
 /// the exact binary value rounded half to even, with no exponent and a '-' whenever x's
 /// sign bit is set ("-0.0000000" for -0.00000001 at 7); "NaN", "inf", "-inf".
 /// Fails: Error(c); s then holds a prefix of the text; Fail when the text length overflows
-/// u64. Alloc: the text (at most 310 + digits bytes), then the push into s.
+/// u64. Alloc: growth of the destination only.
 /// Cost: O(digits + digits of x).
 /// Ex: `float.push_fixed64(mut line, 0.125, 2)` appends "0.12"
 pub fn push_fixed64(mut s: String, x: f64, digits: u64) {
-    let bits = float.to_bits64(x)
-    if !is_finite(x) {
-        return string.push(mut s, special(bits))
-    }
-    if bits >> 63 != 0 {
-        string.push(mut s, "-")
-    }
-    let (m, e) = parts(bits)
-    if let Some(q) = fixed_scaled(m, e, digits) {
-        return push_scaled(mut s, q, digits)
-    }
-    push_fixed_decimal64(mut s, m, e, digits)
-}
-
-cold fn push_fixed_decimal64(mut s: String, m: u64, e: i64, digits: u64) {
-    let d = exact(m, e)
-    let whole: u64 = if d.count != 0 && d.point > 0 {
-        int.narrow(d.point)
-    } else {
-        1
-    }
-    let total = match int.checked_add(whole, digits) {
-        Some(t) => t,
-        None => fail("float.push_fixed64: text length overflows u64"),
-    }
-    // o = a spare byte for a carry, the whole digits, then '.' and the places.
-    let n = match int.checked_add(total, if digits > 0 {
-        2
-    } else {
-        1
-    }) {
-        Some(t) => t,
-        None => fail("float.push_fixed64: text length overflows u64"),
-    }
-    let mut o: Bytes = list.with_capacity(n)
-    list.fill(mut o, n, b'0')
-    if digits > 0 {
-        o[1 + whole] = b'.'
-    }
-    // Output digit q has place 10^(whole - 1 - q); it is d's digit base + q.
-    let lp: i64 = int.narrow(whole)
-    let base = d.point - lp
-    let count: i64 = int.narrow(d.count)
-    let mut i: i64 = if base < 0 {
-        0
-    } else {
-        base
-    }
-    let end: i64 = if base + int.narrow(total) < count {
-        base + int.narrow(total)
-    } else {
-        count
-    }
-    while i < end {
-        let q: u64 = int.narrow(i - base)
-        let iu: u64 = int.narrow(i)
-        o[place(q, whole)] = b'0' + d.digits[iu]
-        i += 1
-    }
-    // The first dropped digit is d's digit p: round half to even on the exact value.
-    let p = base + int.narrow(total)
-    let mut up = false
-    if p >= 0 && p < count {
-        let pu: u64 = int.narrow(p)
-        let dp = d.digits[pu]
-        if dp > 5 {
-            up = true
-        } else if dp == 5 {
-            up = pu + 1 < d.count || (pu > 0 && p - 1 >= base && d.digits[pu - 1] & 1 == 1)
-        }
-    }
-    let mut start: u64 = 1
-    if up {
-        let mut q = total
-        let mut carry = true
-        while carry && q > 0 {
-            q -= 1
-            let at = place(q, whole)
-            if o[at] == b'9' {
-                o[at] = b'0'
-            } else {
-                o[at] += 1
-                carry = false
-            }
-        }
-        if carry {
-            o[0] = b'1'
-            start = 0
-        }
-    }
-    let text = match string.from_utf8(take o) {
-        Ok(take t) => take t,
-        Error(_) => fail("float.push_fixed64: digits are ASCII"),
-    }
-    string.push(mut s, string.slice(text, start, n))
+    decimal.push_fixed64(mut s, x, digits)
 }
 
 /// The shortest decimal that parses back to x, as (c, p) with |x| = c × 10^p and
@@ -1099,279 +822,14 @@ cold fn push_fixed_decimal64(mut s: String, m: u64, e: i64, digits: u64) {
 /// Cost: O(1) for binary64.
 /// Ex: `float.shortest64(0.3)` is (3, -1)
 pub fn shortest64(x: f64) -> (u64, i64) {
-    let bits = float.to_bits64(x)
-    let biased: i64 = int.truncate((bits >> 52) & 0x7ff)
-    if biased == 2047 {
-        fail("float.shortest64: x is not finite")
-    }
-    let fraction = bits & 0xfffffffffffff
-    if biased == 0 && fraction == 0 {
-        return (0, 0)
-    }
-    ryu64(fraction, biased)
+    ryu.shortest64(float.to_bits64(x))
 }
 
 /// The shortest decimal that parses back to a finite f32, as (c, p) with
 /// |x| = c × 10^p and no trailing zeros. (0, 0) for either signed zero.
 /// Fails: Fail when x is not finite. Alloc: nothing. Cost: O(1) for binary32.
 pub fn shortest32(x: f32) -> (u64, i64) {
-    let bits = float.to_bits32(x)
-    let biased: i64 = int.widen((bits >> 23) & 255)
-    if biased == 255 {
-        fail("float.shortest32: x is not finite")
-    }
-    let fraction = bits & 0x7fffff
-    if biased == 0 && fraction == 0 {
-        return (0, 0)
-    }
-    ryu32(fraction, biased)
-}
-
-// Binary32 interval scaling and digit removal adapted from Ryū f2s.rs.
-// Copyright 2018 Ulf Adams, Apache-2.0. See third-party/NOTICES.md.
-fn ryu32(fraction: u32, biased: i64) -> (u64, i64) {
-    let (m, e) = if biased == 0 {
-        (fraction, -151i64)
-    } else {
-        (fraction | 0x800000, biased - 152)
-    }
-    // Use two extra bits to represent both endpoints exactly. Only powers
-    // of two above the smallest normal have a narrower gap below them.
-    let center = m << 2
-    let upper = center + 2
-    let wider_below = fraction != 0 || biased <= 1
-    let lower = center - if wider_below {
-        2
-    } else {
-        1
-    }
-    let even = m & 1 == 0
-    let mut vr: u32 = 0
-    let mut vp: u32 = 0
-    let mut vm: u32 = 0
-    let mut vr_exact = false
-    let mut vm_exact = false
-    let mut last: u32 = 0
-    let scale_power = if e >= 0 {
-        let q = (e * 78913) >> 18
-        let shift = q + ryu_pow5_bits(q) + 60 - e
-        let factor = WIDE_POWER5.ryu32_inv[int.truncate(q)]
-        vr = ryu32_mul_shift(center, factor, shift)
-        vp = ryu32_mul_shift(upper, factor, shift)
-        vm = ryu32_mul_shift(lower, factor, shift)
-        if q != 0 && (vp - 1) / 10 <= vm / 10 {
-            let finer = q - 1
-            let finer_shift = finer + ryu_pow5_bits(finer) + 60 - e
-            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32_inv[int.truncate(finer)],
-                finer_shift) % 10
-        }
-        if q <= 9 {
-            let divisor: u32 = int.truncate(POW5_U64[int.truncate(q)])
-            if center % 5 == 0 {
-                vr_exact = center % divisor == 0
-            } else if even {
-                vm_exact = lower % divisor == 0
-            } else if upper % divisor == 0 {
-                vp -= 1
-            }
-        }
-        q
-    } else {
-        let q = ((-e) * 732923) >> 20
-        let i = -e - q
-        let shift = q + 61 - ryu_pow5_bits(i)
-        let factor = WIDE_POWER5.ryu32[int.truncate(i)]
-        vr = ryu32_mul_shift(center, factor, shift)
-        vp = ryu32_mul_shift(upper, factor, shift)
-        vm = ryu32_mul_shift(lower, factor, shift)
-        if q != 0 && (vp - 1) / 10 <= vm / 10 {
-            let finer = i + 1
-            let finer_shift = q + 60 - ryu_pow5_bits(finer)
-            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32[int.truncate(finer)], finer_shift) % 10
-        }
-        if q <= 1 {
-            vr_exact = true
-            if even {
-                vm_exact = wider_below
-            } else {
-                vp -= 1
-            }
-        } else if q < 31 {
-            let zero_bits: u32 = int.truncate(q - 1)
-            vr_exact = (center & ((1u32 << zero_bits) - 1)) == 0
-        }
-        q + e
-    }
-    // Remove a digit while the resulting interval still contains a candidate.
-    let mut removed: i64 = 0
-    if vm_exact || vr_exact {
-        while vp / 10 > vm / 10 {
-            vm_exact = vm_exact && vm % 10 == 0
-            vr_exact = vr_exact && last == 0
-            last = vr % 10
-            vr /= 10
-            vp /= 10
-            vm /= 10
-            removed += 1
-        }
-        if vm_exact {
-            while vm % 10 == 0 {
-                vr_exact = vr_exact && last == 0
-                last = vr % 10
-                vr /= 10
-                vm /= 10
-                removed += 1
-            }
-        }
-        if vr_exact && last == 5 && vr & 1 == 0 {
-            last = 4
-        }
-    } else {
-        while vp / 10 > vm / 10 {
-            last = vr % 10
-            vr /= 10
-            vp /= 10
-            vm /= 10
-            removed += 1
-        }
-    }
-    if (vr == vm && !vm_exact) || last >= 5 {
-        vr += 1
-    }
-    strip(int.widen(vr), scale_power + removed)
-}
-
-// A power of five scaled into [2^182, 2^183) and rounded down in three
-// base-2^61 limbs. Three spare bits per limb leave room to multiply by five
-// or bring down a division remainder.
-type Power5 {
-    hi: u64,
-    mid: u64,
-    lo: u64,
-}
-
-const POWER5_ONE: Power5 = Power5(hi: 1u64 << 60, mid: 0, lo: 0)
-
-const LIMB_MASK: u64 = (1u64 << 61) - 1
-
-fn power5_mul(p: Power5, shift: u64) -> Power5 {
-    let lo = p.lo * 5
-    let mid = p.mid * 5 + (lo >> 61)
-    let hi = p.hi * 5 + (mid >> 61)
-    let join = 61 - shift
-    let next_mid = ((hi << join) | ((mid & LIMB_MASK) >> shift)) & LIMB_MASK
-    let next_lo = ((mid << join) | ((lo & LIMB_MASK) >> shift)) & LIMB_MASK
-    Power5(hi: hi >> shift, mid: next_mid, lo: next_lo)
-}
-
-fn power5_div(p: Power5, shift: u64) -> Power5 {
-    let join = 61 - shift
-    let hi = (p.hi << shift) | (p.mid >> join)
-    let mid = (((p.mid << shift) | (p.lo >> join)) & LIMB_MASK) | ((hi % 5) << 61)
-    let lo = ((p.lo << shift) & LIMB_MASK) | ((mid % 5) << 61)
-    Power5(hi: hi / 5, mid: mid / 5, lo: lo / 5)
-}
-
-// Each recurrence rounds down by less than one low-limb unit. Any later
-// normalized power can amplify a unit by less than two, the ratio of
-// two significands in [1, 2). After at most 342 steps the error is below
-// 1024 units. Refuse if that error could change the top 128 bits.
-fn power5_prefix(p: Power5) -> (u64, u64) {
-    if (p.lo & ((1u64 << 55) - 1)) >= (1u64 << 55) - 1024 {
-        core.fail("power of five needs more guard bits")
-    }
-    ((p.hi << 3) | (p.mid >> 58), (p.mid << 6) | (p.lo >> 55))
-}
-
-fn power5_round_up(hi: u64, lo: u64) -> (u64, u64) {
-    let next = int.wrapping_add(lo, 1)
-    (if next == 0 {
-        hi + 1
-    } else {
-        hi
-    }, next)
-}
-
-type WidePower5Tables {
-    parse: Inline[(u64, u64), 651],
-    ryu32: Inline[u64, 48],
-    ryu32_inv: Inline[u64, 31],
-    ryu64: Inline[(u64, u64), 326],
-    ryu64_inv: Inline[(u64, u64), 291],
-}
-
-const WIDE_POWER5: WidePower5Tables = wide_power5_tables()
-
-fn wide_power5_tables() -> WidePower5Tables {
-    let mut tables = WidePower5Tables(
-        parse: [(0, 0); 651],
-        ryu32: [0; 48],
-        ryu32_inv: [0; 31],
-        ryu64: [(0, 0); 326],
-        ryu64_inv: [(0, 0); 291],
-    )
-    // Ryū's reciprocal of 1 has one more bit than its other reciprocals.
-    tables.ryu32_inv[0] = (1u64 << 61) + 1
-    tables.ryu64_inv[0] = (1u64 << 61, 1)
-    let mut p = POWER5_ONE
-    let mut inv = POWER5_ONE
-    let mut prev_bits: u64 = 1
-    for q in 0u64 .. 343 {
-        let bits: u64 = int.truncate(ryu_pow5_bits(int.truncate(q)))
-        // The change in bit length determines how to renormalize both powers.
-        let shift = bits - prev_bits
-        if q < 326 {
-            if q != 0 {
-                p = power5_mul(p, shift)
-            }
-            let (hi, lo) = power5_prefix(p)
-            if q <= 308 {
-                tables.parse[342 + q] = (hi, lo)
-            }
-            if q < 48 {
-                tables.ryu32[q] = hi >> 3
-            }
-            tables.ryu64[q] = (hi >> 3, (hi << 61) | (lo >> 3))
-        }
-        if q != 0 {
-            inv = power5_div(inv, if q == 1 {
-                bits
-            } else {
-                shift
-            })
-            let (hi, lo) = power5_prefix(inv)
-            // The parser rounds its first 27 reciprocals up. Ryū rounds all
-            // reciprocals up at its own precision.
-            tables.parse[342 - q] = if q <= 27 {
-                power5_round_up(hi, lo)
-            } else {
-                (hi, lo)
-            }
-            if q < 31 {
-                tables.ryu32_inv[q] = (hi >> 3) + 1
-            }
-            if q < 291 {
-                tables.ryu64_inv[q] = power5_round_up(hi >> 3, (hi << 61) | (lo >> 3))
-            }
-        }
-        prev_bits = bits
-    }
-    tables
-}
-
-fn ryu_pow5_bits(n: i64) -> i64 {
-    ((n * 1217359) >> 19) + 1
-}
-
-// The scaled value fits u32 and the shift is between 32 and 64. Each
-// partial product fits u64, including their sum after dropping the low limb.
-fn ryu32_mul_shift(m: u32, factor: u64, shift: i64) -> u32 {
-    let value: u64 = int.widen(m)
-    let low = int.wrapping_mul(value, factor & 0xffffffff)
-    let high = int.wrapping_mul(value, factor >> 32)
-    let sum = int.wrapping_add(high, low >> 32)
-    let distance: u64 = int.truncate(shift - 32)
-    int.truncate(sum >> distance)
+    ryu.shortest32(float.to_bits32(x))
 }
 
 fn special(bits: u64) -> String {
@@ -1381,319 +839,6 @@ fn special(bits: u64) -> String {
         "-inf"
     } else {
         "inf"
-    }
-}
-
-/// A finite f64's magnitude as m x 2^e.
-fn parts(bits: u64) -> (u64, i64) {
-    let biased = (bits >> 52) & 0x7ff
-    let fraction = bits & 0xfffffffffffff
-    if biased == 0 {
-        (fraction, -1074)
-    } else {
-        let b: i64 = int.narrow(biased)
-        (fraction | 4503599627370496, b - 1075)
-    }
-}
-
-// Fixed-precision formatting follows Rust's core::num::flt2dec exact mode.
-/// m x 2^e exactly, as a Decimal. A binary64 value has at most 767 significant digits.
-fn exact(m: u64, e: i64) -> Decimal {
-    let mut d = Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
-    if m == 0 {
-        return d
-    }
-    let mut t: Inline[u8, 20] =[0; 20]
-    let len = digits_of(m, mut t)
-    for i in 0 .. len {
-        add_digit(mut d, t[i])
-    }
-    d.point = int.narrow(len)
-    trim(mut d)
-    let mut k = e
-    while k > 0 {
-        let step: i64 = if k > 60 {
-            60
-        } else {
-            k
-        }
-        shift_left(mut d, int.narrow(step))
-        k -= step
-    }
-    while k < 0 {
-        let step: i64 = if k < -60 {
-            60
-        } else {
-            -k
-        }
-        shift_right(mut d, int.narrow(step))
-        k += step
-    }
-    d
-}
-
-/// The decimal digits of v > 0 into t, most significant first; returns their count.
-fn digits_of(v: u64, mut t: Inline[u8, 20]) -> u64 {
-    if v == 0 {
-        return 0
-    }
-    let mut digits: Inline[u8, 64] =[0; 64]
-    let start = int.radix_digits(v, 10, mut digits)
-    for i in start .. 64 {
-        t[i - start] = digits[i] - b'0'
-    }
-    64 - start
-}
-
-// 5^k for k in 0..=27, the powers below 2^64.
-const POW5_U64: Inline[u64, 28] = integer_powers5()
-
-fn integer_powers5() -> Inline[u64, 28] {
-    let mut powers: Inline[u64, 28] =[1; 28]
-    let mut value: u64 = 1
-    for i in 1u64 .. 28 {
-        value *= 5
-        powers[i] = value
-    }
-    powers
-}
-
-// Binary64 interval scaling and digit removal adapted from Ryū d2s.rs and
-// d2s_intrinsics.rs. Copyright 2018 Ulf Adams, Apache-2.0. See third-party/NOTICES.md.
-fn ryu64(fraction: u64, biased: i64) -> (u64, i64) {
-    // Use two extra bits to represent both endpoints exactly. Only powers
-    // of two above the smallest normal have a narrower gap below them.
-    let (m, e) = if biased == 0 {
-        (fraction, -1076i64)
-    } else {
-        (fraction | 0x10000000000000, biased - 1077)
-    }
-    let center = m << 2
-    let upper = center + 2
-    let wider_below = fraction != 0 || biased <= 1
-    let lower = center - if wider_below {
-        2
-    } else {
-        1
-    }
-    let even = m & 1 == 0
-    let mut vr: u64 = 0
-    let mut vp: u64 = 0
-    let mut vm: u64 = 0
-    let mut vr_exact = false
-    let mut vm_exact = false
-    let scale_power = if e >= 0 {
-        let q = ((e * 78913) >> 18) - if e > 3 {
-            1
-        } else {
-            0
-        }
-        let shift = q + ryu_pow5_bits(q) + 124 - e
-        let (hi, lo) = WIDE_POWER5.ryu64_inv[int.truncate(q)]
-        vr = ryu64_mul_shift(center, hi, lo, shift)
-        vp = ryu64_mul_shift(upper, hi, lo, shift)
-        vm = ryu64_mul_shift(lower, hi, lo, shift)
-        if q <= 21 {
-            let divisor = POW5_U64[int.truncate(q)]
-            if center % 5 == 0 {
-                vr_exact = center % divisor == 0
-            } else if even {
-                vm_exact = lower % divisor == 0
-            } else if upper % divisor == 0 {
-                vp -= 1
-            }
-        }
-        q
-    } else {
-        let q = (((-e) * 732923) >> 20) - if e < -1 {
-            1
-        } else {
-            0
-        }
-        let i = -e - q
-        let shift = q + 125 - ryu_pow5_bits(i)
-        let (hi, lo) = WIDE_POWER5.ryu64[int.truncate(i)]
-        vr = ryu64_mul_shift(center, hi, lo, shift)
-        vp = ryu64_mul_shift(upper, hi, lo, shift)
-        vm = ryu64_mul_shift(lower, hi, lo, shift)
-        if q <= 1 {
-            vr_exact = true
-            if even {
-                vm_exact = wider_below
-            } else {
-                vp -= 1
-            }
-        } else if q < 63 {
-            let zero_bits: u64 = int.truncate(q)
-            vr_exact = (center & ((1u64 << zero_bits) - 1)) == 0
-        }
-        q + e
-    }
-    // An exact lower endpoint belongs to the interval. Move the strict bound
-    // down one so (below, vp] describes both kinds of interval.
-    let below = vm - if vm_exact {
-        1
-    } else {
-        0
-    }
-    let removed = decimal_interval_places(below, vp)
-    let (scale, reciprocal) = DECIMAL[removed]
-    let center_digits = decimal_quotient(vr, scale, reciprocal)
-    let center_at_scale = int.wrapping_mul(center_digits, scale)
-    let remainder = vr - center_at_scale
-    let halfway = scale >> 1
-    let rounds_up = removed != 0 && (remainder > halfway || (remainder == halfway && (!vr_exact ||
-        center_digits & 1 != 0)))
-    let c = if center_at_scale <= below || rounds_up {
-        center_digits + 1
-    } else {
-        center_digits
-    }
-    (c, scale_power + int.truncate(removed))
-}
-
-const DECIMAL: Inline[(u64, u64), 20] = decimal_reciprocals()
-
-fn decimal_reciprocals() -> Inline[(u64, u64), 20] {
-    let mut table: Inline[(u64, u64), 20] =[(1, 0xffffffffffffffff); 20]
-    let mut scale: u64 = 1
-    for i in 1u64 .. 20 {
-        scale *= 10
-        table[i] = (scale, 0xffffffffffffffffu64 / scale)
-    }
-    table
-}
-
-// The high limb gives floor(n / scale) or one less. The product therefore
-// fits in n, and one remainder comparison corrects the rounded-down reciprocal.
-fn decimal_quotient(n: u64, scale: u64, reciprocal: u64) -> u64 {
-    let (q, _) = int.mul_wide(n, reciprocal)
-    let correction: u64 = if n - int.wrapping_mul(q, scale) >= scale {
-        1
-    } else {
-        0
-    }
-    q + correction
-}
-
-fn decimal_interval_places(below: u64, upper: u64) -> u64 {
-    // Ryū maps each binary unit to fewer than 100 decimal units.
-    // The endpoints span at most four binary units.
-    let span = upper - below
-    let width: u64 = if span < 10 {
-        1
-    } else if span < 100 {
-        2
-    } else {
-        3
-    }
-    let (scale, reciprocal) = DECIMAL[width]
-    let boundary = decimal_quotient(upper, scale, reciprocal)
-    if int.wrapping_mul(boundary, scale) > below {
-        return width + decimal_trailing_places(boundary)
-    }
-    width - 1
-}
-
-// Probe powers of ten in descending groups. When a power divides n,
-// remove it before testing the next group.
-fn decimal_trailing_places(value: u64) -> u64 {
-    let mut n = value
-    let mut places: u64 = 0
-    while n % 100000000 == 0 {
-        n /= 100000000
-        places += 8
-    }
-    if n % 10000 == 0 {
-        n /= 10000
-        places += 4
-    }
-    if n % 100 == 0 {
-        n /= 100
-        places += 2
-    }
-    if n % 10 == 0 {
-        places += 1
-    }
-    places
-}
-
-// The shift is in 118..=125. After dropping the lowest 64 bits, the
-// remaining product is m × hi plus the upper limb of m × lo.
-fn ryu64_mul_shift(m: u64, hi: u64, lo: u64, shift: i64) -> u64 {
-    let (low_high, _) = int.mul_wide(m, lo)
-    let (high, low) = int.mul_wide(m, hi)
-    let sum = int.wrapping_add(low, low_high)
-    let top = if sum < low {
-        high + 1
-    } else {
-        high
-    }
-    let distance: u64 = int.truncate(shift - 64)
-    (top << (64 - distance)) | (sum >> distance)
-}
-
-/// m x 2^e x 10^digits rounded half to even, when digits <= 19 and that is m x 5^digits
-/// shifted right by 1 to 63 bits into a u64; None elsewhere. Exact: the remainder is
-/// the bits shifted out.
-fn fixed_scaled(m: u64, e: i64, digits: u64) -> Option[u64] {
-    if digits > 19 || m == 0 {
-        return None
-    }
-    let d: i64 = int.narrow(digits)
-    let shift = -e - d
-    if shift < 1 || shift > 63 {
-        return None
-    }
-    let (hi, lo) = int.mul_wide(m, POW5_U64[digits])
-    let s: u64 = int.narrow(shift)
-    let q = (hi << (64 - s)) | (lo >> s)
-    // The rounded value must fit too.
-    if hi >> s != 0 || q == ALL_ONES {
-        return None
-    }
-    let rest = lo & ((1u64 << s) - 1)
-    let half: u64 = 1 << (s - 1)
-    if rest > half || (rest == half && (q & 1) == 1) {
-        Some(q + 1)
-    } else {
-        Some(q)
-    }
-}
-
-/// q / 10^digits with `digits` places, as push_fixed64 writes it.
-fn push_scaled(mut s: String, q: u64, digits: u64) {
-    if digits == 0 {
-        return string.push_u64(mut s, q)
-    }
-    let (scale, _) = DECIMAL[digits]
-    let places = q % scale
-    string.push_u64(mut s, q / scale)
-    string.push(mut s, ".")
-    if places == 0 {
-        return string.push(mut s, string.slice("0000000000000000000", 0, digits))
-    }
-    string.push(mut s, string.slice("0000000000000000000", 0, digits - decimal_len(places)))
-    string.push_u64(mut s, places)
-}
-
-fn strip(c: u64, p: i64) -> (u64, i64) {
-    let mut v = c
-    let mut q = p
-    while v % 10 == 0 {
-        v = v / 10
-        q += 1
-    }
-    (v, q)
-}
-
-/// The index in push_fixed64's text of output digit q: after the carry byte, and past the
-/// '.' once the whole digits end.
-fn place(q: u64, whole: u64) -> u64 {
-    if q < whole {
-        1 + q
-    } else {
-        2 + q
     }
 }
 

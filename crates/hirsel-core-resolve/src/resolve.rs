@@ -3,7 +3,9 @@ use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, Symbol, TokenId, sym};
 
 mod bounds;
 mod constructors;
+mod format;
 mod lengths;
+pub use format::FormatFunction;
 mod private_access;
 mod qualified;
 
@@ -150,7 +152,7 @@ impl ResolutionScratch {
             + size.labels as usize
             + size.path_extra as usize
             + size.exits as usize;
-        let read_capacity = queries * 6;
+        let read_capacity = queries * 6 + usize::from(size.format) * FormatFunction::ALL.len();
         // Each name may be queried in lexical versions and in fixed index scopes.
         // Use the smaller proven key bound for the dedup table, rather than one bucket
         // per occurrence in a large body that repeats the same few names.
@@ -241,6 +243,9 @@ impl ResolutionScratch {
                     "function body outside package core",
                 ),
             );
+        }
+        if size.format {
+            r.read_format_helpers();
         }
         r.visit(item.root);
         while let Some(b) = r.scratch.bindings.pop() {
@@ -580,61 +585,6 @@ impl<'a> Resolver<'a, '_> {
         }
         self.out.diagnostics.push(refusal);
         Target::Missing
-    }
-    fn qualified_member(
-        &mut self,
-        scope: PackageKey,
-        n: NodeId,
-        module: ModuleId,
-        token: TokenId,
-        ns: Namespace,
-        construct: bool,
-    ) -> Option<Target> {
-        let name = self.name(token);
-        let mut candidates =
-            self.index
-                .member_rows_from(self.module, scope, module, name, ns, false);
-        let mut first = candidates.next();
-        let mut second = candidates.next();
-        if first.is_none() && construct {
-            let mut cs = self.index.member_rows_from(
-                self.module,
-                scope,
-                module,
-                name,
-                Namespace::Type,
-                true,
-            );
-            first = cs.next();
-            second = cs.next();
-        }
-        if second.is_some() {
-            self.record(
-                n,
-                ns,
-                LookupScope::Module(module),
-                name,
-                construct,
-                LookupResult::Ambiguous,
-            );
-            let mut d = Refusal::new("LANG-7", self.site(n), "ambiguous module extension member");
-            d = d.with_comparison(
-                "multiple visible extension members",
-                "one unambiguous member",
-            );
-            d.causal.extend(
-                self.index
-                    .member_rows_from(self.module, scope, module, name, ns, construct)
-                    .map(|(_, d)| Cause {
-                        site: d.site,
-                        role: CausalRole::ConflictsHere,
-                    }),
-            );
-            self.out.diagnostics.push(d);
-            Some(Target::Missing)
-        } else {
-            self.selected(n, LookupScope::Module(module), name, ns, construct, first)
-        }
     }
     fn function_head(&mut self, n: NodeId, token: TokenId, id: DefinitionId) -> Target {
         if self.foreign_use(n, token, Target::Definition(id), false) == Target::Missing {

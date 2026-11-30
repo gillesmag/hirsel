@@ -1,0 +1,28 @@
+// A field supplies no expected numeric type. Its spec cannot widen the
+// rendering set, and a later field cannot mutate an earlier field's text.
+fn untyped() -> String {
+    "\(7)"
+}
+
+fn incompatible(v: i8) -> String {
+    "\(v:x)"
+}
+
+fn optional(v: Option[u64]) -> String {
+    "\(v)"
+}
+
+fn changed(mut s: String) -> String {
+    "\(s)\({ string.truncate(mut s, 0); true })"
+}
+
+fn sliced(mut s: String) -> String {
+    "\(string.slice(s, 0, 0))\({ string.truncate(mut s, 0); true })"
+}
+// expect: refuse LANG-11 at 4:8
+// expect: refuse LANG-11 at 8:8
+// expect: refuse LANG-11 at 12:8
+// expect: refuse OWN-9 at 16:30
+// expect: refuse OWN-10 at 20:50
+// expect: cause OWN-9 at 16:30 from 16:8
+// expect: cause OWN-10 at 20:50 from 20:21

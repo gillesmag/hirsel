@@ -67,6 +67,13 @@ escape       = "\\", ( "\\" | '"' | "'" | "n" | "r" | "t" | "0" )
              | "\\x", hex-digit, hex-digit
              | "\\u{", hex-digit, { hex-digit }, "}" ;
 string       = '"', { string-scalar | escape }, '"' ;
+format-text  = { string-scalar | escape } ;
+format-string = '"', format-text, field, format-text, { field, format-text }, '"' ;
+field        = "\\(", expression, [ ":", static-spec ], ")" ;
+static-spec  = [ "0", width ], ( "d" | "x" | "X" ) | ".", width, "f"
+             | ( "<" | ">" | "^" ), width ;
+width        = digit, { digit } ;
+raw-line     = "#|", { non-newline-scalar } ;
 byte-string  = 'b"', { ascii-string-scalar | byte-escape }, '"' ;
 raw-string   = "r", hashes, '"', raw-body, '"', hashes ;
 raw-byte-string    = "br", hashes, '"', ascii-raw-body, '"', hashes ;
@@ -290,7 +297,7 @@ postfix     = primary, { "(", list(argument), ")" | "[", expression, "]"
                        | ".", ( name | digits(digit) ) | "?" }, [ "?=>", mapper ] ;
 mapper      = type-path | "|", pattern, "|", prefix ;
 argument    = [ name, ":" ], expression | ( "bytes" | "steps" ), expression ;
-primary     = literal | type-path | "(", ")" | "(", expression, ")"
+primary     = literal | format-string | raw-lines | type-path | "(", ")" | "(", expression, ")"
             | "bytes", "[", type, "]"
             | "(", expression, ":", type, ")"
             | "(", expression, ",", list(expression), ")"
@@ -321,6 +328,24 @@ nonempty(X) = X, { ",", X }, [ "," ] ;
 END         = NL, { NL } | ";" ;
 entry-sep   = "," , { NL } | NL, { NL } ;
 ```
+
+A format field belongs to its enclosing cooked string. Parse one expression on the
+same physical line using ordinary tokens, including quoted arguments, nested fields,
+calls and parenthesized ascriptions. Only a trailing colon at the field's outer level
+introduces a specification. Width and precision are contiguous decimal digits with
+a value representable as `u64`. An empty field, missing closer or malformed spec is
+refused at that field or delimiter. Line comments still run to the end of the line.
+Raw strings keep backslashes literally. `"\\(x)"` contains the four characters
+`\(x)`. Byte strings and character literals keep their own escape grammar.
+
+A `raw-lines` expression groups consecutive physical lines whose first non-indentation
+characters are `#|`. Discard the indentation and marker, preserve every following
+byte through the end of that line, and insert one LF between lines (also for CRLF
+source). The source bidi rule applies throughout. A final empty marked line adds
+a trailing LF. A blank physical line or an intervening comment ends the group.
+Quotes, backslashes, braces and comment delimiters after the marker are text.
+Any following comma or closing delimiter starts on a separate line. The whole
+group denotes one static string.
 
 Precedence, strongest first:
 

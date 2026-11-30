@@ -14,6 +14,7 @@ pub enum NumericOp {
     MulAdd,
     Literal,
     IntegerAbs,
+    FloatBits,
     WrappingNeg,
     Shift(Shift),
     Count(hirsel_core_ir::ScalarUnaryOp),
@@ -143,6 +144,7 @@ const OPERATIONS: &[(&str, &str, NumericOp)] = &[
     ("op", "neg", NumericOp::Unary(UnaryOp::Neg)),
     ("op", "ne", NumericOp::Compare(CompareOp::Ne)),
     ("op", "literal", NumericOp::Literal),
+    ("op", "float_bits", NumericOp::FloatBits),
 ];
 
 impl NumericOp {
@@ -580,6 +582,7 @@ impl NumericOp {
                     && (op.is_float() && float(r)
                         || op == hirsel_core_ir::ScalarUnaryOp::SwapBytes && int(r))
             }
+            (Self::FloatBits, [a], Some(Scalar::U64)) => float(*a),
             (Self::MulAdd, [a, b, c], Some(r)) => *a == r && *b == r && *c == r && float(r),
             (Self::IntegerAbs | Self::WrappingNeg, [a], Some(r)) => *a == r && int(r),
             (Self::Shift(_), [a, Scalar::U32], Some(r)) => *a == r && int(r),
@@ -609,5 +612,31 @@ impl NumericOp {
             (Self::TotalOrder, [a, b], None) => a == b && float(*a),
             _ => false,
         }
+    }
+}
+
+impl Cx<'_, '_, '_> {
+    /// Whether `n` has a type without an expected one (LANG-11): everything but a
+    /// literal operand (LANG-21). Memoised per node, so
+    /// operator chains stay linear.
+    pub(super) fn synthesises(&mut self, n: NodeId) -> bool {
+        self.out.counts.nodes += 1;
+        match self.synth[(n.0 - self.item.range.nodes.start) as usize] {
+            1 => return true,
+            2 => return false,
+            _ => {}
+        }
+        let c = self.kids(n);
+        let r = match self.kind(n) {
+            NodeKind::Literal => !self.unsuffixed_number(n),
+            NodeKind::Group => self.synthesises(c[0]),
+            // LANG-21: a literal operand is an unsuffixed number, or a unary `-` or `~`,
+            // a binary operator or parentheses over literal operands only.
+            NodeKind::Unary => !matches!(self.token_text(n), "-" | "~") || self.synthesises(c[0]),
+            NodeKind::Binary => self.synthesises(c[0]) || self.synthesises(c[1]),
+            _ => true,
+        };
+        self.synth[(n.0 - self.item.range.nodes.start) as usize] = if r { 1 } else { 2 };
+        r
     }
 }

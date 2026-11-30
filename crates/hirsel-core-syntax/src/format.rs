@@ -315,8 +315,25 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     let mut wrap = None;
     let mut line = false;
     let mut previous: Option<(TokenKind, Role)> = None;
-    for (token, &role) in tokens.iter().zip(roles) {
-        let raw = &text[token.span.start as usize..token.span.end as usize];
+    let mut entries = tokens.iter().zip(roles);
+    while let Some((token, &role)) = entries.next() {
+        // LANG-1 forbids wrapping a cooked literal, even inside a field expression.
+        let mut end = token.span.end;
+        if token.kind == TokenKind::FormatStart {
+            let mut depth = 1;
+            for (inner, _) in entries.by_ref() {
+                match inner.kind {
+                    TokenKind::FormatStart => depth += 1,
+                    TokenKind::FormatEnd => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    end = inner.span.end;
+                    break;
+                }
+            }
+        }
+        let raw = &text[token.span.start as usize..end as usize];
         let original_newline = previous.is_none() || token.line_before;
         if token.kind == TokenKind::Eof {
             continue;

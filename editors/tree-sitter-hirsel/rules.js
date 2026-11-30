@@ -17,6 +17,10 @@ const asciiHexEscape = seq('x', /[0-7]/, hex);
 const byteEscape = seq('\\', choice(simpleEscape, seq('x', hex, hex)));
 const stringEscape = seq('\\', choice(simpleEscape, asciiHexEscape, /u\{[0-9a-fA-F]{1,6}\}/));
 
+const stringContents = repeat(choice(
+  /[^"\\\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/, stringEscape,
+));
+
 function nonempty(rule) {
   return seq(rule, repeat(seq(',', rule)), optional(','));
 }
@@ -235,7 +239,7 @@ module.exports = (name, entry, data = false) => grammar({
     mapper_arm: $ => seq('|', field('pattern', $._pattern), '|', field('value', $._prefix)),
 
     _primary: $ => choice(
-      $._literal, $.identifier, $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
+      $._literal, ...(data ? [] : [$.format_literal]), $.identifier, $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
       $.tuple_expression, $.array_expression, $.repeat_array_expression,
       $.block, $.labelled_expression, $._loop, $.if_expression, $.match_expression,
       $.closure, $.region_expression, $.bound_expression,
@@ -320,9 +324,17 @@ module.exports = (name, entry, data = false) => grammar({
       seq(digits, /[eE][+-]?[0-9](_?[0-9])*/, optional(/f(32|64)/)),
       seq(digits, /f(32|64)/),
     )),
-    string_literal: _ => token(seq('"', repeat(choice(
-      /[^"\\\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/, stringEscape,
-    )), '"')),
+    string_literal: _ => token(seq('"', stringContents, '"')),
+    ...(data ? {} : {
+      format_literal: $ => seq(
+        $.format_start, $.format_field, repeat(seq($.format_middle, $.format_field)), $.format_end,
+      ),
+      format_start: _ => token(seq('"', stringContents, '\\(')),
+      format_middle: _ => token(seq(')', stringContents, '\\(')),
+      format_end: _ => token(seq(')', stringContents, '"')),
+      format_field: $ => seq($._expression, optional($.format_spec)),
+      format_spec: _ => token(/:((0[0-9]+)?[dxX]|\.[0-9]+f|[<>^][0-9]+)/),
+    }),
     byte_string_literal: _ => token(seq('b"', repeat(choice(/[\x20-\x21\x23-\x5b\x5d-\x7e]/, byteEscape)), '"')),
     character_literal: _ => token(seq("'", choice(
       /[^'\\\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/, stringEscape,

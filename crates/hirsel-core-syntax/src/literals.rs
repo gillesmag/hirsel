@@ -97,7 +97,11 @@ pub fn quoted_into(spelling: &str, bytes: bool, out: &mut Vec<u8>) -> Option<()>
         out.extend_from_slice(body.as_bytes());
         return Some(());
     }
-    let body = spelling.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
+    cooked_into(spelling.strip_prefix('"')?.strip_suffix('"')?, bytes, out)
+}
+
+pub fn cooked_into(body: &str, bytes: bool, out: &mut Vec<u8>) -> Option<()> {
+    let body = body.as_bytes();
     let mut i = 0;
     while i < body.len() {
         if body[i] != b'\\' {
@@ -130,4 +134,53 @@ pub fn quoted_into(spelling: &str, bytes: bool, out: &mut Vec<u8>) -> Option<()>
         i += 2;
     }
     Some(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatSpec {
+    Default,
+    Decimal(u64),
+    Hex { width: u64, upper: bool },
+    Fixed(u64),
+    Left(u64),
+    Right(u64),
+    Center(u64),
+}
+
+impl FormatSpec {
+    pub fn parse(spec: &str) -> Option<Self> {
+        fn number(text: &str) -> Option<u64> {
+            text.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| text.parse().ok())
+                .flatten()
+        }
+        let spec = spec.strip_prefix(':')?;
+        if let Some(n) = spec.strip_prefix('.').and_then(|s| s.strip_suffix('f')) {
+            return Some(Self::Fixed(number(n)?));
+        }
+        for (prefix, make) in [
+            ('<', Self::Left as fn(u64) -> Self),
+            ('>', Self::Right),
+            ('^', Self::Center),
+        ] {
+            if let Some(n) = spec.strip_prefix(prefix) {
+                return Some(make(number(n)?));
+            }
+        }
+        let (prefix, radix) = spec.split_at_checked(spec.len().checked_sub(1)?)?;
+        let width = if prefix.is_empty() {
+            0
+        } else {
+            number(prefix.strip_prefix('0')?)?
+        };
+        match radix {
+            "d" => Some(Self::Decimal(width)),
+            "x" | "X" => Some(Self::Hex {
+                width,
+                upper: radix == "X",
+            }),
+            _ => None,
+        }
+    }
 }

@@ -500,10 +500,13 @@ impl<'a> Program<'a> {
         debug_assert_eq!(PRELUDE[slot], name);
         *self.core_declarations[slot].get_or_init(|| self.core_decl_uncached(name))
     }
-    /// The core function `module.name`, when the program has core.
     /// The function `helper` names in core, if core defines it.
     pub(crate) fn core_helper(&self, helper: CoreHelper) -> Option<usize> {
         let (module, name) = helper.path();
+        self.core_function(module, name)
+    }
+    /// The core function `module.name`, when the program has core.
+    pub(crate) fn core_function(&self, module: &str, name: &str) -> Option<usize> {
         let key = self.index.core?;
         let package = &self.index.packages[key.0 as usize];
         let path = DefPath(hirsel_core_ids::ItemPath {

@@ -55,6 +55,7 @@ struct Scanner<'a, N, const DATA: bool> {
     first_error: Option<Span>,
     newline: bool,
     derived: usize,
+    holes: Vec<(usize, usize)>,
 }
 /// Scan borrowed data text without interning its names, retaining canonical
 /// token copies or constructing diagnostic messages. At most one token and one
@@ -68,6 +69,7 @@ pub(crate) fn lex_data(
         pos: 0,
         output: LexOutput::default(),
         symbols: DataNames,
+        holes: Vec::new(),
         first_error: None,
         newline: false,
         derived: usize::MAX,
@@ -139,10 +141,12 @@ impl<'a> Scanner<'a, &'a mut Symbols, false> {
             symbols,
             first_error: None,
             newline: false,
+            holes: Vec::new(),
             derived,
         }
     }
     fn finish(mut self) -> LexOutput {
+        self.finish_line();
         self.output.significant.push(self.output.tokens.len());
         self.output.tokens.push(Token {
             kind: TokenKind::Eof,
@@ -207,15 +211,28 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
     fn starts(&self, spelling: &[u8]) -> bool {
         self.bytes[self.pos..].starts_with(spelling)
     }
+    fn finish_line(&mut self) {
+        if let Some(&(start, _)) = self.holes.last() {
+            self.error(
+                "LANG-3",
+                start,
+                start + 2,
+                "a format field must close on its line",
+            );
+            self.holes.clear();
+        }
+    }
     fn next(&mut self) {
         while let Some(&byte) = self.bytes.get(self.pos) {
             match byte {
                 b' ' | b'\t' => self.pos += 1,
                 b'\n' => {
+                    self.finish_line();
                     self.pos += 1;
                     self.newline = true;
                 }
                 b'\r' if self.bytes.get(self.pos + 1) == Some(&b'\n') => {
+                    self.finish_line();
                     self.pos += 2;
                     self.newline = true;
                 }
@@ -233,7 +250,20 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             b'/' if self.starts(b"/*") => self.block_comment_refusal(),
             b'r' if self.raw_start(false).is_some() => self.raw_string(false),
             b'b' if self.raw_start(true).is_some() => self.raw_string(true),
-            b'"' => self.string(false),
+            b')' if self.holes.last().is_some_and(|&(_, depth)| depth == 0) => {
+                self.holes.pop();
+                self.string_fragment(false, true)
+            }
+            b':' if self.holes.last().is_some_and(|&(_, depth)| depth == 0)
+                && !self
+                    .output
+                    .tokens
+                    .last()
+                    .is_some_and(|token| token.kind == TokenKind::Label) =>
+            {
+                self.format_spec()
+            }
+            b'"' => self.string_fragment(false, false),
             b'\'' if self.label_end().is_some() => {
                 let kind = self.label();
                 symbol = self.symbols.intern(&self.text[start + 1..self.pos]);
@@ -241,7 +271,7 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             }
             b'\'' => self.character_literal(false),
             b'b' if self.starts(b"b'") => self.character_literal(true),
-            b'b' if self.starts(b"b\"") => self.string(true),
+            b'b' if self.starts(b"b\"") => self.string_fragment(true, false),
             b'0'..=b'9' => self.number(),
             b if letter(b) => {
                 self.pos += 1;
@@ -257,6 +287,17 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             }
             _ => {
                 if let Some((len, punct)) = punctuation(&self.bytes[self.pos..]) {
+                    if let Some((_, depth)) = self.holes.last_mut() {
+                        match punct {
+                            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
+                                *depth += 1
+                            }
+                            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                                *depth = depth.saturating_sub(1)
+                            }
+                            _ => {}
+                        }
+                    }
                     self.pos += len;
                     symbol = punct.symbol();
                     punct
@@ -545,7 +586,49 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         );
         TokenKind::Invalid
     }
-    fn string(&mut self, bytes: bool) -> TokenKind {
+    fn unclosed_field(&mut self) -> TokenKind {
+        let (opening, _) = self.holes.pop().expect("inside a format field");
+        self.error(
+            "LANG-3",
+            opening,
+            opening + 2,
+            "missing closing parenthesis in format field",
+        );
+        TokenKind::Invalid
+    }
+
+    fn format_spec(&mut self) -> TokenKind {
+        let start = self.pos;
+        self.pos += 1;
+        loop {
+            match self.bytes.get(self.pos) {
+                Some(b')') => break,
+                Some(b'"') => {
+                    // The enclosing quote closes the literal, so recovery leaves
+                    // the following statement or block delimiter on the tape.
+                    self.pos += 1;
+                    return self.unclosed_field();
+                }
+                None | Some(b'\r' | b'\n') => return self.unclosed_field(),
+                Some(b'/') if self.starts(b"//") => return self.unclosed_field(),
+                _ => self.pos += 1,
+            }
+        }
+        if let Some((i, ch)) = self.text[start..self.pos]
+            .char_indices()
+            .find(|&(_, ch)| bidi(ch))
+        {
+            self.error(
+                "LANG-1",
+                start + i,
+                start + i + ch.len_utf8(),
+                "forbidden bidi control in format specification",
+            );
+        }
+        TokenKind::FormatSpec
+    }
+
+    fn string_fragment(&mut self, bytes: bool, continuation: bool) -> TokenKind {
         let start = self.pos;
         self.pos += if bytes { 2 } else { 1 };
         let mut closed = false;
@@ -556,10 +639,25 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                     closed = true;
                     break;
                 }
+                b'\\' if !DATA && !bytes && self.starts(b"\\(") => {
+                    self.holes.push((self.pos, 0));
+                    self.pos += 2;
+                    return if continuation {
+                        TokenKind::FormatMiddle
+                    } else {
+                        TokenKind::FormatStart
+                    };
+                }
                 // Leave the newline to the tape and resume on the next line.
                 b'\r' | b'\n' => break,
                 _ => self.literal_unit(bytes),
             }
+        }
+        if !closed && !continuation && !bytes && !self.holes.is_empty() {
+            // An unmatched quote inside the field is the enclosing literal's closer.
+            // Resume after it so statement recovery still sees the surrounding block.
+            self.pos = start + 1;
+            return self.unclosed_field();
         }
         if !closed {
             self.error(
@@ -571,6 +669,8 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
         if bytes {
             TokenKind::Bytes
+        } else if continuation {
+            TokenKind::FormatEnd
         } else {
             TokenKind::String
         }
@@ -578,7 +678,11 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
     /// One escape or scalar of a quoted literal.
     fn literal_unit(&mut self, bytes: bool) {
         if self.bytes[self.pos] == b'\\' {
+            let continuation = matches!(self.bytes.get(self.pos + 1), Some(b'\r' | b'\n'));
             self.escape(bytes);
+            if !continuation {
+                return;
+            }
             // A forbidden continuation is one invalid literal. Recover
             // through its closing quote while retaining the physical
             // newline bytes in that token's lossless span.

@@ -15,7 +15,9 @@ pub use derive::{
 };
 pub use format::{format, format_verified};
 pub use lexer::{LexOutput, lex};
-pub use literals::{byte_value, character_value, quoted_bytes, quoted_into};
+pub use literals::{
+    FormatSpec, byte_value, character_value, cooked_into, quoted_bytes, quoted_into,
+};
 pub use package_format::{FormatAction, FormatRefusal, FormatReport, format_files, format_package};
 pub use parser::{
     DataParseError, DataSyntax, PARSER_NESTING_LIMIT, ParseMode, ParseOutput, ResourceRefusal,
@@ -142,6 +144,9 @@ pub enum NodeKind {
     Discard,
     Path,
     Literal,
+    Interpolation,
+    FormatText,
+    FormatField,
     Unit,
     Group,
     Tuple,
@@ -251,6 +256,7 @@ impl Tree {
 /// Upper bounds for resolver tables, accumulated while nodes are appended.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ResolutionSize {
+    pub format: bool,
     pub names: u32,
     pub path_extra: u32,
     pub exits: u32,
@@ -262,6 +268,7 @@ pub struct ResolutionSize {
 impl ResolutionSize {
     pub(crate) fn add(&mut self, kind: NodeKind) {
         match kind {
+            NodeKind::Interpolation => self.format = true,
             NodeKind::Path | NodeKind::TypePath => self.names += 1,
             NodeKind::Break | NodeKind::Continue => self.exits += 1,
             NodeKind::BindPattern => {

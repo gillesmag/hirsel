@@ -509,21 +509,14 @@ pub fn push_char(mut s: String, c: char) {
         s = of_bytes(take b)
         return
     }
-    push_scalar(mut s, v)
+    push_scalar(mut s, c)
 }
 
 // Any scalar value v, growing (or copying out of static storage) first. One branch per UTF-8
 // width with constant shifts: no shift loop and no shift-amount check.
-cold fn push_scalar(mut s: String, v: u32) {
-    let w: u64 = if v < 0x80 {
-        1
-    } else if v < 0x800 {
-        2
-    } else if v < 0x10000 {
-        3
-    } else {
-        4
-    }
+cold fn push_scalar(mut s: String, c: char) {
+    let v = char.to_u32(c)
+    let w = char.utf8_len(c)
     string.reserve(mut s, w)
     let owned = replace(mut s, string.new())
     let mut b = to_bytes(take owned)
@@ -550,11 +543,98 @@ pub fn push_u64(mut s: String, n: u64) {
     let mut digits: Inline[u8, 64] =[0; 64]
     let start = int.radix_digits(n, 10, mut digits)
     string.reserve(mut s, 64 - start)
+    append_reserved_digits(mut s, digits, start)
+}
+
+fn append_reserved_digits(mut s: String, digits: Inline[u8, 64], start: u64) {
     let owned = replace(mut s, string.new())
     let mut b = to_bytes(take owned)
     // The whole suffix was reserved and contains only ASCII digits.
     let _ = bytebuf.append_inline(mut b, digits, start, 64)
     s = of_bytes(take b)
+}
+
+pub fn push_fill(mut out: String, fill: char, count: u64) {
+    for _ in 0u64 .. count {
+        string.push_char(mut out, fill)
+    }
+}
+
+pub fn scalar_count(s: String) -> u64 {
+    let mut count: u64 = 0
+    let mut at: u64 = 0
+    while let Some((_, next)) = string.next_scalar(s, at) {
+        count += 1
+        at = next
+    }
+    count
+}
+
+pkg fn padding(s: String, width: u64) -> u64 {
+    int.saturating_sub(width, scalar_count(s))
+}
+
+pkg fn padded(mut out: String, s: String, pad: u64, align: u64) {
+    let before = if align == 0 {
+        0u64
+    } else if align == 1 {
+        pad
+    } else {
+        pad / 2
+    }
+    push_fill(mut out, ' ', before)
+    string.push(mut out, s)
+    push_fill(mut out, ' ', pad - before)
+}
+
+pkg fn bool_text(value: bool) -> String {
+    if value {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+pkg type IntegerField {
+    digits: Inline[u8, 64],
+    start: u64,
+    zeros: u64,
+    negative: bool
+}
+
+pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) -> IntegerField {
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let start = int.radix_digits(int.unsigned_abs(value), base, mut digits)
+    let negative = value < 0
+    if upper {
+        for i in start .. 64 {
+            if digits[i] >= b'a' {
+                digits[i] -= 32
+            }
+        }
+    }
+    let used = 64 - start + if negative {
+        1u64
+    } else {
+        0
+    }
+    IntegerField(digits, start, zeros: int.saturating_sub(width, used), negative)
+}
+
+pkg fn integer_size(field: IntegerField) -> u64 {
+    64 - field.start + field.zeros + if field.negative {
+        1u64
+    } else {
+        0
+    }
+}
+
+pkg fn emit_integer(mut out: String, field: IntegerField) {
+    if field.negative {
+        string.push(mut out, "-")
+    }
+    push_fill(mut out, '0', field.zeros)
+    append_reserved_digits(mut out, field.digits, field.start)
 }
 
 pub fn reserve(mut s: String, n: u64)

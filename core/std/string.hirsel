@@ -49,11 +49,7 @@ pub fn push_uint(mut s: String, n: u64, base: u32, width: u64, pad: char) {
     }
     let mut digits: Inline[u8, 64] =[0; 64]
     let start = int.radix_digits(n, base, mut digits)
-    let mut padded = 64 - start
-    while padded < width {
-        string.push_char(mut s, pad)
-        padded += 1
-    }
+    string.push_fill(mut s, pad, int.saturating_sub(width, 64 - start))
     for i in start .. 64 {
         let code: u32 = int.widen(digits[i])
         string.push_char(mut s, option.unwrap(char.from_u32(code)))

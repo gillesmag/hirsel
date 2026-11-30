@@ -263,6 +263,13 @@ are in [OWN-3](ownership.md#own-3-kinds).
 
 ### LANG-11: Typing is local
 
+A cooked string with fields synthesizes `String`. Each field expression synthesizes its
+own type. The specification, other fields and the expected type of the whole string
+supply no expected type to a field. Thus `"\(7)"` is refused at `7`, while `"\(7u8)"`
+and `"\((7 : u16):04x)"` are accepted. SEM-3 gives the closed rendering set.
+An integer or float parameter admits a spec only if every type allowed by its bound
+admits it. No user definition participates in selecting the renderer.
+
 Types are checked bidirectionally within one body: an expression is checked against an
 expected type where one exists, and its type is synthesised otherwise. These are the
 **sources of an expected type**, and nothing else is one. A sibling argument can

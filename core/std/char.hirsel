@@ -2,20 +2,6 @@
 // core members from_u32 and to_u32 (core/core/char.hirsel). `char` is also the builtin type
 // name: a type position reads the type, so `fn f(c: char)` and `char.digit(c, 16)` do not
 // collide. A char is plain, 4 bytes, key + ordered.
-/// Number of UTF-8 bytes, 1 to 4. Cost: O(1). Ex: `char.utf8_len('é')` is 2
-pub fn utf8_len(c: char) -> u64 {
-    let v = char.to_u32(c)
-    if v < 0x80 {
-        1
-    } else if v < 0x800 {
-        2
-    } else if v < 0x10000 {
-        3
-    } else {
-        4
-    }
-}
-
 /// 'a'..='z' mapped to 'A'..='Z'; every other scalar unchanged. Cost: O(1).
 /// Ex: `string.push_char(mut out, char.to_ascii_upper(c))`
 pub fn to_ascii_upper(c: char) -> char {

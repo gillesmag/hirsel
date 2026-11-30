@@ -57,3 +57,59 @@ fn zst_list_and_literal_capacity() {
     let failures = super::run_case(&fixture);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn format_literal_bytes_and_admission() {
+    use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse};
+    let root = super::root().join("cases/body");
+    let fixture = root.join("format-literal.hirsel");
+    let mut failures = super::run_case(&fixture);
+    failures.extend(super::run_case(&root.join("format-literal-refused.hirsel")));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    let mode = ParseMode::Source;
+    let mut symbols = Symbols::default();
+    let source = std::fs::read_to_string(fixture).unwrap();
+    let parsed = parse(&source, mode, &mut symbols);
+    let formatted = format_verified(&parsed, mode, &mut symbols)
+        .unwrap()
+        .unwrap();
+    let parsed = parse(&formatted, mode, &mut symbols);
+    assert_eq!(
+        format_verified(&parsed, mode, &mut symbols).unwrap(),
+        Some(formatted)
+    );
+
+    for (literal, rule, bad) in [
+        (r#""\(x + )suffix""#, "LANG-3", ")"),
+        (r#""\(x:.2f""#, "LANG-3", "\\("),
+        (r#""\()""#, "LANG-3", ")"),
+        (r#""\(x:.2q)""#, "LANG-3", ":.2q"),
+        (
+            r#""\(x:018446744073709551616d)""#,
+            "LANG-3",
+            ":018446744073709551616d",
+        ),
+        ("\"\\(x // closer is in comment )\n", "LANG-3", "\\("),
+        ("\"\\(\n", "LANG-3", "\\("),
+        (r#""\(x""#, "LANG-3", "\\("),
+        (r#"b"\(x)""#, "LANG-3", "\\("),
+        (r#"'\('"#, "LANG-3", "'\\('"),
+        ("\"\\(x:\u{202e}d)\"", "LANG-1", "\u{202e}"),
+        ("\"\\(x)\u{2066}\"", "LANG-1", "\u{2066}"),
+    ] {
+        let source = format!("fn f() {{ {literal} }}");
+        let parsed = parse(&source, mode, &mut symbols);
+        let diagnostics: Vec<_> = parsed
+            .diagnostics
+            .iter()
+            .map(|d| {
+                (
+                    d.rule.as_str(),
+                    &source[d.primary.start as usize..d.primary.end as usize],
+                )
+            })
+            .collect();
+        assert_eq!(diagnostics, [(rule, bad)], "{source}");
+    }
+}
