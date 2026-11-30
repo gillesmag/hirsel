@@ -37,9 +37,30 @@ Verify the signature before interpreting payload fields.
 | Field | Value |
 | --- | --- |
 | `schema`, `tag`, `commit` | Version 2, canonical `v` plus exact SemVer, and the full 40-digit lowercase Git commit ID. |
-| `class`, `published_at` | `stable` for a tag without prerelease identifiers, otherwise `pre`. The publication instant is positive. |
+| `class`, `published_at` | The class the tag determines, and a positive publication instant. |
 | `sums_sha256` | SHA-256 of the complete published `SHA256SUMS` bytes. |
 | `hosts` | Nonempty array of host objects. Each host triple occurs once. |
+
+The tag alone determines the class. A record whose `class` differs from its tag's class is refused.
+
+| Class | Tag | Built by |
+| --- | --- | --- |
+| `stable` | No prerelease identifiers. | The Release workflow, from a Git tag. |
+| `pre` | Prerelease identifiers that do not start with `canary` or `nightly`. | The Release workflow, from a Git tag. |
+| `canary` | `v<core>-canary.<instant>.g<commit7>` | The signing host, from a commit on main. |
+| `nightly` | `v<core>-nightly.<instant>.g<commit7>` | The Nightly workflow, from a commit on main. |
+
+`canary` and `nightly` are the rolling classes. `stable` and `pre` are the tagged classes. A rolling
+tag has exactly three prerelease identifiers and no build metadata. `<instant>` is the 14 decimal
+digits `YYYYMMDDHHMMSS` of `published_at` in UTC, and `<commit7>` is the first seven digits of
+`commit`. A record that disagrees with either is refused, and so is any other tag whose first
+prerelease identifier is `canary` or `nightly`. For a rolling record, `published_at` is the
+instant the builder fixed the tag before building, because the tag is compiled into the
+toolchain. A rolling tag is not a Git tag. `<core>` is one patch above the newest release tag
+reachable from the commit, so a rolling build orders above that release and below the next one.
+
+A record has one commit for all its hosts. A `canary` record lists only the hosts the signing
+host builds. A `nightly` record lists every published host.
 
 A host has `host`, `name`, `size`, `sha256`, `targets` and `assets`. The archive basename is exactly
 `hirsel-<tag>-<host>.tar.gz`. The positive size and SHA-256 describe its compressed bytes. A triple
@@ -53,8 +74,11 @@ host. A host can have at most one `worker` named `hirsel-install-<host>` and one
 named `hirsel-launcher-<host>`. An empty array describes a historical archive without helpers.
 Check a helper's SHA-256 against its role and host before execution, including on a cache hit.
 
-Construct asset URLs from the fixed HTTPS base `https://github.com/hirsel-lang/hirsel/releases/download/`,
-the canonical tag, and the bound basename, encoding each path segment. A signed URL, path,
+Construct asset URLs from the fixed HTTPS base of the record's class, the canonical tag, and
+the bound basename, encoding each path segment. The base of a tagged record is
+`https://github.com/hirsel-lang/hirsel/releases/download/`. The base of a rolling record is
+`https://dl.hirsel.ai/assets/`. A rolling release publishes its host archives, their helpers
+and `SHA256SUMS` there, and nothing else. A signed URL, path,
 user information or alternate authority cannot override that origin. Transport must bound
 redirects and response sizes, require HTTPS throughout and withhold credentials from redirected
 origins. Stream-check both compressed size and digest before archive admission. Refuse any
@@ -74,14 +98,28 @@ Concurrent updates cannot lower the checkpoint.
 
 | Selector | Eligible record |
 | --- | --- |
-| `stable` | Stable release. |
-| `pre` | Prerelease. |
-| `latest` | Either release class. |
-| `major.minor` | Stable tag in the same series, with canonical decimal components. |
-| `commit:<full-id>` | The verified record must carry precisely that commit. |
+| `stable` | Class `stable`. |
+| `pre` | Class `pre`. |
+| `latest` | Class `stable` or `pre`. |
+| `major.minor` | Class `stable` in the same series, with canonical decimal components. |
+| `canary` | Class `canary`. |
+| `nightly` | Class `nightly`. |
+| `commit:<full-id>` | Any class. The verified record must carry precisely that commit. |
 
-Refuse any other selector. A pointer's expiry bounds a first-time client's replay window.
-Its expiry has no effect on a pinned record.
+Refuse any other selector. A channel or series selector never selects a rolling record, and
+`canary` and `nightly` never select a tagged one. A pointer's expiry bounds a first-time
+client's replay window. Its expiry has no effect on a pinned record.
+
+`canary` selects the newest qualified build of main for the hosts the signing host builds.
+`nightly` selects the newest qualified build that has every published host. A client whose
+host is absent from the selected record is refused. It is never given an older record or a
+record of another class.
+
+Several records can carry one commit. The producer points the commit selector at the first
+that exists of `stable`, `pre`, `nightly` and `canary`, and a later pointer never moves down
+that order. A commit selector therefore resolves to a rolling build until a tagged release
+carries the commit. A reader that requires a tagged release selects its tag, a channel or a
+series.
 
 ## Release authority
 
@@ -92,12 +130,25 @@ an authenticated launcher update or independent operator provisioning.
 
 A root-signed key authorization contains `schema`, a positive `sequence`, and `keys`, an array
 of grants. Each grant contains `public_key` (standard base64 of 32 raw bytes), `role` (either
-`record` or `pointer`) and `scope`. A record scope is a canonical tag or `*`. A pointer scope
-is an exact selector, `channel-and-series`, or `*`. The `channel-and-series` scope covers
-`stable`, `pre`, `latest` and every canonical `major.minor` selector. The wildcard applies
-only to the granted role. A public key may have one grant per role. Duplicate grants for
-the same key and role and delegation to the root itself are invalid. A key ID, role, scope or
-signature mismatch refuses the statement.
+`record` or `pointer`) and `scope`. A record scope is a canonical tag, a class name or `*`.
+A class name covers every record of that class. A pointer scope is an exact selector,
+`channel-and-series`, `commit` or `*`. The `channel-and-series` scope covers `stable`, `pre`,
+`latest` and every canonical `major.minor` selector. The `commit` scope covers every
+`commit:<full-id>` selector. The wildcard applies only to the granted role. A public key may
+hold several grants, and a statement is authorized when any one of them covers it. Two grants
+with the same key, role and scope and delegation to the root itself are invalid. A key ID,
+role, scope or signature mismatch refuses the statement.
+
+The root signer refuses a scope outside this grammar. A reader gives a scope it does not
+recognize no authority and applies the other grants, so a later scope cannot stop an
+installed reader from accepting the authorization that introduces it.
+
+Unattended publication signs with the rolling key, which is separate from the operator-held
+host signer. Its grants are the record scopes `canary` and `nightly` and the pointer scopes
+`canary`, `nightly` and `commit`. It cannot sign a tagged record or a channel or series
+pointer. It can point any commit selector at a rolling record, which is why a commit selector
+does not imply a tagged release. The host signer holds the tagged authority and the `commit`
+scope, and is used only by an operator.
 
 Every accepted authorization replaces the entire prior grant list. Persist its sequence and
 payload digest with the verified bytes. A downloaded update must have a strictly greater
@@ -136,6 +187,45 @@ and bundled runtime inventory. Only then does it use the host-held signer to wri
 and print the payload digest. GitHub Actions publishes the assets, attestations and receipts.
 The operator supplies the signed record to the catalog producer.
 
+### Rolling qualification
+
+A rolling record is signed by the rolling key on the signing host, by a timer and without
+an operator. The class states which evidence the signer checked. Neither rolling class
+trains or applies PGO or BOLT profiles, and neither builds twice to compare the bytes.
+
+A `canary` record has no builder independent of the signing host and no GitHub attestation.
+Before signing, the host has done all of the following, in this order, for one commit.
+
+1. Fetched main from the repository and built from a clean checkout of exactly that commit,
+   with the rolling tag as the release version.
+2. Built each host bundle with `tools/toolchain-dist/build`, which compiles and runs a
+   program on both native backends from a renamed prefix.
+3. Passed that tool's fresh-machine check on each bundle and its installer worker: the glibc
+   floor of every ELF file, then the fresh-machine sequence in an empty root.
+4. Packed the release inventory, installed it from that directory with the installer worker
+   in a clean container, and passed `tools/toolchain-dist/smoke`.
+5. Checked each archive's `hirsel-build.json` for the commit and an empty patch, and its
+   runtime inventory against the registered targets.
+6. Uploaded the inventory, downloaded every asset again from its public URL, and compared
+   each size and SHA-256 with the values the record binds.
+
+A `nightly` record is built by `.github/workflows/nightly.yml`, which builds every host from
+one commit of main, runs the installer and smoke jobs of the Release workflow on each, attests
+every asset and uploads the inventory as workflow artifacts. The workflow holds no signing key
+and no catalog credential. Before signing, the host checks all of the following.
+
+1. The run is a scheduled or dispatched run of that workflow on main at the record's commit,
+   and its plan job fixed the rolling tag.
+2. Every host validation job of that attempt succeeded, and its qualification receipt names
+   the tag, every host and the checksum inventory.
+3. `gh attestation verify` accepts every asset for this repository, that workflow,
+   `refs/heads/main` and the commit.
+4. Each archive's source identity and runtime inventory, as for a tagged release.
+5. The upload comparison in step 6 above.
+
+A failed check signs nothing, publishes no statement and leaves every pointer unchanged. The
+previous record stays selected and its pointer is still renewed.
+
 The trust directory retains the authorization and signed record for `v0.4.2-pre`. The active
 authorization retains the historical tag grant, so the catalog can verify that record directly.
 The shared fixture corpus
@@ -172,5 +262,40 @@ independently pinned root when verifying it. The `channels.json` object has `sta
 `latest` and `pre` entries. Each entry is either a signed pointer envelope or JSON
 `null` if no eligible release has been promoted. Eligibility and the record binding come
 from the signed pointer. Series use `/releases/v2/series/<major.minor>.json`.
-Commit pointers use `/releases/v2/commits/<first-two-hex>/<full-commit>.json` and
-require an explicit commit-capable pointer grant.
+
+## Publish rolling releases
+
+Rolling records, the `canary` and `nightly` pointers and every commit pointer are single
+objects in the catalog store, served under `https://hirsel.ai/releases/v2/`. Publishing one
+replaces one object and deploys nothing.
+
+| Path under `/releases/v2/` | Object |
+| --- | --- |
+| `tags/<tag>.json`, `records/<digest>.json` | A rolling record envelope, at both addresses. |
+| `rolling/canary.json`, `rolling/nightly.json` | The pointer for that selector. |
+| `commits/<full-commit>.json` | The pointer for `commit:<full-commit>`, for a record of any class. |
+
+Each selector has one sequence, whichever key signs it. The producer reads the served
+pointer, verifies it, and signs the next sequence. It writes the object only if the served
+one is still the one it read. An absent object, including a withdrawn release, is an ordinary
+absent release for the reader.
+
+The signing host runs the producer from a timer. One run does the following.
+
+1. Skip the build when main has not moved since the last attempt, or when the host is short
+   of memory. A red commit is not rebuilt until main moves.
+2. Build and qualify a `canary` for the current commit of main, as above.
+3. Qualify any finished Nightly run that has no record yet.
+4. For each new record: upload its assets, then write the record at both addresses, then its
+   commit pointer, then its channel pointer. A reader that sees a pointer can fetch
+   everything it names.
+5. Re-sign a `canary` or `nightly` pointer that is close to its expiry with a later one. An
+   expired rolling pointer means the producer has stopped, and readers refuse it.
+6. Withdraw rolling releases past their retention: delete the commit pointer, then both
+   record addresses, then the assets. The records the `canary` and `nightly` pointers select
+   are never withdrawn. A commit pointer to a rolling record expires no later than that
+   record's withdrawal. A pinned rolling release fails as absent once withdrawn.
+
+Retention, the timer's period, its skip thresholds and the pointer lifetimes are operator
+settings of the producer. A tagged release is promoted by the runbook above, and its commit
+pointer is written to the catalog store by the host signer in that promotion.
