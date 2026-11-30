@@ -113,7 +113,7 @@ fn native_symbol_tiers_follow_the_elf_identity() {
         };
         assert_eq!(
             source_positions(&rows).unwrap(),
-            [("app@1/main.hirsel".into(), 2, 2)]
+            [("/hirsel-source/app@1/main.hirsel".into(), 2, 2)]
         );
         if style.ends_with("123456") {
             assert_eq!(

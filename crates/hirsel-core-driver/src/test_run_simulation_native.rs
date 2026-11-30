@@ -280,7 +280,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     assert_eq!(saved_raise["property_corpus"], "saved", "{saved_raise}");
     let raise_bytes = std::fs::read(&entries[0]).unwrap();
     let raise_record: serde_json::Value = serde_json::from_slice(&raise_bytes).unwrap();
-    assert_eq!(raise_record["site"], "main.hirsel:7:24");
+    assert_eq!(raise_record["site"], "local/app@1/main.hirsel:7:24");
     let replayed_raise = run("1", 1);
     assert_eq!(replayed_raise["property_corpus"], "confirmed");
     assert_eq!(std::fs::read(&entries[0]).unwrap(), raise_bytes);
@@ -293,7 +293,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     assert_eq!(changed_site["property_corpus"], "changed-failure");
     let changed_record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&entries[0]).unwrap()).unwrap();
-    assert_eq!(changed_record["site"], "main.hirsel:7:58");
+    assert_eq!(changed_record["site"], "local/app@1/main.hirsel:7:58");
 
     let mut old_record = record;
     old_record["version"] = 1.into();

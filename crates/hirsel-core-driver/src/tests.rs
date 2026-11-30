@@ -561,10 +561,10 @@ fn image_signature_use_skips_source_and_body_decoding() {
         sources.files[source.file as usize].text,
         "pub type Number = u64\npub fn answer() -> Number { 42 }\n"
     );
-    // The executable names the file by its module, not by where it was read.
+    // The executable names the file by its module and basename, not by where it was read.
     assert_eq!(
         sources.files[source.file as usize].path,
-        "core@1/lib.hirsel"
+        "@toolchain/core@1/@module/lib/main.hirsel"
     );
     assert_eq!(
         (opened.decoded_files(), opened.decoded_bodies()),

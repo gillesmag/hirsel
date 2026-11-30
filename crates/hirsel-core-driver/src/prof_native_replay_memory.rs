@@ -164,7 +164,9 @@ pub fn main() -> Result[(), Exit] {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     // This root runs on its caller's stack. Its aligned input and result ranges
-    // share one allocation in both retained-backing observations.
+    // share one 40-byte task-storage allocation in both retained-backing
+    // observations.
+    let root_storage = 40;
     // PACK-9.7's cause cell adds an owner word and two inline owner pointers.
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
@@ -172,7 +174,7 @@ pub fn main() -> Result[(), Exit] {
     // The 80-byte header also reserves a bounded display in its extent.
     let cause_cell = 80 + observer + 256;
     let region = 272 + observer;
-    let retained = 16 + cause_cell + 16 + 24 + region + 4096;
+    let retained = cause_cell + root_storage + region + 4096;
     // The Stamp takes one 24-byte native slot in the first chunk.
     let runtime_peaks = [
         ("charged_bytes", 448),
