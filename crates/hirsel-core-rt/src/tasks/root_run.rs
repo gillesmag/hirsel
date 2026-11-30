@@ -121,6 +121,16 @@ impl RootRun {
         })
     }
 
+    /// The worker has detached the helper heap and released every guest stack.
+    pub(crate) unsafe fn park_context(
+        &mut self,
+        context: Context,
+    ) -> hirsel_rt_kernel::ParkedContext {
+        let lang = self.run.as_ref().expect("between helper turns").lang;
+        // SAFETY: the worker still owns the claim and this run's language binding.
+        unsafe { context.park(&mut (*lang).cached_map_keys) }
+    }
+
     /// Switch allocation custody while every task in this helper is off CPU.
     /// Each context in the creation list borrows the serial dispatcher's heap.
     /// # Safety

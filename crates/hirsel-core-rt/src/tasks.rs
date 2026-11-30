@@ -466,13 +466,10 @@ impl Scheduler {
     unsafe fn disarm(&mut self, task: *mut Task) {
         // SAFETY: the serial dispatcher controls all registrations in the run.
         unsafe {
-            match &(*Task::continuation(task)).timer {
-                WaitTimer::Host(timer) if timer.arm != 0 => {
-                    self.timers.remove(&mut self.tasks, (*task).key)
-                }
-                WaitTimer::Cell(_) => {
-                    let WaitTimer::Cell(arm) =
-                        std::mem::take(&mut (*Task::continuation(task)).timer)
+            match (*Task::continuation(task)).timer.as_deref() {
+                Some(WaitTimer::Host(_)) => self.timers.remove(&mut self.tasks, (*task).key),
+                Some(WaitTimer::Cell(_)) => {
+                    let WaitTimer::Cell(arm) = *(*Task::continuation(task)).timer.take().unwrap()
                     else {
                         unreachable!()
                     };
@@ -925,7 +922,7 @@ impl Scheduler {
             }
             if let OperationState::Issued { deadline } = (*op).state
                 && deadline != 0
-                && matches!(&(*Task::continuation(task)).timer, WaitTimer::Host(timer) if timer.arm == 0)
+                && (*Task::continuation(task)).timer.is_none()
             {
                 self.timers.insert(&mut self.tasks, (*task).key, deadline);
             }
@@ -2259,7 +2256,7 @@ pub(crate) unsafe fn park_channel(
                 return false;
             };
             (*run).parked.insert(token, (*task).key);
-            (*Task::continuation(task)).timer = WaitTimer::Cell(arm);
+            (*Task::continuation(task)).timer = Some(Box::new(WaitTimer::Cell(arm)));
         }
         if let ChannelDeadline::Host(at) = deadline {
             (*run).timers.insert(&mut (*run).tasks, (*task).key, at);
@@ -2289,10 +2286,7 @@ pub(crate) unsafe fn park_channel(
 pub(crate) fn channel_deadline_registered() -> bool {
     let task = crate::tasks::current_task();
     // SAFETY: the running task owns its detached timer slot.
-    unsafe {
-        matches!(&(*Task::continuation(task)).timer, WaitTimer::Host(timer) if timer.arm != 0)
-            || matches!(&(*Task::continuation(task)).timer, WaitTimer::Cell(_))
-    }
+    unsafe { (*Task::continuation(task)).timer.is_some() }
 }
 
 /// The returnable form of `park_for`: register in `queue` the same way, then

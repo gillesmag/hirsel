@@ -93,6 +93,7 @@ static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
 pub(crate) struct LangUnit {
     hooks: &'static SchedulerHooks,
     pub(crate) ctx: UnitCtx,
+    pub(crate) cached_map_keys: Option<Arc<hirsel_rt_kernel::MapKeys>>,
     pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
     sends: Map<u32, *mut SendWait>,
     charges: Option<Box<UnitCharges>>,
@@ -150,6 +151,7 @@ impl LangUnit {
         Self {
             hooks: &SCHEDULER_HOOKS,
             ctx,
+            cached_map_keys: None,
             socket_registry: ptr::null_mut(),
             sends: map(),
             charges: None,
@@ -806,7 +808,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         u.waits += 1;
         let run = (*context).run;
         let foreign = (*context).foreign;
-        let map_keys = (*context).map_keys();
+        let map_keys = (*context).share_map_keys(&mut u.cached_map_keys);
         let registry = hirsel_rt_kernel::unit::files::grants(context);
         // PACK-14: a Unit owns its loaded code generation from spawn through end
         // publication. Pin the bridge and the entry's code word if in the slab.

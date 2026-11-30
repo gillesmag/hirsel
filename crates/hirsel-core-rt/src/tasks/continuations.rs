@@ -40,7 +40,7 @@ pub(super) struct Continuation {
     ready_next: Option<TaskKey>,
     previous: Option<TaskKey>,
     next: Option<TaskKey>,
-    pub(super) timer: WaitTimer,
+    pub(super) timer: Option<Box<WaitTimer>>,
 }
 
 /// A guest handle owns its slot until join or abandonment. Only the serial
@@ -277,13 +277,11 @@ impl MountedDirectory {
     pub(super) fn take_timer(&mut self, key: TaskKey, arm: u64) -> Option<ptr::NonNull<Task>> {
         let slot = self.slot(key)?.as_ptr();
         // SAFETY: the serial dispatcher has the slot's only scheduling turn.
-        let WaitTimer::Host(timer) = (unsafe { &mut (*slot).record.timer }) else {
-            return None;
-        };
-        if timer.arm != arm {
+        let stored = unsafe { &mut (*slot).record.timer };
+        if !matches!(stored.as_deref(), Some(WaitTimer::Host(timer)) if timer.arm == arm) {
             return None;
         }
-        timer.arm = 0;
+        stored.take();
         unsafe { ptr::NonNull::new((*slot).task.0) }
     }
 
@@ -320,10 +318,19 @@ impl Positions<TaskKey> for MountedDirectory {
     fn timer(&mut self, task: TaskKey) -> &mut Timer {
         // SAFETY: the dispatcher holds sole custody of this task and timer.
         let slot = unsafe { &mut (*self.record(task)).timer };
-        let WaitTimer::Host(timer) = slot else {
+        let WaitTimer::Host(timer) = &mut **slot.get_or_insert_with(Box::default) else {
             unreachable!("host timer")
         };
         timer
+    }
+
+    fn remove_timer(&mut self, task: TaskKey) -> Option<Timer> {
+        // SAFETY: only the serial dispatcher removes this registration.
+        let slot = unsafe { &mut (*self.record(task)).timer };
+        match *slot.take()? {
+            WaitTimer::Host(timer) => Some(timer),
+            WaitTimer::Cell(_) => unreachable!("host timer"),
+        }
     }
 }
 

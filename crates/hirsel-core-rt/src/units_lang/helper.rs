@@ -22,7 +22,7 @@ pub(crate) struct Launch {
     terms: JoinTerms,
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
-    map_keys: hirsel_rt_kernel::MapKeys,
+    map_keys: Arc<hirsel_rt_kernel::MapKeys>,
     registry: hirsel_rt_kernel::unit::files::Grants,
     body: Body,
     layout: TaskLayout,
@@ -101,7 +101,7 @@ pub(super) fn helper_job(
     terms: JoinTerms,
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
-    map_keys: hirsel_rt_kernel::MapKeys,
+    map_keys: Arc<hirsel_rt_kernel::MapKeys>,
     registry: hirsel_rt_kernel::unit::files::Grants,
     body: Body,
     layout: TaskLayout,
@@ -177,7 +177,7 @@ impl HelperJob {
             tasks::Turn::Parked(deadline) => {
                 unsafe {
                     helper.run.bind_helper_heap(&mut context, None);
-                    helper.parked = Some(context.park());
+                    helper.parked = Some(helper.run.park_context(context));
                 }
                 Some((Self::Running(record), deadline))
             }
@@ -216,8 +216,10 @@ fn helper_begin(
     // SAFETY: this Unit owns the helper's context and run for its life.
     unsafe {
         // The task record and primary cell are the owner's (outside n).
-        let mut context =
-            context::with_funding(pool.root(n + 256 + 32, &crate::limit::OPERATIONS), map_keys);
+        let mut context = context::with_funding(
+            pool.root(n + 256 + 32, &crate::limit::OPERATIONS),
+            *map_keys,
+        );
         if let Some(heap) = heap {
             context.share_heap(Arc::clone(heap));
         }
@@ -226,6 +228,7 @@ fn helper_begin(
         context.foreign = foreign;
         let mut record = HelperRecord::new(LangUnit::new(hctx, Some(member)), registry);
         let lu = (*record.0.language.get()).as_mut().unwrap();
+        lu.cached_map_keys = Some(map_keys);
         let files = hirsel_rt_kernel::unit::files::HostFiles::Helper(&record.0.files);
         #[cfg(feature = "record")]
         tape.iter().for_each(|tape| tape.bind_files(files.open()));

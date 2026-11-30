@@ -44,6 +44,7 @@ impl<K> Default for TimerHeap<K> {
 /// The serial scheduler owns these positions, one per live task.
 pub trait Positions<K> {
     fn timer(&mut self, task: K) -> &mut Timer;
+    fn remove_timer(&mut self, task: K) -> Option<Timer>;
 }
 
 impl<K: Copy> TimerHeap<K> {
@@ -83,9 +84,7 @@ impl<K: Copy> TimerHeap<K> {
     }
 
     pub fn remove(&mut self, positions: &mut impl Positions<K>, key: K) {
-        let timer = positions.timer(key);
-        timer.arm = 0;
-        if let Some(position) = timer.position.take() {
+        if let Some(position) = positions.remove_timer(key).and_then(|timer| timer.position) {
             let storage = self.active.as_mut().unwrap();
             let index = position.get() - 1;
             storage.remove(positions, index);

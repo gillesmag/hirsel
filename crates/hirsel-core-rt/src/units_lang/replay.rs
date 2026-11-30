@@ -284,7 +284,7 @@ pub(crate) unsafe fn start_helper(
         (
             (*context).run,
             (*context).foreign,
-            (*context).map_keys(),
+            Arc::new((*context).map_keys()),
             hirsel_rt_kernel::unit::files::grants(context),
         )
     };

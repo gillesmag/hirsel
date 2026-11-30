@@ -11,7 +11,7 @@ const INITIAL_LANES: [u64; 4] = [
 
 /// The initial SipHash lanes derived once from the run's key.
 #[repr(transparent)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PreparedKey([u64; 4]);
 
 impl PreparedKey {

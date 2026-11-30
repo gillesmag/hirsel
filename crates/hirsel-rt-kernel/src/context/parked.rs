@@ -12,7 +12,7 @@ pub struct ParkedContext(Option<Custody>);
 
 struct Custody {
     current: Funding,
-    keys: MapKeys,
+    keys: std::sync::Arc<MapKeys>,
     steps: i64,
     step_slice_tail: u64,
     execution: *const crate::execution::Generation,
@@ -52,11 +52,28 @@ struct Scopes {
 }
 
 impl Context {
+    /// Siblings normally inherit one set of prepared hash keys. A changed
+    /// host binding starts a new owner while parked siblings retain theirs.
+    pub fn share_map_keys(
+        &self,
+        cached: &mut Option<std::sync::Arc<MapKeys>>,
+    ) -> std::sync::Arc<MapKeys> {
+        let keys = self.map_keys();
+        if let Some(owner) = cached
+            && **owner == keys
+        {
+            return owner.clone();
+        }
+        let owner = std::sync::Arc::new(keys);
+        *cached = Some(owner.clone());
+        owner
+    }
+
     /// # Safety
     /// Every guest activation has returned, the worker has detached its heap,
     /// and every remaining host operation borrows stable homes outside the ABI.
     /// The Unit retains the execution, host files and foreign run.
-    pub unsafe fn park(self) -> ParkedContext {
+    pub unsafe fn park(self, cached_keys: &mut Option<std::sync::Arc<MapKeys>>) -> ParkedContext {
         debug_assert!(self.events == 0 && !self.owns_heap && self.heap.get().is_none());
         debug_assert!(self.heap_heads.is_null() && !self.executable_entry);
         let mut c = ManuallyDrop::new(self);
@@ -103,7 +120,7 @@ impl Context {
             // SAFETY: ManuallyDrop suppresses the old owner's retirement.
             // This is the single move of the non-optional funding handle.
             current: unsafe { ptr::read(&c.current) },
-            keys: c.map_keys(),
+            keys: c.share_map_keys(cached_keys),
             steps: c.steps,
             step_slice_tail: c.step_slice_tail,
             execution: c.execution,
@@ -132,7 +149,7 @@ impl Custody {
             ),
             ..Default::default()
         });
-        let (map_hash_key, map_fast_salt, map_strong_key) = self.keys;
+        let (map_hash_key, map_fast_salt, map_strong_key) = *self.keys;
         Context {
             current: self.current,
             events: 0,
