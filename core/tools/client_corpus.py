@@ -110,6 +110,7 @@ def swift_bindings(root, compiler, runtime, work):
 
 
 def swift_check(root, compiler, runtime, swift, corpus):
+    import client_erasure
     with tempfile.TemporaryDirectory(prefix='hirsel-swift-corpus-') as directory:
         work = Path(directory).resolve()
         executable, consumer, schema = swift_bindings(root, compiler, runtime, work)
@@ -121,9 +122,13 @@ def swift_check(root, compiler, runtime, swift, corpus):
         (sources / 'Peer.swift').write_bytes((tests / 'client_corpus_peer.swift').read_bytes())
         (sources / 'RoomPlayout.swift').write_bytes((tests / 'client_room_playout.swift').read_bytes())
         (sources / 'Feature.swift').write_bytes((tests / 'client_corpus_feature.swift').read_bytes())
+        (sources / 'Tap.swift').write_bytes((tests / 'client_tap_swift.swift').read_bytes())
         expected = contract_digest(root, schema, corpus.read_bytes())
         (consumer / 'Package.swift').write_text(f"""// swift-tools-version: 6.0
 import PackageDescription
+let tap = Context.environment["HIRSEL_TAP"] == "1"
+let tapProducts: [Target.Dependency] = tap ? [.product(name: "HirselTap", package: "{kernel.name}")] : []
+let tapSettings: [SwiftSetting] = tap ? [.define("HIRSEL_TAP")] : []
 let package = Package(
     name: "SwiftCorpus", platforms: [.macOS(.v14)],
     dependencies: [.package(path: "RemotePlace"), .package(path: "SecondPlace"),
@@ -133,7 +138,7 @@ let package = Package(
         .product(name: "HirselCore", package: "{kernel.name}"),
         .product(name: "HirselLive", package: "{kernel.name}"),
         .product(name: "HirselObservable", package: "{kernel.name}")
-    ])]
+    ] + tapProducts, swiftSettings: tapSettings)]
 )
 """)
         subprocess.run([swift, '--version'], check=True)
@@ -158,18 +163,32 @@ let package = Package(
             raise SystemExit(f'Unexpected Swift consumer graph: {packages}')
         print('Swift resolved package graph has one shared source kernel and zero binary targets', flush=True)
         print(json.dumps(graph, indent=2), flush=True)
-        subprocess.run([swift, 'build', '-j', '2', '--product', 'Corpus'], cwd=consumer, check=True)
-        bin_path = subprocess.check_output([swift, 'build', '--show-bin-path'], cwd=consumer, text=True).strip()
-        with subprocess.Popen([executable], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True) as place:
-            try:
-                port = int(place.stdout.readline())
-                subprocess.run([Path(bin_path) / 'Corpus', corpus, expected, f'ws://127.0.0.1:{port}/hirsel'],
-                               check=True, cwd=consumer)
-            finally:
-                place.stdin.close()
-        if place.returncode != 0:
-            raise SystemExit(f'Swift corpus Runner exited with {place.returncode}')
+        # The plain build runs the corpus unobserved. The Tap build reruns it with the Tap laws, so both
+        # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
+        products = []
+        for name, scratch, env in (('plain', '.build', {}), ('Tap', '.build-tap', {'HIRSEL_TAP': '1'})):
+            env = {**os.environ, **env}
+            build = [swift, 'build', '-j', '2', '--scratch-path', scratch]
+            subprocess.run([*build, '--product', 'Corpus'], cwd=consumer, check=True, env=env)
+            bin_path = Path(subprocess.check_output([*build, '--show-bin-path'], cwd=consumer, text=True,
+                                                    env=env).strip())
+            with subprocess.Popen([executable], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as place:
+                try:
+                    port = int(place.stdout.readline())
+                    subprocess.run([bin_path / 'Corpus', corpus, expected, f'ws://127.0.0.1:{port}/hirsel'],
+                                   check=True, cwd=consumer)
+                finally:
+                    place.stdin.close()
+            if place.returncode != 0:
+                raise SystemExit(f'Swift corpus Runner exited with {place.returncode} for the {name} build')
+            products.append([path for path in bin_path.rglob('*') if path.is_file()])
+        try:
+            client_erasure.check_artifacts(*products, what='Swift build products')
+        except client_erasure.Erasure as error:
+            raise SystemExit(f'client_erasure: {error}')
+        print('Swift erasure scan: %d plain build products hold no Tap symbol; %d Tap products hold each'
+              % tuple(map(len, products)), flush=True)
 
 
 def main():

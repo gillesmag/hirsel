@@ -517,6 +517,11 @@ func live(_ url: URL) async throws {
     try await liveFeature(event: RemotePlace.Place.runner.swift_events, write: RemotePlace.Place.runner.swift_emit) { credential in
         try RemoteSession(url: url, place: RemotePlace.placeConfiguration, credential: { credential })
     }
+#if HIRSEL_TAP
+    try await tapLaws(event: RemotePlace.Place.runner.swift_events, write: RemotePlace.Place.runner.swift_emit) { credential in
+        try RemoteSession(url: url, place: RemotePlace.placeConfiguration, credential: { credential })
+    }
+#endif
     try await roomFeature(RemotePlace.Place.runner.swift_room) {
         let session = try RemoteSession(url: url, place: RemotePlace.placeConfiguration, credential: { Data("allow".utf8) })
         try await session.submit(.open(Open(required: [.sessionMemory, .live], hard: Budget(bytes: 1_000_000, work: 10_000),

@@ -10,9 +10,16 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
+// HIRSEL_TAP=1 selects the Tap build: it compiles the recorder hook into HirselLive and adds the
+// HirselTap product. The plain build compiles neither (CAP-9).
 const KERNEL_MANIFEST: &str = r#"// swift-tools-version: 6.0
 import PackageDescription
 
+let tap = Context.environment["HIRSEL_TAP"] == "1"
+let tapProducts: [Product] = tap ? [.library(name: "HirselTap", targets: ["HirselTap"])] : []
+let tapSettings: [SwiftSetting] = tap ? [.define("HIRSEL_TAP")] : []
+let tapTargets: [Target] = tap
+    ? [.target(name: "HirselTap", dependencies: ["HirselLive", "HirselCore"], path: "Tap")] : []
 let package = Package(
     name: "HirselClient",
     platforms: [.macOS(.v14), .iOS(.v17)],
@@ -20,12 +27,12 @@ let package = Package(
         .library(name: "HirselCore", targets: ["HirselCore"]),
         .library(name: "HirselLive", targets: ["HirselLive"]),
         .library(name: "HirselObservable", targets: ["HirselObservable"])
-    ],
+    ] + tapProducts,
     targets: [
         .target(name: "HirselCore"),
-        .target(name: "HirselLive", dependencies: ["HirselCore"]),
+        .target(name: "HirselLive", dependencies: ["HirselCore"], swiftSettings: tapSettings),
         .target(name: "HirselObservable", dependencies: ["HirselLive", "HirselCore"])
-    ]
+    ] + tapTargets
 )
 "#;
 
@@ -113,6 +120,7 @@ pub(super) fn write_kernel(frame: &[u8], parent: &Path) -> Result<String, Error>
             "Sources/HirselObservable/Observable.swift",
             include_str!("remote/Observable.swift"),
         ),
+        ("Tap/Tap.swift", include_str!("remote/Tap.swift")),
     ]);
     let mut hash = Sha256::new();
     for (name, contents) in &kernel_files {

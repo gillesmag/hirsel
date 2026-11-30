@@ -108,6 +108,11 @@ public actor RemoteSession {
     private var waiter: (UUID, CheckedContinuation<Void, Never>)?
     private var opening: CheckedContinuation<Void, any Error>?
     private var pulling = false
+#if HIRSEL_TAP
+    private var tapHook: (@Sendable (StepInput, StepOutput) -> Void)?
+    /// The Tap product's only way in. A plain build has neither this method nor the field.
+    package func installTap(_ hook: @escaping @Sendable (StepInput, StepOutput) -> Void) { tapHook = hook }
+#endif
 
     public init(url: URL, place: PlaceConfiguration,
                 credential: @escaping @Sendable () async throws -> Data? = { nil }) throws {
@@ -196,6 +201,9 @@ public actor RemoteSession {
     private func apply(_ input: StepInput, arrivalUs: UInt64 = 0, fromPeer: Bool = true) -> StepOutput {
         let (next, output) = ClientState.step(state, input, arrivalUs: arrivalUs, fromPeer: fromPeer)
         state = next
+#if HIRSEL_TAP
+        tapHook?(input, output)
+#endif
         if !state.awaitingWelcome, let opening {
             self.opening = nil
             if let refusal = state.handshakeRefusal { opening.resume(throwing: refusal) }
