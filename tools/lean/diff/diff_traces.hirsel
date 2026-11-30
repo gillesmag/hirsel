@@ -54,7 +54,8 @@ fn diff_entry(k: u64) -> Entry[u64] {
 // start, finish_cancel and finish_transact read only the Pending id.
 fn diff_pending(id: Id) -> Pending {
     Pending(id: id, row: SubRow(path: list.new(), schema: list.new(), arg: list.new(), due: 0u64,
-        granted: false, attempt: 0u64, revision: list.new(), state: Waiting, cancel: false))
+        after_commit: false, observer: Run(Invocation), granted: false, attempt: 0u64,
+        revision: list.new(), state: Waiting, cancel: false))
 }
 
 fn diff_apply(mut tx: store.Tx, call: DiffCall) -> Result[DiffReply, Error] {
@@ -132,6 +133,10 @@ fn diff_push_bool(mut s: String, b: bool) {
 
 fn diff_push_terminal(mut s: String, t: Terminal) {
     match t {
+        BusinessError(b) => {
+            string.push(mut s, "BusinessError ")
+            diff_push_bytes(mut s, b)
+        },
         Returned(b) => {
             string.push(mut s, "Returned ")
             diff_push_bytes(mut s, b)

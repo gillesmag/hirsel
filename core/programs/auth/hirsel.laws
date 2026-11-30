@@ -1,7 +1,7 @@
 hirsel.laws 1
 auth@1/auth/browser_stream_get src=82fdf88a6a41aa64 sig=b920903f24f4d18e run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
 auth@1/auth/cookie_origin_policy src=2e876c7bbcd96cf5 sig=64478513b639bd7b run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
-auth@1/laws/idle_revocation_with_clock_rollback src=b6b50c7ad1564981 sig=e58edf0756dcb3ae run=b9acc5aaec8cf9a9 bug=- oracle=- rows=pending
+auth@1/laws/idle_revocation_with_clock_rollback src=b6b50c7ad1564981 sig=511e19f29f1b01b8 run=b9acc5aaec8cf9a9 bug=- oracle=- rows=pending
 auth@1/laws/oidc_exchange_and_consume src=a9a67775915b4de8 sig=b3b1ffa80f52df5a run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
 auth@1/laws/passkey_ed25519 src=b0e4c9097887748b sig=cb6bcd699c73f61c run=7338608ae6c89dee bug=- oracle=- rows=pending
 auth@1/laws/passkey_es256 src=76146f0fa753e38f sig=cb6bcd699c73f61c run=7338608ae6c89dee bug=- oracle=- rows=pending
@@ -10,4 +10,4 @@ auth@1/laws/revoke_open_response src=4fc55bbd1da04a41 sig=ac2d26aae3f02184 run=e
 auth@1/laws/scoped_invalidation src=f5df15cdd4f4071d sig=e2ac22b4d0891927 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 auth@1/laws/scoped_token_limits src=8fe705c9828ed7dd sig=b7c2757c9dea3ffd run=2c429cb51b7fff22 bug=- oracle=- rows=pending
 auth@1/laws/session_lifecycle src=a4bac12043935941 sig=3eb209afab7b407e run=7338608ae6c89dee bug=- oracle=- rows=pending
-auth@1/laws/transact_authority src=a21134aa275152af sig=5651a5e63b963a85 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
+auth@1/laws/transact_authority src=a21134aa275152af sig=e4eff58449f18df9 run=2f2681ca48ebe043 bug=- oracle=- rows=pending

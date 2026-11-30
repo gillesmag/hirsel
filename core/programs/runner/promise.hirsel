@@ -24,8 +24,8 @@ pub fn complete[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entrie
     let Some(target) = view saved.completion else {
         return Ok(AlreadyComplete)
     }
-    let trigger = triggers.write_saved(mut tx, tables.triggers, entries, target, id,
-        AfterCommit) ?=> Trigger
+    let wake: triggers.Entry[ParkId] = triggers.saved_entry(target) ?=> Trigger
+    let trigger = arm_wake(mut tx, tables, entries, wake, id, AfterCommit)?
     stop(mut tx, tables.triggers, saved.trigger)?
     let signal = Signal(due: None, trigger: Some(trigger), payload: Some(take payload),
         completion: None)

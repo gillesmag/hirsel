@@ -17,6 +17,20 @@ pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[
     r.trigger_tables = Some(take select)
 }
 
+pub fn use_schedule_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],
+    take select: own[send] fn(H) -> schedule.Tables) {
+    r.schedule_tables = Some(take select)
+}
+
+pub fn trigger_retry_delay[G: send, H: shareable + inert + send](mut r: Registry[G, H], ms: u64) ->
+    Result[(), RegisterError] {
+    if ms == 0 {
+        return Error(Bounds)
+    }
+    r.trigger_retry_ms = ms
+    Ok(())
+}
+
 fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h: H,
     snap: store.Snapshot) -> Result[Option[triggers.Tables], store.Error] {
     if let Some(select) = view r.trigger_tables {
@@ -34,6 +48,9 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     Box[TriggerDrive[G]]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let tables = declared_triggers(reg, h, snapshot)?
+    if !none(tables) && none(reg.schedule_tables) && schedule.present(snapshot)? {
+        return Error(Missing("schedule table selector"))
+    }
     if none(grants) {
         return Ok(None)
     }

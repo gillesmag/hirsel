@@ -184,8 +184,10 @@ fn trigger_law_value(head: Head[TriggerContext, TriggerLawTables]) -> Option[u64
 }
 
 fn trigger_law_invoked(outcome: Option[triggers.Terminal], expected: Result[u64, u64]) -> bool {
-    let Some(Returned(raw)) = view outcome else {
-        return false
+    let raw: Bytes = match (store.copy_env(outcome), expected) {
+        (Some(Returned(payload)), Ok(_)) => clone(payload),
+        (Some(BusinessError(payload)), Error(_)) => clone(payload),
+        _ => return false,
     }
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
     match std.codec.decode(codec, raw) {
@@ -206,7 +208,7 @@ fn trigger_law_invoked(outcome: Option[triggers.Terminal], expected: Result[u64,
 // ENDSTATE Triggers T1/T2 and Transact. A later-due row is written first,
 // followed by AfterCommit, a typed error and a fault. The clock crosses T
 // while the store is closed. The fault and error write a digit before failing,
-// so only a rollback followed by outcome-only consumption leaves 14.
+// so only the successful runs may publish. The error must settle, the fault must stay armed.
 pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
@@ -268,17 +270,20 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     if !trigger_law_invoked(trigger_law_outcome(head, aborted), Error(22u64)) {
         return false
     }
-    if !result.unwrap(advance_triggers(mut head)) {
+    if result.unwrap(advance_triggers(mut head)) {
         return false
     }
-    if let Some(Raised(5u32)) = trigger_law_outcome(head, faulted) {} else {
+    if let Ok(HeadContinue) = channel.try_receive(inbox) {} else {
+        return false
+    }
+    if !none(trigger_law_outcome(head, faulted)) {
         return false
     }
     if trigger_law_value(head) != Some(14u64) {
         return false
     }
     let final_snapshot = store.snapshot(head.db)
-    if store.version(final_snapshot) != initial_version + 4u64 {
+    if store.version(final_snapshot) != initial_version + 3u64 {
         return false
     }
     let at = result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)), final_snapshot,
@@ -301,11 +306,12 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         store.snapshot(recovered), recovered_tables, fn(id: triggers.Id) -> bool {
         false
     }))
-    if let Some(_) = due {
+    let Some(still_armed) = due else {
         return false
     }
-    if let Some(Raised(5u32)) = result.unwrap(triggers.outcome(result.unwrap(store.reader(recovered,
-        0u64)), store.snapshot(recovered), recovered_tables, faulted)) {} else {
+    if triggers.pending_id(still_armed) != faulted || triggers.pending_due(still_armed) != At(
+        latest) || !none(result.unwrap(triggers.outcome(result.unwrap(store.reader(recovered,
+        0u64)), store.snapshot(recovered), recovered_tables, faulted))) {
         return false
     }
     result.unwrap(store.close(take recovered))

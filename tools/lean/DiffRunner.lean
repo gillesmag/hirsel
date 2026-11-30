@@ -54,7 +54,7 @@ def entry (k : UInt64) : Entry UInt64 :=
     codec := codec }
 
 def pending (id : Id) : Pending :=
-  { id := id, row := { path := [], schema := [], arg := [], due := 0, granted := false, attempt := 0,
+  { id := id, row := { path := [], schema := [], arg := [], due := 0, after_commit := false, observer := .Run .Invocation, granted := false, attempt := 0,
                        revision := [], state := .Waiting, cancel := false } }
 
 /-- `diff_apply`: one transaction body. -/
@@ -97,6 +97,7 @@ def showId (id : Id) : String :=
 def showBool (b : Bool) : String := if b then "true" else "false"
 
 def showTerminal : Terminal → String
+  | .BusinessError b => "BusinessError " ++ showBytes b
   | .Returned b => "Returned " ++ showBytes b
   | .Raised k => s!"Raised {k}"
   | .OutOfTime n => s!"OutOfTime {n}"

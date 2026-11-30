@@ -76,12 +76,22 @@ fn allocate[S](mut tx: store.Tx, tables: Tables[S]) -> Result[ParkId, Error] {
     Ok(ParkId(number: next))
 }
 
+// The entry path and ParkId identify the state that still needs a wake after a rollback.
+fn arm_wake[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake: triggers.Entry[
+    ParkId], id: ParkId, when: triggers.Due) -> Result[triggers.Id, Error] {
+    let mut owner: Bytes = list.new()
+    let (_, collection) = store.table_identity(tables.states)
+    std.codec.put_u32(collection, mut owner)
+    std.codec.put_u64(id.number, mut owner)
+    Ok(triggers.write_for(mut tx, tables.triggers, entries, wake, id, when, Obligation(
+        take owner)) ?=> Trigger)
+}
+
 fn defer[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake: triggers.Entry[
     ParkId], state: S, deadline: Option[u64], completable: bool) -> Result[ParkId, Error] {
     let id = allocate(mut tx, tables)?
     let trigger = match deadline {
-        Some(at) => Some(triggers.write(mut tx, tables.triggers, entries, wake, id, At(
-            at)) ?=> Trigger),
+        Some(at) => Some(arm_wake(mut tx, tables, entries, wake, id, At(at))?),
         None => None,
     }
     store.put(mut tx, tables.states, id, state) ?=> Store

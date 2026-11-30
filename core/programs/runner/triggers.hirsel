@@ -1,6 +1,6 @@
 // A place's triggers are ordinary typed table rows. Store frames and recovery
 // treat these tables the same as the place's other tables.
-pub type Due: send = AfterCommit | At(u64)
+pub type Due: key + send = AfterCommit | At(u64)
 
 pub type Id: codec + key + send {
     store_hi: u64,
@@ -13,8 +13,13 @@ pub type Id: codec + key + send {
 pub type Hold: codec + send = Request(u64, u64, Bytes, Bytes) | Revision(Bytes, Bytes) | InDoubt(
     u64, u64, u64)
 
-pub type Terminal: codec + send = Returned(Bytes) | Raised(u32) | OutOfTime(u64) | OutOfBytes(u64,
-    u64) | Gone | Cancelled | Cap
+pub type Work: codec + send = Invocation | Obligation(Bytes)
+
+/// A named alarm's argument is its schedule.Tick (name and anchor).
+pub type Observer: codec + send = Run(Work) | NamedAlarm
+
+pub type Terminal: codec + send = BusinessError(Bytes) | Returned(Bytes) | Raised(u32) | OutOfTime(
+    u64) | OutOfBytes(u64, u64) | Gone | Cancelled | Cap
 
 pub type Error: send = Store(store.Error) | StaleAttempt | MissingEntry | AlreadyTriggerable
     | AttemptLimit | IndexLimit | NotHeld | CancelRequested | NotDue
@@ -26,6 +31,8 @@ type SubRow: codec + send {
     schema: Bytes,
     arg: Bytes,
     due: u64,
+    after_commit: bool,
+    observer: Observer,
     granted: bool,
     attempt: u64,
     revision: Bytes,
@@ -198,6 +205,11 @@ pub fn transact[H, A: codec, R, E](f: StaticFn[fn(mut store.Tx, H, store.Caller,
     entry(f, false)
 }
 
+pub fn emitting[H, A: codec, R, E](f: StaticFn[fn(mut runner.EventTx, H, store.Caller, take A) ->
+    Result[R, E]]) -> Result[Entry[A], std.codec.EncodeError] {
+    entry(f, false)
+}
+
 pub fn granted[G, A: codec, R](f: StaticFn[fn(G, store.Caller, take A) -> Result[R,
     Capacity] waits]) -> Result[Entry[A], std.codec.EncodeError] {
     entry(f, true)
@@ -256,7 +268,20 @@ pub fn names_path(identity: Bytes, path_bytes: Bytes) -> bool {
 pub fn write[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A], arg: A,
     when: Due) -> Result[Id, Error] {
     let (id, at) = allocate_id(mut tx, t, entries, target)?
-    write_at(mut tx, t, target, id, arg, when, at)
+    write_at(mut tx, t, target, id, arg, when, at, Run(Invocation))
+}
+
+/// Arm a supervisor transaction. Its error means the obligation is still open.
+pub fn write_for[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A], arg: A,
+    when: Due, take work: Work) -> Result[Id, Error] {
+    let (id, at) = allocate_id(mut tx, t, entries, target)?
+    write_at(mut tx, t, target, id, arg, when, at, Run(take work))
+}
+
+pub fn write_alarm(mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[schedule.Tick],
+    tick: schedule.Tick) -> Result[Id, Error] {
+    let (id, at) = allocate_id(mut tx, t, entries, target)?
+    write_at(mut tx, t, target, id, tick, At(tick.anchor), at, NamedAlarm)
 }
 
 pub fn destination[A](target: Entry[A]) -> Destination {
@@ -264,23 +289,18 @@ pub fn destination[A](target: Entry[A]) -> Destination {
         granted: target.ref.granted)
 }
 
-pub fn write_saved[A: codec](mut tx: store.Tx, t: Tables, entries: Entries, saved: Destination,
-    arg: A, when: Due) -> Result[Id, Error] {
+pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
     let codec: std.codec.Codec[A] = std.codec.of()
     let schema = std.codec.schema(codec) ?=> |_| Store(Limit(Value))
     if schema != saved.schema {
         return Error(MissingEntry)
     }
-    let target = Entry(ref: EntryRef(path: clone(saved.path), schema: take schema,
-        granted: saved.granted), codec: codec)
-    write(mut tx, t, entries, target, arg, when)
+    Ok(Entry(ref: EntryRef(path: clone(saved.path), schema: take schema, granted: saved.granted),
+        codec: codec))
 }
 
-/// Builds a trigger's argument from the id assigned to it in this transaction.
-pub fn write_with_id[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A],
-    make_arg: scoped fn(Id) -> A, when: Due) -> Result[Id, Error] {
-    let (id, at) = allocate_id(mut tx, t, entries, target)?
-    write_at(mut tx, t, target, id, make_arg(id), when, at)
+pub fn pending_destination(p: Pending) -> Destination {
+    Destination(path: clone(p.row.path), schema: clone(p.row.schema), granted: p.row.granted)
 }
 
 fn allocate_id[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A]) -> Result[(Id,
@@ -300,8 +320,8 @@ fn allocate_id[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A
     Ok((id, info.at))
 }
 
-fn write_at[A](mut tx: store.Tx, t: Tables, target: Entry[A], id: Id, arg: A, when: Due, at: u64) ->
-    Result[Id, Error] {
+fn write_at[A](mut tx: store.Tx, t: Tables, target: Entry[A], id: Id, arg: A, when: Due, at: u64,
+    take observer: Observer) -> Result[Id, Error] {
     let due = match when {
         AfterCommit => at,
         At(due) => due
@@ -309,8 +329,9 @@ fn write_at[A](mut tx: store.Tx, t: Tables, target: Entry[A], id: Id, arg: A, wh
     let mut encoded: Bytes = list.new()
     std.codec.encode(target.codec, arg, mut encoded) ?=> |_| Store(Limit(Value))
     let row = SubRow(path: copy_bytes(target.ref.path)?, schema: copy_bytes(target.ref.schema)?,
-        arg: take encoded, due: due, granted: target.ref.granted, attempt: 0u64,
-        revision: list.new(), state: Waiting, cancel: false)
+        arg: take encoded, due: due, after_commit: when == AfterCommit, observer: take observer,
+        granted: target.ref.granted, attempt: 0u64, revision: list.new(), state: Waiting,
+        cancel: false)
     stored(store.put(mut tx, t.rows, id, row))?
     Ok(id)
 }
@@ -332,6 +353,18 @@ pub fn next_pending(read_handle: store.Reader, s: store.Snapshot, t: Tables,
 
 pub fn due_time(p: Pending) -> u64 {
     p.row.due
+}
+
+pub fn pending_observer(p: Pending) -> View[Observer] in p {
+    view p.row.observer
+}
+
+pub fn pending_due(p: Pending) -> Due {
+    if p.row.after_commit {
+        AfterCommit
+    } else {
+        At(p.row.due)
+    }
 }
 
 pub fn pending_id(p: Pending) -> Id {
@@ -644,10 +677,21 @@ pub fn finish_cancel(mut tx: store.Tx, t: Tables, p: Pending) -> Result[(), Erro
     consume(mut tx, t, p.id, Cancelled)
 }
 
+fn alarm_owner(owner: Observer) -> bool {
+    match owner {
+        NamedAlarm => true,
+        Run(_) => false
+    }
+}
+
+pub fn is_alarm(p: Pending) -> bool {
+    alarm_owner(p.row.observer)
+}
+
 pub fn finish_transact(mut tx: store.Tx, t: Tables, p: Pending, terminal: Terminal) -> Result[(),
     Error] {
     let row = read(mut tx, t, p.id)?
-    if row.granted {
+    if row.granted && !alarm_owner(row.observer) {
         return Error(StaleAttempt)
     }
     consume(mut tx, t, p.id, terminal)

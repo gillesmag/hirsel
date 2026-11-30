@@ -59,6 +59,8 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     event_width: u64,
     event_bytes: u64,
     trigger_tables: Option[own[send] fn(H) -> triggers.Tables],
+    schedule_tables: Option[own[send] fn(H) -> schedule.Tables],
+    trigger_retry_ms: u64,
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
     binds: Option[List[BoundRow]],
@@ -244,15 +246,15 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(),
-        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, takeover: None, lifecycle: None,
-        binds: None)
+        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, schedule_tables: None,
+        trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(),
-        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, takeover: None, lifecycle: None,
-        binds: None)
+        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, schedule_tables: None,
+        trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry

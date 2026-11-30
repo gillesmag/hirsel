@@ -179,6 +179,26 @@ fn checkout_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) 
     for i in 0u64 .. 3u64 {
         list.push(mut frozen, option.unwrap(phase_work(db, h, p.legs[i], Reserve)))
     }
+    // Each supervisor and the order deadline owns an obligation, not a business
+    // invocation: a failed replacement must leave that same wake pending.
+    let mut wakes: Map[Bytes, u64] = map.new()
+    map.insert(mut wakes, delivery.encode_key(order_id(1))?, p.expires_at)
+    for leg in frozen {
+        map.insert(mut wakes, clone(leg.job.slot), leg.due_ms)
+    }
+    let rdr = store.reader(db, 0)?
+    let mut all = runner.triggers.scan_pending(rdr, store.snapshot(db), h.triggers)?
+    while let Some(pending) = runner.triggers.next_scanned(rdr, mut all)? {
+        if !runner.triggers.is_granted(pending) {
+            let Run(Obligation(key)) = runner.triggers.pending_observer(pending) else {
+                fail("checkout wake has no obligation")
+            }
+            let at = option.unwrap(map.remove(mut wakes, key))
+            require(runner.triggers.pending_due(pending) == At(at),
+                "checkout wake changed its deadline")
+        }
+    }
+    require(map.len(wakes) == 0, "missing checkout wake")
     let mut changed: reservation.order.Plan = clone(p)
     changed.legs[0].amount = 4
     require(!submit_call(mut db, h, changed, false), "changed original plan")

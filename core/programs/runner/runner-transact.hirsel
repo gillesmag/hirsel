@@ -29,7 +29,7 @@ type TransactAdapters[H: shareable + inert + send]: send {
     resume: own[send] fn(mut store.Db, take store.Parked, H, Caller, Bytes) -> Result[store.Served,
         store.ServeError] waits,
     trigger: own[send] fn(mut store.Db, H, Caller, triggers.Tables, triggers.Pending) -> Result[
-        store.Outcome[(), TriggerBodyError], store.Error] waits,
+        store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] waits,
     attempt: own[send] fn(mut store.Db, H, Caller, triggers.Tables, triggers.Attempt, Bytes) ->
         Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits
 }
@@ -108,24 +108,47 @@ fn local_outcome(take ran: Result[Ran, Capacity]) -> Result[Outcome, Outcome] {
 }
 
 fn run_trigger_body[H: shareable + inert + send, Env: inert + send, A, R, E](mut tx: store.Tx,
-    env: (TransactBody[H, Env, A, R, E], triggers.Tables, triggers.Pending, u64)) -> Result[(),
-    TriggerBodyError] {
+    env: (TransactBody[H, Env, A, R, E], triggers.Tables, triggers.Pending, u64)) -> Result[
+    TriggerSettlement, TriggerBodyError] {
     // The wall can move backwards between the scheduler's sample and this transaction.
     if store.info(mut tx).at < triggers.due_time(env.2) {
         return Error(NotDue)
     }
-    let ran = bound bytes env.3 {
-        transact_body(mut tx, env.0)
+    let ran = store.rollback_writes_on_error(mut tx, scoped fn(mut draft: store.Tx) -> Result[Bytes,
+        TriggerRollback] {
+        trigger_result(bound bytes env.3 {
+            transact_body(mut draft, env.0)
+        })
+    })
+    settle_body(mut tx, env.1, env.2, take ran)
+}
+
+// Ok commits the child draft; either rollback discards it. Only the observer can
+// decide whether a returned domain error settles the pending work.
+type TriggerRollback: send = BusinessTerminal(Bytes) | NotRun
+
+fn trigger_result(take ran: Result[Ran, Capacity]) -> Result[Bytes, TriggerRollback] {
+    match take ran {
+        Ok(Commit(take payload)) => Ok(take payload),
+        Ok(Abort(take payload)) => Error(BusinessTerminal(take payload)),
+        Ok(Exhausted(_)) => Error(NotRun),
+        Ok(Refuse(_)) => Error(NotRun),
+        Error(_) => Error(NotRun),
     }
-    let terminal: triggers.Terminal = match take ran {
-        Ok(Commit(take payload)) => Returned(take payload),
-        Ok(Abort(take payload)) => return Error(Terminal(Returned(take payload))),
-        Ok(Exhausted(cap)) => return Error(Terminal(OutOfBytes(cap.requested, cap.available))),
-        Ok(Refuse(_)) => return Error(Terminal(Gone)),
-        Error(cap) => return Error(Terminal(OutOfBytes(cap.requested, cap.available))),
+}
+
+fn settle_body(mut tx: store.Tx, tables: triggers.Tables, p: triggers.Pending, take ran: Result[
+    Bytes, TriggerRollback]) -> Result[TriggerSettlement, TriggerBodyError] {
+    let settled: (TriggerSettlement, triggers.Terminal) = match take ran {
+        Ok(take raw) => (WorkCommitted, Returned(take raw)),
+        Error(BusinessTerminal(take raw)) => match triggers.pending_observer(p) {
+            Run(Invocation) => (BusinessRefused, BusinessError(take raw)),
+            _ => return Error(Retry),
+        },
+        Error(NotRun) => return Error(Retry),
     }
-    triggers.finish_transact(mut tx, env.1, env.2, terminal) ?=> Store
-    Ok(())
+    triggers.finish_transact(mut tx, tables, p, settled.1) ?=> Store
+    Ok(settled.0)
 }
 
 fn check_attempt(mut tx: store.Tx, tables: triggers.Tables, attempt: triggers.Attempt) -> Result[(),
@@ -175,8 +198,8 @@ fn packed_transact_reply[H: shareable + inert + send, Env: inert + send, A, R, E
 
 fn packed_trigger_body[H: shareable + inert + send, Env: inert + send, A, R, E](
     mut draft: store.BodyDraft, writes: store.WriteIndexes, env: (TransactBody[H, Env, A, R, E],
-    triggers.Tables, triggers.Pending, u64)) -> Result[(), TriggerBodyError] {
-    store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[(),
+    triggers.Tables, triggers.Pending, u64)) -> Result[TriggerSettlement, TriggerBodyError] {
+    store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[TriggerSettlement,
         TriggerBodyError] {
         run_trigger_body(mut tx, env)
     })
@@ -279,7 +302,7 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
     }
     let trigger_descriptor = store.copy_env(entry)
     let trigger = fn(mut db: store.Db, h: H, author: Caller, tables: triggers.Tables,
-        pending: triggers.Pending) -> Result[store.Outcome[(), TriggerBodyError],
+        pending: triggers.Pending) -> Result[store.Outcome[TriggerSettlement, TriggerBodyError],
         store.Error] waits {
         let body = TransactBody(entry: store.copy_env(trigger_descriptor), handles: store.copy_env(
             h), caller: clone(author), raw: clone(triggers.argument(pending)))

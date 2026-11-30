@@ -3,14 +3,7 @@ pub type Tick: codec + send {
     anchor: u64
 }
 
-pub opaque type Alarm: codec + send {
-    tick: Tick,
-    id: triggers.Id
-}
-
-pub type DispatchFailure: codec + send = MissingEntry | IndexLimit | Storage
-
-pub type Event: codec + send = Ran(u64, triggers.Id) | Skipped(u64) | Failed(u64, DispatchFailure)
+pub type Event: codec + send = Ran(u64, triggers.Id) | Skipped(u64)
 
 pub type Status: send {
     next: u64,
@@ -23,13 +16,11 @@ pub type Status: send {
 pub type Error: send = InvalidInterval | InvalidCron | NoNext | Store(store.Error) | Trigger(
     triggers.Error)
 
-pub type TickError: codec + send = NoNext | Storage | RearmRefused
-
 type Cadence: codec + send = Every(u64) | Cron(CronFields)
 
 type Row: codec + send {
     cadence: Cadence,
-    target: triggers.Destination,
+    work: triggers.Work,
     next: u64,
     tick: triggers.Id,
     last_run: Option[triggers.Id],
@@ -42,14 +33,13 @@ pub opaque type Tables: shareable + send {
     history: u64
 }
 
-pub opaque type Wiring {
-    entries: triggers.Entries,
-    alarm: triggers.Entry[Alarm]
+pub type Settings {
+    /// Defaults to 16 recent events. Zero keeps only the alarm and last run.
+    history: Option[u64],
 }
 
-pub type Settings {
-    /// Defaults to 16 recent events. Zero keeps only the alarm and last run. Counts above the u32 collection length refuse declaration. Each tick trims the oldest events under the bound for this open.
-    history: Option[u64],
+pub fn present(snap: store.Snapshot) -> Result[bool, store.Error] {
+    store.has_table(snap, "runner.schedules")
 }
 
 pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, settings: Settings) ->
@@ -66,17 +56,10 @@ pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, setti
     Ok(Tables(rows: store.finish(mut d, take declared)?, triggers: take pending, history))
 }
 
-/// The place registers an ordinary transact entry for Alarm that calls tick.
-pub fn wiring(take entries: triggers.Entries, take alarm: triggers.Entry[Alarm]) -> Wiring {
-    Wiring(entries: take entries, alarm: take alarm)
-}
-
-fn arm(mut tx: store.Tx, t: Tables, w: Wiring, name: String, anchor: u64) -> Result[triggers.Id,
-    triggers.Error] {
-    triggers.write_with_id(mut tx, t.triggers, w.entries, w.alarm, scoped fn(id: triggers.Id) ->
-        Alarm {
-        Alarm(tick: Tick(name: clone(name), anchor: anchor), id: id)
-    }, At(anchor))
+fn arm(mut tx: store.Tx, t: Tables, entries: triggers.Entries, target: triggers.Entry[Tick],
+    name: String, anchor: u64) -> Result[triggers.Id, triggers.Error] {
+    triggers.write_alarm(mut tx, t.triggers, entries, target, Tick(name: clone(name),
+        anchor: anchor))
 }
 
 fn cancel(mut tx: store.Tx, t: Tables, id: triggers.Id) -> Result[(), triggers.Error] {
@@ -87,10 +70,11 @@ fn cancel(mut tx: store.Tx, t: Tables, id: triggers.Id) -> Result[(), triggers.E
     }
 }
 
-fn upsert(mut tx: store.Tx, t: Tables, w: Wiring, name: String, cadence: Cadence,
-    target: triggers.Entry[Tick], next: u64) -> Result[triggers.Id, Error] {
+fn upsert(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String, cadence: Cadence,
+    target: triggers.Entry[Tick], take work: triggers.Work, next: u64) -> Result[triggers.Id,
+    Error] {
     let saved = store.fetch(tx, t.rows, name) ?=> Store
-    let id = arm(mut tx, t, w, name, next) ?=> Trigger
+    let id = arm(mut tx, t, entries, target, name, next) ?=> Trigger
     let (last_run, take history) = match take saved {
         Some(Row(tick: previous, last_run: last_run, history: take history, ..)) => {
             cancel(mut tx, t, previous) ?=> Trigger
@@ -98,34 +82,33 @@ fn upsert(mut tx: store.Tx, t: Tables, w: Wiring, name: String, cadence: Cadence
         },
         None => (None, list.new()),
     }
-    let row = Row(cadence: cadence, target: triggers.destination(target), next: next, tick: id,
-        last_run: last_run, history: take history)
+    let row = Row(cadence: cadence, work: take work, next: next, tick: id, last_run: last_run,
+        history: take history)
     store.put(mut tx, t.rows, name, row) ?=> Store
     Ok(id)
 }
 
-/// Creates or replaces a named interval. The first anchor is one period after this commit.
-pub fn every(mut tx: store.Tx, t: Tables, w: Wiring, name: String, period_ms: u64,
-    target: triggers.Entry[Tick]) -> Result[triggers.Id, Error] {
+pub fn every(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String, period_ms: u64,
+    target: triggers.Entry[Tick], take work: triggers.Work) -> Result[triggers.Id, Error] {
     if period_ms == 0u64 {
         return Error(InvalidInterval)
     }
     let Some(next) = int.checked_add(store.info(mut tx).at, period_ms) else {
         return Error(NoNext)
     }
-    upsert(mut tx, t, w, name, Every(period_ms), target, next)
+    upsert(mut tx, t, entries, name, Every(period_ms), target, take work, next)
 }
 
-/// Creates or replaces a named five-field cron schedule. The offset is minutes east of UTC.
-pub fn cron(mut tx: store.Tx, t: Tables, w: Wiring, name: String, expression: String,
-    utc_offset: i32, target: triggers.Entry[Tick]) -> Result[triggers.Id, Error] {
+pub fn cron(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String,
+    expression: String, utc_offset: i32, target: triggers.Entry[Tick], take work: triggers.Work) ->
+    Result[triggers.Id, Error] {
     let Some(fields) = parse_cron(expression, utc_offset) else {
         return Error(InvalidCron)
     }
     let Some(next) = next_cron(fields, store.info(mut tx).at) else {
         return Error(NoNext)
     }
-    upsert(mut tx, t, w, name, Cron(fields), target, next)
+    upsert(mut tx, t, entries, name, Cron(fields), target, take work, next)
 }
 
 pub fn remove(mut tx: store.Tx, t: Tables, name: String) -> Result[bool, Error] {
@@ -148,10 +131,7 @@ pub fn status(tx: store.Tx, t: Tables, name: String) -> Result[Option[Status], s
 
 fn following(cadence: Cadence, anchor: u64, at: u64) -> Option[u64] {
     match cadence {
-        Every(period) => {
-            let elapsed = at - anchor
-            int.checked_add(at, period - elapsed % period)
-        },
+        Every(period) => int.checked_add(at, period - (at - anchor) % period),
         Cron(fields) => next_cron(fields, at),
     }
 }
@@ -160,55 +140,44 @@ fn overlap(tx: store.Tx, t: Tables, previous: Option[triggers.Id]) -> Result[boo
     let Some(id) = previous else {
         return Ok(false)
     }
-    // Trigger outcomes are durable rows retained after the pending trigger is consumed.
     match triggers.fetch_outcome(tx, t.triggers, id)? {
         Some(_) => Ok(false),
         None => Ok(true)
     }
 }
 
-fn dispatch_failure(e: triggers.Error) -> DispatchFailure {
-    match e {
-        MissingEntry => MissingEntry,
-        IndexLimit => IndexLimit,
-        _ => Storage
-    }
-}
-
-/// Rearms the schedule and dispatches the user run in the tick transaction.
-/// The user entry executes independently through its own AfterCommit trigger.
-pub fn tick(mut tx: store.Tx, t: Tables, w: Wiring, take alarm: Alarm) -> Result[(), TickError] {
-    let Alarm(tick: take requested, id: id) = take alarm
+/// The head's settlement transaction. There is no user tick body and no second settlement.
+pub fn settle(mut tx: store.Tx, env: (Tables, triggers.Entries, triggers.Pending)) -> Result[(),
+    triggers.Error] {
+    let (t, entries, p) = view env
+    let codec: std.codec.Codec[Tick] = std.codec.of()
+    let Tick(name: take name, anchor: anchor) = std.codec.decode(codec, triggers.argument(
+        p)) ?=> |_| StaleAttempt
     let at = store.info(mut tx).at
-    let Some(take saved) = store.fetch(tx, t.rows, requested.name) ?=> |_| Storage else {
-        return Ok(())
+    if at < anchor {
+        return Error(NotDue)
     }
-    if saved.tick != id || at < saved.next {
-        return Ok(())
+    let Some(take saved) = store.fetch(tx, t.rows, name) ?=> Store else {
+        return Error(StaleAttempt)
+    }
+    if saved.tick != triggers.pending_id(p) {
+        return Error(StaleAttempt)
     }
     let mut row = take saved
-    let Some(next) = following(row.cadence, row.next, at) else {
-        return Error(NoNext)
+    let Some(next) = following(row.cadence, anchor, at) else {
+        return Error(Store(Limit(Transaction)))
     }
-    row.tick = arm(mut tx, t, w, requested.name, next) ?=> |_| RearmRefused
-    row.next = next
-    let anchor = requested.anchor
-    let event = if overlap(tx, t, row.last_run) ?=> |_| Storage {
+    let target: triggers.Entry[Tick] = triggers.saved_entry(triggers.pending_destination(p))?
+    let event = if overlap(tx, t, row.last_run) ?=> Store {
         Skipped(anchor)
     } else {
-        let dispatched = store.rollback_writes_on_error(mut tx, scoped fn(mut draft: store.Tx) ->
-            Result[triggers.Id, triggers.Error] {
-            triggers.write_saved(mut draft, t.triggers, w.entries, row.target, requested,
-                AfterCommit)
-        })
-        match take dispatched {
-            Ok(run) => {
-                row.last_run = Some(run);
-                Ran(anchor, run)
-            },
-            Error(take problem) => Failed(anchor, dispatch_failure(problem)),
-        }
+        let run = triggers.write_for(mut tx, t.triggers, entries, target, Tick(name: clone(name),
+            anchor: anchor), AfterCommit, clone(row.work))?
+        row.last_run = Some(run)
+        Ran(anchor, run)
     }
+    row.tick = arm(mut tx, t, entries, target, name, next)?
+    row.next = next
     if t.history == 0 {
         list.clear(mut row.history)
     } else {
@@ -218,6 +187,6 @@ pub fn tick(mut tx: store.Tx, t: Tables, w: Wiring, take alarm: Alarm) -> Result
         }
         list.push(mut row.history, event)
     }
-    store.put(mut tx, t.rows, requested.name, row) ?=> |_| Storage
-    Ok(())
+    store.put(mut tx, t.rows, name, row) ?=> Store
+    triggers.finish_transact(mut tx, t.triggers, p, Returned(list.new()))
 }

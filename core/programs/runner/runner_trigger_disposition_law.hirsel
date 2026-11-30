@@ -1,0 +1,345 @@
+// Each order has either one live invocation, or its typed outcome, never both.
+// A periodic order also has one future alarm. The oracle names the expected
+// rows from the admission receipts; it does not call the settlement classifier.
+type DispositionHandles: shareable + send {
+    pending: triggers.Tables,
+    calendar: schedule.Tables,
+    parks: park.Tables[Bytes],
+    effects: store.Table[String, u64],
+    repaired: bool
+}
+
+fn disposition_schema(mut d: store.Declare) -> Result[DispositionHandles, store.Error] {
+    let pending = triggers.declare_tables(mut d)?
+    let calendar = schedule.declare_tables(mut d, clone(pending), schedule.Settings(history: None))?
+    let parks: park.Tables[Bytes] = park.declare_tables(mut d, "matrix.park", clone(pending))?
+    let seen = store.declare_table(mut d, "matrix.effects", std.codec.key_string(),
+        std.codec.of_u64())?
+    Ok(DispositionHandles(pending: take pending, calendar: take calendar, parks: take parks,
+        effects: store.finish(mut d, take seen)?, repaired: false))
+}
+
+fn disposition_deadline(mut _tx: store.Tx, _h: DispositionHandles, _caller: Caller,
+    take _id: park.ParkId) -> Result[(), u64] {
+    Ok(())
+}
+
+fn disposition_body(mut tx: store.Tx, h: DispositionHandles, arg: schedule.Tick) -> Result[Bytes,
+    u64] {
+    let prior = store.fetch(tx, h.effects, arg.name) ?=> |_| 0u64
+    store.put(mut tx, h.effects, arg.name, 1u64 + (match prior {
+        Some(n) => n,
+        None => 0u64
+    })) ?=> |_| 0u64
+    let mut reply: Bytes = list.new()
+    if !h.repaired {
+        if arg.name == "refuse" {
+            return Error(arg.anchor)
+        }
+        if arg.name == "fault" {
+            fail("cut after the domain write")
+        }
+        if arg.name == "capacity" {
+            list.reserve(mut reply, 2097152u64)
+        }
+        if arg.name == "rearm" || arg.name == "deadline" {
+            let wake = result.unwrap(triggers.transact(code.describe(disposition_deadline)))
+            let mut allowed = triggers.empty_entries()
+            if arg.name == "deadline" {
+                result.unwrap(triggers.allow(mut allowed, wake))
+                list.fill(mut reply, 4097u64, 0u8)
+            }
+            // rearm: the successor is unlisted. deadline: it is listed and
+            // written, then its parked state exceeds the store's value limit.
+            let _ = park.until(mut tx, h.parks, allowed, wake, reply, arg.anchor +
+                1u64) ?=> |_| arg.anchor
+        }
+    }
+    Ok(take reply)
+}
+
+fn disposition_plain(mut tx: store.Tx, h: DispositionHandles, _caller: Caller,
+    take arg: schedule.Tick) -> Result[Bytes, u64] {
+    disposition_body(mut tx, h, arg)
+}
+
+fn disposition_emitting(mut tx: EventTx, h: DispositionHandles, _caller: Caller,
+    take arg: schedule.Tick) -> Result[Bytes, u64] {
+    with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[Bytes, u64] {
+        disposition_body(mut rows, h, arg)
+    })
+}
+
+fn disposition_entries(emitting: bool) -> (triggers.Entries, triggers.Entry[schedule.Tick]) {
+    let target = if emitting {
+        result.unwrap(triggers.emitting(code.describe(disposition_emitting)))
+    } else {
+        result.unwrap(triggers.transact(code.describe(disposition_plain)))
+    }
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, target))
+    (take allowed, take target)
+}
+
+type DispositionKind: key + send = OnCommit | Timed | Interval | Calendar
+
+fn periodic(kind: DispositionKind) -> bool {
+    kind == Interval || kind == Calendar
+}
+
+fn disposition_names() -> Inline[String, 8] {
+    ["commit", "refuse", "capacity", "steps", "rearm", "deadline", "fault", "crash"]
+}
+
+fn disposition_admit(mut tx: store.Tx, env: (DispositionHandles, DispositionKind, bool)) -> Result[
+    List[triggers.Id], ()] {
+    let (take choices, take target) = disposition_entries(env.2)
+    let mut ids: List[triggers.Id] = list.new()
+    for name in disposition_names() {
+        let work: triggers.Work = if name == "deadline" || name == "rearm" {
+            Obligation(clone(string.as_bytes(name)))
+        } else {
+            Invocation
+        }
+        let id = match env.1 {
+            Interval => schedule.every(mut tx, env.0 .calendar, choices, name, 60000u64, target,
+                take work) ?=> |_| (),
+            Calendar => schedule.cron(mut tx, env.0 .calendar, choices, name, "* * * * *", 0,
+                target, take work) ?=> |_| (),
+            other => triggers.write_for(mut tx, env.0 .pending, choices, target, schedule.Tick(
+                name: clone(name), anchor: 120000u64), if other == Timed {
+                At(120000u64)
+            } else {
+                AfterCommit
+            }, take work) ?=> |_| (),
+        }
+        list.push(mut ids, id)
+    }
+    Ok(take ids)
+}
+
+fn disposition_attempt(mut db: store.Db, h: DispositionHandles, id: triggers.Id, emitting: bool,
+    steps: u64, time: Clock, tasks: Tasks) -> TriggerDraft waits {
+    let p = option.unwrap(result.unwrap(triggers.pending_at(result.unwrap(store.reader(db, 0)),
+        store.snapshot(db), h.pending, id)))
+    let mut reg: Registry[(), DispositionHandles] = registry()
+    use_schedule_tables(mut reg, fn(handles: DispositionHandles) -> schedule.Tables {
+        clone(handles.calendar)
+    })
+    if emitting {
+        result.unwrap(transact_emitting_recovered(mut reg, code.describe(disposition_emitting),
+            EventLimits(count: 1, byte_count: 1024), 1048576u64, steps))
+        result.unwrap(prepare_event_writers(mut reg))
+    } else {
+        result.unwrap(transact_recovered(mut reg, code.describe(disposition_plain), 1048576u64,
+            steps))
+    }
+    let (to, _from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1)
+    let (take choices, _) = disposition_entries(emitting)
+    let drive: Box[TriggerDrive[()]] = result.unwrap(make_trigger_drive(clone(h.pending), time,
+        tasks, take to, b"matrix", trigger_law_config(take choices), None))
+    let (take key, _) = option.unwrap(result.unwrap(trigger_key(reg, p, drive.entries)))
+    result.unwrap(invoke_trigger_transaction(mut db, reg, h, drive, p, Some(key)))
+}
+
+fn disposition_status(mut db: store.Db, h: DispositionHandles, name: String) ->
+    schedule.Status waits {
+    let read = store.run(mut db, None, (store.copy_env(h.calendar), store.copy_env(name)), fn(
+        mut tx, env) -> Result[schedule.Status, store.Error] {
+        Ok(option.unwrap(schedule.status(tx, env.0, env.1)?))
+    })
+    let store.Done(value: take value, ..) = schedule_law_commit(take read)
+    take value
+}
+
+fn disposition_verify(db: store.Db, h: DispositionHandles, ids: List[triggers.Id], alarms: List[
+    triggers.Id], kind: DispositionKind, repaired: bool) waits {
+    let snap = store.snapshot(db)
+    let r = result.unwrap(store.reader(db, 0))
+    let names = disposition_names()
+    let mut expected: Map[triggers.Id, ()] = map.new()
+    for i in 0u64 .. list.len(ids) {
+        let name = view names[i]
+        let id = ids[i]
+        let value = result.unwrap(store.get(r, snap, h.effects, name))
+        let outcome = result.unwrap(triggers.outcome(r, snap, h.pending, id))
+        if name == "refuse" {
+            let Some(BusinessError(raw)) = outcome else {
+                fail("missing terminal domain error")
+            }
+            let codec: std.codec.Codec[Result[Bytes, u64]] = std.codec.of()
+            if let Ok(Error(120000u64)) = std.codec.decode(codec, raw) {} else {
+                fail("lost domain reply")
+            }
+            if !none(value) {
+                fail("domain error published writes")
+            }
+        } else if name == "commit" || repaired {
+            if let Some(Returned(_)) = outcome {} else {
+                fail("missing success")
+            }
+            if value != Some(1u64) {
+                fail("replayed or lost a settled effect")
+            }
+        } else {
+            if !none(outcome) || !none(value) {
+                fail("open order published writes or a terminal outcome")
+            }
+            let p = option.unwrap(result.unwrap(triggers.pending_at(r, snap, h.pending, id)))
+            let due: triggers.Due = if kind == Timed {
+                At(120000u64)
+            } else {
+                AfterCommit
+            }
+            if triggers.pending_due(p) != due || triggers.due_time(p) != (if kind == OnCommit {
+                60000u64
+            } else {
+                120000u64
+            }) {
+                fail("retry moved the original wake")
+            }
+            match triggers.pending_observer(p) {
+                Run(Obligation(owner)) if name == "rearm" || name == "deadline" => {
+                    if owner != string.as_bytes(name) {
+                        fail("wrong supervisor")
+                    }
+                },
+                Run(Invocation) if name != "rearm" && name != "deadline" => (),
+                _ => fail("lost observer"),
+            }
+            map.insert(mut expected, id, ())
+        }
+        if periodic(kind) {
+            let alarm = alarms[i]
+            let p = option.unwrap(result.unwrap(triggers.pending_at(r, snap, h.pending, alarm)))
+            if triggers.pending_due(p) != At(180000u64) {
+                fail("wrong successor anchor")
+            }
+            let codec: std.codec.Codec[schedule.Tick] = std.codec.of()
+            let tick = result.unwrap(std.codec.decode(codec, triggers.argument(p)))
+            if !triggers.is_alarm(p) || tick.name != name || tick.anchor != 180000u64 {
+                fail("wrong named alarm")
+            }
+            map.insert(mut expected, alarm, ())
+        }
+    }
+    let mut all = result.unwrap(triggers.scan_pending(r, snap, h.pending))
+    while let Some(p) = result.unwrap(triggers.next_scanned(r, mut all)) {
+        if none(map.remove(mut expected, triggers.pending_id(p))) {
+            fail("unexpected live wake")
+        }
+    }
+    if map.len(expected) != 0 {
+        fail("open order lost its wake")
+    }
+}
+
+fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, random: Random) waits {
+    let (time, control) = provide.clock(0u64, 60000u64)
+    let mut wall_hand = take control
+    let (dir, server) = fate_crash_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3874u64))
+    let mut opening = store.writer_opening(Directory, 134217728u64, store.default_settings())
+    let mut limits = store.default_limits()
+    limits.value = 4096
+    opening.settings.limits = Some(limits)
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, opening))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, disposition_schema))
+    let armed = schedule_law_commit(store.run(mut db, None, (store.copy_env(h), kind, emitting),
+        disposition_admit))
+    result.unwrap(store.durable(mut db, armed.ticket))
+    clock.set_wall(mut wall_hand, 120000u64)
+    let names = disposition_names()
+    let mut runs: List[triggers.Id] = list.new()
+    let mut alarms: List[triggers.Id] = list.new()
+    for i in 0u64 .. list.len(armed.value) {
+        let id = armed.value[i]
+        let name = view names[i]
+        let run = if periodic(kind) {
+            let TriggerApplied(ticket, WorkCommitted) = disposition_attempt(mut db, h, id, emitting,
+                DEFAULT_STEPS, time, tasks) else {
+                fail("alarm did not settle")
+            }
+            result.unwrap(store.durable(mut db, ticket))
+            let status = disposition_status(mut db, h, name)
+            list.push(mut alarms, status.tick)
+            option.unwrap(status.last_run)
+        } else {
+            id
+        }
+        list.push(mut runs, run)
+        if name == "crash" {
+            disposition_verify(db, h, runs, alarms, kind, false)
+            let _ = store.manage_journal_groups(mut db)
+            let TriggerApplied(ticket, WorkCommitted) = disposition_attempt(mut db, h, run,
+                emitting, DEFAULT_STEPS, time, tasks) else {
+                fail("body did not finish before the cut")
+            }
+            store.fixture_broken_handoff(mut db)
+            match store.durable(mut db, ticket) {
+                Error(Poisoned(Closed)) => (),
+                Error(Io(Closed)) => (),
+                Error(_) => fail("unexpected durability failure at the journal cut"),
+                Ok(()) => fail("ticket already durable before the journal cut"),
+            }
+            store.allow_unverified_teardown(mut db)
+            break
+        }
+        let attempt = disposition_attempt(mut db, h, run, emitting, if name == "steps" {
+            1u64
+        } else {
+            DEFAULT_STEPS
+        }, time, tasks)
+        match attempt {
+            TriggerApplied(ticket, WorkCommitted) if name == "commit" => result.unwrap(
+                store.durable(mut db, ticket)),
+            TriggerApplied(ticket, BusinessRefused) if name == "refuse" => result.unwrap(
+                store.durable(mut db, ticket)),
+            TriggerRetry if name != "commit" && name != "refuse" => (),
+            _ => fail("wrong trigger disposition"),
+        }
+    }
+    // The last body returned, but its journal group never reached disk. Drop
+    // the live head without closing and check what survives a power cut.
+    drop(take db)
+    let (image, _) = fate_crash_unmount(take dir, take server)
+    let mut cut = take image
+    let mut plan = std.sim.world.plan(3874u64)
+    std.sim.fs.crash(mut cut, mut plan)
+    let (next_dir, next_server) = fate_crash_mount(tasks, time, take cut, std.sim.world.plan(0))
+    let mut reopened = result.unwrap(store.open(tasks, next_dir, time, random, opening))
+    let mut after = result.unwrap(store.bind_declaration(mut reopened, Open, disposition_schema))
+    disposition_verify(reopened, after, runs, alarms, kind, false)
+    after.repaired = true
+    // Drive the index, not the list of expected retries. A consumed business
+    // refusal must never be selected again; a periodic alarm is not due yet.
+    loop {
+        let next = result.unwrap(triggers.next_pending(result.unwrap(store.reader(reopened, 0)),
+            store.snapshot(reopened), after.pending, fn(_id: triggers.Id) -> bool {
+            false
+        }))
+        let Some(p) = next else {
+            break
+        }
+        if triggers.due_time(p) > 120000u64 {
+            break
+        }
+        let TriggerApplied(ticket, WorkCommitted) = disposition_attempt(mut reopened, after,
+            triggers.pending_id(p), emitting, DEFAULT_STEPS, time, tasks) else {
+            fail("retry failed after repair")
+        }
+        result.unwrap(store.durable(mut reopened, ticket))
+    }
+    disposition_verify(reopened, after, runs, alarms, kind, true)
+    result.unwrap(store.close(take reopened))
+    let _ = fate_crash_unmount(take next_dir, take next_server)
+}
+
+@test
+fn transactional_dispositions(tasks: Tasks, random: Random) -> Result[(), ()] waits {
+    for kind in[OnCommit, Timed, Interval, Calendar] {
+        for emitting in[false, true] {
+            disposition_matrix(kind, emitting, tasks, random)
+        }
+    }
+    Ok(())
+}

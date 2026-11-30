@@ -122,8 +122,8 @@ pkg fn encode_key[A: codec](value: A) -> Result[Bytes, store.Error] {
 fn arm(mut tx: store.Tx, tables: Tables, target: Targets, saved: Row) -> Result[(), Error] {
     let wake = Wake(slot: clone(saved.job.slot), generation: saved.job.generation, run: saved.run,
         due_ms: saved.due_ms)
-    let _ = runner.triggers.write(mut tx, tables.triggers, target.entries, target.supervisor, wake,
-        At(saved.due_ms)) ?=> Trigger
+    let _ = runner.triggers.write_for(mut tx, tables.triggers, target.entries, target.supervisor,
+        wake, At(saved.due_ms), Obligation(clone(saved.job.slot))) ?=> Trigger
     store.put(mut tx, tables.rows, saved.job.slot, saved) ?=> Store
     Ok(())
 }

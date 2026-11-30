@@ -19,19 +19,11 @@ fn schedule_law_schema(mut d: store.Declare) -> Result[ScheduleLaw, store.Error]
     Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
 }
 
-fn schedule_law_wiring() -> (schedule.Wiring, triggers.Entry[schedule.Tick]) {
-    let alarm = result.unwrap(triggers.transact(code.describe(schedule_law_tick)))
+fn schedule_law_wiring() -> (triggers.Entries, triggers.Entry[schedule.Tick]) {
     let work = result.unwrap(triggers.transact(code.describe(schedule_law_run)))
     let mut entries = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut entries, alarm))
     result.unwrap(triggers.allow(mut entries, work))
-    (schedule.wiring(take entries, take alarm), take work)
-}
-
-fn schedule_law_tick(mut tx: store.Tx, h: ScheduleLaw, _caller: Caller, take arg: schedule.Alarm) ->
-    Result[(), schedule.TickError] {
-    let (take wiring, _) = schedule_law_wiring()
-    schedule.tick(mut tx, h.schedules, wiring, take arg)
+    (take entries, take work)
 }
 
 fn schedule_law_run(mut _tx: store.Tx, _h: ScheduleLaw, _caller: Caller, take arg: schedule.Tick) ->
@@ -51,7 +43,7 @@ fn schedule_law_first(mut db: store.Db, h: ScheduleLaw, period: u64) -> store.Do
     let made = store.run(mut db, None, (store.copy_env(h), period), fn(mut tx, env) -> Result[
         triggers.Id, schedule.Error] {
         let (take wiring, take work) = schedule_law_wiring()
-        schedule.every(mut tx, env.0 .schedules, wiring, "job", env.1, work)
+        schedule.every(mut tx, env.0 .schedules, wiring, "job", env.1, work, Invocation)
     })
     let commit = schedule_law_commit(take made)
     result.unwrap(store.durable(mut db, commit.ticket))
@@ -68,30 +60,32 @@ fn schedule_law_status(mut db: store.Db, h: ScheduleLaw) -> schedule.Status wait
     take status
 }
 
-fn schedule_law_fire(mut db: store.Db, h: ScheduleLaw, id: triggers.Id, tick: bool) -> () waits {
+fn schedule_law_attempt(mut db: store.Db, h: ScheduleLaw, id: triggers.Id, c: Clock,
+    tasks: Tasks) -> TriggerDraft waits {
     let pend = option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(store.reader(db,
         0u64)), store.snapshot(db), h.triggers, scoped fn(current: triggers.Id) -> bool {
         current != id
     })))
-    let done = store.run(mut db, None, (store.copy_env(h), store.copy_env(pend), tick), fn(mut tx,
-        env) -> Result[(), triggers.Error] {
-        let caller = law_caller(0u64)
-        let mut payload: Bytes = list.new()
-        if env.2 {
-            let codec: std.codec.Codec[schedule.Alarm] = std.codec.of()
-            let arg = result.unwrap(std.codec.decode(codec, triggers.argument(env.1)))
-            result.unwrap(schedule_law_tick(mut tx, env.0, caller, take arg))
-        } else {
-            let codec: std.codec.Codec[schedule.Tick] = std.codec.of()
-            let arg = result.unwrap(std.codec.decode(codec, triggers.argument(env.1)))
-            let reply: std.codec.Codec[Result[(), u64]] = std.codec.of()
-            let outcome = schedule_law_run(mut tx, env.0, caller, take arg)
-            result.unwrap(std.codec.encode(reply, outcome, mut payload))
-        }
-        triggers.finish_transact(mut tx, env.0 .triggers, env.1, Returned(take payload))
+    let (take entries, _) = schedule_law_wiring()
+    let mut reg: Registry[(), ScheduleLaw] = registry()
+    use_schedule_tables(mut reg, fn(handles: ScheduleLaw) -> schedule.Tables {
+        clone(handles.schedules)
     })
-    let commit = result.unwrap(trigger_commit(take done))
-    result.unwrap(store.durable(mut db, commit.ticket))
+    result.unwrap(transact_recovered(mut reg, code.describe(schedule_law_run), 131072,
+        DEFAULT_STEPS))
+    let (to, from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1)
+    let drive: Box[TriggerDrive[()]] = result.unwrap(make_trigger_drive(clone(h.triggers), c, tasks,
+        take to, b"schedule", trigger_law_config(take entries), None))
+    let (take key, _) = option.unwrap(result.unwrap(trigger_key(reg, pend, drive.entries)))
+    result.unwrap(invoke_trigger_transaction(mut db, reg, h, drive, pend, Some(key)))
+}
+
+fn schedule_law_fire(mut db: store.Db, h: ScheduleLaw, id: triggers.Id, c: Clock,
+    tasks: Tasks) waits {
+    let TriggerApplied(ticket, _) = schedule_law_attempt(mut db, h, id, c, tasks) else {
+        fail("schedule law: expected a settlement")
+    }
+    result.unwrap(store.durable(mut db, ticket))
 }
 
 @test
@@ -104,7 +98,7 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schedule_law_schema))
     let first = schedule_law_first(mut db, h, 1000u64)
     clock.set_wall(mut time, base + 1000u64)
-    schedule_law_fire(mut db, h, first.value, true)
+    schedule_law_fire(mut db, h, first.value, c, tasks)
     let prior = schedule_law_status(mut db, h)
     let Some(first_run) = prior.last_run else {
         return Error(())
@@ -116,14 +110,26 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     let mut reopened = result.unwrap(store.open(tasks, dir, c, random, triggers.law_options()))
     let h2 = result.unwrap(store.bind_declaration(mut reopened, Open, schedule_law_schema))
     clock.set_wall(mut time, base + 2000u64)
-    schedule_law_fire(mut reopened, h2, prior.tick, true)
+    // The prior run is open, so this tick must skip dispatch. Refuse the successor
+    // alarm at rearm, not the business body. Settlement must leave exactly the old wake.
+    clock.set_wall(mut time, 18446744073709551615u64)
+    if let TriggerRetry = schedule_law_attempt(mut reopened, h2, prior.tick, c, tasks) {} else {
+        fail("expected the unrepresentable next interval to refuse rearm")
+    }
+    clock.set_wall(mut time, base + 2000u64)
+    let unconsumed = schedule_law_status(mut reopened, h2)
+    if unconsumed.tick != prior.tick || unconsumed.next != prior.next || !none(
+        unconsumed.tick_outcome) {
+        fail("failed rearm consumed the schedule's only wake")
+    }
+    schedule_law_fire(mut reopened, h2, prior.tick, c, tasks)
     let skipped = schedule_law_status(mut reopened, h2)
     if skipped.next != base + 3000u64 || skipped.last_run != Some(first_run) {
         return Error(())
     }
-    schedule_law_fire(mut reopened, h2, first_run, false)
+    schedule_law_fire(mut reopened, h2, first_run, c, tasks)
     clock.set_wall(mut time, base + 3500u64)
-    schedule_law_fire(mut reopened, h2, skipped.tick, true)
+    schedule_law_fire(mut reopened, h2, skipped.tick, c, tasks)
     let resumed = schedule_law_status(mut reopened, h2)
     if resumed.next != base + 4000u64 || list.len(resumed.history) != 3u64 {
         return Error(())
@@ -147,11 +153,11 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
         (), ()] {
         let (take wiring, take work) = schedule_law_wiring()
         let Error(InvalidInterval) = schedule.every(mut tx, handles.schedules, wiring, "job", 0,
-            work) else {
+            work, Invocation) else {
             return Error(())
         }
         let Error(InvalidCron) = schedule.cron(mut tx, handles.schedules, wiring, "job",
-            "0 24 * * *", 0, work) else {
+            "0 24 * * *", 0, work, Invocation) else {
             return Error(())
         }
         Ok(())
@@ -166,7 +172,7 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     let added = store.run(mut reopened, None, store.copy_env(h2), fn(mut tx, handles) -> Result[
         triggers.Id, schedule.Error] {
         let (take wiring, take work) = schedule_law_wiring()
-        schedule.cron(mut tx, handles.schedules, wiring, "job", "15 0 29 2 *", 60, work)
+        schedule.cron(mut tx, handles.schedules, wiring, "job", "15 0 29 2 *", 60, work, Invocation)
     })
     let replacement = schedule_law_commit(take added)
     result.unwrap(store.durable(mut reopened, replacement.ticket))
@@ -185,7 +191,7 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
         Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
     }))
     clock.set_wall(mut time, cron.next)
-    schedule_law_fire(mut narrow, small, cron.tick, true)
+    schedule_law_fire(mut narrow, small, cron.tick, c, tasks)
     let trimmed = schedule_law_status(mut narrow, small)
     if list.len(trimmed.history) != 1 || trimmed.last_run != cron.last_run || trimmed.next <=
         cron.next {

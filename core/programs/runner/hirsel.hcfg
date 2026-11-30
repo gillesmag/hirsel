@@ -171,6 +171,7 @@ pkg_v1.Package(
             ("runner-upkeep-law.hirsel", "runner"),
             ("runner_wire.hirsel", "runner_wire"),
             ("runner_trigger_laws.hirsel", "runner"),
+            ("runner_trigger_disposition_law.hirsel", "runner"),
             ("runner_trigger_scan_laws.hirsel", "runner"),
             ("runner_activation_fate_laws.hirsel", "runner"),
             ("runner_subs_laws.hirsel", "runner"),

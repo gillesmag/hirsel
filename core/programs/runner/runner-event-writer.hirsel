@@ -11,7 +11,7 @@ type EmittingWriter[H: shareable + inert + send]: send {
     resume: own[send] fn(mut store.Db, take store.Parked, EventDirectory, H, Caller, Bytes) ->
         EventServe waits,
     trigger: own[send] fn(mut store.Db, EventDirectory, H, Caller, triggers.Tables,
-        triggers.Pending) -> Result[store.Outcome[((), EventTail), TriggerBodyError],
+        triggers.Pending) -> Result[store.Outcome[(TriggerSettlement, EventTail), TriggerBodyError],
         store.Error] waits,
     attempt: own[send] fn(mut store.Db, EventDirectory, H, Caller, triggers.Tables,
         triggers.Attempt, Bytes) -> Result[store.Outcome[(Outcome, EventTail), FencedRefusal],
@@ -84,19 +84,18 @@ fn event_local_body[H: shareable + inert + send, F, A, R, E](mut tx: store.Tx, e
 }
 
 fn event_trigger_body[H: shareable + inert + send, F, A, R, E](mut tx: store.Tx, env: (
-    EventInvocation[H, F, A, R, E], triggers.Tables, triggers.Pending, u64)) -> Result[((),
-    EventTail), TriggerBodyError] {
+    EventInvocation[H, F, A, R, E], triggers.Tables, triggers.Pending, u64)) -> Result[(
+    TriggerSettlement, EventTail), TriggerBodyError] {
     if store.info(mut tx).at < triggers.due_time(env.2) {
         return Error(NotDue)
     }
     let ran = bound bytes env.3 {
         invoke_events(mut tx, env.0)
     }
-    let (take response, take tail) = ran ?=> |c| Terminal(OutOfBytes(c.requested, c.available))
-    let returned = local_outcome(Ok(take response)) ?=> |take failed| Terminal(trigger_terminal(
-        take failed))
-    triggers.finish_transact(mut tx, env.1, env.2, trigger_terminal(take returned)) ?=> Store
-    Ok(((), take tail))
+    // event_attempt already discards the body's writes and tail on a domain error.
+    let (take response, take tail) = ran ?=> |_| Retry
+    let settled = settle_body(mut tx, env.1, env.2, trigger_result(Ok(take response)))?
+    Ok((settled, take tail))
 }
 
 fn event_attempt_body[H: shareable + inert + send, F, A, R, E](mut tx: store.Tx, env: (
@@ -161,8 +160,8 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
         store.run(mut db, Some(s), (take input, n), event_local_body)
     }
     let scheduled = fn(mut db: store.Db, declared: EventDirectory, h: H, author: Caller,
-        tables: triggers.Tables, pending: triggers.Pending) -> Result[store.Outcome[((), EventTail),
-        TriggerBodyError], store.Error] waits {
+        tables: triggers.Tables, pending: triggers.Pending) -> Result[store.Outcome[(
+        TriggerSettlement, EventTail), TriggerBodyError], store.Error] waits {
         let input = make_event_input(scheduled_entry, declared, h, author, 0u64, b"", clone(
             triggers.argument(pending)))
         store.run(mut db, Some(s), (take input, store.copy_env(tables), store.copy_env(pending), n),

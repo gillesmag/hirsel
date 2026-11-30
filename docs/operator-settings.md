@@ -688,6 +688,12 @@ Platform binds this `u64` at in-process host startup. Defaults to 16 dial slots 
 
 Platform binds this `u64` at in-process host startup. Defaults to 65536 bytes per child supervisor. A positive allowance must fit one shard share. Child admission also charges the operated Place.
 
+<a id="trigger-retry-delay"></a>
+
+## `trigger_retry_delay`
+
+Runner binds this delay at Place registration. It defaults to 1000 milliseconds; zero refuses registration with `Bounds`. The running head waits this long on its monotonic clock before retrying the same transactional trigger. The delay does not change the trigger's durable due time.
+
 <a id="entry-schedule-history"></a>
 
 ## `entry.schedule.history`
