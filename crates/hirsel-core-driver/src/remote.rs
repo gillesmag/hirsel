@@ -16,6 +16,9 @@
 //! timeout: a failed request stops every request to it for the configured backoff, and a
 //! missing name is not asked for again until its negative cache entry expires. Uploads run on one
 //! background thread and are drained when the request concludes ([`Remote::finish_uploads`]).
+#[path = "portable_cache.rs"]
+pub mod portable;
+
 use super::signed::{self, Builder, Kind, Signed};
 use super::{Bare, Store};
 use crate::instances::{Location, Records};
@@ -105,9 +108,10 @@ impl Policy {
 }
 
 /// The signing key this host uploads with.
+#[derive(Clone)]
 struct Signer {
     pkcs8: Vec<u8>,
-    id: ContentHash,
+    builder: Builder,
 }
 
 /// What a remote failed or lacked, by URL, for every session of the process.
@@ -256,8 +260,10 @@ impl Remote {
                 let public = hirsel_core_net::key_wrap::ed25519_public(&pkcs8).map_err(|_| {
                     format!("{}: not a PKCS#8 Ed25519 key", Path::new(path).display())
                 })?;
-                let id = Builder::new(public).id;
-                Some(Signer { pkcs8, id })
+                Some(Signer {
+                    pkcs8,
+                    builder: Builder::new(public),
+                })
             }
             None => None,
         };
@@ -265,9 +271,11 @@ impl Remote {
             return Ok(None);
         }
         let url = config.url.trim_end_matches('/').to_owned();
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if portable::directory(&url).is_none()
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
             return Err(format!(
-                "cache.remote url `{url}` is not http:// or https://"
+                "cache.remote url `{url}` requires HTTP(S) or file:///absolute/path"
             ));
         }
         let agent = transport.agent().expect("online transport").clone();
@@ -407,10 +415,7 @@ impl Remote {
             let remote = Remote {
                 url: self.url.clone(),
                 trusted: Vec::new(),
-                signer: self.signer.as_ref().map(|s| Signer {
-                    pkcs8: s.pkcs8.clone(),
-                    id: s.id,
-                }),
+                signer: self.signer.clone(),
                 agent: self.agent.clone(),
                 policy: self.policy,
                 used: Mutex::new(BTreeSet::new()),
@@ -485,7 +490,7 @@ impl Remote {
     /// bounding the temporary file and the HTTP body in both directions.
     fn upload_side(&self, side: &Store, key: ContentHash) {
         let signer = self.signer.as_ref().expect("an uploading session");
-        if self.has(&record_path(signer.id, key)) {
+        if self.has(&record_path(signer.builder.id, key)) {
             return;
         }
         let (Ok(mut pack), mut index, mut records) = (side.temporary(), Vec::new(), Vec::new())
@@ -551,7 +556,7 @@ impl Remote {
         if !self.policy.allows_record(blobs.len(), payload.len() as u64) {
             return;
         }
-        let mut bytes = signed::unsigned(kind, key, signer.id, blobs, payload);
+        let mut bytes = signed::unsigned(kind, key, signer.builder.id, blobs, payload);
         let Ok(signature) = hirsel_core_net::key_wrap::sign(
             hirsel_core_net::key_wrap::SignAlg::Ed25519,
             &signer.pkcs8,
@@ -561,16 +566,27 @@ impl Remote {
             return;
         };
         bytes.extend(signature);
-        self.put(&record_path(signer.id, key), &bytes[..], bytes.len() as u64);
+        let name = record_path(signer.builder.id, key);
+        if let Some(dir) = portable::directory(&self.url) {
+            let _ = portable::write_file(&dir.join(name), &mut &bytes[..], bytes.len() as u64);
+        } else {
+            self.put(&name, &bytes[..], bytes.len() as u64);
+        }
     }
 
     fn put_blob(&self, address: ContentHash, file: &mut File, len: u64) -> bool {
         let path = blob_path(address);
+        if let Some(dir) = portable::directory(&self.url) {
+            return portable::write_file(&dir.join(path), file, len).is_ok();
+        }
         self.has(&path) || self.put(&path, ureq::SendBody::from_reader(&mut file.take(len)), len)
     }
 
     /// Whether the remote holds `path`.
     fn has(&self, path: &str) -> bool {
+        if let Some(dir) = portable::directory(&self.url) {
+            return dir.join(path).is_file();
+        }
         if self.down() {
             return false;
         }
@@ -636,6 +652,9 @@ impl Remote {
     }
 
     fn get_record(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(dir) = portable::directory(&self.url) {
+            return portable::read_record(&dir.join(path), self.policy.record_bytes).ok();
+        }
         let mut response = self.response(path)?;
         match response
             .body_mut()
@@ -658,6 +677,15 @@ impl Remote {
     }
 
     fn get_blob(&self, store: &Store, address: ContentHash, len: u64) -> io::Result<bool> {
+        if let Some(dir) = portable::directory(&self.url) {
+            let Ok(mut input) = portable::open_file(&dir.join(blob_path(address))) else {
+                return Ok(false);
+            };
+            return publish_blob(store, address, len, |out| {
+                Ok(input.metadata()?.len() == len
+                    && digest_copy(&mut input, out, len).map_err(BlobIo::into_io)? == Some(address))
+            });
+        }
         let Some(mut response) = self.response(&blob_path(address)) else {
             return Ok(false);
         };

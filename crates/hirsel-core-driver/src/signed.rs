@@ -49,6 +49,17 @@ pub(crate) enum Kind {
     Instance = 3,
 }
 
+impl Kind {
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            1 => Some(Self::Std),
+            2 => Some(Self::Object),
+            3 => Some(Self::Instance),
+            _ => None,
+        }
+    }
+}
+
 /// A builder key a user listed: its Ed25519 public key and its id.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Builder {
@@ -113,17 +124,30 @@ pub(crate) fn verify(
     key: ContentHash,
     listed: &[Builder],
 ) -> Option<Signed> {
-    let body = bytes.len().checked_sub(SIGNATURE)?;
-    let (unsigned, signature) = bytes.split_at(body);
-    if unsigned.len() < HEAD + 4
-        || &unsigned[..8] != MAGIC
-        || unsigned[8..12] != super::VERSION.to_le_bytes()
-        || unsigned[12] != kind as u8
-        || unsigned[13..45] != key.0
+    let (actual_kind, actual_key, record) = admit(bytes, listed)?;
+    (actual_kind == kind && actual_key == key).then_some(record)
+}
+
+/// The claimed identity, used to distinguish an unlisted builder from damage.
+pub(super) fn header(bytes: &[u8]) -> Option<(Kind, ContentHash, ContentHash)> {
+    if bytes.len() < HEAD + 4
+        || &bytes[..8] != MAGIC
+        || bytes[8..12] != super::VERSION.to_le_bytes()
     {
         return None;
     }
-    let signer = ContentHash(unsigned[45..77].try_into().unwrap());
+    Some((
+        Kind::from_tag(bytes[12])?,
+        ContentHash(bytes[13..45].try_into().ok()?),
+        ContentHash(bytes[45..77].try_into().ok()?),
+    ))
+}
+
+/// Verify a received envelope and return the lookup identity its builder signed.
+pub(super) fn admit(bytes: &[u8], listed: &[Builder]) -> Option<(Kind, ContentHash, Signed)> {
+    let body = bytes.len().checked_sub(SIGNATURE)?;
+    let (unsigned, signature) = bytes.split_at(body);
+    let (kind, key, signer) = header(unsigned)?;
     let builder = listed.iter().find(|builder| builder.id == signer)?;
     if !hirsel_core_net::verify_ed25519(&builder.public, &message(unsigned), signature) {
         return None;
@@ -145,11 +169,15 @@ pub(crate) fn verify(
     }
     let len = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).ok()?;
     let payload = take(len)?.to_vec();
-    rest.is_empty().then_some(Signed {
-        signer,
-        blobs,
-        payload,
-    })
+    rest.is_empty().then_some((
+        kind,
+        key,
+        Signed {
+            signer,
+            blobs,
+            payload,
+        },
+    ))
 }
 
 impl Store {

@@ -89,9 +89,20 @@ pub enum AuditOption {
 }
 
 #[derive(Clone, Debug)]
+pub enum CacheOption {
+    WorkingDirectory(String),
+    Target(String),
+    Release,
+    Backend(String),
+    Setting(String),
+    Json,
+    MaxBytes(String),
+}
+
+#[derive(Clone, Debug)]
 pub enum PrepareClosureOption {
     Output(String),
-    ClosureMaxBytes(String),
+    MaxBytes(String),
     ClosureMaxPackages(String),
 }
 

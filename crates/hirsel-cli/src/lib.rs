@@ -1,4 +1,5 @@
 //! Installed Hirsel commands and their resident, editor and dev servers.
+mod cache_cli;
 pub mod call;
 pub mod cli_tools;
 mod coverage;

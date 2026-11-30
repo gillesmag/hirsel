@@ -169,6 +169,14 @@ commands! {
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
+    "cache", "cache <info|export|import>", "Inspect or transfer signed compilation records.";
+        Simple(NoOption), Namespace: HELP;
+    "cache info", "cache info --json [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the portable cache directory, signer and trusted builders.";
+        Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
+    "cache export", "cache export FILE --max-bytes N", "Export this job's signed compilation records.";
+        Cache(CacheOption), One: HELP, MaxBytes as Once;
+    "cache import", "cache import FILE --max-bytes N", "Verify a bundle and publish a fresh file cache.";
+        Cache(CacheOption), One: HELP, MaxBytes as Once;
     "vendor", "vendor [DIR] --output STORE [--package-store CACHE]", "Copy the locked workspace's published libraries into a repository-local store.";
         Compiler(CompilerOption), One: PackageStore, Output, HELP;
     "add", "add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
@@ -190,7 +198,7 @@ commands! {
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";
-        PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, ClosureMaxBytes as Once, ClosureMaxPackages as Once;
+        PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, MaxBytes as Once, ClosureMaxPackages as Once;
     "compute", "compute <parity>", "Check freestanding compute exports.";
         Simple(NoOption), Namespace: HELP;
     "compute parity", "compute parity [package-dir] [--export DEFINITION]... (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";

@@ -422,6 +422,69 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   [`host.remote.read_s`](../launch-settings.md#host-remote-read-s) bounds each read. The request binds these settings
   before connecting. A scoped `--set KEY=VALUE` supplies a field omitted in the file.
 
+#### Portable compilation cache
+
+A CI job can set the private user configuration's `cache.url` to
+`file:///absolute/path` under a job-private parent directory. The build reads
+and publishes the same signed records and blobs there as at an HTTP endpoint.
+A frozen request skips both endpoints.
+
+`hirsel cache info --json` reports the file endpoint location, bundle format,
+signed-record version, compiler identity, host, record kinds, transfer limits,
+trusted builder IDs and export builder ID. `can_import` requires a configured
+file endpoint and at least one trusted Ed25519 builder. `can_export` requires
+a file endpoint and a builder signing key. The release and catalog keys have
+separate roles.
+
+After a successful trusted build, `hirsel cache export FILE --max-bytes N`
+writes a new bundle containing only that job signer's verified envelopes and
+the blobs they name. Start the build with a private endpoint scoped to data
+the cache's readers may receive. On a fresh runner, `hirsel cache import FILE
+--max-bytes N` validates the entire bundle in private staging and publishes
+it at the configured, previously absent endpoint. Each command prints the
+number of transferred records as JSON. A missing signing or trust prerequisite,
+an empty bundle, an existing destination, or a bound exceeded refuses the
+transfer. Builds check the current builder policy and requested compilation key
+again on use.
+
+The bundle starts with the eight ASCII bytes `HBCACHE1`. A little-endian
+u64 gives each signed envelope's byte length. The envelope is followed by
+the exact bytes of its blobs in signed inventory order. A zero length ends
+the bundle. Import rejects duplicate (builder, key) pairs, trailing bytes,
+unknown kinds, or a signature, size or SHA-256 mismatch. The complete file
+must fit the caller's byte limit. The configured record, blob and per-record
+work limits apply in both directions.
+
+Use the `export_key` returned by `hirsel -C DIR cache info --json` verbatim
+as the Actions cache key. The command discovers the workspace containing DIR.
+It returns null when the workspace, its lock, or builder identity is absent.
+The lowercase SHA-256 digest binds the bundle format, signed-record version,
+sorted builder IDs (trusted keys plus the export signer), compiler identity,
+host triple, installed receipt's archive SHA-256 (null for a local compiler),
+sorted target set, build-settings fingerprint, and SHA-256 of the exact
+workspace lock bytes. The default target is the host. Pass repeatable
+`--target TRIPLE`, `--backend ENGINE`, `--release` and build `--set KEY=VALUE`
+choices to describe the job. Settings cover the backend, release mode,
+root limit, stack reservation, Place allowance and recording, including
+the workspace members' declared launch settings. An ordinary source edit
+with unchanged lock and settings preserves the lookup key. The signed
+record's compilation key still decides each hit.
+
+| Cache import exit | Meaning |
+|---|---|
+| 0 | All records passed admission. |
+| 66 | The requested bundle file is missing. Treat this as a cache miss. |
+| 75 | The complete file or an individual transfer exceeds its configured byte bound. |
+| 65 | Bundle framing, record kind, signature, inventory or blob digest failed verification. |
+| 77 | A record names a builder outside the current trust list. |
+| 78 | The file endpoint or trusted builder required for import is absent. |
+| 2 | An argument, filesystem operation or other configuration failed. |
+
+Transfer package
+dependencies separately with `hirsel vendor DIR --output STORE` over the
+selected workspace lock and use that closure as the package store. Skip
+dependency caching when the workspace has no lock.
+
 Native binaries from both backends include `.eh_frame` unwind
 information. Native builds write detached DWARF alongside the executable.
 `--debug-lines on` also embeds DWARF. Failure positions are available in

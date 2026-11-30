@@ -32,7 +32,7 @@ pub(super) fn prepare_closure(
     for option in request.options {
         match option {
             PrepareClosureOption::Output(path) => output = Some(path),
-            PrepareClosureOption::ClosureMaxBytes(value) => {
+            PrepareClosureOption::MaxBytes(value) => {
                 bytes = Some(limit(&value, "--max-bytes", ARCHIVE_LIMIT)?);
             }
             PrepareClosureOption::ClosureMaxPackages(value) => {

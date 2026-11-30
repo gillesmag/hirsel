@@ -61,6 +61,13 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             .unwrap_or(args.len());
         args[..end].rotate_left(1);
     }
+    if let [flag, _, namespace, command, ..] = args.as_slice()
+        && flag == "-C"
+        && namespace == "cache"
+        && command == "info"
+    {
+        args.rotate_left(2);
+    }
     let parsed = hirsel_cli_args::parse_detailed(args.iter().cloned());
     let action = match parsed {
         Ok(action) => action,
@@ -169,6 +176,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(crate::package_update::run(request)?))
         }
         Invocation::Audit(request) => conclude(Outcome::Exit(crate::package_audit::run(request)?)),
+        Invocation::Cache(request) => conclude(Outcome::Exit(crate::cache_cli::run(request)?)),
         Invocation::PrepareClosure(request) => {
             super::packages::prepare_closure(request)?;
             conclude(Outcome::Exit(0))

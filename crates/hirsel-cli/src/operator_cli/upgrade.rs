@@ -25,7 +25,7 @@ impl Mode {
     }
 }
 
-fn resolve_install(query_managers: bool) -> Result<Install, Failure> {
+pub(crate) fn resolve_install(query_managers: bool) -> Result<Install, Failure> {
     let executable = hirsel_host_tools::compiler_executable().map_err(|error| {
         if error.kind() == std::io::ErrorKind::Unsupported {
             Failure::input("installation", error.to_string())
