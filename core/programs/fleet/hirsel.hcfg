@@ -5,6 +5,7 @@ pkg_v1.Package(
     sources: [
         ("roster_store.hirsel", "host_links"),
         ("links.hirsel", "host_links"),
+        ("compute_links.hirsel", "host_links"),
         ("host_health.hirsel", "host_links"),
         ("peer_rpc.hirsel", "host_links"),
         ("directory_place.hirsel", "directory"),

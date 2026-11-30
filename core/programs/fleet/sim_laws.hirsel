@@ -6,6 +6,49 @@
 //   - Lost head write (H) reply before CLAIM (settled read-only via HeadView + ORIGIN).
 //   - Sieve stale-controller laws and scoped takeover barrier under clock pause.
 //   - Acto desired-state edit laws (mid-move edits, rollbacks, stale edits, freeze, crash/restart).
+/// bug: Round up a subpacket cap, truncate the ingress share early, or admit a link using only the sender's rates.
+/// oracle: With a 50 ms slack and 63 incoming peers, one 1200 byte packet needs 24,192,000 ingress bits/s. At 32 s, 63 * 2000 + 62 bits/s yields 4001 bytes, not 4000.
+@test
+fn compute_rate_refusal() -> Result[(), ()] {
+    let mut rows = fleet_kernel.roster.empty()
+    let addr = fleet_kernel.roster.listen_addr(std.net.localhost(9000))
+    let mut a = result.unwrap(fleet_kernel.roster.enroll(mut rows, 0, fleet_kernel.roster.spki(
+        [1u8; 32]), addr, Some(1000000000), Some(24192000)))
+    let mut b = result.unwrap(fleet_kernel.roster.enroll(mut rows, 1, fleet_kernel.roster.spki(
+        [2u8; 32]), addr, Some(1000000000), Some(24192000)))
+    let policy = result.unwrap(host_links.bind_compute_transport(
+        host_links.compute_transport_defaults()))
+    if result.unwrap(host_links.compute_link_budget(policy, a, b, 1200)) != (1200, 1200) {
+        fail("the exact full-packet boundary was not admitted")
+    }
+    b.compute_ingress_bps = Some(24191999)
+    if let Error(BelowPacket) = host_links.compute_link_budget(policy, a, b, 1200) {
+        ()
+    } else {
+        fail("rounded a subpacket burst up to a full packet")
+    }
+    if let Error(BelowPacket) = host_links.compute_link_budget(policy, b, a, 1200) {
+        ()
+    } else {
+        fail("admitted a bidirectional link whose reverse path cannot send a packet")
+    }
+    b.compute_ingress_bps = None
+    if let Error(MissingRate) = host_links.compute_link_budget(policy, a, b, 1200) {
+        ()
+    } else {
+        fail("supplied an undeclared rate")
+    }
+    b.compute_ingress_bps = Some(126062)
+    a.compute_ingress_bps = Some(126062)
+    let mut settings = host_links.compute_transport_defaults()
+    settings.control_slack_ms = Some(32000)
+    let rational = result.unwrap(host_links.bind_compute_transport(settings))
+    if result.unwrap(host_links.compute_link_budget(rational, a, b, 1200)) != (4001, 4001) {
+        fail("discarded the fraction of the receiver's share before applying slack")
+    }
+    Ok(())
+}
+
 type SimClockDriver: send {
     clocks: std.sim.world.Clocks,
     tasks: Tasks

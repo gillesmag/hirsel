@@ -330,6 +330,8 @@ def transport_references():
          "at relay creation"),
         ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
          "when opening host links"),
+        ("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
+         "host.compute.transport", "Compute", "when opening host links"),
     ))
 
 

@@ -1,4 +1,5 @@
 hirsel.laws 1
+hirsel.ai/fleet@1/laws/compute_rate_refusal src=4fd74b49a2c590b8 sig=9a6895bf5efd9ba1 run=5ffc56bae06a36d7 bug=993b379147b0b0db oracle=5f9469b9cace75c8 rows=pending
 hirsel.ai/fleet@1/laws/directory_claim_reserves_without_granting_time src=cf25f8802d6101d0 sig=67b0893600bc68e3 run=5ffc56bae06a36d7 bug=73c603ec1ce0bb71 oracle=6fba169929d9af22 rows=pending
 hirsel.ai/fleet@1/laws/directory_epoch_does_not_wrap src=1b92f744f4bd5b42 sig=d04c5040afbb2fb6 run=5ffc56bae06a36d7 bug=f356e8db1dd71ad6 oracle=f1d9aa4add7e70cb rows=pending
 hirsel.ai/fleet@1/laws/directory_quarantine_renewal_preserves_exclusion_on_release src=a4c5c701549947f9 sig=31480ec643554a3c run=5ffc56bae06a36d7 bug=64b322d55f4f2814 oracle=d4a61f44a48a8fe8 rows=pending

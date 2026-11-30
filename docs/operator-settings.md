@@ -1779,3 +1779,57 @@ Fleet binds this `quic.RetryPolicy` when opening host links. Defaults to Above h
 ## `host.fleet.transport.max_mtu`
 
 Fleet binds this `u16` when opening host links. Defaults to 1,280 bytes. A value outside QUIC's 1,200 through 65,527 bytes refuses with Mtu.
+
+<a id="host-compute-transport-control-slack-ms"></a>
+
+## `host.compute.transport.control_slack_ms`
+
+Compute binds this `u32` when opening host links. Defaults to 50 milliseconds. A nonzero u32 sets the slack split between the uplink and downlink.
+
+<a id="host-compute-transport-send-bytes"></a>
+
+## `host.compute.transport.send_bytes`
+
+Compute binds this `u64` when opening host links. Defaults to 1 MiB per link. Frames that cannot fit the send budget are refused whole.
+
+<a id="host-compute-transport-streams"></a>
+
+## `host.compute.transport.streams`
+
+Compute binds this `u32` when opening host links. Defaults to 256 bidirectional streams per link. Compute grants no unidirectional streams.
+
+<a id="host-compute-transport-frame-bytes"></a>
+
+## `host.compute.transport.frame_bytes`
+
+Compute binds this `u32` when opening host links. Defaults to 64 KiB. A larger message is refused on send and resets its stream on receive.
+
+<a id="host-compute-transport-stream-window"></a>
+
+## `host.compute.transport.stream_window`
+
+Compute binds this `u64` when opening host links. Defaults to 256 KiB of receive credit per stream. Credit advances as frames are consumed.
+
+<a id="host-compute-transport-link-window"></a>
+
+## `host.compute.transport.link_window`
+
+Compute binds this `u64` when opening host links. Defaults to 1 MiB of receive credit per link. Credit advances as frames are consumed.
+
+<a id="host-compute-transport-max-idle-ms"></a>
+
+## `host.compute.transport.max_idle_ms`
+
+Compute binds this `u32` when opening host links. Defaults to 5,000 milliseconds. A nonzero u32 bounds QUIC idle time. Zero refuses with IdleTime.
+
+<a id="host-compute-transport-max-gaps"></a>
+
+## `host.compute.transport.max_gaps`
+
+Compute binds this `u16` when opening host links. Defaults to 8 disjoint gaps. The QUIC stream policy accepts any u16.
+
+<a id="host-compute-transport-congestion-controller"></a>
+
+## `host.compute.transport.congestion_controller`
+
+Compute binds this `quic.Controller` when opening host links. Defaults to Cubic. NewReno is also supported. Other cases refuse decoding.

@@ -1,0 +1,114 @@
+pub type ComputeTransportSettings {
+    /// Defaults to 50 milliseconds. A nonzero u32 sets the slack split between the uplink and downlink.
+    control_slack_ms: Option[u32],
+    /// Defaults to 1 MiB per link. Frames that cannot fit the send budget are refused whole.
+    send_bytes: Option[u64],
+    /// Defaults to 256 bidirectional streams per link. Compute grants no unidirectional streams.
+    streams: Option[u32],
+    /// Defaults to 64 KiB. A larger message is refused on send and resets its stream on receive.
+    frame_bytes: Option[u32],
+    /// Defaults to 256 KiB of receive credit per stream. Credit advances as frames are consumed.
+    stream_window: Option[u64],
+    /// Defaults to 1 MiB of receive credit per link. Credit advances as frames are consumed.
+    link_window: Option[u64],
+    /// Defaults to 5,000 milliseconds. A nonzero u32 bounds QUIC idle time. Zero refuses with IdleTime.
+    max_idle_ms: Option[u32],
+    /// Defaults to 8 disjoint gaps. The QUIC stream policy accepts any u16.
+    max_gaps: Option[u16],
+    /// Defaults to Cubic. NewReno is also supported. Other cases refuse decoding.
+    congestion_controller: Option[quic.Controller],
+}
+
+pub type ComputeTransportPolicy {
+    control_slack_ms: u32,
+    send_bytes: u64,
+    streams: u64,
+    frame_bytes: u32,
+    stream_window: u64,
+    link_window: u64,
+    max_idle_ms: u32,
+    flow: quic.FlowPolicy,
+}
+
+pub fn compute_transport_defaults() -> ComputeTransportSettings {
+    ComputeTransportSettings(control_slack_ms: None, send_bytes: None, streams: None,
+        frame_bytes: None, stream_window: None, link_window: None, max_idle_ms: None,
+        max_gaps: None, congestion_controller: None)
+}
+
+pub fn read_compute_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[
+    ComputeTransportSettings, std.data.Report] {
+    let witness: std.data.Witness[ComputeTransportSettings] = std.data.witness("host_compute")
+    std.data.decode(witness, input, limits)
+}
+
+pub type ComputeTransportError = ControlSlack | IdleTime | Transport(quic.QuicError)
+
+pub fn bind_compute_transport(cfg: ComputeTransportSettings) -> Result[ComputeTransportPolicy,
+    ComputeTransportError] {
+    let control_slack_ms = transport_setting(cfg.control_slack_ms, 50u32)
+    if control_slack_ms == 0 {
+        return Error(ControlSlack)
+    }
+    let max_idle_ms = transport_setting(cfg.max_idle_ms, 5000u32)
+    if max_idle_ms == 0 {
+        return Error(IdleTime)
+    }
+    let stream_window = transport_setting(cfg.stream_window, 256u64 * 1024)
+    let link_window = transport_setting(cfg.link_window, 1024u64 * 1024)
+    let flow = quic.bind_flow(quic.FlowSettings(max_gaps: Some(transport_setting(cfg.max_gaps,
+        8u16)), congestion_controller: cfg.congestion_controller))
+    let _ = quic.receive_backing_bytes(link_window, stream_window, flow) ?=> |e| Transport(e)
+    Ok(ComputeTransportPolicy(control_slack_ms, send_bytes: transport_setting(cfg.send_bytes,
+        1024u64 * 1024), streams: int.widen(transport_setting(cfg.streams, 256u32)),
+        frame_bytes: transport_setting(cfg.frame_bytes, 64u32 * 1024), stream_window, link_window,
+        max_idle_ms, flow))
+}
+
+pub type ComputeRateRefusal: key = MissingRate | BelowPacket | BurstRange
+
+// For u32 milliseconds and the fixed roster width, the remainder product fits u64.
+fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusal] {
+    let Some(whole) = int.checked_mul(ms, bps / divisor) else {
+        return Error(BurstRange)
+    }
+    let Some(total) = int.checked_add(whole, ms * (bps % divisor) / divisor) else {
+        return Error(BurstRange)
+    }
+    Ok(total)
+}
+
+fn compute_burst(slack_ms: u32, egress: u64, ingress: u64) -> Result[u64, ComputeRateRefusal] {
+    let peers = fleet_kernel.advisory.MAX_ADVISORY_ENTRIES - 1
+    let ms: u64 = int.widen(slack_ms)
+    // Divide the ingress share only in the final quotient so the cap has one floor.
+    if egress <= ingress / peers {
+        scaled_rate(ms, egress, 16000)
+    } else {
+        scaled_rate(ms, ingress, 16000 * peers)
+    }
+}
+
+/// A bidirectional Compute link needs a full packet of room in both directions.
+/// Return the local and peer burst caps respectively, or the reason to refuse the link.
+pub fn compute_link_budget(policy: ComputeTransportPolicy, local: fleet_kernel.roster.Member,
+    peer: fleet_kernel.roster.Member, packet_bytes: u16) -> Result[(u64, u64), ComputeRateRefusal] {
+    let Some(egress) = local.compute_egress_bps else {
+        return Error(MissingRate)
+    }
+    let Some(ingress) = local.compute_ingress_bps else {
+        return Error(MissingRate)
+    }
+    let Some(peer_egress) = peer.compute_egress_bps else {
+        return Error(MissingRate)
+    }
+    let Some(peer_ingress) = peer.compute_ingress_bps else {
+        return Error(MissingRate)
+    }
+    let send = compute_burst(policy.control_slack_ms, egress, peer_ingress)?
+    let receive = compute_burst(policy.control_slack_ms, peer_egress, ingress)?
+    if order.min(send, receive) < int.widen(packet_bytes) {
+        return Error(BelowPacket)
+    }
+    Ok((send, receive))
+}
