@@ -402,42 +402,24 @@ fn l43_vendor_frozen_clone_and_exact_inventory() {
     assert_eq!(fs::read(law.path("repo/vendor/keep")).unwrap(), b"keep");
     fs::remove_file(law.path("repo/vendor/keep")).unwrap();
 
-    // Transfer a tagged Git tree, without requiring a configured commit author.
-    let git = |dir: &str, args: &[&str]| {
-        let output = Command::new("git")
-            .current_dir(law.path(dir))
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git("repo", &["init", "-q"]);
-    git("repo", &["add", "."]);
-    let tree = git("repo", &["write-tree"]);
-    git("repo", &["update-ref", "refs/tags/workspace", tree.trim()]);
+    // Transfer the checkout as a fresh clone sees it: the same regular files at
+    // new paths with new mtimes, and no directory that holds no file.
+    fn transfer(from: &std::path::Path, to: &std::path::Path) {
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            let target = to.join(entry.file_name());
+            if kind.is_dir() {
+                transfer(&entry.path(), &target);
+            } else {
+                assert!(kind.is_file(), "{}", entry.path().display());
+                fs::create_dir_all(to).unwrap();
+                fs::write(&target, fs::read(entry.path()).unwrap()).unwrap();
+            }
+        }
+    }
     let clone = PackageLaw::new();
-    git(
-        ".",
-        &[
-            "clone",
-            "--no-local",
-            "--no-checkout",
-            "repo",
-            clone.path("repo").to_str().unwrap(),
-        ],
-    );
-    git(
-        ".",
-        &[
-            "-C",
-            clone.path("repo").to_str().unwrap(),
-            "checkout",
-            "workspace",
-            "--",
-            ".",
-        ],
-    );
+    transfer(&law.path("repo"), &clone.path("repo"));
     drop(law);
     let request = clone.command(&["check", "repo/app", "--frozen"], "repo/vendor");
     let mut offline =
