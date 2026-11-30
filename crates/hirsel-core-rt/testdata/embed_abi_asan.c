@@ -16,6 +16,9 @@ extern void embed_abi_fixture_wait_for_stop(void);
 extern void embed_abi_fixture_release_peer(void);
 extern void embed_abi_fixture_set_mode(int32_t);
 extern void embed_abi_fixture_manifest_fp(uint8_t *);
+/* Apple gate Pipe controls (`embed-gate`), linked through the fixture's gate runtime. */
+typedef struct { uint64_t charge, held, peak; } gate_bytes;
+extern hirsel_status hirsel_embed_gate_bytes(uint64_t, uint64_t, uint32_t, gate_bytes *);
 typedef struct { pthread_barrier_t *barrier; hirsel_session session; } thread_arg;
 static void *sender(void *ptr) {
     thread_arg *arg = ptr;
@@ -236,6 +239,40 @@ static void protocol_cases(hirsel_embed_config *config, hirsel_buffer *info) {
         assert(read_word(info->ptr) == (mode == 1 ? HIRSEL_END_RUN_STOP : HIRSEL_END_STOPPED));
     }
 }
+/* A host that reads slowly must not make the I/O thread hold more than the pipe's charge:
+ * two maximum frames echo back while the first stays staged and unread. */
+static void slow_reader_bound(hirsel_embed_config *config, hirsel_buffer *info) {
+    hirsel_runtime runtime;
+    hirsel_session session;
+    uint64_t maximum, seq = 0;
+    uint32_t flags;
+    gate_bytes bytes;
+    embed_abi_fixture_set_mode(0);
+    assert(hirsel_embed_v2_start(config, &runtime, info) == HIRSEL_OK);
+    assert(hirsel_embed_v2_dial(runtime, &maximum, &session) == HIRSEL_OK);
+    uint8_t *frame = malloc(maximum);
+    assert(frame);
+    for (int i = 0; i < 2; ++i) {
+        memset(frame, 'a' + i, maximum);
+        hirsel_status status;
+        while ((status = hirsel_embed_v2_send(session, (hirsel_bytes){frame, maximum})) == HIRSEL_AGAIN) {
+            assert(hirsel_embed_v2_wait(session, HIRSEL_READY_SEND, seq, 5000, &seq, &flags) == HIRSEL_OK);
+        }
+        assert(status == HIRSEL_OK);
+    }
+    for (int i = 0; i < 2; ++i) {
+        hirsel_buffer echo = {frame, maximum, 0};
+        assert(receive(session, &echo) == HIRSEL_OK && echo.len == maximum);
+        assert(frame[0] == 'a' + i && frame[maximum - 1] == 'a' + i);
+    }
+    free(frame);
+    assert(hirsel_embed_gate_bytes(session.generation, session.session, 0, &bytes) == HIRSEL_OK);
+    /* The staged echo alone is a maximum frame; the charge is the documented ceiling. */
+    assert(bytes.peak >= maximum && bytes.peak <= bytes.charge);
+    assert(hirsel_embed_v2_hangup(session) == HIRSEL_OK);
+    assert(hirsel_embed_v2_stop(runtime, info) == HIRSEL_OK);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     embed_abi_fixture_init();
@@ -277,5 +314,6 @@ int main(int argc, char **argv) {
         assert(hirsel_embed_v2_recv(s,&report)==HIRSEL_STOPPED);
     }
     protocol_cases(&config, &report);
+    slow_reader_bound(&config, &report);
     puts("EMBED_ABI_ASAN_OK");
 }

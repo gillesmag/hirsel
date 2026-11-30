@@ -411,8 +411,10 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
     slots = archive_slots(READS) if slots is None else slots
     deps = declared_deps(package, packages)
     rules = []
-    for slot in [*slots.values(), {"buck_suffix": "-allocation-count",
-                                  "features": ["standalone", "allocation-count"]}]:
+    # Test-only variants: allocation counting, and the embed slot with the Apple gate's
+    # Pipe controls. Neither ships.
+    tests = {"-allocation-count": ["standalone", "allocation-count"], "-embed-gate": ["embed-gate"]}
+    for slot in [*slots.values(), *({"buck_suffix": s, "features": f} for s, f in tests.items())]:
         suffix = slot['buck_suffix']
         standalone = '-standalone' if 'standalone' in slot['features'] else ''
         library = f'{name}{standalone}{suffix}'
@@ -422,7 +424,8 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
             rules.append(native_host(call, Raw, library, slot['features'], fixture_deps))
             library += '-native-host'
         rules.append(call('hirsel_core_runtime_archives', name=f'{name}{suffix}-archives',
-                          library=f'//:{library}', archive_name=archive, host_bundle=suffix != '-allocation-count'))
+                          library=f'//:{library}', archive_name=archive,
+                          host_bundle=suffix not in tests, shipped=suffix not in tests))
     return '\n'.join(rules)
 
 

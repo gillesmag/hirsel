@@ -2,6 +2,7 @@
 """Export one Swift package consumed by Mac CI."""
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -69,6 +70,8 @@ def export(compiler, package, output):
             [compiler, "sdk", "swift", app, "--libraries", libraries,
              "--store", workspace / "compiler-store", '--set', 'build.root_limit=1073741824',
              "-o", output / package],
+            # A scratch package cache: build actions have no HOME.
+            env={**os.environ, "XDG_CACHE_HOME": str(workspace / "cache")},
             check=True,
         )
     kernel, = output.glob("hirsel-client-*")

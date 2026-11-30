@@ -1,6 +1,7 @@
 import Foundation
 import HirselCore
 import HirselLive
+import os
 
 public enum EmbedError: Error, Sendable {
     case status(UInt32, String)
@@ -23,6 +24,8 @@ public struct EmbedSettings: Sendable {
 public final class EmbeddedPlace: Sendable {
     let handle: hirsel_runtime
     private let configuration: PlaceConfiguration
+    /// True once `stop()` has ended this generation; `deinit` stops only a running one.
+    private let ended = OSAllocatedUnfairLock(initialState: false)
 
     private init(_ runtime: hirsel_runtime, _ nPlace: UInt64) {
         handle = runtime
@@ -106,9 +109,13 @@ public final class EmbeddedPlace: Sendable {
             }
             if status == HIRSEL_TOO_SMALL { data = Data(count: used); continue }
             guard status == HIRSEL_OK else { throw EmbedError.status(status.rawValue, "stop") }
+            ended.withLock { $0 = true }
             return data.prefix(used)
         }
     }
 
-    deinit { _ = try? stop() }
+    deinit {
+        guard !ended.withLock({ $0 }) else { return }
+        do { try stop() } catch { preconditionFailure("releasing a running EmbeddedPlace failed to stop it: \(error)") }
+    }
 }

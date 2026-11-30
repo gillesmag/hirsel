@@ -186,6 +186,9 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_core_runtime_archives", name="hirsel-core-rt-ios-embed-archives",
                             library="//:hirsel-core-rt-embed", archive_name="libhirsel_core_rt.a",
                             embed=True))
+    out.append("\n" + call("hirsel_core_runtime_archives", name="hirsel-core-rt-ios-embed-gate-archives",
+                            library="//:hirsel-core-rt-embed-gate", archive_name="libhirsel_core_rt.a",
+                            embed=True, shipped=False))
     out.append("\n" + call("hirsel_ios_gate_inputs", name="ios-gate-inputs",
                             script="tools/ci/ios_gate/export.py",
                             sources=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/**", '

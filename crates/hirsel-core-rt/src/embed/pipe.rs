@@ -67,6 +67,8 @@ pub(super) struct Pipe {
     state: Mutex<State>,
     cv: Condvar,
     _charge: PipeLease,
+    #[cfg(feature = "embed-gate")]
+    pub gate: super::gate::PipeGate,
 }
 
 impl Pipe {
@@ -83,6 +85,8 @@ impl Pipe {
             }),
             cv: Condvar::new(),
             _charge: charge,
+            #[cfg(feature = "embed-gate")]
+            gate: Default::default(),
         }
     }
 
@@ -163,7 +167,31 @@ impl Pipe {
             }
             return status;
         }
-        state.end.as_ref().map_or(HIRSEL_AGAIN, |end| end.copy(out))
+        let status = state.end.as_ref().map_or(HIRSEL_AGAIN, |end| end.copy(out));
+        #[cfg(feature = "embed-gate")]
+        if status == HIRSEL_AGAIN && self.gate.take_pause() {
+            let seq = state.seq;
+            drop(self.cv.wait_while(state, |s| s.seq == seq).unwrap());
+        }
+        status
+    }
+
+    /// Whether the gate holds this session's reads from the Place.
+    pub fn reads_closed(&self) -> bool {
+        #[cfg(feature = "embed-gate")]
+        return self.gate.reads_closed();
+        #[cfg(not(feature = "embed-gate"))]
+        false
+    }
+
+    #[cfg(feature = "embed-gate")]
+    pub fn staged_capacity(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap()
+            .head
+            .as_ref()
+            .map_or(0, |h| h.capacity() as u64)
     }
 
     pub fn wait(&self, after: u64, interests: u32, ms: u32) -> (HirselStatus, u64, u32) {

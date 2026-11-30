@@ -65,6 +65,12 @@ impl Decoder {
         }
     }
 
+    /// Gate: bytes the decoder holds by allocation capacity.
+    #[cfg(feature = "embed-gate")]
+    pub fn held(&self) -> usize {
+        self.message.capacity() + self.control.capacity()
+    }
+
     pub fn next(&mut self, input: &mut &[u8]) -> Result<Option<Event>, u16> {
         while !input.is_empty() {
             if self.remaining == 0 {

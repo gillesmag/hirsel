@@ -38,6 +38,11 @@ impl PipeAccount {
         }))
     }
 
+    #[cfg(feature = "embed-gate")]
+    pub fn charge(&self) -> u64 {
+        self.charge
+    }
+
     pub fn reserve(self: &Arc<Self>) -> Option<PipeLease> {
         self.available
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {

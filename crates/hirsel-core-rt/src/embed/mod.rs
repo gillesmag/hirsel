@@ -2,6 +2,8 @@
 pub mod abi;
 pub mod account;
 pub mod dial;
+#[cfg(feature = "embed-gate")]
+pub mod gate;
 pub mod grants;
 pub mod launch;
 pub(crate) mod measure;

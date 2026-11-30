@@ -68,11 +68,32 @@ impl Drop for OwnedClient {
 
 /// Commands sent from host threads into the generation's transport I/O thread.
 pub(crate) enum TransportCmd {
-    Dial { session: u64, pipe: Arc<Pipe> },
-    SendBytes { session: u64, bytes: Vec<u8> },
-    ResumeRead { session: u64 },
-    CloseSession { session: u64 },
+    Dial {
+        session: u64,
+        pipe: Arc<Pipe>,
+    },
+    SendBytes {
+        session: u64,
+        bytes: Vec<u8>,
+    },
+    ResumeRead {
+        session: u64,
+    },
+    CloseSession {
+        session: u64,
+    },
     Shutdown,
+    /// Gate: drive a session whose reads the gate reopened.
+    #[cfg(feature = "embed-gate")]
+    Drive {
+        session: u64,
+    },
+    /// Gate: decode these bytes as if the Place had sent them.
+    #[cfg(feature = "embed-gate")]
+    Inject {
+        session: u64,
+        bytes: Vec<u8>,
+    },
 }
 
 struct SessionIo {
@@ -317,6 +338,31 @@ fn run_io_loop(
                 TransportCmd::ResumeRead { session } => {
                     if let Some(sio) = sessions.get_mut(&session) {
                         sio.read_paused = false;
+                        drive(
+                            &mut unit,
+                            session,
+                            sio,
+                            &mut send_to_session,
+                            &mut pending_takes,
+                        );
+                    }
+                }
+                #[cfg(feature = "embed-gate")]
+                TransportCmd::Drive { session } => {
+                    if let Some(sio) = sessions.get_mut(&session) {
+                        drive(
+                            &mut unit,
+                            session,
+                            sio,
+                            &mut send_to_session,
+                            &mut pending_takes,
+                        );
+                    }
+                }
+                #[cfg(feature = "embed-gate")]
+                TransportCmd::Inject { session, bytes } => {
+                    if let Some(sio) = sessions.get_mut(&session) {
+                        sio.remainder.extend_from_slice(&bytes);
                         drive(
                             &mut unit,
                             session,
@@ -639,12 +685,30 @@ fn drive(
     sends: &mut HashMap<u32, u64>,
     pending_takes: &mut VecDeque<(Took, usize)>,
 ) {
+    step(unit, sid, sio, sends, pending_takes);
+    #[cfg(feature = "embed-gate")]
+    {
+        let outbound: usize = sio.outbound.iter().map(|o| o.bytes.capacity()).sum();
+        let held = sio.remainder.capacity() + sio.decoder.held() + outbound;
+        sio.pipe
+            .gate
+            .observe(held as u64 + sio.pipe.staged_capacity());
+    }
+}
+
+fn step(
+    unit: &mut UnitCtx,
+    sid: u64,
+    sio: &mut SessionIo,
+    sends: &mut HashMap<u32, u64>,
+    pending_takes: &mut VecDeque<(Took, usize)>,
+) {
     if !sio.accepted || sio.terminal {
         return;
     }
     loop {
         pump_outbound(unit, sid, sio, sends, pending_takes);
-        if sio.read_paused || sio.pong_pending || sio.terminal {
+        if sio.read_paused || sio.pong_pending || sio.terminal || sio.pipe.reads_closed() {
             return;
         }
         if sio.cursor == sio.remainder.len() {

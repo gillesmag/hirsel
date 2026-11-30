@@ -19,6 +19,8 @@ standalone = ["hirsel-rt-kernel/standalone"]
 record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record"]
 prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof", "hirsel-rt-contained/prof"]
 testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
+# Frame Pipe controls for the Apple qualification gate archives only (embed/gate.rs).
+embed-gate = []
 memcheck = ["hirsel-rt-kernel/memcheck"]
 charge-observation = ["hirsel-rt-kernel/charge-observation"]
 allocation-count = ["hirsel-rt-kernel/allocation-count"]

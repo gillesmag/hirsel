@@ -509,7 +509,11 @@ Invalid UTF-8 in the reason gives 1007. End of stream without a Close carries
 respectively. A decoder allocation failure gives 1011. A host-side masking
 allocation failure reports HOST_MEMORY without consuming the outbound slot.
 The host client maps a refused handshake to transport loss 1006 and preserves
-the code from a peer Close.
+the code from a peer Close. A Place Runner's own Closes reach the host as PEER:
+1012 when the Runner retires the wire, as on a generation switch, and 1013
+when it refuses work for overload: an exhausted pool, an underfunded bind or
+a credit overrun. A Place failure ends every
+session with PLACE_FAILED, code 0 and the failure's diagnostic as text.
 
 **Durability and recovery.** A transact outcome released by the Place for a
 committed operation implies the Store has made that commit and its predecessors
@@ -623,7 +627,12 @@ uses the same `submit`, `next`, `release` and `close` operations with either
 transport. A bounded pull publishes a whole unit or returns its required budget.
 An intent's Fate and changes in the same batch become visible together.
 Detachment and cancellation are client operations. The C runtime holds no Swift
-continuation or callback context.
+continuation or callback context. Cancelling a task parked in a local transport
+receive resumes it at once with `CancellationError`; the connection stays open and
+an arriving frame stays staged for the next receive. One reader drives the pipe for
+all parked receives and holds no reference to the transport, so releasing the
+transport hangs up and ends it. Releasing an `EmbeddedPlace` stops its generation
+unless an earlier stop succeeded; a failing stop there is a precondition failure.
 
 **Where it lives.** The header, the generator, the XCFramework assembly and the
 `Package.swift` generation live in the Hirsel repository, in the driver beside
@@ -800,7 +809,12 @@ object cannot link into a simulator archive or vice versa.
 
 The [Mac workflow](../../.github/workflows/mac-ci.yml) owns the simulator and macOS gates.
 [Embedding verification](../../tools/tests/embed/VERIFICATION.md) lists their oracles and
-the signed-device qualification criteria.
+the signed-device qualification criteria. The simulator probe packages link a gate-only
+runtime archive (Cargo feature `embed-gate`) that adds Pipe controls: a one-shot pause
+between an empty receive and its wait, a switch that stops the I/O thread reading the
+Place, a byte observer that reports what one pipe holds against its charge, and an
+injector that feeds bytes to the pipe's decoder. Shipped archives and CounterGate's size
+measurement contain none of them.
 
 ## Settings
 

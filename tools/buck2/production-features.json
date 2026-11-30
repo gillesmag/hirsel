@@ -22,6 +22,7 @@
     "hirsel-core-rt/testing": "test-only",
     "hirsel-core-rt/memcheck": "test-only",
     "hirsel-core-rt/allocation-count": "test-only",
+    "hirsel-core-rt/embed-gate": "test-only",
     "hirsel-core-rt/mimalloc": "runtime-option",
     "hirsel-core-rt/charge-observation": "runtime-option",
     "hirsel-core-rt/prof": "runtime-option",

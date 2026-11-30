@@ -632,14 +632,16 @@ def _ios_gate_inputs_impl(ctx):
     bundles = []
     for package in ("SimGate", "SimGateAlternate", "CounterGate"):
         output = ctx.actions.declare_output("sdks/" + package, dir = True)
+        # The probe packages link the gate's Pipe controls; CounterGate measures the shipping archive.
+        gate = package != "CounterGate"
         ctx.actions.run(
             cmd_args(
                 "python3", ctx.attrs.script, package, output.as_output(),
                 "--driver", ctx.attrs._driver,
                 "--kit", ctx.attrs._kit,
                 "--mac-runtime", ctx.attrs._mac_runtime,
-                "--mac-embed", ctx.attrs._mac_embed,
-                "--ios-embed", ctx.attrs._ios_embed,
+                "--mac-embed", ctx.attrs._mac_embed_gate if gate else ctx.attrs._mac_embed,
+                "--ios-embed", ctx.attrs._ios_embed_gate if gate else ctx.attrs._ios_embed,
                 hidden = ctx.attrs.sources + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs,
             ),
             env = {"HIRSEL_JOBS": "1"},
@@ -693,6 +695,8 @@ hirsel_ios_gate_inputs = rule(
         "_mac_runtime": attrs.source(default = "//:hirsel-core-rt-archives[aarch64-apple-darwin]"),
         "_mac_embed": attrs.source(default = "//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]"),
         "_ios_embed": attrs.source(default = "//:hirsel-core-rt-ios-embed-archives"),
+        "_mac_embed_gate": attrs.source(default = "//:hirsel-core-rt-embed-gate-archives[aarch64-apple-darwin]"),
+        "_ios_embed_gate": attrs.source(default = "//:hirsel-core-rt-ios-embed-gate-archives"),
     },
 )
 

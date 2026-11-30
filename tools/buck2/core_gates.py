@@ -212,7 +212,8 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
     out.append("\n" + call("hirsel_library", name="core-embed-abi-fixture",
         crate="embed_abi_fixture", crate_root="crates/hirsel-core-rt/testdata/embed_abi_fixture.rs",
         srcs=["crates/hirsel-core-rt/testdata/embed_abi_fixture.rs"], features=[],
-        deps=fixture_deps("hirsel-core-rt", [], "hirsel_core_ids", "hirsel_core_layout", "hirsel_rt_kernel", "libc"),
+        # The gate runtime: the race harness drives the Apple gate's Pipe controls too.
+        deps=fixture_deps("hirsel-core-rt-embed-gate", ["embed-gate"], "hirsel_core_ids", "hirsel_core_layout", "hirsel_rt_kernel", "libc"),
         manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_pic_staticlib", name="core-embed-abi-fixture-pic", library=":core-embed-abi-fixture"))
     out.append("\n" + call("hirsel_script_test", name="core-embed-abi-laws", script="tools/tests/core_embed_abi_laws.py",
