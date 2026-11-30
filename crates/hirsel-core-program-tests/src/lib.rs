@@ -80,7 +80,8 @@ pub(crate) fn source_manifest(
         packages.push(std_manifest());
     }
     if uses_runner {
-        dependencies.push(package("runner"));
+        // Runner signatures name Store types, so a case calling them can name them too.
+        dependencies.extend([package("store"), package("runner")]);
         packages.extend([library_manifest("store"), library_manifest("runner")]);
     }
     if uses_std {

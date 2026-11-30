@@ -1,0 +1,12 @@
+// expect: refuse SEM-4 at 7:5
+// expect: refuse SEM-4 at 11:5
+// core.md (SEM-4 lists): `list.with_capacity_aligned(n, A)` takes "`A`, a constant power of
+// two (anything else is refused at compile time)". 3 is not a power of two, and a parameter
+// is not a constant.
+fn odd() -> List[u64] {
+    list.with_capacity_aligned(4, 3)
+}
+
+fn unknown(a: u64) -> List[u64] {
+    list.with_capacity_aligned(4, a)
+}

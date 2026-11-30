@@ -65,10 +65,10 @@ jobs:
           compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
           tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro"
           python3 tools/tests/native_toolchain.py ComputeArchive
-      - name: Run compiler, runtime, driver and standard library laws
+      - name: Run compiler, diagnostic catalogue, runtime, driver and standard library laws
         run: |
           .buck2/bin/buck2 test -j4 \
-            //:hirsel-core-front-unittest //:hirsel-core-ir-unittest \
+            //:hirsel-core-front-unittest //:hirsel-core-diag-unittest //:hirsel-core-ir-unittest \
             //:hirsel-core-rt-unittest-openat2 //:core-driver-comptime-native \
             //:core-m1-cranelift //:store-restore-directory //:store-archive-recovery //:store-host-recovery //:core-sdk-recovery
       - name: Check formatting and source metadata

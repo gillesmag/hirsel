@@ -82,6 +82,16 @@ fn headings_ignore_examples_and_paragraphs_preserve_spec_words() {
             ("TEST-2", "test-2-more", "Other statement.")
         ]
     );
+    // A `##` rule keeps its deeper subsections; a nested rule heading starts its own entry,
+    // and a non-rule heading at the rule's level ends it.
+    let levels = source::extract("x", "## TEST-3: Outer\n### Detail\n\nOuter words.\n### TEST-4: Inner\n\nInner words.\n## Other\n\nNot a rule.\n").unwrap();
+    assert_eq!(
+        levels
+            .iter()
+            .map(|e| (e.id.as_str(), e.statement.as_str()))
+            .collect::<Vec<_>>(),
+        [("TEST-3", "Outer words."), ("TEST-4", "Inner words.")]
+    );
     assert!(source::extract("x", "### TEST-1: Empty\n\n```\ncode\n```\n").is_err());
     assert!(source::extract("x", "### TEST-1: Broken\n\n```\nnever closed\n").is_err());
 }
@@ -97,6 +107,10 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
 struct References {
     ids: BTreeSet<String>,
     dir: PathBuf,
+    /// The directory of the file being walked and whether the walk is in an inline module,
+    /// which decide where a `#[path]` module is.
+    file_dir: PathBuf,
+    inline: bool,
 }
 impl References {
     fn string(&mut self, text: &str) {
@@ -126,19 +140,29 @@ impl References {
             }
         }
     }
-    fn file(&mut self, path: &Path) {
-        let tree = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
-        let dir = if matches!(
-            path.file_name().unwrap().to_str().unwrap(),
-            "lib.rs" | "main.rs" | "mod.rs"
-        ) {
-            path.parent().unwrap().to_owned()
+    /// Walks one module file. A `#[path]` file, like `mod.rs`, owns its own directory.
+    fn file(&mut self, path: &Path, owns_directory: bool) {
+        let tree = syn::parse_file(
+            &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+        )
+        .unwrap();
+        let parent = path.parent().unwrap().to_owned();
+        let dir = if owns_directory
+            || matches!(
+                path.file_name().unwrap().to_str().unwrap(),
+                "lib.rs" | "main.rs" | "mod.rs"
+            ) {
+            parent.clone()
         } else {
-            path.parent().unwrap().join(path.file_stem().unwrap())
+            parent.join(path.file_stem().unwrap())
         };
-        let old = std::mem::replace(&mut self.dir, dir);
+        let old = (
+            std::mem::replace(&mut self.dir, dir),
+            std::mem::replace(&mut self.file_dir, parent),
+            std::mem::replace(&mut self.inline, false),
+        );
         self.visit_file(&tree);
-        self.dir = old;
+        (self.dir, self.file_dir, self.inline) = old;
     }
 }
 impl<'ast> Visit<'ast> for References {
@@ -157,13 +181,34 @@ impl<'ast> Visit<'ast> for References {
         if test_only(&m.attrs) {
             return;
         }
+        let path_attribute = m.attrs.iter().find_map(|a| match &a.meta {
+            syn::Meta::NameValue(syn::MetaNameValue {
+                path,
+                value:
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }),
+                ..
+            }) if path.is_ident("path") => Some(s.value()),
+            _ => None,
+        });
         if let Some((_, items)) = &m.content {
-            let old = self.dir.clone();
+            let old = (self.dir.clone(), std::mem::replace(&mut self.inline, true));
             self.dir.push(m.ident.to_string());
             for item in items {
                 self.visit_item(item);
             }
-            self.dir = old;
+            (self.dir, self.inline) = old;
+        } else if let Some(relative) = path_attribute {
+            // Rust resolves `#[path]` from the file's directory, or from the module
+            // directory inside an inline module.
+            let base = if self.inline {
+                &self.dir
+            } else {
+                &self.file_dir
+            };
+            self.file(&base.join(relative), true);
         } else {
             let flat = self.dir.join(format!("{}.rs", m.ident));
             let path = if flat.exists() {
@@ -171,12 +216,15 @@ impl<'ast> Visit<'ast> for References {
             } else {
                 self.dir.join(m.ident.to_string()).join("mod.rs")
             };
-            self.file(&path);
+            self.file(&path, false);
         }
     }
 }
+/// Closure: a rule the front end can emit has a spec heading, so `hirsel explain` and the
+/// LSP know it, and a `// expect: refuse` case in core/front/cases. A rule shipped without
+/// either, or a refusal relabelled to a rule no case refuses, goes red here.
 #[test]
-fn every_production_diagnostic_rule_exists_in_the_catalogue() {
+fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
     let mut references = References::default();
     for name in [
         "hirsel-core-syntax",
@@ -186,24 +234,28 @@ fn every_production_diagnostic_rule_exists_in_the_catalogue() {
         for root in ["lib.rs", "main.rs"] {
             let path = repo().join("crates").join(name).join("src").join(root);
             if path.exists() {
-                references.file(&path);
+                references.file(&path, false);
             }
         }
     }
     assert!(!references.ids.is_empty());
-    let unknown = references
+    let uncatalogued = references
         .ids
         .iter()
         .filter(|id| rule(id).is_none())
         .collect::<Vec<_>>();
     assert!(
-        unknown.is_empty(),
-        "production rules absent from current spec: {unknown:?}"
+        uncatalogued.is_empty(),
+        "production rules absent from current spec: {uncatalogued:?}"
     );
-    println!(
-        "{} current-spec rules; {} production diagnostic rule IDs",
-        rules().len(),
-        references.ids.len()
+    let unrefused = references
+        .ids
+        .iter()
+        .filter(|id| example(id).is_none())
+        .collect::<Vec<_>>();
+    assert!(
+        unrefused.is_empty(),
+        "production rules with no `// expect: refuse` case in core/front/cases: {unrefused:?}"
     );
 }
 #[test]

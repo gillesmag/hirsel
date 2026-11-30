@@ -1,0 +1,7 @@
+// expect: refuse PACK-14 at 6:5
+// PACK-14: "The checker requires a closed function type at the use, including modes,
+// effects, result anchors and concrete type arguments." This load's entry type still
+// names the caller's parameter T, so the use is refused.
+fn open_load[T](l: Loader, k: Inline[u8, 32]) -> Result[Code[fn(T)], code.LoadError] {
+    code.load(l, k, k)
+}

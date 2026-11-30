@@ -1,0 +1,11 @@
+// library: runner
+// expect: refuse PACK-17 at 10:5
+// PACK-17: the installer resolves the export entry points and registration once, from
+// checked image input; "no serving task replays the registration function". Serving
+// therefore needs `code.describe` of a named registration and factory, and descriptors
+// forwarded through parameters are refused.
+fn forward(clock: Clock, place: StaticFn[fn(mut runner.Registry[(), ()]) -> Result[(),
+    runner.RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[(), store.Error]],
+    factory: StaticFn[fn() -> u64]) -> Result[Option[StaticFn[fn() -> u64]], Exit] {
+    runner.launch_factory(clock, place, schema, factory)
+}

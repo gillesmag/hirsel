@@ -1,0 +1,11 @@
+// expect: refuse PACK-16 at 6:5
+// expect: refuse PACK-16 at 10:5
+// PACK-16: `code.hold` "rejects a scoped value, a region-backed value or an embedded
+// uncounted reference". A view and a region-backed Text are each refused.
+fn hold_view(x: View[Bytes]) -> Held {
+    code.hold(x)
+}
+
+fn hold_region(r: Region, x: Text in r) -> Held {
+    code.hold(x)
+}

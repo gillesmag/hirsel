@@ -1,0 +1,12 @@
+// expect: refuse PACK-15 at 7:27
+// expect: refuse PACK-15 at 11:5
+// PACK-15.4: "The result and each `mut` parameter must exclude unowned callables", and
+// "a `StaticFn` descriptor" requires backing. A dispatch whose `mut` list can hold plain
+// function pointers, and a slot whose entry returns a bare StaticFn, are both refused.
+fn writeback(s: CodeSlot[fn(mut List[Option[fn()]])], mut out: List[Option[fn()]]) {
+    let _ = code.dispatch(s, mut out)
+}
+
+fn slot(l: Loader) -> CodeSlot[fn() -> StaticFn[fn()]] {
+    code.slot(l)
+}

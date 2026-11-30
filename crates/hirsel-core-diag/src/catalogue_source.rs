@@ -32,13 +32,23 @@ pub fn anchor(heading: &str) -> String {
         })
         .collect()
 }
+/// The level and text of a Markdown ATX heading such as `## PACK-3: Title`.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let level = line.bytes().take_while(|&b| b == b'#').count();
+    (level > 0)
+        .then(|| line[level..].strip_prefix(' '))
+        .flatten()
+        .map(|text| (level, text))
+}
+/// A rule is a heading `ID: Title` at any level. Deeper headings inside a rule are part of
+/// it; a non-rule heading at the rule's level or above ends it.
 pub fn extract(file: &str, text: &str) -> Result<Vec<Entry>, String> {
     let mut entries = vec![];
-    let mut current: Option<Entry> = None;
+    let mut current: Option<(usize, Entry)> = None;
     let mut fence = None;
     let mut paragraph = vec![];
     let mut complete = false;
-    for line in text.lines().chain(std::iter::once("### end")) {
+    for line in text.lines().chain(std::iter::once("# end")) {
         let trimmed = line.trim();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             let marker = &trimmed[..3];
@@ -52,8 +62,12 @@ pub fn extract(file: &str, text: &str) -> Result<Vec<Entry>, String> {
         if fence.is_some() {
             continue;
         }
-        if line.starts_with("### ") {
-            if let Some(mut entry) = current.take() {
+        if let Some((level, text)) = heading(line) {
+            let rule = text.split_once(": ").filter(|(id, _)| rule_id(id));
+            if rule.is_none() && current.as_ref().is_none_or(|(open, _)| level > *open) {
+                continue;
+            }
+            if let Some((_, mut entry)) = current.take() {
                 entry.statement = paragraph.join(" ");
                 if entry.statement.is_empty() {
                     return Err(format!("{file}: {} has no prose statement", entry.id));
@@ -62,15 +76,18 @@ pub fn extract(file: &str, text: &str) -> Result<Vec<Entry>, String> {
             }
             paragraph.clear();
             complete = false;
-            if let Some((id, title)) = line[4..].split_once(": ").filter(|(id, _)| rule_id(id)) {
-                current = Some(Entry {
-                    id: id.into(),
-                    title: title.into(),
-                    spec_file: file.into(),
-                    anchor: anchor(&line[4..]),
-                    statement: String::new(),
-                });
-            }
+            current = rule.map(|(id, title)| {
+                (
+                    level,
+                    Entry {
+                        id: id.into(),
+                        title: title.into(),
+                        spec_file: file.into(),
+                        anchor: anchor(text),
+                        statement: String::new(),
+                    },
+                )
+            });
             continue;
         }
         if current.is_none() || complete {
