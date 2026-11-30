@@ -411,7 +411,14 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
             let completed = reply["attempted"]["edit"] == wanted && reply["state"] != "Building";
             let failed = reply["state"] == "Failed";
             let interrupted = reply["state"] == "Interrupted" || reply["stopping"] == true;
+            let superseded = reply["state"] == "Superseded";
             env.result = reply;
+            if completed && superseded {
+                return Err(Failure::blocked(
+                    "Superseded",
+                    "a newer save superseded the selected edit",
+                ));
+            }
             if completed && !interrupted {
                 if failed {
                     return Err(Failure::negative(

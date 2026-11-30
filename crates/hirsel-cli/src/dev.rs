@@ -38,8 +38,11 @@ mod session;
 #[path = "dev_transport.rs"]
 mod transport;
 
+#[path = "dev_cycle.rs"]
+mod cycle;
 #[path = "dev_watch.rs"]
 pub(crate) mod notifications;
+use cycle::{Cycle, watch};
 
 type Error = Box<dyn std::error::Error>;
 
@@ -678,15 +681,17 @@ impl Supervisor<'_> {
     }
 
     /// Returns whether the candidate and the serving image are the same.
-    fn build(&mut self, inputs: &Sources) -> Result<bool, Error> {
+    /// One cycle over `inputs`. A cycle whose sources `changed` since its
+    /// capture ends before Swapping, so a newer save never waits behind it.
+    fn build(&mut self, inputs: &Sources, changed: &dyn Fn() -> bool) -> Result<Cycle, Error> {
         use compiler::ResultKind;
         if let Err(error) = self.directory.verify(&inputs.protected) {
             self.broken("store refused", error);
-            return Ok(false);
+            return Ok(Cycle::Settled);
         }
         if let Some(pending) = self.locator.pending {
             self.recover(pending, None)?;
-            return Ok(false);
+            return Ok(Cycle::Settled);
         }
         let (number, path) = self.directory.allocate()?;
         let args = self.options.build_args(self.directory, &path, inputs)?;
@@ -696,15 +701,19 @@ impl Supervisor<'_> {
         let active = self.active.as_ref().and_then(|active| active.image.build);
         let mut answer = self.compiler.as_mut().unwrap().build(&args, active);
         if stopped() {
-            return Ok(false);
+            return Ok(Cycle::Settled);
         }
         self.reap()?;
         if matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none() {
             // The image may have exited while the compiler captured inputs.
             answer = self.compiler.as_mut().unwrap().build(&args, None);
             if stopped() {
-                return Ok(false);
+                return Ok(Cycle::Settled);
             }
+        }
+        if answer.is_ok() && changed() {
+            self.directory.discard(number)?;
+            return Ok(Cycle::Superseded);
         }
         match answer {
             Ok(ResultKind::Built(build)) => {
@@ -714,33 +723,41 @@ impl Supervisor<'_> {
                     Image::read(&path, self.options, number)
                 };
                 match image {
+                    Ok(_) if changed() => {
+                        self.directory.discard(number)?;
+                        Ok(Cycle::Superseded)
+                    }
                     Ok(mut candidate) => {
                         let _phase = trace::span("activate");
                         candidate.build = build;
-                        self.activate(candidate)
+                        Ok(if self.activate(candidate)? {
+                            Cycle::Unchanged
+                        } else {
+                            Cycle::Settled
+                        })
                     }
                     Err(error) => {
                         self.directory.discard(number)?;
                         self.broken("identity refusal", error);
-                        Ok(false)
+                        Ok(Cycle::Settled)
                     }
                 }
             }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
                 self.publish_sdk()?;
-                Ok(true)
+                Ok(Cycle::Unchanged)
             }
             Ok(ResultKind::Failed) => {
                 self.directory.discard(number)?;
                 self.broken("build failed", "the compiler refused the package");
-                Ok(false)
+                Ok(Cycle::Settled)
             }
             Err(error) => {
                 self.compiler = None;
                 self.directory.discard(number)?;
                 self.broken("build failed", error);
-                Ok(false)
+                Ok(Cycle::Settled)
             }
         }
     }
@@ -872,122 +889,4 @@ fn fallback_sources(server: &Path) -> Vec<PathBuf> {
 
 fn image_ref_json(image: ImageRef) -> serde_json::Value {
     serde_json::json!({"generation":image.number.to_string(),"release":hirsel_core_ids::hex::encode(&image.identity)})
-}
-
-fn watch(dev: &mut Supervisor<'_>, discovery: Result<Sources, Error>) -> Result<(), Error> {
-    use hirsel_core_driver::meter::trace;
-    let tracing = trace::enabled();
-    let fallback = fallback_sources(&dev.options.server);
-    let mut inputs = discovery.map_err(|error| error.to_string());
-    let mut files = inputs
-        .as_ref()
-        .map_or_else(|_| fallback.clone(), |s| s.files.clone());
-    let watches = |files: &[PathBuf], missing| {
-        notifications::Watch::open(files.iter().chain(&fallback), missing)
-    };
-    let mut watcher = watches(&files, inputs.is_err())?;
-    let mut seen = source_state(&files);
-    let mut build = true;
-    let mut event = notifications::Wake::Timeout;
-    let timing = dev.options.timing;
-    let mut rescan = std::time::Instant::now() + timing.rescan;
-    let mut first_change = None;
-    let mut last_change = std::time::Instant::now();
-    while !stopped() {
-        dev.reap()?;
-        if build {
-            build = false;
-            if tracing {
-                trace::begin();
-            }
-            let edit = {
-                let _phase = trace::span("capture");
-                match &inputs {
-                    Ok(_) => control::edit_state(&files, &seen),
-                    Err(_) => control::edit(&fallback),
-                }
-            };
-            let predecessor = dev.active.as_ref().map(|active| active.image.reference);
-            let attempt = dev.control.begin(edit)?;
-            if dev.options.json {
-                let kind = if attempt == 1 { "snapshot" } else { "event" };
-                control::record(
-                    Some(&dev.options.name),
-                    kind,
-                    Some(attempt),
-                    dev.control.snapshot(),
-                )?;
-            }
-            let result = match &inputs {
-                Ok(found) => dev.build(found),
-                Err(error) => {
-                    dev.broken("discovery failed", error);
-                    Ok(false)
-                }
-            };
-            let current = dev.active.as_ref().map(|active| active.image.reference);
-            let advanced =
-                current.is_some_and(|new| predecessor.is_none_or(|old| new.number != old.number));
-            let superseded = predecessor.filter(|_| advanced).map(image_ref_json);
-            let outcome = if stopped() {
-                "Interrupted"
-            } else if matches!(result, Ok(true)) {
-                eprintln!("hirsel dev: unchanged");
-                "Unchanged"
-            } else if result.is_ok() && advanced {
-                "Activated"
-            } else {
-                "Failed"
-            };
-            if dev.options.workspace && !dev.options.json {
-                eprintln!("hirsel dev {}: {outcome}", dev.options.name);
-            }
-            let receipt = dev.control.finish(outcome, superseded);
-            if tracing {
-                trace::finish();
-            }
-            if dev.options.json {
-                control::record(Some(&dev.options.name), "event", Some(attempt), receipt)?;
-            }
-            result?;
-        }
-        let now = std::time::Instant::now();
-        let periodic = now >= rescan;
-        if periodic || event != notifications::Wake::Timeout {
-            let mut changed = false;
-            if periodic || event == notifications::Wake::Reconcile || inputs.is_err() {
-                let found = sources(&dev.options.server).map_err(|e| e.to_string());
-                changed = found != inputs;
-                if changed || event == notifications::Wake::Reconcile {
-                    if let Ok(found) = &found {
-                        files.clone_from(&found.files);
-                    }
-                    // Keep existing watches through a discovery failure. Register
-                    // replacements before observing metadata for the next receipt.
-                    watcher = watches(&files, found.is_err())?;
-                }
-                inputs = found;
-                rescan = now + timing.rescan;
-            }
-            let current = source_state(&files);
-            if changed || current != seen {
-                seen = current;
-                first_change.get_or_insert(now);
-                last_change = now;
-            }
-        }
-        let mut wake = rescan.min(now + timing.poll);
-        if let Some(first) = first_change {
-            let build_at = (first + timing.debounce_max).min(last_change + timing.debounce_quiet);
-            if now >= build_at {
-                first_change = None;
-                build = true;
-                event = notifications::Wake::Timeout;
-                continue;
-            }
-            wake = wake.min(build_at);
-        }
-        event = watcher.wait(wake.saturating_duration_since(std::time::Instant::now()))?;
-    }
-    Ok(())
 }

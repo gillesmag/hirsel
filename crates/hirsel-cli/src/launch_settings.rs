@@ -126,8 +126,6 @@ impl Default for HostPolicy {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DevTiming {
     pub rescan: Duration,
-    pub debounce_quiet: Duration,
-    pub debounce_max: Duration,
     pub poll: Duration,
     pub stop_grace: Duration,
     pub ready: Duration,
@@ -142,17 +140,11 @@ impl DevTiming {
             let explicit = merge(field.key, assignments.number(field)?, value)?;
             duration(field, explicit.or(field.default).unwrap())
         };
-        let timing = Self {
+        Ok(Self {
             rescan: time(DEV_RESCAN, file.and_then(|dev| dev.rescan))?,
-            debounce_quiet: time(DEV_DEBOUNCE_QUIET, file.and_then(|dev| dev.debounce_quiet))?,
-            debounce_max: time(DEV_DEBOUNCE_MAX, file.and_then(|dev| dev.debounce_max))?,
             poll: time(DEV_POLL, file.and_then(|dev| dev.poll))?,
             stop_grace: time(DEV_STOP_GRACE, file.and_then(|dev| dev.stop_grace))?,
             ready: time(DEV_READY, file.and_then(|dev| dev.ready))?,
-        };
-        if timing.debounce_quiet > timing.debounce_max {
-            return Err("host.dev.debounce_quiet exceeds host.dev.debounce_max".into());
-        }
-        Ok(timing)
+        })
     }
 }

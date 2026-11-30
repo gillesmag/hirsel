@@ -641,25 +641,10 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
     let settings = fixture.law.path("dev.hcfg");
     fs::write(
         &settings,
-        "host_v1.DevSession(host:DevHost(dev:Some(DevSettings(debounce_max:Some(10)))))",
+        "host_v1.DevSession(host:DevHost(dev:Some(DevSettings(rescan:Some(10)))))",
     )
     .unwrap();
     let settings = settings.to_str().unwrap();
-    let mut refused = fixture.dev(
-        "debounce",
-        &[
-            "--settings",
-            settings,
-            "--set",
-            "host.dev.debounce_quiet=11",
-        ],
-    );
-    assert_eq!(refused.status().code(), Some(2));
-    assert!(
-        refused
-            .log()
-            .contains("host.dev.debounce_quiet exceeds host.dev.debounce_max")
-    );
     let mut rejected = fixture.dev("fresh-supplied", &["--fresh", "--store", supplied]);
     assert_eq!(rejected.status().code(), Some(2));
     assert!(rejected.log().contains("cannot be combined"));
@@ -671,7 +656,7 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
             "--settings",
             settings,
             "--set",
-            "host.dev.debounce_quiet=10",
+            "host.dev.poll=10",
         ],
     );
     external.wait_for(PUBLIC);

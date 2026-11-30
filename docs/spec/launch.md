@@ -1221,12 +1221,12 @@ Rules:
    or replacement of a watched directory, and [`host.dev.rescan`](../launch-settings.md#host-dev-rescan)
    bounds the interval between workspace rescans. A new file reaches the build only when a manifest names it. Events
    only wake the loop; the receipt decides.
-3. **Debounce.** A cycle starts after [`host.dev.debounce_quiet`](../launch-settings.md#host-dev-debounce-quiet)
-   without another change, or [`host.dev.debounce_max`](../launch-settings.md#host-dev-debounce-max)
-   after the first observed change, whichever comes first.
-4. **Busy.** A change during `Building` or `Swapping` never cancels the cycle. When it settles,
-   dev captures again and runs another cycle if the capture differs from the receipt.
-   Settlement is serialized with child exits and SDK publication.
+3. **Start.** The first observed change starts a cycle. Dev waits for no quiet interval.
+4. **Supersede.** A change observed during `Building`, up to the start of `Swapping`, ends the
+   cycle `Superseded`: the candidate is discarded, never activated or reported `Failed`, and dev
+   captures again and starts the next cycle at once. A change during `Swapping` never cancels
+   the swap. When it settles, dev captures again and runs another cycle if the capture differs
+   from the receipt. Settlement is serialized with child exits and SDK publication.
 5. **Three-way gate.** Against the serving generation:
    - the same captured build inputs as the serving image: dev reports `Unchanged` before
      checking or producing an executable. If the inputs differ, dev reuses clean parses
@@ -1364,12 +1364,13 @@ attempts and results produce events, and a controlled stop produces one end reco
 An edit receipt names the attempted edit, the active generation and any generation
 superseded by activation. An `Activated` receipt names the new generation. An `Unchanged`
 receipt names the current generation with no superseded generation. A compiler refusal
-reports `Failed` and leaves the previous generation serving if one was active.
+reports `Failed` and leaves the previous generation serving if one was active. A `Superseded`
+receipt names the active generation, which a newer save's cycle replaces (rule 4).
 
 | Command | 0 | 1 | 2 | 75 |
 |---|---|---|---|---|
 | `hirsel dev` | the loop stopped | an error stopped the loop | usage or startup refusal | the store is held |
-| `hirsel dev wait [DIR]` | the selected edit activated or was unchanged | the selected edit failed | usage | the edit could not be observed or was superseded before observation |
+| `hirsel dev wait [DIR]` | the selected edit activated or was unchanged | the selected edit failed | usage | the edit could not be observed, or a newer save superseded it |
 | `hirsel status [DIR] --context dev` | a live session answered | known unready with `--ready` | usage | no session or no serving proof with `--ready` |
 | `hirsel dev stop [DIR]` | the loop stopped | — | usage | no session or the stop could not be observed |
 

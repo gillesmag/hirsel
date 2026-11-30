@@ -111,8 +111,6 @@ pub type DevHost {
 
 pub type DevSettings {
     rescan: Option[u64],
-    debounce_quiet: Option[u64],
-    debounce_max: Option[u64],
     poll: Option[u64],
     stop_grace: Option[u64],
     ready: Option[u64],

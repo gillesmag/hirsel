@@ -335,18 +335,6 @@ pub const DEV_RESCAN: Number = Number {
     effect: "Sets the interval between workspace rediscovery passes.",
     ..PLACE_TIMEOUT
 };
-pub const DEV_DEBOUNCE_QUIET: Number = Number {
-    key: "host.dev.debounce_quiet",
-    default: Some(5),
-    effect: "Starts a build after this quiet interval. It must fit host.dev.debounce_max.",
-    ..PLACE_TIMEOUT
-};
-pub const DEV_DEBOUNCE_MAX: Number = Number {
-    key: "host.dev.debounce_max",
-    default: Some(500),
-    effect: "Bounds the delay from the first observed change to the next build.",
-    ..PLACE_TIMEOUT
-};
 pub const DEV_POLL: Number = Number {
     key: "host.dev.poll",
     default: Some(20),
@@ -590,8 +578,6 @@ pub const NUMERIC: &[Number] = &[
     REMOTE_BLOB_BYTES,
     REMOTE_WORK_BYTES,
     DEV_RESCAN,
-    DEV_DEBOUNCE_QUIET,
-    DEV_DEBOUNCE_MAX,
     DEV_POLL,
     DEV_STOP_GRACE,
     DEV_READY,

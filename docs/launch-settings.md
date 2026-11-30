@@ -322,22 +322,6 @@ Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 2000 
 
 Sets the interval between workspace rediscovery passes.
 
-<a id="host-dev-debounce-quiet"></a>
-
-## `host.dev.debounce_quiet`
-
-Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 5 milliseconds.
-
-Starts a build after this quiet interval. It must fit host.dev.debounce_max.
-
-<a id="host-dev-debounce-max"></a>
-
-## `host.dev.debounce_max`
-
-Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 500 milliseconds.
-
-Bounds the delay from the first observed change to the next build.
-
 <a id="host-dev-poll"></a>
 
 ## `host.dev.poll`
