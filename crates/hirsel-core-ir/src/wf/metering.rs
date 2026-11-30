@@ -5,6 +5,7 @@ use super::*;
 mod bulk;
 mod cursor;
 mod repeat;
+pub(crate) use repeat::fixed_fill;
 mod scopes;
 
 /// How far the cycle law looks between successful charges.

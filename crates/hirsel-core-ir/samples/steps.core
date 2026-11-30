@@ -51,8 +51,8 @@
 ; run constant steps 5: f1(3, 5) -> stopped OutOfTime | calls f1  ; 5 asked, 4 left
 ; run constant steps 6: f1(6, 5) -> true             ; its own bound's sixth step: caught
 ; The upper lane of the splat survives block moves, indirect calls and returns.
-; run constant activations 5: f12(3) -> 1108606976   ; the bits of 37.0f32
-; run constant activations 4: f12(3) -> stopped Activations | calls f11, f11, f11, f12
+; run constant activations 5: f13(3) -> 1108606976   ; the bits of 37.0f32
+; run constant activations 4: f13(3) -> stopped Activations | calls f12, f12, f12, f13
 ; At most N activations (4,096 in a constant): small is the first, count the second.
 ; run constant activations 2: f5() -> 1000
 ; run constant activations 1: f5() -> stopped Activations | calls f5  ; count's entry
@@ -87,6 +87,16 @@
 ; run: f9(6, 4) -> 3
 ; run: f9(6, 3) -> 3
 ; run: f9(18446744073709551615, 1) -> 1
+; A COPY pays for a three-word fill. Refusing it leaves the sentinel in
+; place. Each following iteration charges before and after publishing its index.
+; run: f10(0, 0) -> 99
+; run: f10(0, 1) -> 0
+; run: f10(0, 2) -> 1
+; run: f10(0, 6) -> 3
+; run: f10(0, 7) -> 3
+; run: f10(0, 8) -> 3
+; run: f10(65529, 70000) -> 3
+; run: f10(65535, 70000) -> 3
 core v1
 type t0 = own "samples@0/steps/Cells" { cells: array 3 u64 }
 item i0 = samples@0/steps/count
@@ -99,6 +109,7 @@ item i6 = samples@0/steps/prefix
 item i7 = samples@0/steps/early
 item i8 = samples@0/steps/offset
 item i9 = samples@0/steps/nested
+item i10 = samples@0/steps/fill_then_count
 sig g0 = (u64) -> (u64)
 sig g1 = (u64, u64) -> (bool)
 sig g2 = (u64) -> (bool)
@@ -106,7 +117,8 @@ sig g3 = () -> ()
 sig g4 = () -> (bool)
 sig g5 = () -> (u64)
 sig g6 = (u64, u64) -> (u64)
-sig g7 = (v4xf32, u64) -> (v4xf32)
+sig g7 = (u64, u64, u64) -> ()
+sig g8 = (v4xf32, u64) -> (v4xf32)
 inst n0 = samples@0/steps/count [] []
 inst n1 = samples@0/steps/bounded [] []
 inst n2 = samples@0/steps/calls [] []
@@ -117,9 +129,10 @@ inst n6 = samples@0/steps/prefix [] []
 inst n7 = samples@0/steps/early [] []
 inst n8 = samples@0/steps/offset [] []
 inst n9 = samples@0/steps/nested [] []
-inst n10 = samples@0/steps/depth [] []
-inst n11 = samples@0/steps/carry [] []
-inst n12 = samples@0/steps/upper_lane [] []
+inst n10 = samples@0/steps/fill_then_count [] []
+inst n11 = samples@0/steps/depth [] []
+inst n12 = samples@0/steps/carry [] []
+inst n13 = samples@0/steps/upper_lane [] []
 fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 0
@@ -379,7 +392,70 @@ b9:
   dead s0
   propagate
 }
-fn f10 = n10 g0 {
+
+fn f10 = n10 g6 {
+  slot s0 = t0
+  slot s1 = u64
+  addr a0 = s0 field 0 element v2 : u64
+  addr a1 = s0 field 0 element v9 : u64
+  addr a2 = s1 : u64
+b0(v0: u64, v1: u64):
+  live s0
+  live s1
+  v2: u64 = const 0
+  v3: u64 = const 1
+  v4: u64 = const 3
+  v5: u64 = const 24
+  v6: u64 = const 12
+  v7: u64 = const 99
+  address a0
+  address a2
+  store a0, v7
+  v8: bool = call rt.step_enter g2 (v1)
+  branch v8, b1, b9
+b1:
+  call rt.work_steps g7 (v0, v2, v2) fail b8 at i10 1..2
+  call rt.work_steps g7 (v5, v6, v2) fail b8 at i10 3..4
+  jump b2(v2)
+b2(v9: u64):
+  v10: bool = lt v9, v4
+  branch v10, b3, b4
+b3:
+  address a1
+  store a1, v2
+  v11: u64 = wrapping_add v9, v3
+  jump b2(v11)
+b4:
+  store a2, v2
+  jump b5
+b5:
+  v12: u64 = read a2
+  v13: bool = lt v12, v4
+  branch v13, b6, b7
+b6:
+  step fail b8 at i10 10..11
+  v14: u64 = add v12, v3
+  store a0, v14
+  store a2, v14
+  step fail b8 at i10 20..21
+  jump b5
+b7:
+  call rt.step_leave g3 ()
+  jump b9
+b8:
+  v15: bool = call rt.step_catch g4 ()
+  branch v15, b9, b10
+b9:
+  v16: u64 = read a0
+  dead s1
+  dead s0
+  return v16
+b10:
+  dead s1
+  dead s0
+  propagate
+}
+fn f11 = n11 g0 {
 b0(v0: u64):
   v1: u64 = const 0
   v2: u64 = const 1
@@ -390,11 +466,11 @@ b1:
 b2:
   v4: u64 = sub v0, v2
   step
-  v5: u64 = call f10 g0 (v4)
+  v5: u64 = call f11 g0 (v4)
   v6: u64 = add v5, v2
   return v6
 }
-fn f11 = n11 g7 {
+fn f12 = n12 g8 {
 b0(v0: v4xf32, v1: u64):
   v2: u64 = const 0
   v3: u64 = const 1
@@ -403,19 +479,19 @@ b0(v0: v4xf32, v1: u64):
 b1(v5: v4xf32):
   return v5
 b2:
-  v6: ptr = fnref f11
+  v6: ptr = fnref f12
   v7: u64 = sub v1, v3
   step
-  v8: v4xf32 = call v6 g7 (v0, v7)
+  v8: v4xf32 = call v6 g8 (v0, v7)
   return v8
 }
-fn f12 = n12 g0 {
+fn f13 = n13 g0 {
 b0(v0: u64):
   v1: u32 = const 1108606976
   v2: f32 = reinterpret v1
   v3: v4xf32 = simd splat v2
   step
-  v4: v4xf32 = call f11 g7 (v3, v0)
+  v4: v4xf32 = call f12 g8 (v3, v0)
   v5: f32 = simd_extract v4, 3
   v6: u32 = reinterpret v5
   v7: u64 = widen v6

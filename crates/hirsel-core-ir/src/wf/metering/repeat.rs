@@ -168,6 +168,41 @@ fn repeat(
     refuse: bool,
     budget: &Debit<'_>,
 ) -> Result<Option<usize>, Error> {
+    let Some((latch, needed, after)) = repeat_shape(m, body, facts, layouts, pre, entry, budget)?
+    else {
+        return Ok(None);
+    };
+    if !facts.prepaid(
+        body,
+        pre,
+        body.blocks[pre].insts.len as usize,
+        needed,
+        after,
+        hirsel_core_ids::work_steps::table::COPY,
+        budget,
+    )? {
+        if !refuse {
+            return Ok(None);
+        }
+        // An unpaid element repeat is refused even where the cycle rule in
+        // force would not reach it.
+        return Err(Error::Invalid(format!(
+            "b{}: element repeat lacks matching MEM-30 precharge",
+            entry.target.index()
+        )));
+    }
+    Ok(Some(latch))
+}
+
+fn repeat_shape(
+    m: &Module,
+    body: &Body,
+    facts: &bulk::Facts<'_>,
+    layouts: &mut Layouts<'_, '_>,
+    pre: usize,
+    entry: &Edge,
+    budget: &Debit<'_>,
+) -> Result<Option<(usize, Bytes, Option<ValueId>)>, Error> {
     let head = entry.target.index();
     let params = |b: usize| {
         body.blocks[b]
@@ -255,23 +290,29 @@ fn repeat(
         (_, Some(0)) => (elements(*bound), None),
         _ => return Ok(None),
     };
-    if !facts.prepaid(
-        body,
+    Ok(Some((latch, needed, after)))
+}
+
+/// One fixed scalar fill whose sole entry is the jump from `pre`.
+pub(crate) fn fixed_fill(m: &Module, b: &Body, pre: usize) -> Option<(usize, u64)> {
+    let budget = Debit::unlimited();
+    let facts = bulk::Facts::new(b, &budget).ok()?;
+    let mut layouts = Layouts::new(&budget);
+    let Terminator::Jump(e) = b.terminators[pre] else {
+        return None;
+    };
+    let (latch, Bytes::Fixed(bytes), None) = repeat_shape(
+        m,
+        b,
+        &facts,
+        &mut layouts,
         pre,
-        instructions(pre).len(),
-        needed,
-        after,
-        hirsel_core_ids::work_steps::table::COPY,
-        budget,
-    )? {
-        if !refuse {
-            return Ok(None);
-        }
-        // An unpaid element repeat is refused even where the cycle rule in
-        // force would not reach it.
-        return Err(Error::Invalid(format!(
-            "b{head}: element repeat lacks matching MEM-30 precharge"
-        )));
-    }
-    Ok(Some(latch))
+        &b.edges[e.index()],
+        &budget,
+    )
+    .ok()??
+    else {
+        return None;
+    };
+    Some((latch, bytes))
 }

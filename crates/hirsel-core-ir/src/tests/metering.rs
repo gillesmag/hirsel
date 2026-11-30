@@ -790,3 +790,50 @@ b6:
         );
     }
 }
+
+#[test]
+fn fused_reservation_binds_the_copy_to_one_fill() {
+    let mut module = load("fill", include_str!("../../samples/steps.core"));
+    residue::specialize(&mut module, None).unwrap();
+    residue::version(&mut module).unwrap();
+    let b = module.functions[10].body.as_ref().unwrap();
+    let call = b
+        .calls
+        .iter()
+        .position(|site| site.callee == Callee::Runtime(RtOp::ReserveSteps))
+        .unwrap();
+    let Arg::Value(count) = b.calls[call].args.get(&b.pools.args).unwrap()[0] else {
+        panic!()
+    };
+    // A grant covering only the six loop charges would leave the fill unpaid.
+    let mut missing = module.clone();
+    let b = missing.functions[10].body.as_mut().unwrap();
+    let total = b
+        .insts
+        .iter_mut()
+        .find_map(|i| match i {
+            Inst::Const { result, bits } if *result == count => Some(bits),
+            _ => None,
+        })
+        .expect("the fixed fill and the counted loop use one grant");
+    *total = 6;
+    assert!(
+        wf::specialized_module(&missing)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
+    // Two stores in a fill latch cannot claim the same COPY credit.
+    let b = module.functions[10].body.as_mut().unwrap();
+    let index = b.blocks[3].insts.start as usize;
+    b.insts.insert(index + 2, b.insts[index + 1].clone());
+    b.inst_anchors.insert(index + 2, None);
+    b.blocks[3].insts.len += 1;
+    for block in &mut b.blocks[4..] {
+        block.insts.start += 1;
+    }
+    assert!(
+        wf::specialized_module(&module)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
+}

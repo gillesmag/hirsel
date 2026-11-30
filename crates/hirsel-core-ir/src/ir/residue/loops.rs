@@ -7,8 +7,10 @@ const WORD: Ty = Ty::Scalar(Scalar::U64);
 const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 
 mod counted;
+mod prefix;
 mod verify;
 use counted::Counted;
+pub use verify::guarded_loops;
 pub(crate) use verify::verify;
 
 #[derive(PartialEq, Eq)]
@@ -896,9 +898,13 @@ fn insert(m: &mut Module, b: &mut Body) {
             first_address: b.addresses.len() as u32,
             call: CallId(b.calls.len() as u32),
         };
-        let Some(v) = Version::derive(m, b, &q, &start_args, &constants, &p) else {
+        let Some(mut v) = Version::derive(m, b, &q, &start_args, &constants, &p) else {
             continue;
         };
+        let prefix = prefix::Admission::find(m, b, &q, entry, &constants, &v);
+        if prefix.is_some() {
+            v.blocks[0].rows.pop();
+        }
         covered.extend(q.inner.keys().copied());
         add_call(
             m,
@@ -922,6 +928,9 @@ fn insert(m: &mut Module, b: &mut Body) {
         b.edges[entry].args = PoolRange::new(0, 0);
         for block in v.blocks {
             block.emit(b)
+        }
+        if let Some(prefix) = prefix {
+            prefix.emit(b, &p, v.granted);
         }
     }
 }
@@ -958,31 +967,5 @@ pub(crate) fn has_reservation(b: &Body) -> bool {
             c.callee,
             Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
         )
-    })
-}
-
-/// Checked header and latch already guarded by a CoreIR reservation, and
-/// the corresponding prepaid header. The native batching pass must leave
-/// the checked copy available for a short window or a failing range.
-pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
-    b.blocks.iter().enumerate().filter_map(|(g, block)| {
-        let Inst::Call { call } = block.insts.get(&b.insts)?.last()? else {
-            return None;
-        };
-        if b.calls[call.index()].callee != Callee::Runtime(RtOp::ReserveSteps) {
-            return None;
-        }
-        let Terminator::Branch { yes, no, .. } = b.terminators[g] else {
-            return None;
-        };
-        let slow = b.edges[no.index()].target.index();
-        let Terminator::Branch { yes: body, .. } = b.terminators[slow] else {
-            return None;
-        };
-        Some((
-            slow,
-            b.edges[body.index()].target.index(),
-            b.edges[yes.index()].target.index(),
-        ))
     })
 }

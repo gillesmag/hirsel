@@ -29,7 +29,16 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             continue;
         }
         let call_id = CallId(i as u32);
-        let g = *guards.get(&call_id).ok_or_else(invalid)?;
+        let admission = *guards.get(&call_id).ok_or_else(invalid)?;
+        let [grant] = call.results.get(&b.pools.values).ok_or_else(invalid)? else {
+            return Err(invalid());
+        };
+        let mut dispatches = b.terminators.iter().enumerate().filter_map(|(i, t)|
+            matches!(t, Terminator::Branch {condition,yes,..} if condition == grant && b.edges[yes.index()].target.index() == i+1).then_some(i));
+        let g = dispatches.next().ok_or_else(invalid)?;
+        if dispatches.next().is_some() {
+            return Err(invalid());
+        }
         let fast = g + 1;
         let latch = g + 2;
         if latch >= b.blocks.len() {
@@ -70,7 +79,7 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             first_address,
             call: call_id,
         };
-        let v = Version::derive(
+        let mut v = Version::derive(
             m,
             b,
             q,
@@ -79,6 +88,14 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             &p,
         )
         .ok_or_else(invalid)?;
+        if g != admission {
+            prefix::verify(m, b, q, g, admission, call_id, &v, &constants).ok_or_else(invalid)?;
+            v.blocks[0].rows.pop();
+        } else if call.args.get(&b.pools.args)
+            != Some(&[Arg::Value(v.count), Arg::Value(v.eligible)][..])
+        {
+            return Err(invalid());
+        }
         if let Some(suffix) = v.refund {
             let refund = CallId(call_id.0 + 1);
             let block = end;
@@ -114,8 +131,6 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
         }
         let first = p.first_value as usize;
         if b.values.get(first..first + v.values.len()) != Some(&v.values[..])
-            || call.args.get(&b.pools.args)
-                != Some(&[Arg::Value(v.count), Arg::Value(v.eligible)][..])
             || call.results.get(&b.pools.values) != Some(&[v.granted][..])
             || !v
                 .blocks
@@ -155,4 +170,42 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Checked header and latch already guarded by a CoreIR reservation, and
+/// the corresponding prepaid header. The native batching pass must leave
+/// the checked copy available for a short window or a failing range.
+pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+    let grants: BTreeSet<_> = b
+        .calls
+        .iter()
+        .filter(|call| call.callee == Callee::Runtime(RtOp::ReserveSteps))
+        .flat_map(|call| {
+            call.results
+                .get(&b.pools.values)
+                .unwrap_or_default()
+                .iter()
+                .copied()
+        })
+        .collect();
+    b.terminators
+        .iter()
+        .enumerate()
+        .filter_map(move |(g, term)| {
+            let Terminator::Branch { condition, yes, no } = *term else {
+                return None;
+            };
+            if !grants.contains(&condition) || b.edges[yes.index()].target.index() != g + 1 {
+                return None;
+            }
+            let slow = b.edges[no.index()].target.index();
+            let Terminator::Branch { yes: body, .. } = b.terminators[slow] else {
+                return None;
+            };
+            Some((
+                slow,
+                b.edges[body.index()].target.index(),
+                b.edges[yes.index()].target.index(),
+            ))
+        })
 }

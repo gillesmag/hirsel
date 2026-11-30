@@ -327,10 +327,6 @@ fn huge(v: u64) -> u64 { let x = mk2m(v); x.a[7].a[31].a[31].a[31] }
 
 #[test]
 fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
-    let checked = text::parse(include_str!("../../../hirsel-core-ir/samples/steps.core")).unwrap();
-    let mut planned = checked.clone();
-    residue::specialize(&mut planned, None).unwrap();
-    residue::version(&mut planned).unwrap();
     let cases = [
         (6, 0, 0),
         (6, 3, 8),
@@ -354,13 +350,39 @@ fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
         (9, 6, 4),
         (9, 6, 3),
         (9, u64::MAX, 1),
-    ]
-    .map(|(function, count, budget)| Case {
-        function: FuncId(function),
-        args: vec![count, budget],
-        limit: 1_000_000,
-        injection: None,
-    });
+    ];
+    compare_loop_prefixes(&cases);
+}
+
+#[test]
+fn copy_reservation_keeps_partial_stores_on_both_engines() {
+    compare_loop_prefixes(&[
+        (10, 0, 0),
+        (10, 0, 1),
+        (10, 0, 2),
+        (10, 0, 6),
+        (10, 0, 7),
+        (10, 0, 8),
+        (10, 65529, 70000),
+        (10, 65535, 70000),
+    ]);
+}
+
+fn compare_loop_prefixes(inputs: &[(u32, u64, u64)]) {
+    let checked = text::parse(include_str!("../../../hirsel-core-ir/samples/steps.core")).unwrap();
+    let mut planned = checked.clone();
+    residue::specialize(&mut planned, None).unwrap();
+    residue::version(&mut planned).unwrap();
+    let cases: Vec<_> = inputs
+        .iter()
+        .copied()
+        .map(|(function, count, budget)| Case {
+            function: FuncId(function),
+            args: vec![count, budget],
+            limit: 1_000_000,
+            injection: None,
+        })
+        .collect();
     let layouts = hirsel_core_layout::compute(&planned.types).unwrap();
     let target = native_target();
     let sites = checked.sites();
