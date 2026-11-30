@@ -141,10 +141,23 @@ fi
 action_scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-action- "$$" '')"
 cache_scratch="$(python3 "$scratch_owner" create "$cache_root" hirsel-cache- "$$" '')"
 native_input_materializer=""
+# Each test also gets its own empty HOME and config and state directories, so
+# the host's ~/.config/hirsel/config.hcfg (schema limits, foreign arguments,
+# remote cache and registry routes), git config and operation receipts never
+# decide a result. A test that needs configuration writes its own. Host tests
+# that build the config exporter still find the Rust toolchain: name its homes
+# explicitly before HOME moves.
+if [ -n "${HOME:-}" ]; then
+  [ -n "${CARGO_HOME:-}" ] || [ ! -d "$HOME/.cargo" ] || export CARGO_HOME="$HOME/.cargo"
+  [ -n "${RUSTUP_HOME:-}" ] || [ ! -d "$HOME/.rustup" ] || export RUSTUP_HOME="$HOME/.rustup"
+fi
 export TMPDIR="$action_scratch/tmp"
+export HOME="$action_scratch/home"
+export XDG_CONFIG_HOME="$action_scratch/config"
+export XDG_STATE_HOME="$action_scratch/state"
 export XDG_CACHE_HOME="$cache_scratch/cache"
 export XDG_DATA_HOME="$cache_scratch/data"
-mkdir -m 700 "$TMPDIR" "$XDG_CACHE_HOME"
+mkdir -m 700 "$TMPDIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 if [ -n "${LLVM_SYS_231_PREFIX:-}" ]; then
   LLVM_SYS_231_PREFIX="$(cd "$LLVM_SYS_231_PREFIX" && pwd)"
   export LLVM_SYS_231_PREFIX

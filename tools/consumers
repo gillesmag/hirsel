@@ -3,6 +3,8 @@
 
 Default stdout remains a target list for `buck2 test $(tools/consumers ...)`.
 Selection reasons go to stderr; --reasons puts target/reason columns on stdout.
+A list the --limit cap cut is incomplete: it is still printed, and the command
+exits 3 (CAPPED) so no caller mistakes it for every affected target.
 """
 import argparse
 import json
@@ -14,6 +16,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 100
+CAPPED = 3
 RUNTIME = re.compile(r'(?:^|/)(?:startup[^/]*|scheduler[^/]*|pool[^/]*|cpu[^/]*|managed_cores|ordered|launch)(?:[./]|$)')
 # Startup also lives in native entry emission and link construction.
 STARTUP_PREFIXES = (
@@ -233,8 +236,9 @@ def main():
                 print(f'{label}\t{reasons[target]}', file=sys.stderr)
         if cut:
             # Name what the cap dropped: every cut owner, and each cut family.
-            print(f'consumers: CAPPED: kept the nearest {len(selected)} of {len(selected) + len(cut)} affected '
-                  f'targets (--limit {args.limit}; --limit 0 keeps all); cut:', file=sys.stderr)
+            print(f'consumers: CAPPED: incomplete list: kept the nearest {len(selected)} of '
+                  f'{len(selected) + len(cut)} affected targets (--limit {args.limit}; --limit 0 keeps all); '
+                  f'exit {CAPPED}; cut:', file=sys.stderr)
             families = {}
             for target in cut:
                 if 'owner' in reasons[target]:
@@ -244,6 +248,7 @@ def main():
                     families.setdefault(family, []).append(reasons[target])
             for family, why in families.items():
                 print(f'consumers:   cut {len(why)} of {family}\t{why[0]}', file=sys.stderr)
+            return CAPPED
         return 0
     except (ValueError, OSError, KeyError) as error:
         print(f'consumers: {error}', file=sys.stderr)

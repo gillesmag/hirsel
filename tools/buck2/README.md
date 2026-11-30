@@ -264,8 +264,9 @@ tests, and the library target runs declared doctests.
 dependencies and direct source ownership. Run them with
 `tools/consumers <path>... | xargs .buck2/bin/buck2 test`. Output keeps the 100
 targets nearest the changed owners, with direct owners first. `--limit N`
-changes the cap and `--limit 0` keeps all. A capped list reports what it cut
-and proves only partial consumer coverage. Discovery runs no bodies. A stale
+changes the cap and `--limit 0` keeps all. A capped list is incomplete: it
+still prints, reports what it cut and exits 3. `tools/affected` passes
+`--limit 0`, so it always runs every consumer. Discovery runs no bodies. A stale
 libtest selector fails before dispatch. A Rust target that completes no test
 bodies fails at result classification, including empty binaries and ignored-only
 runs. A host-only partition with no selected bodies keeps its empty status.

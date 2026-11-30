@@ -6,7 +6,7 @@
     tools/affected --dry-run  # print the plan only
 
 Changed paths are the committed, staged, unstaged and untracked files since the
-base. `tools/consumers` selects tests. Changes to package inputs also build the
+base. `tools/consumers --limit 0` selects every affected test. Changes to package inputs also build the
 package action unless a selected test already builds it.
 """
 import argparse
@@ -78,7 +78,7 @@ def main():
     live = [path for path in paths if (ROOT / path).is_file()]
     targets = []
     if live:
-        command = [str(ROOT / 'tools/consumers'), *live]
+        command = [str(ROOT / 'tools/consumers'), '--limit', '0', *live]
         if package_gate:
             command.append('--allow-empty')
         found = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
