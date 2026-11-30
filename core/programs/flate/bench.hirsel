@@ -1,0 +1,266 @@
+// Same seeded 960x540 BGRX frames and raw DEFLATE level 1 calls as
+// core/programs/flate/zlib_level1.c. See README.md.
+const WIDTH: u64 = 960
+
+const HEIGHT: u64 = 540
+
+fn next(mut state: u64) -> u64 {
+    state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005), 1442695040888963407)
+    state >> 33
+}
+
+fn put_pixel(mut frame: Bytes, blue: u64, green: u64, red: u64) {
+    list.push(mut frame, int.truncate(blue))
+    list.push(mut frame, int.truncate(green))
+    list.push(mut frame, int.truncate(red))
+    list.push(mut frame, 0)
+}
+
+// Coverage 0 through 3 for 96 glyphs of 8x16 pixels. Glyph 0 is the space.
+fn glyphs() -> Bytes {
+    let mut cells: Bytes = list.with_capacity(96 * 128)
+    list.fill(mut cells, 96 * 128, 0)
+    let mut state: u64 = 0x5eed0001
+    for glyph in 1u64 .. 96 {
+        for row in 3u64 .. 13 {
+            for column in 1u64 .. 7 {
+                let v = next(mut state) & 7
+                let coverage: u8 = if v < 3 {
+                    0
+                } else if v < 6 {
+                    3
+                } else if v == 6 {
+                    1
+                } else {
+                    2
+                }
+                cells[glyph * 128 + row * 8 + column] = coverage
+            }
+        }
+    }
+    take cells
+}
+
+fn ink(index: u64) -> u64 {
+    if index == 0 {
+        0xd4d4d4
+    } else if index == 1 {
+        0x569cd6
+    } else if index == 2 {
+        0x6a9955
+    } else if index == 3 {
+        0xce9178
+    } else if index == 4 {
+        0xdcdcaa
+    } else {
+        0xc586c0
+    }
+}
+
+fn blend(colour: u64, shift: u64, coverage: u64) -> u64 {
+    let channel = (colour >> shift) & 255
+    if channel < 30 {
+        30 - (30 - channel) * coverage / 3
+    } else {
+        30 + (channel - 30) * coverage / 3
+    }
+}
+
+// A dark terminal: 33 lines of 120 cells below a 6-pixel margin. Words of
+// 1 to 8 glyphs, mostly from 26 of them, each word in one of 6 colours.
+fn screen() -> Bytes {
+    let cells = glyphs()
+    let mut text: Bytes = list.with_capacity(33 * 120)
+    let mut inks: Bytes = list.with_capacity(33 * 120)
+    let mut state: u64 = 0x5eed0002
+    for _ in 0u64 .. 33 {
+        let length = 20 + next(mut state) % 101
+        let mut column: u64 = 0
+        while column < 120 {
+            let word = 1 + next(mut state) % 8
+            let colour: u8 = int.truncate(next(mut state) % 6)
+            for _ in 0u64 .. word {
+                if column < 120 {
+                    let pick = next(mut state)
+                    let glyph: u64 = if column >= length {
+                        0
+                    } else if pick & 7 == 0 {
+                        1 + (pick >> 3) % 95
+                    } else {
+                        1 + (pick >> 3) % 26
+                    }
+                    list.push(mut text, int.truncate(glyph))
+                    list.push(mut inks, colour)
+                    column += 1
+                }
+            }
+            if column < 120 {
+                list.push(mut text, 0)
+                list.push(mut inks, colour)
+                column += 1
+            }
+        }
+    }
+    let mut frame: Bytes = list.with_capacity(WIDTH * HEIGHT * 4)
+    for y in 0u64 .. HEIGHT {
+        for x in 0u64 .. WIDTH {
+            let mut coverage: u64 = 0
+            let mut colour: u64 = 0
+            if y >= 6 && y < 534 {
+                let cell = (y - 6) / 16 * 120 + x / 8
+                let glyph: u64 = int.widen(text[cell])
+                coverage = int.widen(cells[glyph * 128 + (y - 6) % 16 * 8 + x % 8])
+                colour = ink(int.widen(inks[cell]))
+            }
+            put_pixel(mut frame, blend(colour, 0, coverage), blend(colour, 8, coverage), blend(
+                colour, 16, coverage))
+        }
+    }
+    take frame
+}
+
+fn grain(base: u64, mut state: u64) -> u64 {
+    let v = base + next(mut state) % 17
+    if v < 8 {
+        0
+    } else if v > 263 {
+        255
+    } else {
+        v - 8
+    }
+}
+
+// Photo-like: three smooth gradients, each channel with uniform noise of +-8.
+fn noisy() -> Bytes {
+    let mut frame: Bytes = list.with_capacity(WIDTH * HEIGHT * 4)
+    let mut state: u64 = 0x5eed0003
+    for y in 0u64 .. HEIGHT {
+        for x in 0u64 .. WIDTH {
+            let blue = grain((x + y) * 255 / 1498, mut state)
+            let green = grain(y * 255 / 539, mut state)
+            let red = grain(x * 255 / 959, mut state)
+            put_pixel(mut frame, blue, green, red)
+        }
+    }
+    take frame
+}
+
+fn fnv(data: Bytes) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325
+    for byte in data {
+        hash = int.wrapping_mul(hash ^ int.widen(byte), 0x100000001b3)
+    }
+    hash
+}
+
+// One pass over the frame: a fresh level 1 raw stream per chunk.
+fn pass(frame: Bytes, chunk: u64, mut hash: u64) -> u64 {
+    let end = list.len(frame)
+    let mut size: u64 = 0
+    let mut at: u64 = 0
+    hash = 0xcbf29ce484222325
+    while at < end {
+        let hi = if end - at < chunk {
+            end
+        } else {
+            at + chunk
+        }
+        let packed = std.flate.encode(Raw(), list.slice(frame, at, hi), 1)
+        if result.unwrap(std.flate.decode(Raw(), packed, hi - at)) != list.slice(frame, at, hi) {
+            fail("level 1 stream does not decode to its input")
+        }
+        size += list.len(packed)
+        hash = int.wrapping_mul(hash ^ fnv(packed), 0x100000001b3)
+        at = hi
+    }
+    size
+}
+
+fn timed(frame: Bytes, chunk: u64) -> u64 {
+    let end = list.len(frame)
+    let mut size: u64 = 0
+    let mut at: u64 = 0
+    while at < end {
+        let hi = if end - at < chunk {
+            end
+        } else {
+            at + chunk
+        }
+        size += list.len(std.flate.encode(Raw(), list.slice(frame, at, hi), 1))
+        at = hi
+    }
+    size
+}
+
+fn field(mut line: String, name: String, value: u64) {
+    string.push(mut line, " ")
+    string.push(mut line, name)
+    string.push(mut line, "=")
+    string.push_u64(mut line, value)
+}
+
+fn number(argv: Args, index: u64) -> u64 {
+    let text = option.unwrap(args.get(argv, index))
+    result.unwrap(int.parse(text))
+}
+
+pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
+    let name = option.unwrap(args.get(argv, 0))
+    let chunk_arg = number(argv, 1)
+    let warm = number(argv, 2)
+    let repetitions = number(argv, 3)
+    let frame = if name == "screen" {
+        screen()
+    } else if name == "noisy" {
+        noisy()
+    } else {
+        return Error(Exit(status: 2))
+    }
+    let total = list.len(frame)
+    let chunk = if chunk_arg == 0 {
+        total
+    } else {
+        chunk_arg
+    }
+    if args.get(argv, 4) == Some("dump") {
+        return match stdout.write_bytes(out, std.flate.encode(Raw(), frame, 1)) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(Exit(status: 8)),
+        }
+    }
+    let mut packed_hash: u64 = 0
+    let size = pass(frame, chunk, mut packed_hash)
+    for _ in 0u64 .. warm {
+        if timed(frame, chunk) != size {
+            return Error(Exit(status: 3))
+        }
+    }
+    let mut samples: List[u64] = list.with_capacity(repetitions)
+    for _ in 0u64 .. repetitions {
+        let start = host.mono_ns(clock)
+        let got = timed(frame, chunk)
+        list.push(mut samples, host.mono_ns(clock) - start)
+        if got != size {
+            return Error(Exit(status: 3))
+        }
+    }
+    list.sort(mut samples, fn(a: u64, b: u64) -> Order {
+        order.compare(a, b)
+    })
+    let median = samples[repetitions / 2]
+    let mut line = string.new()
+    string.push(mut line, name)
+    field(mut line, "input_bytes", total)
+    field(mut line, "input_fnv", fnv(frame))
+    field(mut line, "chunk", chunk)
+    field(mut line, "output_bytes", size)
+    field(mut line, "output_fnv", packed_hash)
+    field(mut line, "median_ns", median)
+    field(mut line, "min_ns", samples[0])
+    field(mut line, "kb_per_s", total * 1000000 / median)
+    string.push(mut line, "\n")
+    match stdout.write(out, line) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Exit(status: 8)),
+    }
+}
