@@ -95,6 +95,14 @@ def check(root):
     for hit in packing_terms.stdout.splitlines():
         yield f'{hit} (use the actual Packing grant or native entry name)'
 
+    installer_source = (root / 'crates/hirsel-distribution/src/lib.rs').read_text(encoding='utf-8')
+    installer = re.search(r'^pub const STANDALONE_INSTALLER: &str = "([^"]+)";$', installer_source, re.M)
+    building = (root / 'docs/building.md').read_text(encoding='utf-8')
+    section = building.partition('## The installation\n')[2].partition('\n## ')[0]
+    documented = re.search(r'with `(curl [^`]+)`', section)
+    if not installer or not documented or installer[1] != documented[1]:
+        yield 'docs/building.md: The installation command must match STANDALONE_INSTALLER'
+
     commands, flags = cli_names(root)
     docs = sorted([*(root / name for name in DOCS), *(root / 'docs/spec').glob('*.md')])
     for doc in docs:

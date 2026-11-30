@@ -20,6 +20,9 @@ pub use release::{Channel, Digest, Plan, Status, Tag, UpgradeFacts, VersionFacts
 pub use transaction::{Applied, Barrier, Change, Hooks, Locked, Removed, Request};
 pub use transport::ReleaseSource;
 
+/// Standalone command documented in docs/building.md under "The installation".
+pub const STANDALONE_INSTALLER: &str = "curl -fsSL https://hirsel.ai/install.sh | sh";
+
 use serde::Serialize;
 use std::{fmt, io};
 

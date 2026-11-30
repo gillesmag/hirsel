@@ -27,6 +27,7 @@ mod resident;
 pub mod sdk_command;
 mod tape_cli;
 mod test_output;
+mod toolchain;
 
 #[cfg(test)]
 hirsel_guard::install!();

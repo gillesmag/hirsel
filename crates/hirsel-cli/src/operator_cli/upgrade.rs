@@ -2,7 +2,7 @@ use crate::operator_cli::finite::{Envelope, Failure as CliFailure};
 use hirsel_cli_args::{ParseError, Request, UpgradeOption, VersionOption};
 use hirsel_core_driver::installation::{self, Installed};
 use hirsel_distribution::{
-    Change, Channel, Code, Effect, Failure, Identity, Install, ReleaseSource, Status, UpgradeFacts,
+    Change, Channel, Code, Effect, Failure, Install, ReleaseSource, Status, UpgradeFacts,
     VersionFacts, display_path, worker,
 };
 use serde_json::json;
@@ -42,24 +42,14 @@ fn resolve_install(query_managers: bool) -> Result<Install, Failure> {
         }
         result => result.ok().flatten(),
     };
-    let image = hirsel_host_tools::compiler_executable_metadata(&executable).map_err(|_| {
-        Failure::new(
-            Code::Filesystem,
-            "cannot inspect the running Hirsel executable",
-        )
-    })?;
-    Ok(Install::observe(
-        &Identity {
-            executable: &executable,
-            executable_metadata: &image,
-            registered_root: registration
-                .as_ref()
-                .map(|installed| installed.root.as_path()),
-            version: installation::version(),
-            target: hirsel_core_driver::host::HOST_TARGET.triple(),
+    crate::toolchain::observe_install(&executable, registration.as_ref(), query_managers).map_err(
+        |_| {
+            Failure::new(
+                Code::Filesystem,
+                "cannot inspect the running Hirsel executable",
+            )
         },
-        query_managers,
-    ))
+    )
 }
 
 pub(crate) fn version(request: Request<VersionOption>) -> i32 {

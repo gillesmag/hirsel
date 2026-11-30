@@ -575,7 +575,7 @@ fn add(
         }
         Source::Toolchain(id) => {
             if toolchain_major(&id.name) != Some(id.major) {
-                return Err(format!("the toolchain does not provide {id}").into());
+                return Err(crate::toolchain::no_supplier(id).into());
             }
             (None, None, 0, Some((id.clone(), None)))
         }

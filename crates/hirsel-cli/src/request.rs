@@ -1,6 +1,6 @@
 //! Run one compiler request after process setup. Request sequence tests use the same
 //! entry point as the executable.
-use crate::{definition_path, operator_cli};
+use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::installation::installed_packages;
@@ -30,7 +30,6 @@ mod packages;
 mod release;
 mod test_command;
 mod test_revision;
-mod toolchain;
 use flags::CompilerFlags;
 use hirsel_core_driver::code_admission::limits::local_admission_limits;
 
@@ -433,7 +432,7 @@ fn run_compiler_request(
         .or_else(|| install_root.as_ref().map(|root| root.join("core-packages")))
         .unwrap_or_else(|| hirsel_core_driver::store::default_path(directory));
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
-    let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target, directory);
+    let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
     let select_runtime = || {
         toolchain::runtime(
             runtime.as_deref(),
@@ -441,6 +440,7 @@ fn run_compiler_request(
             flavour,
             charge_observation,
             explicit_runtime,
+            true,
         )
     };
     if let Some(publication) = stored_recipe {
@@ -1136,7 +1136,7 @@ fn run_compiler_request(
                 if let hirsel_core_driver::NativeStop::Module(reason) = &e {
                     module_unsupported = Some(reason.clone());
                 }
-                stopped = Some(e.to_string());
+                stopped = Some(toolchain::diagnostic(&e));
                 None
             }
         }

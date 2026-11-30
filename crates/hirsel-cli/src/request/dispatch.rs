@@ -405,7 +405,10 @@ pub fn main(mut args: Vec<String>) -> ! {
         use operator_cli::finite::{Envelope, Failure};
         let mut env = Envelope::read(command);
         env.contract = "execute";
-        env.fail(Failure::input("execution", error));
+        env.fail(Failure::input(
+            "execution",
+            crate::toolchain::diagnostic(error.as_ref()),
+        ));
         std::process::exit(env.render(true));
     }
     std::process::exit(report_request_error(error.as_ref()))

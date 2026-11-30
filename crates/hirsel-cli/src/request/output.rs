@@ -1,7 +1,7 @@
 use super::flags::CompilerFlags;
 use super::{Meter, Outcome, PathBuf};
 use hirsel_core_driver::installation::Flavour;
-use hirsel_core_layout::{OutputKind, Target};
+use hirsel_core_layout::OutputKind;
 
 use hirsel_core_driver::BuildProduct;
 use serde::Serialize;
@@ -91,8 +91,7 @@ pub(super) fn output_kind(command: &str, emit: Option<&str>) -> Result<OutputKin
 }
 
 pub(super) fn admit_target(target: &str, output: OutputKind) -> Result<(), String> {
-    let target =
-        Target::from_triple(target).ok_or_else(|| format!("unsupported target {target}"))?;
+    let target = crate::toolchain::native_target(target)?;
     target
         .admits(output)
         .map_err(|reason| format!("{}: {reason}", target.triple()))

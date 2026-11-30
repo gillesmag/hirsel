@@ -628,3 +628,207 @@ fn compiler_cli_uses_the_last_emit_value() {
         "hirsel: aarch64-apple-ios: iOS executables require an Xcode-signed app bundle (docs/spec/embed.md)\n",
     );
 }
+
+#[test]
+fn toolchain_diagnostics_corpus() {
+    use serde_json::json;
+    use std::fs;
+
+    let installer = hirsel_distribution::STANDALONE_INSTALLER;
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().canonicalize().unwrap();
+    let compiler = prefix.join("hirsel");
+    fs::copy(hirsel_bin(), &compiler).unwrap();
+    let app = prefix.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+    sources: [("main.hirsel", "main")], dependencies: [])"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("main.hirsel"),
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    let lock = || {
+        let output = Command::new(&compiler)
+            .current_dir(&app)
+            .args(["lock", "."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    };
+    lock();
+
+    let mut mismatches = Vec::new();
+    let mut refuse = |compiler: &Path, args: &[&str], expected: String| {
+        let output = Command::new(compiler)
+            .current_dir(&app)
+            .env_remove("LLVM_SYS_231_PREFIX")
+            .args(args)
+            .output()
+            .unwrap();
+        let diagnostic = stderr(&output);
+        let expected = format!("hirsel: {expected}\n");
+        if output.status.code() != Some(2) || diagnostic != expected {
+            mismatches.push(format!(
+                "{args:?} exited {}\nexpected: {expected}actual: {diagnostic}",
+                output.status
+            ));
+        }
+    };
+    let registration = prefix.join("hirsel-core-toolchain.json");
+    let target = hirsel_core_driver::host::HOST_TARGET.triple();
+    let register = |path: &Path, runtimes, links| {
+        fs::write(
+            path,
+            serde_json::to_vec(&json!({
+                "version": 8, "products": {}, "runtimes": runtimes, "exec_helpers": {}, "links": links,
+                "source_targets": hirsel_core_layout::BuildTarget::ALL.map(|t| json!({
+                    "triple": t.triple(), "os": t.source_os(), "arch": t.source_arch(), "layout": t.layout_id()
+                }))
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    refuse(
+        &compiler,
+        &["add", "store@2"],
+        format!(
+            "no toolchain supplier for store@2 in {}. Install the Hirsel toolchain with `{installer}`.",
+            prefix.display()
+        ),
+    );
+    refuse(
+        &compiler,
+        &["fleet", "sim"],
+        format!(
+            "fleet sim needs the toolchain registration at {}. Install the Hirsel toolchain with `{installer}`, or pass a package directory.",
+            registration.display()
+        ),
+    );
+    refuse(
+        &compiler,
+        &["build", ".", "--target", "riscv64-unknown-linux-gnu"],
+        "unsupported target `riscv64-unknown-linux-gnu`".into(),
+    );
+    refuse(
+        &compiler,
+        &["build", "."],
+        format!(
+            "no link driver for {target}. Install the Hirsel toolchain with `{installer}`, pass --cc /path/to/clang, or set LLVM_SYS_231_PREFIX to an LLVM 23.1 installation with bin/clang."
+        ),
+    );
+    register(
+        &registration,
+        json!([]),
+        json!({ (target): "link/native.json" }),
+    );
+    refuse(
+        &compiler,
+        &["build", "."],
+        format!(
+            "the installed link recipe for {target} is missing at {}. Reinstall the Hirsel toolchain with `{installer}`.",
+            prefix.join("link/native.json").display()
+        ),
+    );
+    fs::create_dir(prefix.join("link")).unwrap();
+    fs::write(prefix.join("link/native.json"), "{}").unwrap();
+    register(
+        &registration,
+        json!([{
+            "target": target, "observation": "none", "record": false, "embedded": false,
+            "path": "runtime/native.a"
+        }]),
+        json!({ (target): "link/native.json" }),
+    );
+    refuse(
+        &compiler,
+        &["build", "."],
+        format!(
+            "the installed core runtime archive for {target} is missing at {}. Reinstall the Hirsel toolchain with `{installer}`.",
+            prefix.join("runtime/native.a").display()
+        ),
+    );
+    refuse(
+        &compiler,
+        &["fleet", "sim"],
+        format!(
+            "the installed fleet simulator is missing at {}. Reinstall the Hirsel toolchain with `{installer}`.",
+            prefix.join("libexec/hirsel/fleet_sim").display()
+        ),
+    );
+    fs::remove_file(&registration).unwrap();
+    fs::write(
+        app.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [("store", Toolchain(package: "store", major: 1, authority: []))])"#,
+    )
+    .unwrap();
+    lock();
+    refuse(
+        &compiler,
+        &["check", "."],
+        format!(
+            "store@1 needs the toolchain registration at {}. Install the Hirsel toolchain with `{installer}`.",
+            registration.display()
+        ),
+    );
+    register(&registration, json!([]), json!({}));
+    refuse(
+        &compiler,
+        &["check", "."],
+        format!(
+            "the installed archive for store@1 is missing at {}. Reinstall the Hirsel toolchain with `{installer}`.",
+            prefix.join("core-packages/store-1.hpkg").display()
+        ),
+    );
+
+    let version = hirsel_core_driver::installation::version();
+    let owned = prefix.join("standalone");
+    let generation = owned.join("versions").join(version);
+    fs::create_dir_all(&generation).unwrap();
+    fs::create_dir(owned.join("bin")).unwrap();
+    fs::create_dir(owned.join(".install")).unwrap();
+    fs::hard_link(&compiler, generation.join("hirsel"))
+        .or_else(|_| fs::copy(&compiler, generation.join("hirsel")).map(|_| ()))
+        .unwrap();
+    std::os::unix::fs::symlink("../current/hirsel", owned.join("bin/hirsel")).unwrap();
+    std::os::unix::fs::symlink(Path::new("versions").join(version), owned.join("current")).unwrap();
+    register(
+        &generation.join("hirsel-core-toolchain.json"),
+        json!([]),
+        json!({}),
+    );
+    let id = "12".repeat(16);
+    let digest = "ab".repeat(32);
+    fs::write(
+        owned.join(".install/owner.json"),
+        json!({"v": 1, "install_id": id}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        generation.join("install-receipt.json"),
+        json!({
+            "v": 1, "product": "hirsel", "install_id": id, "method": "standalone",
+            "installed_by": "install.sh", "version": version, "target": target,
+            "archive_sha256": digest, "prefix": owned,
+            "path": {"policy": "no-modify", "status": "skipped"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    refuse(
+        &generation.join("hirsel"),
+        &["add", "store@2"],
+        format!(
+            "no toolchain supplier for store@2 in {} (toolchain_sha256 {digest}). Install the Hirsel toolchain with `{installer}`.",
+            generation.display()
+        ),
+    );
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

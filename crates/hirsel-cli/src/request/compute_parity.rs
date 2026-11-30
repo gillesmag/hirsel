@@ -123,10 +123,8 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
     }
     let scratch = tempfile::tempdir()?;
     let target = HOST_TARGET.triple();
-    let runtime = installed
-        .runtime(target, Flavour::PLAIN)
-        .ok_or_else(|| format!("installation has no native runtime for {target}"))?;
-    let link = super::super::toolchain::link(None, Some(&installed), target, dir)?;
+    let runtime = crate::toolchain::installed_runtime(&installed, target, Flavour::PLAIN)?;
+    let link = crate::toolchain::installed_link(&installed, target)?;
     let mut options = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         target.into(),

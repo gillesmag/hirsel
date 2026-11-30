@@ -92,7 +92,8 @@ pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) ->
         let _ = writeln!(io::stderr().lock(), "{damage}");
         1
     } else {
-        let _ = writeln!(io::stderr().lock(), "hirsel: {error}");
+        let diagnostic = crate::toolchain::diagnostic(error);
+        let _ = writeln!(io::stderr().lock(), "hirsel: {diagnostic}");
         2
     }
 }

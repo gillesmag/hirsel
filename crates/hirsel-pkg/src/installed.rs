@@ -24,6 +24,34 @@ impl Read for HashReader<'_> {
     }
 }
 
+/// Package lookup failures that the CLI can render with installation context.
+#[derive(Debug)]
+pub enum PackageRefusal {
+    NoSupplier(Id),
+    NoRegistration(Id),
+    MissingArchive { package: Id, path: PathBuf },
+}
+
+impl std::fmt::Display for PackageRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSupplier(package) => write!(f, "no toolchain supplier for {package}"),
+            Self::NoRegistration(package) => {
+                write!(f, "{package} needs the toolchain registration")
+            }
+            Self::MissingArchive { package, path } => {
+                write!(
+                    f,
+                    "the installed archive for {package} is missing at {}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for PackageRefusal {}
+
 pub struct InstalledPackages(pub PathBuf);
 
 impl InstalledPackages {
@@ -41,13 +69,25 @@ impl InstalledPackages {
         locate: impl FnOnce() -> io::Result<Option<Self>>,
         cache: Option<&mut PackageCache>,
     ) -> io::Result<Content> {
+        let unavailable = |refusal| io::Error::new(io::ErrorKind::Unsupported, refusal);
         let expected = toolchain_bindings(id)
-            .ok_or_else(|| io::Error::other(format!("the toolchain supplies no {id}")))?;
-        let installed = locate()?
-            .ok_or_else(|| io::Error::other(format!("{id} requires an installed toolchain")))?;
+            .ok_or_else(|| unavailable(PackageRefusal::NoSupplier(id.clone())))?;
+        let installed =
+            locate()?.ok_or_else(|| unavailable(PackageRefusal::NoRegistration(id.clone())))?;
         let path = installed.0.join(format!("{}-{}.hpkg", id.name, id.major));
-        let mut file = archive_file(&path, ARCHIVE_LIMIT)
-            .map_err(|e| io::Error::other(format!("installed {id}: {}: {e}", path.display())))?;
+        let mut file = archive_file(&path, ARCHIVE_LIMIT).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    PackageRefusal::MissingArchive {
+                        package: id.clone(),
+                        path: path.clone(),
+                    },
+                )
+            } else {
+                io::Error::other(format!("installed {id}: {}: {error}", path.display()))
+            }
+        })?;
         let error =
             |e: String| io::Error::other(format!("installed {id}: {}: {e}", path.display()));
         if let Some((prior, content)) = cache.as_deref().and_then(|c| c.0.get(id)) {

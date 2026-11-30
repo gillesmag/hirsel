@@ -154,7 +154,13 @@ pub(super) fn installed_toolchain(
             path.display()
         ))
     };
-    let bytes = std::fs::read(path).map_err(|error| refused(format!("cannot be read: {error}")))?;
+    let bytes = std::fs::read(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            MissingInstalledLinkInput::at(path)
+        } else {
+            refused(format!("cannot be read: {error}"))
+        }
+    })?;
     let installed: InstalledRecipe =
         serde_json::from_slice(&bytes).map_err(|error| refused(format!("is damaged: {error}")))?;
     if installed.schema != INSTALLED_RECIPE_SCHEMA || installed.target != target {
@@ -171,14 +177,19 @@ pub(super) fn installed_toolchain(
     let format = target_kind.object_format();
     let linker = LinkEditor::installed(root.join(INSTALLED_LINKER), format);
     if !linker.path.is_file() {
-        return Err(refused(format!(
-            "names missing inputs: {}",
-            linker.path.display()
-        )));
+        return Err(MissingInstalledLinkInput::at(&linker.path));
     }
     let resolve = |operands: &[String]| {
-        resolve_operands(root, target, format, &linker, operands)
-            .map_err(|e| refused(e.to_string()))
+        resolve_operands(root, target, format, &linker, operands).map_err(|error| {
+            if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<MissingInstalledLinkInput>())
+            {
+                error
+            } else {
+                refused(error.to_string())
+            }
+        })
     };
     let mut recipe = resolve(&installed.args)?;
     let native_foreign = installed
@@ -227,7 +238,13 @@ fn resolve_operands(
     }
     let closure = match format {
         ObjectFormat::Elf => hirsel_native_link::link_closure::closure(&args, INPUT_MARKER, true)
-            .map_err(|error| io::Error::other(error.to_string()))?,
+            .map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                MissingInstalledLinkInput::error(error.to_string())
+            } else {
+                error
+            }
+        })?,
         // ld64 searches nothing for this recipe: its files are its operands.
         ObjectFormat::MachO => {
             let files: Vec<PathBuf> = operands
@@ -247,12 +264,14 @@ fn resolve_operands(
     paths.push(linker.path.clone());
     paths.extend(hirsel_host_tools::INSTALLED_LINKER_LIBRARY.map(|library| root.join(library)));
     let real_root = root.canonicalize()?;
-    if paths.iter().any(|path| {
-        !path
-            .canonicalize()
-            .is_ok_and(|real| real.starts_with(&real_root))
-    }) {
-        return Err(io::Error::other("names inputs outside the installation"));
+    for path in &paths {
+        match path.canonicalize() {
+            Ok(real) if real.starts_with(&real_root) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(MissingInstalledLinkInput::at(path));
+            }
+            _ => return Err(io::Error::other("names inputs outside the installation")),
+        }
     }
     let store = host_tools()?;
     let files = paths

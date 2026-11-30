@@ -16,7 +16,9 @@ capabilities. The driver's internals are in
 ## The installation
 
 Install the toolchain on Linux x86_64 (glibc 2.28+) or macOS arm64 (Apple Silicon,
-macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`. Re-run
+macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`.
+<!-- This command matches STANDALONE_INSTALLER in crates/hirsel-distribution/src/lib.rs. -->
+Re-run
 the installer to install a new release. Set `HIRSEL_VERSION` on the shell
 side of the pipe to pin the release.
 

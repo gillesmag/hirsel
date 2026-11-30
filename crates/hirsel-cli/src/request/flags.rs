@@ -354,9 +354,7 @@ fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> 
     if recipe {
         return Err("--recipe supplies source, target, limits and grants".into());
     }
-    let page = hirsel_core_layout::Target::from_triple(target)
-        .ok_or_else(|| format!("unsupported target {target}"))?
-        .page_log2();
+    let page = crate::toolchain::native_target(target)?.page_log2();
     crate::launch_settings::stack_reserve(Some(bytes), 1 << page)
 }
 

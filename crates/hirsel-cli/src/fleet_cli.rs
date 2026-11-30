@@ -1,7 +1,7 @@
 //! Run the installed simulator or build an explicitly selected Fleet package.
 use crate::request::Launch;
+use crate::toolchain;
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use hirsel_core_driver::installation::Installed;
 use hirsel_host_tools::compiler_executable;
 
 pub(crate) fn prepare(
@@ -66,19 +66,15 @@ pub(crate) fn prepare(
     }
     invocation.arguments.extend(forwarded);
     if invocation.positional.is_none() {
-        let installed = Installed::discover(&compiler_executable()?)?
-            .ok_or("fleet sim requires an installed toolchain or an explicit package directory")?;
+        let installed = toolchain::require_installation(
+            &compiler_executable()?,
+            "fleet sim",
+            ", or pass a package directory",
+        )?;
         if !kept.is_empty() {
             return Err("fleet sim build options require an explicit package directory".into());
         }
-        let helper = installed.libexec("fleet_sim");
-        if !helper.is_file() {
-            return Err(format!(
-                "fleet sim: installed simulator is missing at {}",
-                helper.display()
-            )
-            .into());
-        }
+        let helper = toolchain::installed_input(installed.libexec("fleet_sim"), "fleet simulator")?;
         return Ok(Some(Launch {
             image: helper.clone(),
             argv: std::iter::once(helper.into_os_string())

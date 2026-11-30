@@ -26,6 +26,7 @@
 //! A request finds all of it from the executable alone: no environment
 //! variable, no C driver and no checkout. Libraries the system provides
 //! (glibc, libstdc++, libgcc_s) stay the system's.
+pub use crate::tool_inputs::MissingInstalledLinkInput;
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{BuildTarget, Target};
@@ -108,6 +109,22 @@ struct Registration {
 
 mod registration;
 
+fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
+    let prefix = directory
+        .parent()
+        .filter(|_| directory.file_name().is_some_and(|name| name == "bin"));
+    std::iter::once(directory).chain(prefix)
+}
+
+/// The registration files searched relative to the physical compiler executable.
+pub fn registration_paths(executable: &Path) -> impl Iterator<Item = PathBuf> {
+    executable
+        .parent()
+        .into_iter()
+        .flat_map(registration_roots)
+        .map(|root| root.join(FILE))
+}
+
 pub struct Installed {
     pub root: PathBuf,
     registration: Registration,
@@ -128,14 +145,12 @@ impl Installed {
         let directory = executable
             .parent()
             .ok_or_else(|| io::Error::other("compiler has no installation directory"))?;
-        let installed = Self::at(directory)?;
-        if installed.is_none()
-            && directory.file_name().is_some_and(|name| name == "bin")
-            && let Some(prefix) = directory.parent()
-        {
-            return Self::at(prefix);
+        for root in registration_roots(directory) {
+            if let Some(installed) = Self::at(root)? {
+                return Ok(Some(installed));
+            }
         }
-        Ok(installed)
+        Ok(None)
     }
     /// An installed helper program under `libexec/hirsel`.
     pub fn libexec(&self, name: &str) -> PathBuf {
@@ -492,7 +507,8 @@ pub fn archive_defines_symbol(bytes: &[u8], symbol: &[u8]) -> bool {
     false
 }
 
-fn check_runtime_slot(target: &str, flavour: Flavour) -> io::Result<()> {
+/// Check whether the distribution provides this runtime slot for the target.
+pub fn check_runtime_slot(target: &str, flavour: Flavour) -> io::Result<()> {
     let target = Target::from_triple(target)
         .ok_or_else(|| io::Error::other("unsupported installed runtime target"))?;
     let embed_only = match target {

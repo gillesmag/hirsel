@@ -373,11 +373,8 @@ fn discover_installed_std() -> Result<Option<std::sync::Arc<hirsel_core_driver::
 }
 
 fn classify_archive_error(error: io::Error) -> Failure {
-    let message = error.to_string();
-    if error.kind() == io::ErrorKind::Unsupported
-        || message.contains("requires an installed toolchain")
-        || message.contains("the toolchain supplies no")
-    {
+    let message = crate::toolchain::diagnostic(&error);
+    if error.kind() == io::ErrorKind::Unsupported {
         Failure::Unsupported(message)
     } else {
         Failure::Rejected(message)

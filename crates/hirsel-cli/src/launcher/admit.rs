@@ -16,7 +16,7 @@ use hirsel_core_driver::code_admission::{
 use hirsel_core_driver::code_store::{CodeStore, PUBLISH_RECIPE_STAGE};
 use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
 use hirsel_core_driver::native::recipe_grants::grant_units;
-use hirsel_core_driver::{AssemblyRecord, Link, NativeOptions, Publication};
+use hirsel_core_driver::{AssemblyRecord, NativeOptions, Publication};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::release_recipe::Recipe;
@@ -886,26 +886,20 @@ fn assemble<'a>(
     let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())?;
     let launch = &publication.recipe().launch;
     let executable = hirsel_host_tools::compiler_executable()?;
-    let installed = hirsel_core_driver::installation::Installed::discover(&executable)?
-        .ok_or("launcher assembly requires an installed toolchain")?;
-    let runtime = installed
-        .runtime(
-            &launch.target,
-            hirsel_core_driver::installation::Flavour {
-                record: recording,
-                ..hirsel_core_driver::installation::Flavour::PLAIN
-            },
-        )
-        .ok_or("missing installed runtime")?;
-    let link = installed
-        .link(&launch.target)
-        .ok_or("missing installed linker")?;
+    crate::toolchain::native_target(&launch.target)?;
+    let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")?;
+    let flavour = hirsel_core_driver::installation::Flavour {
+        record: recording,
+        ..hirsel_core_driver::installation::Flavour::PLAIN
+    };
+    let runtime = crate::toolchain::installed_runtime(&installed, &launch.target, flavour)?;
+    let link = crate::toolchain::installed_link(&installed, &launch.target)?;
     let staging = tempfile::tempdir_in(ad.state.join("assemble"))?;
     let mut native = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         launch.target.clone(),
         runtime,
-        Link::Installed(link),
+        link,
         staging.path().join("image"),
     );
     native.optimize = launch.backend == hirsel_core_ir::release_recipe::Backend::Llvm;
@@ -919,7 +913,7 @@ fn assemble<'a>(
     };
     let product = publication
         .assemble_image(&native, Default::default(), library.as_deref())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::toolchain::diagnostic(&e))?;
     let record = product.assembly.ok_or("assembly returned no record")?;
     if let Some(audit) = audit {
         audit.require_p3(record.link_closure)?;

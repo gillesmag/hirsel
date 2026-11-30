@@ -19,7 +19,7 @@ enum Failure {
 
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
-        Self::Service(e.to_string())
+        Self::Service(crate::toolchain::diagnostic(&e))
     }
 }
 
