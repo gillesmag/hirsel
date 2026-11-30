@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod emit;
-pub(super) use emit::{byte_vector, sites};
+pub(super) use emit::sites;
 
 #[derive(Default)]
 pub(super) struct Units {

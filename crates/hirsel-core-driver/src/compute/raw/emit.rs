@@ -16,9 +16,8 @@ mod registers;
 use registers::Registers;
 mod runtime;
 mod scalar;
-mod vector;
-pub(in super::super) use vector::byte_vector;
 mod static_code;
+mod vector;
 use hirsel_core_layout::FieldTy;
 
 type Result<T> = io::Result<T>;
@@ -80,6 +79,8 @@ impl Code<'_> {
 
     fn place(&self, ty: PlaceTy) -> Result<(u64, u64)> {
         Ok(match ty {
+            // Guest activation bases and strides are 16-byte aligned at both packet widths.
+            PlaceTy::Value(Ty::Vector(shape)) => (shape.size(), 16),
             PlaceTy::Value(t) => (size(t)?, size(t)?),
             PlaceTy::Declared(t) => match self.module.types[t.index()].repr {
                 Repr::Region | Repr::Resource => (4, 4),
@@ -412,7 +413,7 @@ pub(super) fn program(
         .max(4);
     writeln!(
         out,
-        "typedef struct {{ unsigned char b[32]; }} VectorBytes;\nstatic VectorBytes vector_exchange[{max}];\nstatic word exchange[{max}];\nword raw_words[{}];",
+        "static VectorBytes vector_exchange[{max}];\nstatic word exchange[{max}];\nword raw_words[{}];",
         max.max(5)
     )
     .unwrap();

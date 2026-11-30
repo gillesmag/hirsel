@@ -91,7 +91,7 @@ pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn replay(
+pub(super) fn replay(
     libraries: &Path,
     tests: &Path,
     kit: &ComputeKit,

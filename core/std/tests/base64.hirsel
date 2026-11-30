@@ -123,6 +123,14 @@ fn vector_blocks_match_rfc4648() -> bool {
     }
     let mut coded: Bytes = list.with_capacity(96)
     list.fill(mut coded, 96, b'A')
+    // A single invalid byte anywhere in the middle packet rejects the whole input.
+    for lane in 0u64 .. 32u64 {
+        coded[32 + lane] = b'%'
+        if base64.decode(coded) != None {
+            return false
+        }
+        coded[32 + lane] = b'A'
+    }
     let mut raw: Bytes = list.with_capacity(72)
     list.fill(mut raw, 72, 0)
     for x in 0u64 .. 256 {

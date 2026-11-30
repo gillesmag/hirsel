@@ -3,6 +3,13 @@
 #include <stddef.h>
 typedef uint64_t word;
 typedef uint32_t addr;
+// The compute target lays out lanes in little-endian order at both packet widths.
+typedef union {
+    int8_t i8[32];   uint8_t u8[32];
+    int16_t i16[16]; uint16_t u16[16];
+    int32_t i32[8];  uint32_t u32[8]; float f32[8];
+    int64_t i64[4];  uint64_t u64[4]; double f64[4];
+} VectorBytes;
 typedef struct Frame Frame;
 typedef void (*Resume)(Frame *);
 struct Frame {

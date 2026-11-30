@@ -12,6 +12,16 @@ pub(super) fn int_type(t: Ty) -> Result<String> {
     Ok(format!("{}int{w}_t", if signed { "" } else { "u" }))
 }
 
+pub(super) fn float_extreme(min: bool, number: bool, x: &str, y: &str) -> String {
+    let op = if min { "minimum" } else { "maximum" };
+    let ordered = format!("__builtin_elementwise_{op}({x},{y})");
+    if number {
+        format!("__builtin_isnan({x}) ? {y} : __builtin_isnan({y}) ? {x} : {ordered}")
+    } else {
+        ordered
+    }
+}
+
 impl Code<'_> {
     pub(super) fn set(&mut self, id: ValueId, expr: &str) -> Result<()> {
         let ty = self.body.values[id.index()];
@@ -62,15 +72,11 @@ impl Code<'_> {
                 let (x, y) = (self.value(left)?, self.value(right)?);
                 if ty.is_float() {
                     let min = matches!(op, BinaryOp::Min | BinaryOp::MinNumber);
-                    let ordered = format!(
-                        "__builtin_elementwise_{}imum({x},{y})",
-                        if min { "min" } else { "max" }
-                    );
                     let expr = match op {
-                        BinaryOp::Min | BinaryOp::Max => ordered,
-                        BinaryOp::MinNumber | BinaryOp::MaxNumber => format!(
-                            "__builtin_isnan({x}) ? {y} : __builtin_isnan({y}) ? {x} : {ordered}"
-                        ),
+                        BinaryOp::Min | BinaryOp::Max => float_extreme(min, false, &x, &y),
+                        BinaryOp::MinNumber | BinaryOp::MaxNumber => {
+                            float_extreme(min, true, &x, &y)
+                        }
                         _ => {
                             let op = match op {
                                 BinaryOp::Add => "+",

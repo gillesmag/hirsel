@@ -8,6 +8,16 @@ use corpus::{Row, SHAPES, Shape};
 const WORDS: &str = include_str!("../../../../core/front/fixtures/float-simd/words.jsonl");
 const MODES: [Nans; 2] = [Nans::Canonical, Nans::Scrambled];
 
+impl Shape {
+    fn pack_words(self, words: &[u64]) -> Vec<u64> {
+        match self.width {
+            32 => words.chunks_exact(2).map(|w| w[0] | w[1] << 32).collect(),
+            64 => words.to_vec(),
+            _ => unreachable!(),
+        }
+    }
+}
+
 impl Row<'_> {
     fn check(&self, module: &crate::SourceProgram, function: hirsel_core_ir::FuncId, label: &str) {
         let args: Vec<_> = self.args.iter().flatten().copied().collect();

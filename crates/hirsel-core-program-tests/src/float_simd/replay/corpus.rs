@@ -11,14 +11,6 @@ impl Shape {
     pub(super) fn packet(self, kind: char) -> String {
         format!("Simd[{kind}{}, {}]", self.width, self.lanes)
     }
-
-    pub(super) fn pack_words(self, words: &[u64]) -> Vec<u64> {
-        match self.width {
-            32 => words.chunks_exact(2).map(|w| w[0] | w[1] << 32).collect(),
-            64 => words.to_vec(),
-            _ => unreachable!(),
-        }
-    }
 }
 
 pub(super) struct Row<'a> {

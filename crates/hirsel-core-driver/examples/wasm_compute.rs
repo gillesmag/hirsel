@@ -7,6 +7,8 @@ mod instance;
 mod matrix;
 #[path = "wasm_compute/numeric.rs"]
 mod numeric;
+#[path = "wasm_compute/simd.rs"]
+mod simd;
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile},
@@ -39,6 +41,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return matrix::check(&checkout, Path::new(artifact), Path::new(fixtures));
     }
+    if selector == ["simd"] {
+        return simd::check(&checkout, &kit);
+    }
     if selector == ["digests"] {
         return digests::check(&checkout, &kit);
     }
@@ -60,7 +65,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, digests, matrix-eval, matrix-doc-eval LIBRARIES, or matrix ARTIFACT FIXTURES"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, or matrix ARTIFACT FIXTURES"
                 .into(),
         );
     }
@@ -92,6 +97,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(()) => {}
             Err(error) => failures.push(format!("{group}: {error}")),
         }
+    }
+    if let Err(e) = simd::check(&checkout, &kit) {
+        failures.push(format!("SIMD: {e}"));
     }
     if let Err(e) = numeric::check(&kit) {
         failures.push(format!("generated min/max: {e}"));

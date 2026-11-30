@@ -65,6 +65,37 @@ impl Code<'_> {
                 second,
                 fail,
             } => self.simd(result, op, first, second, fail, &at)?,
+            Inst::SimdTernary {
+                result,
+                op,
+                left,
+                right,
+                third,
+            } => {
+                self.simd_ternary(result, op, left, right, third);
+            }
+            Inst::SimdExtract {
+                result,
+                operand,
+                index,
+            } => {
+                let lane = self.packet(operand).lane().name();
+                self.set(
+                    result,
+                    &format!("{}.{lane}[{index}]", self.register(operand)),
+                )?;
+            }
+            Inst::SimdShuffle {
+                result,
+                left,
+                right,
+                lanes,
+            } => {
+                self.simd_shuffle(result, left, right, lanes);
+            }
+            Inst::PutLanes { to, vector, count } => {
+                self.vector_store(to, vector, &self.register(count));
+            }
             Inst::Read {
                 result, address, ..
             } if let Ty::Vector(shape) = self.body.values[result.index()] => {
@@ -73,9 +104,7 @@ impl Code<'_> {
             Inst::Store { address, value }
                 if let Ty::Vector(shape) = self.body.values[value.index()] =>
             {
-                let bytes = shape.size();
-                let ptr = self.registers.address(address);
-                writeln!(self.out, "if (!fits({ptr},{bytes})) {{ invocation.status=2; return; }} __builtin_memcpy((void*)(uintptr_t){ptr}, {}.b, {bytes});", self.register(value)).unwrap();
+                self.vector_store(address, value, &shape.size().to_string());
             }
             Inst::Read {
                 result, address, ..

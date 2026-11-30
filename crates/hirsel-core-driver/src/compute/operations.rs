@@ -152,21 +152,6 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             // calls::Calls resolves the operands of executable indirect calls.
             Callee::Indirect(_) => Ok(()),
         },
-        Inst::Simd {
-            op, first, result, ..
-        } if super::raw::byte_vector(
-            *op,
-            body.values[first.index()],
-            body.values[result.index()],
-        ) =>
-        {
-            Ok(())
-        }
-        Inst::Simd { .. }
-        | Inst::SimdTernary { .. }
-        | Inst::SimdShuffle { .. }
-        | Inst::SimdExtract { .. }
-        | Inst::PutLanes { .. } => Err("vector operation needs scalar lowering".into()),
         Inst::Alloc { place, .. } => match place {
             AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
                 Err("host file buffer allocation".into())
@@ -180,7 +165,12 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
         },
         // A plain fn(take X) item carries spawn signature metadata even when
         // called synchronously. Task operations themselves are refused above.
-        Inst::DescriptorRef { .. }
+        Inst::Simd { .. }
+        | Inst::SimdTernary { .. }
+        | Inst::SimdShuffle { .. }
+        | Inst::SimdExtract { .. }
+        | Inst::PutLanes { .. }
+        | Inst::DescriptorRef { .. }
         | Inst::Const { .. }
         | Inst::ReadStatic { .. }
         | Inst::FunctionRef { .. }
