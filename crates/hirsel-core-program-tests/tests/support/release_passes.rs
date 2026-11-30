@@ -176,42 +176,46 @@ fn every_front_run_case_survives_the_release_passes() {
 
 /// A repeat of an aggregate is a counted loop of element copies, and nested
 /// repeats nest those loops. Release LLVM fully unrolled them, and SROA then
-/// split each element copy into one store per word, so the 8 MiB value below
-/// became tens of thousands of stores per function and its release build did
-/// not finish within minutes (3202 H3b, suite_stack). Release LLVM keeps
-/// such a loop a loop (`BulkCopyUnrollLimitPass`). Building it is bounded at
-/// 10 s, two orders of magnitude above the loop shape's cost and far below
-/// the minutes the unrolled one took, so a loaded host does not trip it; the
-/// object is bounded at 1 MiB, a quarter of the 32k-store unrolled `mk256k`
-/// alone. Every word of `mk256k(v)` is `v` (hand-derived), so `corner` reads
-/// back `v` and `sum` adds the four corners of one 256 KiB value.
+/// split each element copy into one store per word. The resulting instruction
+/// count made release builds of nested repeats take minutes (3202 H3b,
+/// suite_stack). The 2 MiB repeat below stays within the FAIL-17 frame
+/// ceiling. `BulkCopyUnrollLimitPass` keeps the copies in loops. The test
+/// caps compilation at 10 s and the object at 1 MiB. Every word of
+/// `mk256k(v)` is `v`, so `corner` reads back `v` and `sum` adds four of them.
 #[test]
 fn nested_aggregate_repeats_build_fast_on_release() {
     let source = r#"
 type S256 { a: Inline[u64, 32] }
 type S8K { a: Inline[S256, 32] }
 type S256K { a: Inline[S8K, 32] }
-type S8M { a: Inline[S256K, 32] }
+type S2M { a: Inline[S256K, 8] }
 
 fn mk256(v: u64) -> S256 { S256(a: [v; 32]) }
 fn mk8k(v: u64) -> S8K { S8K(a: [mk256(v); 32]) }
 fn mk256k(v: u64) -> S256K { S256K(a: [mk8k(v); 32]) }
-fn mk8m(v: u64) -> S8M { S8M(a: [mk256k(v); 32]) }
+fn mk2m(v: u64) -> S2M { S2M(a: [mk256k(v); 8]) }
 
 fn corner(v: u64) -> u64 { let x = mk256k(v); x.a[31].a[31].a[31] }
 fn sum(v: u64) -> u64 {
     let x = mk256k(v)
     x.a[0].a[0].a[0] + x.a[31].a[0].a[17] + x.a[5].a[31].a[0] + x.a[31].a[31].a[31]
 }
-fn huge(v: u64) -> u64 { let x = mk8m(v); x.a[31].a[31].a[31].a[31] }
+fn huge(v: u64) -> u64 { let x = mk2m(v); x.a[7].a[31].a[31].a[31] }
 "#;
     let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
     let exports = ["corner", "sum", "huge"].map(|name| names[name]);
     let started = std::time::Instant::now();
     let llvm = program.llvm_program(Target::X86_64Linux, false, false, &exports);
     let took = started.elapsed();
-    assert!(took < std::time::Duration::from_secs(10), "release build took {took:?}");
-    assert!(llvm.len() < 1 << 20, "release object is {} bytes", llvm.len());
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "release build took {took:?}"
+    );
+    assert!(
+        llvm.len() < 1 << 20,
+        "release object is {} bytes",
+        llvm.len()
+    );
     let laws = [("corner", 7, 7), ("corner", 0, 0), ("sum", 9, 36)];
     let cases: Vec<_> = laws
         .iter()
@@ -231,7 +235,11 @@ fn huge(v: u64) -> u64 { let x = mk8m(v); x.a[31].a[31].a[31].a[31] }
         Some(llvm),
     )) {
         let evaluated = eval::run(&program, case.function, &case.args, case.limit).outcome;
-        assert_eq!(evaluated, eval::Outcome::Returned(vec![want]), "evaluated {name}({v})");
+        assert_eq!(
+            evaluated,
+            eval::Outcome::Returned(vec![want]),
+            "evaluated {name}({v})"
+        );
         assert_eq!(native.outcome, evaluated, "release {name}({v})");
     }
 }
