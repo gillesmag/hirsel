@@ -28,3 +28,45 @@ impl SpawnEntry {
             && self.r.same(&other.r)
     }
 }
+
+/// A helper stream ready to replay: its tape, its code, its wrapped input
+/// packed as a spawn packs it, its limit and its step bound.
+#[cfg(feature = "record")]
+pub struct Ready {
+    pub helper: Box<dyn crate::recording::units::Helper>,
+    pub entry: SpawnEntry,
+    pub data: Vec<u8>,
+    pub n: u64,
+    pub steps: Option<u64>,
+}
+
+#[cfg(feature = "record")]
+unsafe extern "Rust" {
+    /// Start the recording of a helper that the running task spawns: `input`
+    /// is its wrapped input (`f` and `x`) as `spawned.x` describes it. None
+    /// when the task's unit is not recording.
+    /// # Safety
+    /// `context` is the spawner's, and `input` holds its initialized input.
+    #[link_name = "hirsel_rt_helper_record"]
+    pub unsafe fn record(
+        context: *const crate::Context,
+        n: u64,
+        steps: Option<u64>,
+        input: *const u8,
+        spawned: &SpawnEntry,
+        sockets: Option<&crate::unit::sockets::CrossingSockets>,
+    ) -> Option<Box<dyn crate::recording::units::Helper>>;
+    /// A replayed spawn's `UNIT_SPAWN` arguments, as a recorded spawn writes
+    /// them, or why this build does not replay the spawn.
+    /// # Safety
+    /// As for `record`.
+    #[link_name = "hirsel_rt_helper_replay_args"]
+    pub unsafe fn replay_args(
+        context: *const crate::Context,
+        n: u64,
+        steps: Option<u64>,
+        input: *const u8,
+        spawned: &SpawnEntry,
+        sockets: Option<&crate::unit::sockets::CrossingSockets>,
+    ) -> Result<Vec<u8>, &'static str>;
+}

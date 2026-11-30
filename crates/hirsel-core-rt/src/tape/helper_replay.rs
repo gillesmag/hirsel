@@ -14,7 +14,7 @@ use super::{
 use crate::host_file;
 use hirsel_core_layout::cross::FUNCTION;
 use hirsel_rt_kernel::recording::group::Group;
-use hirsel_rt_kernel::unit::spawn::SpawnEntry;
+use hirsel_rt_kernel::unit::spawn::{Ready, SpawnEntry};
 
 /// One helper stream of the tape, read through its own file.
 pub(super) struct Stream {
@@ -44,16 +44,6 @@ impl Run {
             alone: replay.unit.is_some(),
         }
     }
-}
-
-/// A helper ready to replay: its tape, its code, its wrapped input packed as
-/// a spawn packs it, its limit and its step bound.
-pub(crate) struct Ready {
-    pub(crate) helper: helper::Helper,
-    pub(crate) entry: SpawnEntry,
-    pub(crate) data: Vec<u8>,
-    pub(crate) n: u64,
-    pub(crate) steps: Option<u64>,
 }
 
 /// Start each helper stream's replay. A stream whose entry cannot start ends
@@ -212,7 +202,10 @@ unsafe fn open(
     state.live = Some(live);
     drop(state);
     Ok(Ready {
-        helper: helper::Helper::replaying(Group::root(cell, generation), stream),
+        helper: Box::new(helper::Helper::replaying(
+            Group::root(cell, generation),
+            stream,
+        )),
         entry: spawned,
         data,
         n,

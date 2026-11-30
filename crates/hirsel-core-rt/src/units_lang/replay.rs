@@ -14,7 +14,7 @@ use hirsel_rt_kernel::unit::ledger::Body as LBody;
 /// A replayed spawn's `UNIT_SPAWN` arguments, or why it is not replayed;
 /// None when the spawning unit does not replay.
 /// # Safety
-/// As `crate::tape::helper::spawn`.
+/// As `hirsel_rt_kernel::unit::spawn::record`.
 pub(super) unsafe fn spawn_args(
     context: *const Context,
     n: u64,
@@ -27,7 +27,7 @@ pub(super) unsafe fn spawn_args(
         .filter(|group| group.replaying())
         // SAFETY: forwarded.
         .map(|_| unsafe {
-            crate::tape::helper::replay_args(context, n, steps, input, spawned, sockets)
+            hirsel_rt_kernel::unit::spawn::replay_args(context, n, steps, input, spawned, sockets)
         })
 }
 
@@ -263,11 +263,11 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
 /// `context` is the root's, live for the run.
 pub(crate) unsafe fn start_helper(
     context: *const Context,
-    ready: crate::tape::helper_replay::Ready,
+    ready: hirsel_rt_kernel::unit::spawn::Ready,
 ) {
     let owner = Box::leak(Box::new(UnitCtx::unfunded()));
     let (_, hctx) = owner.spawn_unit();
-    let crate::tape::helper_replay::Ready {
+    let hirsel_rt_kernel::unit::spawn::Ready {
         helper,
         entry,
         data,
@@ -307,7 +307,7 @@ pub(crate) unsafe fn start_helper(
                 hirsel_rt_kernel::readiness::quiescence::RunView::new(),
             ),
         )),
-        Some(Box::new(helper)),
+        Some(helper),
         Vec::new(),
     );
     crate::units::spawn_language_job(start);

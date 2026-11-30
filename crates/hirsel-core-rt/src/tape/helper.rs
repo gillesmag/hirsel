@@ -328,7 +328,8 @@ impl Recorder {
 /// unit is not recording.
 /// # Safety
 /// `context` is the spawner's, and `input` holds its initialized input.
-pub(crate) unsafe fn spawn(
+#[unsafe(export_name = "hirsel_rt_helper_record")]
+unsafe fn spawn(
     context: *const hirsel_rt_kernel::Context,
     n: u64,
     steps: Option<u64>,
@@ -505,7 +506,8 @@ fn unit_spawn_args(entry: &Entry) -> Vec<u8> {
 /// handle (docs/recording.md, "Replay of a run with helpers").
 /// # Safety
 /// As for `spawn`.
-pub(crate) unsafe fn replay_args(
+#[unsafe(export_name = "hirsel_rt_helper_replay_args")]
+unsafe fn replay_args(
     context: *const hirsel_rt_kernel::Context,
     n: u64,
     steps: Option<u64>,

@@ -753,7 +753,14 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         #[cfg(feature = "record")]
         let replayed = replay::spawn_args(context, n, steps, input, entry, sockets.as_ref());
         #[cfg(feature = "record")]
-        let tape = crate::tape::helper::spawn(context, n, steps, input, entry, sockets.as_ref());
+        let tape = hirsel_rt_kernel::unit::spawn::record(
+            context,
+            n,
+            steps,
+            input,
+            entry,
+            sockets.as_ref(),
+        );
         #[cfg(not(feature = "record"))]
         let tape = ();
         let data = pack(input, x.bytes, &xl);
