@@ -358,6 +358,7 @@ order above, the `aead` and `open` uses with their algorithms in the order above
   ```sh
   hirsel run app --grant 'Secret:api_key=env:OPENAI_API_KEY to api.openai.com'
   hirsel run app --grant 'Secret:db=file:/run/secrets/db to *.db.internal,10.0.0.7'
+  hirsel run app --grant 'Secret:client=dotenv:/run/secrets/oauth.env#CLIENT_SECRET to auth.example'
   hirsel run app --grant 'Secret:hook=env:WEBHOOK_KEY verify'
   ```
 
@@ -372,6 +373,25 @@ order above, the `aead` and `open` uses with their algorithms in the order above
   `tls_send(<patterns>)`, and other uses may follow it, so the first grant above is
   `tls_send(api.openai.com)`. The policy is the longest space-separated suffix of the
   text that parses as a policy, so a file path may hold spaces.
+
+  `file:<path>` takes every byte through EOF. `dotenv:<path>#<NAME>` uses the same
+  OS file access checks and selects one assignment. The last `#` separates the nonempty
+  path from the name. Both the selector and assignment names match `[A-Za-z_][A-Za-z0-9_]*`
+  and compare byte for byte.
+
+  The reader accepts LF or CRLF lines and a final line without a terminator. NUL and bare
+  CR are invalid anywhere. It skips blank lines and lines whose first byte after any
+  spaces or tabs is `#`. Every other line starts with a name immediately followed by `=`.
+  If the next byte is a single or double quote, the same quote must close the line and
+  may appear nowhere inside the value. The enclosing quotes are removed. Otherwise every
+  byte after the first `=` belongs to the value, including spaces, quotes, `#` and `=`.
+  Backslashes and dollar signs are literal in all values.
+
+  A malformed designation is a command-line `SecretSource` refusal. An unreadable file,
+  a malformed line anywhere, or a missing, empty or repeated selected field refuses startup
+  with `SecretSource` (exit 103). The diagnostic quotes only the designation.
+  Only the selected bytes enter the Secret. The reader wipes the file buffer on success
+  and refusal.
 - **`secret.seal`.** This takes bytes the program already holds, such as a token a
   server minted during the run, together with a policy in canonical spelling (no `to`
   sugar). It moves them into

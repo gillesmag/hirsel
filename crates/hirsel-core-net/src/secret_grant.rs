@@ -390,9 +390,75 @@ pub struct SecretGrant {
     pub policy: String,
 }
 
+/// A dotenv name validated by the same rule used for assignment keys.
+pub struct DotenvField<'a>(&'a str);
+
+impl DotenvField<'_> {
+    fn valid(name: &[u8]) -> bool {
+        matches!(name.first(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+            && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    }
+
+    /// Borrow the one nonempty value only after validating the entire file.
+    pub fn select<'a>(&self, file: &'a [u8]) -> Option<&'a [u8]> {
+        let mut selected = None;
+        for row in file.split_inclusive(|&b| b == b'\n') {
+            let line = match row.strip_suffix(b"\n") {
+                Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+                None => row,
+            };
+            if line.contains(&0) || line.contains(&b'\r') {
+                return None;
+            }
+            let first = line.iter().find(|&&b| !matches!(b, b' ' | b'\t'));
+            if matches!(first, None | Some(b'#')) {
+                continue;
+            }
+            let equal = line.iter().position(|&b| b == b'=')?;
+            let name = &line[..equal];
+            if !Self::valid(name) {
+                return None;
+            }
+            let mut value = &line[equal + 1..];
+            if let [quote @ (b'\'' | b'"'), rest @ ..] = value {
+                value = rest.strip_suffix(std::slice::from_ref(quote))?;
+                if value.contains(quote) {
+                    return None;
+                }
+            }
+            if name == self.0.as_bytes() && (value.is_empty() || selected.replace(value).is_some())
+            {
+                return None;
+            }
+        }
+        selected
+    }
+}
+
+#[derive(Debug)]
+pub enum SecretGrantError {
+    Syntax,
+    Source(String),
+}
+
+impl std::fmt::Display for SecretGrantError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Syntax => f.write_str(SecretGrant::SYNTAX),
+            Self::Source(source) => write!(f, "SecretSource({source:?})"),
+        }
+    }
+}
+
+impl std::error::Error for SecretGrantError {}
+
 pub enum SecretSource<'a> {
     Env(&'a str),
     File(&'a str),
+    Dotenv {
+        path: &'a str,
+        field: DotenvField<'a>,
+    },
 }
 
 impl<'a> SecretSource<'a> {
@@ -404,13 +470,20 @@ impl<'a> SecretSource<'a> {
         match kind {
             "env" if !value.contains('=') => Some(Self::Env(value)),
             "file" => Some(Self::File(value)),
+            "dotenv" => {
+                let (path, name) = value.rsplit_once('#')?;
+                (!path.is_empty() && DotenvField::valid(name.as_bytes())).then_some(Self::Dotenv {
+                    path,
+                    field: DotenvField(name),
+                })
+            }
             _ => None,
         }
     }
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     pub fn logical_size(patterns: &[Pattern], len: u64) -> Option<u64> {
         Pattern::list_bytes(patterns)
@@ -421,23 +494,41 @@ impl SecretGrant {
 
     /// `Secret:<parameter>=<source> <policy>`: the policy is the longest
     /// space-separated suffix that parses, so a file path may hold spaces.
-    pub fn parse(spec: &str) -> Option<Self> {
-        let (parameter, value) = spec.strip_prefix("Secret:")?.split_once('=')?;
-        value
+    pub fn parse(spec: &str) -> Result<Self, SecretGrantError> {
+        let (parameter, value) = spec
+            .strip_prefix("Secret:")
+            .and_then(|rest| rest.split_once('='))
+            .ok_or(SecretGrantError::Syntax)?;
+        let (source, policy) = value
             .match_indices(' ')
             .find_map(|(at, _)| Some((&value[..at], SecretPolicy::cli(&value[at + 1..])?)))
-            .and_then(|(source, policy)| Self::new(parameter, source, &policy.text()))
+            .ok_or(SecretGrantError::Syntax)?;
+        Self::with_policy(parameter, source, policy)
     }
 
     pub fn new(parameter: &str, source: &str, policy: &str) -> Option<Self> {
+        Self::with_policy(parameter, source, SecretPolicy::parse(policy)?).ok()
+    }
+
+    fn with_policy(
+        parameter: &str,
+        source: &str,
+        policy: SecretPolicy,
+    ) -> Result<Self, SecretGrantError> {
         if parameter.is_empty() {
-            return None;
+            return Err(SecretGrantError::Syntax);
         }
-        SecretSource::parse(source)?;
-        Some(Self {
+        SecretSource::parse(source).ok_or_else(|| {
+            if source.starts_with("dotenv:") {
+                SecretGrantError::Source(source.to_owned())
+            } else {
+                SecretGrantError::Syntax
+            }
+        })?;
+        Ok(Self {
             parameter: parameter.to_owned(),
             source: source.to_owned(),
-            policy: SecretPolicy::parse(policy)?.text(),
+            policy: policy.text(),
         })
     }
 }

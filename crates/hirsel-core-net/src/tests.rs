@@ -139,7 +139,7 @@ fn secret_grant_policy_grammar() {
     // TLS-5: `to <patterns>` is CLI sugar for tls_send(<patterns>), so
     // `to mac` sends to the host `mac` and grants no MAC use; a bare name
     // is no policy; the policy is the longest suffix that parses.
-    let policy = |spec: &str| SecretGrant::parse(spec).map(|g| (g.source, g.policy));
+    let policy = |spec: &str| SecretGrant::parse(spec).ok().map(|g| (g.source, g.policy));
     let pair = |source: &str, policy: &str| Some((source.to_owned(), policy.to_owned()));
     assert_eq!(
         policy("Secret:k=env:V to mac"),

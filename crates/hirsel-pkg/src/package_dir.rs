@@ -87,7 +87,7 @@ impl Grants {
                 return Err("a Foreign interface can be granted only once".into());
             }
         } else if value == "Secret" || value.starts_with("Secret:") {
-            let grant = SecretGrant::parse(value).ok_or(SecretGrant::SYNTAX)?;
+            let grant = SecretGrant::parse(value)?;
             if self
                 .secrets
                 .iter()

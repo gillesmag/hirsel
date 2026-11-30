@@ -162,19 +162,20 @@ pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
         if bindings.add(read_grant(views, index)) {
             return Ok(());
         }
-        let detail = std::str::from_utf8(views[1])
-            .ok()
-            .and_then(|source| source.strip_prefix("file:"))
-            .map(|path| {
+        let detail = std::str::from_utf8(views[1]).ok().and_then(|source| {
+            if source.starts_with("dotenv:") {
+                return Some(hirsel_core_net::SecretGrantError::Source(source.into()).to_string());
+            }
+            source.strip_prefix("file:").map(|path| {
                 hirsel_core_ids::launch::path_grant_refusal(
                     "[secret] source file",
                     Path::new(path),
                     Path::new(""),
                     "expected a readable, nonempty file",
                 )
-                .into_boxed_str()
-            });
-        Err(detail)
+            })
+        });
+        Err(detail.map(String::into_boxed_str))
     },
 };
 
@@ -192,6 +193,10 @@ impl Granted {
                 Zeroizing::new(std::env::var_os(name)?.into_vec())
             }
             SecretSource::File(path) => read_file(path)?,
+            SecretSource::Dotenv { path, field } => {
+                let file = read_file(path)?;
+                Zeroizing::new(field.select(&file)?.to_vec())
+            }
         };
         if bytes.is_empty() {
             return None;

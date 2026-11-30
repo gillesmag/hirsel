@@ -474,8 +474,9 @@ pub mod secret_kdf;
 pub mod srtp_cipher;
 pub mod tls_kdf;
 pub use secret_grant::{
-    HmacAlgorithm, ImportKind, ImportRefusal, ImportSpend, ImportUse, SecretGrant, SecretPolicy,
-    SecretSource, SecretUse, SframeDirection, Spending, derive_hmac_sha256,
+    HmacAlgorithm, ImportKind, ImportRefusal, ImportSpend, ImportUse, SecretGrant,
+    SecretGrantError, SecretPolicy, SecretSource, SecretUse, SframeDirection, Spending,
+    derive_hmac_sha256,
 };
 
 #[cfg(test)]
