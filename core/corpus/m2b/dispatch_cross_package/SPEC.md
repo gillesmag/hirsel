@@ -12,9 +12,14 @@ native engines must agree on the identity bytes.
 
 `same` compares that identity with the bytes produced in the caller and returns 1.
 
-## cross_sum = 488096
+## cross_sum = 488097
 
-`sum_of` computes the weighted sum of the same identity bytes.
+`sum_of` weights each byte by its one-based position. For `repeat`, the
+version byte 0x02 contributes 2 and the following UTF-8 bytes contribute 488095.
+
+```text
+app@1/main/repeat(core@1/core/List[u8])->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]
+```
 
 ## cross_eq_same = 1
 
