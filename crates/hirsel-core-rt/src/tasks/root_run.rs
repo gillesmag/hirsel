@@ -58,9 +58,6 @@ impl RootRun {
         let view = unit.as_ref().and_then(|u| u.run_view());
         let root_member = view.is_none().then(|| Member::of(RunView::new()));
         let mut run = RunState {
-            #[cfg(feature = "prof")]
-            prof_id: prof::run_id(),
-
             timers: TimerHeap::default(),
             next: 1,
             test_chooser: if unit.is_none() {

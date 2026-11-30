@@ -20,7 +20,10 @@ pub(crate) unsafe fn promote_worker_borrows(task: *mut crate::tasks::Task) {
     };
     // SAFETY: caller owns `task` during the switch off the worker.
     unsafe {
-        (ops.promote_borrows)(task.addr(), &mut (*task).code_pins);
+        (ops.promote_borrows)(
+            crate::tasks::Task::dispatch_owner(task),
+            &mut (*task).code_pins,
+        );
     }
 }
 
@@ -224,7 +227,8 @@ pub unsafe extern "C" fn hirsel_core_code_dispatch_begin(
     let Some(ops) = ops() else {
         return ptr::null_mut();
     };
-    let task = crate::tasks::current_task().addr();
+    // SAFETY: the current worker owns the mounted task for this dispatch.
+    let task = unsafe { crate::tasks::Task::dispatch_owner(crate::tasks::current_task()) };
     // SAFETY: registered pack host callback.
     unsafe { (ops.dispatch_begin)(slot, task, out_token) }
 }

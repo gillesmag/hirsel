@@ -1,9 +1,9 @@
 mod parked;
-pub use parked::ParkedContext;
 use crate::funding::Funding;
 use crate::limit::Capacity;
 use crate::{block, causes, data_decode, isolate, region, steps};
 use hirsel_core_layout::abi_layout;
+pub use parked::ParkedContext;
 use std::sync::atomic::AtomicBool;
 
 /// The hidden first argument of native functions. A task owns its context;

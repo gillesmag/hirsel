@@ -163,21 +163,19 @@ pub fn main() -> Result[(), Exit] {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    // The root backing is a Task with a borrowed Context. The staged release
-    // runtimes omit FrameRecord's debug-only size word.
-    let checked_frame = if cfg!(debug_assertions) {
-        std::mem::size_of::<usize>()
-    } else {
-        0
-    };
-    let task = (std::mem::size_of::<hirsel_core_rt::tasks::Task>() - checked_frame) as i64;
+    // Native 64-bit replay layout. The box owns the parked run, root phase,
+    // registration, input and result stores, result destination and resume state.
+    // The dispatcher, active Task and ABI Context occupy the worker stack.
+    let root_run = 536;
     // PACK-9.7's cause cell adds an owner word and two inline owner pointers.
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
     let observer = 2 * 8;
-    let cause_cell = 32 + 3 * 8 + 2 * 8 + 8 + observer;
+    // The prepaid bounded unwrap display carries 256 bytes and its length.
+    // The length and reservation flags share the existing padded word.
+    let cause_cell = 32 + 3 * 8 + 2 * 8 + 8 + 256 + observer;
     let region = 272 + observer;
-    let retained = 16 + cause_cell + 16 + 24 + task + region + 4096;
+    let retained = 16 + cause_cell + 16 + 24 + root_run + region + 4096;
     // The Stamp takes one 24-byte native slot in the first chunk.
     let runtime_peaks = [
         ("charged_bytes", 448),
@@ -220,5 +218,5 @@ pub fn main() -> Result[(), Exit] {
         "SELECT sum(observed_count-freed_count) FROM mem_alloc_agg WHERE allocation_kind='task_storage'",
         [], |row| row.get(0),
     ).unwrap();
-    assert_eq!(task_bytes, 0, "the root Task and both stores close");
+    assert_eq!(task_bytes, 0, "the root run and both stores close");
 }

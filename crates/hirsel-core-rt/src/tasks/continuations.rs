@@ -6,6 +6,19 @@ use hirsel_rt_kernel::limit::SlotPages;
 use std::cell::UnsafeCell;
 use std::{mem::ManuallyDrop, num::NonZeroU32, ptr};
 
+impl Task {
+    /// The slot outlives a dispatcher's stack and pins the task identity until retirement.
+    /// # Safety
+    /// A non-null task must be mounted on its serial dispatcher.
+    pub(crate) unsafe fn dispatch_owner(task: *mut Self) -> usize {
+        if task.is_null() {
+            return 0;
+        }
+        // SAFETY: the mounted task has a live slot in this run.
+        unsafe { (*(*task).run).tasks.handle((*task).key).addr() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct TaskKey {
     slot: u32,
@@ -81,8 +94,20 @@ impl Children {
     }
 }
 
+#[cfg(feature = "prof")]
+pub(super) struct ProfileId(pub(super) u64);
+
+#[cfg(feature = "prof")]
+impl Default for ProfileId {
+    fn default() -> Self {
+        Self(super::prof::run_id())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Continuations {
+    #[cfg(feature = "prof")]
+    pub(super) profile: ProfileId,
     root: UnsafeCell<Slot>,
     children: Option<ManuallyDrop<Box<Children>>>,
 }

@@ -2,8 +2,6 @@
 use super::*;
 
 pub(super) struct RunState {
-    #[cfg(feature = "prof")]
-    pub(super) prof_id: u64,
     pub(super) timers: TimerHeap<TaskKey>,
     pub(super) next: u64,
     pub(super) test_chooser: Option<TestChooser>,
@@ -36,8 +34,6 @@ impl RunState {
             mounted: usize::from(first),
             vacates: vacate,
             warm: ptr::null_mut(),
-            #[cfg(feature = "prof")]
-            prof_id: self.prof_id,
             timers: self.timers,
             next: self.next,
             test_chooser: self.test_chooser,
@@ -62,8 +58,6 @@ impl RunState {
 
     pub(super) fn park(worker: Scheduler) -> Self {
         Self {
-            #[cfg(feature = "prof")]
-            prof_id: worker.prof_id,
             timers: worker.timers,
             next: worker.next,
             test_chooser: worker.test_chooser,

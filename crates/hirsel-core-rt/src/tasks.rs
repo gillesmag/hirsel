@@ -219,8 +219,6 @@ use hirsel_rt_kernel::tasks::queue::{ReadyQueues, TestChooser};
 use stop::{recycle_ended, release_idle, switch_to_idle, switch_to_idle_exit, switch_to_task};
 
 struct Scheduler {
-    #[cfg(feature = "prof")]
-    prof_id: u64,
     share_heap: bool,
     runnable: ReadyQueues<TaskKey>,
     stacks: crate::units::Stock,
@@ -1923,7 +1921,7 @@ unsafe fn prof_key(task: *mut Task) -> [u64; 2] {
         return [0, 0];
     }
     // SAFETY: caller pins the task and its scheduler. Both keys are immutable.
-    unsafe { [(*(*task).run).prof_id, (*task).running.id] }
+    unsafe { [(*(*task).run).tasks.profile.0, (*task).running.id] }
 }
 
 #[cfg(feature = "prof")]
