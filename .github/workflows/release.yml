@@ -264,8 +264,12 @@ jobs:
           codesign --force --sign - "$worker"
           codesign --verify --strict "$worker"
           otool -L "$worker" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim"
-          otool -l "$worker" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim" \
-            | grep -A2 LC_RPATH
+          # The release binaries carry no rpath; any LC_RPATH would widen dylib lookup.
+          load_commands=$(otool -l "$worker" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim")
+          if grep -A2 LC_RPATH <<<"$load_commands"; then
+            echo "release binaries must not carry LC_RPATH" >&2
+            exit 1
+          fi
           rm -f "$RUNNER_TEMP/build-work/target/dist/hirsel" \
             "$RUNNER_TEMP/build-work/target/dist/hirsel.d"
           du -sh "$RUNNER_TEMP/build-work/target" || true
