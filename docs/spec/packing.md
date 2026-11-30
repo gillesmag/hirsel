@@ -154,7 +154,9 @@ Store schema in a packed serving image. ABI revision 12 carries the plain bit of
 native capture recipe on each binding candidate. ABI revision 13 makes the
 code and revision words of a PROG-9 descriptor distances from the descriptor, and a
 revision carrier a length word followed by its bytes. ABI revision 15 preserves Registry
-owners when the checked adapter captures alone would permit freezing. Installation requires the matching ABI digest.
+owners when the checked adapter captures alone would permit freezing. ABI revision 16
+records the operation and closed capture type of each binding candidate. Installation
+requires the matching ABI digest.
 
 ### Fixups
 
@@ -1023,15 +1025,19 @@ The private activation span is named `hirsel_pack_place_bind`. Its directory
 ends the literal band with consecutive candidate records, then a table record,
 then the candidates' little-endian `u32` count. The records have no padding or
 data fixups. The directory orders rows by the closed adapter's instance digest.
-Each row contains the 32-byte instance digest and the 32-byte PACK-15 signature,
-then little-endian `u32` words for registration kind, adapter text offset, capture
-size, capture alignment and flags. The instance digest fixes the capture type and
-its cleanup, so the row carries no separate witness or cleanup offset. Bit 0 of
-flags records `waits`. Bit 1 records the closed native layout recipe's permission to
-copy the capture bitwise. All other bits are zero.
-Kind tags are compute (0), granted (1), transact (2), query (3) and
-fenced attempt (4). Text offsets name function starts in the same image. A private
-adapter can be invoked only through its selected registration.
+Each record contains three 32-byte digests in order: the adapter instance, its
+PACK-15 signature and the closed type of its capture. Little-endian `u32` words
+give the operation tag, adapter text offset, capture size, alignment and flags.
+Bit 0 records `waits`. Bit 1 permits a bitwise copy of the closed capture.
+All other bits are zero. Text offsets name function starts in this image.
+
+Compute (0), granted (1), query (3) and fenced attempt (4) each own one adapter.
+A Transact registration owns the local (2), serve (5), resume (6), trigger (7)
+and attempt (8) adapters. At installation each member must resolve to its own
+operation and the same closed capture type as the local member. The private
+Runner call for that operation fixes both the operand and the result type.
+The Transact attempt takes the caller for the registered transaction. A
+registered fenced attempt takes its own checked attempt body.
 
 A serving table record starts with the 32-byte schema fingerprint. It is the
 `hirsel.pack-place-schema.v1` hash of the schema identity and its 32-byte
@@ -1048,7 +1054,10 @@ bound, 6 its step bound and 7 its key's length. Field 8 lends the registered
 slot declarations for a query and returns zero for other kinds. For any row,
 field 9 returns 1 if the Registry owns writers, HTTP bindings, keyed or retired
 entries, or lifecycle or scheduling hooks. Otherwise it returns zero. The
-installer keeps the Registry on its Execution while such owners exist. Any other field or row is a
+installer keeps the Registry on its Execution while such owners exist.
+Fields 10 through
+13 of a Transact row supply its serve, resume, trigger and attempt descriptors
+in that order. Any other field or row is a
 language failure. `key(table, row, at)` returns up to eight key bytes from `at`,
 little-endian. `release(table)` takes the table and runs every capture's cleanup.
 Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` (3),

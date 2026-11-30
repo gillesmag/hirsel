@@ -964,8 +964,8 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         adapt_compute(f, ca, cr, arg, n, s, reply_max)
     }
     let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(bound_compute)
-    let row = packed_row(key, 0u64, descriptor_word(adapter), BoundCompute(f: f, ca: ca, cr: cr,
-        reply_max, n: n, s: s), n, s)
+    let row = packed_row(key, ComputeAdapter(descriptor_word(adapter)), BoundCompute(f: f, ca: ca,
+        cr: cr, reply_max, n: n, s: s), n, s)
     insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n,
         s)), take row)
 }

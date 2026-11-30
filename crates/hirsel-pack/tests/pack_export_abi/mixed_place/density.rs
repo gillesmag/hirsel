@@ -87,7 +87,7 @@ fn dormant_dispatch_places() {
                 worker,
                 &mut loader.worker(),
                 &mut places[0].1,
-                (RegistrationKind::Compute, 0),
+                (BindingOperation::Compute, 0),
                 &compute,
                 7,
                 hirsel_pack::loader_handle(loader).unwrap(),

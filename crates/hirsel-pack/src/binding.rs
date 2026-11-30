@@ -5,7 +5,7 @@
 //! guest layout. A stopped execution does not return here: its worker run reports
 //! the end.
 use hirsel_code::Bindings;
-use hirsel_mod::BindingCandidate;
+use hirsel_mod::{BindingCandidate, BindingOperation};
 use hirsel_rt_kernel::Context;
 use std::alloc::Layout;
 use std::mem::ManuallyDrop;
@@ -40,6 +40,23 @@ pub enum ActivationError {
     Layout,
 }
 
+/// Entry points resolved while the installation pins the image. Each write
+/// member has the checked capture type of the registration's local member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Adapters {
+    Compute(usize),
+    Granted(usize),
+    Query(usize),
+    FencedAttempt(usize),
+    Transact {
+        local: usize,
+        serve: usize,
+        resume: usize,
+        trigger: usize,
+        attempt: usize,
+    },
+}
+
 /// One registration, in the order the Place made it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoundRow {
@@ -47,7 +64,7 @@ pub struct BoundRow {
     /// The checked candidate this row's adapter descriptor names.
     pub candidate: BindingCandidate,
     /// The adapter's address and its capture's, both owned by the table.
-    pub adapter: usize,
+    pub(super) adapters: Adapters,
     pub capture: usize,
     /// A query lends its registered Slots for this checkout.
     pub declarations: Option<std::num::NonZeroUsize>,
@@ -168,13 +185,38 @@ impl Storage {
             let (candidate, adapter) = self
                 .bindings
                 .candidate(descriptor as usize)
-                .filter(|(candidate, _)| candidate.kind as u64 == kind)
+                .filter(|(candidate, _)| candidate.operation.kind() as u64 == kind)
                 .ok_or(ActivationError::Contract)?;
+            let member = |field, operation| {
+                let descriptor = fact(field)?;
+                self.bindings
+                    .candidate(descriptor as usize)
+                    .filter(|(m, _)| {
+                        m.operation == operation && m.capture_type == candidate.capture_type
+                    })
+                    .map(|(_, entry)| entry)
+                    .ok_or(ActivationError::Contract)
+            };
+            use BindingOperation as Op;
+            let adapters = match candidate.operation {
+                Op::Compute => Adapters::Compute(adapter),
+                Op::Granted => Adapters::Granted(adapter),
+                Op::Query => Adapters::Query(adapter),
+                Op::FencedAttempt => Adapters::FencedAttempt(adapter),
+                Op::TransactLocal => Adapters::Transact {
+                    local: adapter,
+                    serve: member(10, Op::TransactServe)?,
+                    resume: member(11, Op::TransactResume)?,
+                    trigger: member(12, Op::TransactTrigger)?,
+                    attempt: member(13, Op::TransactAttempt)?,
+                },
+                _ => return Err(ActivationError::Contract),
+            };
             let length = fact(7)?;
             rows.push(BoundRow {
                 key: Vec::new(),
                 candidate: *candidate,
-                adapter,
+                adapters,
                 capture: capture as usize,
                 declarations: std::num::NonZeroUsize::new(fact(8)? as usize),
                 bytes: fact(5)?,

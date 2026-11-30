@@ -325,8 +325,21 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
     let adapter: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
         store.WriteIndexes, PackedWrite[H]) -> Result[Outcome, Outcome]] = bound_adapter(
         bound_transact)
-    let row = packed_row(key, 2u64, descriptor_word(adapter), BoundTransact(entry: store.copy_env(
-        entry), n: n), n, s)
+    let serve_member: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
+        store.WriteIndexes, PackedWrite[H]) -> Result[Bytes, Bytes]] = bound_adapter(bound_serve)
+    let resume_member: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
+        store.WriteIndexes, PackedWrite[H]) -> Result[Bytes, Bytes]] = bound_adapter(bound_resume)
+    let trigger_member: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
+        store.WriteIndexes, PackedTrigger[H]) -> Result[TriggerSettlement, TriggerBodyError]] =
+        bound_adapter(bound_trigger)
+    let attempt_member: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
+        store.WriteIndexes, PackedTransactAttempt[H]) -> Result[Outcome, FencedRefusal]] =
+        bound_adapter(bound_transact_attempt)
+    let members = WriteDescriptors(local: descriptor_word(adapter), serve: descriptor_word(
+        serve_member), resume: descriptor_word(resume_member), trigger: descriptor_word(
+        trigger_member), attempt: descriptor_word(attempt_member))
+    let row = packed_row(key, WriteAdapter(members), BoundTransact(entry: store.copy_env(entry),
+        n: n), n, s)
     insert(mut r, take key, code.identity(definition), take d, Transact(n, s, check, take adapters),
         Some(checked_argument(ca, n, s)), take row)
 }
@@ -341,9 +354,44 @@ type BoundTransact[H, Env: inert + send, A, R, E]: send {
 fn bound_transact[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
     Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[
     H]) -> Result[Outcome, Outcome] {
-    let body = TransactBody(entry: store.copy_env(capture.entry), handles: store.copy_env(
-        operands.handles), caller: clone(operands.author), raw: clone(operands.raw))
+    let body = captured_write(capture, operands.handles, operands.author, operands.raw)
     packed_local_transact(mut draft, writes, (take body, capture.n))
+}
+
+fn captured_write[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
+    Env, A, R, E], handles: H, author: Caller, raw: Bytes) -> TransactBody[H, Env, A, R, E] {
+    TransactBody(entry: store.copy_env(capture.entry), handles: store.copy_env(handles),
+        caller: clone(author), raw: clone(raw))
+}
+
+fn bound_serve[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
+    Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[
+    H]) -> Result[Bytes, Bytes] {
+    let body = captured_write(capture, operands.handles, operands.author, operands.raw)
+    packed_transact_reply(mut draft, writes, body)
+}
+
+fn bound_resume[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
+    Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[
+    H]) -> Result[Bytes, Bytes] {
+    bound_serve(capture, mut draft, writes, operands)
+}
+
+fn bound_trigger[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
+    Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedTrigger[
+    H]) -> Result[TriggerSettlement, TriggerBodyError] {
+    let body = captured_write(capture, operands.handles, operands.author, triggers.argument(
+        operands.pending))
+    packed_trigger_body(mut draft, writes, (take body, store.copy_env(operands.tables),
+        store.copy_env(operands.pending), capture.n))
+}
+
+fn bound_transact_attempt[H: shareable + inert + send, Env: inert + send, A, R, E](
+    capture: BoundTransact[H, Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes,
+    operands: PackedTransactAttempt[H]) -> Result[Outcome, FencedRefusal] {
+    let body = captured_write(capture, operands.handles, operands.author, operands.raw)
+    packed_transact_attempt(mut draft, writes, (take body, store.copy_env(operands.tables),
+        store.copy_env(operands.active), capture.n))
 }
 
 type BoundFenced[H, Env: inert + send, A, R]: send {
@@ -445,8 +493,8 @@ pub fn register_attempt[G: send, H: shareable + inert + send, F, Env: inert + se
         store.Outcome[Outcome, FencedRefusal], store.Error] waits = take adapter
     let closed: StaticFn[fn(BoundFenced[H, Env, A, R], mut store.BodyDraft, store.WriteIndexes,
         PackedAttempt[H]) -> Result[Outcome, FencedRefusal]] = bound_adapter(bound_fenced)
-    let row = packed_row(key, 4u64, descriptor_word(closed), BoundFenced(entry: take kept, n: n), n,
-        steps)
+    let row = packed_row(key, AttemptAdapter(descriptor_word(closed)), BoundFenced(entry: take kept,
+        n: n), n, steps)
     insert(mut registered, take key, code.identity(definition), None, Fenced(n, steps, take ready),
         None, take row)
 }
@@ -456,6 +504,21 @@ pub fn register_attempt[G: send, H: shareable + inert + send, F, Env: inert + se
 pub scoped type PackedWrite[H] {
     handles: View[H],
     author: View[Caller],
+    raw: View[Bytes],
+}
+
+pub scoped type PackedTrigger[H] {
+    handles: View[H],
+    author: View[Caller],
+    tables: View[triggers.Tables],
+    pending: View[triggers.Pending],
+}
+
+pub scoped type PackedTransactAttempt[H] {
+    handles: View[H],
+    author: View[Caller],
+    tables: View[triggers.Tables],
+    active: View[triggers.Attempt],
     raw: View[Bytes],
 }
 

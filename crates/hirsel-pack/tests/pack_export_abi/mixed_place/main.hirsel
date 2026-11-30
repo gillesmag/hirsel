@@ -68,13 +68,15 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
         x + x
     }, offset: s)
     let wrapper = if large {
-        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[
-            u64, u64] {
+        fn(mut tx: store.Tx, h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64,
+            u64] {
+            result.unwrap(store.put(mut tx, h.table, x, e.offset))
             Ok((e.pick)(x) + e.offset)
         }
     } else {
-        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[
-            u64, u64] {
+        fn(mut tx: store.Tx, h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64,
+            u64] {
+            result.unwrap(store.put(mut tx, h.table, x, e.offset))
             Error((e.pick)(x) + e.offset)
         }
     }
@@ -236,20 +238,94 @@ fn transact_reply(answer: runner.Outcome) -> Result[u64, u64] {
     result.unwrap(std.codec.take_result(raw, mut at, std.codec.of_u64(), std.codec.of_u64()))
 }
 
-fn live_attempt(mut db: store.Db, h: Handles) -> runner.triggers.Attempt waits {
-    let made = result.unwrap(store.run(mut db, None, h.triggers, fn(mut tx: store.Tx,
-        t: runner.triggers.Tables) -> Result[runner.triggers.Id, runner.triggers.Error] {
-        let target: runner.triggers.Entry[u64] = result.unwrap(runner.triggers.granted(
-            code.describe(granted)))
+// Serve and resume return the encoded durable outcome. The same Store draft
+// and the same committed/aborted reply contract apply to both members.
+pub fn exercise_durable_body(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
+    store.WriteIndexes, runner.PackedWrite[Handles]) -> Result[Bytes, Bytes]], clock: Clock,
+    random: Random) -> i64 waits {
+    let (take opened_db, take handles) = opened(clock, random)
+    let mut db = take opened_db
+    let author = store.Caller(issuer: 0u8, subject: list.new())
+    let raw = raw_number(7u64)
+    let attempt = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
+        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[Bytes, Bytes] {
+        dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
+            author: view author, raw: view raw))
+    }))
+    let (committed, take wire) = match take attempt {
+        Committed(store.Done(value: take raw_reply, ..)) => (true, take raw_reply),
+        Aborted(store.Undone(value: take raw_reply, ..)) => (false, take raw_reply),
+        _ => fail("durable body did not return a reply"),
+    }
+    let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
+    let reply = transact_reply(result.unwrap(std.codec.decode(codec, wire)))
+    let stored = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
+        handles.table, 7u64))
+    match reply {
+        Ok(n) if committed && stored == Some(n - 14u64) => int.narrow(n),
+        Error(n) if !committed && stored == None => -int.narrow(n),
+        _ => fail("transaction and durable reply disagree"),
+    }
+}
+
+fn scheduled(mut db: store.Db, h: Handles, take target: runner.triggers.Entry[u64]) ->
+    runner.triggers.Pending waits {
+    let made = result.unwrap(store.run(mut db, None, (store.copy_env(h.triggers), take target), fn(
+        mut tx: store.Tx, env: (runner.triggers.Tables, runner.triggers.Entry[u64])) -> Result[
+        runner.triggers.Id, runner.triggers.Error] {
         let mut entries = runner.triggers.empty_entries()
-        runner.triggers.allow(mut entries, target)?
-        runner.triggers.write(mut tx, t, entries, target, 7u64, AfterCommit)
+        runner.triggers.allow(mut entries, env.1)?
+        runner.triggers.write(mut tx, env.0, entries, env.1, 7u64, AfterCommit)
     }))
     let Committed(done) = view made else {
         fail("test trigger was not scheduled")
     }
-    let pending = option.unwrap(result.unwrap(runner.triggers.pending_at(result.unwrap(store.reader(
-        db, 0u64)), store.snapshot(db), h.triggers, done.value)))
+    option.unwrap(result.unwrap(runner.triggers.pending_at(result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db), h.triggers, done.value)))
+}
+
+pub fn exercise_trigger(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
+    store.WriteIndexes, runner.PackedTrigger[Handles]) -> Result[runner.TriggerSettlement,
+    runner.TriggerBodyError]], clock: Clock, random: Random) -> i64 waits {
+    let (take opened_db, take handles) = opened(clock, random)
+    let mut db = take opened_db
+    let pending = scheduled(mut db, handles, result.unwrap(runner.triggers.transact(code.describe(
+        transact))))
+    let author = store.Caller(issuer: 0u8, subject: list.new())
+    let ran = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
+        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[runner.TriggerSettlement,
+        runner.TriggerBodyError] {
+        dispatch(binding, mut draft, writes, runner.PackedTrigger(handles: view handles,
+            author: view author, tables: view handles.triggers, pending: view pending))
+    }))
+    let Committed(settled) = view ran else {
+        fail("trigger did not settle")
+    }
+    let reader = result.unwrap(store.reader(db, 0u64))
+    let snap = store.snapshot(db)
+    let id = runner.triggers.pending_id(pending)
+    if let Some(_) = result.unwrap(runner.triggers.pending_at(reader, snap, handles.triggers, id)) {
+        fail("settled trigger still pending")
+    }
+    let terminal = option.unwrap(result.unwrap(runner.triggers.outcome(reader, snap,
+        handles.triggers, id)))
+    let stored = result.unwrap(store.get(reader, snap, handles.table, 7u64))
+    match (settled.value, terminal) {
+        (WorkCommitted, Returned(raw)) => match transact_reply(Returned(clone(raw))) {
+            Ok(n) if stored == Some(n - 14u64) => int.narrow(n),
+            _ => fail("missing committed trigger write"),
+        },
+        (BusinessRefused, BusinessError(raw)) => match transact_reply(Returned(clone(raw))) {
+            Error(n) if stored == None => -int.narrow(n),
+            _ => fail("trigger leaked a refused write"),
+        },
+        _ => fail("unexpected trigger settlement"),
+    }
+}
+
+fn live_attempt(mut db: store.Db, h: Handles) -> runner.triggers.Attempt waits {
+    let pending = scheduled(mut db, h, result.unwrap(runner.triggers.granted(code.describe(
+        granted))))
     let began = result.unwrap(store.run(mut db, None, (store.copy_env(h.triggers), take pending),
         fn(mut tx: store.Tx, event: (runner.triggers.Tables, runner.triggers.Pending)) -> Result[
         runner.triggers.Started, runner.triggers.Error] {
@@ -278,6 +354,33 @@ pub fn exercise_fenced(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
         fail("packed attempt refused")
     }
     answer_number(done.value)
+}
+
+pub fn exercise_transact_attempt(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
+    store.WriteIndexes, runner.PackedTransactAttempt[Handles]) -> Result[runner.Outcome,
+    runner.FencedRefusal]], clock: Clock, random: Random) -> i64 waits {
+    let (take opened_db, take handles) = opened(clock, random)
+    let mut db = take opened_db
+    let active = live_attempt(mut db, handles)
+    let raw = raw_number(7u64)
+    let author = store.Caller(issuer: 0u8, subject: list.new())
+    let ran = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
+        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[runner.Outcome,
+        runner.FencedRefusal] {
+        dispatch(binding, mut draft, writes, runner.PackedTransactAttempt(handles: view handles,
+            author: view author, tables: view handles.triggers, active: view active, raw: view raw))
+    }))
+    match ran {
+        Committed(done) => int.narrow(result.unwrap(transact_reply(done.value))),
+        Aborted(done) => match done.value {
+            BodyOutcome(answer) => match transact_reply(answer) {
+                Error(n) => -int.narrow(n),
+                _ => fail("expected business refusal"),
+            },
+            _ => fail("live attempt refused by fence"),
+        },
+        _ => fail("ordinary transaction attempt stopped"),
+    }
 }
 
 pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Handles]) -> Result[

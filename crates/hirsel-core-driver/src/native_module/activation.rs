@@ -13,17 +13,24 @@ pub(super) struct Dependencies {
 
 /// The Runner functions whose closed adapters a binding row can name, with the
 /// registration kind each serves.
-const CANDIDATES: [(&str, hirsel_mod::RegistrationKind); 6] = [
-    ("bound_compute", hirsel_mod::RegistrationKind::Compute),
-    ("bound_granted", hirsel_mod::RegistrationKind::Granted),
-    ("bound_transact", hirsel_mod::RegistrationKind::Transact),
-    ("bound_query", hirsel_mod::RegistrationKind::Query),
-    ("bound_event", hirsel_mod::RegistrationKind::Query),
-    ("bound_fenced", hirsel_mod::RegistrationKind::FencedAttempt),
+use hirsel_mod::BindingOperation;
+
+const CANDIDATES: &[(&str, BindingOperation)] = &[
+    ("bound_compute", BindingOperation::Compute),
+    ("bound_granted", BindingOperation::Granted),
+    ("bound_transact", BindingOperation::TransactLocal),
+    ("bound_serve", BindingOperation::TransactServe),
+    ("bound_resume", BindingOperation::TransactResume),
+    ("bound_trigger", BindingOperation::TransactTrigger),
+    ("bound_transact_attempt", BindingOperation::TransactAttempt),
+    ("bound_query", BindingOperation::Query),
+    ("bound_event", BindingOperation::Query),
+    ("bound_fenced", BindingOperation::FencedAttempt),
 ];
 const ACCESSORS: [&str; 3] = ["bound_fact", "bound_key", "bound_release"];
 
 struct PlaceLayout {
+    capture_type: hirsel_core_ir::TypeId,
     size: u32,
     align: u32,
     plain: bool,
@@ -58,6 +65,7 @@ fn first_place(
         u32::try_from(n).map_err(|_| build_error("a binding capture exceeds the row's width"))
     };
     Ok(PlaceLayout {
+        capture_type: row,
         size: narrow(size)?,
         align: narrow(align)?,
         plain: recipes[row.index()].plain,
@@ -100,15 +108,21 @@ pub(in crate::native) fn collect_bindings(
                 let layout = first_place(module, row)?;
                 found.table = (layout.size, layout.align);
             }
-        } else if let Some((_, kind)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
-            let PlaceLayout { size, align, plain } = first_place(module, row)?;
+        } else if let Some((_, operation)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
+            let PlaceLayout {
+                size,
+                align,
+                plain,
+                capture_type,
+            } = first_place(module, row)?;
             found.candidates.push(hirsel_mod::BindingCandidate {
                 identity,
                 signature: hirsel_core_ir::normal::signature(module, row),
-                kind: *kind,
+                operation: *operation,
+                capture_type: module.closure(capture_type).hash,
                 waits: matches!(
-                    kind,
-                    hirsel_mod::RegistrationKind::Granted | hirsel_mod::RegistrationKind::Query
+                    operation,
+                    BindingOperation::Granted | BindingOperation::Query
                 ),
                 plain,
                 adapter: 0,

@@ -225,8 +225,8 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     }
     let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], PackedRead[Outer]) -> Result[
         Queried, RegisterError] waits] = bound_adapter(bound_query)
-    let row = packed_row(key, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
-        select: select, n: n, s: s), n, s)
+    let row = packed_row(key, QueryAdapter(descriptor_word(adapter)), BoundQuery(body: body, ca: ca,
+        cr: cr, select: select, n: n, s: s), n, s)
     insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller,
         bindings: None, ephemeral: take ephemeral, slots: box.new(take registered_slots),
         run: take go)), Some(checked_argument(ca, n, s)), take row)

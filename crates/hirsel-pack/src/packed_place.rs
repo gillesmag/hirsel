@@ -1,6 +1,6 @@
 //! A pack host's install and invocation boundary for Runner Places.
-use crate::binding::Storage;
-pub use crate::runner_call::{RunnerCall, RunnerOperands};
+use crate::binding::{Adapters, Storage};
+pub use crate::runner_call::{RunnerCall, RunnerOperands, WriteOperands};
 use crate::{
     ActivationError, BoundRow,
     bound_worker::{self, FrozenCaptures, RunError},
@@ -78,7 +78,7 @@ impl PackedImage {
                 capture_offset,
                 key: row.key,
                 candidate: row.candidate,
-                adapter: row.adapter,
+                adapters: row.adapters,
                 bytes: row.bytes,
                 steps: row.steps,
             });
@@ -112,7 +112,7 @@ pub struct Entry {
     pub candidate: BindingCandidate,
     pub bytes: u64,
     pub steps: u64,
-    pub(super) adapter: usize,
+    pub(super) adapters: Adapters,
 }
 
 #[derive(Clone, Copy)]
@@ -404,7 +404,7 @@ impl PackedPlace {
             .map_err(|_| PackedError::Entry(Refusal::NoEntry))?;
         let index = routes.by_key[pos];
         let entry = &routes.entries[index];
-        if entry.candidate.kind != kind {
+        if entry.candidate.operation.kind() != kind {
             return Err(PackedError::Entry(Refusal::NoEntry));
         }
         let result = worker

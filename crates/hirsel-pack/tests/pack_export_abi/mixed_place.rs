@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_mod::{Class, Import, ROWS, RegistrationKind};
+use hirsel_mod::{BindingOperation, Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
 #[path = "mixed_place/density.rs"]
 mod density;
@@ -341,22 +341,28 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             .unwrap()
             .unwrap_or_else(|| panic!("{backend} mixed Place has no private binding directory"))
             .collect::<Vec<_>>();
-        for kind in [
-            RegistrationKind::Compute,
-            RegistrationKind::Granted,
-            RegistrationKind::Transact,
-            RegistrationKind::Query,
-            RegistrationKind::FencedAttempt,
-        ] {
-            assert!(
-                candidates.iter().any(|row| row.kind == kind),
-                "{backend} missing {kind:?}"
-            );
+        for kind in RegistrationKind::ALL {
+            for &operation in kind.operations() {
+                assert!(
+                    candidates.iter().any(|row| row.operation == operation),
+                    "{backend} missing {operation:?} for {kind:?}"
+                );
+            }
         }
         directories.push(
             candidates
                 .iter()
-                .map(|r| (r.kind, r.identity, r.signature, r.size, r.align, r.waits))
+                .map(|r| {
+                    (
+                        r.operation,
+                        r.identity,
+                        r.signature,
+                        r.capture_type,
+                        r.size,
+                        r.align,
+                        r.waits,
+                    )
+                })
                 .collect::<Vec<_>>(),
         );
 
@@ -390,14 +396,7 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
         let caller = std::fs::read(artifact("CALLERS").join("callers.mod")).unwrap();
         loader.admit_module(&caller).unwrap();
         let schema_word = caller_entry(loader, &caller, "schema_word");
-        let probes = [
-            "exercise_compute",
-            "exercise_granted",
-            "exercise_transact",
-            "exercise_fenced",
-            "exercise_query",
-        ]
-        .map(|name| caller_entry(loader, &caller, name));
+        let probes = serving::Probes::load(loader, &caller);
         let (identity, revision) = checked_schema(&schema_word);
         let schema_descriptor = hirsel_mod::Descriptor {
             identity: &identity,
@@ -469,7 +468,7 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
                 rows.iter()
                     .map(|r| {
                         (
-                            r.candidate.kind,
+                            r.candidate.operation.kind(),
                             r.bytes,
                             r.steps,
                             r.key.clone(),
@@ -482,7 +481,7 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             assert_eq!(
                 before
                     .iter()
-                    .map(|r| (r.candidate.kind, r.bytes, r.steps))
+                    .map(|r| (r.candidate.operation.kind(), r.bytes, r.steps))
                     .collect::<Vec<_>>(),
                 order.map(|kind| (kind, 65536, steps)),
                 "{backend} at {n_place}"
@@ -505,7 +504,14 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
                     .into_iter()
                     .map(|r| {
                         let c = r.candidate;
-                        (c.kind, c.identity, c.signature, r.key, r.bytes, r.steps)
+                        (
+                            c.operation.kind(),
+                            c.identity,
+                            c.signature,
+                            r.key,
+                            r.bytes,
+                            r.steps,
+                        )
                     })
                     .collect::<Vec<_>>(),
             );

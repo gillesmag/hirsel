@@ -10,7 +10,8 @@ import tempfile
 
 CALLERS = (
     "schema_word", "exercise_compute", "exercise_granted", "exercise_transact",
-    "exercise_fenced", "exercise_query",
+    "exercise_fenced", "exercise_query", "exercise_durable_body", "exercise_trigger",
+    "exercise_transact_attempt",
 )
 
 

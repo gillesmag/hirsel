@@ -12,8 +12,8 @@ mod rows;
 mod write;
 
 pub use read::{
-    ACTIVATOR, BindingCandidate, BindingTable, Descriptor, Malformed, Module, PinnedDescriptor,
-    RegistrationKind, ServingRecipe,
+    ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Malformed, Module,
+    PinnedDescriptor, RegistrationKind, ServingRecipe,
 };
 pub use rows::{ROWS, private_runner_row};
 
@@ -119,7 +119,8 @@ pub fn rows_digest() -> ContentHash {
 /// bytes inline.
 /// Revision 14 returns the kind and limit together from the metered byte-grant query.
 /// Revision 15 retains non-row owners through the Place activation's lifetime.
-pub const ABI: u32 = 15;
+/// Revision 16 identifies each binding operation and its closed capture type.
+pub const ABI: u32 = 16;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

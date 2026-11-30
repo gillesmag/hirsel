@@ -3,39 +3,66 @@ use crate::{Image, Malformed, Module, SPAN};
 use hirsel_core_ids::ContentHash;
 
 pub const ACTIVATOR: &str = "hirsel_pack_place_bind";
-const WIDTH: usize = 2 * 32 + 5 * 4;
+const WIDTH: usize = 3 * 32 + 5 * 4;
 /// Three accessor text offsets, the table's size and alignment, and the row count.
 const FOOTER: usize = 7 * 4;
 const SCHEMA: usize = 32;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-pub enum RegistrationKind {
-    Compute,
-    Granted,
-    Transact,
-    Query,
-    FencedAttempt,
+/// Wire tags for registration rows and their checked operation families.
+macro_rules! registration_kinds {
+    ($($kind:ident = $kind_tag:literal { $($op:ident = $op_tag:literal),+ }),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[repr(u32)]
+        pub enum RegistrationKind { $($kind = $kind_tag),+ }
+
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[repr(u32)]
+        pub enum BindingOperation { $($($op = $op_tag),+),+ }
+
+        impl RegistrationKind {
+            pub const ALL: &[Self] = &[$(Self::$kind),+];
+
+            pub fn operations(self) -> &'static [BindingOperation] {
+                match self {
+                    $(Self::$kind => &[$(BindingOperation::$op),+]),+
+                }
+            }
+        }
+
+        impl BindingOperation {
+            pub fn kind(self) -> RegistrationKind {
+                match self {
+                    $($(Self::$op)|+ => RegistrationKind::$kind),+
+                }
+            }
+
+            fn from_word(word: u32) -> Option<Self> {
+                match word {
+                    $($($op_tag => Some(Self::$op),)+)+
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-impl RegistrationKind {
-    fn from_word(word: u32) -> Option<Self> {
-        Some(match word {
-            0 => Self::Compute,
-            1 => Self::Granted,
-            2 => Self::Transact,
-            3 => Self::Query,
-            4 => Self::FencedAttempt,
-            _ => return None,
-        })
-    }
+registration_kinds! {
+    Compute = 0 { Compute = 0 },
+    Granted = 1 { Granted = 1 },
+    Transact = 2 {
+        TransactLocal = 2, TransactServe = 5, TransactResume = 6,
+        TransactTrigger = 7, TransactAttempt = 8
+    },
+    Query = 3 { Query = 3 },
+    FencedAttempt = 4 { FencedAttempt = 4 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BindingCandidate {
     pub identity: ContentHash,
     pub signature: ContentHash,
-    pub kind: RegistrationKind,
+    pub operation: BindingOperation,
+    pub capture_type: ContentHash,
     pub waits: bool,
     /// The closed capture can be copied bitwise and has no destructor.
     pub plain: bool,
@@ -78,8 +105,9 @@ impl Image {
         for row in candidates {
             self.data.extend_from_slice(&row.identity.0);
             self.data.extend_from_slice(&row.signature.0);
+            self.data.extend_from_slice(&row.capture_type.0);
             for word in [
-                row.kind as u32,
+                row.operation as u32,
                 row.adapter,
                 row.size,
                 row.align,
@@ -250,17 +278,18 @@ impl Module<'_> {
 fn decode(record: &[u8]) -> Option<BindingCandidate> {
     let hash = |at| ContentHash(record[at..at + 32].try_into().unwrap());
     let word = |at| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
-    let flags = word(80);
+    let flags = word(112);
     if flags & !3 != 0 {
         return None;
     }
     Some(BindingCandidate {
         identity: hash(0),
         signature: hash(32),
-        kind: RegistrationKind::from_word(word(64))?,
-        adapter: word(68),
-        size: word(72),
-        align: word(76),
+        capture_type: hash(64),
+        operation: BindingOperation::from_word(word(96))?,
+        adapter: word(100),
+        size: word(104),
+        align: word(108),
         waits: flags & 1 != 0,
         plain: flags & 2 != 0,
     })

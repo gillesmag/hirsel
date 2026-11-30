@@ -2,7 +2,7 @@ use super::*;
 use hirsel_code::RawCode;
 use hirsel_core_rt::run_stop::ContainedWorker;
 use hirsel_pack::packed_place::{
-    PackedError, PackedImage, PackedPlace, PackedSlot, RunnerCall, RunnerOperands,
+    PackedError, PackedImage, PackedPlace, PackedSlot, RunnerCall, RunnerOperands, WriteOperands,
 };
 use std::ffi::c_void;
 
@@ -100,49 +100,38 @@ unsafe extern "C" fn granted(
     unsafe { apply(ctx, out, binding, RunnerOperands::Granted { job }) }
 }
 
-unsafe extern "C" fn transact(
-    ctx: *mut Context,
-    out: *mut c_void,
-    binding: usize,
-    draft: *mut c_void,
-    indexes: *const c_void,
-    call: *const c_void,
-) -> u8 {
-    unsafe {
-        apply(
-            ctx,
-            out,
-            binding,
-            RunnerOperands::Transact {
-                draft,
-                indexes,
-                call,
-            },
-        )
-    }
+macro_rules! write_probe {
+    ($name:ident, $operation:ident) => {
+        unsafe extern "C" fn $name(
+            ctx: *mut Context,
+            out: *mut c_void,
+            binding: usize,
+            draft: *mut c_void,
+            indexes: *const c_void,
+            call: *const c_void,
+        ) -> u8 {
+            unsafe {
+                apply(
+                    ctx,
+                    out,
+                    binding,
+                    RunnerOperands::$operation(WriteOperands {
+                        draft,
+                        indexes,
+                        call,
+                    }),
+                )
+            }
+        }
+    };
 }
 
-unsafe extern "C" fn fenced(
-    ctx: *mut Context,
-    out: *mut c_void,
-    binding: usize,
-    draft: *mut c_void,
-    indexes: *const c_void,
-    call: *const c_void,
-) -> u8 {
-    unsafe {
-        apply(
-            ctx,
-            out,
-            binding,
-            RunnerOperands::FencedAttempt {
-                draft,
-                indexes,
-                call,
-            },
-        )
-    }
-}
+write_probe!(local, TransactLocal);
+write_probe!(serve, TransactServe);
+write_probe!(resume, TransactResume);
+write_probe!(trigger, TransactTrigger);
+write_probe!(attempt, TransactAttempt);
+write_probe!(fenced, FencedAttempt);
 
 unsafe extern "C" fn query(
     ctx: *mut Context,
@@ -250,28 +239,33 @@ pub(super) fn served(
     runtime: &mut ContainedWorker,
     worker: &mut hirsel_code::Worker,
     place: &mut PackedPlace,
-    registration: (RegistrationKind, usize),
+    registration: (BindingOperation, usize),
     probe: &RawCode,
     input: u64,
     pool: u64,
 ) -> Result<i64, PackedError> {
     use RegistrationKind::*;
-    let (kind, ordinal) = registration;
+    let (operation, ordinal) = registration;
+    let kind = operation.kind();
     let key = place
         .entries()
         .iter()
-        .filter(|entry| entry.candidate.kind == kind)
+        .filter(|entry| entry.candidate.operation.kind() == kind)
         .nth(ordinal)
         .unwrap()
         .key
         .clone();
     place.with_entry(worker, kind, &key, |call| {
-        let thunk = match kind {
-            Compute => compute as *const (),
-            Granted => granted as *const (),
-            Transact => transact as *const (),
-            FencedAttempt => fenced as *const (),
-            Query => query as *const (),
+        let thunk = match operation {
+            BindingOperation::Compute => compute as *const (),
+            BindingOperation::Granted => granted as *const (),
+            BindingOperation::TransactLocal => local as *const (),
+            BindingOperation::TransactServe => serve as *const (),
+            BindingOperation::TransactResume => resume as *const (),
+            BindingOperation::TransactTrigger => trigger as *const (),
+            BindingOperation::TransactAttempt => attempt as *const (),
+            BindingOperation::FencedAttempt => fenced as *const (),
+            BindingOperation::Query => query as *const (),
         };
         let descriptor = ObserverDescriptor::new(thunk.addr());
         let code = (&raw const *descriptor).addr() | 1;
@@ -347,36 +341,74 @@ pub(super) fn served(
     })
 }
 
+pub(super) struct Probes {
+    compute: RawCode,
+    granted: RawCode,
+    local: RawCode,
+    durable: RawCode,
+    trigger: RawCode,
+    attempt: RawCode,
+    fenced: RawCode,
+    query: RawCode,
+}
+
+impl Probes {
+    pub(super) fn load(loader: &Loader, module: &[u8]) -> Self {
+        let entry = |name| caller_entry(loader, module, name);
+        Self {
+            compute: entry("exercise_compute"),
+            granted: entry("exercise_granted"),
+            local: entry("exercise_transact"),
+            durable: entry("exercise_durable_body"),
+            trigger: entry("exercise_trigger"),
+            attempt: entry("exercise_transact_attempt"),
+            fenced: entry("exercise_fenced"),
+            query: entry("exercise_query"),
+        }
+    }
+}
+
 fn exercise_budget(
     runtime: &mut ContainedWorker,
     worker: &mut hirsel_code::Worker,
     place: &mut PackedPlace,
-    probes: &[RawCode; 5],
+    probes: &Probes,
     large: bool,
     pool: u64,
 ) {
-    use RegistrationKind::*;
-    for (i, kind, ordinal, input, expected) in [
-        (0, Compute, 0, 7, 7),
-        (1, Granted, 0, 7, 7),
-        (2, Transact, 0, 7, if large { 931 } else { -733 }),
-        (3, FencedAttempt, 0, 7, if large { 931 } else { 733 }),
-        (4, Query, 0, 7, if large { 0 } else { 7 }),
-        (4, Query, 0, 8, if large { 8 } else { 0 }),
-        (4, Query, 1, 9, 109),
+    use BindingOperation::*;
+    let reply = if large { 931 } else { -733 };
+    for (probe, operation, ordinal, input, expected) in [
+        (&probes.compute, Compute, 0, 7, 7),
+        (&probes.granted, Granted, 0, 7, 7),
+        (&probes.local, TransactLocal, 0, 7, reply),
+        (&probes.durable, TransactServe, 0, 7, reply),
+        (&probes.durable, TransactResume, 0, 7, reply),
+        (&probes.trigger, TransactTrigger, 0, 7, reply),
+        (&probes.attempt, TransactAttempt, 0, 7, reply),
+        (
+            &probes.fenced,
+            FencedAttempt,
+            0,
+            7,
+            if large { 931 } else { 733 },
+        ),
+        (&probes.query, Query, 0, 7, if large { 0 } else { 7 }),
+        (&probes.query, Query, 0, 8, if large { 8 } else { 0 }),
+        (&probes.query, Query, 1, 9, 109),
     ] {
         assert_eq!(
             served(
                 runtime,
                 worker,
                 place,
-                (kind, ordinal),
-                &probes[i],
+                (operation, ordinal),
+                probe,
                 input,
                 pool
             ),
             Ok(expected),
-            "{kind:?}, large={large}, input={input}"
+            "{operation:?}, large={large}, input={input}"
         );
     }
 }
@@ -385,7 +417,7 @@ pub(super) fn exercise_checkout(
     loader: &Loader,
     slot: &PackedSlot,
     image: &PackedImage,
-    probes: &[RawCode; 5],
+    probes: &Probes,
 ) {
     ContainedWorker::scope(|runtime| {
         let mut worker = loader.worker();
@@ -411,8 +443,8 @@ pub(super) fn exercise_checkout(
                 runtime,
                 &mut worker,
                 &mut small,
-                (RegistrationKind::Compute, 0),
-                &probes[0],
+                (BindingOperation::Compute, 0),
+                &probes.compute,
                 7,
                 pool
             ),

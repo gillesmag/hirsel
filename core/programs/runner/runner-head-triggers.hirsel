@@ -202,9 +202,9 @@ fn publish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     gate(mut hd)
 }
 
-type TriggerSettlement: send = WorkCommitted | BusinessRefused | TargetGone
+pub type TriggerSettlement: send = WorkCommitted | BusinessRefused | TargetGone
 
-type TriggerBodyError: send = Store(triggers.Error) | Retry | NotDue
+pub type TriggerBodyError: send = Store(triggers.Error) | Retry | NotDue
 
 fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
     match take outcome {

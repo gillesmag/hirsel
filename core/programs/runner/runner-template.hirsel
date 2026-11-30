@@ -79,10 +79,20 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
 // One registration of a packed Place (PACK-17): its entry key, kind, the descriptor of its
 // closed adapter, its bounds, and the owner of its typed capture. `capture` answers the
 // capture's address, which the adapter takes as its first argument.
+type BoundAdapters: send = ComputeAdapter(u64) | GrantedAdapter(u64) | WriteAdapter(
+    WriteDescriptors) | QueryAdapter(u64) | AttemptAdapter(u64)
+
+type WriteDescriptors: send {
+    local: u64,
+    serve: u64,
+    resume: u64,
+    trigger: u64,
+    attempt: u64,
+}
+
 type BoundRow: send {
     key: Bytes,
-    kind: u64,
-    adapter: u64,
+    adapters: BoundAdapters,
     room: u64,
     steps: u64,
     capture: own[send] fn() -> u64,
@@ -114,14 +124,14 @@ fn capture_word[C](_capture: C) -> u64 {
     0u64
 }
 
-fn packed_row[C: inert + send](key: Bytes, kind: u64, adapter: u64, take capture: C, n: u64,
+fn packed_row[C: inert + send](key: Bytes, adapters: BoundAdapters, take capture: C, n: u64,
     s: u64) -> BoundRow {
     let mut held: List[C] = list.new()
     list.push(mut held, take capture)
     let at: own[send] fn() -> u64 = fn() -> u64 {
         capture_word(held[0u64])
     }
-    BoundRow(key: clone(key), kind: kind, adapter: adapter, room: n, steps: s, capture: take at)
+    BoundRow(key: clone(key), adapters, room: n, steps: s, capture: take at)
 }
 
 fn refusal_code(e: RegisterError) -> u64 {
@@ -212,14 +222,37 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
             0u64
         }
     }
-    if row >= list.len(registered.slots) || field > 8u64 {
+    if row >= list.len(registered.slots) || field > 13u64 {
         fail("runner: no such binding fact")
     }
     let r = view registered.slots[row].binding
+    if field >= 10u64 {
+        let WriteAdapter(members) = view r.adapters else {
+            fail("runner: binding has no transaction adapter family")
+        }
+        return match field {
+            10u64 => members.serve,
+            11u64 => members.resume,
+            12u64 => members.trigger,
+            _ => members.attempt,
+        }
+    }
     if field == 2u64 {
-        r.kind
+        match r.adapters {
+            ComputeAdapter(_) => 0u64,
+            GrantedAdapter(_) => 1u64,
+            WriteAdapter(_) => 2u64,
+            QueryAdapter(_) => 3u64,
+            AttemptAdapter(_) => 4u64,
+        }
     } else if field == 3u64 {
-        r.adapter
+        match r.adapters {
+            ComputeAdapter(address) => address,
+            GrantedAdapter(address) => address,
+            WriteAdapter(members) => members.local,
+            QueryAdapter(address) => address,
+            AttemptAdapter(address) => address,
+        }
     } else if field == 4u64 {
         (r.capture)()
     } else if field == 5u64 {
@@ -679,8 +712,8 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     }
     let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
         bound_adapter(bound_granted)
-    let row = packed_row(key, 1u64, descriptor_word(adapter), BoundGranted(f: f, ca: ca, cr: cr,
-        reply_max, s: s), n, s)
+    let row = packed_row(key, GrantedAdapter(descriptor_word(adapter)), BoundGranted(f: f, ca: ca,
+        cr: cr, reply_max, s: s), n, s)
     insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n,
         s)), take row)
 }
