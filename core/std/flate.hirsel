@@ -12,7 +12,7 @@ pub type Error = Data(FlateError)
 pub type Step {
     consumed: u64,
     produced: u64,
-    ended: bool
+    stop: Stop
 }
 
 type Phase: send = Start | GzipHeader(u64, u8) | ExtraLength(u8) | ExtraHigh(u8, u64) | Extra(u8,
@@ -20,7 +20,9 @@ type Phase: send = Start | GzipHeader(u64, u8) | ExtraLength(u8) | ExtraHigh(u8,
     | CodeLengths(u64, u64, u64, u64) | Lengths(u64, u64, u64) | Fixed | Dynamic | Trailer
     | GzipSize | End
 
-type Stop = Continue | Input | Output | Done
+/// Why a step returned: the decoder needs more input, needs output room
+/// (the sink's spare capacity is the step's window), or reached the stream's end.
+pub type Stop: key = NeedInput | NeedOutput | Done
 
 // A unit reads tentatively at `used`. On input exhaustion the loaded
 // bytes remain in the reservoir and the next call retries the unit.
@@ -225,10 +227,10 @@ fn length_base(code: u64) -> (u64, u64) {
 }
 
 fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fixed: bool) -> Result[
-    Stop, FlateError] {
+    Option[Stop], FlateError] {
     while d.pending > 0 {
         if list.len(out) == limit {
-            return Ok(Output())
+            return Ok(Some(NeedOutput()))
         }
         let byte = match_byte(d)
         emit(mut d, mut out, byte)
@@ -242,7 +244,7 @@ fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fix
     if symbol < 256 {
         if list.len(out) == limit {
             d.bits.used = 0
-            return Ok(Output())
+            return Ok(Some(NeedOutput()))
         }
         emit(mut d, mut out, int.narrow(symbol))
     } else if symbol == 256 {
@@ -281,10 +283,11 @@ fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fix
         d.distance = distance
     }
     commit(mut d.bits)
-    Ok(Continue())
+    Ok(None())
 }
 
-fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop, FlateError] {
+fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Option[Stop],
+    FlateError] {
     let phase = d.phase
     match phase {
         Start() => {
@@ -356,7 +359,7 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
             d.header_crc = crc32.update(d.header_crc, input, at, d.bits.at)
             if n != left {
                 d.phase = Extra(flags, left - n)
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             d.phase = next_gzip_field(flags, 4)
         },
@@ -369,7 +372,7 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
             }
             d.header_crc = crc32.update(d.header_crc, input, at, d.bits.at)
             if !found {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             d.phase = next_gzip_field(flags, field)
         },
@@ -479,9 +482,9 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
             } else {
                 d.phase = Stored(remaining)
                 if list.len(out) == limit {
-                    return Ok(Output())
+                    return Ok(Some(NeedOutput()))
                 } else {
-                    return Ok(Input())
+                    return Ok(Some(NeedInput()))
                 }
             }
         },
@@ -509,12 +512,12 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
                     }
                     d.phase = GzipSize()
                     commit(mut d.bits)
-                    return Ok(Continue())
+                    return Ok(None())
                 },
             }
             commit(mut d.bits)
             d.phase = End()
-            return Ok(Done())
+            return Ok(Some(Done()))
         },
         GzipSize() => {
             let size = read_bits(mut d.bits, input, 32)?
@@ -523,11 +526,11 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
             }
             commit(mut d.bits)
             d.phase = End()
-            return Ok(Done())
+            return Ok(Some(Done()))
         },
-        End() => return Ok(Done()),
+        End() => return Ok(Some(Done())),
     }
-    Ok(Continue())
+    Ok(None())
 }
 
 fn adler(mut a: u32, mut b: u32, out: Bytes, lo: u64, hi: u64) {
@@ -563,15 +566,15 @@ fn run(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop,
             checked = list.len(out)
         }
         match advance(mut d, input, limit, mut out) {
-            Ok(Continue()) => (),
-            Ok(stop) => {
+            Ok(None()) => (),
+            Ok(Some(stop)) => {
                 checksum(mut d, out, checked)
                 return Ok(stop)
             },
             Error(Truncated()) => {
                 d.bits.used = 0
                 checksum(mut d, out, checked)
-                return Ok(Input())
+                return Ok(NeedInput())
             },
             Error(error) => {
                 d.fault = Some(error)
@@ -581,7 +584,7 @@ fn run(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop,
             },
         }
     }
-    Ok(Input())
+    Ok(NeedInput())
 }
 
 /// Append decoded bytes into the spare capacity of out. Reports the end of
@@ -606,15 +609,12 @@ pub fn decode_step_bounded(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut o
     let consumed = d.bits.at
     d.bits.offset += consumed
     d.bits.at = 0
-    if let Output() = stop {
+    if let NeedOutput() = stop {
         if max <= spare {
             return Error(TooLarge())
         }
     }
-    Ok(Step(consumed: consumed, produced: list.len(out) - start, ended: match stop {
-        Done() => true,
-        _ => false
-    }))
+    Ok(Step(consumed: consumed, produced: list.len(out) - start, stop: stop))
 }
 
 /// Start another member after decode_step reaches a stream boundary.
@@ -652,14 +652,13 @@ pub fn decode(format: Format, data: Bytes, max_output: u64) -> Result[Bytes, Err
                 }
                 return Ok(take out)
             },
-            Ok(Input()) => return Error(Data(Truncated())),
-            Ok(Output()) => {
+            Ok(NeedInput()) => return Error(Data(Truncated())),
+            Ok(NeedOutput()) => {
                 if limit == max_output {
                     return Error(Data(TooLarge()))
                 }
                 list.reserve(mut out, 1)
             },
-            Ok(Continue()) => (),
             Error(error) => return Error(Data(error)),
         }
     }
@@ -950,27 +949,38 @@ pub fn encode_step(mut e: Encoder, input: Bytes, lo: u64, hi: u64, mut out: Byte
     let start = list.len(out)
     let end = list.len(source)
     let mut at: u64 = 0
-    if !e.final_written {
-        while drain(mut e, mut out) && at < end {
-            let remain = end - at
-            let room = BLOCK_BYTES - list.len(e.block)
-            let n = if room < remain {
-                room
-            } else {
-                remain
-            }
-            let _ = list.append(mut e.block, list.slice(source, at, at + n))
-            at += n
-            if list.len(e.block) == BLOCK_BYTES {
-                encode_block(mut e, false)
-            }
-        }
+    if e.final_written {
+        return Step(consumed: 0, produced: 0, stop: if list.len(e.pending) == 0 {
+            Done()
+        } else {
+            NeedOutput()
+        })
     }
-    Step(consumed: at, produced: list.len(out) - start, ended: e.final_written && list.len(
-        e.pending) == 0)
+    let mut drained = drain(mut e, mut out)
+    while drained && at < end {
+        let remain = end - at
+        let room = BLOCK_BYTES - list.len(e.block)
+        let n = if room < remain {
+            room
+        } else {
+            remain
+        }
+        let _ = list.append(mut e.block, list.slice(source, at, at + n))
+        at += n
+        if list.len(e.block) == BLOCK_BYTES {
+            encode_block(mut e, false)
+        }
+        drained = drain(mut e, mut out)
+    }
+    let stop = if drained {
+        NeedInput()
+    } else {
+        NeedOutput()
+    }
+    Step(consumed: at, produced: list.len(out) - start, stop: stop)
 }
 
-/// Flush the final block and framing trailer. Call until ended is true.
+/// Flush the final block and framing trailer. Call until the step is Done.
 /// Alloc: none.
 pub fn finish_step(mut e: Encoder, mut out: Bytes) -> Step {
     let start = list.len(out)
@@ -991,7 +1001,11 @@ pub fn finish_step(mut e: Encoder, mut out: Bytes) -> Step {
         e.final_written = true
         done = drain(mut e, mut out)
     }
-    Step(consumed: 0, produced: list.len(out) - start, ended: done)
+    Step(consumed: 0, produced: list.len(out) - start, stop: if done {
+        Done()
+    } else {
+        NeedOutput()
+    })
 }
 
 /// Encode exactly one stream at level 0 through 9.
@@ -1008,7 +1022,7 @@ pub fn encode(format: Format, data: Bytes, level: u8) -> Bytes {
     while true {
         list.reserve(mut out, 1)
         let step = finish_step(mut e, mut out)
-        if step.ended {
+        if let Done() = step.stop {
             return take out
         }
     }

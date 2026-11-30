@@ -80,7 +80,9 @@ let mut text = string.new(); hex.encode(mut text, digest)
   and a caller that reserved that length admits nothing in the call.
 - **Limits.** Spare capacity never bounds the output. A size limit that is part of the answer
   is a `max: u64` parameter counted in appended elements, and exceeding it is an error of the
-  module's own type.
+  module's own type. Windowed step decoders ([flate](api/flate.md#streaming),
+  [zstd](api/zstd.md)) are the one exception: a step's window is the spare capacity of `out`,
+  and a step that fills it returns `NeedOutput` in its `Step` instead of growing `out`.
 - **Scratch.** Working storage that is not the result is a separate `mut scratch` buffer with
   unspecified contents.
 

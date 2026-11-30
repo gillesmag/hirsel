@@ -29,11 +29,47 @@ fn same_outputs(input: Bytes, expected: Bytes, max_window: u64, single: bool) ->
             return false
         }
         list.append(mut out, piece)
-        if step.ended && at == n {
+        if step.stop == Done && at == n {
             return out == expected
         }
         if step.consumed == 0 && step.produced == 0 {
             return false
+        }
+    }
+    false
+}
+
+// Each step first offers the whole remaining input with no spare room. It must
+// leave the sink empty and report NeedOutput, or Done at a frame's end; then a
+// one-byte sink continues the decode, which must equal the one-shot bytes.
+fn starved_outputs(input: Bytes, expected: Bytes, max_window: u64) -> bool {
+    let mut d = zstd.decoder(max_window)
+    let mut out: Bytes = list.new()
+    let n = list.len(input)
+    let mut at: u64 = 0
+    while true {
+        let mut full: Bytes = list.with_capacity(0)
+        let starved = result.unwrap(zstd.decode_step(mut d, input, at, n, mut full))
+        at += starved.consumed
+        if starved.produced != 0 || list.len(full) != 0 {
+            return false
+        }
+        match starved.stop {
+            Done => {
+                if at == n {
+                    return out == expected
+                }
+            },
+            NeedInput => return false,
+            NeedOutput => {
+                let mut piece: Bytes = list.with_capacity(1)
+                let step = result.unwrap(zstd.decode_step(mut d, input, at, n, mut piece))
+                at += step.consumed
+                list.append(mut out, piece)
+                if step.stop == Done && at == n {
+                    return out == expected
+                }
+            },
         }
     }
     false
@@ -63,6 +99,7 @@ fn differential_decode() -> bool {
 }
 
 // dictionary frames use decode_with. The public push decoder takes no dictionary.
+// Each frame decodes with both split schedules and with zero-room steps.
 // expect: run split_decode() = true
 fn split_decode() -> bool {
     let plain = inputs()
@@ -71,7 +108,7 @@ fn split_decode() -> bool {
         let (original, dictionary, wire) = row
         let expected = plain[original]
         if dictionary == 0 && (!same_outputs(wire, expected, 8388608, true) || !same_outputs(wire,
-            expected, 8388608, false)) {
+            expected, 8388608, false) || !starved_outputs(wire, expected, 8388608)) {
             return false
         }
     }

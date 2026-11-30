@@ -837,8 +837,6 @@ fn xxh_finish(state: Xxh64) -> u32 {
 type Phase: send = Magic | SkipSize | Skip(u64) | Header | BlockHeader | Payload(u64, u64, u64)
     | Flush | Check
 
-type Stop = Continue | Input | Output | Done
-
 type Frame: send {
     window: u64,
     size: u64,
@@ -1158,12 +1156,12 @@ fn frame_header(mut d: Decoder, dict: Option[View[Dictionary]]) -> Result[(), Zs
 }
 
 fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[View[
-    Dictionary]]) -> Result[Stop, ZstdError] {
+    Dictionary]]) -> Result[Option[flate.Stop], ZstdError] {
     let phase = d.phase
     match phase {
         Magic() => {
             if !fill_buffer(mut d.header, input, mut at, 4) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             let magic: u32 = list.word_le(d.header, 0)
             d.phase = if magic == 0xfd2fb528 {
@@ -1177,7 +1175,7 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
         },
         SkipSize() => {
             if !fill_buffer(mut d.header, input, mut at, 4) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             let size: u32 = list.word_le(d.header, 0)
             d.phase = Skip(int.widen(size))
@@ -1188,14 +1186,14 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
             at += n
             if n != left {
                 d.phase = Skip(left - n)
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             d.phase = Magic()
-            return Ok(Done())
+            return Ok(Some(Done()))
         },
         Header() => {
             if list.len(d.header) == 0 && !fill_buffer(mut d.header, input, mut at, 1) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             let descriptor: u64 = int.widen(d.header[0])
             if descriptor & 8 != 0 {
@@ -1208,13 +1206,13 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
             }
             if !fill_buffer(mut d.header, input, mut at, fixed + id_width(descriptor) +
                 content_width(descriptor)) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             frame_header(mut d, dict)?
         },
         BlockHeader() => {
             if !fill_buffer(mut d.header, input, mut at, 3) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             let mut c = Cursor(pos: 0)
             let header = word(d.header, mut c, 3)?
@@ -1236,7 +1234,7 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
         },
         Payload(kind, size, chunk) => {
             if !fill_buffer(mut d.payload, input, mut at, chunk) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             block(mut d, kind, size, dict)?
         },
@@ -1246,7 +1244,7 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
             let _ = list.append(mut out, list.slice(d.scratch.pending, d.flushed, d.flushed + n))
             d.flushed += n
             if d.flushed != end {
-                return Ok(Output())
+                return Ok(Some(NeedOutput()))
             }
             list.clear(mut d.scratch.pending)
             d.flushed = 0
@@ -1262,13 +1260,13 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
                     d.phase = Check()
                 } else {
                     d.phase = Magic()
-                    return Ok(Done())
+                    return Ok(Some(Done()))
                 }
             }
         },
         Check() => {
             if !fill_buffer(mut d.header, input, mut at, 4) {
-                return Ok(Input())
+                return Ok(Some(NeedInput()))
             }
             let expected: u32 = list.word_le(d.header, 0)
             if expected != xxh_finish(d.frame.hash) {
@@ -1276,18 +1274,18 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
             }
             list.clear(mut d.header)
             d.phase = Magic()
-            return Ok(Done())
+            return Ok(Some(Done()))
         },
     }
-    Ok(Continue())
+    Ok(None())
 }
 
 fn run(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[View[
-    Dictionary]]) -> Result[Stop, ZstdError] {
+    Dictionary]]) -> Result[flate.Stop, ZstdError] {
     while true {
         match advance(mut d, input, mut at, limit, mut out, dict) {
-            Ok(Continue()) => (),
-            Ok(stop) => return Ok(stop),
+            Ok(None()) => (),
+            Ok(Some(stop)) => return Ok(stop),
             Error(error) => {
                 d.fault = Some(error)
                 d.scratch.history = list.new()
@@ -1300,7 +1298,7 @@ fn run(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, di
             },
         }
     }
-    Ok(Input())
+    Ok(NeedInput())
 }
 
 /// Append decoded chunk to out and stop after one frame. Supply the next
@@ -1315,10 +1313,7 @@ pub fn decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Byte
     let limit = list.capacity(out)
     let mut at: u64 = 0
     let stop = run(mut d, chunk, mut at, limit, mut out, None())?
-    Ok(flate.Step(consumed: at, produced: list.len(out) - start, ended: match stop {
-        Done() => true,
-        _ => false
-    }))
+    Ok(flate.Step(consumed: at, produced: list.len(out) - start, stop: stop))
 }
 
 fn frame_prefix(data: Bytes, at: u64) -> bool {
@@ -1357,9 +1352,8 @@ fn decode_frames(data: Bytes, max_output: u64, max_window: u64, dict: Option[Vie
                     return Error(Data(TrailingData(at)))
                 }
             },
-            Ok(Input()) => return Error(Data(Truncated())),
-            Ok(Output()) => list.reserve(mut out, 1),
-            Ok(Continue()) => (),
+            Ok(NeedInput()) => return Error(Data(Truncated())),
+            Ok(NeedOutput()) => list.reserve(mut out, 1),
             Error(error) => return Error(data_error(error)),
         }
     }

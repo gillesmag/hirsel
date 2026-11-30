@@ -39,11 +39,42 @@ fn stream_matches(format: flate.Format, input: Bytes, expected: Bytes, single: b
             return false
         }
         list.append(mut out, piece)
-        if step.ended {
+        if step.stop == Done {
             return at == n && out == expected
         }
         if step.consumed == 0 && step.produced == 0 {
             return false
+        }
+    }
+    false
+}
+
+// Each step first offers the whole remaining input with no spare room. It must
+// leave the sink empty and report NeedOutput, or Done at the stream's end; then
+// a one-byte sink continues the decode, which must equal the one-shot bytes.
+fn starved_matches(format: flate.Format, input: Bytes, expected: Bytes) -> bool {
+    let mut d = flate.decoder(format)
+    let mut out: Bytes = list.new()
+    let n = list.len(input)
+    let mut at: u64 = 0
+    while true {
+        let mut full: Bytes = list.with_capacity(0)
+        let starved = result.unwrap(flate.decode_step(mut d, input, at, n, mut full))
+        at += starved.consumed
+        if starved.produced != 0 || list.len(full) != 0 {
+            return false
+        }
+        match starved.stop {
+            Done => return at == n && out == expected,
+            NeedInput => return false,
+            NeedOutput => (),
+        }
+        let mut piece: Bytes = list.with_capacity(1)
+        let step = result.unwrap(flate.decode_step(mut d, input, at, n, mut piece))
+        at += step.consumed
+        list.append(mut out, piece)
+        if step.stop == Done {
+            return at == n && out == expected
         }
     }
     false
@@ -65,7 +96,8 @@ fn differential_decode() -> bool {
     true
 }
 
-// Same independent bytes with both split schedules, including history wrap.
+// Same independent bytes with both split schedules and a zero-room step before
+// every output byte, including history wrap.
 // expect: run split_decode() = true
 fn split_decode() -> bool {
     let plain = originals()
@@ -74,7 +106,7 @@ fn split_decode() -> bool {
         let (id, original, wire) = row
         let expected = plain[original]
         if !stream_matches(framing(id), wire, expected, true) || !stream_matches(framing(id), wire,
-            expected, false) {
+            expected, false) || !starved_matches(framing(id), wire, expected) {
             return false
         }
     }
@@ -141,8 +173,8 @@ fn gzip_boundary(member: Bytes) -> bool {
     let n = list.len(member)
     let first = result.unwrap(flate.decode_step(mut d, two, 0, n * 2, mut out))
     let ended = result.unwrap(flate.decode_step(mut d, two, n, n * 2, mut out))
-    first.ended && first.consumed == n && ended.ended && ended.consumed == 0 && match flate.decode(
-        Gzip(), two, 0) {
+    first.stop == Done && first.consumed == n && ended.stop == Done && ended.consumed == 0 &&
+        match flate.decode(Gzip(), two, 0) {
         Error(Data(TrailingData(at))) => at == n,
         _ => false,
     }
@@ -209,7 +241,7 @@ fn split_encode(format: flate.Format, data: Bytes, level: u8) -> Bytes {
         list.clear(mut piece)
         let step = flate.finish_step(mut e, mut piece)
         list.append(mut out, piece)
-        if step.ended {
+        if step.stop == Done {
             return take out
         }
     }

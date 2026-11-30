@@ -39,7 +39,8 @@ against.
 ## Streaming
 
 ```
-pub type Step { consumed: u64, produced: u64, ended: bool }
+pub type Stop = NeedInput | NeedOutput | Done
+pub type Step { consumed: u64, produced: u64, stop: Stop }
 pub fn flate.decoder(format: Format) -> Decoder
 pub fn flate.decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step, FlateError]
 pub fn flate.encoder(format: Format, level: u8) -> Encoder
@@ -49,12 +50,21 @@ pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step
 
 The streaming operations are push-style, like zlib's `inflate`/`deflate` and Rust
 `flate2`'s `Decompress::decompress`. Each call consumes from `input[lo, hi)` and appends at
-most the spare capacity of `out`, so the caller owns every buffer and chooses its sizes.
-`ended` reports the stream's end. After that, `decode_step` consumes nothing, and the
-caller reads `lo + consumed` to find what follows (the next gzip member, a protocol frame).
-A decoder that runs out of input keeps its partial unit and resumes on the next call.
-`finish_step` flushes the final block and trailer and returns `ended` once all of them
-are written. The caller calls it again while `ended` is false.
+most the spare capacity of `out`, so the caller owns every buffer and chooses its sizes. The
+spare capacity is the step's window, the one exception to the
+[output-buffer limits rule](../API.md#output-buffers). `stop` says why the call returned:
+
+- `NeedInput`: `input[lo + consumed, hi)` is spent. A decoder keeps its partial unit and
+  resumes when the caller supplies the bytes that follow.
+- `NeedOutput`: `out` is full. The caller makes room and calls again, with or without new
+  input. A step offered no spare room leaves `out` unchanged.
+- `Done`: the stream ended. After that, `decode_step` consumes nothing, and the caller reads
+  `lo + consumed` to find what follows (the next gzip member, a protocol frame).
+  `finish_step` returns `Done` once the final block and trailer are written, and
+  `NeedOutput` until then.
+
+A caller branches on `stop`, never on `consumed` or `produced` being zero: a step can
+consume header bytes and still need output room, and a full `out` is not the end of input.
 
 - **Authority.** None. Compression is pure computation over bytes the caller holds.
 - **Charging.** `decoder` admits its 32 KiB window plus its code tables, and `encoder` its

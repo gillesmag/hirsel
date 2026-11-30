@@ -139,24 +139,27 @@ pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_c
         b.cursor += progress.consumed
         b.consumed += progress.consumed
         b.remaining -= progress.produced
-        b.boundary = progress.ended
+        b.boundary = progress.stop == Done
         if progress.produced != 0 {
             if host.mono_ns(b.clock) >= b.deadline {
                 return Error(Http(Deadline))
             }
             return Ok(progress.produced)
         }
-        if progress.ended {
-            continue
+        match progress.stop {
+            Done => (),
+            NeedOutput => return Error(Http(NoSpace)),
+            NeedInput => {
+                if b.wire_end {
+                    return if kind == Zstd {
+                        Error(Coding(Zstd(Truncated)))
+                    } else {
+                        Error(Coding(Flate(Truncated)))
+                    }
+                }
+                refill(mut b, mut conn)?
+            },
         }
-        if b.wire_end {
-            return if kind == Zstd {
-                Error(Coding(Zstd(Truncated)))
-            } else {
-                Error(Coding(Flate(Truncated)))
-            }
-        }
-        refill(mut b, mut conn)?
     }
 }
 

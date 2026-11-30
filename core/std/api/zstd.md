@@ -29,7 +29,8 @@ bytes (`ContentSize`). A frame with a checksum must match the low 32 bits of its
 (`Checksum`). XXH64 is private to this module. Bytes that are not a frame give
 `TrailingData(offset)`. `Dictionary` is a validated dictionary or raw-content prefix,
 reused across frames. Its frames must name its ID. `decode_step` is `flate.decode_step`'s
-push protocol, and it reports `ended` after each frame.
+push protocol, with the same [`Step` and stop reasons](flate.md#streaming), and it reports
+`Done` after each frame.
 
 **Encoding.** `encode` writes one frame at `level` 1 to 19, with the content size and an
 XXH64 checksum, and no dictionary. Its contract is that `decode` returns `data` and that
