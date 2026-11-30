@@ -742,7 +742,9 @@ fn receive_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, wake: u6
     let at = host.mono_ns(clock)
     for p in packets {
         let UdpPacket(peer, at: start, len, truncated, ecn) = p
-        if !truncated {
+        if truncated {
+            quic.drop_truncated(mut h.ep)
+        } else {
             quic.receive_datagram(mut h.ep, mut events, at, peer, ecn, mut buf, start, len)
         }
     }
