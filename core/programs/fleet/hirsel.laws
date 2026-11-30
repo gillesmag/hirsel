@@ -1,5 +1,6 @@
 hirsel.laws 1
 hirsel.ai/fleet@1/laws/compute_control_liveness src=40f68a8aefb19f88 sig=235892bdf166f0a3 run=5ffc56bae06a36d7 bug=bba8954b35c6357f oracle=8a4e4966c8889e2f rows=pending
+hirsel.ai/fleet@1/laws/compute_desk_stream_reset src=278a49253dea2e5a sig=594bcb49ccc79947 run=5ffc56bae06a36d7 bug=b17b0d5c11b8f738 oracle=8476a6e09a157914 rows=pending
 hirsel.ai/fleet@1/laws/compute_rate_refusal src=4fd74b49a2c590b8 sig=9a6895bf5efd9ba1 run=5ffc56bae06a36d7 bug=993b379147b0b0db oracle=5f9469b9cace75c8 rows=pending
 hirsel.ai/fleet@1/laws/compute_stream_framing src=667f2196ee61b4c6 sig=5f0a384280d65f63 run=5ffc56bae06a36d7 bug=38f799ade494010e oracle=eb7cbf8eed8466ba rows=pending
 hirsel.ai/fleet@1/laws/compute_transport_backpressure src=818d0abf8d2b5584 sig=2f4042bc760d93bc run=5ffc56bae06a36d7 bug=e4bec17c498301b5 oracle=7f1ddd484b3ce44b rows=pending
@@ -27,7 +28,7 @@ hirsel.ai/fleet@1/laws/head_stamp_provenance src=8607aab3ecfa8e83 sig=692150298b
 hirsel.ai/fleet@1/laws/sim_directory_no_dual_holders_across_suspend src=36709771d09d6c2c sig=8dcf19fbb1b3023f run=db4e4334fc7b99e2 bug=2020449b42ab7867 oracle=bef4a98d799d1e58 rows=pending
 hirsel.ai/fleet@1/laws/sim_directory_refuses_drift_beyond_d src=ab66470b38d3e371 sig=57c2daab867e75e8 run=b8720e32dc0c26eb bug=5615f4e5c2d22a2a oracle=7a67544e27c1999a rows=pending
 hirsel.ai/fleet@1/laws/sim_directory_takeover_waits_w src=787f633c82e4b139 sig=9c1a62384e0056b9 run=db4e4334fc7b99e2 bug=283bd9d374806333 oracle=31350f24df1f4b24 rows=pending
-hirsel.ai/fleet@1/laws/sim_fleet_credit_desk_gate src=44d8b5e9eba042ce sig=55f80f2c651cdf5b run=5ffc56bae06a36d7 bug=d587ae9c61e675ce oracle=54981e9e14952a21 rows=pending
+hirsel.ai/fleet@1/laws/sim_fleet_credit_desk_gate src=44d8b5e9eba042ce sig=8c39060ed17a8e8e run=5ffc56bae06a36d7 bug=d587ae9c61e675ce oracle=54981e9e14952a21 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_post_heal_reoffer src=115293d60621135e sig=2b39c0be386caced run=5ffc56bae06a36d7 bug=525ef248be4dfd26 oracle=109dc032d98252f3 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_post_heal_reoffer_suppressed src=33f5a00fbd5b773b sig=494fecc616c8eef8 run=5ffc56bae06a36d7 bug=022b413dcf39abb3 oracle=f98e18f10cfca163 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts src=a1a7869aa12603cb sig=0786978be7f50337 run=c8f37220d8cae014 bug=094b7f5603c11ac8 oracle=554bbdac09ba3b78 rows=pending

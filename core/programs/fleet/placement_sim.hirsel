@@ -420,6 +420,45 @@ fn redeem(mut world: World, credit: compute.protocol.Credit[u64, u64],
     fail("worker omitted launch and create result")
 }
 
+pub fn check_desk_stream_reset() {
+    let mut world = new_world(1, 3, 1, false, None)
+    let checkout_credit = option.unwrap(pop(mut world, PRIMARY, 1, 0, 1))
+    if let Admitted(_, _) = redeem(mut world, checkout_credit, attempt(1)) {} else {
+        fail("fixture did not start a checkout before resetting the desk stream")
+    }
+    let stale = compute.worker.DeskOwner(member: PRIMARY, session: 2)
+    let _ = worker_event(mut world, 0, DeskStreamReset(RUN, 0, stale, 1))
+    let before = compute.worker.available(option.unwrap(map.get(world.workers, 0u64)))
+    if before.memory_bytes != 0 {
+        fail("reset from another desk session withdrew a current offer")
+    }
+    let owner = compute.worker.DeskOwner(member: PRIMARY, session: 1)
+    let _ = worker_event(mut world, 0, DeskStreamReset(RUN, 0, owner, 1))
+    let _ = worker_event(mut world, 0, DeskStreamReset(RUN, 0, owner, 1))
+    let _ = desk_event(mut world, PRIMARY, WorkerDown(0, RUN))
+    if let Some(_) = pop(mut world, PRIMARY, 1, 0, 2) {
+        fail("desk granted an offer from its closed worker stream")
+    }
+    let after = compute.worker.available(option.unwrap(map.get(world.workers, 0u64)))
+    if after.memory_bytes != 2 || world.occupied != 1 {
+        fail("reset did not refund exactly the two offers, leaving the checkout active")
+    }
+    let slot = (checkout_credit.slot + 1) % 3
+    let blocked = worker_event(mut world, 0, Mint(RUN, slot))
+    if list.len(blocked) != 0 {
+        fail("worker offered on the closed desk stream")
+    }
+    let _ = worker_event(mut world, 0, OfferSendRoom(RUN, 0, owner, 1))
+    let reopened = worker_event(mut world, 0, Mint(RUN, slot))
+    if let Offer(_, offer) = reopened[0] {
+        if offer.credit.serial <= 3 {
+            fail("worker reused a withdrawn credit")
+        }
+    } else {
+        fail("worker did not reoffer on a writable desk session")
+    }
+}
+
 type Request {
     arrived: u64,
     lifetime: u64,

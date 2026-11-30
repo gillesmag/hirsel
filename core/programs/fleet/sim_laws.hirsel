@@ -112,6 +112,14 @@ fn compute_stream_framing() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: A reset leaves credits live on a dead desk stream or reclaims a checkout that already started.
+/// oracle: The matching reset refunds every offer exactly once; the desk cannot grant them and the running checkout survives. A different desk session cannot withdraw those offers.
+@test
+fn compute_desk_stream_reset() -> Result[(), ()] {
+    placement_sim.check_desk_stream_reset()
+    Ok(())
+}
+
 /// bug: Release Compute into a busy uplink, violate a receiver's per-link share, or delay Fleet control past its slack.
 /// oracle: With all 63 incoming links saturated, every release starts at an empty uplink, the ingress envelope holds over all arrival intervals, and every heartbeat and renewal meets its deadline. Ignoring the egress clock must fail the uplink check.
 @test

@@ -111,12 +111,13 @@ pub type Event[H: key + shareable, R: key + shareable]: codec + send = Restart(R
     | RetireAttempts(R, Session, u64) | FreezeDecrease(R, u64, u64, u64, u64) | DecreaseCommitted(R,
     u64, u64, u64) | IncreaseCommitted(R, u64, u64, u64, u64) | Warm(R, u64) | Evict(R, u64) | Mint(
     R, u64) | OfferExpired(protocol.Credit[H, R]) | Withdraw(protocol.Credit[H, R])
-    | OfferSendRefused(protocol.Credit[H, R]) | OfferSendRoom(R, u64, DeskOwner[H], u64) | Handoff(
-    R, u64, DeskOwner[H], u64, DeskOwner[H]) | Redeem(protocol.Credit[H, R], protocol.Attempt,
-    protocol.RetryClass, protocol.Authorization) | InertExpire(protocol.Checkout[H, R]) | Kill(
-    protocol.Checkout[H, R], u64, bool) | StartFailed(protocol.Checkout[H, R]) | Started(
-    protocol.Checkout[H, R]) | Retire(protocol.Checkout[H, R]) | CheckHandle(protocol.Checkout[H,
-    R], u64, bool) | Activate(protocol.Checkout[H, R], u64, bool) | BoundExhausted
+    | OfferSendRefused(protocol.Credit[H, R]) | OfferSendRoom(R, u64, DeskOwner[H], u64)
+    | DeskStreamReset(R, u64, DeskOwner[H], u64) | Handoff(R, u64, DeskOwner[H], u64, DeskOwner[H])
+    | Redeem(protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass, protocol.Authorization)
+    | InertExpire(protocol.Checkout[H, R]) | Kill(protocol.Checkout[H, R], u64, bool) | StartFailed(
+    protocol.Checkout[H, R]) | Started(protocol.Checkout[H, R]) | Retire(protocol.Checkout[H, R])
+    | CheckHandle(protocol.Checkout[H, R], u64, bool) | Activate(protocol.Checkout[H, R], u64, bool)
+    | BoundExhausted
 
 pub type Action[H: key + shareable, R: key + shareable]: codec + send = AssumeOwner(DeskOwner[H], H,
     R, u64, u64) | Offer(H, protocol.Offer[H, R]) | DropOffer(H, protocol.Credit[H, R]) | Redeemed(
@@ -160,6 +161,9 @@ pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key
             list.push(mut out, SlotKey(credit.slot))
         },
         OfferSendRoom(_, shard, _, _) => {
+            list.push(mut out, Shard(shard))
+        },
+        DeskStreamReset(_, shard, _, _) => {
             list.push(mut out, Shard(shard))
         },
         Handoff(_, shard, _, _, _) => {
@@ -849,6 +853,22 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
             if run == s.run && shard < list.len(s.owners) && s.owners[shard].epoch == epoch &&
                 s.owners[shard].desk == desk {
                 s.owners[shard].send_blocked = false
+            }
+        },
+        DeskStreamReset(run, shard, desk, epoch) => {
+            if run == s.run && shard < list.len(s.owners) && s.owners[shard].epoch == epoch &&
+                s.owners[shard].desk == desk {
+                s.owners[shard].send_blocked = true
+                for slot in 0u64 .. list.len(s.slots) {
+                    if let Offered = s.slots[slot].phase {
+                        let class_id = s.config.slot_classes[slot]
+                        let profile = s.config.classes[class_id]
+                        if profile.shard == shard {
+                            // The dead stream cannot receive a withdrawal frame.
+                            release_offer(mut s, slot, class_id, profile)
+                        }
+                    }
+                }
             }
         },
         Handoff(run, shard, from, epoch, to) => {
