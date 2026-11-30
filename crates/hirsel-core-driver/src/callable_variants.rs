@@ -21,6 +21,7 @@ thread_local! {
 
 pub(crate) mod origins;
 mod recipes;
+mod targets;
 
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -169,6 +170,7 @@ fn collect<'m>(
         variants: BTreeMap::new(),
         optional: 0,
         bound: BTreeMap::new(),
+        callables: RefCell::default(),
         recipes: RefCell::default(),
         demands: RefCell::new(BTreeMap::new()),
         computing: RefCell::new(BTreeSet::new()),
@@ -182,9 +184,7 @@ fn collect<'m>(
         limit,
     };
     while let Some((target, bindings)) = c.pending.pop() {
-        let m = &c.modules[target.unit];
-        let identity = m.code_identity(target.function);
-        if !c.live.insert(identity) {
+        if !c.live.insert(c.callable(target.unit, target.function).code) {
             continue;
         }
         c.visit(target, &bindings)?;
@@ -195,19 +195,19 @@ fn collect<'m>(
     // An original is retained exactly when an unknown call or a function value
     // still reaches it. In particular, known-only sort graphs don't emit both
     // their shared and private copies.
-    for m in c.modules.iter_mut() {
-        let dead = m
+    for unit in 0..c.modules.len() {
+        let dead = c.modules[unit]
             .functions
             .iter()
             .enumerate()
             .filter_map(|(i, f)| {
-                (f.body.is_some() && !c.live.contains(&m.code_identity(FuncId(i as u32))))
+                (f.body.is_some() && !c.live.contains(&c.callable(unit, FuncId(i as u32)).code))
                     .then_some(i)
             })
             .collect::<Vec<_>>();
         if !dead.is_empty() {
             for i in dead {
-                m.to_mut().functions[i].body = None;
+                c.modules[unit].to_mut().functions[i].body = None;
             }
         }
     }
@@ -227,6 +227,9 @@ struct Work<'a, 'm> {
     optional: usize,
     /// What each variant binds, by its code identity, for the inventory.
     bound: BTreeMap<ContentHash, Vec<Known>>,
+    /// Resolution of a local function row. Collection appends rows and
+    /// redirects calls, so a row's semantic instance and code identity stay fixed.
+    callables: targets::Targets,
     pending: Vec<(Target, Bindings)>,
     live: BTreeSet<ContentHash>,
     semantic_count: usize,
@@ -314,12 +317,12 @@ impl Work<'_, '_> {
         self.identity(t.unit, t.function)
     }
     fn known(&self, unit: usize, f: FuncId) -> Option<Known> {
-        let code = self.modules[unit].code_identity(f);
-        let t = self.bodies.get(&code)?;
+        let callable = self.callable(unit, f);
+        let t = callable.body?;
         Some(Known {
             owner: self.owners[t.unit],
             instance: self.identity(unit, f),
-            code,
+            code: callable.code,
         })
     }
     fn recipes(&self, unit: usize) -> Rc<Vec<RecipeRow>> {
@@ -329,7 +332,7 @@ impl Work<'_, '_> {
     /// The code words body `t` can use of what a caller knows.
     fn demands(&self, t: Target) -> Rc<Vec<Demand>> {
         let m = &self.modules[t.unit];
-        let code = m.code_identity(t.function);
+        let code = self.callable(t.unit, t.function).code;
         if let Some(d) = self.demands.borrow().get(&code) {
             return d.clone();
         }
@@ -424,10 +427,7 @@ impl Work<'_, '_> {
                     })
                 }
                 Callee::Direct(f) => {
-                    let Some(&to) = self
-                        .originals
-                        .get(&m.identity(m.functions[f.index()].instance))
-                    else {
+                    let Some(to) = self.callable(t.unit, f).original else {
                         return false;
                     };
                     let forwarded: Vec<u32> = (0..args.len() as u32)
@@ -469,7 +469,7 @@ impl Work<'_, '_> {
             "hirsel.callable-code.v2",
             &Variant {
                 base: &instance,
-                code: self.modules[base.unit].code_identity(base.function),
+                code: self.callable(base.unit, base.function).code,
                 bindings: bindings.iter().collect(),
             },
         )?;
@@ -519,9 +519,9 @@ impl Work<'_, '_> {
         target: Target,
         signature: SigId,
     ) -> Result<FuncId, NativeStop> {
-        let identity = self.modules[target.unit].code_identity(target.function);
+        let identity = self.callable(target.unit, target.function).code;
         if let Some(i) = (0..self.modules[unit].functions.len())
-            .find(|&i| self.modules[unit].code_identity(FuncId(i as u32)) == identity)
+            .find(|&i| self.callable(unit, FuncId(i as u32)).code == identity)
         {
             return Ok(FuncId(i as u32));
         }
@@ -566,10 +566,7 @@ impl Work<'_, '_> {
                 .calls
                 .iter()
                 .map(|call| match call.callee {
-                    Callee::Direct(f) => self
-                        .originals
-                        .get(&m.identity(m.functions[f.index()].instance))
-                        .copied(),
+                    Callee::Direct(f) => self.callable(unit, f).original,
                     _ => None,
                 })
                 .collect();
@@ -662,21 +659,14 @@ impl Work<'_, '_> {
                 .filter_map(|s| s.finalizer.map(|f| FuncId(f.0))),
         );
         for f in dependencies {
-            if let Some(&t) = self.bodies.get(&m.code_identity(f)) {
-                self.pending.push((t, Bindings::new()));
-                continue;
-            }
-            if m.code_variants.contains_key(&f) {
-                continue;
-            }
+            let callable = self.callable(unit, f);
             // A callee in a separately lowered std is not a unit here.
-            let Some(&t) = self
-                .originals
-                .get(&m.identity(m.functions[f.index()].instance))
-            else {
-                continue;
-            };
-            self.pending.push((t, Bindings::new()));
+            if let Some(target) = callable
+                .body
+                .or(callable.original.filter(|_| !callable.is_variant))
+            {
+                self.pending.push((target, Bindings::new()));
+            }
         }
         Ok(())
     }

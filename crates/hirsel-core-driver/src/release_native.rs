@@ -20,8 +20,35 @@ fn unit_key(
     inputs: &impl serde::Serialize,
     consumed: &[&[hirsel_core_ir::roles::BodyFacts]],
 ) -> io::Result<ContentHash> {
+    use sha2::{Digest, Sha256};
+
+    struct DigestWriter(Sha256);
+
+    impl io::Write for DigestWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Hash the canonical record once, then frame its fixed-size digest.
+    // The buffer stays the same size regardless of the encoded unit's size.
+    let mut writer = io::BufWriter::new(DigestWriter(Sha256::new()));
     let fields = (hirsel_core_ir::roles::FACTS_SCHEMA, consumed, inputs);
-    encoding::hash_fixed("hirsel.core-release-unit.v7", &fields)
+    encoding::write_fixed(&mut writer, &fields)?;
+    let digest = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)?
+        .0
+        .finalize();
+    Ok(ContentHash::of_parts(
+        "hirsel.core-release-unit.v8",
+        [digest.as_slice()],
+    ))
 }
 
 /// A part's key: the compiler, libLLVM and target
@@ -498,33 +525,45 @@ fn emit_release_image(
         runtime,
         options.logical_charge_report.is_some(),
     );
+    let module = &modules[0];
+    // The checked module's codec omits fields added by native preparation.
+    let parked_returns = module
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, function)| {
+            let body = function.body.as_ref()?;
+            (!body.parked_returns.is_empty()).then_some((index, &body.parked_returns))
+        })
+        .collect::<Vec<_>>();
     let inputs = (
         &generator,
-        options.logical_charge_report.is_some(),
         !hirsel_llvm_lazy::core::facts_enabled(),
         partition_bound(),
-        runtime,
         instance,
         closed_executable,
         options.output_kind,
         std_key,
         lent_key,
-        &refs,
+        module,
+        (
+            module.external_call_sites,
+            module.law_observation,
+            module.store_teardown,
+            &module.descriptor_revisions,
+            parked_returns,
+        ),
+        (
+            &module.coverage,
+            module.coverage_rebound.as_deref(),
+            &module.coverage_moved,
+        ),
     );
     let consumed_facts = consumed.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    // The module's encoding omits the coverage switch. A build without it
-    // keys what it keyed before coverage.
-    let unit = match &options.coverage {
-        None => unit_key(&inputs, &consumed_facts)?,
-        // An edit can move a key and keep a body and its annex.
-        Some(scope) => {
-            let rebound = modules[0].coverage_rebound.as_deref();
-            unit_key(&(inputs, ("coverage", scope, rebound)), &consumed_facts)?
-        }
-    };
+    let unit = unit_key(&inputs, &consumed_facts)?;
     drop(consumed_facts);
     // The map fragment of the module, which a coverage build generates whole.
-    let fragment = hirsel_core_ir::coverage::fragment(&modules[0]).map_err(NativeStop::Coverage)?;
+    let fragment = hirsel_core_ir::coverage::fragment(module).map_err(NativeStop::Coverage)?;
     drop(consumed);
     // The Core modules and facts are read only until the unit is lowered.
     let mut core = Some((modules, facts));
