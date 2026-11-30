@@ -200,7 +200,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         let schemas = slot_descriptions(registered_slots)
         let (kind, take result): (Kind, Bytes) = match ephemeral {
             Some(definition) => (Room, ((definition.hooks)().schema)(value, schemas, definition)?),
-            None => (Query, encode_query_schema(clone(value), clone(schemas)) ?=> |_| Bounds),
+            None => (Query, encode_query_schema(take value, take schemas) ?=> |_| Bounds),
         }
         let described_query = match body {
             Plain(f) => described_result(code.identity(f), code.revision(f), kind, None, ca,
@@ -208,10 +208,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
             As(f) => described_result(code.identity(f), code.revision(f), kind, None, ca,
                 take result),
         }
-        let mut entry = described_query ?=> |_| Bounds
-        entry.1 .slots = take schemas
-        entry.1 .value = take value
-        Ok(take entry)
+        Ok(described_query ?=> |_| Bounds)
     })?
     let go = fn(declared: Slots[Outer], bindings: List[BoundSlot], access: PublisherReads,
         read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes, newest: store.Snapshot,

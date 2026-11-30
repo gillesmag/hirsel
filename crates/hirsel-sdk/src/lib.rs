@@ -354,8 +354,15 @@ pub struct QuerySlot {
 
 impl Exported {
     /// The Event `Described.result`: the codec of (domain, value, slots,
-    /// payload schema). `value` and `slots` are the entry's own fields.
+    /// payload schema). Describe derives `value` and `slots` from this tuple.
     pub fn event_schemas(&self) -> Result<(QueryBinding, Schema), Error> {
+        let mut r = self.event_schema_reader()?;
+        r.bytes()?;
+        describe::read_slots(&mut r)?;
+        Ok((self.query_schemas()?, self.event_payload(r)?))
+    }
+
+    fn event_schema_reader(&self) -> Result<Reader<'_>, Error> {
         if self.args_fp != codec_fingerprint(&self.args)
             || self.result_fp != codec_fingerprint(&self.result)
         {
@@ -365,10 +372,10 @@ impl Exported {
         if r.name()? != "hirsel.event.v1" {
             return Err("Malformed: event domain".into());
         }
-        r.bytes()?;
-        for _ in 0..r.count()? {
-            describe::read_slot(&mut r)?;
-        }
+        Ok(r)
+    }
+
+    fn event_payload(&self, mut r: Reader<'_>) -> Result<Schema, Error> {
         let payload = Schema::read(&r.bytes()?)?;
         r.done()?;
         if payload.key {
@@ -377,7 +384,7 @@ impl Exported {
         if Schema::read(&self.args)?.key {
             return Err("Malformed: event topic needs a value schema".into());
         }
-        Ok((self.query_schemas()?, payload))
+        Ok(payload)
     }
 
     pub fn query_schemas(&self) -> Result<QueryBinding, Error> {
@@ -413,8 +420,8 @@ impl Exported {
     }
 
     /// The Room `Described.result`: the codec of (value, slots, state schema,
-    /// message schema, peers, state bound, message bound). `value` and `slots`
-    /// are the entry's own fields.
+    /// message schema, peers, state bound, message bound). Describe derives
+    /// `value` and `slots` from this tuple.
     pub fn room_schemas(&self) -> Result<(QueryBinding, RoomBinding), Error> {
         let mut r = Reader::new(&self.result);
         r.bytes()?;

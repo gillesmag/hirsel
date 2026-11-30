@@ -36,18 +36,16 @@ pub fn law_release_digest() -> bool {
     let left = runner.Exported(described: runner.Described(kind: Compute, identity: digest_bytes(
         "a"), args: digest_bytes("ab"), result: digest_bytes("c"), recovery: None,
         reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 4u64, result_fp: 5u64,
-        revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), slots: list.new(),
-        value: list.new())
+        revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
     let right = runner.Exported(described: runner.Described(kind: Query, identity: digest_bytes(
         "b"), args: list.new(), result: digest_bytes("d"), recovery: None,
         reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 7u64, result_fp: 8u64,
-        revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"), slots: list.new(),
-        value: list.new())
+        revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"))
     let mut exported: List[runner.Exported] = list.with_capacity(2u64)
     list.push(mut exported, take left)
     list.push(mut exported, take right)
     if !digest_matches(exported,
-        "b49416fdf3ef23a963026d13af0074fd279a7fb9026b33edc20afd3bb413c69a") {
+        "46c7de2b36e213be7ad4ff58af306e0034c7c16835b9e41ec0c0190cdb1c1deb") {
         return false
     }
     let second = list.remove(mut exported, 1u64)
@@ -55,11 +53,11 @@ pub fn law_release_digest() -> bool {
     list.push(mut exported, take second)
     list.push(mut exported, take first)
     if !digest_matches(exported,
-        "35375da663fd9fdccfc5ddfd6b461fced05e057bd020760db8ad18d6be953c47") {
+        "edec73f3215dbfd12c172f1082227da847bfcc43be8634b1bae34c36ffd91028") {
         return false
     }
     exported[1u64].revision = digest_bytes("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
-    digest_matches(exported, "35bb49dcad6d5cfa7f79e01fde84bf72addee422f4bb16a4b270b0e64d2fc6c2")
+    digest_matches(exported, "688c95051ce63cc83907a64855bb6fbd9a92cd5e9ae9feaf0f7a745f9d9ca7a8")
 }
 
 @test

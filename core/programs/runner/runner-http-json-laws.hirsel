@@ -250,16 +250,20 @@ fn http_law_key_projection(c: Clock) waits {
     let mut declared: List[SlotSchema] = list.with_capacity(1u64)
     list.push(mut declared, SlotSchema(name: "key", kind: Table(), key: take ordered_schema,
         key_json: result.unwrap(std.codec.schema(first_codec)), value: b"\x03\x00\x00\x00\x00\x00"))
+    let value = result.unwrap(std.codec.schema(std.codec.of_unit()))
+    let schema = result.unwrap(encode_query_schema(clone(value), clone(declared)))
     let mut exports: List[Exported] = list.with_capacity(1u64)
     list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
-        args: list.new(), result: list.new(), recovery: None, reply_max: DEFAULT_REPLY_MAX),
-        args_fp: 0u64, result_fp: 0u64, revision: list.new(), slots: take declared,
-        value: list.new()))
+        args: list.new(), result: clone(schema), recovery: None, reply_max: DEFAULT_REPLY_MAX),
+        args_fp: 0u64, result_fp: std.codec.fingerprint_of(schema), revision: list.new()))
     let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
         revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
         bindings: list.new(), hooks: list.new())
     let original_digest = result.unwrap(identity_digest(description))
-    description.exported[0u64].slots[0u64].key_json = result.unwrap(std.codec.schema(other_codec))
+    declared[0u64].key_json = result.unwrap(std.codec.schema(other_codec))
+    let changed = result.unwrap(encode_query_schema(take value, take declared))
+    description.exported[0u64].result_fp = std.codec.fingerprint_of(changed)
+    description.exported[0u64].described.result = take changed
     if original_digest == result.unwrap(identity_digest(description)) {
         fail("L13 Describe digest omitted the canonical key schema")
     }

@@ -17,15 +17,13 @@ pub type Exported: codec + shareable + send {
     described: Described,
     args_fp: u64,
     result_fp: u64,
-    revision: Bytes,
-    slots: List[SlotSchema],
-    value: Bytes
+    revision: Bytes
 }
 
 pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.EncodeError] {
-    let codec: std.codec.Codec[List[ReleaseExport]] = std.codec.of_list()
+    let codec: std.codec.Codec[List[Exported]] = std.codec.of_list()
     let mut payload: Bytes = list.new()
-    std.codec.encode(codec, release_exports(exported), mut payload)?
+    std.codec.encode(codec, exported, mut payload)?
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.release.v1")
     std.sha256.add_byte(mut hash, int.truncate(list.len(domain)))

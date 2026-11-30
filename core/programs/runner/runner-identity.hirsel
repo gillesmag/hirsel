@@ -1,39 +1,17 @@
-type ReleaseExport: codec + send {
-    described: Described,
-    args_fp: u64,
-    result_fp: u64,
-    revision: Bytes
-}
-
 type ReleaseIdentity: codec + send {
     revision: Bytes,
     n_place: u64,
-    exported: List[ReleaseExport],
+    exported: List[Exported],
     bindings: List[HttpDescribe],
-    slots: List[List[SlotSchema]],
-}
-
-fn release_exports(exported: List[Exported]) -> List[ReleaseExport] {
-    let mut entries: List[ReleaseExport] = list.with_capacity(list.len(exported))
-    for entry in exported {
-        list.push(mut entries, ReleaseExport(described: clone(entry.described),
-            args_fp: entry.args_fp, result_fp: entry.result_fp, revision: clone(entry.revision)))
-    }
-    take entries
 }
 
 pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     if list.len(description.revision) != 32u64 {
         return Error(Bounds)
     }
-    let mut slot_schemas: List[List[SlotSchema]] = list.with_capacity(list.len(
-        description.exported))
-    for export in description.exported {
-        list.push(mut slot_schemas, clone(export.slots))
-    }
     let identity = ReleaseIdentity(revision: clone(description.revision),
-        n_place: description.n_place, exported: release_exports(description.exported),
-        bindings: clone(description.bindings), slots: take slot_schemas)
+        n_place: description.n_place, exported: clone(description.exported), bindings: clone(
+        description.bindings))
     let codec: std.codec.Codec[ReleaseIdentity] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, identity, mut payload) ?=> |_| Bounds
@@ -101,7 +79,7 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
     }
     for entry in exported {
         if entry.described.kind == Event {
-            let _ = event_payload_schema(entry) ?=> Decode
+            let _ = event_schemas(entry) ?=> Decode
         }
     }
     Ok(Describe(digest: take digest, target: take target, n_place: n_place, revision: clone(

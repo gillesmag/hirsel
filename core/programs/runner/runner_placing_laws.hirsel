@@ -248,8 +248,11 @@ fn one_realization_budget_named_slot_schema() -> Result[(), u64] {
     if x.described.identity != y.described.identity || x.args_fp != y.args_fp {
         return Error(3u64)
     }
-    if x.slots[0u64].name == y.slots[0u64].name || x.described.result == y.described.result ||
-        x.result_fp == y.result_fp || a.t.rows[0u64].key == b.t.rows[0u64].key {
+    let (_, x_declarations) = result.unwrap(decode_query_schema(x.described.result))
+    let (_, y_declarations) = result.unwrap(decode_query_schema(y.described.result))
+    if x_declarations[0u64].name == y_declarations[0u64].name || x.described.result ==
+        y.described.result || x.result_fp == y.result_fp || a.t.rows[0u64].key ==
+        b.t.rows[0u64].key {
         return Error(4u64)
     }
     Ok(())
@@ -272,7 +275,8 @@ fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -
     let Some(Query(_, _, entry)) = registered_adapter(r, r.t.rows[1u64].key) else {
         return Error(2u64)
     }
-    if entry.slots.declared[0u64].description.name != r.t.exported[1u64].slots[0u64].name {
+    let (_, declarations) = result.unwrap(decode_query_schema(r.t.exported[1u64].described.result))
+    if entry.slots.declared[0u64].description.name != declarations[0u64].name {
         return Error(3u64)
     }
     Ok(())

@@ -65,13 +65,10 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
         let value = std.codec.schema(cr) ?=> |_| Bounds
         let schemas = slot_descriptions(declared)
         let payload = std.codec.schema(definition.payload) ?=> |_| Bounds
-        let result_schema = encode_event_schema(clone(value), clone(schemas),
+        let result_schema = encode_event_schema(take value, take schemas,
             take payload) ?=> |_| Bounds
-        let mut row = described_result(mark, code.revision(definition.admit), Event, None, ca,
-            take result_schema) ?=> |_| Bounds
-        row.1 .slots = take schemas
-        row.1 .value = take value
-        Ok(take row)
+        Ok(described_result(mark, code.revision(definition.admit), Event, None, ca,
+            take result_schema) ?=> |_| Bounds)
     })?
     let go = fn(declarations: Slots[H], bindings: List[BoundSlot], access: PublisherReads,
         reader: store.Reader, h: H, caller: Caller, arg: Bytes, newest: store.Snapshot,

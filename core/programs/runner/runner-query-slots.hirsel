@@ -406,9 +406,15 @@ fn slot_descriptions[H: send](s: Slots[H]) -> List[SlotSchema] {
     take descriptions
 }
 
+type QuerySchema = (Bytes, List[SlotSchema])
+
+fn decode_query_schema(raw: Bytes) -> Result[QuerySchema, std.codec.DecodeError] {
+    std.codec.decode((std.codec.of() : std.codec.Codec[QuerySchema]), raw)
+}
+
 fn encode_query_schema(take value: Bytes, take descriptions: List[SlotSchema]) -> Result[Bytes,
     std.codec.EncodeError] {
-    let codec: std.codec.Codec[(Bytes, List[SlotSchema])] = std.codec.of()
+    let codec: std.codec.Codec[QuerySchema] = std.codec.of()
     let mut result: Bytes = list.new()
     std.codec.encode(codec, (take value, take descriptions), mut result)?
     Ok(take result)

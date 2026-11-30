@@ -101,18 +101,18 @@ fn runner_describe_capture_matches_reply_schema() {
     let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
     // The launch writer uses one layout whether or not the Place has hooks.
-    assert_eq!(&report.stdout[4..8], &5u32.to_le_bytes());
-    for old in [3u32, 4] {
+    assert_eq!(&report.stdout[4..8], &6u32.to_le_bytes());
+    for old in [3u32, 4, 5] {
         let mut raw = report.stdout.clone();
         raw[4..8].copy_from_slice(&old.to_le_bytes());
         assert_eq!(
             hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 5)")
+            format!("UnsupportedDescribeVersion({old}, 6)")
         );
     }
     let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);
     assert_eq!(hooked.outcome, eval::Outcome::Returned(vec![0]));
-    assert_eq!(&hooked.stdout[4..8], &5u32.to_le_bytes());
+    assert_eq!(&hooked.stdout[4..8], &6u32.to_le_bytes());
     let with_hooks = hirsel_sdk::Describe::read(&hooked.stdout).unwrap();
     let [connect] = with_hooks.hooks.as_slice() else {
         panic!("expected the registered connect hook");
@@ -168,6 +168,42 @@ fn runner_describe_capture_matches_reply_schema() {
     assert_eq!(compute.result_fp, U64_FP);
     assert_eq!(transact.result, [3, 0, 0, 0, 0, 17, 6, 1]); // Result[u64, bool].
     assert_eq!(transact.result_fp, 0xebc2239a2dc21ea8);
+
+    let projections = run_runner_launch(&product, "law_projections", 4 * 1024 * 1024, true);
+    assert_eq!(projections.outcome, eval::Outcome::Returned(vec![0]));
+    assert_eq!(&projections.stdout[4..8], &6u32.to_le_bytes());
+    let projected = hirsel_sdk::Describe::read(&projections.stdout).unwrap();
+    let [query, event, room] = projected.exported.as_slice() else {
+        panic!("expected Query, Event and Room exports");
+    };
+    assert_eq!(query.kind, hirsel_sdk::EntryKind::Query);
+    assert_eq!(event.kind, hirsel_sdk::EntryKind::Event);
+    assert_eq!(room.kind, hirsel_sdk::EntryKind::Room);
+    let (event_query, payload) = event.event_schemas().unwrap();
+    let (room_query, room_binding) = room.room_schemas().unwrap();
+    assert_eq!(payload.root(), &serde_json::json!([6])); // u64
+    assert_eq!(room_binding.state.root(), &serde_json::json!([4])); // u16
+    assert_eq!(room_binding.message.root(), &serde_json::json!([5])); // u32
+    assert_eq!(room_binding.peers, 3);
+    let query_binding = query.query_schemas().unwrap();
+    assert_eq!(query_binding.value.root(), &serde_json::json!([4])); // u16
+    assert_eq!(event_query.value.root(), &serde_json::json!([1])); // bool
+    assert!(room_query.value.declarations("Grant").contains("\"Join\""));
+    for (binding, name) in [
+        (query_binding, "query_rows"),
+        (event_query, "event_rows"),
+        (room_query, "room_rows"),
+    ] {
+        let [slot] = binding.slots.as_slice() else {
+            panic!("expected a declared table slot for {name}");
+        };
+        assert_eq!(slot.name, name);
+        assert!(slot.kind == hirsel_sdk::SlotKind::Table);
+        assert!(slot.key.is_key());
+        assert_eq!(slot.key.root(), &serde_json::json!([6])); // ordered u64
+        assert_eq!(slot.key_json.root(), &serde_json::json!([6])); // u64
+        assert_eq!(slot.row.root(), &serde_json::json!([5])); // u32
+    }
 }
 
 #[test]

@@ -6,14 +6,50 @@ use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
 
-pub(super) fn read_slot(r: &mut Reader<'_>) -> Result<ExportedSlot, Error> {
-    Ok(ExportedSlot {
-        name: r.name()?,
-        kind: SlotKind::try_from(r.count()? as u32)?,
-        key: r.bytes()?,
-        key_json: r.bytes()?,
-        value: r.bytes()?,
-    })
+pub(super) fn read_slots(r: &mut Reader<'_>) -> Result<Vec<ExportedSlot>, Error> {
+    let mut slots = Vec::new();
+    for _ in 0..r.count()? {
+        slots.push(ExportedSlot {
+            name: r.name()?,
+            kind: SlotKind::try_from(r.count()? as u32)?,
+            key: r.bytes()?,
+            key_json: r.bytes()?,
+            value: r.bytes()?,
+        });
+    }
+    Ok(slots)
+}
+
+impl Exported {
+    fn read_projection(&mut self) -> Result<(), Error> {
+        match self.kind {
+            EntryKind::Query => {
+                let mut result = Reader::new(&self.result);
+                self.value = result.bytes()?;
+                self.slots = read_slots(&mut result)?;
+                result.done()?;
+            }
+            EntryKind::Room => {
+                let mut result = Reader::new(&self.result);
+                self.value = result.bytes()?;
+                let slots = result.bytes()?;
+                let mut slots = Reader::new(&slots);
+                self.slots = read_slots(&mut slots)?;
+                slots.done()?;
+            }
+            EntryKind::Event => {
+                let mut result = self.event_schema_reader()?;
+                let value = result.bytes()?;
+                let slots = read_slots(&mut result)?;
+                self.event_payload(result)?;
+                self.value = value;
+                self.slots = slots;
+                self.query_schemas()?;
+            }
+            EntryKind::Compute | EntryKind::Transact | EntryKind::Granted => {}
+        }
+        Ok(())
+    }
 }
 
 fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
@@ -61,16 +97,12 @@ impl Describe {
         let revision = r.bytes()?;
         let exports_start = r.at;
         let n = r.count()?;
-        let count = &r.bytes[exports_start..r.at];
-        let mut slots_wire = Vec::new();
         if let Some(hash) = identity.as_mut() {
             hash.update(&r.bytes[revision_start..exports_start]);
             hash.update(n_place.to_le_bytes());
-            hash.update(count);
         }
         let mut exported = Vec::new();
         for _ in 0..n {
-            let export_start = r.at;
             let kind = EntryKind::try_from(r.count()? as u32)?;
             let identity_bytes = r.bytes()?;
             let args = r.bytes()?;
@@ -100,27 +132,11 @@ impl Describe {
                 slots: Vec::new(),
                 value: Vec::new(),
             };
-            let slots_start = r.at;
-            if let Some(hash) = identity.as_mut() {
-                hash.update(&r.bytes[export_start..slots_start]);
-            }
-            for _ in 0..r.count()? {
-                entry.slots.push(read_slot(r)?);
-            }
-            if identity.is_some() {
-                slots_wire.push(&r.bytes[slots_start..r.at]);
-            }
-            entry.value = r.bytes()?;
-            match kind {
-                EntryKind::Event => drop(entry.event_schemas()?),
-                EntryKind::Query | EntryKind::Room => {}
-                EntryKind::Compute | EntryKind::Transact | EntryKind::Granted => {
-                    if !entry.slots.is_empty() || !entry.value.is_empty() {
-                        return Err("Malformed: call entry carries query schemas".into());
-                    }
-                }
-            }
+            entry.read_projection()?;
             exported.push(entry);
+        }
+        if let Some(hash) = identity.as_mut() {
+            hash.update(&r.bytes[exports_start..r.at]);
         }
         let mut tables = Vec::new();
         for _ in 0..r.count()? {
@@ -136,7 +152,6 @@ impl Describe {
         for _ in 0..r.count()? {
             bindings.push(HttpBinding::read(r)?);
         }
-        let hooks_start = r.at;
         let mut hooks = Vec::new();
         let n_hooks = r.count()?;
         if n_hooks > 2 {
@@ -163,12 +178,7 @@ impl Describe {
             hooks.push(hook);
         }
         if let Some(hash) = identity {
-            hash.update(&r.bytes[bindings_start..hooks_start]);
-            hash.update(count);
-            for slots in slots_wire {
-                hash.update(slots);
-            }
-            hash.update(&r.bytes[hooks_start..r.at]);
+            hash.update(&r.bytes[bindings_start..r.at]);
         }
         Ok(Self {
             digest,

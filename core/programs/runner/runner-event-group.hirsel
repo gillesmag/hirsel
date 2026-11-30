@@ -9,25 +9,18 @@ fn encode_event_schema(take value: Bytes, take declarations: List[SlotSchema],
     Ok(take raw_value)
 }
 
-fn event_payload_schema(entry: Exported) -> Result[Bytes, std.codec.DecodeError] {
+fn event_schemas(entry: Exported) -> Result[(Bytes, List[SlotSchema], Bytes),
+    std.codec.DecodeError] {
     if entry.args_fp != std.codec.fingerprint_of(entry.described.args) || entry.result_fp !=
         std.codec.fingerprint_of(entry.described.result) {
         return Error(Invalid(0u64))
     }
-    let (domain, value, declarations, take payload) = decode_event_schema(entry.described.result)?
-    if domain != "hirsel.event.v1" || value != entry.value || list.len(declarations) != list.len(
-        entry.slots) {
+    let (domain, take value, take declarations, take payload) = decode_event_schema(
+        entry.described.result)?
+    if domain != "hirsel.event.v1" {
         return Error(Invalid(0u64))
     }
-    for i in 0u64 .. list.len(declarations) {
-        let a = view declarations[i]
-        let b = view entry.slots[i]
-        if a.name != b.name || a.key != b.key || a.key_json != b.key_json || a.value != b.value ||
-            a.kind != b.kind {
-            return Error(Invalid(0u64))
-        }
-    }
-    Ok(take payload)
+    Ok((take value, take declarations, take payload))
 }
 
 fn decode_event_schema(raw: Bytes) -> Result[EventSchema, std.codec.DecodeError] {

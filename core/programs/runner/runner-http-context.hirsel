@@ -65,15 +65,14 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
     if let Some(index) = http_query_index(queries, key) {
         return Ok(index)
     }
-    let output = bind_shape(entry.value)?
-    let payload_plan = if entry.described.kind == Event {
-        let payload = event_payload_schema(entry) ?=> |_| Shape(0u8, 0u8)
-        Some(arc.new(bind_shape(payload)?))
-    } else {
-        None
+    let (result_schema, declarations, payload) = http_projection_schemas(entry)?
+    let output = bind_shape(result_schema)?
+    let payload_plan = match payload {
+        Some(schema) => Some(arc.new(bind_shape(schema)?)),
+        None => None,
     }
-    let mut projections: List[HttpSlotPlan] = list.with_capacity(list.len(entry.slots))
-    for row in entry.slots {
+    let mut projections: List[HttpSlotPlan] = list.with_capacity(list.len(declarations))
+    for row in declarations {
         let mut name = string.new()
         std.json.push_quoted(mut name, row.name)
         let row_key = bind_shape(row.key_json)?

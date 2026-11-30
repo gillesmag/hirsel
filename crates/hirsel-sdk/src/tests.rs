@@ -268,7 +268,7 @@ fn sdk_open_place_exposes_every_bound_namespace() {
 fn sdk_describe_and_nominal_schemas() {
     // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: [], hooks: []}.
     let bytes = [
-        255, 255, 255, 255, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
+        255, 255, 255, 255, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     let describe = Describe::read(&bytes).unwrap();
@@ -283,15 +283,16 @@ fn sdk_describe_and_nominal_schemas() {
     assert!(Describe::read(&extra).is_err());
     assert_eq!(
         Describe::read(&bytes[8..]).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(0, 5)"
+        "UnsupportedDescribeVersion(0, 6)"
     );
-    let mut newer = bytes;
-    // Layout 4 was the old hooks layout; it is refused like any other version.
-    newer[4] = 4;
-    assert_eq!(
-        Describe::read(&newer).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(4, 5)"
-    );
+    let mut unsupported = bytes;
+    for old in [3, 4, 5] {
+        unsupported[4] = old;
+        assert_eq!(
+            Describe::read(&unsupported).err().unwrap().to_string(),
+            format!("UnsupportedDescribeVersion({old}, 6)")
+        );
+    }
     // One nominal record R{x:u32}, root reference 0.
     let schema = [
         3, 1, 0, 0, 0, 1, 0, 0, 0, b'R', 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, b'x', 5, 19, 0,
@@ -399,7 +400,7 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
         out.extend_from_slice(value);
     }
     let e = entry("m", "commit");
-    let mut bytes = vec![255, 255, 255, 255, 5, 0, 0, 0];
+    let mut bytes = vec![255, 255, 255, 255, 6, 0, 0, 0];
     blob(&mut bytes, &[]);
     blob(&mut bytes, b"t");
     bytes.extend_from_slice(&17u64.to_le_bytes());
@@ -415,8 +416,6 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     bytes.extend_from_slice(&e.args_fp.to_le_bytes());
     bytes.extend_from_slice(&e.result_fp.to_le_bytes());
     blob(&mut bytes, &e.revision);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    blob(&mut bytes, &[]);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -445,7 +444,7 @@ fn sdk_event_entry_contract() {
     blob(&mut result, &scalar(0));
     result.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut result, &scalar(3));
-    let mut wire = vec![255, 255, 255, 255, 5, 0, 0, 0];
+    let mut wire = vec![255, 255, 255, 255, 6, 0, 0, 0];
     blob(&mut wire, &[]);
     blob(&mut wire, b"test");
     wire.extend_from_slice(&1048576u64.to_le_bytes());
@@ -462,8 +461,6 @@ fn sdk_event_entry_contract() {
     wire.extend_from_slice(&0x679b0e2adaf39430u64.to_le_bytes());
     wire.extend_from_slice(&fp.to_le_bytes());
     blob(&mut wire, &feed.revision);
-    wire.extend_from_slice(&0u32.to_le_bytes());
-    blob(&mut wire, &scalar(0));
     wire.extend_from_slice(&0u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
     // The empty session hook list.

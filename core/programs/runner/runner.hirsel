@@ -946,7 +946,7 @@ fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kin
     let d = Described(kind: kind, identity: take id, args: take args, result: take result,
         recovery: recovery, reply_max: DEFAULT_REPLY_MAX)
     Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp,
-        revision: take rev, slots: list.new(), value: list.new())))
+        revision: take rev)))
 }
 
 pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],

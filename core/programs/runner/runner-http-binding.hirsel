@@ -214,33 +214,42 @@ fn bind_shape(encoding: Bytes) -> Result[std.json.JsonPlan, BindCheck] {
     Ok(std.json.prepare_schema(take restored, Strict) ?=> binding_shape)
 }
 
+fn http_projection_schemas(entry: Exported) -> Result[(Bytes, List[SlotSchema], Option[Bytes]),
+    BindCheck] {
+    match entry.described.kind {
+        Query => {
+            let (take value, take declarations) = decode_query_schema(
+                entry.described.result) ?=> |_| Shape(0u8, 0u8)
+            Ok((take value, take declarations, None))
+        },
+        Event => {
+            let (take value, take declarations, take payload) = event_schemas(entry) ?=> |_| Shape(
+                0u8, 0u8)
+            Ok((take value, take declarations, Some(take payload)))
+        },
+        _ => Error(Mode),
+    }
+}
+
 fn check_binding_result(entry: Exported) -> Result[(), BindCheck] {
-    let projected = entry.described.kind == Query || entry.described.kind == Event
-    let plan = if projected {
-        bind_shape(entry.value)?
-    } else {
-        bind_shape(entry.described.result)?
+    if entry.described.kind != Query && entry.described.kind != Event {
+        return check_bounded_schema(entry.described.result)
     }
-    if let None = std.json_schema.length_bound(plan) {
+    let (value, declarations, payload) = http_projection_schemas(entry)?
+    check_bounded_schema(value)?
+    if let Some(schema) = payload {
+        check_bounded_schema(schema)?
+    }
+    for projection in declarations {
+        check_bounded_schema(projection.key_json)?
+        check_bounded_schema(projection.value)?
+    }
+    Ok(())
+}
+
+fn check_bounded_schema(schema: Bytes) -> Result[(), BindCheck] {
+    if let None = std.json_schema.length_bound(bind_shape(schema)?) {
         return Error(Shape(0u8, 6u8))
-    }
-    if entry.described.kind == Event {
-        let payload = event_payload_schema(entry) ?=> |_| Shape(0u8, 0u8)
-        if let None = std.json_schema.length_bound(bind_shape(payload)?) {
-            return Error(Shape(0u8, 6u8))
-        }
-    }
-    if projected {
-        for projection in entry.slots {
-            let key = bind_shape(projection.key_json)?
-            let rows = bind_shape(projection.value)?
-            if let None = std.json_schema.length_bound(key) {
-                return Error(Shape(0u8, 6u8))
-            }
-            if let None = std.json_schema.length_bound(rows) {
-                return Error(Shape(0u8, 6u8))
-            }
-        }
     }
     Ok(())
 }

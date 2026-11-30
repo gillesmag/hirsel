@@ -37,7 +37,7 @@ def t1_release_identity(raw, expected_allowance):
         return size
 
     assert u32() == 0xffffffff  # Describe marker
-    assert u32() == 5
+    assert u32() == 6
     skip_blob()  # image digest
     skip_blob()  # target
     allowance = raw[offset:offset + 8]
@@ -50,7 +50,6 @@ def t1_release_identity(raw, expected_allowance):
     count = u32()
     assert count == 3
     exports = bytearray(raw[start:offset])
-    slots = bytearray(raw[start:offset])
     for _ in range(count):
         start = offset
         assert u32() == 1  # Transact
@@ -61,10 +60,6 @@ def t1_release_identity(raw, expected_allowance):
         offset += 24  # reply bound and argument/result fingerprints
         skip_blob()  # export revision
         exports.extend(raw[start:offset])
-        start = offset
-        assert u32() == 0  # slot count
-        slots.extend(raw[start:offset])
-        assert skip_blob() == 0  # value schema
     tables = u32()
     for _ in range(tables):
         skip_blob()  # collection name
@@ -75,7 +70,7 @@ def t1_release_identity(raw, expected_allowance):
     start = offset
     assert u32() == 0 and offset == len(raw)  # session hooks
     return hashlib.sha256(b'\x12hirsel.identity.v1' + revision + allowance + exports
-                          + bindings + slots + raw[start:offset]).digest()
+                          + bindings + raw[start:offset]).digest()
 
 
 def wait_ready(address):
