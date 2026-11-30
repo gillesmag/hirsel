@@ -286,9 +286,7 @@ pub(crate) fn release_socket(provider: &Provider, key: u64) -> bool {
     }
     if marked {
         p.next_id += 1;
-        let servers = p.servers.iter().map(|&(t, _)| t).collect();
-        drop(p);
-        ready_all(servers);
+        ready_servers(p);
     }
     gone
 }

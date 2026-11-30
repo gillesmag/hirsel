@@ -140,19 +140,19 @@ pub(super) fn reply(
     mut outcome: Outcome,
     sequence: std::ops::Range<u64>,
 ) -> Outcome {
-    let ready = if deliver(&mut p, id, tag, w, &mut outcome, sequence) {
+    if deliver(&mut p, id, tag, w, &mut outcome, sequence) {
         // Requeue a receive whose entire batch failed ingress.
         p.free_staged(id);
         p.calls.get_mut(&id).expect("live UDP receive").taken = false;
         let next = p.next_id;
         p.next_id += 1;
         p.calls.reorder(&id, next);
-        p.servers.iter().map(|&(t, _)| t).collect()
+        ready_servers(p);
     } else {
-        p.settle(id, outcome).into_iter().collect()
-    };
-    drop(p);
-    ready_all(ready);
+        let token = p.settle(id, outcome);
+        drop(p);
+        ready_all(token);
+    }
     Outcome::default()
 }
 
@@ -211,9 +211,7 @@ pub(crate) fn release_udp(provider: &Provider, key: u64, retirement: Retirement)
     p.next_id += 1;
     p.handles.get_mut(&id).unwrap().state = State::Released(stamp);
     p.udp_retired.insert(id, retirement);
-    let servers = p.servers.iter().map(|&(t, _)| t).collect();
-    drop(p);
-    ready_all(servers);
+    ready_servers(p);
 }
 
 /// # Safety

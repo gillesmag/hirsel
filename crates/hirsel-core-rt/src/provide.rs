@@ -15,9 +15,11 @@ use cells::{Cells, WITHDRAWN, cell, live};
 pub(crate) use cells::{RETIRED, pinned};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
+use wake::{ready_all, ready_servers};
 pub(crate) mod random;
 mod replies;
 pub(crate) mod udp;
+mod wake;
 use crate::unix_net::{
     SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
     UnixRequest,
@@ -801,12 +803,6 @@ unsafe fn collect(
     Some(outcome)
 }
 
-fn ready_all(tokens: Vec<u64>) {
-    for token in tokens {
-        readiness::hirsel_core_ready(token);
-    }
-}
-
 /// I: every cell operation finishes here.
 unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) -> Step {
     // SAFETY: as `wait`; RANDOM's buffer owns its spare capacity.
@@ -873,9 +869,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             };
             if live {
                 p.next_id += 1;
-                let servers = p.servers.iter().map(|&(t, _)| t).collect();
-                drop(p);
-                ready_all(servers);
+                ready_servers(p);
             }
         }
         (Cell::Port(port), operation) if operation != CLOSE_CALL && operation != CLOSE_SERVED => {
@@ -949,9 +943,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                         secret,
                     },
                 );
-                let servers = p.servers.iter().map(|&(t, _)| t).collect();
-                drop(p);
-                ready_all(servers);
+                ready_servers(p);
                 // SAFETY: as above.
                 return unsafe { clock::await_call(port, request, token, false) };
             } else {
@@ -978,7 +970,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             let token = p.close_call(id);
             p.prune(id);
             drop(p);
-            ready_all(token.into_iter().collect());
+            ready_all(token);
         }
         (Cell::Port(port), CLOSE_SERVED) => {
             let mut p = lock(port);
@@ -987,7 +979,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             }
             p.sealed = true;
             let ids: Vec<u64> = p.calls.keys().copied().collect();
-            let tokens = ids.into_iter().filter_map(|id| p.close_call(id)).collect();
+            let tokens: Vec<u64> = ids.into_iter().filter_map(|id| p.close_call(id)).collect();
             let retired = std::mem::take(&mut p.udp_retired);
             for id in retired.keys() {
                 p.handles.remove(id);
@@ -1538,7 +1530,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         p.free_staged(id);
         p.prune(id);
         drop(p);
-        ready_all(token.into_iter().collect());
+        ready_all(token);
         return withdrawn;
     }
     let unix = if p.vocab == Vocab::Net {
@@ -1551,7 +1543,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
     let Some(outcome) = answer(&p, &p.calls[&id], unix.map(|(reply, _)| reply), tag, w) else {
         let token = p.close_call(id);
         drop(p);
-        ready_all(token.into_iter().collect());
+        ready_all(token);
         // SAFETY: the server's running context records its failure.
         unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
         return Outcome::CANCELLED;
@@ -1582,7 +1574,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
     if available < needed {
         let token = p.close_call(id);
         drop(p);
-        ready_all(token.into_iter().collect());
+        ready_all(token);
         return refused(needed, available);
     }
     let mut sequence = 0..0;
@@ -1716,7 +1708,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
     }
     let token = p.settle(id, outcome);
     drop(p);
-    ready_all(token.into_iter().collect());
+    ready_all(token);
     Outcome::default()
 }
 
