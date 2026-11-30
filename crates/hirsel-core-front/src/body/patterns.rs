@@ -1510,6 +1510,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         let condition = self.kids(c[0]);
+        let (body, limit) = self.bounded(&c[1..]);
         self.push_frame(label, FrameKind::While { condition: None }, expect(UNIT));
         let fi = self.frames.len() - 1;
         let header = self.live().then(|| self.new_block(&[]));
@@ -1529,10 +1530,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (selection, self.freezes.len()),
         );
         self.exit_edge(fi);
-        let exit = self.frames[fi].exit;
         let out = self.live().then(|| self.new_block(&[]));
         if let Some(out) = out {
-            self.joins[exit].block = Some(out);
+            self.joins[self.frames[fi].exit].block = Some(out);
         }
         // The condition's temporaries end before the body runs or the loop exits.
         let no = out.map(|out| {
@@ -1549,16 +1549,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let chosen = self.chosen_pattern(id, subject, condition[0]);
         self.bind_pattern(id, chosen, false);
         self.end_owners(cond, None, true, condition[0]);
-        self.loop_body(c[1]);
-        self.close_scope(scope, freezes, c[1], UNIT);
+        self.loop_body(body, limit);
+        self.close_scope(scope, freezes, body, UNIT);
         self.patterns.selection = selection;
-        self.end_owners(cond, None, false, c[1]);
+        self.end_owners(cond, None, false, body);
         self.depth -= 1;
         self.complete_iteration(n);
         if let Some(h) = header {
-            self.jump(h, &[], c[1]);
+            self.jump(h, &[], body);
         }
-        self.back_edge(fi, self.close_brace(c[1]));
+        self.back_edge(fi, self.close_brace(body));
         let f = self.pop_frame(n);
         self.land(f.exit);
         (UNIT, None)

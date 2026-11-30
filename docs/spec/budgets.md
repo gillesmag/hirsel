@@ -382,7 +382,8 @@ bound** of `n` allows `n` steps, and the step after them stops the code with the
 `OutOfTime` (FAIL-2), which the scope whose bound ran out catches; no `isolate` catches it
 while that bound is current. `bound steps n
 { body }` evaluates to `Result[T, OutOfTime]`, where `T` is the body's type and `OutOfTime`
-is core's plain record `{ steps: u64 }`.
+is core's plain record `{ steps: u64 }`. A loop limit
+([LANG-16](language.md#lang-16-loops)) is separate: it fails, and a step bound returns.
 
 - **Steps.** A call expression takes one step when its call is entered, after its arguments
   are evaluated: a call of a function, of a callable value or of a core function. A loop

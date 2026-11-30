@@ -5,6 +5,7 @@ mod borrowed;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
 mod document;
+mod loops;
 mod marks;
 mod recovery;
 mod strings;
@@ -1200,13 +1201,11 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return self.node(s, NodeKind::Match, None, &c);
         }
         if self.eat(sym::LOOP) {
-            let b = self.block()?;
-            return self.node(s, NodeKind::Loop, None, &[b]);
+            return self.loop_tail(s, NodeKind::Loop, Vec::new());
         }
         if self.eat(sym::WHILE) {
-            let c = self.condition()?;
-            let b = self.block()?;
-            return self.node(s, NodeKind::While, None, &[c, b]);
+            let c = vec![self.condition()?];
+            return self.loop_tail(s, NodeKind::While, c);
         }
         if self.eat(sym::FOR) {
             let take = self.eat(sym::TAKE);

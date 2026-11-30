@@ -35,6 +35,8 @@ pub mod sym {
     pub const COLD: Symbol = Symbol(121);
     pub const NOALLOC: Symbol = Symbol(123);
     pub const NOALLOC_DROP: Symbol = Symbol(124);
+    pub const LIMIT: Symbol = Symbol(125);
+    pub const FOREVER: Symbol = Symbol(126);
     pub const FN: Symbol = Symbol(1);
     pub const LET: Symbol = Symbol(2);
     pub const MUT: Symbol = Symbol(3);
@@ -309,6 +311,8 @@ impl Default for Symbols {
                 "pkg",
                 "noalloc",
                 "noalloc_drop",
+                "limit",
+                "forever",
             ]
             .map(Arc::from),
         );
@@ -484,6 +488,8 @@ pub(crate) fn fixed_symbol(text: &str) -> Option<Symbol> {
         "pkg" => sym::PKG,
         "noalloc" => sym::NOALLOC,
         "noalloc_drop" => sym::NOALLOC_DROP,
+        "limit" => sym::LIMIT,
+        "forever" => sym::FOREVER,
         _ => return None,
     })
 }

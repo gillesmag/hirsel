@@ -39,6 +39,8 @@
   "for"
   "while"
   "loop"
+  "limit"
+  "forever"
 ] @keyword.repeat
 
 [

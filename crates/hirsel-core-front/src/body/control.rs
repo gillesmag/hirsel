@@ -1,5 +1,6 @@
 use super::places::MapSkip;
 use super::*;
+mod limit;
 mod statements;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
@@ -453,7 +454,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         want: Option<Want>,
         label: Option<String>,
     ) -> (TyId, Option<ValueId>) {
-        let body = self.kids(n)[0];
+        let (body, limit) = self.bounded(self.kids(n));
         self.push_frame(label, FrameKind::Loop, want);
         self.frames.last_mut().unwrap().body = Some(body);
         if self.live() {
@@ -462,7 +463,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(header);
             self.frames.last_mut().unwrap().header = Some(header);
         }
-        self.loop_body(body);
+        self.loop_body(body, limit);
         self.complete_iteration(n);
         if let Some(h) = self.frames.last().unwrap().header {
             self.jump(h, &[], body);
@@ -475,16 +476,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         (f.ty.unwrap_or(UNIT), v)
     }
-    /// A loop body is checked against unit (LANG-15, LANG-11).
-    pub(super) fn loop_body(&mut self, body: NodeId) {
-        let _ = self.expr(body, expect(UNIT));
-    }
 
     pub(super) fn while_(&mut self, n: NodeId, label: Option<String>) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         if self.kind(c[0]) == NodeKind::ConditionLet {
             return self.while_let(n, label);
         }
+        let (body, limit) = self.bounded(&c[1..]);
         let mut condition = c[0];
         while self.kind(condition) == NodeKind::Group {
             condition = self.kids(condition)[0];
@@ -533,12 +531,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             self.start(body);
         }
-        self.loop_body(c[1]);
+        self.loop_body(body, limit);
         self.complete_iteration(n);
         if let Some(h) = header {
-            self.jump(h, &[], c[1]);
+            self.jump(h, &[], body);
         }
-        self.back_edge(self.frames.len() - 1, self.close_brace(c[1]));
+        self.back_edge(self.frames.len() - 1, self.close_brace(body));
         let f = self.pop_frame(n);
         self.land(f.exit);
         (UNIT, None)
@@ -915,7 +913,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.anchor_argument(source)
         };
         self.for_pattern(c[0], elem, value, range || consuming, anchors);
-        self.loop_body(c[2]);
+        self.loop_body(c[2], None);
         self.close_scope(scope, iteration_holds, c[2], UNIT);
         self.end_owners(self.frames[fi].owners, None, false, c[2]);
         self.depth -= 1;

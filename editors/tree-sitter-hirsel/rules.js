@@ -258,8 +258,12 @@ module.exports = (name, entry, data = false) => grammar({
       field('count', $.integer_literal), ']'),
     labelled_expression: $ => seq(field('label', $.label), ':', choice($.block, $._loop)),
     _loop: $ => choice($.loop_expression, $.while_expression, $.for_expression),
-    loop_expression: $ => seq('loop', field('body', $.block)),
-    while_expression: $ => seq('while', field('condition', $._condition), field('body', $.block)),
+    loop_expression: $ => seq('loop', optional(field('bound', $.loop_bound)), field('body', $.block)),
+    while_expression: $ => seq(
+      'while', field('condition', $._condition), optional(field('bound', $.loop_bound)),
+      field('body', $.block),
+    ),
+    loop_bound: $ => choice(seq('limit', field('limit', $._expression)), 'forever'),
     for_expression: $ => seq(
       'for', optional('take'), field('pattern', $._pattern), 'in', field('value', $._expression),
       field('body', $.block),

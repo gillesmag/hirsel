@@ -5,6 +5,7 @@ mod bounds;
 mod constructors;
 mod format;
 mod lengths;
+mod loops;
 pub use format::{FormatFunction, is_format_write};
 mod private_access;
 mod qualified;
@@ -1099,28 +1100,16 @@ impl<'a> Resolver<'a, '_> {
                         r.scratch.loops.pop();
                     });
                 }
-                NodeKind::If | NodeKind::While => {
+                NodeKind::If => {
                     self.scope(|r| {
                         r.condition(c[0]);
-                        if kind == NodeKind::While {
-                            r.scratch.loops.push(kind);
-                        }
                         r.visit(c[1]);
-                        if kind == NodeKind::While {
-                            r.scratch.loops.pop();
-                        }
                     });
                     for &child in &c[2..] {
                         self.visit(child);
                     }
                 }
-                NodeKind::Loop => {
-                    self.scratch.loops.push(kind);
-                    for &child in c {
-                        self.visit(child);
-                    }
-                    self.scratch.loops.pop();
-                }
+                NodeKind::While | NodeKind::Loop => self.looped(kind, c),
                 NodeKind::Arm => self.scope(|r| {
                     r.pattern(c[0]);
                     for &child in &c[1..] {

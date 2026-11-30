@@ -200,6 +200,10 @@ pub enum NodeKind {
     Cold,
     /// `noalloc` after a function, callable type, closure or finalizer header (LANG-8).
     Noalloc,
+    /// `limit n` between a `loop` or `while` header and its body (LANG-16).
+    LoopLimit,
+    /// `forever` between a `loop` or `while` header and its body (LANG-16).
+    LoopForever,
 }
 /// `token` is the defining name, operator, literal or projection token, according to kind.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

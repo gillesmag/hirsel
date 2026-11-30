@@ -683,6 +683,69 @@ fn scalars(s: String) -> u64 {
 }
 ```
 
+`loop limit n` and `while c limit n` state the most iterations the loop may run. `n` is a
+`u64` evaluated once, before the first condition test, and its temporaries end there.
+Entering the body an `n + 1`th time fails with `Fail("loop limit")` at the `limit`, and the
+body does not run; a `while` whose condition becomes false after `n` iterations completes,
+and `limit 0` fails at the first entry. The limit is not a result and cannot be observed
+except through `isolate` ([FAIL-16](failure.md#fail-16-isolation)); it is independent of a
+step bound ([MEM-30](budgets.md#mem-30-step-bounds)), and whichever trips first wins.
+`loop forever` and `while c forever` state that the loop has no limit and change nothing
+else. A `for` takes neither: its sources are finite (SEM-6).
+
+```hirsel
+fn find(xs: List[u64], want: u64) -> Option[u64] {
+  let mut i: u64 = 0
+  while i < list.len(xs) limit list.len(xs) { if xs[i] == want { return Some(i) }; i += 1 }
+  None
+}
+fn serve(xs: List[u64]) -> u64 { let mut n: u64 = 0; loop forever { n += list.len(xs) } }
+```
+```hirsel
+fn total(xs: List[u64]) -> u64 { let mut s: u64 = 0; for x in xs limit 3 { s += x }; s }   // refused: LANG-5
+```
+
+The limit counts entries, so `laps(3, 3)` completes, and is read once, so raising `cap`
+in the body does not extend the last loop, which fails at its third entry:
+
+```hirsel run
+fn laps(cap: u64, want: u64) -> u64 {
+  let mut i: u64 = 0
+  while i < want limit cap { i += 1 }
+  i
+}
+
+pub fn main() -> Result[(), Exit] {
+  if laps(0, 0) != 0 || laps(3, 3) != 3 { return Error(Exit(status: 1)) }
+  let mut cap: u64 = 2
+  let mut n: u64 = 0
+  let tens = loop limit cap { n += 1; if n == 2 { break n * 10 } }
+  if tens != 20 { return Error(Exit(status: 2)) }
+  while n < 10 limit cap { cap += 10; n += 1 }
+  Ok(())
+}
+```
+
+Output:
+
+```text
+```
+
+Outcome: failure, primary cause `Fail("loop limit")` at 13:16.
+
+```hirsel run
+pub fn main() -> Result[(), Exit] {
+  loop limit 0 { return Ok(()) }
+}
+```
+
+Output:
+
+```text
+```
+
+Outcome: failure, primary cause `Fail("loop limit")` at 2:8; the body never runs.
+
 ### LANG-17: Match
 
 `match` is exhaustive over the scrutinee's type, and arms are tried in order. A guard `p if g

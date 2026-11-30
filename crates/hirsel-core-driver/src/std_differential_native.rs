@@ -1,3 +1,77 @@
+/// LANG-16 loop limits on every engine and build: `limit` counts body entries,
+/// is evaluated once, and the entry after the last allowed fails with
+/// `Fail("loop limit")` before the body runs. Each caught case prints its
+/// iteration count, or 999 when it failed; the last loop fails the run. Counts
+/// by hand: `while i < laps limit cap` runs `laps` iterations when `laps <= cap`
+/// and fails otherwise, so (cap, laps) = (0, 0) 0, (0, 1) fails, (3, 3) 3,
+/// (3, 4) fails; a limit variable raised in the body still fails the fourth
+/// entry (10 if re-evaluated); `break 30` on the third of five keeps its value;
+/// `while let` over 5 items runs 5 under limit 5 and fails under 4.
+const STD_LIMITS: (&str, &str) = (
+    "limits",
+    r#"fn spin(cap: u64, laps: u64) -> u64 {
+    let mut i = 0u64
+    while i < laps limit cap {
+        i += 1u64
+    }
+    i
+}
+fn mutated() -> u64 {
+    let mut lim = 3u64
+    let mut i = 0u64
+    while i < 10u64 limit lim {
+        lim += 10u64
+        i += 1u64
+    }
+    i
+}
+fn broken() -> u64 {
+    let mut k = 0u64
+    loop limit 5u64 {
+        k += 1u64
+        if k == 3u64 {
+            break k * 10u64
+        }
+    }
+}
+fn next(i: u64) -> Option[u64] {
+    if i < 5u64 { Some(i + 1u64) } else { None }
+}
+fn walked(cap: u64) -> u64 {
+    let mut i = 0u64
+    while let Some(n) = next(i) limit cap {
+        i = n
+    }
+    i
+}
+fn caught(r: Result[Result[u64, Causes], Capacity]) -> u64 {
+    match r {
+        Ok(Ok(n)) => n,
+        _ => 999u64,
+    }
+}
+pub fn main(out: Stdout) -> Result[(), Exit] {
+    let counts = [
+        caught(isolate(fn() -> u64 { spin(0u64, 0u64) })),
+        caught(isolate(fn() -> u64 { spin(0u64, 1u64) })),
+        caught(isolate(fn() -> u64 { spin(3u64, 3u64) })),
+        caught(isolate(fn() -> u64 { spin(3u64, 4u64) })),
+        caught(isolate(fn() -> u64 { mutated() })),
+        caught(isolate(fn() -> u64 { broken() })),
+        caught(isolate(fn() -> u64 { walked(5u64) })),
+        caught(isolate(fn() -> u64 { walked(4u64) })),
+    ]
+    let mut line = string.new()
+    for n in counts {
+        string.push_uint(mut line, n, 10u32, 1, ' ')
+        string.push(mut line, " ")
+    }
+    result.unwrap(stdout.write(out, line));
+    loop limit 2u64 {}
+}
+"#,
+);
+
 /// Each corpus program, built for development and over the separate std, under each
 /// of `modes` (the options a mode changes from the base); the number of runs
 /// whose tape both builds replayed.
@@ -10,11 +84,13 @@ fn std_differential(modes: &[&str]) -> usize {
     };
     let mut taped = 0;
     let mut prebuilt = false;
-    for (name, source) in
-        UNIT_PROGRAMS
-            .into_iter()
-            .chain([STD_FAILS, STD_WAITS, STD_RECEIVES, STD_CALLBACKS])
-    {
+    for (name, source) in UNIT_PROGRAMS.into_iter().chain([
+        STD_FAILS,
+        STD_WAITS,
+        STD_RECEIVES,
+        STD_CALLBACKS,
+        STD_LIMITS,
+    ]) {
         let product = std_checked(dir.path(), name, source, "cache");
         if !std::mem::replace(&mut prebuilt, true) {
             // The std product's prebuild into the library image every
@@ -76,6 +152,14 @@ fn std_differential(modes: &[&str]) -> usize {
                     (parts.0, String::from_utf8_lossy(&parts.1)),
                     (Some(0), "231 Cancelled 30 0 1 2 42".into()),
                     "receives: {}",
+                    String::from_utf8_lossy(&parts.2)
+                );
+            }
+            if (name, mode) == ("limits", "plain") {
+                assert_eq!(
+                    (parts.0, String::from_utf8_lossy(&parts.1)),
+                    (Some(101), "0 999 3 999 999 30 5 999 ".into()),
+                    "limits: {}",
                     String::from_utf8_lossy(&parts.2)
                 );
             }
