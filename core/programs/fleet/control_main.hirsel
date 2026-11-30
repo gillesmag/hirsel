@@ -166,7 +166,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
     let Ok(take links) = host_links.open_links(c, r, node, incarnation, node, take identity,
-        take roster, host_links.transport_defaults()) else {
+        take roster, host_links.transport_defaults(),
+        host_links.compute_transport_defaults()) else {
         return Error(refuse(err, "control", "cannot open the Fleet links", 70u8))
     }
     let mut hub = take links
