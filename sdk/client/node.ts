@@ -4,8 +4,8 @@ import {open, mkdir, readlink, rename, stat, symlink, unlink} from 'node:fs/prom
 import {basename, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
-  applyPatch, copyInstallation, CorruptState, decodeState, encodePatch, encodeState,
-  replaceRecords, type Installation, type Lease, type Storage,
+  applyPatch, CorruptState, decodeState, encodePatch, encodeState, matchesRecords, matchesScope,
+  type Installation, type InstallationScope, type Lease, type Storage, type StreamEdits,
 } from './persistence.js';
 
 const magic = 0x48535731; // HSW1
@@ -69,9 +69,9 @@ export class NodeStorage implements Storage {
     }
   }
 
-  async read(records?: typeof replaceRecords): Promise<Installation | null> {
+  async read(): Promise<Installation | null> {
     const journal = await this.load();
-    return journal && copyInstallation(journal.state, records);
+    return journal && structuredClone(journal.state);
   }
 
   private async load(): Promise<Journal | null> {
@@ -90,19 +90,36 @@ export class NodeStorage implements Storage {
   }
 
   // Writers hold the installation lease across a read/modify/write sequence.
-  async write(state: Installation, records?: typeof replaceRecords): Promise<void> {
+  async write(state: Installation): Promise<void> {
     const previous = await this.load().catch(error => {
       if (error instanceof CorruptState) return null;
       throw error;
     });
     if (!previous || previous.state.generation !== state.generation ||
         previous.state.installation !== state.installation || previous.state.version !== state.version) {
-      await this.checkpoint(state, records);
+      await this.checkpoint(structuredClone(state));
       return;
     }
     const frame = encodeFrame(encodePatch(previous.state, state));
+    await this.append(previous, frame, () => structuredClone(state));
+  }
+
+  async patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean> {
+    const previous = await this.load();
+    if (!previous || !matchesScope(previous.state, scope) || !matchesRecords(previous.state, streams)) return false;
+    const frame = encodeFrame(encodeState({streams}));
+    await this.append(previous, frame, state => {
+      for (const [name, record] of Object.entries(streams)) {
+        state.streams[name] = {...record, ...(record.pending && {pending: {...record.pending}})};
+      }
+      return state;
+    });
+    return true;
+  }
+
+  private async append(previous: Journal, frame: Buffer, committed: (state: Installation) => Installation): Promise<void> {
     const journal = previous.records >= compactAfterRecords || previous.deltaBytes >= compactAfterBytes
-      ? await this.checkpoint(previous.state, replaceRecords) : previous;
+      ? await this.checkpoint(previous.state) : previous;
     // A process can die after renaming a checkpoint and before syncing its directory.
     // Publish that name before appending the first new mutation to a checkpoint we recovered.
     if (!journal.published) await this.syncDirectory();
@@ -111,15 +128,16 @@ export class NodeStorage implements Storage {
       if (BigInt(journal.end) < journal.stamp.size) await file.truncate(journal.end);
       await file.writeFile(frame);
       await file.sync();
+      const stamp = await file.stat({bigint: true});
       this.cached = {
-        state: copyInstallation(state, records), stamp: await file.stat({bigint: true}),
+        state: committed(journal.state), stamp,
         end: journal.end + frame.length, records: journal.records + 1,
         deltaBytes: journal.deltaBytes + frame.length, published: true,
       };
     } finally { await file.close(); }
   }
 
-  private async checkpoint(state: Installation, records?: typeof replaceRecords): Promise<Journal> {
+  private async checkpoint(state: Installation): Promise<Journal> {
     const frame = encodeFrame(encodeState(state));
     const temporary = join(this.directory, `.state-${process.pid}-${crypto.randomUUID()}`);
     const file = await open(temporary, 'wx', 0o600).catch(async error => {
@@ -135,7 +153,7 @@ export class NodeStorage implements Storage {
       await rename(temporary, this.walPath);
       await this.syncDirectory();
       return this.cached = {
-        state: copyInstallation(state, records), stamp: await file.stat({bigint: true}),
+        state, stamp: await file.stat({bigint: true}),
         end: frame.length, records: 0, deltaBytes: 0, published: true,
       };
     } catch (error) {

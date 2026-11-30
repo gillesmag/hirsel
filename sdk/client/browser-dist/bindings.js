@@ -8,8 +8,24 @@ export function equal(a, b) {
             return false;
     return true;
 }
-export const sameWant = (a, b) => a.args_fp === b.args_fp && a.result_fp === b.result_fp
-    && equal(a.identity, b.identity) && (a.recovery.tag === 'None'
-    ? b.recovery.tag === 'None' : b.recovery.tag === 'Some' && a.recovery.value.tag === b.recovery.value.tag);
 export const copyWant = (w) => ({ identity: new Uint8Array(w.identity), args_fp: w.args_fp, result_fp: w.result_fp,
     recovery: w.recovery.tag === 'Some' ? { tag: 'Some', value: { tag: w.recovery.value.tag } } : { tag: 'None' } });
+export function indexWants(wants) {
+    const argumentsByFingerprint = new Map();
+    for (const [slot, want] of wants.entries()) {
+        let results = argumentsByFingerprint.get(want.args_fp);
+        if (!results)
+            argumentsByFingerprint.set(want.args_fp, results = new Map());
+        let slots = results.get(want.result_fp);
+        if (!slots)
+            results.set(want.result_fp, slots = []);
+        slots.push(slot);
+    }
+    // Different entries can have the same argument and result types.
+    return (want) => argumentsByFingerprint.get(want.args_fp)?.get(want.result_fp)?.find(slot => {
+        const entry = wants[slot];
+        return equal(entry.identity, want.identity) && (entry.recovery.tag === 'None'
+            ? want.recovery.tag === 'None'
+            : want.recovery.tag === 'Some' && entry.recovery.value.tag === want.recovery.value.tag);
+    });
+}

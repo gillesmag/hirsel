@@ -1,3 +1,31 @@
+import { Frame } from './protocol/frame.js';
+function decodeReplyBatch(bytes) {
+    // Batch with no subscription groups, all stored replies Returned, and no local replies.
+    if (bytes.byteLength < 24 || bytes[0] !== 6)
+        return;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(0, true) !== 6 || view.getUint32(12, true) !== 0)
+        return;
+    const count = view.getUint32(16, true), end = bytes.byteLength - 4;
+    if (!count || count > (end - 20) / 32 || view.getUint32(end, true) !== 0)
+        return;
+    const done = [];
+    let at = 20;
+    for (let i = 0; i < count; i++) {
+        if (at > end - 32 || view.getUint32(at + 24, true) !== 0)
+            return;
+        const length = view.getUint32(at + 28, true), next = at + 32 + length;
+        if (next > end)
+            return;
+        const stream = { t: view.getBigUint64(at, true), n: view.getBigUint64(at + 8, true) };
+        const value = new Uint8Array(bytes.buffer.slice(bytes.byteOffset + at + 32, bytes.byteOffset + next));
+        done.push({ stream, p: view.getBigUint64(at + 16, true),
+            outcome: { tag: 'Returned', value } });
+        at = next;
+    }
+    if (at === end)
+        return { tag: 'Batch', values: [view.getBigUint64(4, true), [], done, []] };
+}
 // A host command seals the current read-ahead group.
 export class Inbox {
     tail;
@@ -50,7 +78,8 @@ export class Inbox {
             try {
                 if (!(message instanceof ArrayBuffer) && !(message instanceof Uint8Array))
                     throw new Error('binary Frame required');
-                frame = codec.decode(message instanceof Uint8Array ? message : new Uint8Array(message));
+                const bytes = message instanceof Uint8Array ? message : new Uint8Array(message);
+                frame = (codec === Frame ? decodeReplyBatch(bytes) : undefined) ?? codec.decode(bytes);
             }
             catch {
                 await flush();

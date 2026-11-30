@@ -1,20 +1,7 @@
 import { equal } from './image.js';
 export const RECOVERY_VERSION = 6;
-// The client replaces stream records before editing them. Built-in storage can share
-// those records between its committed snapshot and the client's working state.
-export const replaceRecords = Symbol('replaceRecords');
-export function copyInstallation(state, records) {
-    const streams = { ...state.streams };
-    if (records !== replaceRecords) {
-        for (const name of Object.keys(streams)) {
-            const record = streams[name];
-            streams[name] = { ...record };
-            if (record.pending)
-                streams[name].pending = { ...record.pending };
-        }
-    }
-    return { ...state, directory: state.directory.slice(), streams };
-}
+export const matchesScope = (state, scope) => state.installation === scope.installation && state.generation === scope.generation;
+export const matchesRecords = (state, edits) => Object.entries(edits).every(([name, record]) => Object.hasOwn(state.streams, name) && sameCaller(state.streams[name].caller, record.caller));
 export const fresh = (installation = randomGeneration()) => ({
     version: RECOVERY_VERSION, installation, generation: randomGeneration(), directory: [], streams: {},
 });
@@ -112,6 +99,12 @@ export function decodeState(text) {
             throw new CorruptState();
     }
     return state;
+}
+export function decodeRecord(text, name) {
+    const record = parseRecoveryValue(text);
+    if (!streamKey(name) || !validRecord(record, name))
+        throw new CorruptState();
+    return record;
 }
 function sameFields(before, after, nested) {
     if (before === after)
@@ -219,13 +212,30 @@ export async function claimStream(storage, state, previous, stream, record, keep
 export async function replaceStream(storage, state, previous, stream, record, keepOld) {
     const lease = await claimStream(storage, state, previous, stream, record, keepOld);
     try {
-        await storage.write(state, replaceRecords);
+        await storage.write(state);
     }
     catch (error) {
         await lease.release();
         throw error;
     }
     return lease;
+}
+export async function leaseIdleStream(storage, state, caller, held) {
+    for (const name of state.directory) {
+        const record = state.streams[name];
+        if (held.has(name) || record.retired || record.pending || !sameCaller(record.caller, caller))
+            continue;
+        const lease = await storage.lock(streamLock(state, name), false);
+        if (!lease)
+            continue;
+        recover(state, name, false, () => { });
+        return [name, lease];
+    }
+    let name;
+    do {
+        name = 'pending-' + hex(randomGeneration(), 32);
+    } while (Object.hasOwn(state.streams, name));
+    return [name, await claimStream(storage, state, undefined, name, emptyStream(caller), true)];
 }
 export const sameCaller = (a, b) => a === b || (a !== null && b !== null && a.issuer === b.issuer && equal(a.subject, b.subject));
 // Leases the first free stream, and every other free stream of its Caller that still holds a
@@ -257,7 +267,7 @@ export async function leaseStreams(storage, state) {
             leased.push([stream, lease]);
             state.directory.push(stream);
             state.streams[stream] = emptyStream();
-            await storage.write(state, replaceRecords);
+            await storage.write(state);
         }
         return leased;
     }

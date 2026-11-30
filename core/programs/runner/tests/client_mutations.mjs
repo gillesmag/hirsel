@@ -10,8 +10,8 @@ function replace(text, from, to) {
 
 export const controls = {
   replay_under_new_principal: ['lost_stream_fences_generation', text => replace(text,
-    '    if (state.installation !== this.installation || state.generation !== this.generation) return;',
-    '    if (state.generation !== this.generation) return state;'), 'recovery-driver'],
+    '    if (state.installation !== this.scope.installation || state.generation !== this.scope.generation) return;',
+    '    if (state.generation !== this.scope.generation) return state;'), 'recovery-driver'],
   shared_stream: ['stream_lease', text => replace(text,
     'const lease = await storage.lock(streamLock(state, n), false);',
     'let lease = await storage.lock(streamLock(state, n), false);\n      if (!lease) lease = {lost: new Promise<void>(() => {}), release: async () => {}};'), 'persistence'],
@@ -25,8 +25,8 @@ export const controls = {
     "            else await this.retire(lane, 'LocallyUnknown');",
     "            else continue;")],
   retire_on_stale: ['history_unavailable_retires', text => replace(text,
-    '      const lane = owner(this.lanes.values(), row);\n      if (!lane) continue;\n      const pending',
-    "      const lane = owner(this.lanes.values(), row);\n      const first = this.lanes.values().next().value;\n      if (!lane && first && row.outcome.tag === 'Refused' && row.outcome.value.tag === 'HistoryUnavailable') { await this.retire(first, 'LocallyUnknown'); continue; }\n      if (!lane) continue;\n      const pending")],
+    '      const lane = owner(this.streams, row);\n      if (!lane) continue;\n      const pending',
+    "      const lane = owner(this.streams, row);\n      const first = this.lanes.values().next().value;\n      if (!lane && first && row.outcome.tag === 'Refused' && row.outcome.value.tag === 'HistoryUnavailable') { await this.retire(first, 'LocallyUnknown'); continue; }\n      if (!lane) continue;\n      const pending")],
   no_directory: ['lost_stream_fences_generation', text => replace(text,
     '  if (!state || !intact(state)) {\n    state = fresh',
     '  if (state) state.directory = Object.keys(state.streams);\n  if (!state) {\n    state = fresh'), 'lanes'],
@@ -35,11 +35,11 @@ export const controls = {
     'if (p !== maxU64) record.next = p + 1n;'), 'lanes', /refused_p_reused/],
   send_then_commit: ['commit_before_send', text => {
     const withoutCommit = replace(text,
-      '    await this.writeStorage(state);\n    const calls: CallItem[] = [];',
+      '    if (prepared.length > 0 && !await this.patchStorage(edits)) return;\n    const calls: CallItem[] = [];',
       '    const calls: CallItem[] = [];');
     return replace(withoutCommit,
-      '    this.sendCallFrame(epoch, calls, local);\n  }',
-      '    this.sendCallFrame(epoch, calls, local);\n    await this.writeStorage(state);\n  }');
+      '    this.sendCallFrame(epoch, calls, local, updates);\n  }',
+      '    this.sendCallFrame(epoch, calls, local, updates);\n    if (prepared.length > 0) await this.patchStorage(edits);\n  }');
   }, 'live', /commit_before_send/],
   settle_each_reply: ['adjacent_replies_share_a_durable_completion', text => replace(text,
     '        adjacent.push(frame);',

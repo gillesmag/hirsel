@@ -1,9 +1,9 @@
 import { ClientError } from './client-api.js';
 import { commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
-import { copyWant, sameWant } from './lanes.js';
+import { copyWant } from './bindings.js';
 import { RoomMember } from './room.js';
 export class Subscriptions {
-    wants;
+    findWant;
     link;
     schedule;
     removed;
@@ -12,8 +12,8 @@ export class Subscriptions {
     instances = new Map();
     nextHandle = 0;
     nextWire = 0;
-    constructor(wants, link, schedule, removed) {
-        this.wants = wants;
+    constructor(findWant, link, schedule, removed) {
+        this.findWant = findWant;
         this.link = link;
         this.schedule = schedule;
         this.removed = removed;
@@ -118,7 +118,7 @@ export class Subscriptions {
         return this.reader(sub);
     }
     add(want, args, decode) {
-        if (!this.wants.some(w => sameWant(w, want)))
+        if (this.findWant(want) === undefined)
             throw new ClientError('UnknownWant');
         if (this.nextHandle > 0xffffffff)
             throw new ClientError('SubscriptionCapacity');

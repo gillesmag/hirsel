@@ -2,7 +2,7 @@ import {ClientError} from './client-api.js';
 import type {DecodePayload, Occurrence} from './event.js';
 import {commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle,
   type BatchFrame, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
-import {copyWant, sameWant} from './lanes.js';
+import {copyWant, type FindWant} from './bindings.js';
 import type {Content} from './publication.js';
 import {RoomMember, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import type {Frame, Group, Part, Want} from './protocol/frame.js';
@@ -15,7 +15,7 @@ export class Subscriptions {
   private nextHandle = 0;
   private nextWire = 0;
 
-  constructor(private readonly wants: readonly Want[], private readonly link: LiveLink,
+  constructor(private readonly findWant: FindWant, private readonly link: LiveLink,
     private readonly schedule: () => void, private readonly removed: (id: number) => void) {}
 
   stage(frame: BatchFrame) {
@@ -105,7 +105,7 @@ export class Subscriptions {
 
   private add<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     decode?: SubscriptionCodec<V, Slots, Keys>): Sub {
-    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
+    if (this.findWant(want) === undefined) throw new ClientError('UnknownWant');
     if (this.nextHandle > 0xffffffff) throw new ClientError('SubscriptionCapacity');
     const codec = (decode ?? rawSubscription) as unknown as Sub['codec'];
     const sub = {handle: this.nextHandle++, want: copyWant(want), args: args.slice(), active: true, codec};

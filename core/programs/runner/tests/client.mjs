@@ -54,6 +54,14 @@ class Memory {
   raw=initial();locks=new Map();waiters=new Map();beforeWrite;afterWrite;
   async read(){return structuredClone(this.raw);}
   async write(state){await this.beforeWrite?.(state);this.raw=structuredClone(state);await this.afterWrite?.(state);}
+  async patch(scope, edits) {
+    const state = this.raw;
+    if (!state || state.installation !== scope.installation || state.generation !== scope.generation ||
+        Object.entries(edits).some(([name, record]) =>
+          !Object.hasOwn(state.streams, name) || !samePrincipal(state.streams[name].caller, record.caller))) return false;
+    await this.write({...state, streams: {...state.streams, ...edits}});
+    return true;
+  }
   async lock(name,wait) {
     if(this.locks.has(name)) {
       if(!wait)return null;
@@ -65,6 +73,8 @@ class Memory {
     this.locks.set(name,lease);return lease;
   }
 }
+const samePrincipal = (a, b) => a === b ||
+  (a !== null && b !== null && a.issuer === b.issuer && equalBytes(a.subject, b.subject));
 class Server {
   sockets=[];calls=[];sent=[];errors=[];onCall;onHello;placed=true;anonymous=1;windowCalls=5;pauseCredit=false;onLocal;
   constructor(codec,storage){this.codec=codec;this.storage=storage;}
@@ -1558,15 +1568,24 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.browser_lock_lifetime_and_strict_commit=async()=>{
     const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
     const originalIndexedDB=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
-    const memory=new Memory(),names=[],transactions=[];let encoded;
+    const memory=new Memory(),names=[],transactions=[];let stored=new Map();
     const db={createObjectStore(){},close(){},transaction(name,mode,options){
       assert.equal(name,'state');
-      const tx={oncomplete:null,onabort:null,error:null,value:undefined,
+      const pending=new Map(stored);
+      const read=result=>{queueMicrotask(()=>tx.oncomplete?.());return {result};};
+      const tx={oncomplete:null,onabort:null,error:null,
         objectStore:()=>({
-          get:()=>{const request={result:encoded};queueMicrotask(()=>tx.oncomplete?.());return request;},
-          put:value=>{tx.value=value;},
+          getAllKeys:()=>read([...stored.keys()]),
+          getAll:()=>read([...stored.values()]),
+          get:key=>{
+            const request={result:stored.get(key),onsuccess:null};
+            queueMicrotask(()=>request.onsuccess?.());
+            return request;
+          },
+          clear:()=>pending.clear(),
+          put:(value,key)=>{pending.set(key,value);},
         }),
-        commit:()=>{encoded=tx.value;tx.oncomplete?.();},
+        commit:()=>{stored=pending;tx.oncomplete?.();},
       };
       if(mode==='readwrite'){assert.deepEqual(options,{durability:'strict'});transactions.push(tx);}
       return tx;
@@ -1577,7 +1596,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       try{return await fn(lease?{}:null);}finally{await lease?.release();}
     }}}});
     Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open:()=>{
-      const request={result:db};queueMicrotask(()=>{request.onupgradeneeded?.();request.onsuccess?.();});return request;
+      const request={result:db};queueMicrotask(()=>{request.onupgradeneeded?.({oldVersion:0});request.onsuccess?.();});return request;
     }}});
     try {
       const storage=new runtime.BrowserStorage();
@@ -1588,7 +1607,19 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       let committed=false;const write=storage.write(initial()).then(()=>{committed=true;});await settle();
       assert.equal(committed,false);transactions[0].commit();await write;
       assert.deepEqual(await storage.read(),initial());
-      const failed=storage.write(initial());await settle();transactions[1].onabort();await assert.rejects(failed,/aborted/);
+      const key='pending-'+'1'.repeat(32), record=runtime.emptyStream();
+      const newRecord=storage.write({...initial(),directory:[key],streams:{[key]:record}});
+      await settle();transactions[1].commit();await newRecord;
+      const update=storage.patch(initial(),{[key]:{...record,retired:true}});
+      await settle();
+      assert.equal(savedStream(await storage.read()).retired,false);
+      transactions[2].commit();
+      assert.equal(await update,true);
+      assert.equal(savedStream(await storage.read()).retired,true);
+      const fenced=storage.patch({...initial(),generation:2n},{[key]:record});
+      await settle();transactions[3].commit();assert.equal(await fenced,false);
+      assert.equal(savedStream(await storage.read()).retired,true);
+      const failed=storage.write(initial());await settle();transactions[4].onabort();await assert.rejects(failed,/aborted/);
       storage.close();
     }finally{
       if(originalNavigator)Object.defineProperty(globalThis,'navigator',originalNavigator);else delete globalThis.navigator;

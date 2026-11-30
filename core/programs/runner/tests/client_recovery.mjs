@@ -190,6 +190,48 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       }
       await h.checkEffects([2 * count, 0, 0]);
     },
+    async reopen_with_forty_pending_positions(h) {
+      const count = 40, values = Array.from({length: count}, (_, i) => i % 2 === 0 ? 21 : 22);
+      const sent = [], committed = new Map();
+      const invisible = Promise.withResolvers();
+      const a = await h.client('window', {
+        socket: (url, protocol) => observedSocket(Frame, frame => {
+          if (frame.tag === 'Call') sent.push(...frame.values[0]);
+        }, (frame, deliver) => {
+          const rows = outcomes(frame);
+          if (rows.length === 0) { deliver(); return; }
+          for (const {stream, p, outcome} of rows) committed.set(word(stream.t) + word(stream.n) + '.' + p, outcome);
+          if (committed.size === count) invisible.resolve();
+        })(url, protocol),
+      });
+      const first = values.map(value => a.bump(value));
+      await within(invisible.promise, 'forty durable replies withheld from the client');
+      const persisted = await a.storage.read();
+      assert.equal(sent.length, count);
+      assert.equal(Object.values(persisted.streams).filter(record => record.pending?.inflight).length, count);
+      await a.client.close();
+      assert.deepEqual(await Promise.all(first), values.map(() => unknown));
+      await h.checkEffects([20, 20, 0]);
+      await h.start();
+      const recovered = [], replayed = [], complete = Promise.withResolvers();
+      await h.client('window', {
+        ready: false,
+        socket: observedSocket(Frame, frame => {
+          if (frame.tag === 'Call') replayed.push(...frame.values[0]);
+        }, (frame, deliver) => {
+          for (const {stream, p, outcome} of outcomes(frame)) {
+            assert.deepEqual(outcome, committed.get(word(stream.t) + word(stream.n) + '.' + p));
+          }
+          deliver();
+        }),
+        onRecovered: outcome => { if (recovered.push(outcome) === count) complete.resolve(); },
+      });
+      await within(complete.promise, 'recovery of forty pending positions');
+      const identity = ({stream, p, slot, arg}) => [stream, p, slot, arg];
+      assert.deepEqual(replayed.map(identity), sent.map(identity));
+      assert.equal(recovered.every(outcome => outcome.tag === 'Returned'), true);
+      await h.checkEffects([20, 20, 0]);
+    },
     async concurrent_same_caller_bridge(h) {
       const captured = Promise.withResolvers();
       const browser = await h.client('browser', {
@@ -305,7 +347,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
     const directory = join(name, 'disk');
     await mkdir(directory, {recursive: true});
     const quota = !['fresh_installations_share_caller', 'concurrent_same_caller_bridge',
-      'full_credit_batch'].includes(name);
+      'full_credit_batch', 'reopen_with_forty_pending_positions'].includes(name);
     const clients = [];
     let place;
     const stop = async () => {

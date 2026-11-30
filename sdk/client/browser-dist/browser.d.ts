@@ -21,4 +21,5 @@ export interface Clock {
     clear(id: unknown): void;
 }
 export declare const defaultClock: Clock;
+export declare function afterTurn(fn: () => void): void;
 export declare function listenForBrowserWake(wake: () => void): (() => void) | undefined;

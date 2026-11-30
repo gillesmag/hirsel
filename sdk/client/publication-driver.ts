@@ -5,7 +5,7 @@ import type {Completion, Lane, Waiter} from './lanes.js';
 import type {Outcome} from './outcome.js';
 import type {Option} from './protocol/codec.js';
 import type {Done, Frame, LocalDone} from './protocol/frame.js';
-import type {EndReason, Fate as CodecFate, Publication as CodecPublication} from './protocol/step.js';
+import type {EndReason, Fate as CodecFate, Publication as CodecPublication, RecoveryIdentity} from './protocol/step.js';
 import type {Fate, Publication} from './publication.js';
 import {current, type Event, type Phase} from './state.js';
 import type {Subscriptions} from './subscriptions.js';
@@ -34,6 +34,7 @@ interface Delivery {
 interface Session {
   phase(): Phase;
   state(): KernelState;
+  owed(): RecoveryIdentity[];
   run(event: Event): Promise<void>;
   reduce(event: KernelEvent): Transition;
   inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined;
@@ -61,7 +62,8 @@ export class PublicationDriver {
     return () => this.observers.delete(listener);
   }
 
-  emit(unit: Publication, frame?: Frame, groups: Extract<CodecPublication, {tag: 'Batch'}>['value']['groups'] = []): void {
+  emit(unit: Publication, frame?: Frame, groups: Extract<CodecPublication, {tag: 'Batch'}>['value']['groups'] = [],
+    owed?: RecoveryIdentity[]): void {
     const fates = unit.tag === 'Room' ? [] : unit.fates.map(codecFate);
     const version = (at?: bigint): Option<bigint> => at === undefined ? {tag: 'None'} : {tag: 'Some', value: at};
     let encoded: CodecPublication;
@@ -77,7 +79,7 @@ export class PublicationDriver {
         encoded = {tag: 'Ended', value: {reason, fates}}; break;
       }
     }
-    this.session.reduce({tag: 'Offer', unit: encoded, frame});
+    this.session.reduce({tag: 'Offer', unit: encoded, frame, owed});
     this.publishPage(unit);
   }
 
@@ -112,7 +114,7 @@ export class PublicationDriver {
   private async capacity(frame: Update, epoch: number): Promise<void> {
     this.terminal = true;
     this.invalidate();
-    this.emit({tag: 'Ended', reason: 'Capacity', fates: []}, frame);
+    this.emit({tag: 'Ended', reason: 'Capacity', fates: []}, frame, [], this.session.owed());
     await this.session.incompatible(1009, epoch);
   }
 
@@ -120,7 +122,7 @@ export class PublicationDriver {
     if (!current(this.session.phase(), {epoch})) return;
     this.terminal = true;
     this.invalidate();
-    this.session.reduce({tag: 'Overflow', required: {bytes, work: 0n}});
+    this.session.reduce({tag: 'Overflow', required: {bytes, work: 0n}, owed: this.session.owed()});
     this.publishPage({tag: 'Ended', reason: 'Capacity', fates: []});
     await this.session.incompatible(1009, epoch);
   }
@@ -128,7 +130,7 @@ export class PublicationDriver {
   async receiveAdjacent(frames: readonly BatchFrame[], epoch: number): Promise<void> {
     if (!current(this.session.phase(), {epoch}) || frames.length === 0) return;
     const phase = this.session.phase();
-    if (phase.tag !== 'Ready' || frames.length === 1) {
+    if (phase.tag !== 'Ready') {
       for (const frame of frames) await this.session.run({tag: 'Frame', frame, epoch});
       return;
     }

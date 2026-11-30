@@ -1,4 +1,4 @@
-import { copyWant, sameWant } from './bindings.js';
+import { copyWant, indexWants } from './bindings.js';
 import { Frame } from './protocol/frame.js';
 import { credential, initialPhase, transition } from './state.js';
 export { Frame } from './protocol/frame.js';
@@ -14,7 +14,8 @@ const valid = (budget) => budget.bytes >= 0n && budget.bytes <= maxU64 && budget
 export function initialState(bindings, capabilities, wants = [], identity = { place: new Uint8Array(), history: new Uint8Array() }) {
     return { bindings, identity, capabilities, phase: initialPhase, queue: [], held: new Map(), charged: zero,
         page: 0n, operation: 0n, operations: new Map(), ended: false,
-        order: 0n, wants, demand: { calls: 0, byte_count: 0n, head_bytes: 0 }, handles: new Map(), nextWire: 0, pending: new Map(), pendingBytes: 0n, streams: [] };
+        order: 0n, wants, findWant: indexWants(wants), demand: { calls: 0, byte_count: 0n, head_bytes: 0 },
+        handles: new Map(), nextWire: 0, pending: new Map(), pendingBytes: 0n, streams: [] };
 }
 function result(state, actions = [], effects = [], pull = none, refusal = none, completed) {
     return { state, actions, effects, pull, refusal, completed };
@@ -130,6 +131,18 @@ export function frameCost(frame) {
     if (frame.tag === 'Batch') {
         const [, groups, done, local] = frame.values;
         work = done.length + local.length;
+        if (groups.length === 0 && local.length === 0) {
+            let bytes = 24;
+            for (const { outcome } of done) {
+                if (outcome.tag !== 'Returned') {
+                    bytes = 0;
+                    break;
+                }
+                bytes += 32 + outcome.value.byteLength;
+            }
+            if (bytes !== 0)
+                return { bytes: BigInt(bytes), work: BigInt(work) };
+        }
         for (const group of groups) {
             work += 1 + group.values[2].length;
             if (group.tag === 'Delta')
@@ -159,7 +172,12 @@ function owedRecoveries(state) {
         return [{ scope, intent, position: { stream, p: phase.value } }];
     }) : [];
 }
-const intentKey = (intent) => Array.from(intent, byte => byte.toString(16).padStart(2, '0')).join('');
+function intentKey(intent) {
+    if (intent.byteLength !== 16)
+        return Array.from(intent, byte => byte.toString(16).padStart(2, '0')).join('');
+    const view = new DataView(intent.buffer, intent.byteOffset, 16);
+    return (view.getBigUint64(0) << 64n) | view.getBigUint64(8);
+}
 const intentBytes = (entry) => BigInt(entry.intent.byteLength + entry.entry.identity.byteLength + entry.arguments.byteLength);
 export function pendingIntents(state, includeArguments) {
     const intents = [...state.pending.values()].sort((a, b) => a.order < b.order ? -1 : a.order === b.order ? 0 : 1);
@@ -181,22 +199,22 @@ function enqueueIntent(state, intent) {
     return result({ ...state, order: intent.order > state.order ? intent.order : state.order,
         pending: new Map(state.pending).set(key, intent), pendingBytes: bytes });
 }
-function capacityEnd(state, required) {
+function capacityEnd(state, required, owed) {
     if (!state.open || state.ended)
         return result(state);
     const { hard, reserve } = state.open;
-    const reason = { tag: 'Capacity', value: { required, hard, owed: owedRecoveries(state) } };
+    const reason = { tag: 'Capacity', value: { required, hard, owed: owed ?? owedRecoveries(state) } };
     const end = { unit: { tag: 'Ended', value: { reason, fates: [] } }, cost: reserve };
     return result({ ...state, ended: true, queue: [...state.queue, end], charged: add(state.charged, reserve) }, [], [], none, some(reason));
 }
-function offer(state, { unit, frame }) {
+function offer(state, { unit, frame, owed }) {
     if (!state.open || state.ended)
         return result(state);
     const cost = frame ? frameCost(frame) : { bytes: 0n, work: BigInt(unit.tag === 'Room' ? 0 : unit.value.fates.length) };
     const { hard, reserve } = state.open;
     const capacity = subtract(hard, reserve);
     if (!fits(cost, capacity))
-        return capacityEnd(state, cost);
+        return capacityEnd(state, cost, owed);
     const charged = add(state.charged, cost);
     if (!fits(charged, capacity))
         return result(state, [], [], some({ tag: 'NeedBudget', value: cost }));
@@ -229,8 +247,8 @@ function retireInstances(state) {
     return { ...state, handles };
 }
 function subscribe(state, handle, want, args) {
-    const slot = state.wants.findIndex(entry => sameWant(entry, want)), prior = state.handles.get(handle);
-    if (slot < 0 || (prior && prior.slot !== slot))
+    const slot = state.findWant(want), prior = state.handles.get(handle);
+    if (slot === undefined || (prior && prior.slot !== slot))
         return result(state, [], [], none, some({ tag: 'Malformed' }));
     if (prior?.id !== undefined)
         return result(state);
@@ -251,11 +269,16 @@ export function step(state, input) {
         case 'Demand': return result({ ...state, demand: input.value });
         case 'RetireInstances': return result(retireInstances(state));
         case 'Offer': return offer(state, input);
-        case 'Overflow': return capacityEnd(state, input.required);
+        case 'Overflow': return capacityEnd(state, input.required, input.owed);
         case 'Restore': return enqueueIntent(state, input.intent);
-        case 'IntentPhase': {
-            const key = intentKey(input.intent), intent = state.pending.get(key);
-            return intent ? result({ ...state, pending: new Map(state.pending).set(key, { ...intent, phase: input.phase }) }) : result(state);
+        case 'IntentPhases': {
+            const pending = new Map(state.pending);
+            for (const { intent, phase } of input.updates) {
+                const prior = pending.get(intent);
+                if (prior)
+                    pending.set(intent, { ...prior, phase });
+            }
+            return result({ ...state, pending });
         }
         case 'Completed': return finish(state, ...input.values);
         case 'LeaseLost':

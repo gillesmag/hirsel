@@ -1,13 +1,11 @@
-import { CorruptState, fresh, intact, replaceRecords, sameCaller, } from './persistence.js';
-import { codecFate, intentBytes } from './publication-driver.js';
+import { CorruptState, fresh, intact, sameCaller, } from './persistence.js';
+import { intentBytes } from './publication-driver.js';
 export class RecoveryDriver {
     storage;
-    installation;
-    generation;
-    constructor(storage, installation, generation) {
+    scope;
+    constructor(storage, scope) {
         this.storage = storage;
-        this.installation = installation;
-        this.generation = generation;
+        this.scope = scope;
     }
     acquire(wait) {
         return this.storage.lock('install', wait);
@@ -15,7 +13,7 @@ export class RecoveryDriver {
     async current(streams, caller) {
         let state;
         try {
-            state = await this.storage.read(replaceRecords);
+            state = await this.storage.read();
         }
         catch (error) {
             if (!(error instanceof CorruptState))
@@ -23,10 +21,10 @@ export class RecoveryDriver {
             state = null;
         }
         if (!state || !intact(state)) {
-            await this.storage.write(fresh(state?.installation), replaceRecords);
+            await this.storage.write(fresh(state?.installation));
             return;
         }
-        if (state.installation !== this.installation || state.generation !== this.generation)
+        if (state.installation !== this.scope.installation || state.generation !== this.scope.generation)
             return;
         for (const name of streams) {
             const record = state.streams[name];
@@ -34,13 +32,6 @@ export class RecoveryDriver {
                 return;
         }
         return state;
-    }
-    async write(effect, transaction) {
-        const request = effect.request;
-        if (request.tag !== 'Storage' || (request.value.tag !== 'Persist' && request.value.tag !== 'Settle'))
-            throw new TypeError('Expected a storage write request');
-        await this.storage.write(transaction, replaceRecords);
-        return { tag: 'Done' };
     }
     streams(lanes, records, caller) {
         const streams = [];
@@ -57,19 +48,26 @@ export class RecoveryDriver {
         return streams;
     }
     async commit(input) {
-        const { state, settlements, lease, streams } = input;
-        const payload = { lease, streams };
-        const request = settlements ? { tag: 'Settle', values: [payload, settlements.flatMap(row => {
-                    const pending = row.lane.record.pending;
-                    return pending ? [codecFate({ intent: pending.intent, outcome: row.outcome, deliveryVersion: row.deliveryVersion })] : [];
-                })] } : { tag: 'Persist', value: payload };
-        const effect = input.issue({ tag: 'Storage', value: request });
+        const { state, lease, streams } = input;
+        const effect = input.issue({ tag: 'Storage', value: { tag: 'Persist', value: { lease, streams } } });
         try {
-            await input.complete(effect.operation, await this.write(effect, state));
+            await this.storage.write(state);
+            await input.complete(effect.operation, { tag: 'Done' });
         }
         catch (error) {
             await input.complete(effect.operation, { tag: 'Failed', value: String(error) });
             throw error;
+        }
+    }
+    async patch(streams) {
+        try {
+            return await this.storage.patch(this.scope, streams);
+        }
+        catch (error) {
+            if (!(error instanceof CorruptState))
+                throw error;
+            await this.storage.write(fresh(this.scope.installation));
+            return false;
         }
     }
 }

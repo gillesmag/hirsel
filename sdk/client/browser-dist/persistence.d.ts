@@ -37,14 +37,17 @@ export interface Lease {
     release(): Promise<void>;
     lost: Promise<void>;
 }
-export declare const replaceRecords: unique symbol;
+export type InstallationScope = Pick<Installation, 'installation' | 'generation'>;
+export type StreamEdits = Readonly<Record<string, StreamRecord>>;
 export interface Storage {
     readonly durability?: 'crash';
     lock(name: string, wait: boolean): Promise<Lease | null>;
-    read(records?: typeof replaceRecords): Promise<Installation | null>;
-    write(state: Installation, records?: typeof replaceRecords): Promise<void>;
+    read(): Promise<Installation | null>;
+    write(state: Installation): Promise<void>;
+    patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
 }
-export declare function copyInstallation(state: Installation, records?: typeof replaceRecords): Installation;
+export declare const matchesScope: (state: InstallationScope, scope: InstallationScope) => boolean;
+export declare const matchesRecords: (state: Installation, edits: StreamEdits) => boolean;
 export declare const fresh: (installation?: bigint) => Installation;
 export declare const emptyStream: (caller?: Caller | null) => StreamRecord;
 export declare const maxU64 = 18446744073709551615n;
@@ -58,8 +61,9 @@ export declare class CorruptState extends Error {
 }
 export declare function randomGeneration(): bigint;
 export declare function intact(s: Installation): boolean;
-export declare function encodeState(value: Installation | StatePatch): string;
+export declare function encodeState(value: Installation | StatePatch | StreamRecord): string;
 export declare function decodeState(text: string): Installation;
+export declare function decodeRecord(text: string, name: string): StreamRecord;
 interface StatePatch {
     directory?: string[];
     streams: Record<string, StreamRecord | null>;
@@ -69,6 +73,7 @@ export declare function applyPatch(state: Installation, text: string): void;
 export declare const decimalU64: (value: string | null) => bigint | undefined;
 export declare function claimStream(storage: Storage, state: Installation, previous: string | undefined, stream: string, record: StreamRecord, keepOld: boolean): Promise<Lease>;
 export declare function replaceStream(storage: Storage, state: Installation, previous: string, stream: string, record: StreamRecord, keepOld: boolean): Promise<Lease>;
+export declare function leaseIdleStream(storage: Storage, state: Installation, caller: Caller | null, held: ReadonlyMap<string, unknown>): Promise<[string, Lease]>;
 export declare const sameCaller: (a: Caller | null, b: Caller | null) => boolean;
 export declare function leaseStreams(storage: Storage, state: Installation): Promise<Array<[string, Lease]>>;
 export declare function recover(state: Installation, stream: string, granted: boolean, onLost: () => void): boolean;

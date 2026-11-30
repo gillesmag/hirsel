@@ -28,7 +28,7 @@ export class PublicationDriver {
         this.observers.add(listener);
         return () => this.observers.delete(listener);
     }
-    emit(unit, frame, groups = []) {
+    emit(unit, frame, groups = [], owed) {
         const fates = unit.tag === 'Room' ? [] : unit.fates.map(codecFate);
         const version = (at) => at === undefined ? { tag: 'None' } : { tag: 'Some', value: at };
         let encoded;
@@ -51,7 +51,7 @@ export class PublicationDriver {
                 break;
             }
         }
-        this.session.reduce({ tag: 'Offer', unit: encoded, frame });
+        this.session.reduce({ tag: 'Offer', unit: encoded, frame, owed });
         this.publishPage(unit);
     }
     publishPage(unit) {
@@ -86,7 +86,7 @@ export class PublicationDriver {
     async capacity(frame, epoch) {
         this.terminal = true;
         this.invalidate();
-        this.emit({ tag: 'Ended', reason: 'Capacity', fates: [] }, frame);
+        this.emit({ tag: 'Ended', reason: 'Capacity', fates: [] }, frame, [], this.session.owed());
         await this.session.incompatible(1009, epoch);
     }
     async rawCapacity(bytes, epoch) {
@@ -94,7 +94,7 @@ export class PublicationDriver {
             return;
         this.terminal = true;
         this.invalidate();
-        this.session.reduce({ tag: 'Overflow', required: { bytes, work: 0n } });
+        this.session.reduce({ tag: 'Overflow', required: { bytes, work: 0n }, owed: this.session.owed() });
         this.publishPage({ tag: 'Ended', reason: 'Capacity', fates: [] });
         await this.session.incompatible(1009, epoch);
     }
@@ -102,7 +102,7 @@ export class PublicationDriver {
         if (!current(this.session.phase(), { epoch }) || frames.length === 0)
             return;
         const phase = this.session.phase();
-        if (phase.tag !== 'Ready' || frames.length === 1) {
+        if (phase.tag !== 'Ready') {
             for (const frame of frames)
                 await this.session.run({ tag: 'Frame', frame, epoch });
             return;

@@ -3,7 +3,7 @@ import { type KernelEvent, type KernelState, type Transition } from './kernel.js
 import type { Completion, Lane, Waiter } from './lanes.js';
 import type { Outcome } from './outcome.js';
 import type { Done, Frame, LocalDone } from './protocol/frame.js';
-import type { Fate as CodecFate, Publication as CodecPublication } from './protocol/step.js';
+import type { Fate as CodecFate, Publication as CodecPublication, RecoveryIdentity } from './protocol/step.js';
 import type { Fate, Publication } from './publication.js';
 import { type Event, type Phase } from './state.js';
 import type { Subscriptions } from './subscriptions.js';
@@ -20,6 +20,7 @@ interface Delivery {
 interface Session {
     phase(): Phase;
     state(): KernelState;
+    owed(): RecoveryIdentity[];
     run(event: Event): Promise<void>;
     reduce(event: KernelEvent): Transition;
     inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined;
@@ -44,7 +45,7 @@ export declare class PublicationDriver {
     observe(listener: (unit: Publication) => void): () => void;
     emit(unit: Publication, frame?: Frame, groups?: Extract<CodecPublication, {
         tag: 'Batch';
-    }>['value']['groups']): void;
+    }>['value']['groups'], owed?: RecoveryIdentity[]): void;
     private publishPage;
     end(phase: Phase): void;
     invalidate(): void;

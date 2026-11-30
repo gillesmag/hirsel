@@ -1,9 +1,45 @@
-import type {CallCredit, Frame, WindowWant} from './protocol/frame.js';
+import type {CallCredit, CallItem, Frame, LocalItem, WindowWant} from './protocol/frame.js';
 
 export const callsMax = 256;
 export const callHeader = 12;
 export const callItemBytes = (arg: Uint8Array) => 36 + arg.byteLength;
 export const localItemBytes = (arg: Uint8Array) => 20 + arg.byteLength;
+
+export function callBytes(calls: readonly CallItem[], local: readonly LocalItem[]): number {
+  let bytes = 0;
+  for (const item of calls) bytes += callItemBytes(item.arg);
+  for (const item of local) bytes += localItemBytes(item.arg);
+  return bytes;
+}
+
+// The Call envelope has two counted lists, each with a fixed prefix per item.
+export function encodeCall(calls: readonly CallItem[], local: readonly LocalItem[]): Uint8Array {
+  const bytes = new Uint8Array(callHeader + callBytes(calls, local)), view = new DataView(bytes.buffer);
+  view.setUint32(0, 1, true);
+  view.setUint32(4, calls.length, true);
+  let at = 8;
+  for (const {stream, p, slot, deadline_ms, arg} of calls) {
+    view.setBigUint64(at, stream.t, true);
+    view.setBigUint64(at + 8, stream.n, true);
+    view.setBigUint64(at + 16, p, true);
+    view.setUint32(at + 24, slot, true);
+    view.setUint32(at + 28, deadline_ms, true);
+    view.setUint32(at + 32, arg.byteLength, true);
+    bytes.set(arg, at + 36);
+    at += callItemBytes(arg);
+  }
+  view.setUint32(at, local.length, true);
+  at += 4;
+  for (const {id, slot, deadline_ms, arg} of local) {
+    view.setBigUint64(at, id, true);
+    view.setUint32(at + 8, slot, true);
+    view.setUint32(at + 12, deadline_ms, true);
+    view.setUint32(at + 16, arg.byteLength, true);
+    bytes.set(arg, at + 20);
+    at += localItemBytes(arg);
+  }
+  return bytes;
+}
 
 export class SendWindow {
   private spentCalls = 0n;

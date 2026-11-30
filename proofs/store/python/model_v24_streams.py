@@ -16,6 +16,8 @@ Laws (the oracle is the rule text, not this store code):
      call, nothing is committed and u.ticket is None.
   G  (N11) every body records its call. A frame carries a call record iff it carries a reply written by a run
      (Committed or Aborted); a call record never appears without its stream's reply op in the same frame.
+  H  Every in-doubt stream in a call window independently returns its stored reply on replay or
+     executes its outstanding position once.
 Mutants (each must be caught):
   no_s7             admit commits latest+1 while latest is admitted and unreplied (v2.2 table)
   abort_keeps_data  an Aborted body's data writes are committed with its reply
@@ -26,7 +28,7 @@ Mutants (each must be caught):
 """
 import sys
 
-P, C, DEPTH = 3, 2, 14
+P, C, DEPTH, WINDOW = 3, 2, 14, 1280
 
 
 def explore(mutant):
@@ -107,12 +109,12 @@ def explore(mutant):
             return st, ('Abandoned', st['admit_ticket'].get(p))
         return st, ('Rejected', q)
 
-    def run(st, p, kind):
+    def run(st, p, kind, reply='ok'):
         h = head(st)
         if h is None or h[0] != p or h[1][0] != 'A':
             return st, ('Missing', None)
         if kind == 'ok':
-            st, t = commit(st, {p: 1}, (p, ('R', 'ok')), call=True)
+            st, t = commit(st, {p: 1}, (p, ('R', reply)), call=True)
             return st, ('Committed', t)
         if kind == 'err':
             if mutant == 'abort_drops_reply':
@@ -192,6 +194,42 @@ def explore(mutant):
     st0 = {'written': [], 'synced': 0, 'open': 1, 'crashes': 0, 'acked': {}, 'admit_ticket': {},
            'pending': {}, 'replies': {}}
     dfs(st0, [])
+
+    if mutant == 'none':
+        # One shared journal. All calls were sent. No reply reached the client.
+        admitted = [admit(st0, 0)[0] for _ in range(WINDOW)]
+        replies = [i.to_bytes(4, 'little') for i in range(WINDOW)]
+        completed = [run(st, 0, 'ok', reply)[0] for st, reply in zip(admitted, replies)]
+        journal = [(i, st['written'][0]) for i, st in enumerate(admitted)]
+        journal += [(i, completed[i]['written'][1]) for i in reversed(range(WINDOW))]
+        recovered = [[] for _ in range(WINDOW)]
+
+        def check_retry(stream, cut):
+            frames, reply = recovered[stream], replies[stream]
+            st = dict(st0, written=frames, open=2, synced=len(frames))
+            st, verdict = admit(st, 0)
+            if len(frames) == 2:
+                ok = verdict == ('Duplicate', reply)
+            else:
+                expected = 'Abandoned' if frames else 'Admitted'
+                ok = verdict[0] == expected
+                st, execution = run(st, 0, 'ok', reply)
+                ok = ok and execution[0] == 'Committed'
+            after, duplicate = admit(st, 0)
+            if not (ok and duplicate == ('Duplicate', reply)
+                    and after == st and replay(st['written'])[0] == {0: 1}):
+                fails.append(('recovered', 'H: in-doubt window changed a reply or effect',
+                              ['crash@%d' % cut, 'stream%d' % stream]))
+                return False
+            return True
+
+        # At each successive cut only the stream owning the newly visible frame changes.
+        if not all(check_retry(stream, 0) for stream in range(WINDOW)):
+            return len(states), cuts[0], fails
+        for cut, (stream, frame) in enumerate(journal, 1):
+            recovered[stream].append(frame)
+            if not check_retry(stream, cut):
+                return len(states), cuts[0], fails
     return len(states), cuts[0], fails
 
 
@@ -201,7 +239,8 @@ def main():
               'abort_drops_call', 'call_without_reply'):
         n, cuts, fails = explore(m)
         if m == 'none':
-            rows.append('[none] v2.4 rules: states=%d crash_cuts=%d failures=%d' % (n, cuts, len(fails)))
+            rows.append('[none] v2.4 rules: states=%d crash_cuts=%d window=%d failures=%d'
+                        % (n, cuts, WINDOW, len(fails)))
             for f in fails[:3]:
                 rows.append('    %s' % (f,))
         else:

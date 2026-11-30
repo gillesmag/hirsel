@@ -1,4 +1,4 @@
-import { CorruptState, encodeState, decodeState } from './persistence.js';
+import { CorruptState, decodeRecord, decodeState, encodeState, matchesScope, sameCaller } from './persistence.js';
 export class BrowserStorage {
     name;
     durability = 'crash';
@@ -29,9 +29,16 @@ export class BrowserStorage {
     async database() {
         if (this.db)
             return this.db;
-        const request = indexedDB.open(this.name, 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('state');
+        const request = indexedDB.open(this.name, 2);
         const db = await new Promise((resolve, reject) => {
+            request.onupgradeneeded = event => {
+                if (event.oldVersion !== 0) {
+                    reject(new Error('Unsupported browser client storage version'));
+                    request.transaction.abort();
+                    return;
+                }
+                request.result.createObjectStore('state');
+            };
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
             request.onblocked = () => reject(new Error('IndexedDB blocked'));
@@ -44,15 +51,34 @@ export class BrowserStorage {
     async read() {
         const db = await this.database();
         return new Promise((resolve, reject) => {
-            const tx = db.transaction('state', 'readonly'), request = tx.objectStore('state').get('installation');
+            const tx = db.transaction('state', 'readonly'), store = tx.objectStore('state');
+            const keys = store.getAllKeys(), values = store.getAll();
             tx.oncomplete = () => {
                 try {
-                    if (request.result === undefined)
+                    if (keys.result.length === 0) {
                         resolve(null);
-                    else if (typeof request.result !== 'string')
-                        reject(new CorruptState());
-                    else
-                        resolve(decodeState(request.result));
+                        return;
+                    }
+                    const header = values.result[keys.result.indexOf('installation')];
+                    const directory = values.result[keys.result.indexOf('directory')];
+                    if (typeof header !== 'string' || !Array.isArray(directory))
+                        throw new CorruptState();
+                    const state = decodeState(header);
+                    if (state.directory.length !== 0 || Object.keys(state.streams).length !== 0)
+                        throw new CorruptState();
+                    state.directory = directory;
+                    const names = new Set(directory);
+                    if (names.size !== directory.length)
+                        throw new CorruptState();
+                    for (const [index, name] of keys.result.entries()) {
+                        if (name === 'installation' || name === 'directory')
+                            continue;
+                        const record = values.result[index];
+                        if (typeof name !== 'string' || !names.has(name) || typeof record !== 'string')
+                            throw new CorruptState();
+                        state.streams[name] = decodeRecord(record, name);
+                    }
+                    resolve(state);
                 }
                 catch (error) {
                     reject(error);
@@ -62,11 +88,47 @@ export class BrowserStorage {
         });
     }
     async write(state) {
-        const encoded = encodeState(state), db = await this.database();
+        const db = await this.database();
         await new Promise((resolve, reject) => {
             const tx = db.transaction('state', 'readwrite', { durability: 'strict' });
-            tx.objectStore('state').put(encoded, 'installation');
+            const store = tx.objectStore('state');
+            store.clear();
+            store.put(encodeState({ ...state, directory: [], streams: {} }), 'installation');
+            store.put(state.directory, 'directory');
+            for (const [name, record] of Object.entries(state.streams))
+                store.put(encodeState(record), name);
             tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
+        });
+    }
+    async patch(scope, streams) {
+        const db = await this.database();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('state', 'readwrite', { durability: 'strict' }), store = tx.objectStore('state');
+            const header = store.get('installation');
+            const edits = Object.entries(streams).map(([name, record]) => ({ name, record, prior: store.get(name) }));
+            let remaining = edits.length + 1, committed = false;
+            const finish = () => {
+                if (--remaining !== 0)
+                    return;
+                try {
+                    if (typeof header.result !== 'string' || !matchesScope(decodeState(header.result), scope))
+                        return;
+                    if (!edits.every(({ name, record, prior }) => typeof prior.result === 'string' && sameCaller(decodeRecord(prior.result, name).caller, record.caller)))
+                        return;
+                    for (const { name, record } of edits)
+                        store.put(encodeState(record), name);
+                    committed = true;
+                }
+                catch (error) {
+                    reject(error);
+                    tx.abort();
+                }
+            };
+            header.onsuccess = finish;
+            for (const { prior } of edits)
+                prior.onsuccess = finish;
+            tx.oncomplete = () => resolve(committed);
             tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
         });
     }

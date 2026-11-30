@@ -39,6 +39,12 @@ async function write(storage, state) {
   finally { await lease.release(); }
 }
 
+async function patch(storage, state) {
+  const lease = await storage.lock('install', true);
+  try { assert.equal(await storage.patch(state, state.streams), true); }
+  finally { await lease.release(); }
+}
+
 async function child(dir, body) {
   return run(process.execPath, ['--input-type=module', '--eval', `
     import fs from 'node:fs/promises';
@@ -55,7 +61,7 @@ test('recovers the committed outbox from WAL frames and a compacted checkpoint',
   const storage = new NodeStorage(dir);
   await write(storage, outbox(0n));
   const original = await stat(join(dir, wal));
-  for (let p = 1; p <= checkpointEvery; p++) await write(storage, outbox(BigInt(p)));
+  for (let p = 1; p <= checkpointEvery; p++) await patch(storage, outbox(BigInt(p)));
   assert.equal((await stat(join(dir, wal))).ino, original.ino);
   assert.deepEqual(await new NodeStorage(dir).read(), outbox(BigInt(checkpointEvery)));
 
@@ -85,7 +91,7 @@ test('ignores a partial tail frame and can commit again after restart', async t 
     await appendFile(join(dir, wal), frame.subarray(0, bytes));
     const reopened = new NodeStorage(dir);
     assert.deepEqual(await reopened.read(), outbox(prior));
-    await write(reopened, outbox(prior + 2n));
+    await patch(reopened, outbox(prior + 2n));
     assert.deepEqual(await new NodeStorage(dir).read(), outbox(prior + 2n));
   }
 });

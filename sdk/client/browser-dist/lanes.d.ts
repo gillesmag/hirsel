@@ -1,11 +1,14 @@
 import type { HttpReply } from './delivery.js';
 import type { Clock } from './browser.js';
 import { type EntryKind, type Options } from './client-api.js';
-export { copyWant, sameWant } from './bindings.js';
+import type { FindWant } from './bindings.js';
 import { type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord } from './persistence.js';
 import { type SendWindow } from './credit.js';
 import type { CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
+import type { PendingCall } from './publication.js';
+import type { RecoveryIdentity, Scope } from './protocol/step.js';
+import type { Phase } from './state.js';
 export interface Waiter {
     resolve: (outcome: Outcome<Uint8Array>) => void;
     reject: (error: unknown) => void;
@@ -47,8 +50,9 @@ export interface Completion {
     deliveryVersion?: bigint;
 }
 export declare function rejectLaneCall(lane: Lane, error: Error): void;
-export declare function resolveBinding(wants: readonly Want[], kinds: readonly EntryKind[], want: Want): Binding | undefined;
-export declare function loadLanes(options: Options, wants: Want[], kinds: readonly EntryKind[], leased: Array<[string, Lease]>): Promise<{
+export declare function indexBindings(findWant: FindWant, kinds: readonly EntryKind[]): (want: Want) => Binding | undefined;
+export type FindBinding = ReturnType<typeof indexBindings>;
+export declare function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>): Promise<{
     state: Installation;
     lanes: Leased[];
 }>;
@@ -59,17 +63,35 @@ export declare function timeCall(clock: Clock, observe: NonNullable<Options['onC
 export declare const unrecovered: (w: Want) => boolean;
 export declare const callSize: (call: QueuedCall) => number;
 export declare function callDemand(lanes: Iterable<Lane>, local: Iterable<QueuedCall>, queue: Iterable<QueuedCall>): WindowWant;
-export declare function takeCalls(calls: Iterable<QueuedCall>, window: SendWindow): {
+export declare function takeCalls(calls: Iterable<QueuedCall>, window: SendWindow, count: number, bytes: number): {
     stored: QueuedCall[];
     local: QueuedCall[];
 };
+export declare function takeRecovery(lanes: Iterable<Lane>, window: SendWindow, phase: Extract<Phase, {
+    tag: 'Ready';
+}>): {
+    ready: Lane[];
+    count: number;
+    bytes: number;
+};
+export declare function needsRemint({ id, sent, minter }: StreamRecord, installation: bigint, now: bigint, age: bigint): boolean;
 export declare function buildCallFrame(window: SendWindow, calls: CallItem[], local: LocalItem[]): Frame | undefined;
 export declare const deadlineRefused: Outcome<Uint8Array>;
 export declare const expired: (call: Waiter | undefined, now: number) => boolean;
 export declare function armDeadline(clock: Clock, deadline: number, expire: () => void): () => void;
-export declare function waitingHttp(lanes: Iterable<Lane>, want: Want, request: HttpRequest): Lane | undefined;
-export declare const owner: (lanes: Iterable<Lane>, row: Done) => Lane | undefined;
+export declare function queueWaiter(clock: Clock, args: Omit<QueuedCall, 'resolve' | 'reject'>, signal: AbortSignal | undefined, deadlineMs: number | undefined, drop: (call: Waiter, why: {
+    error?: unknown;
+}) => void): [QueuedCall, PendingCall<Outcome<Uint8Array>>];
+export declare class HttpWaiters {
+    private readonly pending;
+    add(lane: Lane, record?: StreamRecord): void;
+    remove(lane: Lane): void;
+    replace(lane: Lane, record: StreamRecord): void;
+    find(want: Want, request: HttpRequest): Lane | undefined;
+}
+export declare function owedRecoveries(lanes: Iterable<Lane>, scope: Scope | undefined): RecoveryIdentity[];
+export declare function owner(lanes: ReadonlyMap<string, Lane>, row: Done): Lane | undefined;
 export declare const pendingFor: (record: StreamRecord, call: QueuedCall, installation: bigint) => Pending;
-export declare function settle(state: Installation, { lane, advance, retire }: Completion): void;
-export declare function inspectOutcomes(lanes: Iterable<Lane>, local: ReadonlyMap<bigint, QueuedCall>, done: readonly Done[], replies: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined;
-export declare function storedAnswers(lanes: Iterable<Lane>, rows: readonly Done[], deliveryVersion: bigint, seen?: Set<Lane>): Completion[];
+export declare function settledRecord({ lane, advance, retire }: Completion): StreamRecord;
+export declare function inspectOutcomes(lanes: ReadonlyMap<string, Lane>, local: ReadonlyMap<bigint, QueuedCall>, done: readonly Done[], replies: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined;
+export declare function storedAnswers(lanes: ReadonlyMap<string, Lane>, rows: readonly Done[], deliveryVersion: bigint, seen?: Set<Lane>): Completion[];

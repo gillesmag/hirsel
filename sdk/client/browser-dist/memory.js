@@ -1,4 +1,4 @@
-import { copyInstallation } from './persistence.js';
+import { matchesRecords, matchesScope } from './persistence.js';
 export class MemoryStorage {
     installation = null;
     locks = new Map();
@@ -36,10 +36,19 @@ export class MemoryStorage {
             },
         };
     }
-    async read(records) {
-        return this.installation === null ? null : copyInstallation(this.installation, records);
+    async read() {
+        return structuredClone(this.installation);
     }
-    async write(state, records) {
-        this.installation = copyInstallation(state, records);
+    async write(state) {
+        this.installation = structuredClone(state);
+    }
+    async patch(scope, streams) {
+        const state = this.installation;
+        if (!state || !matchesScope(state, scope) || !matchesRecords(state, streams))
+            return false;
+        for (const [name, record] of Object.entries(streams)) {
+            state.streams[name] = { ...record, ...(record.pending && { pending: { ...record.pending } }) };
+        }
+        return true;
     }
 }

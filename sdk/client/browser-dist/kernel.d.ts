@@ -1,5 +1,6 @@
+import { type FindWant } from './bindings.js';
 import { Frame, type Want, type WindowWant } from './protocol/frame.js';
-import type { Budget, Capability, Completion, DriverRequest, IntentPhase, Open, PendingIntent, Publication, Scope, StepEffect, StepInput, StepOutput, StreamState } from './protocol/step.js';
+import type { Budget, Capability, Completion, DriverRequest, IntentPhase, Open, PendingIntent, Publication, RecoveryIdentity, Scope, StepEffect, StepInput, StepOutput, StreamState } from './protocol/step.js';
 import { type Action, type Event, type Phase, type StepContext } from './state.js';
 export { Frame } from './protocol/frame.js';
 export { Fate, HostCommand, Publication, PullResult, StepEffect, StepInput, StepOutput, clientContractDigest } from './protocol/step.js';
@@ -31,6 +32,7 @@ export interface KernelState {
     readonly ended: boolean;
     readonly order: bigint;
     readonly wants: Want[];
+    readonly findWant: FindWant;
     readonly demand: WindowWant;
     readonly handles: ReadonlyMap<number, {
         id?: number;
@@ -38,7 +40,7 @@ export interface KernelState {
         args: Uint8Array;
     }>;
     readonly nextWire: number;
-    readonly pending: ReadonlyMap<string, PendingIntent>;
+    readonly pending: ReadonlyMap<bigint | string, PendingIntent>;
     readonly pendingBytes: bigint;
 }
 export declare function initialState(bindings: StepContext, capabilities: readonly Capability['tag'][], wants?: Want[], identity?: Pick<Scope, 'place' | 'history'>): KernelState;
@@ -54,9 +56,11 @@ export type KernelEvent = StepInput | {
 } | {
     tag: 'RetireInstances';
 } | {
-    tag: 'IntentPhase';
-    intent: Uint8Array;
-    phase: IntentPhase;
+    tag: 'IntentPhases';
+    updates: readonly {
+        intent: bigint;
+        phase: IntentPhase;
+    }[];
 } | {
     tag: 'Restore';
     intent: PendingIntent;
@@ -64,9 +68,11 @@ export type KernelEvent = StepInput | {
     tag: 'Offer';
     unit: Publication;
     frame?: Frame;
+    owed?: RecoveryIdentity[];
 } | {
     tag: 'Overflow';
     required: Budget;
+    owed?: RecoveryIdentity[];
 };
 export type SessionAction = (Action & {
     readonly effect?: StepEffect;

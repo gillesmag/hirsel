@@ -1,9 +1,10 @@
-import { type replaceRecords, type Installation, type Lease, type Storage } from './persistence.js';
+import { type Installation, type InstallationScope, type Lease, type Storage, type StreamEdits } from './persistence.js';
 export declare class MemoryStorage implements Storage {
     private installation;
     private readonly locks;
     lock(name: string, wait: boolean): Promise<Lease | null>;
     private lease;
-    read(records?: typeof replaceRecords): Promise<Installation | null>;
-    write(state: Installation, records?: typeof replaceRecords): Promise<void>;
+    read(): Promise<Installation | null>;
+    write(state: Installation): Promise<void>;
+    patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
 }

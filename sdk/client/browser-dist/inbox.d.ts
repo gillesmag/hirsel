@@ -1,5 +1,5 @@
 import type { Codec } from './protocol/codec.js';
-import type { Frame } from './protocol/frame.js';
+import { Frame } from './protocol/frame.js';
 type Batch = Extract<Frame, {
     tag: 'Batch';
 }>;

@@ -1,4 +1,5 @@
-import {copyInstallation, type replaceRecords, type Installation, type Lease, type Storage} from './persistence.js';
+import {matchesRecords, matchesScope, type Installation, type InstallationScope, type Lease, type Storage,
+  type StreamEdits} from './persistence.js';
 
 interface LockCell { held: boolean; queue: Array<() => void> }
 
@@ -38,11 +39,20 @@ export class MemoryStorage implements Storage {
     };
   }
 
-  async read(records?: typeof replaceRecords): Promise<Installation | null> {
-    return this.installation === null ? null : copyInstallation(this.installation, records);
+  async read(): Promise<Installation | null> {
+    return structuredClone(this.installation);
   }
 
-  async write(state: Installation, records?: typeof replaceRecords): Promise<void> {
-    this.installation = copyInstallation(state, records);
+  async write(state: Installation): Promise<void> {
+    this.installation = structuredClone(state);
+  }
+
+  async patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean> {
+    const state = this.installation;
+    if (!state || !matchesScope(state, scope) || !matchesRecords(state, streams)) return false;
+    for (const [name, record] of Object.entries(streams)) {
+      state.streams[name] = {...record, ...(record.pending && {pending: {...record.pending}})};
+    }
+    return true;
   }
 }

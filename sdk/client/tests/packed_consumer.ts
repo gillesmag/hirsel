@@ -135,8 +135,12 @@ const wireCounts = {callEncodes: 0, batchDecodes: 0, sends: 0};
 let logicalWrites = 0;
 class CountedNodeStorage extends NodeStorage {
   override async write(...args: Parameters<NodeStorage['write']>) {
-    if (countExchange) logicalWrites++;
+    assert.equal(countExchange, false, 'steady-state calls must update lease records without rewriting the installation');
     await super.write(...args);
+  }
+  override async patch(...args: Parameters<NodeStorage['patch']>) {
+    if (countExchange) logicalWrites++;
+    return super.patch(...args);
   }
 }
 const clientFrame = {
@@ -256,13 +260,21 @@ try {
     let committed: Installation | null = null;
     const failing: Storage = {
       lock: (name, wait) => inner.lock(name, wait),
-      read: records => inner.read(records),
-      write: async (state, records) => {
-        if (!armed) return inner.write(state, records);
+      read: () => inner.read(),
+      write: async state => {
+        if (!armed) return inner.write(state);
         writes++;
         if (writes === 2) throw new Error('abort write');
-        await inner.write(state, records);
+        await inner.write(state);
         if (writes === 1) committed = await inner.read();
+      },
+      patch: async (scope, edits) => {
+        if (!armed) return inner.patch(scope, edits);
+        writes++;
+        if (writes === 2) throw new Error('abort write');
+        const result = await inner.patch(scope, edits);
+        if (writes === 1) committed = await inner.read();
+        return result;
       },
     };
     const aborted = await Client.open({

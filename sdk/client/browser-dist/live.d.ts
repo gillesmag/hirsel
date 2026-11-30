@@ -25,7 +25,7 @@ export type { HttpReply } from './delivery.js';
 export declare class Client implements EventTransport {
     private options;
     private readonly wants;
-    private readonly kinds;
+    private readonly bindingFor;
     private readonly settings;
     state: State;
     private closeCode?;
@@ -36,6 +36,8 @@ export declare class Client implements EventTransport {
     private readonly httpAuthority;
     private caller;
     private lanes;
+    private readonly streams;
+    private readonly httpPending;
     private nextLane;
     private kernel;
     private get phase();
@@ -73,12 +75,14 @@ export declare class Client implements EventTransport {
     private setState;
     private unavailable;
     private installation;
+    private installationLock;
     private reduce;
     private apply;
     private run;
     private effect;
     private request;
     private writeStorage;
+    private patchStorage;
     private complete;
     private arm;
     private post;
@@ -109,7 +113,6 @@ export declare class Client implements EventTransport {
     private schedulePump;
     private dispatch;
     private addLane;
-    private sendLanes;
     private prepareLanes;
     private sendCallFrame;
     private startHttp;

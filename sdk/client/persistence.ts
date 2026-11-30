@@ -17,30 +17,26 @@ export interface Installation {
   directory: string[]; streams: Record<string, StreamRecord>;
 }
 export interface Lease { release(): Promise<void>; lost: Promise<void> }
-// The client replaces stream records before editing them. Built-in storage can share
-// those records between its committed snapshot and the client's working state.
-export const replaceRecords = Symbol('replaceRecords');
+export type InstallationScope = Pick<Installation, 'installation' | 'generation'>;
+export type StreamEdits = Readonly<Record<string, StreamRecord>>;
 // The installation shell, directory, stream records and pending records are mutable working
 // state between read and write. Nested caller, want, args, http and stream id are immutable once stored.
 // Hold the installation lease across a read/modify/write sequence.
 export interface Storage {
   readonly durability?: 'crash';
   lock(name: string, wait: boolean): Promise<Lease | null>;
-  read(records?: typeof replaceRecords): Promise<Installation | null>;
-  write(state: Installation, records?: typeof replaceRecords): Promise<void>;
+  read(): Promise<Installation | null>;
+  write(state: Installation): Promise<void>;
+  // Atomically replace existing lease records, or return false if their scope or ownership changed.
+  patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
 }
 
-export function copyInstallation(state: Installation, records?: typeof replaceRecords): Installation {
-  const streams = {...state.streams};
-  if (records !== replaceRecords) {
-    for (const name of Object.keys(streams)) {
-      const record = streams[name];
-      streams[name] = {...record};
-      if (record.pending) streams[name].pending = {...record.pending};
-    }
-  }
-  return {...state, directory: state.directory.slice(), streams};
-}
+export const matchesScope = (state: InstallationScope, scope: InstallationScope) =>
+  state.installation === scope.installation && state.generation === scope.generation;
+
+export const matchesRecords = (state: Installation, edits: StreamEdits) =>
+  Object.entries(edits).every(([name, record]) =>
+    Object.hasOwn(state.streams, name) && sameCaller(state.streams[name].caller, record.caller));
 
 export const fresh = (installation = randomGeneration()): Installation => ({
   version: RECOVERY_VERSION, installation, generation: randomGeneration(), directory: [], streams: {},
@@ -79,7 +75,7 @@ export function intact(s: Installation): boolean {
   return true;
 }
 
-export function encodeState(value: Installation | StatePatch): string {
+export function encodeState(value: Installation | StatePatch | StreamRecord): string {
   return JSON.stringify(value, (_, value) => typeof value === 'bigint' ? {$bigint: value.toString()}
     : value instanceof Uint8Array ? {$bytes: [...value]} : value);
 }
@@ -127,6 +123,12 @@ export function decodeState(text: string): Installation {
     if (!names.has(name) || !validRecord(record, name)) throw new CorruptState();
   }
   return state;
+}
+
+export function decodeRecord(text: string, name: string): StreamRecord {
+  const record = parseRecoveryValue(text) as StreamRecord;
+  if (!streamKey(name) || !validRecord(record, name)) throw new CorruptState();
+  return record;
 }
 
 interface StatePatch {
@@ -233,12 +235,27 @@ export async function claimStream(storage: Storage, state: Installation, previou
 export async function replaceStream(storage: Storage, state: Installation, previous: string,
   stream: string, record: StreamRecord, keepOld: boolean): Promise<Lease> {
   const lease = await claimStream(storage, state, previous, stream, record, keepOld);
-  try { await storage.write(state, replaceRecords); }
+  try { await storage.write(state); }
   catch (error) {
     await lease.release();
     throw error;
   }
   return lease;
+}
+
+export async function leaseIdleStream(storage: Storage, state: Installation, caller: Caller | null,
+  held: ReadonlyMap<string, unknown>): Promise<[string, Lease]> {
+  for (const name of state.directory) {
+    const record = state.streams[name];
+    if (held.has(name) || record.retired || record.pending || !sameCaller(record.caller, caller)) continue;
+    const lease = await storage.lock(streamLock(state, name), false);
+    if (!lease) continue;
+    recover(state, name, false, () => {});
+    return [name, lease];
+  }
+  let name: string;
+  do { name = 'pending-' + hex(randomGeneration(), 32); } while (Object.hasOwn(state.streams, name));
+  return [name, await claimStream(storage, state, undefined, name, emptyStream(caller), true)];
 }
 
 export const sameCaller = (a: Caller | null, b: Caller | null) =>
@@ -266,7 +283,7 @@ export async function leaseStreams(storage: Storage, state: Installation): Promi
       leased.push([stream, lease]);
       state.directory.push(stream);
       state.streams[stream] = emptyStream();
-      await storage.write(state, replaceRecords);
+      await storage.write(state);
     }
     return leased;
   } catch (error) {

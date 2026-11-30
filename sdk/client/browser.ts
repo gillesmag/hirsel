@@ -19,6 +19,23 @@ export const defaultClock: Clock = {
   set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id as ReturnType<typeof setTimeout>),
 };
 
+const immediate = (globalThis as {setImmediate?: (fn: () => void) => void}).setImmediate;
+const turnQueue: Array<() => void> = [];
+let turnPort: MessagePort | undefined;
+
+export function afterTurn(fn: () => void): void {
+  if (immediate) { immediate(fn); return; }
+  if (!turnPort) {
+    const {port1, port2} = new MessageChannel();
+    port1.onmessage = () => {
+      for (const run of turnQueue.splice(0)) run();
+    };
+    turnPort = port2;
+  }
+  if (turnQueue.length === 0) turnPort.postMessage(0);
+  turnQueue.push(fn);
+}
+
 export function listenForBrowserWake(wake: () => void): (() => void) | undefined {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const page = document;

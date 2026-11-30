@@ -1,23 +1,20 @@
 import { ClientError } from './client-api.js';
-import { sameWant } from './bindings.js';
-export { copyWant, sameWant } from './bindings.js';
-import { CorruptState, fresh, intact, leaseStreams, maxU64, recover, replaceRecords } from './persistence.js';
-import { callHeader, callItemBytes, callsMax, localItemBytes } from './credit.js';
+import { CorruptState, fresh, intact, leaseStreams, maxU64, recover, streamHex } from './persistence.js';
+import { callBytes, callHeader, callItemBytes, callsMax, localItemBytes } from './credit.js';
+import { intentBytes } from './publication-driver.js';
 export function rejectLaneCall(lane, error) {
     const call = lane.call;
     lane.call = undefined;
     call?.reject(error);
 }
-export function resolveBinding(wants, kinds, want) {
-    const slot = wants.findIndex(w => sameWant(w, want));
-    const kind = kinds[slot];
-    if (kind !== undefined)
-        return { slot, kind };
+export function indexBindings(findWant, kinds) {
+    const bindings = kinds.map((kind, slot) => ({ slot, kind }));
+    return (want) => bindings[findWant(want) ?? -1];
 }
-export async function loadLanes(options, wants, kinds, leased) {
+export async function loadLanes(options, bindingFor, leased) {
     let state, reset = false;
     try {
-        state = await options.storage.read(replaceRecords);
+        state = await options.storage.read();
     }
     catch (error) {
         if (!(error instanceof CorruptState))
@@ -31,18 +28,18 @@ export async function loadLanes(options, wants, kinds, leased) {
     leased.push(...await leaseStreams(options.storage, state));
     if (leased.length === 0)
         throw new ClientError('StreamLeaseUnavailable');
-    const { changed, lanes } = recoverLanes(state, leased, wants, kinds, () => options.onRecovered?.({ tag: 'LocallyUnknown' }));
+    const { changed, lanes } = recoverLanes(state, leased, bindingFor, () => options.onRecovered?.({ tag: 'LocallyUnknown' }));
     if (changed)
-        await options.storage.write(state, replaceRecords);
+        await options.storage.write(state);
     if (reset)
         options.onRecovered?.({ tag: 'LocallyUnknown' });
     return { state, lanes };
 }
-function recoverLanes(state, leased, wants, kinds, onLost) {
+function recoverLanes(state, leased, bindingFor, onLost) {
     let changed = false;
     const lanes = leased.map(([stream, lease]) => {
         const pending = state.streams[stream].pending;
-        const binding = pending && !pending.http ? resolveBinding(wants, kinds, pending.want) : undefined;
+        const binding = pending && !pending.http ? bindingFor(pending.want) : undefined;
         changed = recover(state, stream, binding?.kind === 'granted', onLost) || changed;
         return [stream, lease, state.streams[stream].pending ? binding : undefined];
     });
@@ -94,10 +91,9 @@ export function callDemand(lanes, local, queue) {
     }
     return { calls: Math.min(calls, callsMax), byte_count: BigInt(bytes), head_bytes: head };
 }
-export function takeCalls(calls, window) {
+export function takeCalls(calls, window, count, bytes) {
     const room = window.available();
     const stored = [], local = [];
-    let count = 0, bytes = 0;
     for (const call of calls) {
         if (call.http) {
             stored.push(call);
@@ -113,13 +109,33 @@ export function takeCalls(calls, window) {
     }
     return { stored, local };
 }
+export function takeRecovery(lanes, window, phase) {
+    const ready = [], room = window.available();
+    let count = 0, bytes = 0;
+    for (const lane of lanes) {
+        const pending = lane.record.pending;
+        if (!pending || lane.connectDenied || (phase.attempts.get(lane.id)?.attempt.tag ?? 'Idle') !== 'Idle')
+            continue;
+        if (!pending.http) {
+            const cost = callItemBytes(pending.args);
+            if (count === callsMax || BigInt(count + 1) > room.calls || BigInt(bytes + cost) > room.bytes ||
+                bytes + cost + callHeader > window.frameMax)
+                break;
+            count++;
+            bytes += cost;
+        }
+        ready.push(lane);
+    }
+    return { ready, count, bytes };
+}
+export function needsRemint({ id, sent, minter }, installation, now, age) {
+    return !!id && !sent && minter === installation && now - id.t > age;
+}
 export function buildCallFrame(window, calls, local) {
     const count = calls.length + local.length;
     if (count === 0)
         return;
-    const bytes = calls.reduce((sum, item) => sum + callItemBytes(item.arg), 0)
-        + local.reduce((sum, item) => sum + localItemBytes(item.arg), 0);
-    window.spend(count, bytes);
+    window.spend(count, callBytes(calls, local));
     return { tag: 'Call', values: [calls, local] };
 }
 export const deadlineRefused = { tag: 'Refused', value: { tag: 'Deadline' } };
@@ -137,35 +153,98 @@ export function armDeadline(clock, deadline, expire) {
     return () => { if (timer !== undefined)
         clock.clear(timer); };
 }
-export function waitingHttp(lanes, want, request) {
-    for (const lane of lanes) {
-        const { pending } = lane.record;
-        if (pending?.http && sameWant(pending.want, want) &&
-            pending.http.path === request.path && pending.http.body === request.body)
-            return lane;
+export function queueWaiter(clock, args, signal, deadlineMs, drop) {
+    let call;
+    const answer = new Promise((resolve, reject) => {
+        let cancelDeadline;
+        const cancel = () => drop(call, { error: signal.reason });
+        const done = () => {
+            cancelDeadline?.();
+            signal?.removeEventListener('abort', cancel);
+            call.timing?.settle();
+        };
+        call = { ...args, resolve: outcome => { done(); resolve(outcome); }, reject: error => { done(); reject(error); } };
+        signal?.addEventListener('abort', cancel, { once: true });
+        if (deadlineMs !== undefined) {
+            call.deadlineAt = clock.now() + deadlineMs;
+            cancelDeadline = armDeadline(clock, call.deadlineAt, () => drop(call, {}));
+        }
+    });
+    return [call, Object.assign(answer, { intent: args.intent })];
+}
+function httpKey(want, request) {
+    return JSON.stringify([want.args_fp.toString(), want.result_fp.toString(), Array.from(want.identity),
+        want.recovery.tag === 'Some' ? want.recovery.value.tag : null, request.path, request.body]);
+}
+export class HttpWaiters {
+    pending = new Map();
+    add(lane, record = lane.record) {
+        const pending = record.pending;
+        if (!pending?.http)
+            return;
+        const key = httpKey(pending.want, pending.http);
+        let lanes = this.pending.get(key);
+        if (!lanes)
+            this.pending.set(key, lanes = new Set());
+        lanes.add(lane);
+    }
+    remove(lane) {
+        const pending = lane.record.pending;
+        if (!pending?.http)
+            return;
+        const key = httpKey(pending.want, pending.http), lanes = this.pending.get(key);
+        lanes.delete(lane);
+        if (lanes.size === 0)
+            this.pending.delete(key);
+    }
+    replace(lane, record) {
+        if (lane.record.pending?.http !== record.pending?.http) {
+            this.remove(lane);
+            this.add(lane, record);
+        }
+        lane.record = record;
+    }
+    find(want, request) {
+        return this.pending.get(httpKey(want, request))?.values().next().value;
     }
 }
+export function owedRecoveries(lanes, scope) {
+    const owed = [];
+    if (!scope)
+        return owed;
+    for (const { record: { id, pending, retired } } of lanes) {
+        if (id && pending && !retired) {
+            owed.push({ scope, intent: intentBytes(pending.intent), position: { stream: id, p: pending.p } });
+        }
+    }
+    return owed;
+}
 // The lane whose in-flight WebSocket send this row answers.
-export const owner = (lanes, row) => [...lanes].find(({ record: { pending, id } }) => pending?.inflight && !pending.http && row.stream.t === id?.t && row.stream.n === id.n && row.p === pending.p);
+export function owner(lanes, row) {
+    const lane = lanes.get(streamHex(row.stream));
+    const pending = lane?.record.pending;
+    if (pending?.inflight && !pending.http && pending.p === row.p)
+        return lane;
+}
 // A new call at the stream's next position. It is untouched while only this installation has held its key.
 export const pendingFor = (record, call, installation) => ({
     p: record.next, intent: call.intent, order: call.order, want: call.want, args: call.args, slot: call.binding?.slot ?? 0, inflight: false,
     untouched: record.minter === installation, remintsLeft: 1, ...(call.http && { http: call.http }),
 });
-export function settle(state, { lane, advance, retire }) {
-    const { pending, ...record } = state.streams[lane.stream];
+export function settledRecord({ lane, advance, retire }) {
+    const { pending, ...record } = lane.record;
     const { p } = pending;
     if (advance && p !== maxU64)
         record.next = p + 1n;
     if (retire || (advance && p === maxU64))
         record.retired = true;
-    state.streams[lane.stream] = record;
+    return record;
 }
 export function inspectOutcomes(lanes, local, done, replies) {
-    const all = [...lanes], order = new Map();
+    const order = new Map();
     try {
         for (const [index, row] of done.entries()) {
-            const lane = owner(all, row);
+            const lane = owner(lanes, row);
             if (!lane)
                 continue;
             if (row.outcome.tag === 'InDoubt')
@@ -189,10 +268,9 @@ export function inspectOutcomes(lanes, local, done, replies) {
     }
 }
 export function storedAnswers(lanes, rows, deliveryVersion, seen = new Set()) {
-    const available = [...lanes];
     const complete = [];
     for (const row of rows) {
-        const lane = owner(available, row);
+        const lane = owner(lanes, row);
         if (!lane || seen.has(lane))
             continue;
         const { outcome } = row;

@@ -1,4 +1,4 @@
-import {copyWant, sameWant} from './bindings.js';
+import {copyWant, indexWants, type FindWant} from './bindings.js';
 import {Frame, type Want, type WindowWant} from './protocol/frame.js';
 import type {Option} from './protocol/codec.js';
 import type {
@@ -50,10 +50,11 @@ export interface KernelState {
   readonly ended: boolean;
   readonly order: bigint;
   readonly wants: Want[];
+  readonly findWant: FindWant;
   readonly demand: WindowWant;
   readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>;
   readonly nextWire: number;
-  readonly pending: ReadonlyMap<string, PendingIntent>;
+  readonly pending: ReadonlyMap<bigint | string, PendingIntent>;
   readonly pendingBytes: bigint;
 }
 
@@ -61,7 +62,8 @@ export function initialState(bindings: StepContext, capabilities: readonly Capab
   identity: Pick<Scope, 'place' | 'history'> = {place: new Uint8Array(), history: new Uint8Array()}): KernelState {
   return {bindings, identity, capabilities, phase: initialPhase, queue: [], held: new Map(), charged: zero,
     page: 0n, operation: 0n, operations: new Map(), ended: false,
-    order: 0n, wants, demand: {calls: 0, byte_count: 0n, head_bytes: 0}, handles: new Map(), nextWire: 0, pending: new Map(), pendingBytes: 0n, streams: []};
+    order: 0n, wants, findWant: indexWants(wants), demand: {calls: 0, byte_count: 0n, head_bytes: 0},
+    handles: new Map(), nextWire: 0, pending: new Map(), pendingBytes: 0n, streams: []};
 }
 
 // These internal inputs carry results of domain validation and session bookkeeping.
@@ -72,10 +74,10 @@ export type KernelEvent =
   | {tag: 'Request'; request: DriverRequest}
   | {tag: 'Demand'; value: WindowWant}
   | {tag: 'RetireInstances'}
-  | {tag: 'IntentPhase'; intent: Uint8Array; phase: IntentPhase}
+  | {tag: 'IntentPhases'; updates: readonly {intent: bigint; phase: IntentPhase}[]}
   | {tag: 'Restore'; intent: PendingIntent}
-  | {tag: 'Offer'; unit: Publication; frame?: Frame}
-  | {tag: 'Overflow'; required: Budget};
+  | {tag: 'Offer'; unit: Publication; frame?: Frame; owed?: RecoveryIdentity[]}
+  | {tag: 'Overflow'; required: Budget; owed?: RecoveryIdentity[]};
 
 export type SessionAction = (Action & {readonly effect?: StepEffect}) | {tag: 'ReadWelcomeClock'; effect: StepEffect};
 
@@ -185,6 +187,14 @@ export function frameCost(frame: Frame): Budget {
   if (frame.tag === 'Batch') {
     const [, groups, done, local] = frame.values;
     work = done.length + local.length;
+    if (groups.length === 0 && local.length === 0) {
+      let bytes = 24;
+      for (const {outcome} of done) {
+        if (outcome.tag !== 'Returned') { bytes = 0; break; }
+        bytes += 32 + outcome.value.byteLength;
+      }
+      if (bytes !== 0) return {bytes: BigInt(bytes), work: BigInt(work)};
+    }
     for (const group of groups) {
       work += 1 + group.values[2].length;
       if (group.tag === 'Delta') work += group.values[3].length;
@@ -211,7 +221,11 @@ function owedRecoveries(state: KernelState): RecoveryIdentity[] {
   }) : [];
 }
 
-const intentKey = (intent: Uint8Array) => Array.from(intent, byte => byte.toString(16).padStart(2, '0')).join('');
+function intentKey(intent: Uint8Array): bigint | string {
+  if (intent.byteLength !== 16) return Array.from(intent, byte => byte.toString(16).padStart(2, '0')).join('');
+  const view = new DataView(intent.buffer, intent.byteOffset, 16);
+  return (view.getBigUint64(0) << 64n) | view.getBigUint64(8);
+}
 const intentBytes = (entry: PendingIntent) => BigInt(entry.intent.byteLength + entry.entry.identity.byteLength + entry.arguments.byteLength);
 
 export function pendingIntents(state: KernelState, includeArguments: boolean) {
@@ -234,21 +248,21 @@ function enqueueIntent(state: KernelState, intent: PendingIntent): Transition {
   return result({...state, order: intent.order > state.order ? intent.order : state.order,
     pending: new Map(state.pending).set(key, intent), pendingBytes: bytes});
 }
-function capacityEnd(state: KernelState, required: Budget): Transition {
+function capacityEnd(state: KernelState, required: Budget, owed?: RecoveryIdentity[]): Transition {
   if (!state.open || state.ended) return result(state);
   const {hard, reserve} = state.open;
-  const reason: EndReason = {tag: 'Capacity', value: {required, hard, owed: owedRecoveries(state)}};
+  const reason: EndReason = {tag: 'Capacity', value: {required, hard, owed: owed ?? owedRecoveries(state)}};
   const end: Head = {unit: {tag: 'Ended', value: {reason, fates: []}}, cost: reserve};
   return result({...state, ended: true, queue: [...state.queue, end], charged: add(state.charged, reserve)},
     [], [], none, some(reason));
 }
 
-function offer(state: KernelState, {unit, frame}: Extract<KernelEvent, {tag: 'Offer'}>): Transition {
+function offer(state: KernelState, {unit, frame, owed}: Extract<KernelEvent, {tag: 'Offer'}>): Transition {
   if (!state.open || state.ended) return result(state);
   const cost = frame ? frameCost(frame) : {bytes: 0n, work: BigInt(unit.tag === 'Room' ? 0 : unit.value.fates.length)};
   const {hard, reserve} = state.open;
   const capacity = subtract(hard, reserve);
-  if (!fits(cost, capacity)) return capacityEnd(state, cost);
+  if (!fits(cost, capacity)) return capacityEnd(state, cost, owed);
   const charged = add(state.charged, cost);
   if (!fits(charged, capacity)) return result(state, [], [], some({tag: 'NeedBudget', value: cost}));
   return result({...state, queue: [...state.queue, {unit, cost}], charged});
@@ -278,8 +292,8 @@ function retireInstances(state: KernelState): KernelState {
 }
 
 function subscribe(state: KernelState, handle: number, want: Want, args: Uint8Array): Transition {
-  const slot = state.wants.findIndex(entry => sameWant(entry, want)), prior = state.handles.get(handle);
-  if (slot < 0 || (prior && prior.slot !== slot)) return result(state, [], [], none, some({tag: 'Malformed'}));
+  const slot = state.findWant(want), prior = state.handles.get(handle);
+  if (slot === undefined || (prior && prior.slot !== slot)) return result(state, [], [], none, some({tag: 'Malformed'}));
   if (prior?.id !== undefined) return result(state);
   const handles = new Map(state.handles);
   const record = prior ?? {slot, args: args.slice()};
@@ -297,11 +311,15 @@ export function step(state: KernelState, input: KernelEvent): Transition {
     case 'Demand': return result({...state, demand: input.value});
     case 'RetireInstances': return result(retireInstances(state));
     case 'Offer': return offer(state, input);
-    case 'Overflow': return capacityEnd(state, input.required);
+    case 'Overflow': return capacityEnd(state, input.required, input.owed);
     case 'Restore': return enqueueIntent(state, input.intent);
-    case 'IntentPhase': {
-      const key = intentKey(input.intent), intent = state.pending.get(key);
-      return intent ? result({...state, pending: new Map(state.pending).set(key, {...intent, phase: input.phase})}) : result(state);
+    case 'IntentPhases': {
+      const pending = new Map(state.pending);
+      for (const {intent, phase} of input.updates) {
+        const prior = pending.get(intent);
+        if (prior) pending.set(intent, {...prior, phase});
+      }
+      return result({...state, pending});
     }
     case 'Completed': return finish(state, ...input.values);
     case 'LeaseLost':

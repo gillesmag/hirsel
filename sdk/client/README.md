@@ -27,6 +27,13 @@ const stop = client.observe(unit => console.log(unit));
 `@hirsel/client/durable/node` for a private local state directory. Processes
 sharing a Node state directory must share a PID namespace.
 
+Custom storage drivers hold the installation lock across directory changes and
+implement `patch(scope, streams)` as one atomic update of the supplied lease
+records. Return false if the installation generation or record ownership has
+changed. Commit the pending position before sending it and its successor before
+resolving the call. Browser storage uses IndexedDB version 2 with one entry per
+lease. Opening a version 1 database returns an unsupported-version error.
+
 Use a stable credential to recover work after a disconnect. The driver
 supplies the credential before Hello and refreshes it once after a credential
 refusal. A principal change clears the previous principal's images. Pending
