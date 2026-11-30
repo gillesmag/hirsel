@@ -31,14 +31,20 @@ struct Attempt {
 
 impl Dev {
     fn record(&mut self) -> (u64, Value) {
-        let mut line = String::new();
-        assert_ne!(
-            self.output.read_line(&mut line).unwrap(),
-            0,
-            "dev stream ended"
-        );
-        let observed = monotonic_ns().unwrap();
-        (observed, serde_json::from_str(&line).unwrap())
+        loop {
+            let mut line = String::new();
+            assert_ne!(
+                self.output.read_line(&mut line).unwrap(),
+                0,
+                "dev stream ended"
+            );
+            let observed = monotonic_ns().unwrap();
+            let record: Value = serde_json::from_str(&line).unwrap();
+            // The first Serving generation announces each bound service once.
+            if record["kind"] != "address" {
+                return (observed, record);
+            }
+        }
     }
 
     fn attempt(&mut self, run: &Run, start: u64, expected: &str) -> Attempt {
