@@ -860,3 +860,233 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     }
     close(take reopened)
 }
+
+// Flips the last payload byte of the first frame of pack `seq`, as rot or a
+// lost write would leave it, and returns the frame's stamp.
+fn repair_damage_first_frame(path: Dir, seq: u64) -> Result[u64, Error] waits {
+    let name = failure_result_from_rep(manifest.paged_pack_path(seq))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(path, name, 67108864))?
+    let end = 72 + 16 + format.read_le(raw, 76, 4)
+    raw[end - 1] = raw[end - 1] ^ 1u8
+    failure_result_from_rep(manifest.disk_write_synced(path, name, raw))?
+    Ok(format.read_le(raw, 96, 8))
+}
+
+// The first listed data pack, and the sum of every listed pack's file size.
+fn repair_listing(db: Db, path: Dir) -> Result[(u64, u64), Error] waits {
+    let mut first: Option[u64] = None
+    let mut listed: List[u64] = list.new()
+    let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
+    while let Some((seq, pack)) = std.omap.next(mut cursor) {
+        list.push(mut listed, seq)
+        if pack.class == 0 && first == None {
+            first = Some(seq)
+        }
+    }
+    let mut total = 0u64
+    for seq in listed {
+        total += list.len(failure_result_from_rep(manifest.disk_read_paged_file(path,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?, 67108864))?)
+    }
+    let Some(a) = first else {
+        return Error(MigrationFault)
+    }
+    Ok((a, total))
+}
+
+fn repair_listed(db: Db, seq: u64) -> bool {
+    match manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) {
+        Some(_) => true,
+        None => false
+    }
+}
+
+fn repair_rows_are(db: Db, t: Table[u64, u64], rows: u64, add: u64) -> Result[bool, Error] waits {
+    let r = result.unwrap(reader(db, 0u64))
+    let s = snapshot(db)
+    for k in 0u64 .. rows {
+        if get(r, s, t, k)? != Some(k + add) {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+// §11.17 bug law, first half: damage a scrub round finds is gone after that
+// round's cut. Pack A's first frame is damaged on disk while its page stays
+// resident. A reopen names A before the repairing cut; after it, A is not
+// listed, a second tour is clean over every listed byte, the rows keep their
+// hand-written values and the reopen succeeds.
+@test
+fn disk_test_scrub_repairs_from_resident(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    let _ = checkpoint(mut db)?
+    let (a, _) = repair_listing(db, path)?
+    let a_name = failure_result_from_rep(manifest.paged_pack_path(a))?
+    let _ = repair_damage_first_frame(path, a)?
+    match open_read_only_funded(path, c, options) {
+        Error(Corrupt(fault)) if fault.file == a_name => (),
+        _ => fail("before repair, a reopen must refuse naming the damaged pack"),
+    }
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut tour, 4096, mut faults)?
+    drop(take tour)
+    if list.len(faults) != 1 || faults[0u64].file != a_name {
+        fail("the tour must report exactly the damaged pack")
+    }
+    if repair_status(mut db).damaged != 1 {
+        fail("the reported pack must be in the damage set")
+    }
+    let Some(_) = scrub_repair(mut db)? else {
+        fail("a damaged listed Memory pack must run the repairing cut")
+    }
+    let status = repair_status(mut db)
+    if repair_listed(db, a) || status.damaged != 0 || status.repaired != 1 {
+        fail("the repairing cut must move the damaged pack out of the listing")
+    }
+    if let Some(_) = scrub_repair(mut db)? {
+        fail("with nothing damaged there is nothing to cut")
+    }
+    let (_, total) = repair_listing(db, path)?
+    let mut clean: List[Fault] = list.new()
+    let mut second = begin_scrub(mut db)?
+    if scrub_to_end(mut second, 4096, mut clean)? != total || list.len(clean) != 0 {
+        fail("after repair a tour must read every listed byte clean")
+    }
+    drop(take second)
+    if !repair_rows_are(db, t, 2000, 0)? {
+        fail("repair changed a row")
+    }
+    close(take db)?
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if !repair_rows_are(reopened, back, 2000, 0)? {
+        fail("the repaired store reopened with a wrong row")
+    }
+    close(take reopened)
+}
+
+// §11.17 bug law, second half: no frame the store freed or superseded comes
+// back. A tour reports pack A; then a commit deletes the first half of the
+// rows and overwrites the rest. After the cut that follows, the deleted rows
+// stay absent, the overwritten ones read their new values, A is gone, and the
+// listed frames are exactly those of an undamaged twin that ran the same
+// operations with an ordinary cut: relocation keeps stamps, so any extra
+// stamp is a frame that came back. A is the first data pack the twin's cut
+// retires, so the commit supersedes every frame it held. In the variant an
+// ordinary cut runs first and retires A, and repair then has nothing to cut.
+@test
+fn disk_test_scrub_repair_no_resurrection(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let (reference, a) = repair_after_supersede(d, c, r, tasks, None, false)?
+    for retired_first in [false, true] {
+        let (listed, _) = repair_after_supersede(d, c, r, tasks, Some(a), retired_first)?
+        if listed != reference {
+            fail("the repaired store lists a frame its undamaged twin does not")
+        }
+    }
+    Ok(())
+}
+
+fn repair_after_supersede(d: Dir, c: Clock, r: Random, tasks: Tasks, target: Option[u64],
+    retired_first: bool) -> Result[(List[u64], u64), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    let _ = checkpoint(mut db)?
+    let mut data: List[u64] = list.new()
+    {
+        let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+            Unbounded, Unbounded)
+        while let Some((seq, pack)) = std.omap.next(mut cursor) {
+            if pack.class == 0 {
+                list.push(mut data, seq)
+            }
+        }
+    }
+    let damage = match target {
+        Some(a) => {
+            let _ = repair_damage_first_frame(path, a)?
+            true
+        },
+        None => false,
+    }
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut tour, 4096, mut faults)?
+    drop(take tour)
+    if list.len(faults) != (if damage { 1u64 } else { 0u64 }) {
+        fail("the tour must report exactly the damaged pack")
+    }
+    let out = run(mut db, None, copy_env(t), fn(mut tx, rows) -> Result[(), Error] {
+        for k in 0u64 .. 1000 {
+            let _ = delete(mut tx, rows, k)?
+        }
+        for k in 1000u64 .. 2000 {
+            put(mut tx, rows, k, k + 7)?
+        }
+        Ok(())
+    })?
+    let Committed(_) = out else {
+        fail("the superseding commit must commit")
+    }
+    if !damage || retired_first {
+        let _ = checkpoint(mut db)?
+        if let Some(_) = scrub_repair(mut db)? {
+            fail("a damaged pack an ordinary cut retired must leave nothing to repair")
+        }
+    } else {
+        let Some(_) = scrub_repair(mut db)? else {
+            fail("a listed damaged pack must run the repairing cut")
+        }
+    }
+    let mut chosen: Option[u64] = None
+    for seq in data {
+        if chosen == None && !repair_listed(db, seq) {
+            chosen = Some(seq)
+        }
+    }
+    let Some(a) = chosen else {
+        fail("the superseding commit must retire a data pack")
+    }
+    if let Some(damaged) = target {
+        if damaged != a || repair_status(mut db).damaged != 0 {
+            fail("the superseded damaged pack must leave the listing and the set")
+        }
+    }
+    let mut listed: List[u64] = list.new()
+    {
+        let mut frames = std.omap.range(manifest.pack_locations(disk_state(db).packs).frames.values,
+            Unbounded, Unbounded)
+        while let Some((stamp, _)) = std.omap.next(mut frames) {
+            list.push(mut listed, stamp)
+        }
+        let reads = result.unwrap(reader(db, 0u64))
+        let s = snapshot(db)
+        for k in 0u64 .. 1000 {
+            if get(reads, s, t, k)? != None {
+                fail("a deleted row came back")
+            }
+        }
+        for k in 1000u64 .. 2000 {
+            if get(reads, s, t, k)? != Some(k + 7) {
+                fail("an overwritten row reads its old value")
+            }
+        }
+    }
+    close(take db)?
+    Ok((take listed, a))
+}

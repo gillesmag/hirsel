@@ -179,18 +179,18 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         fail("scrub fixture row did not commit")
     }
     let _ = store.checkpoint(mut db)?
-    let mut damaged: Option[(String, Bytes)] = None
+    let mut damaged: Option[String] = None
     for entry in result.unwrap(std.dir.list(dir, None)) {
         if string.starts_with(entry.name, "p-") {
             let raw = result.unwrap(std.file.read_bounded(dir, entry.name, 1048576))
-            let mut damaged_bytes: Bytes = clone(raw)
+            let mut damaged_bytes: Bytes = take raw
             damaged_bytes[80] = damaged_bytes[80] ^ 1u8
             result.unwrap(std.file.write(dir, entry.name, damaged_bytes))
-            damaged = Some((clone(entry.name), take raw))
+            damaged = Some(clone(entry.name))
             break
         }
     }
-    let Some((take pack, take original)) = take damaged else {
+    let Some(take pack) = take damaged else {
         fail("scrub fixture has no sealed pack")
     }
     let (out, _from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
@@ -289,6 +289,10 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         hd.upkeep.scrub_faults != 1 {
         fail("the default order must scrub before Verify")
     }
+    let status = store.repair_status(mut hd.db)
+    if status.damaged != 0 || status.repaired != 1 {
+        fail("the faulting idle tour must repair the damaged pack from the resident copy")
+    }
     let reversed = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Verify, Scrub]), rest_ms: Some(7), scrub_bytes: Some(1))))))",
         0))
@@ -306,11 +310,10 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
                 fail("an eligible one-byte scrub step made no progress")
             }
         }
-        if hd.upkeep.scrub_faults != 1 {
-            fail("enabled idle tour must report the damaged frame exactly once")
+        if hd.upkeep.scrub_faults != 0 {
+            fail("a tour after the repairing cut must find no damage")
         }
         if count == 1 {
-            result.unwrap(std.file.write(dir, pack, original))
             clock.set_wall(mut wall, max - 1)
             if advance_maintenance(mut hd)? || hd.upkeep.walks != 1 {
                 fail("a finished job ran during its configured rest")

@@ -759,7 +759,7 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error]
         draft.holders)))?
     let cut_plan = plan_page_cut(base, participants.holders, manifest.empty_paged_lists(),
         manifest.no_cut_queue(), manifest.empty_lineage(), None, 1, 65536, map.new(), None,
-        mut next_stamp)?
+        map.new(), mut next_stamp)?
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
         cut_manifest_size(draft, NoHolderChange), 65536))?
     let (take layout, take packed) = failure_result_from_rep(object_writer.history_write_page_cut(

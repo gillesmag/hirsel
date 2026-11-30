@@ -282,6 +282,20 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
                     hd.upkeep.scrubbing = false
                 }
             }
+            // STORE-SPEC §11.17: a step that found damage runs the one cut
+            // that repairs it. A cut that fails leaves the damage for the
+            // next tour to find again.
+            if found != 0 {
+                match store.scrub_repair(mut hd.db) {
+                    Ok(Some(ticket)) => {
+                        hd.last = Some(ticket)
+                        close_group(mut hd)?
+                    },
+                    Ok(None) => (),
+                    Error(Poisoned(e)) => return Error(Poisoned(e)),
+                    Error(_) => (),
+                }
+            }
             Ok(true)
         },
         Error(Poisoned(e)) => Error(Poisoned(e)),

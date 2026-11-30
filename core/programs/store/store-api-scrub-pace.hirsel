@@ -315,6 +315,10 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
     if let Some(_) = report_next {
         pacer.tour = Some(take tour)
         pacer.next_due_ms = int.saturating_add(now_ms, debit_ms)
+        // §11.17: a step that found damage runs the one repairing cut.
+        if found != 0 {
+            let _ = scrub_repair(mut db)?
+        }
         return Ok(ScrubStepResult(stepped: true, completed: None, faults: take report_faults,
             status: scrub_pacer_status(pacer, now_ms)))
     }
@@ -332,6 +336,9 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
     let cycle_due = int.saturating_add(pacer.tour_started_ms, pacer.config.target_ms)
     let debit_due = int.saturating_add(now_ms, debit_ms)
     pacer.next_due_ms = order.max(cycle_due, debit_due)
+    if found != 0 {
+        let _ = scrub_repair(mut db)?
+    }
     Ok(ScrubStepResult(stepped: true, completed: Some(round), faults: take report_faults,
         status: scrub_pacer_status(pacer, now_ms)))
 }

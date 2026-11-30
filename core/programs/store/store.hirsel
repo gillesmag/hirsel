@@ -1613,14 +1613,25 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         Some(low) => low,
         None => journal.first_live(disk_state(db).retention),
     }
-    let attempt = prepare_page_cut(base.locations, mut next_stamp, scoped fn(marks: Map[u64, ()],
-        relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[PreparedDiskCut,
+    // The closure edits the disk state, so it reads its own copy of the
+    // damage set (§11.17), which is empty unless a tour found damage. Out of
+    // memory, the cut selects no damage and the set stays (U13).
+    let copied = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
+        Ok(clone(manifest.pack_damaged(disk_state(db).packs)))
+    })
+    let damaged: Map[u64, ()] = match take copied {
+        Ok(take set) => take set,
+        Error(Full(Allocation(_))) => map.new(),
+        Error(take problem) => return Error(take problem),
+    }
+    let attempt = prepare_page_cut(base.locations, damaged, mut next_stamp, scoped fn(marks: Map[u64,
+        ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[PreparedDiskCut,
         Error] waits {
         let cut_plan = {
             let installed = disk_state(db).packs
             plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
                 Some(manifest.pack_carried(installed)), staged.next_pack, pack_bytes, marks,
-                relocated, mut stamp)?
+                relocated, damaged, mut stamp)?
         }
         let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, order.max(
             manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?

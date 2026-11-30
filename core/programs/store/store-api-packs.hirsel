@@ -1,7 +1,7 @@
 fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.PagedLists,
     queue: manifest.CutQueue, rows: manifest.Lineage, carried: Option[View[List[u64]]],
-    first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]]) ->
-    Result[manifest.ListLayout, Error] {
+    first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]],
+    damaged: Map[u64, ()]) -> Result[manifest.ListLayout, Error] {
     let mut pack_root = arc.share(installed.packs)
     let data_retired = failure_result_from_rep(manifest.edit_pack_list(mut pack_root, known,
         queue.retiring, issued))?
@@ -16,7 +16,7 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
         3))?
     let moves = if let Some(observed) = relocated {
         let chosen = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
-            Ok(manifest.relocation_ancestors(known, manifest.moved_frames(known, true)))
+            Ok(manifest.relocation_ancestors(known, manifest.moved_frames(known, true, damaged)))
         })
         match take chosen {
             Ok(take marks) => {
@@ -68,8 +68,8 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
 fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
     installed: manifest.PagedLists, queue: manifest.CutQueue, rows: manifest.Lineage,
     carried: Option[View[List[u64]]], first_pack: u64, cap: u64, marks: Map[u64, ()],
-    relocated: Option[View[core.Log[bool]]], mut next_stamp: u64) -> Result[manifest.PagedCutLayout,
-    Error] {
+    relocated: Option[View[core.Log[bool]]], damaged: Map[u64, ()], mut next_stamp: u64) -> Result[
+    manifest.PagedCutLayout, Error] {
     let first_stamp = next_stamp
     let issued = disk_allocation(fn() -> Result[core.Cell[u64], Error] {
         Ok(cell.new(first_stamp))
@@ -87,7 +87,7 @@ fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
         let lists = plan_paged_lists(mut candidate, installed, queue, rows, carried,
-            data_pages.next_pack, cap, issued, relocated)?
+            data_pages.next_pack, cap, issued, relocated, damaged)?
         Ok(manifest.PagedCutLayout(locations: take candidate, blobs: take blobs,
             data_pages: take data_pages, lists: take lists))
     })
@@ -95,10 +95,10 @@ fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
     take proposed
 }
 
-fn prepare_page_cut[T](base: manifest.PageLocations, mut next_stamp: u64, attempt: scoped fn(Map[
-    u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T, Error] waits) -> Result[T,
-    Error] waits {
-    failure_result_from_rep(manifest.prepare_page_cut(base, mut next_stamp, scoped fn(marks: Map[
+fn prepare_page_cut[T](base: manifest.PageLocations, damaged: Map[u64, ()], mut next_stamp: u64,
+    attempt: scoped fn(Map[u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T,
+    Error] waits) -> Result[T, Error] waits {
+    failure_result_from_rep(manifest.prepare_page_cut(base, damaged, mut next_stamp, scoped fn(marks: Map[
         u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T,
         types.Failure] waits {
         failure_result_to_rep(attempt(marks, relocated, mut stamp))

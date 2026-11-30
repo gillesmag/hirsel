@@ -1,6 +1,7 @@
 // §11.17 scrub. A tour rereads the packs listed at one generation from disk,
-// apart from any resident page, and checks every frame envelope. It never
-// repairs and never writes.
+// apart from any resident page, and checks every frame envelope. A tour
+// never writes: it reports each damaged pack to the Db, and the next cut
+// relocates that pack's live frames from their resident bodies.
 // The packs a tour may still read. The Db keeps one share; the tour keeps the
 // other. A cut that finds its share unique drops it: the tour has ended.
 pub type ScrubLease: shareable + send {

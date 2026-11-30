@@ -2569,9 +2569,12 @@ pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], p
 pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
 pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
+pub type RepairStatus { damaged: u64, repaired: u64 }
+pub fn repair_status(mut db: Db) -> RepairStatus
+pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits
 ```
 
-Open checks every listed pack once. After that, the Store answers from resident pages, so damage to the on-disk copy stays hidden until the next open. A scrub rereads that copy while the Store stays open. An operator requests it and paces it. It is a diagnostic: it detects damage and does not repair it. Repair needs a separately verified copy. TigerBeetle's grid scrubber (`src/vsr/grid_scrubber.zig`) also bypasses the block cache and tracks blocks that a concurrent checkpoint releases.
+Open checks every listed pack once. After that, the Store answers from resident pages, so damage to the on-disk copy stays hidden until the next open. A scrub rereads that copy while the Store stays open. An operator requests it and paces it. A fault marks its pack damaged, and the next cut repairs the pack by writing its live frames into new packs from a verified copy (Repair, below). TigerBeetle's grid scrubber (`src/vsr/grid_scrubber.zig`) also bypasses the block cache and tracks blocks that a concurrent checkpoint releases.
 
 **Begin.** `begin_scrub(mut db)` captures the current generation: `generation` (the cut count), the listed pack inventory with each pack's class, frame count and payload bytes, the next stamp, and a share of the generation's frame records. The share is a persistent-index share, so capturing it copies nothing. The tour holds `Dir`. It reads files by name and uses no resident page body. Device mode requests an uncached descriptor for each pack and fills a single charged, 65,536-byte aligned chunk at an aligned file offset. A final short extent contains only the file bytes returned. `checked` counts the bytes examined by the verifier. `provenance` is `None` before the first pack opens, `Direct` for an all-device tour, or `BufferedFallback` once any pack's filesystem refuses uncached reads. Explicit buffered tours report `Buffered`. Manual and paced tours request device reads by default. Runner uses buffered reads for the idle slice that runs on its write-serving head. Other I/O errors propagate. A memory store returns `NotFound`, and a poisoned Db returns `Poisoned(e)`. Any number of tours may run at once, and each holds its own lease.
 
@@ -2597,6 +2600,15 @@ Open checks every listed pack once. After that, the Store answers from resident 
 - A required kind that the opener does not support is reported as `Kind(k)`.
 - Any other failure ends the step with that `Error`: `Io`, or `Full(Allocation(c))`.
 
+**Repair.** Scrub repairs by relocation. Neither a step nor a repair writes into a pack that exists.
+
+- **The damage set** is writer memory, not format: one entry per damaged pack. A step that reports a fault for a pack adds the pack. A Preview foreign pack is never added, because its bytes belong to the archive. A crash or `close` loses the set. The next tour, or the next open, finds the damage again.
+- **Damage selection.** At AP16 plan item 3, the cut selects every damaged pack of classes 0–2 that its candidate inventory lists with a live frame, whatever the pack's live ratio, alongside the ratio selection. A damaged pack that an installed cut no longer lists leaves the set, and nothing is written for it. A selected damaged pack is then an ordinary selected pack: M, the closure C, emission, S6, retirement and leases are AP16's, unchanged. The cut's own candidate decides which frames are live. The tour's captured generation decides nothing. U13 is unchanged: a cut that drops relocation for memory leaves the set as it was.
+- **Classes 0–2.** The cut encodes every frame of M ∪ C from its resident body, as every relocation does, and reads no pack. The resident body was checked at open or encoded by this writer, so it is the verified copy, and a Memory pack needs no other source.
+- **Driving the cut.** `scrub_repair(mut db)` runs one cut when a damaged pack of classes 0–2 is listed with a live frame, returns its ticket, and otherwise cuts nothing. A pacer step, or a Runner upkeep step, that reports a fault calls it. A manual tour's caller calls it or cuts. Repair makes no other cut and waits for none.
+- **What a repair leaves.** The damaged pack retires by the ordinary rule and its file is removed when its leases end. The new packs are written as any cut writes them and are not read back. The next tour checks them.
+- **Reporting.** `repair_status(mut db)` first takes what tours have reported, then gives `damaged` (packs in the set) and `repaired` (packs that left the set through a published cut since open). Nothing new is written to `SCRUB`: a repaired pack shows as a later round with no fault, and an unrepaired one as a fault in every round. `last_clean_ms` still advances only on a complete round with zero faults.
+
 **Scrub scope.**
 - Page body decode and the order of outgoing edges. Open checks them. A reachable frame whose bytes match its parent's pointer is the frame our writer placed there, and §2.8's host rule forbids guarding against our own writer.
 - The MANIFEST and journal segments. Open rereads them whole.
@@ -2611,6 +2623,9 @@ A later version may add these without a format change.
 - **Stale frame at its own place.** A frame resealed for pack C at 72, with its last byte changed, gives (C, 72, `Checksum`), from the pointer check alone.
 - **Clean control.** Before the damage, the same generation reads with no fault, and `checked` equals the sum of the listed packs' file sizes.
 - **A scrub racing compaction.** A tour is begun, then a cut retires every data pack it holds. Each held file still exists, and the tour finishes clean. After the tour is dropped, the next cut leaves exactly the still-listed packs on disk.
+- **Repair laws** (`store_scrub_laws.hirsel`):
+  - **Repaired from the resident copy** (`disk_test_scrub_repairs_from_resident`). One frame of data pack A is damaged at rest. Before the cut, a read-only open returns `Corrupt` naming A. A tour reports A, and `scrub_repair` publishes a cut. Then A is not listed, `repair_status` gives `damaged` 0 and `repaired` 1, a second tour reports no fault and `checked` equals the sum of the listed packs' file sizes, every row equals its hand-written value, and a reopen succeeds.
+  - **No resurrection** (`disk_test_scrub_repair_no_resurrection`). A tour reports A. Before the repairing cut, a commit deletes half the rows and overwrites the rest, superseding every frame of A. After the cut, the deleted rows are absent, the overwritten rows read their new values, A is not listed, and the listed frame stamps equal those of an undamaged twin that ran the same operations with an ordinary cut. With A retired by an ordinary cut before `scrub_repair`, it cuts nothing and the outcome is the same.
 
 ### 11.19 Read-only open and multi-unit shared capture
 
@@ -3153,6 +3168,8 @@ pub fn claim_of(db: Db) -> Result[Claim, Error]                                 
 
   So, under exclusion, a group whose `durable` returned before END was rewritten is shown, and `fresh` on log@1 equals what a §3.4 recovery would recover at that moment. The terminal fence waits out the excluded writer's last direct write before the read, and the sync makes a failed one's bytes durable. A cut-only change (a pin, an activation) is shown only after its directory entry is durable. A follower that cannot get exclusion has no freshness contract: its captures may be END-bounded, at most 64 groups behind a live writer. Its published state still never moves backwards on any branch.
 
+**Repair is an ordinary cut to a follower.** A scrub repair (§11.17) publishes a generation whose moved frames keep their stamps, so a follower applies it as it applies any relocating cut, and `changes` reports nothing. Until it publishes, a follower that needs a damaged object gets the same `Corrupt` as before (F12). A follower is not a repair source. On log@1 it reads the writer's own directory, and on objects@1 the writer's own bucket, so it holds no bytes the writer's resident pages and pager do not. No follower read operation exists and repair adds none.
+
 ### 12.6 Reclaim
 
 **The retained set and the floor are functions of the latest CHECKPOINT entry alone**:
@@ -3211,6 +3228,8 @@ This needs the provider contract (§12.2): with a non-linearizable head, two hol
 - Followers hold no lease and may restart (§12.5).
 
 **Reclaim dry-run and version-bound purge (CLOUD #7).** `reclaim_preview(mut db, max_items)` runs the same retention capture, lease and archive-hold protection and selectors (`history_dead_key`, `history_dead_upload`) with a private copy of the sweep cursor and zero erase/abort side effects. It returns a bounded `ReclaimList` (`Complete | Bounded(omitted)`) that distinguishes the single entry sweep page (`SweepEntry`) from live-range orphans (`LiveRangeEntry`), `ManifestObject`, `LocatorObject`, `PackObject` and `PendingUpload` (preserving duplicate upload keys with multiplicity), stamped with `RECLAIM_TOOL_VERSION`, `RECLAIM_FORMAT_VERSION` (`DISK_FORMAT`) and `StoreId`. `reclaim_purge(mut db, plan)` refuses before any I/O with `ToolVersionMismatch`, `FormatVersionMismatch` or `StoreMismatch` if any of those stamps differ, and otherwise rechecks every planned item against a fresh reclaim pass before erasing or aborting it, counting ineligible items in `PurgeReport.skipped`. Law: `bucket_test_m2_reclaim_preview_and_purge` (`store_reclaim_laws.hirsel`).
+
+**A repaired pack is reclaimed like any other.** Repair gives a damaged pack's live frames new places and retires the pack. It never rewrites, replaces or deletes the damaged file or object itself, so a name still never holds two contents. The rules above then erase the damaged pack exactly as they erase any retired pack. A tour's lease holds it until the tour ends.
 
 ### 12.7 Export, prepared install and standalone import
 

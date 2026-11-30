@@ -771,7 +771,7 @@ fn test_l68_cut_keeps_cold_inventory_out_of_memory_graph() -> Result[(), Error] 
     let mut ids = 101u64
     let mut cut_plan = plan_page_cut(base, holders, manifest.empty_paged_lists(),
         manifest.no_cut_queue(), manifest.empty_lineage(), None, 9, 1048576, map.new(), None,
-        mut ids)?
+        map.new(), mut ids)?
     if list.len(cut_plan.data_pages.frames) != 1 || list.len(cut_plan.blobs.frames) != 0 ||
         list.len(cut_plan.lists.removals) != 0 {
         fail("L68: a Memory cut tried to re-emit or retire a Tiered frame")
@@ -849,7 +849,7 @@ fn test_l68_installed_tiered_root_reopens(d: Dir) -> Result[(), Error] waits {
         held_roots))?
     let cut_plan = plan_page_cut(base, holders, manifest.empty_paged_lists(),
         manifest.no_cut_queue(), manifest.empty_lineage(), None, 9, 1048576, map.new(), None,
-        mut ids)?
+        map.new(), mut ids)?
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, 1048576,
         1048576))?
     let layout = failure_result_from_rep(manifest.write_page_cut(fixtures, store_key_to_rep(owner),

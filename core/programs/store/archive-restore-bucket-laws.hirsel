@@ -396,7 +396,7 @@ fn bucket_cut_locator_law(sim: BucketSim, tasks: Tasks) -> Result[(), Error] wai
     list.push(mut queue.retiring, 2u64)
     let mut stamp = 42u64
     let plan = plan_page_cut(base, holders.holders, manifest.empty_paged_lists(), queue,
-        manifest.empty_lineage(), None, 3, 65536, map.new(), None, mut stamp)?
+        manifest.empty_lineage(), None, 3, 65536, map.new(), None, map.new(), mut stamp)?
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(plan, cut_manifest_size(
         db, NoHolderChange), 65536))?
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?

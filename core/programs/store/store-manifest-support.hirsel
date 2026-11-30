@@ -525,13 +525,20 @@ pub opaque type PackDiskState: send {
     carried: List[u64],
     deferred: Option[u64],
     forked: List[LineageFork],
-    scrubs: List[Arc[ScrubLease]]
+    scrubs: List[Arc[ScrubLease]],
+    // §11.17 repair. Each tour sends the sequence of a pack it found damaged
+    // on its own feed; a cut drains the feeds into `damaged` first. A pack
+    // leaves `damaged` when an installed cut no longer lists it.
+    feeds: List[Receiver[u64]],
+    damaged: Map[u64, ()],
+    repaired: u64
 }
 
 pub fn genesis_pack_disk() -> PackDiskState {
     PackDiskState(origin: None, next_pack: 1, allocation_next: 1, direct: empty_direct_packs(),
         locations: new_page_locations(), lists: empty_paged_lists(), owners: map.new(),
-        carried: list.new(), deferred: None, forked: list.new(), scrubs: list.new())
+        carried: list.new(), deferred: None, forked: list.new(), scrubs: list.new(),
+        feeds: list.new(), damaged: map.new(), repaired: 0)
 }
 
 pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take lists: PagedLists,
@@ -539,7 +546,7 @@ pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take 
     PackDiskState(origin: m.origin, next_pack: m.next_pack, allocation_next: m.next_pack,
         direct: empty_direct_packs(), locations: take locations, lists: take lists,
         owners: take owners, carried: list.new(), deferred: None, forked: take forked,
-        scrubs: list.new())
+        scrubs: list.new(), feeds: list.new(), damaged: map.new(), repaired: 0)
 }
 
 pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
@@ -556,13 +563,35 @@ pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
     PackDiskState(origin: None, next_pack: layout.lists.run_packs.next_pack,
         allocation_next: layout.lists.run_packs.next_pack, direct: empty_direct_packs(),
         locations: take locations, lists: take installed_lists, owners: take owners,
-        carried: take carried, deferred: deferred, forked: list.new(), scrubs: list.new())
+        carried: take carried, deferred: deferred, forked: list.new(), scrubs: list.new(),
+        feeds: list.new(), damaged: map.new(), repaired: 0)
 }
 
 pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskState) {
     let mut installing = take candidate
     installing.origin = previous.origin
     installing.scrubs = replace(mut previous.scrubs, list.new())
+    installing.feeds = replace(mut previous.feeds, list.new())
+    installing.damaged = replace(mut previous.damaged, map.new())
+    installing.repaired = previous.repaired
+    // A damaged pack the installed cut no longer lists left through that
+    // cut: relocated, or retired by the ordinary rule.
+    // The set is a handful of packs, so a rescan per removal costs nothing
+    // and install allocates nothing.
+    loop {
+        let mut gone: Option[u64] = None
+        for (seq, _) in installing.damaged {
+            if let None = disk_index_get(installing.locations.packs, seq) {
+                gone = Some(seq)
+                break
+            }
+        }
+        let Some(seq) = gone else {
+            break
+        }
+        let _ = map.remove(mut installing.damaged, seq)
+        installing.repaired += 1
+    }
     previous = take installing
 }
 
@@ -602,15 +631,51 @@ pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork, take re
     list.push(mut state.forked, fork_row)
 }
 
-pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease]) -> Result[(),
-    types.Failure] {
+pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease],
+    take feed: Receiver[u64]) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut state.scrubs, 1))?
+    types.capacity(list.try_reserve(mut state.feeds, 1))?
     list.push(mut state.scrubs, take lease)
+    list.push(mut state.feeds, take feed)
     Ok(())
 }
 
+// Drops the leases of ended tours and moves every reported damaged pack into
+// the damage set. A pack it cannot make room for stays queued on its feed.
 pub fn prune_pack_scrubs(mut state: PackDiskState) {
     prune_scrubs(mut state.scrubs)
+    let mut slot = 0u64
+    while slot < list.len(state.feeds) {
+        let mut closed = false
+        loop {
+            if let Error(_) = map.try_reserve(mut state.damaged, 1) {
+                break
+            }
+            match channel.try_receive(state.feeds[slot]) {
+                Ok(seq) => {
+                    let _ = map.insert(mut state.damaged, seq, ())
+                },
+                Error(Empty) => break,
+                Error(Closed) => {
+                    closed = true
+                    break
+                },
+            }
+        }
+        if closed {
+            let _ = list.swap_remove(mut state.feeds, slot)
+        } else {
+            slot += 1
+        }
+    }
+}
+
+pub fn pack_damaged(state: PackDiskState) -> View[Map[u64, ()]] in state {
+    view state.damaged
+}
+
+pub fn pack_repaired(state: PackDiskState) -> u64 {
+    state.repaired
 }
 
 pub fn pack_locations(state: PackDiskState) -> View[PageLocations] in state {

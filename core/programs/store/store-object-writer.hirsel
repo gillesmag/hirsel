@@ -784,14 +784,15 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         Some(_) => true,
         None => false,
     }
-    let plan = prepare_page_cut(base.locations, mut next_stamp, scoped fn(marks: Map[u64, ()],
+    let plan = prepare_page_cut(base.locations, map.new(), mut next_stamp, scoped fn(marks: Map[u64,
+        ()],
         relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[(manifest.PackDiskState,
         pager.TieredCompaction, object_writer.PublishedCut, u64, u64, pages.TailBases, CutBanks,
         Option[CutPublication]), Error] waits {
         let cut_plan = {
             let installed = disk_state(db).packs
             plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
-                None, staged.next_pack, pack_bytes, marks, relocated, mut stamp)?
+                None, staged.next_pack, pack_bytes, marks, relocated, map.new(), mut stamp)?
         }
         let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, order.max(
             manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?

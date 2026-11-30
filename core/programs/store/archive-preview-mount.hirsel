@@ -61,7 +61,7 @@ fn preview_foundation_lists(source: pager.PreviewRead, foundation: Dir, scratch:
     let issued = cell.new(first_stamp)
     let lists = plan_paged_lists(mut locations, manifest.empty_paged_lists(),
         manifest.no_cut_queue(), manifest.empty_lineage(), None, first_pack, pack_bytes, issued,
-        None)?
+        None, map.new())?
     for plan in lists.run_packs.packs {
         let path = failure_result_from_rep(manifest.paged_pack_path(plan.seq))?
         let mut raw: Bytes = failure_result_from_rep(manifest.disk_read_buffer(plan.size))?

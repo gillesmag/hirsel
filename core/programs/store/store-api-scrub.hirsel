@@ -16,7 +16,11 @@ pub opaque type Scrub {
     // The generation's frame records: the pointer each reachable frame must
     // match. A persistent share, so taking it copies nothing.
     known: manifest.PageLocations,
-    lease: Arc[manifest.ScrubLease]
+    lease: Arc[manifest.ScrubLease],
+    // §11.17: each faulted pack's sequence, for the Db's damage set. One
+    // slot per listed pack, and a fault ends that pack's tour, so a send
+    // never finds the queue full.
+    damage: Sender[u64]
 }
 
 pub type ScrubMode: key + send = Device | Buffered
@@ -79,10 +83,13 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         }
     }
     let lease = arc.new(manifest.ScrubLease(objects: take objects, packs: take seqs))
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Result[(), Error] {
-        failure_result_from_rep(manifest.add_pack_scrub(mut state.packs, arc.share(lease)))
-    })?
     let remaining = list.len(packs)
+    let (damage, feed): (Sender[u64], Receiver[u64]) = channel.new(order.max(1u64, remaining))
+    write_disk(mut db.disk, take feed, scoped fn(mut state: DiskState, take queued: Receiver[u64]) ->
+        Result[(), Error] {
+        failure_result_from_rep(manifest.add_pack_scrub(mut state.packs, arc.share(lease),
+            take queued))
+    })?
     let preview: Option[pager.PreviewRead] = match disk_state(db).preview {
         Some(source) => Some(pager.share_preview(source)),
         None => None,
@@ -95,7 +102,61 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         preview: take preview, store: db.store, generation: db.accounting.checkpointed,
         next_stamp: next_stamp, packs: take packs, position: 0, remaining: remaining, mode: mode,
         provenance: None, at: 0, open: None, checked: 0, known: manifest.share_page_locations(
-        manifest.pack_locations(disk_state(db).packs)), lease: take lease))
+        manifest.pack_locations(disk_state(db).packs)), lease: take lease, damage: take damage))
+}
+
+// damaged counts the packs in the damage set. repaired counts the packs that
+// left it through a published cut since open (§11.17).
+pub type RepairStatus: send {
+    damaged: u64,
+    repaired: u64
+}
+
+// Moves what finished and running tours reported into the damage set first,
+// so the counts include every fault a step has returned.
+pub fn repair_status(mut db: Db) -> RepairStatus {
+    if !is_disk(db) {
+        return RepairStatus(damaged: 0, repaired: 0)
+    }
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        manifest.prune_pack_scrubs(mut state.packs)
+    })
+    let packs = disk_state(db).packs
+    RepairStatus(damaged: map.len(manifest.pack_damaged(packs)), repaired: manifest.pack_repaired(
+        packs))
+}
+
+// Runs the one cut that repairs (§11.17) when a damaged Memory pack is still
+// listed with a live frame, and returns its ticket. Otherwise it cuts nothing.
+// Pacer and Runner upkeep call it after a step that found a fault; a manual
+// tour's caller may call it or cut.
+pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
+    healthy(db)?
+    if !is_disk(db) {
+        return Ok(None)
+    }
+    if let None = disk_directory(disk_state(db)) {
+        return Ok(None)
+    }
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        manifest.prune_pack_scrubs(mut state.packs)
+    })
+    let mut due = false
+    {
+        let packs = disk_state(db).packs
+        for (seq, _) in manifest.pack_damaged(packs) {
+            if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(packs).packs, seq) {
+                if pack.class < 3 && pack.live != 0 {
+                    due = true
+                    break
+                }
+            }
+        }
+    }
+    if !due {
+        return Ok(None)
+    }
+    Ok(Some(checkpoint(mut db)?))
 }
 
 // Reads at least one frame, then stops once budget bytes are read this step.
@@ -108,6 +169,7 @@ pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wa
             Error(Corrupt(take fault)) => {
                 failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
                 list.push(mut faults, take fault)
+                scrub_mark_damaged(tour)
                 scrub_finish_pack(mut tour)?
             },
             Error(Unsupported(kind)) => {
@@ -115,6 +177,7 @@ pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wa
                     tour.packs[tour.position].seq))?
                 failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
                 list.push(mut faults, Fault(file: take path, offset: tour.at, why: Kind(kind)))
+                scrub_mark_damaged(tour)
                 scrub_finish_pack(mut tour)?
             },
             Error(Remote(NotFound)) => {
@@ -140,6 +203,19 @@ pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wa
     }
     Ok(ScrubReport(generation: tour.generation, checked: tour.checked, next: pending,
         provenance: tour.provenance, faults: take faults))
+}
+
+// A Preview foreign pack's bytes belong to the archive, so it is reported
+// and never marked. A closed feed means the Db is gone; nothing is left to
+// repair.
+fn scrub_mark_damaged(tour: Scrub) {
+    let seq = tour.packs[tour.position].seq
+    if let Some(pack) = manifest.disk_index_get(tour.known.packs, seq) {
+        if pack.foreign != None {
+            return
+        }
+    }
+    let _ = channel.try_send(tour.damage, seq)
 }
 
 fn scrub_finish_pack(mut tour: Scrub) -> Result[(), Error] waits {

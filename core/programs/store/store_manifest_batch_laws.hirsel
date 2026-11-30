@@ -114,7 +114,7 @@ fn test_manifest_settled_rows() -> Result[(), Error] {
                 take pack, manifest.pack_edge_charge)))?
         }
         let lists = plan_paged_lists(mut known, installed, queue, manifest.empty_lineage(), None,
-            1000 + cut * 100, 65536, issued, None)?
+            1000 + cut * 100, 65536, issued, None, map.new())?
         if lists.roots.deferred_next != next_free || lists.removals != retired {
             fail("manifest sequence or retirements differ")
         }
@@ -138,7 +138,7 @@ fn test_manifest_settled_rows() -> Result[(), Error] {
         }
     }
     let final_lists = plan_paged_lists(mut known, installed, cancelled, manifest.empty_lineage(),
-        None, 2000, 65536, issued, None)?
+        None, 2000, 65536, issued, None, map.new())?
     if final_lists.roots.deferred_next != next_free + 128 || cell.get(issued) != before || list.len(
         final_lists.run_packs.frames) != 0 {
         fail("born-and-drained queue rows consumed stamps or emitted class-2 pages")

@@ -78,7 +78,7 @@ fn check_paged_generation(d: Dir) -> Result[(), Error] waits {
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     let carried: List[u64] = list.new()
     let cut_plan = plan_page_cut(base, holders, installed, manifest.no_cut_queue(),
-        manifest.empty_lineage(), Some(view carried), 1, 512, map.new(), None, mut next_stamp)?
+        manifest.empty_lineage(), Some(view carried), 1, 512, map.new(), None, map.new(), mut next_stamp)?
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
         manifest.page_manifest_file_size(manifest.page_manifest_size(page_record),
         page_record.fence), manifest.page_manifest_file_size(manifest.MANIFEST_LIMIT, 1)))?
@@ -174,8 +174,8 @@ fn check_pack_membership_selection() -> Result[(), Error] {
     }
     let data = manifest.law_full_frame_selection(installed, false)
     let lists = manifest.law_full_frame_selection(installed, true)
-    if list.len(data) != 2 || list.len(lists) != 4 || manifest.moved_frames(installed, false) !=
-        data || manifest.moved_frames(installed, true) != lists {
+    if list.len(data) != 2 || list.len(lists) != 4 || manifest.moved_frames(installed, false, map.new()) !=
+        data || manifest.moved_frames(installed, true, map.new()) != lists {
         return Error(Foreign)
     }
     let mut candidate = manifest.share_page_locations(installed)
@@ -193,10 +193,10 @@ fn check_pack_membership_selection() -> Result[(), Error] {
         failure_result_from_rep(manifest.remove_page_source(mut candidate, stamp, HolderSource(0,
             stamp, 0)))?
     }
-    if manifest.moved_frames(candidate, false) != manifest.law_full_frame_selection(candidate,
-        false) || manifest.moved_frames(candidate, true) != manifest.law_full_frame_selection(
-        candidate, true) || manifest.moved_frames(installed, false) != data ||
-        manifest.moved_frames(installed, true) != lists || manifest.disk_index_len(
+    if manifest.moved_frames(candidate, false, map.new()) != manifest.law_full_frame_selection(candidate,
+        false) || manifest.moved_frames(candidate, true, map.new()) != manifest.law_full_frame_selection(
+        candidate, true) || manifest.moved_frames(installed, false, map.new()) != data ||
+        manifest.moved_frames(installed, true, map.new()) != lists || manifest.disk_index_len(
         candidate.members) != manifest.disk_index_len(candidate.frames) ||
         manifest.location_storage_charge(candidate) != manifest.scan_location_storage_charge(
         candidate) {
@@ -309,7 +309,7 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         let known = manifest.pack_locations(disk.packs)
         let old_stamp = format.read_le(original, 88, 8)
         if std.omap.get(known.members.values, (old_blob_pack, old_stamp)) == None ||
-            manifest.moved_frames(known, false) != manifest.law_full_frame_selection(known,
+            manifest.moved_frames(known, false, map.new()) != manifest.law_full_frame_selection(known,
             false) || manifest.disk_index_len(known.members) != manifest.disk_index_len(
             known.frames) {
             return Error(Foreign)
