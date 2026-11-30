@@ -178,6 +178,13 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::TapeExport => ("file", "local", "private export written", false),
             ReadContract::Inspect => ("file", "local", "saved plan read", false),
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
+            ReadContract::Check => ("workspace", "local", "package checked", false),
+            ReadContract::Fix => (
+                "workspace",
+                "local",
+                "fixes applied to a fixed point and package checked",
+                false,
+            ),
         };
         let mode = match contract {
             ReadContract::Upgrade
@@ -190,6 +197,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::TapeExport
             | ReadContract::DevStream
             | ReadContract::Execute
+            | ReadContract::Fix
             | ReadContract::Rehearsal => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement | ReadContract::Expiry => "plan",
@@ -207,6 +215,9 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         spec["result"] = json!({"type":"finite", "v":1, "contract":mode,
             "target_kind":target, "authority":authority, "completion":predicate,
             "receipt":receipt, "credential_bearing":false, "mutually_exclusive":excludes});
+        if matches!(contract, ReadContract::Check | ReadContract::Fix) {
+            spec["result"]["exit_codes"] = json!([0, 1, 2]);
+        }
         if matches!(contract, ReadContract::Upgrade) {
             spec["result"]["modes"] = json!({"--check":"read","--dry-run":"plan"});
         }

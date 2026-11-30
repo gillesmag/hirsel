@@ -93,7 +93,7 @@ Always run `hirsel explain primer` from your installed binary as the authority f
 
 - `hirsel explain primer` / `hirsel explain RULE` — language primer and compiler rules.
 - `hirsel inspect --core --interface` / `hirsel inspect --std --interface` — exact public signatures and parameter modes.
-- `hirsel check --json` / `hirsel audit --json` / `hirsel fmt .` — machine-readable diagnostics, authority graph, and formatting.
+- `hirsel check --json` / `hirsel fix` / `hirsel audit --json` / `hirsel fmt .` — machine-readable diagnostics, applying their safe fixes, authority graph, and formatting.
 - [hirsel.ai/llms.txt](https://hirsel.ai/llms.txt) · [hirsel.ai/llms-full.txt](https://hirsel.ai/llms-full.txt) · [skills/hirsel/SKILL.md](skills/hirsel/SKILL.md)
 
 ## Benchmarks

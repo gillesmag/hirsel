@@ -60,7 +60,7 @@ def main():
                     check = self.progress.run([str(compiler), 'check', '--libraries', str(ROOT / 'core'), '--json'],
                                               cwd=app, capture_output=True, text=True)
                     self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-                    self.assertTrue(json.loads(check.stdout)['accepted'])
+                    self.assertTrue(json.loads(check.stdout)['result']['accepted'])
                     test = self.progress.run([str(compiler), 'test', '--runtime', str(runtime),
                                               '--libraries', str(ROOT / 'core')],
                                              cwd=app, capture_output=True, text=True)
@@ -177,7 +177,7 @@ def main():
                 self.assertTrue(Path(environment['runtime']).is_file())
                 invoke(installed, 'core-product', '--store', str(work / 'other-products'))
                 invoke(installed, 'new', str(app))
-                product = json.loads(invoke(installed, 'check', str(app), '--json').stdout)
+                product = json.loads(invoke(installed, 'check', str(app), '--json').stdout)['result']
                 self.assertTrue(product['accepted'])
                 self.assertEqual(product['files'], 2)  # main.hirsel and tests.hirsel
                 self.assertEqual(product['diagnostics'], [])
@@ -194,7 +194,7 @@ def main():
                 self.assertEqual(Path(environment['installed_root']), moved)
                 self.assertTrue(Path(environment['runtime']).is_file())
                 self.assertTrue(environment['products']['std']['registered'])
-                self.assertTrue(json.loads(invoke(installed, 'check', str(app), '--json').stdout)['accepted'])
+                self.assertTrue(json.loads(invoke(installed, 'check', str(app), '--json').stdout)['result']['accepted'])
                 selection = moved / 'hirsel-core-toolchain.json'
                 previous = selection.read_bytes()
                 invoke(installed, 'std-product', '--install', str(moved), '--runtime', str(work / 'missing.a'),
@@ -271,7 +271,7 @@ def main():
 
                 limit = ['--set', 'build.root_limit=67108864']
                 invoke('fmt', '--check', str(app))
-                self.assertTrue(json.loads(invoke('check', str(app), '--json').stdout)['accepted'])
+                self.assertTrue(json.loads(invoke('check', str(app), '--json').stdout)['result']['accepted'])
                 for engine in ['cranelift', 'llvm']:
                     for profile in [[], ['--release']]:
                         flags = ['--backend', engine, *profile, *limit]
@@ -555,7 +555,7 @@ def main():
                 checked = self.progress.run([str(compiler), 'check', '--json'], cwd=app,
                                             capture_output=True, text=True)
                 self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
-                diagnostics = json.loads(checked.stdout)['diagnostics']
+                diagnostics = json.loads(checked.stdout)['result']['diagnostics']
                 self.assertTrue(any(row['primary']['module'] == 'tests.hirsel'
                                     and row['rule'] == 'LANG-11' for row in diagnostics),
                                 diagnostics)
@@ -721,7 +721,7 @@ def main():
                 result = self.progress.run([str(compiler), 'check', str(app), '--libraries', str(libraries),
                                          '--store', str(work / 'bad-source'), '--json'],
                                         cwd=ROOT, capture_output=True, text=True)
-                product = json.loads(result.stdout)
+                product = json.loads(result.stdout)['result']
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(product['accepted'])
                 self.assertTrue(any(d['rule'] == 'LANG-11' and d['primary']['module'] == 'std@1/user_refused'

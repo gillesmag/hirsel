@@ -192,6 +192,8 @@ def main():
             if side == 'hirsel':
                 try:
                     product = json.loads((directory / 'stdout').read_text())
+                    if stage == 'check':
+                        product = product['result']
                     if not product.get('accepted') or stage != 'check' and not product.get('native'):
                         row['status'] = 'refused-or-incomplete'
                         row['cause'] = product.get('stopped') or product.get('diagnostics') or product.get('incomplete')

@@ -392,7 +392,7 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, en
                    '--store', str(scratch / 'check-store'), '--json'], capture_output=True)
     if checked.returncode != 1:
         return f'{stem} refusal check exited {checked.returncode}: {checked.stdout!r} {checked.stderr!r}'
-    product = json.loads(checked.stdout)
+    product = json.loads(checked.stdout)['result']
     diagnostics = product['diagnostics']
     if (product['accepted'] or product['incomplete'] or product['resources'] or len(diagnostics) != len(expected)
             or not all(any(d['rule'] == rule and site in d['primary']['line_text'] and message in d['message']

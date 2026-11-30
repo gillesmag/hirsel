@@ -4,7 +4,7 @@ use super::navigation::range;
 use super::rename::{Edit, Edits};
 use super::snapshot::EditorSnapshot;
 use hirsel_core_driver::CheckProduct;
-use hirsel_core_driver::diagnostics::{Applicability, source_name};
+use hirsel_core_driver::diagnostics::{Applicability, apply, source_name};
 use hirsel_core_syntax::Span;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,28 +60,37 @@ pub(super) fn collect(
                 continue;
             }
             for fix in diagnostic.fixes {
-                let description = fix.signature.or_else(|| {
+                let description = fix.signature.clone().or_else(|| {
                     let [edit] = fix.edits.as_slice() else {
                         return None;
                     };
                     (!edit.text.is_empty() && !edit.text.contains('\n'))
                         .then(|| format!("{:?}", edit.text))
                 });
-                let mut edits = Edits::new();
-                let complete = fix.edits.into_iter().all(|edit| {
-                    let Some(target) = names.get(&edit.module).copied().flatten() else {
-                        return false;
-                    };
-                    if immutable.contains(&target.path) || !fits(&target.text.bytes, edit.span) {
-                        return false;
-                    }
-                    edits.entry(target.path.clone()).or_default().push(Edit {
-                        span: edit.span,
-                        text: edit.text,
-                    });
-                    true
-                });
-                if complete && !edits.is_empty() {
+                // The one applier resolves the fix: every edit's expected old text
+                // matches the file the editor shows, and no two edits overlap.
+                let Ok(files) = apply::resolve(&fix, |module| {
+                    let target = names
+                        .get(module)
+                        .copied()
+                        .flatten()
+                        .filter(|target| !immutable.contains(&target.path))
+                        .ok_or(apply::Reason::Unavailable)?;
+                    Ok((&target.path, target.text.bytes.as_ref()))
+                }) else {
+                    continue;
+                };
+                let edits: Edits = files
+                    .into_iter()
+                    .map(|(path, edits)| {
+                        let edits = edits.into_iter().map(|edit| Edit {
+                            span: edit.span,
+                            text: edit.text.clone(),
+                        });
+                        (path.clone(), edits.collect())
+                    })
+                    .collect();
+                if !edits.is_empty() {
                     offers.entry(origin.path.clone()).or_default().push(Offer {
                         primary,
                         code: diagnostic.rule.to_owned(),

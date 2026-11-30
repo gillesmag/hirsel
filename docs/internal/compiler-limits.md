@@ -29,8 +29,8 @@ with an exact primary site and a message carrying the measured amount and the li
 | front layout | the engine's 64-bit native size range | the field whose placement passes it |
 | instance collection | `NativeOptions.instance_limit` (65 536 in the CLI) | the definition of the instance past the limit |
 
-`check --json` and `build --json` carry them in a `resources` array of
-`{primary, message}`; stderr prints `resource <module> <start>..<end>: <message>`.
+`check --json` (in its document's `result`) and `build --json` carry them in a
+`resources` array of `{primary, message}`; stderr prints `resource <module> <start>..<end>: <message>`.
 The command exits **2**, as for an incomplete outcome; a rule refusal exits 1.
 "0 gaps" in census reports counts only unbuilt features: the instance limit is not a
 gap stop.

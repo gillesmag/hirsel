@@ -254,7 +254,7 @@ Hirsel is a new language—do not guess Rust, Zig, or Go syntax.
 
 ## Edit and verify loop
 
-1. Check with `hirsel check --json` (returns rule IDs, spans, causal sites, and machine-applicable `fixes`).
+1. Check with `hirsel check --json` (its `result.diagnostics` has rule IDs, spans, causal sites, and machine-applicable `fixes`); `hirsel fix` applies the `safe` ones and checks again.
 2. Read the exact rule with `hirsel explain <RULE>` (or `hirsel explain --list`); fix to the rule, not the message wording.
 3. Format with `hirsel fmt .`, test with `hirsel test`, and run with `hirsel run` (pass `--grant KIND` / `--dir PATH` for capabilities).
 

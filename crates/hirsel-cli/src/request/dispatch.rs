@@ -521,6 +521,7 @@ fn check_registry_member(
         None,
         None,
         None,
+        None,
     ) {
         Ok(Outcome::Exit(0)) => Ok(()),
         other => {
@@ -622,11 +623,26 @@ fn run_compiler(
     let profile = matches!(invocation.command.name, "prof run" | "prof replay")
         .then(|| crate::prof_command::Run::read(&mut invocation))
         .transpose()?;
+    // `hirsel fix` is a check request repeated around the applier's rounds.
+    let admit = (invocation.command.name == "fix").then(|| {
+        let mut admit = hirsel_core_driver::diagnostics::apply::Admit::default();
+        for option in invocation.options.extract_if(.., |option| {
+            matches!(option, Opt::FixMaybe | Opt::FixPlaceholder)
+        }) {
+            match option {
+                Opt::FixMaybe => admit.maybe = true,
+                _ => admit.placeholder = true,
+            }
+        }
+        admit
+    });
     let command = if invocation.command.name == "fleet sim" {
         if let Some(simulator) = launch::fleet_cli::prepare(&mut invocation)? {
             return conclude(Outcome::Launch(simulator));
         }
         "run"
+    } else if admit.is_some() {
+        "check"
     } else {
         invocation.command.name
     };
@@ -684,11 +700,43 @@ fn run_compiler(
         .filter(|_| !transport.is_offline());
     let remote =
         hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
-    let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
     let json = invocation.options.contains(&Opt::Json);
+    let name = invocation.command.name;
+    let store = |package_store, transport| {
+        hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport)
+    };
     let result = if matches!(command, "lock" | "fetch" | "pack") {
-        packages::run(invocation, store?, package_mode, package_out, remote)
+        let store = store(package_store, transport)?;
+        packages::run(invocation, store, package_mode, package_out, remote)
+    } else if let Some(admit) = admit {
+        let mut run = super::output::fix::Run::new(admit);
+        loop {
+            let round = hirsel_cli_args::Request {
+                command: invocation.command,
+                options: invocation.options.clone(),
+                positional: invocation.positional.clone(),
+                arguments: Vec::new(),
+            };
+            let store = store(package_store.clone(), transport.clone());
+            let outcome = run_compiler_request(
+                round,
+                command,
+                output_kind,
+                false,
+                None,
+                None,
+                PackageInput::Discover(package_mode, store),
+                remote.clone(),
+                None,
+                None,
+                Some(&mut run),
+            );
+            if outcome.is_err() || !std::mem::take(&mut run.again) {
+                break outcome;
+            }
+        }
     } else {
+        let store = store(package_store, transport);
         run_compiler_request(
             invocation,
             command,
@@ -700,6 +748,7 @@ fn run_compiler(
             remote,
             None,
             dev,
+            None,
         )
     };
     if json
@@ -708,9 +757,26 @@ fn run_compiler(
             error.downcast_ref::<hirsel_pkg::package_workspace::WorkspaceRootRefusal>()
     {
         use operator_cli::finite::{Envelope, Failure};
-        let mut env = Envelope::read(command);
+        let mut env = Envelope::read(name);
         env.result = serde_json::to_value(refusal)?;
         env.fail(Failure::input("package", refusal.to_string()));
+        return conclude(Outcome::Exit(env.render(true)));
+    }
+    // A check or fix request that could not be made still answers `--json`
+    // with its document.
+    if json
+        && matches!(name, "check" | "fix")
+        && let Err(error) = &result
+    {
+        use operator_cli::finite::{Envelope, Failure};
+        let mut env = Envelope::read(name);
+        if name == "fix" {
+            env.contract = "execute";
+        }
+        env.fail(Failure::input(
+            "request",
+            crate::toolchain::diagnostic(error.as_ref()),
+        ));
         return conclude(Outcome::Exit(env.render(true)));
     }
     result

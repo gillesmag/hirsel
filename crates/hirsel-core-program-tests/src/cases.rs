@@ -15,6 +15,7 @@ use std::{borrow::Cow, collections::HashMap};
 #[path = "../../../core/front/support/cases.rs"]
 mod case_source;
 mod engines;
+mod fixes;
 mod inference;
 mod numeric_cost;
 mod ordered_cost;
@@ -549,16 +550,11 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
                     failures.push(format!("wrong edit for {rule} at {at}: {edit:?}"));
                     continue;
                 }
-                let mut fixed = source.clone();
-                fixed.replace_range(edit.span.start as usize..edit.span.end as usize, &edit.text);
-                let fixed = Checked::source(&fixed, p.entry.clone());
-                if !fixed.product.accepted() {
-                    failures.push(format!(
-                        "edit for {rule} at {at} left diagnostics {:?} and gaps {:?}",
-                        fixed.product.diagnostics, fixed.product.incomplete
-                    ));
-                }
+                let safe = *applicability == "safe";
+                let site = format!("{rule} at {at}");
+                fixes::single(&source, &p.entry, (row, fix, safe), &site, &mut failures);
             }
+            ["fixed", admitted @ ..] => fixes::run(&source, &p.entry, admitted, &mut failures),
             ["missing-pattern", at, pattern] => {
                 if !product.machine_diagnostics().unwrap().iter().any(|row| {
                     row.rule == "LANG-17"

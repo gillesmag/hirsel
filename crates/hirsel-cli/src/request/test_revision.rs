@@ -12,7 +12,20 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
-    pub(super) fn of(request: &Request<Opt>, input: &PackageInput) -> Self {
+    /// The inputs of a live `test --since` request; a historical run has none.
+    pub(super) fn since(
+        historical: bool,
+        request: &Request<Opt>,
+        input: &PackageInput,
+    ) -> Option<Self> {
+        let since = request
+            .options
+            .iter()
+            .any(|opt| matches!(opt, Opt::TestSince(_)));
+        (!historical && since).then(|| Self::of(request, input))
+    }
+
+    fn of(request: &Request<Opt>, input: &PackageInput) -> Self {
         Self {
             request: Request {
                 command: request.command,
@@ -121,6 +134,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
         PackageInput::Discover(mode, store),
         None,
         Some(&mut snapshot),
+        None,
         None,
     )?;
     match exit {

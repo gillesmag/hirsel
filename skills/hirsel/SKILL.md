@@ -25,10 +25,11 @@ and repeat each `mut` and `take` mode at the call site.
    ```
 
 3. Read the rule code and the span first, then the message. For automation,
-   `hirsel check --json` returns structured rule codes, byte spans, and causal sites (and on
-   `main` / newer toolchains, `line`/`column`/`line_text` plus machine-applicable `fixes`;
-   when `fixes` are present, apply a fix's edits together at their byte spans, review
-   `maybe` fixes, and fill in bodies supplied by `placeholder` fixes).
+   `hirsel check --json` prints one versioned document; its `result.diagnostics` holds
+   structured rule codes, byte spans, causal sites, `line`/`column`/`line_text` and
+   machine-applicable `fixes`. Run `hirsel fix` to apply every `safe` fix and check again
+   (`--json` reports what it applied). Review `maybe` fixes and fill in bodies supplied by
+   `placeholder` fixes yourself, or admit them with `hirsel fix --maybe` / `--placeholder`.
 4. When the compiler refuses code it prints a short rule code (e.g. `OWN-7`); run
    `hirsel explain OWN-7` (or with `--json`) for the rule's exact statement and a refused
    example, or `hirsel explain --list` to list all rules.

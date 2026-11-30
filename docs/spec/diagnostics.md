@@ -36,13 +36,28 @@ Each element of `causal` is `{ site, role }`. The role is one of
 `lent_mut_here`, `reserved_here`, `opened_here` or `derived_here`.
 
 Each element of `fixes` is `{ applicability, edits }`. Each edit is
-`{ module, span, text }` and replaces that byte span with the text. An empty
-span inserts text and an empty string deletes the span. Apply all edits within
-one fix to the original input. Each fix is a separate suggestion. Applicability
-is `safe` for a correction known from the diagnosed fact, `maybe` for a
-candidate that needs review, and `placeholder` when the edit supplies code the
-author needs to complete. The encoding and suggestions are tool output outside
-the language. Rule explanations come from this specification.
+`{ module, span, old, text }`. It replaces the byte span with `text`, and `old`
+is the text the span held in the source the request checked. An insertion has
+an empty span and an empty `old`. A deletion has an empty `text`. All edits of
+one fix apply to the same checked source. Each fix is a separate suggestion. A
+fix whose edit lies in a source the request did not read is not reported.
+
+Applicability is `safe`, `maybe` or `placeholder`. A fix is `safe` only when
+all three of these hold:
+
+- **It preserves behaviour.** The edit writes only what the diagnosed fact
+  already determines, such as the `mut` mark on an argument whose parameter
+  declares it. It adds, removes and reorders no effect, and changes no value
+  the program computes.
+- **It is the single candidate.** It is the only fix of its diagnostic. A fix
+  reported beside another one is never `safe`.
+- **It makes progress.** After the edit the program is accepted, or the
+  diagnostic it answers is gone and no new diagnostic appears.
+
+A fix is `maybe` when it is a candidate the author needs to review: it changes
+behaviour, or it is one of several. It is `placeholder` when the edit supplies
+code the author needs to complete. The encoding and suggestions are tool output
+outside the language. Rule explanations come from this specification.
 
 An exhaustiveness refusal may also carry `missing_patterns`, an array of
 uncovered pattern witnesses. It can accompany a placeholder arm.
@@ -75,6 +90,44 @@ Each entry has a `name` and `signature`. The terminal output prints the signatur
 next to edits and lists available members on their own lines. The library
 selection lists extensions with `extends_core: true` in
 `hirsel inspect --std --interface --json`.
+
+**Applying fixes.** The toolchain has one applier. `hirsel fix`
+([Checking packages](cli.md#checking-packages)) and the language server's code
+actions both apply a fix through it.
+
+The applier takes one fix whole or refuses it. It refuses a fix, and writes
+nothing of it, for one of these reasons:
+
+| Reason | The fix is refused when |
+| --- | --- |
+| `applicability` | The run does not admit its applicability. Only `safe` is admitted without a flag. |
+| `candidates` | Its diagnostic has more than one fix. The applier never chooses. |
+| `unavailable` | An edit names a file the applier may not write, such as a dependency's source. |
+| `stale` | The text at an edit's span is not the edit's `old`, or the file on disk is no longer the file the check read. |
+| `overlap` | An edit overlaps or starts where another edit of the same fix does, or overlaps a fix already taken in this round. |
+| `rounds` | Five rounds have already applied fixes. |
+
+A run of the applier proceeds in rounds. A round checks the sources, takes the
+diagnostics in order of module, span and rule, applies every fix it does not
+refuse, and writes each changed file once. A fix refused for `overlap` with
+another fix of the round is offered again by the next round's check, against
+the new text. The run ends at a fixed point, when a round applies nothing. At
+most five rounds apply fixes. A sixth check reports what is left, and refuses
+with `rounds` any fix it would have applied. The last check of a run is always
+made after the last write, so its diagnostics describe the files as the run
+left them.
+
+The run's report is JSON: `{ rounds, converged, applied, refused }`. `rounds`
+counts the rounds that applied a fix. `converged` is true when the last check
+found no fix to apply, and false when the round cap left one. Each element of
+`applied` is `{ round, rule, module, span, applicability, edits }`, with the
+diagnostic's rule and primary site and the edits as they were applied in that
+round. Each element of `refused` is `{ rule, module, span, reason }` and
+describes a fix the last check left unapplied.
+
+The language server offers every fix the applier resolves against the text the
+editor shows, including `maybe` and `placeholder` fixes, because a person
+chooses each one. It marks only a `safe` fix as preferred.
 
 ### PROG-8: No global order
 

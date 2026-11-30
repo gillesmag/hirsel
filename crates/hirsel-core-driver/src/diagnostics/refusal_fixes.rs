@@ -75,6 +75,7 @@ impl<'a> FixContext<'a> {
                 start: self.base + span.start,
                 end: self.base + span.end,
             },
+            old: String::new(),
             text: text.into(),
         }
     }

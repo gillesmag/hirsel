@@ -83,7 +83,7 @@ impl Request {
         &self.cas
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v4", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v5", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -202,6 +202,7 @@ struct StoredCause {
 struct StoredEdit {
     file: File,
     span: Span,
+    old: String,
     text: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -421,6 +422,7 @@ impl Value {
                                 .map(|edit| StoredEdit {
                                     file: file(&edit.module),
                                     span: edit.span,
+                                    old: edit.old.clone(),
                                     text: edit.text.clone(),
                                 })
                                 .collect(),
@@ -559,6 +561,7 @@ impl Hit {
                                 .map(|edit| Edit {
                                     module: self.name(&edit.file),
                                     span: edit.span,
+                                    old: edit.old.clone(),
                                     text: edit.text.clone(),
                                 })
                                 .collect(),

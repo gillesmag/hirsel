@@ -369,6 +369,37 @@ fn check_reports_definition_count_on_a_request_hit() {
     }
 }
 
+/// Bug: `hirsel fix` reports a fix it did not write, or its last check
+/// describes the files from before the write. Oracle: the hand-written fixed
+/// source, and the exit of the command's own last check.
+#[test]
+fn fix_writes_safe_fixes_and_ends_on_a_check_of_the_written_files() {
+    let law = PackageLaw::new();
+    law.app("app", "");
+    let source =
+        |hold: &str| format!("fn reserve(bytes n: u64, bytes m: u64) {{}}\n{hold}\n{PACKAGE_MAIN}");
+    let file = law.path("app/main.hirsel");
+    let text = || std::fs::read_to_string(&file).unwrap();
+
+    // Two insertions on one line: the second is computed against bytes the
+    // first one moves.
+    law.write("app/main.hirsel", source("fn hold() { reserve(64, 32) }"));
+    PackageLaw::pass(law.run(&["fix", "app", "--json"]));
+    assert_eq!(text(), source("fn hold() { reserve(bytes 64, bytes 32) }"));
+
+    // A fix the author needs to review stays unwritten without its flag.
+    let method = source("fn length(xs: List[u64]) -> u64 { xs.len() }");
+    law.write("app/main.hirsel", &method);
+    let (status, stdout, stderr) = law.run(&["fix", "app"]);
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    assert_eq!(text(), method);
+    PackageLaw::pass(law.run(&["fix", "app", "--maybe"]));
+    assert_eq!(
+        text(),
+        source("fn length(xs: List[u64]) -> u64 { list.len(xs) }")
+    );
+}
+
 #[test]
 fn package_l13_explicit_image_uses_only_the_closure() {
     let law = PackageLaw::new();
@@ -391,7 +422,7 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     law.write("core_only/main.hirsel", "pub fn main() -> u64 { std.x }\n");
     let (status, stdout, stderr) = law.run(&["check", "core_only", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let result = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     assert!(result["diagnostics"].as_array().unwrap().iter().any(|row| {
         row["message"]
             .as_str()
@@ -431,7 +462,7 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     let (status, stdout, stderr) = PackageLaw::output(command);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     let installed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(installed["diagnostics"], result["diagnostics"]);
+    assert_eq!(installed["result"]["diagnostics"], result["diagnostics"]);
 }
 
 fn package_lock_fixture(root: &str, archive: &str) -> String {

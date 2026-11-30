@@ -172,7 +172,7 @@ impl Visibility {
 
     fn diagnostics(output: &str, rule: &str) -> Vec<serde_json::Value> {
         let report: serde_json::Value = serde_json::from_str(output).unwrap();
-        report["diagnostics"]
+        report["result"]["diagnostics"]
             .as_array()
             .unwrap()
             .iter()

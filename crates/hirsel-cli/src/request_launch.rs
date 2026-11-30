@@ -320,6 +320,36 @@ pub(super) fn finish(
             eprintln!("{stop}");
         }
         println!("{}", serde_json::to_string(&reply)?);
+    } else if json && command == "check" {
+        // docs/spec/cli.md, "Checking packages": the v1 document of `check`
+        // and `fix`.
+        use crate::operator_cli::finite::{Envelope, Failure};
+        let mut env = Envelope::read(if output.fix.is_some() { "fix" } else { command });
+        env.result = serde_json::to_value(output)?;
+        if let Some(report) = output.fix {
+            env.contract = "execute";
+            let effect = if report.applied.is_empty() {
+                "none"
+            } else {
+                "committed"
+            };
+            env.outcome = serde_json::json!({"kind":"Checked","effect":effect});
+            env.result = serde_json::json!({"check":env.result,"fix":report});
+        }
+        if !output.incomplete.is_empty() || !output.resources.is_empty() {
+            env.fail(Failure::input(
+                "package",
+                "the compiler could not finish checking the package",
+            ));
+        } else if !output.diagnostics.is_empty() {
+            env.fail(Failure::negative(
+                "CheckRefused",
+                "the package has diagnostics",
+            ));
+        } else if let Some(stop) = &output.stopped {
+            env.fail(Failure::input("package", stop));
+        }
+        println!("{}", serde_json::to_string(&env)?);
     } else if json {
         println!("{}", serde_json::to_string(output)?);
     } else {

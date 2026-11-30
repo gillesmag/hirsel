@@ -6,6 +6,8 @@ use hirsel_core_layout::OutputKind;
 use hirsel_core_driver::{BuildProduct, CheckRequest, LibraryInput};
 use serde::Serialize;
 
+pub(super) mod fix;
+
 #[derive(Serialize)]
 pub(super) struct Output<'a> {
     pub(super) accepted: bool,
@@ -21,6 +23,10 @@ pub(super) struct Output<'a> {
     pub(super) native: Option<BuildProduct>,
     #[serde(skip)]
     pub(super) module_unsupported: Option<String>,
+    /// The applier's report of a `hirsel fix` request; its document carries it
+    /// beside this record.
+    #[serde(skip)]
+    pub(super) fix: Option<&'a hirsel_core_driver::diagnostics::apply::Report>,
     pub(super) stopped: Option<String>,
     pub(super) reachable: Option<ReachableOutput<'a>>,
 }
@@ -214,6 +220,7 @@ pub(super) fn answer_hit(
         native,
         stopped,
         module_unsupported: None,
+        fix: None,
         reachable,
     };
     super::finish(

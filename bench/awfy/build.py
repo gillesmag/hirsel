@@ -79,6 +79,8 @@ def native_provenance(command, manifest, *, cwd=None):
 
 def hirsel_build_evidence(path, check, manifest, image, cwd):
     report = json.loads(path.read_text())
+    if check:
+        report = report["result"]
     ok = (report["accepted"] is True and report["stopped"] is None
           and not any(report[key] for key in ("diagnostics", "incomplete", "resources")))
     if check:

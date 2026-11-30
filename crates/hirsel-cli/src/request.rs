@@ -47,6 +47,7 @@ fn run_compiler_request(
     remote: Option<Arc<Remote>>,
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
     mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+    mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let _reads = hirsel_core_driver::meter::trace::code_reads();
     let discovery = hirsel_core_driver::meter::law_report::span("discovery");
@@ -58,12 +59,7 @@ fn run_compiler_request(
             launch::conclude_with_remote(outcome, remote.as_deref())
         }
     };
-    let comparison = (!historical
-        && invocation
-            .options
-            .iter()
-            .any(|opt| matches!(opt, Opt::TestSince(_))))
-    .then(|| test_revision::Inputs::of(&invocation, &package_input));
+    let comparison = test_revision::Inputs::since(historical, &invocation, &package_input);
     let replay_command = command == "tape replay";
     let inspection = (command == "inspect")
         .then(|| crate::inspect::Inspection::read(&mut invocation))
@@ -732,7 +728,7 @@ fn run_compiler_request(
         && grants.foreign.is_empty()
         && inspection.is_none()
         && !foreign_replay
-        && !charge_observation;
+        && !(charge_observation || fix.is_some());
     // Dev also compares the candidate key with the serving image when the
     // build is ineligible for request records.
     let request_key = match &mut prepared {
@@ -789,6 +785,9 @@ fn run_compiler_request(
             }
             None => driver.check_recorded(request, &mut meter, record),
         });
+        if output::fix::Run::after(fix.as_deref_mut(), &checked, &sources, json)? {
+            return Ok(Outcome::Exit(0));
+        }
         let checked = output::check_result(checked, &sources, command, json)?;
         (checked, None)
     };
@@ -1073,6 +1072,7 @@ fn run_compiler_request(
         image: image.map(|i| i.identity.to_string()),
         native,
         module_unsupported,
+        fix: fix.as_deref().map(|run| &run.report),
         stopped: stopped.or_else(|| {
             reach
                 .as_ref()

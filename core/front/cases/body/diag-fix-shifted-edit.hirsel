@@ -1,0 +1,10 @@
+fn reserve(bytes n: u64, bytes m: u64) {}
+
+fn hold() { reserve(64, 32) }
+
+// The first insertion moves the bytes the second one was computed against.
+// expect: refuse OWN-7 at 3:21
+// expect: compared OWN-7 at 3:21 | unmarked | bytes
+// expect: refuse OWN-7 at 3:25
+// expect: compared OWN-7 at 3:25 | unmarked | bytes
+// expect: fixed

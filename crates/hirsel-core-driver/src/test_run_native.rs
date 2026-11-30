@@ -694,7 +694,7 @@ fn version() -> Result[(), ()] { if json.version() > 0u64 { Ok(()) } else { Erro
     let tested = || driver.run(&law, &["test", "app", "--json"]);
     let checked = |law: &PackageLaw| {
         let stdout = PackageLaw::pass(law.run(&["check", "app", "--json"]));
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     let row = package_test_row(tested(), 0);
     assert_eq!(row["source"], "executed");
@@ -1107,8 +1107,8 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     let fresh = check(&cold());
     assert_eq!(warm.0, Some(1), "{}\n{}", warm.1, warm.2);
     assert_eq!(warm.0, fresh.0);
-    let warm: serde_json::Value = serde_json::from_str(&warm.1).unwrap();
-    let fresh: serde_json::Value = serde_json::from_str(&fresh.1).unwrap();
+    let warm = serde_json::from_str::<serde_json::Value>(&warm.1).unwrap()["result"].take();
+    let fresh = serde_json::from_str::<serde_json::Value>(&fresh.1).unwrap()["result"].take();
     assert_eq!(warm["diagnostics"], fresh["diagnostics"]);
     assert!(
         warm["diagnostics"]

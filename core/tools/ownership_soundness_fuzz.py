@@ -116,8 +116,8 @@ def check_source(compiler: Path, root: Path, work: Path, store: Path, source: st
         return {'status': f'signal:{proc.returncode}', 'accepted': False, 'rules': [],
                 'families': [], 'diagnostics': [], 'stderr': proc.stderr[-400:]}
     try:
-        report = json.loads(proc.stdout)
-    except ValueError:
+        report = json.loads(proc.stdout)['result']
+    except (ValueError, KeyError, TypeError):
         return {'status': f'bad-json:{proc.returncode}', 'accepted': False, 'rules': [],
                 'families': [], 'diagnostics': [], 'stderr': (proc.stdout + proc.stderr)[-400:]}
     diags = report.get('diagnostics', [])

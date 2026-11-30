@@ -250,7 +250,7 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        result["diagnostics"][0]["primary"].clone()
+        result["result"]["diagnostics"][0]["primary"].clone()
     };
     let relative_json = json_site(None);
     assert_eq!(relative_json["module"], "local/app@1/main");

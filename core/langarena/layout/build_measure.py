@@ -81,6 +81,7 @@ def main():
             if side == 'hirsel':
                 try:
                     product = json.loads((args.out / f'{stage}-{side}/stdout').read_text())
+                    if stage == 'check': product = product['result']
                     if not product.get('accepted'): sample['status'] = 'refused-or-incomplete'
                     if stage != 'check' and not product.get('native'): sample['status'] = 'no-native-product'
                 except ValueError: sample['status'] = 'invalid-product-output'

@@ -152,9 +152,12 @@ commands! {
     "config vector-package", "config vector-package PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR", "Compose a checked package manifest for a vector suite and write it to stdout.";
         ConfigVectorPackage(NoOption), Many: HELP;
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
-        Compiler(CompilerOption), One: Setting as Repeatable,
+        [Check] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image;
+    "fix", "fix [package-dir] [--maybe] [--placeholder] [options]", "Apply the safe fixes of a package's diagnostics and check it again.";
+        [Fix] Compiler(CompilerOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
     "lsp", "lsp", "Serve editor diagnostics over the Language Server Protocol on stdio.";
         Lsp(NoOption), None: HELP;
     "lock", "lock [package-dir] [options]", "Resolve a workspace and write or verify its lock.";

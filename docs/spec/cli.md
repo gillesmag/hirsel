@@ -406,9 +406,46 @@ outcome comparison.
 
 ## Checking packages
 
-`hirsel check` reports the number of definitions checked in the sources,
-including cached checks. With `--json`, this is `checked_definitions`.
-The `rechecked` field counts bodies recomputed on this request.
+`hirsel check [package-dir]` checks a package and its tests and prints its
+diagnostics ([PROG-7](diagnostics.md#prog-7-one-rule-one-site)). It exits 0
+when the package is accepted, 1 when it has diagnostics, and 2 when the request
+is invalid or the compiler could not finish the check.
+
+With `--json` it writes the v1 document described under
+[Operator reads](#operator-reads), with contract `read`. A refused
+package sets `error.code` to `CheckRefused`. A request that cannot be made, or
+a check the compiler could not finish, sets `error.code` to `InvalidInput`.
+`result` is null when the request could not be made. Otherwise it has these
+fields:
+
+| Field | Value |
+| --- | --- |
+| `accepted` | Whether every checked definition is accepted. |
+| `root` | The content root of the checked program. |
+| `files` | The number of source files the request read. |
+| `checked_definitions` | The number of definitions checked in the sources, including checks answered from cache. |
+| `rechecked` | The number of bodies recomputed on this request. |
+| `source_bytes` | The total size of the source files in bytes. |
+| `diagnostics` | The refusals, in the [machine format](diagnostics.md#prog-7-one-rule-one-site). |
+| `incomplete` | Constructs the compiler does not build yet. Each has `message`, `primary` and `causal`. |
+| `resources` | Refusals for a compiler limit ([PROG-6](programs.md#prog-6-one-meaning)). Each has `message` and `primary`. |
+| `image` | The identity of the library image the request loaded with `--image`, or null. |
+| `native` | Null. `check` builds nothing. |
+| `stopped` | The reason the request stopped after checking, or null. |
+| `reachable` | Null. `check` does not walk a program from an entry. |
+
+`hirsel fix [package-dir] [--maybe] [--placeholder]` applies the fixes of a
+package's diagnostics to its files and checks it again, as
+[Applying fixes](diagnostics.md#prog-7-one-rule-one-site) specifies. It applies
+`safe` fixes only. `--maybe` also admits `maybe` fixes and `--placeholder` also
+admits `placeholder` fixes. It writes only source files of the workspace's own
+packages. Each round is a whole `check` request that reads the files again.
+The command exits as `check` does for the files it leaves.
+
+With `--json` it writes the v1 document with contract `execute`. The outcome
+effect is `committed` when a file was written and `none` otherwise. `result`
+is `{ check, fix }`: `check` is the `check` result of the last round, and `fix`
+is the applier's report.
 
 ## Native build options
 

@@ -182,8 +182,9 @@ hirsel build
 A package is a directory of `.hirsel` files. `check`, `test`, `run` and `build`
 default to the current directory. `new` creates a runnable `main`, a test and its
 limit in `hirsel.hcfg`. With `--lib` it also creates `lib.hirsel`.
-`hirsel check DIR` checks every definition and declaration in it; `--json` prints the
-outcome, diagnostics, incomplete features, and resource refusals. When the compiler refuses
+`hirsel check DIR` checks every definition and declaration in it; `--json` prints one
+versioned document whose `result` holds the outcome, diagnostics, incomplete features, and
+resource refusals. `hirsel fix DIR` applies the diagnostics' safe fixes and checks again. When the compiler refuses
 code it prints a short rule code; `hirsel explain RULE` prints the rule and a refused
 example, and `hirsel explain --list` lists them all.
 

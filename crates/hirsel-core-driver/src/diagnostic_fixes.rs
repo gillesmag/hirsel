@@ -201,30 +201,32 @@ fn installed_library_candidate_carries_its_signature() {
     assert_eq!(image.decoded_bodies(), 0);
 }
 
+/// `source` with one fix of the machine format applied by the applier, which
+/// checks each edit's expected old text against `source`.
 fn apply_json_fix(source: &str, fix: &serde_json::Value) -> String {
-    let mut edits: Vec<(usize, usize, String)> = fix["edits"]
+    use crate::diagnostics::{Applicability, Edit, Fix, apply};
+    let edits = fix["edits"]
         .as_array()
         .expect("fix edits array")
         .iter()
-        .map(|edit| {
-            let start = edit["span"]["start"].as_u64().unwrap() as usize;
-            let end = edit["span"]["end"].as_u64().unwrap() as usize;
-            let text = edit["text"].as_str().unwrap().to_owned();
-            (start, end, text)
+        .map(|edit| Edit {
+            module: edit["module"].as_str().unwrap().to_owned(),
+            span: hirsel_core_syntax::Span {
+                start: edit["span"]["start"].as_u64().unwrap() as u32,
+                end: edit["span"]["end"].as_u64().unwrap() as u32,
+            },
+            old: edit["old"].as_str().unwrap().to_owned(),
+            text: edit["text"].as_str().unwrap().to_owned(),
         })
         .collect();
-    edits.sort_by_key(|(start, end, _)| (*start, *end));
-    for pair in edits.windows(2) {
-        assert!(
-            pair[0].1 <= pair[1].0,
-            "overlapping edits in one fix: {edits:?}"
-        );
-    }
-    let mut out = source.to_owned();
-    for (start, end, text) in edits.into_iter().rev() {
-        out.replace_range(start..end, &text);
-    }
-    out
+    let fix = Fix {
+        applicability: Applicability::Maybe,
+        edits,
+        signature: None,
+    };
+    let files = apply::resolve(&fix, |_| Ok(((), source.as_bytes())))
+        .unwrap_or_else(|reason| panic!("the fix does not apply ({reason:?}): {fix:?}"));
+    String::from_utf8(apply::splice(source.as_bytes(), &files[&()])).unwrap()
 }
 
 fn core_image() -> Arc<CoreImage> {

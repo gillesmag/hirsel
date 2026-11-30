@@ -829,7 +829,7 @@ def mint_waits(args, root, work, row):
     command = [str(args.compiler.resolve()), 'check', '--inputs', str(rejected),
                '--source-core', '--source-std', '--store', str(work / name), '--json']
     checked = run_case(name, 'checker', command, capture_output=True, text=True)
-    report = json.loads(checked.stdout)
+    report = json.loads(checked.stdout)['result']
     actual = [(d.get('rule'), d.get('message')) for d in report.get('diagnostics', [])]
     expected = [('LANG-13', 'the callable does not fit the written callable type')]
     passed = (checked.returncode == 1 and report.get('accepted') is False and actual == expected

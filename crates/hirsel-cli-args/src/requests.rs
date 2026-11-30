@@ -406,6 +406,8 @@ pub enum CompilerOption {
     Entry(String),
     ExpectVerdict(String),
     Filter(String),
+    FixMaybe,
+    FixPlaceholder,
     FleetHosts(String),
     FleetPartitions(String),
     FleetPlacement,

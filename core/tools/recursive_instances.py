@@ -98,7 +98,7 @@ def main():
             status, stdout, stderr = run('forest', 'pub type Nest[T] = Leaf(T) | Deeper(List[Nest[(T, T)]])')
             if status != 1:
                 raise AssertionError(f'Forest must be refused at its declaration, got {status}: {stdout} {stderr}')
-            product = json.loads(stdout)
+            product = json.loads(stdout)['result']
             diagnoses = product['diagnostics']
             if len(diagnoses) != 1 or diagnoses[0]['rule'] != 'LANG-12' or product['incomplete'] or product['resources']:
                 raise AssertionError(product)

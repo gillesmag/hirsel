@@ -3,6 +3,7 @@ use super::*;
 use hirsel_core_resolve::{CausalRole, ModulePath, Namespace, RefusalDetail};
 use hirsel_core_syntax::Span;
 
+pub mod apply;
 mod name_candidates;
 pub use name_candidates::spelling_distance;
 mod ownership_fixes;
@@ -144,10 +145,13 @@ pub fn render_suggestions(
     )
 }
 
-#[derive(Debug, Serialize)]
+/// One replacement of a fix (docs/spec/diagnostics.md, "Fixes"): `old` is the
+/// text the diagnosed source holds at `span`, and `text` replaces it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Edit {
     pub module: String,
     pub span: Span,
+    pub old: String,
     pub text: String,
 }
 impl Edit {
@@ -401,10 +405,39 @@ impl crate::reuse::Keys {
 
 impl CheckProduct {
     fn suggestions(&self, refusal: &Refusal) -> io::Result<(Vec<Fix>, Vec<AvailableMember>)> {
-        if let Some(lookup) = refusal.unresolved.as_deref() {
-            return hirsel_core_ids::published::catch_io(|| self.name_candidates(refusal, lookup));
+        let (mut fixes, members) = if let Some(lookup) = refusal.unresolved.as_deref() {
+            hirsel_core_ids::published::catch_io(|| self.name_candidates(refusal, lookup))?
+        } else {
+            (self.fixes(refusal)?, Vec::new())
+        };
+        // Every edit states the text it replaces. A fix that edits a source this
+        // request did not read has no such text and is not a suggestion.
+        fixes.retain_mut(|fix| {
+            fix.edits.iter_mut().all(|edit| {
+                let old = self.files.iter().find_map(|file| {
+                    let module = self.index.module_path(file.module);
+                    (source_name(file.name.as_deref(), &module) == edit.module)
+                        .then(|| self.source_bytes(file))
+                });
+                let old = old
+                    .and_then(|bytes| bytes.get(edit.span.start as usize..edit.span.end as usize))
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok());
+                old.is_some_and(|old| {
+                    edit.old = old.to_owned();
+                    true
+                })
+            })
+        });
+        // `safe` names a diagnostic's single candidate; beside another fix the
+        // choice is the author's.
+        if let [_, _, ..] = fixes.as_slice() {
+            for fix in &mut fixes {
+                if fix.applicability == Applicability::Safe {
+                    fix.applicability = Applicability::Maybe;
+                }
+            }
         }
-        Ok((self.fixes(refusal)?, Vec::new()))
+        Ok((fixes, members))
     }
 
     fn fixes(&self, r: &Refusal) -> io::Result<Vec<Fix>> {
@@ -432,6 +465,7 @@ impl CheckProduct {
                     start: base + offset,
                     end: base + offset,
                 },
+                old: String::new(),
                 text: text.to_owned(),
             };
             return Ok(vec![Fix {
@@ -524,6 +558,7 @@ impl CheckProduct {
                     start: base + span.start,
                     end: base + span.end,
                 },
+                old: String::new(),
                 text,
             }],
         }])
@@ -725,6 +760,15 @@ impl SourceFiles {
             }
         }
         Self { paths, files }
+    }
+
+    /// The disk path and checked bytes of the request file `module` names,
+    /// when the request read it from a file its caller owns.
+    pub fn disk_file(&self, module: &str) -> Option<(&Path, &[u8])> {
+        self.files
+            .iter()
+            .find(|(name, _, on_disk, _)| *on_disk && name == module)
+            .map(|(_, path, _, text)| (path.as_path(), text.as_ref()))
     }
 
     pub fn render(&self, site: &SourceSite) -> String {

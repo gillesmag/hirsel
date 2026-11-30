@@ -223,7 +223,7 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
         result = run_case(control, 'checker', [str(compiler), 'check', '--inputs', str(rejected),
                                  '--source-core', '--source-std', '--store', str(work / control),
                                  '--json'], capture_output=True, text=True)
-        report = json.loads(result.stdout)
+        report = json.loads(result.stdout)['result']
         ds = report.get('diagnostics', [])
         expected = {
             'completion_unreachable': [('PROG-2', '`store@1/store/Completion` is private or opaque')],

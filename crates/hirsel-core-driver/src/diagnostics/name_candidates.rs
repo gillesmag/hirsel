@@ -146,6 +146,7 @@ impl CheckProduct {
                             start: base + candidate.span.start,
                             end: base + candidate.span.end,
                         },
+                        old: String::new(),
                         text: candidate.text,
                     }],
                 })

@@ -142,6 +142,7 @@ impl Report {
             image: None,
             native,
             module_unsupported,
+            fix: None,
             stopped,
             reachable: Some(ReachableOutput {
                 bodies: self.bodies,

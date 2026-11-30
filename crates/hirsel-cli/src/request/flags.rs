@@ -249,6 +249,8 @@ impl CompilerFlags {
                 Opt::Resident => {}
                 Opt::Image(value) => flags.image_path = Some(PathBuf::from(value)),
                 Opt::Dependents(_)
+                | Opt::FixMaybe
+                | Opt::FixPlaceholder
                 | Opt::FleetHosts(_)
                 | Opt::FleetPartitions(_)
                 | Opt::FleetPlacement
