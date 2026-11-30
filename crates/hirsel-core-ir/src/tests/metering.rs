@@ -153,6 +153,40 @@ fn sum_to_requires_its_user_loop_charge() {
             .unwrap_err()
             .contains("loop reservation")
     );
+    // Extending i + 1 by one admits cell three of a three-cell array.
+    // The unchanged checked copy determines the maximum allowed trip limit.
+    let mut widened = counted.clone();
+    let b = widened.functions[8].body.as_mut().unwrap();
+    let (_, _, fast) = residue::guarded_loops(b).next().expect("offset guard");
+    let rows = b.blocks[fast - 1].insts;
+    let cap = rows
+        .get(&b.insts)
+        .unwrap()
+        .iter()
+        .find_map(|i| match i {
+            Inst::Compare {
+                op: CompareOp::Le,
+                left: ValueId(0),
+                right,
+                ..
+            } => Some(*right),
+            _ => None,
+        })
+        .unwrap();
+    let inst = b
+        .insts
+        .iter_mut()
+        .find(|i| matches!(i, Inst::Const { result, .. } if *result == cap))
+        .unwrap();
+    *inst = Inst::Const {
+        result: cap,
+        bits: 3,
+    };
+    assert!(
+        wf::specialized_module(&widened)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
     let b = counted.functions[0].body.as_mut().unwrap();
     let reservation = b
         .calls

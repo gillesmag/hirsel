@@ -139,6 +139,7 @@ impl Version {
         b: &Body,
         q: &Counted,
         start_args: &[ValueId],
+        constants: &[Option<u64>],
         p: &Placement,
     ) -> Option<Self> {
         let params = b.blocks[q.header].params.get(&b.pools.values)?;
@@ -199,10 +200,12 @@ impl Version {
             ));
             count
         };
-        let eligible = fresh.value(BOOL);
         let granted = fresh.value(BOOL);
         let fast_params: Vec<_> = params.iter().map(|&v| fresh.define(b, v)).collect();
-        let more = fresh.value(BOOL);
+        let Terminator::Branch { condition, .. } = b.terminators[q.header] else {
+            return None;
+        };
+        let more = fresh.define(b, condition);
         let mut head = Vec::new();
         let header = b.blocks[q.header].insts;
         if let Some(address) = q.slot {
@@ -229,7 +232,9 @@ impl Version {
         let mut latch = Vec::new();
         let mut addresses = Vec::new();
         let mut remap = BTreeMap::new();
-        let mut cap: Option<u64> = None;
+        let mut limits = BTreeMap::<ValueId, u64>::new();
+        let mut predicates = Vec::new();
+        let mut offsets = BTreeMap::from([(q.index, 0u64)]);
         let bounds = std::cell::OnceCell::new();
         let rows = || {
             q.path.iter().flat_map(|&i| {
@@ -253,6 +258,86 @@ impl Version {
                     Some(a)
                 }
             };
+            // For i < limit, i + d fits in u64 exactly when limit - 1
+            // fits below MAX - d. A zero-trip loop needs no proof.
+            let affine = match *row {
+                Inst::Binary {
+                    result,
+                    op: BinaryOp::Add,
+                    left,
+                    right,
+                    ..
+                }
+                | Inst::IntArith {
+                    result,
+                    op: ArithOp::Add,
+                    mode: ArithMode::Wrapping,
+                    left,
+                    right,
+                    ..
+                } => {
+                    let offset = [(left, right), (right, left)]
+                        .into_iter()
+                        .find_map(|(v, k)| offsets.get(&v)?.checked_add(constants[k.index()]?));
+                    if let Some(d) = offset {
+                        offsets.insert(result, d);
+                        if d > 1 {
+                            let upper = u64::MAX - (d - 1);
+                            limits
+                                .entry(q.limit)
+                                .and_modify(|n| *n = (*n).min(upper))
+                                .or_insert(upper);
+                        }
+                    }
+                    offset.is_some()
+                }
+                _ => false,
+            };
+            if let Inst::Binary {
+                result,
+                op,
+                left,
+                right,
+                ..
+            } = *row
+                && !fresh.rename.contains_key(&left)
+                && !fresh.rename.contains_key(&right)
+                && b.values[result.index()].int().is_some()
+                && let Some(op) = match op {
+                    BinaryOp::Add => Some(ArithOp::Add),
+                    BinaryOp::Sub => Some(ArithOp::Sub),
+                    BinaryOp::Mul => Some(ArithOp::Mul),
+                    _ => None,
+                }
+            {
+                // The speculative form returns an overflow flag and cannot raise.
+                // A false guard runs the original operation at its original site.
+                let value = fresh.define(b, result);
+                let overflow = fresh.value(BOOL);
+                let fits = fresh.value(BOOL);
+                guard.push((
+                    Inst::IntArith {
+                        result: value,
+                        flag: Some(overflow),
+                        op,
+                        mode: ArithMode::Checked,
+                        left,
+                        right,
+                    },
+                    None,
+                ));
+                guard.push((
+                    Inst::Unary {
+                        result: fits,
+                        op: UnaryOp::Not,
+                        operand: overflow,
+                        fail: None,
+                    },
+                    None,
+                ));
+                predicates.push(fits);
+                continue;
+            }
             let inst = match *row {
                 Inst::Step { .. } => continue,
                 Inst::LoopIteration | Inst::BuiltinUse { .. } => row.clone(),
@@ -284,7 +369,7 @@ impl Version {
                     left,
                     right,
                     ..
-                } if result == q.next => Inst::IntArith {
+                } if affine => Inst::IntArith {
                     left: fresh.get(left),
                     right: fresh.get(right),
                     result: fresh.define(b, result),
@@ -354,13 +439,28 @@ impl Version {
                     let end = steps.len();
                     for (j, step) in steps.iter_mut().enumerate() {
                         *step = match *step {
-                            Step::Element(v) if j + 1 == end && v == q.index => {
-                                let limits = bounds.get_or_init(|| wf::places::inline_bounds(m, b));
-                                let bound = limits[address.index()].last()?;
+                            Step::Element(v) if j + 1 == end => {
+                                let extents =
+                                    bounds.get_or_init(|| wf::places::inline_bounds(m, b));
+                                let bound = extents[address.index()].last()?;
                                 if info.ty != PlaceTy::Value(Ty::Scalar(bound.scalar?)) {
                                     return None;
                                 }
-                                cap = Some(cap.map_or(bound.length, |c| c.min(bound.length)));
+                                let (operand, upper) = if let Some(&offset) = offsets.get(&v) {
+                                    (q.limit, bound.length.saturating_sub(offset))
+                                } else if !fresh.rename.contains_key(&v)
+                                    && b.values[v.index()] == WORD
+                                {
+                                    // The original use is available in the latch. Every path
+                                    // definition has already been renamed, so v dominates entry.
+                                    (v, bound.length.checked_sub(1)?)
+                                } else {
+                                    return None;
+                                };
+                                limits
+                                    .entry(operand)
+                                    .and_modify(|n| *n = (*n).min(upper))
+                                    .or_insert(upper);
                                 Step::Index(fresh.get(v))
                             }
                             Step::Element(_) => return None,
@@ -383,33 +483,52 @@ impl Version {
             };
             latch.push((inst, b.inst_anchors[at as usize]));
         }
-        if let Some(cap) = cap {
+        for (operand, upper) in limits {
             let n = fresh.value(WORD);
+            let fits = fresh.value(BOOL);
             guard.push((
                 Inst::Const {
                     result: n,
-                    bits: cap,
+                    bits: upper,
                 },
                 None,
             ));
             guard.push((
                 Inst::Compare {
-                    result: eligible,
+                    result: fits,
                     op: CompareOp::Le,
-                    left: q.limit,
+                    left: operand,
                     right: n,
                 },
                 None,
             ));
-        } else {
+            predicates.push(fits);
+        }
+        let eligible = predicates.into_iter().reduce(|left, right| {
+            let both = fresh.value(BOOL);
+            guard.push((
+                Inst::Binary {
+                    result: both,
+                    op: BinaryOp::BitAnd,
+                    left,
+                    right,
+                    fail: None,
+                },
+                None,
+            ));
+            both
+        });
+        let eligible = eligible.unwrap_or_else(|| {
+            let yes = fresh.value(BOOL);
             guard.push((
                 Inst::Const {
-                    result: eligible,
+                    result: yes,
                     bits: 1,
                 },
                 None,
-            ))
-        }
+            ));
+            yes
+        });
         guard.push((Inst::Call { call: p.call }, None));
         let fast = p.guard + 1;
         let back = b.edges[q.back.index()]
@@ -626,7 +745,7 @@ fn insert(m: &mut Module, b: &mut Body) {
             first_address: b.addresses.len() as u32,
             call: CallId(b.calls.len() as u32),
         };
-        let Some(v) = Version::derive(m, b, &q, &start_args, &p) else {
+        let Some(v) = Version::derive(m, b, &q, &start_args, &constants, &p) else {
             continue;
         };
         add_call(
@@ -789,8 +908,15 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             first_address,
             call: call_id,
         };
-        let v = Version::derive(m, b, &q, slow.args.get(&b.pools.values).unwrap(), &p)
-            .ok_or_else(invalid)?;
+        let v = Version::derive(
+            m,
+            b,
+            &q,
+            slow.args.get(&b.pools.values).unwrap(),
+            &constants,
+            &p,
+        )
+        .ok_or_else(invalid)?;
         if let Some(suffix) = v.refund {
             let refund = CallId(call_id.0 + 1);
             let block = latch + 1;
