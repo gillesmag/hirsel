@@ -120,7 +120,7 @@ fn place_registration(mut r: runner.Registry[PlaceGrant, PlaceTables]) -> Result
         items_slots()?,
         std.codec.of_bytes(),
         std.codec.of_bytes(),
-        runner.RoomBounds(peers: 4u32, state: 64u32, message: 64u32),
+        runner.RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32),
         65536u64,
         1024u64,
         runner.DEFAULT_STEPS,

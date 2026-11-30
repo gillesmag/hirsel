@@ -276,13 +276,14 @@ fn room_owner_finish(take closing: RoomOwner) -> () waits {
     }
 }
 
-fn room_pen_grant(owner: RoomOwner, pen: RoomPen) -> Option[(RoomGrant, u64)] {
+fn room_pen_grant(owner: RoomOwner, pen: RoomPen, allowed: fn(Grant) -> bool) -> Option[(RoomGrant,
+    u64)] {
     if pen.leaving {
         return None
     }
     let current = room_grant_at(owner.link.round_read, owner.grants, pen.sub)?
     let (epoch, adm) = pen.membership?
-    if current.instance != pen.instance || current.member_epoch != epoch || !room_joined(
+    if current.instance != pen.instance || current.member_epoch != epoch || !allowed(
         current.grant) {
         return None
     }
@@ -306,7 +307,7 @@ fn room_owner_set(mut owner: RoomOwner, sub: u32, state: Option[Bytes]) -> Resul
         let Some(pending) = pen else {
             return Ok(())
         }
-        let Some((grant, adm)) = room_pen_grant(owner, pending) else {
+        let Some((grant, adm)) = room_pen_grant(owner, pending, room_may_set) else {
             return Ok(())
         }
         let checked = match state {
@@ -357,7 +358,7 @@ fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Byt
         let Some(pending) = pen else {
             return Ok(())
         }
-        let Some((grant, adm)) = room_pen_grant(owner, pending) else {
+        let Some((grant, adm)) = room_pen_grant(owner, pending, room_seated) else {
             return Ok(())
         }
         if list.len(message) > int.widen(pending.bounds.message) {

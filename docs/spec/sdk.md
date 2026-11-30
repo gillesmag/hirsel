@@ -144,16 +144,17 @@ complete restores the current image. The missed occurrences remain lost.
 
 `api.room.<module>.<name>(args, handlers?)` joins a room registered with
 `runner.room`. The handle is a decoded subscription to the room's admission
-view, so `value()` is its `Grant` (`{tag: 'Denied'}`, `{tag: 'Watch'}` or
-`{tag: 'Join'}`) and `rows`, `map` and `get` read its declared slots. `codec.js` exports
+view, so `value()` is its `Grant` (`{tag: 'Denied'}`, `{tag: 'Watch'}`,
+`{tag: 'Spoke'}` or `{tag: 'Join'}`) and `rows`, `map` and `get` read its declared slots. `codec.js` exports
 `State<i>` and `Message<i>` beside `Value<i>` for the room at index `i`, from
 the State and Message types the room registered. The room's live part adds:
 
-- `self`: this membership's peer id, set by the Part that carries `you`, and
-  undefined with `Watch`, while waiting, when `full` or between sessions.
+- `self`: this membership's peer id, set by the Part that carries `you`, under
+  `Join` or `Spoke`, and undefined with `Watch`, while waiting, when `full` or between sessions.
 - `peers()`: the roster, a map from peer id to `{caller, state}`, where `state`
   is the peer's newest State or undefined. It holds one incarnation's peers
-  only, so a peer id names one admission, `(incarnation, peer)`.
+  only, so a peer id names one admission, `(incarnation, peer)`. Under `Watch`
+  or `Spoke` it holds the `Join` members only.
 - `incarnation`: the roster's life, the 32 lowercase hex digits of the relay's
   16 incarnation bytes in order, or undefined before the first Part. The relay
   draws a new one when it creates the roster and when the roster empties, and
@@ -162,7 +163,9 @@ the State and Message types the room registered. The room's live part adds:
   (the last Part with `snapshot` set). It starts at 1 for each incarnation and
   rises by one at every admission and removal. It is undefined from a Part
   that starts a new incarnation or a new membership's image until that
-  image's snapshot.
+  image's snapshot. Under `Watch` or `Spoke` it counts changes to `Join`
+  members only. A new membership's image may carry a lower revision than the
+  one before it.
 - `set(state)`: the newest value wins. `undefined` clears. The SDK writes a
   `Set` only while unsent socket bytes are below
   [`host.sdk.pending_byte_threshold`](../operator-settings.md#host-sdk-pending-byte-threshold). Otherwise it checks again
@@ -171,9 +174,14 @@ the State and Message types the room registered. The room's live part adds:
   `Client.open` copies both fields from its `settings` object, keyed by qualified name. A value set before
   membership is stored and becomes the member's first state when `you`
   arrives; each new membership, a reconnect's included, is sent the newest one.
+  The SDK writes a `Set` only under a `Join` grant. Under another grant the
+  value is stored and sent when a `Join` membership begins.
 - `send(message, to?)`: writes one `Send` at once, to the whole room or to
   peer `to`. Messages are never coalesced. Before membership, or with more
   unsent bytes than the threshold, the message is dropped and `onLost(1)` fires.
+  Under `Spoke`, a send to the room reaches the `Join` members, and a send to
+  `to` reaches it only if `to` is a `Join` member. Anything else is dropped by
+  the server without `onLost`.
 - `leave()`: unsubscribes.
 
 `set` and `send` throw `RangeError` for a value whose encoding exceeds the

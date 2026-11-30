@@ -29,7 +29,7 @@ fn room_grant_epoch(prior: Option[RoomGrant], sub: u32, instance: u64, grant: Gr
             if !room_denied(old.grant) && old.grant != grant {
                 member = int.checked_add(member, 1u32)?
             }
-            if room_joined(old.grant) && !room_joined(grant) {
+            if room_may_set(old.grant) && !room_may_set(grant) {
                 publish_epoch = int.checked_add(publish_epoch, 1u32)?
             }
         }
@@ -45,7 +45,17 @@ fn room_denied(g: Grant) -> bool {
     }
 }
 
-fn room_joined(g: Grant) -> bool {
+// A Spoke or Join membership holds a seat and a peer id, and may send.
+fn room_seated(g: Grant) -> bool {
+    match g {
+        Spoke => true,
+        Join => true,
+        _ => false
+    }
+}
+
+// Only a Join membership holds a public seat: it may set a state and is told every seat.
+fn room_may_set(g: Grant) -> bool {
     match g {
         Join => true,
         _ => false

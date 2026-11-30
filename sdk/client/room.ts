@@ -9,7 +9,7 @@ export type PeerId = number;
 export interface ValueCodec<T> { encode(value: T): Uint8Array; decode(bytes: Uint8Array): T }
 // A room's State and Message codecs and the bounds runner.room registered.
 export interface RoomCodec<S, M> {
-  state: ValueCodec<S>; message: ValueCodec<M>; peers: number; stateMax: number; messageMax: number;
+  state: ValueCodec<S>; message: ValueCodec<M>; peers: number; spokes: number; stateMax: number; messageMax: number;
 }
 export interface RoomPeer<S> { readonly caller: Caller; readonly state: S | undefined }
 export interface RoomPlayout<S> {
@@ -164,6 +164,8 @@ export class RoomMember {
   // The newest set() value, and whether this membership has not been sent it.
   private stored?: Option<Uint8Array>;
   private owed = false;
+  // Only a Join membership may set a state; a Spoke's or Watch's Set is dropped by the server.
+  private join = false;
   private timer?: unknown;
   constructor(private readonly codec: RoomCodec<unknown, unknown>,
     private readonly handlers: RoomHandlers<unknown, unknown>,
@@ -258,6 +260,11 @@ export class RoomMember {
   // A lost membership drops its roster. The latest local state can be sent again
   // when a new membership is admitted.
   end(): void { this.clearMembership()?.(); }
+  // The committed Grant value: a stored state is sent once a Join membership holds a seat.
+  regrant(join: boolean): void {
+    this.join = join;
+    this.flush();
+  }
 
   clearMembership(): (() => void) | undefined {
     const seatBefore = this.self;
@@ -282,7 +289,7 @@ export class RoomMember {
     if (this.timer !== undefined) { this.link.clock.clear(this.timer); this.timer = undefined; }
   }
   flush(): void {
-    if (!this.owed || this.self === undefined || this.sub.wireId === undefined || !this.link.ready()) return;
+    if (!this.owed || !this.join || this.self === undefined || this.sub.wireId === undefined || !this.link.ready()) return;
     if (this.link.backlog() >= this.link.pacing.threshold) {
       this.timer ??= this.link.clock.set(() => { this.timer = undefined; this.flush(); }, this.link.pacing.checkMs);
       return;

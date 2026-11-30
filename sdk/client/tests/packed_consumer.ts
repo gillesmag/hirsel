@@ -509,6 +509,27 @@ try {
     joined: [[1, caller], [2, caller]]}));
   assert.deepEqual([life.self, life.incarnation, life.revision], [1, bHex, 3n]);
   assert.deepEqual(changes, ['B@3 renewed +1,2 - ~ [1:- 2:-]']);
+
+  // Spoke (sdk.md Rooms), by hand: Spoke 3 joins and leaves (private, 4 and 5). Regranted
+  // Spoke, this client's image carries the public count only: 1 + two admissions + its own
+  // removal = 4, below the 5 it saw as Join. set() is stored, and written once Join returns.
+  const regrant = (tag: 'Spoke' | 'Join', version: bigint) =>
+    deliver({tag: 'Batch', values: [version, [{tag: 'Complete', values: [id, codec.Value2.encode({tag}), []]}], [], []]});
+  await deliver(live({sub: id, incarnation: b, revision: 4n, joined: [[3, other]]}));
+  await deliver(live({sub: id, incarnation: b, revision: 5n, left: [3]}));
+  await regrant('Spoke', 2n);
+  assert.deepEqual(life.value(), {tag: 'Ready', value: {tag: 'Spoke'}});
+  await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 4}}, incarnation: b, revision: 4n,
+    joined: [[2, caller]]}));
+  assert.deepEqual([life.self, life.revision, roster(life.peers())], [4, 4n, '2:-']);
+  const spoked = sent.length;
+  life.set({x: 9, y: 9});
+  assert.equal(sent.length, spoked, 'a Spoke membership never writes Set');
+  await regrant('Join', 3n);
+  await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 5}}, incarnation: b, revision: 9n,
+    joined: [[2, caller], [5, caller]]}));
+  assert.equal(life.self, 5);
+  assert.deepEqual(sent.at(-1), {tag: 'Set', values: [id, {tag: 'Some', value: codec.State2.encode({x: 9, y: 9})}]});
   life.leave();
 } finally {
   await roomClient.close();

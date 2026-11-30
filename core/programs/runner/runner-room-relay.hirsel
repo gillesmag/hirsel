@@ -111,15 +111,73 @@ type RoomPeer: send {
     seat: u8
 }
 
+// A roster's seats are `public` Join seats followed by the private Spoke seats.
+// Every membership is told the public seats; only a Join member is also told the
+// private ones. A Join member keeps its told and changed marks for the private
+// seats here, in the strip of its public seat (`hub_told[seat * spokes + i]`), so
+// a membership's own marks never depend on the private seat count.
 type RoomRoster {
     key: RoomKey,
     peers: List[Option[RoomPeer]],
     selected: List[Option[u32]],
+    public: u64,
+    hub_told: List[u32],
+    hub_changed: List[u8],
     incarnation: Inline[u8, 16],
+    // 1 plus the public seat joins and removals.
     revision: u64,
+    // The private seat joins and removals, counted only in a Join member's revision.
+    private_changes: u64,
     next_peer: u64,
     count: u64,
     watching: u64,
+}
+
+fn room_spokes(roster: RoomRoster) -> u64 {
+    list.len(roster.peers) - roster.public
+}
+
+// The public seat of a Join member, whose strip holds its private seat marks.
+fn room_hub(roster: RoomRoster, held: Option[u64]) -> Option[u64] {
+    match held {
+        Some(at) if at < roster.public => Some(at),
+        _ => None,
+    }
+}
+
+// The seats a member is told are the first `room_told_width` roster positions.
+fn room_told_width(roster: RoomRoster, hub: Option[u64]) -> u64 {
+    match hub {
+        Some(_) => list.len(roster.peers),
+        None => roster.public,
+    }
+}
+
+fn room_told(roster: RoomRoster, member: RoomMember, hub: Option[u64], at: u64) -> u32 {
+    if at < roster.public {
+        return member.told[at]
+    }
+    match hub {
+        Some(seat) => roster.hub_told[seat * room_spokes(roster) + at - roster.public],
+        None => 0u32,
+    }
+}
+
+fn room_changed(roster: RoomRoster, member: RoomMember, hub: Option[u64], at: u64) -> u8 {
+    if at < roster.public {
+        return member.changed[at]
+    }
+    match hub {
+        Some(seat) => roster.hub_changed[seat * room_spokes(roster) + at - roster.public],
+        None => 0u8,
+    }
+}
+
+fn room_revision(roster: RoomRoster, hub: Option[u64]) -> u64 {
+    match hub {
+        Some(_) => roster.revision + roster.private_changes,
+        None => roster.revision,
+    }
 }
 
 type RoomRelay {
@@ -169,11 +227,14 @@ fn find_room(rooms: List[RoomRoster], sought: RoomKey) -> Option[u64] {
     None
 }
 
-fn room_roster_bytes(args: u64, peers: u64) -> u64 {
+fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> u64 {
+    let seats = peers + spokes
+    let strips = peers * spokes
     // list growth may hold both old and new roster slots while it moves them.
-    3u64 * bytes[RoomRoster] + option.unwrap(charge.seq(bytes[Option[RoomPeer]], peers)) +
-        option.unwrap(charge.seq(bytes[Option[u32]], peers)) + option.unwrap(charge.seq(bytes[u8],
-        args))
+    3u64 * bytes[RoomRoster] + option.unwrap(charge.seq(bytes[Option[RoomPeer]], seats)) +
+        option.unwrap(charge.seq(bytes[Option[u32]], seats)) + option.unwrap(charge.seq(bytes[u8],
+        args)) + option.unwrap(charge.seq(bytes[u32], strips)) + option.unwrap(charge.seq(bytes[u8],
+        strips))
 }
 
 fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
@@ -186,33 +247,58 @@ fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
     incarnation
 }
 
-fn make_room_roster(mut relay: RoomRelay, take key: RoomKey, peers: u64) -> Option[u64] {
-    let charge = room_roster_bytes(list.len(key.arg), peers)
+fn make_room_roster(mut relay: RoomRelay, take key: RoomKey, peers: u64, spokes: u64) -> Option[
+    u64] {
+    let charge = room_roster_bytes(list.len(key.arg), peers, spokes)
     if charge > relay.room_bytes - relay.used_room_bytes {
         return None
     }
-    let mut members: List[Option[RoomPeer]] = list.with_capacity(peers)
-    for _ in 0u64 .. peers {
+    let seats = peers + spokes
+    let mut members: List[Option[RoomPeer]] = list.with_capacity(seats)
+    for _ in 0u64 .. seats {
         list.push(mut members, None)
     }
-    let mut selected: List[Option[u32]] = list.with_capacity(peers)
-    list.fill(mut selected, peers, None)
+    let mut selected: List[Option[u32]] = list.with_capacity(seats)
+    list.fill(mut selected, seats, None)
+    let mut hub_told: List[u32] = list.with_capacity(peers * spokes)
+    list.fill(mut hub_told, peers * spokes, 0u32)
+    let mut hub_changed: List[u8] = list.with_capacity(peers * spokes)
+    list.fill(mut hub_changed, peers * spokes, 0u8)
     let index = list.len(relay.rooms)
     let incarnation = draw_room_incarnation(relay.random)
     list.push(mut relay.rooms, RoomRoster(key: take key, peers: take members,
-        selected: take selected, incarnation, revision: 1u64, next_peer: 1u64, count: 0u64,
-        watching: 0u64))
+        selected: take selected, public: peers, hub_told: take hub_told,
+        hub_changed: take hub_changed, incarnation, revision: 1u64, private_changes: 0u64,
+        next_peer: 1u64, count: 0u64, watching: 0u64))
     relay.used_room_bytes += charge
     Some(index)
 }
 
-fn first_room_vacancy(room_index: RoomRoster) -> Option[u64] {
-    for i in 0u64 .. list.len(room_index.peers) {
-        if let None = room_index.peers[i] {
+// The seat range a grant is admitted to: public for Join, private for Spoke.
+fn room_seat_range(roster: RoomRoster, g: Grant) -> (u64, u64) {
+    if room_may_set(g) {
+        (0u64, roster.public)
+    } else {
+        (roster.public, list.len(roster.peers))
+    }
+}
+
+fn first_room_vacancy(roster: RoomRoster, g: Grant) -> Option[u64] {
+    let (low, high) = room_seat_range(roster, g)
+    for i in low .. high {
+        if let None = roster.peers[i] {
             return Some(i)
         }
     }
     None
+}
+
+fn room_count_change(mut roster: RoomRoster, peer_index: u64) {
+    if peer_index < roster.public {
+        roster.revision += 1u64
+    } else {
+        roster.private_changes += 1u64
+    }
 }
 
 fn room_desk_slot(relay: RoomRelay, id: RoomSession, position: u8) -> Option[View[
@@ -232,7 +318,7 @@ fn room_remove_member(mut relay: RoomRelay, index: u64, position: Option[u64]) {
     if let Some(peer_index) = position {
         let _ = list.set(mut relay.rooms[index].peers, peer_index, None)
         relay.rooms[index].count -= 1u64
-        relay.rooms[index].revision += 1u64
+        room_count_change(mut relay.rooms[index], peer_index)
         room_mark_changed(mut relay, index, peer_index)
     } else {
         relay.rooms[index].watching -= 1u64
@@ -257,7 +343,18 @@ fn room_mark_seat(mut relay: RoomRelay, id: RoomSession, at: u64, peer_index: u6
     })
 }
 
+// A change to a seat marks it for every member told it: a public seat for every
+// seat and watcher, a private seat for the Join members only.
 fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
+    let public = relay.rooms[room_index].public
+    if peer_index >= public {
+        let spokes = room_spokes(relay.rooms[room_index])
+        for hub in 0u64 .. public {
+            relay.rooms[room_index].hub_changed[hub * spokes + peer_index - public] =
+                ROOM_STATE_PENDING
+        }
+        return
+    }
     let peers = list.len(relay.rooms[room_index].peers)
     for i in 0u64 .. peers {
         if let Some(peer) = relay.rooms[room_index].peers[i] {
@@ -321,7 +418,7 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
 }
 
 fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
-    let (found, take allocate, peers, joining) = {
+    let (found, take allocate, peers, spokes, wanted) = {
         let Some(seat) = room_desk_slot(relay, id, index) else {
             return false
         }
@@ -330,8 +427,9 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         }
         let found = find_room(relay.rooms, seat.key)
         let peers = list.len(seat.member.told)
+        let spokes: u64 = int.widen(seat.member.spokes)
         let alloc_key: Option[RoomKey] = if let None = found {
-            if room_roster_bytes(list.len(seat.key.arg), peers) > relay.room_bytes -
+            if room_roster_bytes(list.len(seat.key.arg), peers, spokes) > relay.room_bytes -
                 relay.used_room_bytes {
                 return false
             }
@@ -339,17 +437,17 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         } else {
             None
         }
-        (found, take alloc_key, peers, room_joined(seat.member.grant.grant))
+        (found, take alloc_key, peers, spokes, seat.member.grant.grant)
     }
     let roster = match take allocate {
-        Some(take key) => make_room_roster(mut relay, take key, peers),
+        Some(take key) => make_room_roster(mut relay, take key, peers, spokes),
         None => found,
     }
     let Some(room_index) = roster else {
         return false
     }
-    let position: Option[u64] = if joining {
-        let Some(peer_index) = first_room_vacancy(relay.rooms[room_index]) else {
+    let position: Option[u64] = if room_seated(wanted) {
+        let Some(peer_index) = first_room_vacancy(relay.rooms[room_index], wanted) else {
             return false
         }
         Some(peer_index)
@@ -364,6 +462,7 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         relay.rooms[room_index].incarnation = draw_room_incarnation(relay.random)
         relay.rooms[room_index].next_peer = 1u64
         relay.rooms[room_index].revision = 1u64
+        relay.rooms[room_index].private_changes = 0u64
     }
     let adm = relay.next_admission
     relay.next_admission = next
@@ -371,7 +470,15 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         let peer: u32 = int.narrow(relay.rooms[room_index].next_peer)
         relay.rooms[room_index].next_peer += 1u64
         relay.rooms[room_index].count += 1u64
-        relay.rooms[room_index].revision += 1u64
+        room_count_change(mut relay.rooms[room_index], peer_index)
+        if peer_index < relay.rooms[room_index].public {
+            // A new Join member is told every private seat afresh.
+            let strip = room_spokes(relay.rooms[room_index])
+            for i in peer_index * strip .. (peer_index + 1u64) * strip {
+                relay.rooms[room_index].hub_told[i] = 0u32
+                relay.rooms[room_index].hub_changed[i] = ROOM_STATE_PENDING
+            }
+        }
         let _ = list.set(mut relay.rooms[room_index].peers, peer_index, Some(RoomPeer(session: id,
             seat: index)))
         peer
@@ -486,7 +593,7 @@ fn locate_message_sender(relay: RoomRelay, id: RoomSession, block: RoomMsgBlock)
         }
         let grant = seat.member.grant
         if block.instance != grant.instance || block.admission != seat.member.admission ||
-            block.admission == 0u64 || block.member_epoch != grant.member_epoch || !room_joined(
+            block.admission == 0u64 || block.member_epoch != grant.member_epoch || !room_seated(
             grant.grant) {
             continue
         }
@@ -510,9 +617,11 @@ fn relay_message_target(relay: RoomRelay, rounds: Latest[RoundAt], from: RoomPee
     } else {
         recv_seat.member.peer == block.to
     }
+    // A message reaches only an addressed member that is told its sender: a
+    // Spoke's message reaches Join members alone.
     if !targets_peer || !same_room_membership(accepted, send_seat.member.grant) ||
-        !same_room_membership(recipient_grant, recv_seat.member.grant) || !room_joined(
-        accepted.grant) {
+        !same_room_membership(recipient_grant, recv_seat.member.grant) || !room_seated(
+        accepted.grant) || !(room_may_set(accepted.grant) || room_may_set(recipient_grant.grant)) {
         return None
     }
     Some(recv_seat.member.admission)
@@ -548,12 +657,19 @@ fn room_relay_message(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     }
     let from = RoomPeer(session: id, seat: sender)
     let from_slot: u32 = int.narrow(peer_index)
-    for i in 0u64 .. list.len(relay.rooms[room_index].peers) {
+    // Only a Join member is told to the private seats and the watchers.
+    let hub = peer_index < relay.rooms[room_index].public
+    let reach = if hub {
+        list.len(relay.rooms[room_index].peers)
+    } else {
+        relay.rooms[room_index].public
+    }
+    for i in 0u64 .. reach {
         if let Some(to) = relay.rooms[room_index].peers[i] {
             room_deliver_message(mut relay, rounds, from, to, from_peer, from_slot, block)
         }
     }
-    if block.to != 0u32 || relay.rooms[room_index].watching == 0u64 {
+    if !hub || block.to != 0u32 || relay.rooms[room_index].watching == 0u64 {
         return
     }
     for i in 0u64 .. list.len(relay.owners) {
@@ -574,18 +690,18 @@ fn room_wait_reason(relay: RoomRelay, seat: RoomSeat, roster: Option[u64]) -> Op
         return Some(AdmissionIds)
     }
     if let Some(index) = roster {
-        if room_joined(seat.member.grant.grant) {
+        if room_seated(seat.member.grant.grant) {
             let occupied = view relay.rooms[index]
             if (occupied.count != 0u64 || occupied.watching != 0u64) && occupied.next_peer >=
                 4294967295u64 {
                 return Some(PeerIds)
             }
-            if occupied.count == list.len(occupied.peers) {
+            if none(first_room_vacancy(occupied, seat.member.grant.grant)) {
                 return Some(RoomSeats)
             }
         }
-    } else if room_roster_bytes(list.len(seat.key.arg), list.len(seat.member.told)) >
-        relay.room_bytes - relay.used_room_bytes {
+    } else if room_roster_bytes(list.len(seat.key.arg), list.len(seat.member.told), int.widen(
+        seat.member.spokes)) > relay.room_bytes - relay.used_room_bytes {
         return Some(RosterBytes)
     }
     None
@@ -634,8 +750,8 @@ fn room_collect_empty(mut relay: RoomRelay) {
             i += 1u64
         } else {
             let freed = list.remove(mut relay.rooms, i)
-            relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), list.len(
-                freed.peers))
+            relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), freed.public,
+                room_spokes(freed))
         }
     }
 }

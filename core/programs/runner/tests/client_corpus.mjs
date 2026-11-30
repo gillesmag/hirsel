@@ -25,8 +25,8 @@ const recovered = {tag:'Some',value:{tag:'Recovered'}};
 async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle}) {
   const cases=JSON.parse(await readFile(new URL('./client-room-grants.json',import.meta.url),'utf8'));
   const roomWant={...want,recovery:{tag:'None'}};
-  const grantBytes=grant=>bytes(['Denied','Watch','Join'].indexOf(grant),0,0,0);
-  const decode={value:raw=>({tag:['Denied','Watch','Join'][raw[0]]})};
+  const grantBytes=grant=>bytes(['Denied','Watch','Spoke','Join'].indexOf(grant),0,0,0);
+  const decode={value:raw=>({tag:['Denied','Watch','Spoke','Join'][raw[0]]})};
   const codec={decode:raw=>raw,encode:raw=>raw};
   for (const {from,to,initial,part,batchState,after} of cases) {
     const name=`${from} to ${to}`;
@@ -40,7 +40,7 @@ async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delt
       seats.push([self ?? null,previous ?? null]);
       if (self === undefined && room.value().value?.tag === 'Denied') observed.push(roster());
     }};
-    const room=h.client.room(roomWant,bytes(),handlers,decode,{state:codec,message:codec,peers:2,stateMax:1,messageMax:1});
+    const room=h.client.room(roomWant,bytes(),handlers,decode,{state:codec,message:codec,peers:2,spokes:0,stateMax:1,messageMax:1});
     await settle();
     const socket=h.server.sockets.at(-1);
     const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
@@ -75,7 +75,7 @@ async function roomFull({setup,ready,want,bytes,settle}) {
     await ready(h);
     const seen=[];
     const room=h.client.room(roomWant,bytes(),{onFull:r=>seen.push(r)}, {value:raw=>raw},
-      {state:value,message:value,peers:2,stateMax:1,messageMax:1});
+      {state:value,message:value,peers:2,spokes:0,stateMax:1,messageMax:1});
     await settle();
     const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
     // Live tag, count and subscription precede PartKind. The waiting Part has a zero head and body.
@@ -100,7 +100,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
     const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
     h.time.monotonicUs=()=>arrivalUs;
     await ready(h);
-    const room=h.client.room(roomWant,bytes(),{},{value:raw=>raw},{state,message:state,peers:2,stateMax:2,messageMax:2});
+    const room=h.client.room(roomWant,bytes(),{},{value:raw=>raw},{state,message:state,peers:2,spokes:0,stateMax:2,messageMax:2});
     room.playout({tick:s=>s.tick,rate:test.rate,minDelayUs:test.minDelayUs});
     await settle();
     const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];

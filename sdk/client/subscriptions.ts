@@ -70,10 +70,14 @@ export class Subscriptions {
       if (sub.wireId !== wire) continue;
       content.push({handle: sub.handle, change: commitImage(sub, edit)});
       const raw = edit.value?.raw;
-      // runner.Grant encodes Denied as the little-endian u32 tag 0.
-      if (raw?.length === 4 && raw.every(byte => byte === 0)) {
-        const notify = this.rooms.get(sub)?.clearMembership();
-        if (notify) seatLosses.push(notify);
+      // runner.Grant is a little-endian u32 tag: Denied 0, Watch 1, Spoke 2, Join 3.
+      if (raw?.length === 4 && raw[1] === 0 && raw[2] === 0 && raw[3] === 0) {
+        const room = this.rooms.get(sub);
+        if (raw[0] === 0) {
+          const notify = room?.clearMembership();
+          if (notify) seatLosses.push(notify);
+        }
+        room?.regrant(raw[0] === 3);
       }
     }
     return {content, seatLosses};

@@ -190,6 +190,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
                 }]
             },
             "peers": 4,
+            "spokes": 0,
             "state_max": 8,
             "message_max": 64
         })

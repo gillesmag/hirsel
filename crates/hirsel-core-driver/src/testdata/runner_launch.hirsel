@@ -112,7 +112,7 @@ fn projection_place(mut r: runner.Registry[(), SchemaTable]) -> Result[(), runne
         runner.DEFAULT_STEPS)?
     runner.room(mut r, code.describe(schema_room), runner.table_slot("room_rows", code.describe(
         schema_select))?, std.codec.of_u16(), std.codec.of_u32(), runner.RoomBounds(peers: 3u32,
-        state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64, 1024u64,
+        spokes: 0u32, state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64, 1024u64,
         runner.DEFAULT_STEPS)
 }
 

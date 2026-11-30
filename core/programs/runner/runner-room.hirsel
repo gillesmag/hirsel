@@ -1,7 +1,8 @@
-pub type Grant: codec + key + send = Denied | Watch | Join
+pub type Grant: codec + key + send = Denied | Watch | Spoke | Join
 
 pub type RoomBounds: send {
     peers: u32,
+    spokes: u32,
     state: u32,
     message: u32,
 }
@@ -140,11 +141,12 @@ fn encode_room_schema(value: Bytes, declarations: List[SlotSchema], definition: 
     let slot_codec: std.codec.Codec[List[SlotSchema]] = std.codec.of()
     let mut encoded_slots: Bytes = list.new()
     std.codec.encode(slot_codec, declarations, mut encoded_slots) ?=> |_| Bounds
-    let codec: std.codec.Codec[(Bytes, Bytes, Bytes, Bytes, u32, u32, u32)] = std.codec.of()
+    let codec: std.codec.Codec[(Bytes, Bytes, Bytes, Bytes, u32, u32, u32, u32)] = std.codec.of()
     let mut result: Bytes = list.new()
-    let fields: (Bytes, Bytes, Bytes, Bytes, u32, u32, u32) = (clone(value), take encoded_slots,
-        clone(definition.state_schema), clone(definition.message_schema), definition.bounds.peers,
-        definition.bounds.state, definition.bounds.message)
+    let fields: (Bytes, Bytes, Bytes, Bytes, u32, u32, u32, u32) = (clone(value),
+        take encoded_slots, clone(definition.state_schema), clone(definition.message_schema),
+        definition.bounds.peers, definition.bounds.spokes, definition.bounds.state,
+        definition.bounds.message)
     std.codec.encode(codec, fields, mut result) ?=> |_| Bounds
     Ok(take result)
 }
@@ -256,7 +258,7 @@ fn fold_room_plan(mut plan: RoomPlan, registered: RoomEntry) {
     plan.message = order.max(plan.message, int.widen(bounds.message))
     plan.min_frame = order.max(plan.min_frame, room_live_minimum(bounds.state, bounds.message))
     plan.roster = order.max(plan.roster, room_roster_bytes(registered.arg_limit, int.widen(
-        bounds.peers)))
+        bounds.peers), int.widen(bounds.spokes)))
 }
 
 fn close_room_plan(mut plan: RoomPlan, c: WireConfig) {
@@ -373,12 +375,13 @@ fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
         option.unwrap(charge.map(bytes[RoomSession], bytes[Box[RoomDesk]], owners)) + 4096u64
 }
 
-/// Relay grant for `rooms` rosters with the same registered peer and argument bounds.
-pub fn room_relay_bytes(policy: RoomPolicy, owners: u64, rooms: u64, peers: u32, args: u64) ->
-    Option[u64] {
+/// Relay grant for `rooms` rosters with the same registered seat and argument bounds.
+pub fn room_relay_bytes(policy: RoomPolicy, owners: u64, rooms: u64, peers: u32, spokes: u32,
+    args: u64) -> Option[u64] {
     if owners > WIRE_OWNER_LIMIT || args > ROOM_ARGS_MAX {
         return None
     }
-    let rosters = int.checked_mul(rooms, room_roster_bytes(args, int.widen(peers)))?
+    let rosters = int.checked_mul(rooms, room_roster_bytes(args, int.widen(peers), int.widen(
+        spokes)))?
     int.checked_add(room_relay_fixed_bytes(owners, policy), rosters)
 }

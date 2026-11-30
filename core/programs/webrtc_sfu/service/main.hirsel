@@ -25,8 +25,8 @@ fn room(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let message: std.codec.Codec[webrtc_sfu.signal.Signal] = std.codec.of()
     runner.room(mut reg, code.describe(admit), runner.slots(), state, message, runner.RoomBounds(
-        peers: config.WIRE_PEERS, state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64,
-        config.ROOM_ARG_BYTES, runner.DEFAULT_STEPS)
+        peers: config.WIRE_PEERS, spokes: 0u32, state: runner.STATE_MAX,
+        message: runner.MESSAGE_MAX), 4096u64, config.ROOM_ARG_BYTES, runner.DEFAULT_STEPS)
 }
 
 fn schema(mut d: store.Declare) -> Result[(), store.Error] {

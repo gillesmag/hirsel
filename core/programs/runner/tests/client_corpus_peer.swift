@@ -3,13 +3,14 @@ import Foundation
 
 struct RoomGrantCase: Decodable {
     enum Grant: String, Decodable {
-        case denied = "Denied", watch = "Watch", join = "Join"
+        case denied = "Denied", watch = "Watch", spoke = "Spoke", join = "Join"
 
         var bytes: Data {
             switch self {
             case .denied: return Data([0, 0, 0, 0])
             case .watch: return Data([1, 0, 0, 0])
-            case .join: return Data([2, 0, 0, 0])
+            case .spoke: return Data([2, 0, 0, 0])
+            case .join: return Data([3, 0, 0, 0])
             }
         }
     }

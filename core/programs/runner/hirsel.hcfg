@@ -206,6 +206,7 @@ pkg_v1.Package(
             ("runner-sim-release-law.hirsel", "runner"),
             ("runner_owner_laws.hirsel", "runner"),
             ("runner-front-route-law.hirsel", "runner"),
+            ("runner_spoke_laws.hirsel", "runner"),
             ("runner_placing_laws.hirsel", "runner"),
             ("runner_room_client_law.hirsel", "runner"),
             ("triggers_journal_laws.hirsel", "triggers"),

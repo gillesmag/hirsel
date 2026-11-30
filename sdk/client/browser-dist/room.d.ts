@@ -12,6 +12,7 @@ export interface RoomCodec<S, M> {
     state: ValueCodec<S>;
     message: ValueCodec<M>;
     peers: number;
+    spokes: number;
     stateMax: number;
     messageMax: number;
 }
@@ -89,6 +90,7 @@ export declare class RoomMember {
     private unconfirmed?;
     private stored?;
     private owed;
+    private join;
     private timer?;
     constructor(codec: RoomCodec<unknown, unknown>, handlers: RoomHandlers<unknown, unknown>, link: LiveLink, sub: {
         readonly wireId?: number;
@@ -98,6 +100,7 @@ export declare class RoomMember {
     decode(part: Part): Decoded;
     apply(part: Part, [states, msgs]: Decoded): void;
     end(): void;
+    regrant(join: boolean): void;
     clearMembership(): (() => void) | undefined;
     playout(options: RoomPlayout<unknown>): void;
     drop(): void;

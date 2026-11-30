@@ -23,7 +23,7 @@
 /**
  * @template S
  * @template M
- * @typedef {{ state: ValueCodec<S>; message: ValueCodec<M>; peers: number; stateMax: number; messageMax: number }} RoomCodec
+ * @typedef {{ state: ValueCodec<S>; message: ValueCodec<M>; peers: number; spokes: number; stateMax: number; messageMax: number }} RoomCodec
  */
 /**
  * @template S
@@ -222,6 +222,8 @@ export class RoomMember {
      */
     stored;
     owed = false;
+    // Only a Join membership may set a state; a Spoke's or Watch's Set is dropped by the server.
+    join = false;
     /**
      * @type {(unknown) | undefined}
      */
@@ -386,6 +388,15 @@ export class RoomMember {
      * @returns {void}
      */
     end() { this.clearMembership()?.(); }
+    // The committed Grant value: a stored state is sent once a Join membership holds a seat.
+    /**
+     * @param {boolean} join
+     * @returns {void}
+     */
+    regrant(join) {
+        this.join = join;
+        this.flush();
+    }
     /**
      * @returns {(() => void) | undefined}
      */
@@ -430,7 +441,7 @@ export class RoomMember {
      * @returns {void}
      */
     flush() {
-        if (!this.owed || this.self === undefined || this.sub.wireId === undefined || !this.link.ready())
+        if (!this.owed || !this.join || this.self === undefined || this.sub.wireId === undefined || !this.link.ready())
             return;
         if (this.link.backlog() >= this.link.pacing.threshold) {
             this.timer ??= this.link.clock.set(() => { this.timer = undefined; this.flush(); }, this.link.pacing.checkMs);

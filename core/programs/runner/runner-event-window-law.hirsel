@@ -16,7 +16,8 @@ fn window_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     transact_emitting_recovered(mut r, code.describe(window_body), EventLimits(count: 1u32,
         byte_count: 4096u64), 131072u64, 2000000u64)?
     room(mut r, code.describe(window_room), slots(), std.codec.of_u32(), std.codec.of_u32(),
-        RoomBounds(peers: 2u32, state: 4u32, message: 4u32), 65536u64, 1024u64, DEFAULT_STEPS)
+        RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32), 65536u64, 1024u64,
+        DEFAULT_STEPS)
 }
 
 fn window_room(tx: store.Tx, h: Qh, _caller: Caller, take _arg: u32) -> Result[Answer[Grant],

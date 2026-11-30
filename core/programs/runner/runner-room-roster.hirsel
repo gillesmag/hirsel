@@ -7,6 +7,8 @@ type RoomMember: send {
     peer: u32,
     admission: u64,
     room_slot: u8,
+    // The room's private seat count, so the relay can size a roster from any member.
+    spokes: u32,
     state: Bytes,
     state_present: bool,
     told: List[u32],
@@ -28,8 +30,9 @@ fn room_member(sub: u32, take caller: Caller, grant: RoomGrant, room_slot: u8,
     list.fill(mut told, peers, 0u32)
     list.fill(mut changed, peers, 0u8)
     RoomMember(sub, caller: take caller, grant, peer: 0u32, admission: 0u64, room_slot,
-        state: take state_bytes, state_present: false, told: take told, changed: take changed,
-        cursor: 0u64, state_turn: false, next_part: Delta, gap: 0u32, lost: 0u32)
+        spokes: bounds.spokes, state: take state_bytes, state_present: false, told: take told,
+        changed: take changed, cursor: 0u64, state_turn: false, next_part: Delta, gap: 0u32,
+        lost: 0u32)
 }
 
 fn room_install_member(mut member: RoomMember, peer: u32, admission: u64) {
@@ -58,7 +61,7 @@ fn same_room_membership(a: RoomGrant, b: RoomGrant) -> bool {
 fn room_accept_state(member: RoomMember, effective: RoomGrant, admission: u64,
     publish_epoch: u32) -> bool {
     member.admission != 0u64 && member.admission == admission && same_room_membership(member.grant,
-        effective) && effective.publish_epoch == publish_epoch && room_joined(effective.grant)
+        effective) && effective.publish_epoch == publish_epoch && room_may_set(effective.grant)
 }
 
 fn room_update_state(mut member: RoomMember, value: Option[View[Bytes]]) {

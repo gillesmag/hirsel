@@ -10,8 +10,8 @@ fn sfu_room(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let message: std.codec.Codec[signal.Signal] = std.codec.of()
     runner.room(mut reg, code.describe(sfu_admit), runner.slots(), state, message,
-        runner.RoomBounds(peers: 9u32, state: runner.STATE_MAX, message: runner.MESSAGE_MAX),
-        4096u64, 1024u64, runner.DEFAULT_STEPS)
+        runner.RoomBounds(peers: 9u32, spokes: 0u32, state: runner.STATE_MAX,
+        message: runner.MESSAGE_MAX), 4096u64, 1024u64, runner.DEFAULT_STEPS)
 }
 
 fn sfu_schema(mut d: store.Declare) -> Result[(), store.Error] {

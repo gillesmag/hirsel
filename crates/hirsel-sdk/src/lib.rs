@@ -420,7 +420,7 @@ impl Exported {
     }
 
     /// The Room `Described.result`: the codec of (value, slots, state schema,
-    /// message schema, peers, state bound, message bound). Describe derives
+    /// message schema, peers, spokes, state bound, message bound). Describe derives
     /// `value` and `slots` from this tuple.
     pub fn room_schemas(&self) -> Result<(QueryBinding, RoomBinding), Error> {
         let mut r = Reader::new(&self.result);
@@ -428,8 +428,12 @@ impl Exported {
         r.bytes()?;
         let state = Schema::read(&r.bytes()?)?;
         let message = Schema::read(&r.bytes()?)?;
-        let (peers, state_max, message_max) =
-            (r.count()? as u32, r.count()? as u32, r.count()? as u32);
+        let (peers, spokes, state_max, message_max) = (
+            r.count()? as u32,
+            r.count()? as u32,
+            r.count()? as u32,
+            r.count()? as u32,
+        );
         r.done()?;
         if state.key || message.key {
             return Err("Malformed: room state and message need value schemas".into());
@@ -438,6 +442,7 @@ impl Exported {
             state,
             message,
             peers,
+            spokes,
             state_max,
             message_max,
         };
@@ -644,8 +649,8 @@ fn generate_with_frame(
                 dts.push_str(&live.state.declarations(&state));
                 dts.push_str(&live.message.declarations(&message));
                 entries.push_str(&format!(
-                    "{} = (/** @type {{codec.{arg_name}}} */ args, /** @type {{import('../client/live.js').RoomHandlers<codec.{state}, codec.{message}> | undefined}} */ handlers) => client.room(want[{i}],codec.{arg_name}.encode(args),handlers ?? {{}},{decode},{{state:codec.{state},message:codec.{message},peers:{},stateMax:{},messageMax:{}}});\n",
-                    at("room"), live.peers, live.state_max, live.message_max
+                    "{} = (/** @type {{codec.{arg_name}}} */ args, /** @type {{import('../client/live.js').RoomHandlers<codec.{state}, codec.{message}> | undefined}} */ handlers) => client.room(want[{i}],codec.{arg_name}.encode(args),handlers ?? {{}},{decode},{{state:codec.{state},message:codec.{message},peers:{},spokes:{},stateMax:{},messageMax:{}}});\n",
+                    at("room"), live.peers, live.spokes, live.state_max, live.message_max
                 ));
                 let types =
                     format!("codec.{state}, codec.{message}, codec.{value}, {slots}, {keys}");

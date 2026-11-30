@@ -27,7 +27,8 @@ fn throughput_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
         ValidRoomValue
     }
     let req = RoomRequest(key: RoomKey(entry: 0u32, arg: list.new()), codec: RoomCodecs(
-        state: check, message: check), bounds: RoomBounds(peers: 2u32, state: STATE_MAX, message))
+        state: check, message: check), bounds: RoomBounds(peers: 2u32, spokes: 0u32,
+        state: STATE_MAX, message))
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
     let mut grants = empty_room_grants()

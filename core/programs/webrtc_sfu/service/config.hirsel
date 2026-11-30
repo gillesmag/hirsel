@@ -141,7 +141,7 @@ fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
     let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64,
-        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), WIRE_PEERS,
+        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), WIRE_PEERS, 0u32,
         ROOM_ARG_BYTES) else {
         return Error(OwnerLimit)
     }

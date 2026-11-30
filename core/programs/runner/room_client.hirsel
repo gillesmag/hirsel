@@ -126,8 +126,10 @@ fn forget(mut pending: Option[List[u32]], peer: u32) {
 }
 
 // Applies one Part's roster: head, joined, states, left, then the snapshot. A full Part's zero head
-// says nothing about the roster. A Part on the same incarnation whose revision is below one
-// already told is out of order, and nothing of it is applied.
+// says nothing about the roster. A Delta Part on the same incarnation whose revision is below one
+// already told is out of order, and nothing of it is applied. A Complete Part starts a new
+// membership's image, which may count a lower revision (a Join regranted Spoke is told only the
+// public seats).
 fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u32, Option[S])]) ->
     Result[Change, RoomError] {
     let mut change = Change(renewed: false, joined: list.new(), left: list.new())
@@ -144,10 +146,14 @@ fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u3
         r.incarnation = Some(part.incarnation)
         r.revision = None
     } else {
-        if part.revision < r.at {
+        let complete = match part.kind {
+            Complete(_) => true,
+            _ => false
+        }
+        if !complete && part.revision < r.at {
             return Error(Disorder(r.at, part.revision))
         }
-        if let Complete(_) = part.kind {
+        if complete {
             let mut shown: List[u32] = list.with_capacity(list.len(r.peers))
             for p in r.peers {
                 list.push(mut shown, p.id)

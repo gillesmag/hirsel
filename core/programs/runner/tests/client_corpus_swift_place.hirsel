@@ -59,8 +59,8 @@ fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterErr
         DEFAULT_STEPS)?
     let codec: std.codec.Codec[u64] = std.codec.of()
     room(mut entries, code.describe(swift_room), table_slot("rows", code.describe(swift_rows))?,
-        codec, codec, RoomBounds(peers: 2u32, state: 8u32, message: 8u32), 65536u64, 1024u64,
-        DEFAULT_STEPS)?
+        codec, codec, RoomBounds(peers: 2u32, spokes: 0u32, state: 8u32, message: 8u32), 65536u64,
+        1024u64, DEFAULT_STEPS)?
     transact_emitting_recovered(mut entries, code.describe(swift_emit), EventLimits(count: 2u32,
         byte_count: 8192u64), 131072u64, DEFAULT_STEPS)
 }
@@ -89,7 +89,7 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
         scoped fn() -> Result[(), Exit] waits {
         let mut session = wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_relay = option.unwrap(room_relay_bytes(session.room_policy, 4u64, 1u64, 2u32,
-            1024u64))
+            0u32, 1024u64))
         session.n_pool = 4194304u64
         session.socket.max_frame = 65536u64
         let settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(startup: None,

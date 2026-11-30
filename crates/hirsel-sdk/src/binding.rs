@@ -98,6 +98,7 @@ pub struct RoomBinding {
     pub state: Schema,
     pub message: Schema,
     pub peers: u32,
+    pub spokes: u32,
     pub state_max: u32,
     pub message_max: u32,
 }
