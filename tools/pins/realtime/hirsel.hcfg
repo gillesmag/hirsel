@@ -14,7 +14,7 @@ pkg_v1.Package(
             root: "sha256:2b7351f5509d5e425b1f7fd392e3293afed4b04d75a9d4e8252c85045f5b5ff8",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("media_bits"),
             ),
@@ -26,7 +26,7 @@ pkg_v1.Package(
             root: "sha256:22460c3289da2538d3a144c13f28b77fe3384350dc7f14d00719c57eb11d8ee8",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("media_container"),
             ),
@@ -38,7 +38,7 @@ pkg_v1.Package(
             root: "sha256:cb2fa49cd46cf2ca30b8eb41c6faba82ac1be64c0e6daf7384775dbcad16ddc4",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("rtp"),
             ),
@@ -50,7 +50,7 @@ pkg_v1.Package(
             root: "sha256:41f96a6c0d9e038cbfad29199f799d3ac8080e623f8af2a0cffa9a8a787a2cb8",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("srtp"),
             ),
@@ -62,7 +62,7 @@ pkg_v1.Package(
             root: "sha256:b2b8ce23a91e388b7f8bd2bbf40d520fad7e8c0f0eb21789e407592ed8da7d04",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("sframe"),
             ),
@@ -74,7 +74,7 @@ pkg_v1.Package(
             root: "sha256:20a07809c27d847a0018e74832f7d64ee864dcd3e250e34286e7bfacf3bec7d8",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("dtls"),
             ),
@@ -86,7 +86,7 @@ pkg_v1.Package(
             root: "sha256:15cb6b8c7fdc37b80f2317e0c227eecb6000e7bc6f192e9c0bd89c875776e22f",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("stun_ice"),
             ),
@@ -98,7 +98,7 @@ pkg_v1.Package(
             root: "sha256:731bf9bc51711626f4b33edc7e795e1d43a397da81c5c5a2b560fa2930d10e7a",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("turn"),
             ),
@@ -110,7 +110,7 @@ pkg_v1.Package(
             root: "sha256:05abd204af91f9a61a2d2c58a89af600d4d11a5fb5830d31ae3cd44ac374a5f3",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("quic"),
             ),
@@ -122,7 +122,7 @@ pkg_v1.Package(
             root: "sha256:3bce4219dd5825e4fcc412a7ec5efb0ee89ee2b07431239c79c4d4eba895eb3b",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("webtransport"),
             ),
@@ -134,7 +134,7 @@ pkg_v1.Package(
             root: "sha256:227c6d40cbf449476e07710282e5d01c0ce27fed0d5240e2c10de4e35151427c",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("moq"),
             ),
@@ -146,7 +146,7 @@ pkg_v1.Package(
             root: "sha256:e51c747deee60800ee55eacacff6e38969eda9c866aea70f53554a430d685803",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("rtp_jitter"),
             ),
@@ -158,7 +158,7 @@ pkg_v1.Package(
             root: "sha256:576a19295ca127e7b1f698bae31edd1f7cca97b8ae56274b6214cfe80420f081",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("webrtc_sfu"),
             ),
@@ -170,7 +170,7 @@ pkg_v1.Package(
             root: "sha256:dc11c1e57dc38bd9b8bc46fac61164eee1874c802dfb4770befa13acd89798f8",
             locator: Git(
                 url: "https://github.com/hirsel-lang/realtime",
-                rev: "a75da024422d2479f67ff583cae00c1e8f7e08b2",
+                rev: "d430d237254c2dec442dd5f01bc8eb172dd717bd",
                 reference: None,
                 dir: Some("media_record"),
             ),
