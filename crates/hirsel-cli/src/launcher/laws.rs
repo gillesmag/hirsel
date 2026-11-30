@@ -301,6 +301,7 @@ int main(int argc, char **argv) {
         foreign_modules: vec![],
         foreign_archives: vec![],
         toolchain: vec![],
+        prepared: vec![],
         values: vec![],
         launch: release_recipe::Launch {
             backend: release_recipe::Backend::Cranelift,

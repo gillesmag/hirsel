@@ -89,7 +89,7 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             build = dict(synthetic=True, commit="0" * 40,
                          hirsel_sha256=hashlib.sha256(compiler).hexdigest())
             member("hirsel-build.json", json.dumps(build).encode())
-            registration = dict(version=8, synthetic=True, source_targets=[], runtimes=[],
+            registration = dict(version=9, prepared={}, synthetic=True, source_targets=[], runtimes=[],
                                 products={name: f"products/{name}" for name in ("core", "std")},
                                 exec_helpers={}, links={})
             member("hirsel-core-toolchain.json", json.dumps(registration).encode())

@@ -8,9 +8,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x08\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x09\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v8";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v9";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -283,6 +283,8 @@ pub struct Recipe {
     /// increasing order: where each package came from, which its name never
     /// says. Only the toolchain's `runner@1` reads the place-only words.
     pub toolchain: Vec<PackageId>,
+    /// Installed checked product roots in strictly increasing digest order.
+    pub prepared: Vec<ContentHash>,
     pub launch: Launch,
 }
 
@@ -453,6 +455,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x05\x00") => "hirsel.release-recipe.v5",
             Some(b"HIRRECIP\0\x06\x00") => "hirsel.release-recipe.v6",
             Some(b"HIRRECIP\0\x07\x00") => "hirsel.release-recipe.v7",
+            Some(b"HIRRECIP\0\x08\x00") => "hirsel.release-recipe.v8",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -506,6 +509,10 @@ impl Recipe {
         for package in &self.toolchain {
             text(&mut bytes, &package.name);
             text(&mut bytes, &package.version);
+        }
+        uleb(&mut bytes, self.prepared.len() as u64);
+        for digest in &self.prepared {
+            bytes.extend_from_slice(&digest.0);
         }
         let launch = &self.launch;
         bytes.push(launch.backend as u8);
@@ -623,6 +630,13 @@ impl Recipe {
             prev = Some(package.clone());
             Ok(package)
         })?;
+        let mut previous = None;
+        let count = input.count()?;
+        let prepared = input.read_vec(count, |input| {
+            let digest = ContentHash::read(input)?;
+            ordered(&mut previous, digest, "unordered prepared library inputs")?;
+            Ok(digest)
+        })?;
         let backend = match u8::read(&mut input)? {
             0 => Backend::Cranelift,
             1 => Backend::Llvm,
@@ -690,6 +704,7 @@ impl Recipe {
             foreign_modules,
             foreign_archives,
             toolchain,
+            prepared,
             launch: Launch {
                 backend,
                 target,
@@ -772,6 +787,7 @@ mod tests {
                     len: 12,
                 },
             ],
+            prepared: vec![ContentHash([12; 32])],
             toolchain: vec![
                 PackageId {
                     name: "runner".into(),
@@ -810,7 +826,7 @@ mod tests {
             },
         };
         // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x08\0\x05\0\x01\x04main\0\0\x0fapp@1/main/main\0\0".to_vec();
+        let mut bytes = b"HIRRECIP\0\x09\0\x05\0\x01\x04main\0\0\x0fapp@1/main/main\0\0".to_vec();
         bytes.extend_from_slice(&[1; 32]);
         bytes.extend_from_slice(&[11; 32]);
         bytes.push(1);
@@ -833,6 +849,8 @@ mod tests {
             bytes.push(size);
         }
         bytes.extend_from_slice(b"\x02\x06runner\x011\x05store\x011");
+        bytes.push(1);
+        bytes.extend_from_slice(&[12; 32]);
         bytes.extend_from_slice(b"\0\x06target");
         bytes.extend_from_slice(&9u64.to_le_bytes());
         bytes.extend_from_slice(&10u64.to_le_bytes());
@@ -868,7 +886,7 @@ mod tests {
             placement.extend_from_slice(&[0, 0]);
             placement.extend_from_slice(&[address; 32]);
         }
-        let tag = b"HIRRECIP\0\x08\0\x05\0\x01\x04main\0".len();
+        let tag = b"HIRRECIP\0\x09\0\x05\0\x01\x04main\0".len();
         let mut placed_bytes = bytes.clone();
         placed_bytes.splice(tag..=tag, placement);
         assert_eq!(placed.encode(), placed_bytes);
@@ -894,7 +912,7 @@ mod tests {
         wasm[at] = 2;
         assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-        for obsolete in [4, 5, 6, 7] {
+        for obsolete in [4, 5, 6, 7, 8] {
             let mut retired = bytes.clone();
             retired[9] = obsolete;
             assert_eq!(

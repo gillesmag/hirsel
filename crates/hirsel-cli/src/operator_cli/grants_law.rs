@@ -17,6 +17,7 @@ fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
         foreign_modules: vec![],
         foreign_archives: vec![],
         toolchain: vec![],
+        prepared: vec![],
         launch: Launch {
             backend: Backend::Cranelift,
             target: "t".into(),

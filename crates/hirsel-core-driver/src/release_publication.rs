@@ -380,6 +380,17 @@ impl CheckProduct {
             exit_status: decl.exit,
             grants: foreign.grants,
         };
+        let installed =
+            crate::installation::Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
+        let prepared = installed
+            .as_ref()
+            .map(|installed| installed.prepared_library(&launch.target))
+            .transpose()?
+            .flatten()
+            .filter(|(_, library)| bodies.values().any(|body| library.covers(body)))
+            .map(|(digest, _)| digest)
+            .into_iter()
+            .collect();
         let recipe = Recipe {
             exports,
             groups: groups.into_values().collect(),
@@ -388,6 +399,7 @@ impl CheckProduct {
             foreign_modules: foreign.modules,
             foreign_archives: foreign.archives,
             toolchain: toolchain.into_iter().collect(),
+            prepared,
             launch,
         };
         let root = store.put(ObjectKind::Recipe, &recipe.encode())?.hash;

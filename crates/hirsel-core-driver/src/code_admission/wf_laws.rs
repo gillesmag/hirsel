@@ -137,6 +137,7 @@ impl ReleaseFixture {
             foreign_modules: vec![],
             foreign_archives: vec![],
             toolchain: vec![],
+            prepared: vec![],
             values: vec![],
             launch: Launch {
                 backend: Backend::Cranelift,
@@ -676,7 +677,8 @@ fn admit_strict(fixture: &ReleaseFixture, limits: &AdmissionLimits) -> Result<()
             root,
             limits,
             &NativeSemantics,
-            hirsel_core_ir::wf::metering_strict_with_budget,
+            super::HostInstallation::Current,
+            super::VerifyCore::Strict,
         )
     })
 }

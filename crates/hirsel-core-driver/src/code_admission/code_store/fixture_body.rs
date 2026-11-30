@@ -198,6 +198,7 @@ fn assert_retired_frames(harness: &Harness) {
         (5, "hirsel.release-recipe.v5"),
         (6, "hirsel.release-recipe.v6"),
         (7, "hirsel.release-recipe.v7"),
+        (8, "hirsel.release-recipe.v8"),
     ] {
         let retired = [b"HIRRECIP\0".as_slice(), &[version, 0, 5, 0]].concat();
         let root = ContentHash::of_parts(domain, [&retired[..]]);
@@ -255,4 +256,16 @@ fn recorded_closure_requires_the_current_annex() {
         admit(&changed),
         Err(AdmissionError::Malformed(_) | AdmissionError::Unsupported(_))
     ));
+}
+
+#[test]
+fn admission_refuses_a_substituted_prepared_library_digest() {
+    let harness = Harness::new(LARGE);
+    let mut fixture = Fixture::leaf();
+    fixture.recipe.prepared = vec![ContentHash::of_bytes(b"unregistered checked library")];
+    let error = failure(harness.admit(&fixture));
+    assert!(
+        matches!(error, AdmissionError::Binding("prepared library digest")),
+        "{error}"
+    );
 }

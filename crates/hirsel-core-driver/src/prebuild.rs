@@ -36,6 +36,17 @@ impl CheckProduct {
         link: Link,
         scratch: &Path,
     ) -> Result<Prebuilt, NativeStop> {
+        self.prepare_library(target, runtime, link, scratch)
+            .map(|(report, _)| report)
+    }
+
+    pub(crate) fn prepare_library(
+        &self,
+        target: String,
+        runtime: PathBuf,
+        link: Link,
+        scratch: &Path,
+    ) -> Result<(Prebuilt, crate::installation::PreparedLibrary), NativeStop> {
         let options = &NativeOptions::development(
             self.compiler,
             target,
@@ -95,12 +106,20 @@ impl CheckProduct {
                 Err(_) => prebuilt.skipped += 1,
             }
         }
+        let mut prepared = crate::installation::PreparedLibrary::new(
+            self.compiler.0,
+            image.identity,
+            &options.target,
+        );
+        for identity in &instances {
+            prepared.verify_body(&materialized.get(identity).code)?;
+        }
         let (objects, _) =
             self.emit_instances(&instances, &materialized, &inputs, None, options)?;
         prebuilt.instances = objects.len();
         prebuilt.compiled = objects.iter().filter(|o| o.compiled).count();
         prebuilt.recipe_compiled =
             self.prebuild_recipe_objects(&instances, &materialized, options, &library)?;
-        Ok(prebuilt)
+        Ok((prebuilt, prepared))
     }
 }

@@ -6,6 +6,7 @@ struct RegistrationFile {
     version: u32,
     source_targets: Vec<SourceTarget>,
     products: BTreeMap<String, PathBuf>,
+    prepared: BTreeMap<String, ContentHash>,
     runtimes: Vec<RuntimeRow>,
     exec_helpers: BTreeMap<String, PathBuf>,
     links: BTreeMap<String, PathBuf>,
@@ -80,6 +81,7 @@ impl Registration {
         }
         Ok(Some(Self {
             products: file.products,
+            prepared: file.prepared,
             runtimes,
             exec_helpers: file.exec_helpers,
             links: file.links,
@@ -91,6 +93,7 @@ impl Registration {
             version: VERSION,
             source_targets: source_targets(),
             products: self.products,
+            prepared: self.prepared,
             runtimes: self
                 .runtimes
                 .into_iter()

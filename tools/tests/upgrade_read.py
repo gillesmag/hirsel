@@ -195,7 +195,7 @@ def register(tree, target):
     runtimes = [dict(target=target, observation="none", record=False, embedded=False,
                      path="runtime/test-runtime-identity/libhirsel_core_rt.a")]
     write_json(tree / "hirsel-core-toolchain.json",
-               dict(version=8, source_targets=source_targets, products={}, runtimes=runtimes,
+               dict(version=9, prepared={}, source_targets=source_targets, products={}, runtimes=runtimes,
                     exec_helpers={}, links={}))
 
 

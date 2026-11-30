@@ -136,21 +136,30 @@ fn public_place(
         "{backend}: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    read_place(&output, &code, &build.stdout)
+    read_place(&output, &code, &build.stdout, &dir.join("toolchain"))
 }
 
-fn read_place(output: &Path, code: &Path, audit: &[u8]) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
+fn read_place(
+    output: &Path,
+    code: &Path,
+    audit: &[u8],
+    prefix: &Path,
+) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
     use hirsel_core_driver::code_admission::{
-        NativeSemantics, admit_local, limits::local_admission_limits,
+        NativeSemantics, admit_local_installed, limits::local_admission_limits,
     };
     use hirsel_core_driver::code_store::CodeStore;
     let bytes = std::fs::read(output).unwrap();
     let root = Module::parse(&bytes).unwrap().header.coreir;
-    let release = admit_local(
+    let installed = hirsel_core_driver::installation::Installed::at(prefix)
+        .unwrap()
+        .unwrap();
+    let release = admit_local_installed(
         &CodeStore::new(code),
         root,
         &local_admission_limits(),
         &NativeSemantics,
+        &installed,
     )
     .unwrap();
     let recipe = release.serving_recipe().unwrap().unwrap();
@@ -293,6 +302,7 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             &place.join("place.mod"),
             &place.join("release"),
             &read("place.json"),
+            &input("HIRSEL_PREPARED_INSTALL"),
         );
         let module = Module::parse(&bytes).unwrap();
         for import in module.imports() {

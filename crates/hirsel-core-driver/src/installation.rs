@@ -37,9 +37,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod exec_helper;
+mod prepared;
+#[cfg(test)]
+mod prepared_laws;
+pub(crate) use prepared::PreparedLibrary;
 
 const FILE: &str = "hirsel-core-toolchain.json";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
@@ -100,6 +104,7 @@ impl Flavour {
 
 #[derive(Default)]
 struct Registration {
+    prepared: BTreeMap<String, ContentHash>,
     products: BTreeMap<String, PathBuf>,
     runtimes: BTreeMap<(Flavour, String), PathBuf>,
     exec_helpers: BTreeMap<String, PathBuf>,
@@ -113,7 +118,13 @@ fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
     let prefix = directory
         .parent()
         .filter(|_| directory.file_name().is_some_and(|name| name == "bin"));
-    std::iter::once(directory).chain(prefix)
+    let helper_prefix = directory
+        .ancestors()
+        .nth(2)
+        .filter(|_| directory.ends_with("libexec/hirsel"));
+    std::iter::once(directory)
+        .chain(prefix)
+        .chain(helper_prefix)
 }
 
 /// The registration files searched relative to the physical compiler executable.
@@ -134,7 +145,7 @@ pub fn installed_packages() -> io::Result<Option<hirsel_pkg::installed::Installe
         .map(|install| hirsel_pkg::installed::InstalledPackages(install.cache())))
 }
 impl Installed {
-    fn at(root: &Path) -> io::Result<Option<Self>> {
+    pub fn at(root: &Path) -> io::Result<Option<Self>> {
         Ok(Registration::read(root)?.map(|registration| Self {
             root: root.to_owned(),
             registration,
@@ -244,17 +255,19 @@ pub fn register<'a>(
     runtimes: impl IntoIterator<Item = (Flavour, (&'a [u8], &'a str))>,
     link: Option<(&str, &Path)>,
 ) -> io::Result<()> {
-    register_product(root, name, image, runtimes, link, None)
+    stage_product(root, name, image, runtimes, link, None)?
+        .registration
+        .write(root)
 }
 
-fn register_product<'a>(
+fn stage_product<'a>(
     root: &Path,
     name: &str,
     image: &CoreImage,
     runtimes: impl IntoIterator<Item = (Flavour, (&'a [u8], &'a str))>,
     link: Option<(&str, &Path)>,
     exec_helper: Option<(&[u8], &str)>,
-) -> io::Result<()> {
+) -> io::Result<Installed> {
     let root = crate::product::normalized(root);
     std::fs::create_dir_all(&root)?;
     let mut registration = Registration::read(&root)?.unwrap_or_default();
@@ -294,7 +307,7 @@ fn register_product<'a>(
             .links
             .insert(target.to_owned(), recipe.to_owned());
     }
-    registration.write(&root)
+    Ok(Installed { root, registration })
 }
 pub const DOCS_URL: &str = "https://hirsel.ai";
 pub const REPOSITORY_URL: &str = "https://github.com/hirsel-lang/hirsel";
@@ -654,7 +667,7 @@ pub fn publish_product(
         }
         _ => None,
     };
-    register_product(
+    let mut installed = stage_product(
         &root,
         if std { "std" } else { "core" },
         &product.image,
@@ -672,7 +685,6 @@ pub fn publish_product(
     // of sighting them itself. A toolchain that cannot be read here is a
     // build's error to report, not the install's.
     if let Some((target, _)) = link
-        && let Some(installed) = Installed::at(&root)?
         && let (Some(recipe), Some(archive)) = (
             installed.link(target),
             installed.runtime(target, Flavour::PLAIN),
@@ -685,12 +697,18 @@ pub fn publish_product(
         );
         meter.finish("install/tool input sighting");
         if std {
-            prebuild(compiler, &installed, target, &archive, recipe, meter)?;
+            let prepared = prebuild(compiler, &product.image, target, &archive, recipe, meter)?;
+            let digest = prepared.publish(&root)?;
+            installed
+                .registration
+                .prepared
+                .insert(target.to_owned(), digest);
         }
     }
     if std && let Some(target) = executable {
         prebuild_release(compiler, &product.image, target, meter)?;
     }
+    installed.registration.write(&root)?;
     Ok(product)
 }
 
@@ -732,15 +750,12 @@ pub fn prebuild_release(
 /// runs, into the image's store.
 fn prebuild(
     compiler: hirsel_core_ids::CompilerIdentity,
-    installed: &Installed,
+    image: &std::sync::Arc<CoreImage>,
     target: &str,
     archive: &Path,
     recipe: PathBuf,
     meter: &mut Meter,
-) -> io::Result<()> {
-    let Some(image) = installed.product(compiler, "std")? else {
-        return Ok(());
-    };
+) -> io::Result<PreparedLibrary> {
     let scratch = tempfile::tempdir()?;
     let request = crate::CheckRequest {
         manifest: None,
@@ -749,12 +764,12 @@ fn prebuild(
             packages: vec![],
         },
         store: scratch.path().join("request"),
-        library: crate::LibraryInput::Image(image),
+        library: crate::LibraryInput::Image(image.clone()),
         entry: None,
     };
     let product = crate::Driver::new(compiler).check(request, meter)?;
-    product
-        .prebuild(
+    let (_, prepared) = product
+        .prepare_library(
             target.to_owned(),
             archive.to_owned(),
             crate::native::Link::Installed(recipe),
@@ -762,7 +777,7 @@ fn prebuild(
         )
         .map_err(|stop| io::Error::other(format!("prebuilding the installed std: {stop}")))?;
     meter.finish("install/prebuild");
-    Ok(())
+    Ok(prepared)
 }
 
 /// Copy this compiler into the prefix, made ready by the host to load its shipped

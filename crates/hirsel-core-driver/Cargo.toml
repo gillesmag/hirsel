@@ -19,6 +19,7 @@ native-test-fixtures = []
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
@@ -72,7 +73,6 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 ring = "=0.17.14"
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
-hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }

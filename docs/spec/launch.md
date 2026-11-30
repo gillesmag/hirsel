@@ -391,6 +391,7 @@ version and these parts:
 - the **toolchain packages**: each package of the closure the installed toolchain supplied
   (above), as its name and version, in strictly ascending order; the recipe link sets the
   `place` bit from this part alone;
+- the prepared library directory, a count followed by its strictly ascending 32-byte install record digests. Each record commits to a compiler, checked image, target and the canonical bodies verified for that target. Admission resolves the directory against the host installation before requesting objects. Only bodies verified without app-bound constant slots can reuse the recorded Core check;
 - the launch inputs: the backend (Cranelift or LLVM release), the target, the root limit,
   `n_place`, and the **grant bindings**.
 
@@ -452,8 +453,8 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v8", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 8 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v9", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 9 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the role data, the
 member's PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve

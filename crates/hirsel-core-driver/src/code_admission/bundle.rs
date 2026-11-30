@@ -234,6 +234,7 @@ pub(super) fn verify_recipe_members(
     }
     check_recipe_hash(recipe_bytes, root)?;
     let recipe = Recipe::decode(recipe_bytes, held)?;
+    let prepared = HostInstallation::Current.resolve(&recipe, held)?;
     let listing = listed_objects(&recipe, limits, held)?;
     for key in entries.keys() {
         let kind = ObjectKind::from_code(key.kind)
@@ -255,7 +256,8 @@ pub(super) fn verify_recipe_members(
         &listing,
         held,
         semantics,
-        hirsel_core_ir::wf::metering_with_budget,
+        VerifyCore::Admission,
+        prepared.as_ref(),
         |kind, object, _| {
             let bytes = entries[&bundle_key(kind, object.hash)];
             if bytes.len() as u64 != object.len {
@@ -316,6 +318,7 @@ fn publication_entries(
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
     let recipe = Recipe::decode(&bytes, &held)?;
+    let prepared = HostInstallation::Current.resolve(&recipe, &held)?;
     let listing = listed_objects(&recipe, limits, &held)?;
     let root_key = bundle_key(ObjectKind::Recipe, root);
     let mut entries: BTreeMap<Key, Vec<u8>> = BTreeMap::new();
@@ -326,7 +329,8 @@ fn publication_entries(
         &listing,
         &held,
         semantics,
-        hirsel_core_ir::wf::metering_with_budget,
+        VerifyCore::Admission,
+        prepared.as_ref(),
         |kind, object, budget| {
             let key = bundle_key(kind, object.hash);
             if let Some(bytes) = entries.get(&key) {

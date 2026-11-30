@@ -224,7 +224,7 @@ impl AdmissionStore {
                 }
                 None => crate::foreign_archive::late_load::require_installed_p3(recipe, recording),
             },
-            |root, recipe_bytes, recipe, reservation, held| {
+            |root, recipe_bytes, recipe, prepared, reservation, held| {
                 let hit = passes
                     .0
                     .lock()
@@ -275,7 +275,8 @@ impl AdmissionStore {
                         &reservation.objects,
                         held,
                         &observed,
-                        hirsel_core_ir::wf::metering_with_budget,
+                        VerifyCore::Admission,
+                        prepared.as_ref(),
                         load,
                     )?;
                     let pass = Arc::new(ServingClosure {

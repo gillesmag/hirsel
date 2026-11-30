@@ -95,6 +95,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         foreign_modules: vec![],
         foreign_archives: vec![],
         toolchain: vec![],
+        prepared: vec![],
         values: vec![],
         launch: Launch {
             backend: Backend::Cranelift,

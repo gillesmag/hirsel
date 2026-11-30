@@ -554,7 +554,7 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
     fs::write(
         root.join("hirsel-core-toolchain.json"),
         serde_json::to_vec(&json!({
-            "version": 8, "products": {}, "runtimes": [], "exec_helpers": {}, "links": {},
+            "version": 9, "prepared": {}, "products": {}, "runtimes": [], "exec_helpers": {}, "links": {},
             "source_targets": hirsel_core_layout::BuildTarget::ALL.map(|t| json!({
                 "triple": t.triple(), "os": t.source_os(), "arch": t.source_arch(), "layout": t.layout_id()
             }))
@@ -685,7 +685,7 @@ fn toolchain_diagnostics_corpus() {
         fs::write(
             path,
             serde_json::to_vec(&json!({
-                "version": 8, "products": {}, "runtimes": runtimes, "exec_helpers": {}, "links": links,
+                "version": 9, "prepared": {}, "products": {}, "runtimes": runtimes, "exec_helpers": {}, "links": links,
                 "source_targets": hirsel_core_layout::BuildTarget::ALL.map(|t| json!({
                     "triple": t.triple(), "os": t.source_os(), "arch": t.source_arch(), "layout": t.layout_id()
                 }))

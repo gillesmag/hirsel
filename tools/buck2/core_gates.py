@@ -52,6 +52,11 @@ def core_gates(out, call, Raw, fixture_deps):
                 '"$(location :edit-latency)" "$(location :core-driver-runtime-pic)"',
         ))
 
+    out.append("\n" + call(
+        "genrule", name="prepared-install-fixture", out="install", remote=True,
+        cmd='mkdir -p "$OUT" && tar -C "$OUT" -xf "$(location :hirsel-toolchain-base)" '
+            './hirsel-core-toolchain.json ./core-packages/prepared',
+    ))
     # Native assembly for each root is independent. The law compares both installed images.
     mixed = "crates/hirsel-pack/tests/pack_export_abi/mixed_place"
     for backend in ("cranelift", "llvm"):

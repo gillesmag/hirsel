@@ -52,6 +52,7 @@ impl Fixture {
                 foreign_modules: vec![],
                 foreign_archives: vec![],
                 toolchain: vec![],
+                prepared: vec![],
                 values: vec![],
                 launch: Launch {
                     backend: Backend::Cranelift,
