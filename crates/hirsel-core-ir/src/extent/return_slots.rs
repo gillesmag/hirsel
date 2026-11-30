@@ -10,7 +10,11 @@ pub struct ReturnSlots {
 
 /// The base of a whole place, following only address-preserving definitions.
 /// In particular a block parameter may also receive a non-slot pointer.
-fn whole_base(b: &Body, pointers: &[Option<AddressId>], mut a: AddressId) -> Option<AddressBase> {
+pub(super) fn whole_base(
+    b: &Body,
+    pointers: &[Option<AddressId>],
+    mut a: AddressId,
+) -> Option<AddressBase> {
     for _ in 0..b.addresses.len() {
         let info = &b.addresses[a.index()];
         if info.steps.len != 0 {

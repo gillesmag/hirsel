@@ -434,6 +434,20 @@ fn emit_release_image(
         definition: entry.clone(),
         message,
     })?;
+    if closed_executable {
+        let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| NativeStop::Emit {
+            definition: entry.clone(),
+            message: format!("{e:?}"),
+        })?;
+        let mut symbols = joined.link_symbols();
+        hirsel_core_ir::extent::specialize_results(
+            &mut joined,
+            &recipes,
+            &mut symbols,
+            |_| false,
+            false,
+        );
+    }
     if closed_executable && !joined.external_call_sites && joined.coverage.is_none() {
         hirsel_core_ir::called::retain(&mut joined, vec![entry_function]);
     }

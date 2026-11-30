@@ -16,7 +16,11 @@ use std::collections::{HashMap, HashSet};
 
 mod budget;
 pub(crate) use budget::use_after_end_with_budget;
+mod input_slots;
+pub use input_slots::forward_inputs;
 mod operands;
+mod result_places;
+pub use result_places::specialize_results;
 mod return_slots;
 pub use operands::{operands, terminator_uses};
 pub(crate) use operands::{visit_operands, visit_terminator_uses};

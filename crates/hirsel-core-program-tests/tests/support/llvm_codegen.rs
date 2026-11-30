@@ -772,3 +772,164 @@ int main(void) {
     );
     assert_eq!(output(&mut Command::new(executable)), "41 36 11 23\n");
 }
+
+const COUNT_COPIES: &str = r#"
+static unsigned copies;
+static size_t watched;
+void *memcpy(void *out, const void *in, __SIZE_TYPE__ n) {
+    if (watched == SIZE_MAX || (watched && n == watched)) ++copies;
+    volatile unsigned char *d = out;
+    const volatile unsigned char *s = in;
+    for (__SIZE_TYPE__ i = 0; i < n; ++i) d[i] = s[i];
+    return out;
+}
+void *memmove(void *out, const void *in, __SIZE_TYPE__ n) {
+    if (watched == SIZE_MAX || (watched && n == watched)) ++copies;
+    volatile unsigned char *d = out;
+    const volatile unsigned char *s = in;
+    if ((__UINTPTR_TYPE__)d <= (__UINTPTR_TYPE__)s) {
+        for (__SIZE_TYPE__ i = 0; i < n; ++i) d[i] = s[i];
+    } else {
+        while (n) { --n; d[n] = s[n]; }
+    }
+    return out;
+}
+"#;
+
+/// A checked source record with an unknown payload crosses three take/return calls.
+/// Count real 232-byte copies even when the call lives in another object or symbol.
+#[test]
+fn large_record_step_chain_reuses_storage() {
+    let source = r#"
+type Packet { words: Inline[u64, 29] }
+fn step(take p: Packet) -> Packet { take p }
+fn chain(seed: u64) -> u64 {
+    let p = Packet(words: [seed; 29])
+    let a = step(take p)
+    let b = step(take a)
+    let c = step(take b)
+    c.words[28]
+}
+"#;
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let case = Case {
+        function: names["chain"],
+        args: vec![137],
+        limit: u64::MAX,
+        injection: None,
+    };
+    let name = symbol(&program, case.function);
+    let result_ty = format!("R{}", case.function.0);
+    let bindings = format!(
+        r#"{COUNT_COPIES}
+static {result_ty} measured(void *ctx, uint64_t seed, uint64_t site) {{
+    watched = SIZE_MAX;
+    {result_ty} value = {name}(ctx, seed, site);
+    watched = 0;
+    assert(copies == 0);
+    return value;
+}}
+#define {name} measured
+"#
+    );
+    let target = Target::X86_64Linux;
+    for (mode, object) in [
+        (
+            Optimization::None,
+            program.cranelift_object(target.triple(), false, false, false),
+        ),
+        (
+            Optimization::Speed,
+            program.llvm_program(target, false, false, &[case.function]),
+        ),
+    ] {
+        let reports = execute_object(
+            &program,
+            std::slice::from_ref(&case),
+            &bindings,
+            "",
+            mode,
+            Some(object),
+        );
+        assert_eq!(reports[0].outcome, eval::Outcome::Returned(vec![137]));
+    }
+}
+
+#[test]
+fn projected_record_result_keeps_its_anchor() {
+    let source = r#"
+type Disk { keep: List[u64], words: Inline[u64, 429] }
+type Db { disk: Option[Disk] }
+fn state(db: Db) -> View[Disk] in db {
+    match db.disk { Some(s) => view s, None => fail("missing") }
+}
+fn load(db: Db) -> u64 { state(db).words[428] }
+fn make(seed: u64) -> Db {
+    if seed == 0 { return Db(disk: None) }
+    Db(disk: Some(Disk(keep: list.new(), words: [seed; 429])))
+}
+fn close(take db: Db) {}
+fn probe(seed: u64) -> u64 { seed }
+"#;
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let [probe, make, load, close] = ["probe", "make", "load", "close"].map(|name| names[name]);
+    let db = program.signatures[program.functions[make.index()].signature.index()]
+        .dest
+        .unwrap();
+    let recipes = hirsel_core_layout::compute(&program.types).unwrap();
+    let hirsel_core_layout::Layout::Fixed(db) = &recipes[db.index()].layout else {
+        panic!("fixed Db")
+    };
+    let disk = program.signatures[program.functions[names["state"].index()].signature.index()]
+        .dest
+        .unwrap();
+    let hirsel_core_layout::Layout::Fixed(disk) = &recipes[disk.index()].layout else {
+        panic!("fixed Disk")
+    };
+    assert_eq!(disk.size, 3456);
+    let [probe_name, make_name, load_name, close_name] =
+        [probe, make, load, close].map(|f| symbol(&program, f));
+    let bindings = format!(
+        r#"{COUNT_COPIES}
+static R{probe_id} measured(void *ctx, uint64_t seed, uint64_t site) {{
+    _Alignas({align}) unsigned char db[{size}];
+    assert({make_name}(ctx, db, seed, site) == 0);
+    watched = 3456;
+    R{load_id} answer = {load_name}(ctx, db, site);
+    watched = 0;
+    assert(copies == 0);
+    assert({close_name}(ctx, db, site) == 0);
+    return (R{probe_id}){{ answer.r0, answer.r1 }};
+}}
+#define {probe_name} measured
+"#,
+        probe_id = probe.0,
+        load_id = load.0,
+        align = db.align,
+        size = db.size
+    );
+    let cases = [137, 0].map(|seed| Case {
+        function: probe,
+        args: vec![seed],
+        limit: u64::MAX,
+        injection: None,
+    });
+    let target = Target::X86_64Linux;
+    for (mode, object) in [
+        (
+            Optimization::None,
+            program.cranelift_object(target.triple(), false, false, false),
+        ),
+        (
+            Optimization::Speed,
+            program.llvm_program(target, false, false, &[probe, make, load, close]),
+        ),
+    ] {
+        let reports = execute_object(&program, &cases, &bindings, "", mode, Some(object));
+        assert_eq!(reports[0].outcome, eval::Outcome::Returned(vec![137]));
+        assert_eq!(
+            reports[1].outcome,
+            eval::Outcome::Failed(vec!["Fail".into()])
+        );
+    }
+}

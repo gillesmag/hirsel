@@ -110,8 +110,8 @@ fn cached(store: &Store, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
 fn publish(store: &Store, key: ContentHash, bytes: &[u8]) -> io::Result<()> {
     store.put_keyed(key, bytes)
 }
-use options::emit_unit;
 pub(crate) use options::environment;
+use options::{emit_bound, emit_unit};
 /// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
 /// fields in order.
 fn environment_key(
@@ -369,21 +369,14 @@ impl CheckProduct {
                 }
                 let materialized_body = materialized.get(instance);
                 let module = materialized_body.transient_ir()?;
-                let symbols = materialized.link_symbols(instance, &module, &mut names);
+                let symbols = materialized.result_symbols(instance, &module, &mut names);
                 let mut glue =
                     glue::Stored::new(store, records.digest, options::optimized(options, instance));
-                let object = emit_unit(
-                    &module,
-                    || symbols,
-                    options,
-                    object_key,
-                    instance,
-                    &mut glue,
-                )
-                .map_err(|message| NativeStop::Emit {
-                    definition: instance.definition.clone(),
-                    message,
-                })?;
+                let object = emit_bound(&module, symbols, options, object_key, instance, &mut glue)
+                    .map_err(|message| NativeStop::Emit {
+                        definition: instance.definition.clone(),
+                        message,
+                    })?;
                 let fields = &materialized.fields[instance];
                 let record = crate::native_object::Instance {
                     schema: crate::native_object::INSTANCE_SCHEMA,
@@ -483,13 +476,12 @@ impl CheckProduct {
                     ContentHash::of_bytes(&env),
                     options::optimized(options, instance),
                 );
-                let symbols = materialized.link_symbols(instance, module, &mut names);
-                let object =
-                    emit_unit(module, || symbols, options, object_key, instance, &mut glue)
-                        .map_err(|message| NativeStop::Emit {
-                            definition: instance.definition.clone(),
-                            message,
-                        })?;
+                let symbols = materialized.result_symbols(instance, module, &mut names);
+                let object = emit_bound(module, symbols, options, object_key, instance, &mut glue)
+                    .map_err(|message| NativeStop::Emit {
+                        definition: instance.definition.clone(),
+                        message,
+                    })?;
                 let bare = crate::native_object::publish_with(
                     store,
                     object_key,

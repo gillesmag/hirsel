@@ -13,6 +13,7 @@ pub(super) fn prepare<'m>(
     provided: EmissionFacts<'_>,
 ) -> Cow<'m, Module> {
     let module = hirsel_core_ir::native_layout::resolve(module, recipes);
+    let module = hirsel_core_ir::extent::forward_inputs(module, recipes);
     let module = hirsel_core_ir::specialize_stack_leaves(module, recipes);
     if source.batch_steps {
         expose::module(module, recipes, provided.prepay_step_trees)

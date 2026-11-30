@@ -161,6 +161,47 @@ impl SourceProgram {
             names,
         )
     }
+    fn result_modules(&self) -> Vec<Module> {
+        let names: std::collections::HashSet<_> = self
+            .joined
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.body.is_some())
+            .map(|(i, _)| self.joined.code_identity(FuncId(i as u32)))
+            .collect();
+        self.modules
+            .iter()
+            .map(|module| {
+                let mut m = module.clone();
+                let recipes = hirsel_core_layout::compute(&m.types).unwrap();
+                let mut symbols = m.link_symbols();
+                let owners: Vec<_> = module
+                    .functions
+                    .iter()
+                    .filter(|f| f.body.is_some())
+                    .map(|f| &module.instances[f.instance.index()].definition.0)
+                    .collect();
+                hirsel_core_ir::extent::specialize_results(
+                    &mut m,
+                    &recipes,
+                    &mut symbols,
+                    |f| {
+                        let path = &module.instances[module.functions[f.index()].instance.index()]
+                            .definition
+                            .0;
+                        owners
+                            .iter()
+                            .any(|p| p.package == path.package && p.modules == path.modules)
+                            && names.contains(&module.code_identity(f))
+                    },
+                    true,
+                );
+                hirsel_core_ir::wf::specialized_module(&m).unwrap();
+                m
+            })
+            .collect()
+    }
     pub fn cranelift_object(
         &self,
         target: &str,
@@ -169,7 +210,7 @@ impl SourceProgram {
         observe: bool,
     ) -> Vec<u8> {
         let objects = self
-            .modules
+            .result_modules()
             .iter()
             .enumerate()
             .map(|(i, m)| {
@@ -218,7 +259,7 @@ impl SourceProgram {
             debug_lines: false,
         };
         let mut objects = self
-            .modules
+            .result_modules()
             .iter()
             .enumerate()
             .map(|(i, module)| {
@@ -238,7 +279,7 @@ impl SourceProgram {
     }
 
     pub fn llvm_texts(&self, target: Target, observe: bool, debug: bool) -> Vec<String> {
-        self.modules
+        self.result_modules()
             .iter()
             .map(|module| {
                 hirsel_llvm::core::emit_ir_for_test(module, target, observe, debug, None).unwrap()
@@ -267,7 +308,7 @@ impl SourceProgram {
         debug: bool,
     ) -> Vec<u8> {
         let objects = self
-            .modules
+            .result_modules()
             .iter()
             .map(|m| {
                 hirsel_llvm::core::emit_object_for_test(m, target, optimization, false, debug)
@@ -338,10 +379,10 @@ impl SourceProgram {
         exports: Option<&[FuncId]>,
         emit: impl FnOnce(&[hirsel_llvm_lazy::Unit<'_>], &[String]) -> T,
     ) -> T {
-        let refs = self.modules.iter().collect::<Vec<_>>();
+        let modules = self.result_modules();
+        let refs = modules.iter().collect::<Vec<_>>();
         let facts = hirsel_core_ir::roles::Facts::program(&refs, &[]);
-        let texts = self
-            .modules
+        let texts = modules
             .iter()
             .zip(&facts)
             .map(|(module, facts)| {

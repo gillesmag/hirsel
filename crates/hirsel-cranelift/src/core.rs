@@ -559,6 +559,7 @@ fn emit(
 ) -> Result<Object> {
     let setup = observer.enter("module_setup");
     let native = c::native_layout::resolve(std::borrow::Cow::Borrowed(input), layouts);
+    let native = c::extent::forward_inputs(native, layouts);
     let native = c::specialize_stack_leaves(native, layouts);
     let input = native.as_ref();
     let target = Target::from_triple(options.target)

@@ -200,6 +200,9 @@ fn scalar_leaves<'a>(
     Some(record)
 }
 
+/// Upper extent for scalar-register record specialization on native targets.
+pub(crate) const REGISTER_RECORD_BYTES: u64 = 16;
+
 impl CallLayouts {
     pub fn new(shapes: &[Row], recipes: &[RecipeRow]) -> Self {
         let mut records = vec![None; shapes.len()];
@@ -213,7 +216,7 @@ impl CallLayouts {
             };
             match &shape.body {
                 Body::Record(fields) => {
-                    if !(1..=16).contains(&layout.size) {
+                    if !(1..=REGISTER_RECORD_BYTES).contains(&layout.size) {
                         continue;
                     }
                     let fields = fields

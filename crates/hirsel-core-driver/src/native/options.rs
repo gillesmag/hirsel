@@ -327,6 +327,24 @@ pub(super) fn emit_unit(
     instance: &Identity,
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
+    emit_bound(
+        module,
+        (symbols(), Vec::new()),
+        options,
+        object_key,
+        instance,
+        cache,
+    )
+}
+
+pub(super) fn emit_bound(
+    module: &Module,
+    (mut symbols, peers): (Vec<String>, Vec<hirsel_core_ir::FuncId>),
+    options: &NativeOptions,
+    object_key: ContentHash,
+    instance: &Identity,
+    cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
+) -> Result<hirsel_core_ir::source::NativeObject, String> {
     // The compiler identity in the cache key covers slot sharing and verification.
     let mut shared = module.clone();
     shared.law_observation = options.recording;
@@ -335,6 +353,14 @@ pub(super) fn emit_unit(
     shared.pack_module = options.output_kind == OutputKind::Module;
     shared.coverage = options.coverage.clone();
     shared.external_call_sites = !options.foreign_grants.is_empty();
+    let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
+    hirsel_core_ir::extent::specialize_results(
+        &mut shared,
+        &recipes,
+        &mut symbols,
+        |f| peers.binary_search(&f).is_ok(),
+        true,
+    );
     let Module {
         functions,
         signatures,
@@ -346,13 +372,15 @@ pub(super) fn emit_unit(
     let module = &shared;
     hirsel_core_ir::wf::module(module)?;
     match options.backend {
-        Backend::Cranelift => emit_cranelift(module, symbols, options, object_key, instance, cache),
+        Backend::Cranelift => {
+            emit_cranelift(module, || symbols, options, object_key, instance, cache)
+        }
         Backend::Llvm => {
             let target = hirsel_core_layout::Target::from_triple(&options.target)
                 .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;
             let emitted = hirsel_llvm_lazy::core::emit_instance(
                 module,
-                &symbols(),
+                &symbols,
                 target,
                 options.optimize,
                 options.logical_charge_report.is_some(),
