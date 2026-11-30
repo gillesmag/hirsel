@@ -2,11 +2,13 @@
 
 ## Starting a child
 
-A native CLI on Linux or macOS takes an `Exec` parameter in `main`. The operator
-approves its launch profiles with `--grant 'Exec=FILE NAME[,NAME]'`. Each profile
-names an executable, pins its digest, and allows specific argument forms,
-environment keys and working directories. A served Place entry cannot take
-`Exec`. [Grant and profile format](../../../docs/spec/exec.md#exec-2-launch-profiles-and-narrowing).
+A native CLI or served Place on Linux or macOS takes an `Exec` parameter in
+`main`. The operator approves its launch profiles with
+`--grant 'Exec=FILE NAME[,NAME]'` on `hirsel run`, `hirsel test` or
+`hirsel deploy`. Each profile names an executable, pins its digest, and allows
+specific argument forms, environment keys and working directories. A Place that
+holds an `Exec` grant runs alone in its own OS process.
+[Grant and profile format](../../../docs/spec/exec.md#exec-2-launch-profiles-and-narrowing).
 
 `std.process.spawn(e, launch)` checks the supplied grant, including any
 restrictions applied with `exec.narrow`. Set every field of `Launch`:

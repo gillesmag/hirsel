@@ -2345,7 +2345,7 @@ boundary. Withdrawal also releases a listener whose Place has yet to publish rou
 assembly. A Place runs in a dedicated OS process if it reaches Foreign or Exec,
 requires independent hard-kill, requires a raw TCP or UDP listener outside the
 Front's protocols, or declares a need for confidentiality from its co-tenants.
-The launcher also selects a dedicated process when the recipe grants a
+The launcher also selects a dedicated process when the recipe grants `Exec` or a
 secret-bearing capability, including Secret, Cred or a TLS private key.
 Other Places may share a pack host across owners when their policy bits permit it.
 The host must admit the serving module's complete import table under

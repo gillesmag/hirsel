@@ -69,10 +69,14 @@ for a general program has, through that program, the authority of its OS user. A
 environment rules and cwd labels bound what reaches the image. They do not bound what the
 image does with it.
 
-A native CLI entry may take an `Exec` parameter. A native entry that reaches
-the toolchain Runner is a Place and cannot take an `Exec` parameter, including
-when assembled from a release recipe. A virtual provider constructed within a
-run models child operations under EXEC-8.
+A native CLI entry may take an `Exec` parameter. So may a served Place, a native
+entry that reaches the toolchain Runner, including when assembled from a release
+recipe. Both are granted `Exec` by the same launch rule below. A Place that holds an
+`Exec` grant runs in its own OS process and is never packed with another Place: no
+pack host's import mask admits the `exec` class
+([PACK-7](packing.md#pack-7-the-import-mask)), and the launcher's serving executor
+([launch](launch.md#the-launcher)) places it alone. A virtual provider
+constructed within a run models child operations under EXEC-8.
 
 **The operator.** An `Exec` grant is explicit at launch. It is given on the command that
 starts the run: `--grant 'Exec=FILE NAME[,NAME]'` for `hirsel run`, `hirsel test` and

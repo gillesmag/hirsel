@@ -248,33 +248,93 @@ fn runner_request(
     request
 }
 
+/// Bug: the driver refused every served Place with an `Exec` parameter, so a
+/// Place could not hold the `--grant 'Exec=FILE NAME'` that `hirsel deploy`
+/// approves. EXEC-2's one launch rule (`docs/spec/exec.md`) applies to a Place
+/// as to a CLI entry: no approval, or a policy whose digest differs from the
+/// build binding, stops startup with a `not started:` line before main; the
+/// approved policy starts the Place in its own process.
 #[test]
-fn served_place_refuses_exec_entry_authority() {
+fn served_place_takes_exec_under_its_launch_grant() {
+    use hirsel_core_net::exec::Request;
+    use hirsel_pkg::package_content::archive_digest;
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("image");
+    let executable = std::fs::read("/bin/echo").unwrap();
+    std::fs::write(&image, &executable).unwrap();
+    let pin = hirsel_core_ids::hex::encode(&archive_digest(&executable));
+    let policy = format!(
+        "exec_v1.Policy(profiles: [(\"git\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"git\", args: [[Lit(\"status\")]], env: [], dirs: [(\"work\", {:?})]))])",
+        image.to_str().unwrap(),
+        dir.path().to_str().unwrap(),
+    );
+    let profile = dir.path().join("profiles.hcfg");
+    std::fs::write(&profile, &policy).unwrap();
+    let request = Request::parse(&format!("{} git", profile.display())).unwrap();
+    let digest = request.load().unwrap().digest;
+
     let runner = dir.path().join("runner.hirsel");
     std::fs::write(
         &runner,
         "pub fn describe_launch() -> Result[(), Exit] { Ok(()) }",
     )
     .unwrap();
-    let request = runner_request(
-        "pub fn main(tool: Exec) -> Result[(), Exit] { runner.describe_launch() }",
-        dir.path(),
-        &root,
-        &runner,
-        true,
-    );
+    let request_source = "pub fn main(tool: Exec, out: Stdout) -> Result[(), Exit] waits {
+        let _ = exec.narrow(tool, Form(program: \"git\", form: list.new()))
+        result.unwrap(stdout.write(out, \"entered\\n\"))
+        runner.describe_launch()
+    }";
+    let check = runner_request(request_source, dir.path(), &root, &runner, true);
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request, &mut Meter::new(false))
+        .check(check, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let options = native_options(Backend::Cranelift, dir.path());
-    let Err(NativeStop::Entry(reason)) = product.build(&entry, &options) else {
-        panic!("expected a Place entry refusal");
-    };
-    assert_eq!(reason, "served Place cannot take Exec parameter `tool`");
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
+    options.default_place_root = Some(hirsel_config_schema::launch::DEV_PLACE_ROOT);
+    options.grant_mask = 1 << grant_kind("Stdout").unwrap();
+    options
+        .exec_grants
+        .push(hirsel_pkg::exec_binding::ExecBinding {
+            request: request.clone(),
+            policy: Some(digest),
+            workdir: None,
+        });
+    let built = product.build(&entry, &options).unwrap().executable;
+    assert!(hirsel_launch::is_place(
+        &std::fs::File::open(&built).unwrap()
+    ));
+
+    // Approved: the Place enters main, alone in the process the test started.
+    let mut approved = Command::new(&built);
+    options.exec_grants[0].approve(&mut approved);
+    let output = approved.output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"entered\n");
+
+    // No approval: the FFI-4-style refusal, before main.
+    assert_not_started(
+        &Command::new(&built).output().unwrap(),
+        &format!(
+            "not started: not granted: Exec[git]: pass --grant 'Exec={} git'\n",
+            profile.display()
+        ),
+    );
+
+    // A policy edited after the build: refused before main, so no child runs.
+    std::fs::write(&profile, policy.replace("\"status\"", "\"diff\"")).unwrap();
+    let mut edited = Command::new(&built);
+    options.exec_grants[0].approve(&mut edited);
+    assert_not_started(
+        &edited.output().unwrap(),
+        &format!(
+            "not started: Exec[git] policy `{}`: launch policy digest differs from the build binding\n",
+            profile.display()
+        ),
+    );
 }
 
 /// Both link paths require toolchain provenance even when the host path matches.

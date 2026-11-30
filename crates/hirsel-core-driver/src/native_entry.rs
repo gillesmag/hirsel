@@ -396,13 +396,6 @@ impl<'a> Plan<'a> {
         place: bool,
         options: &NativeOptions,
     ) -> std::result::Result<Self, NativeStop> {
-        let exec = grant_kind("Exec").unwrap();
-        if place && let Some(parameter) = self.parameters.iter().find(|p| p.kind == exec) {
-            return Err(NativeStop::Entry(format!(
-                "served Place cannot take Exec parameter `{}`",
-                parameter.name
-            )));
-        }
         self.place = place;
         self.root_limit = options.launch_root(place);
         if let Some(bytes) = options.place_allowance {
