@@ -6,6 +6,7 @@ use hirsel_core_layout::{FieldTy, Repr, TypeRef, field_size};
 mod deps;
 mod signatures;
 use deps::{cleanup_dependencies, holder_drop_symbol, holder_release_symbol, runtime_call_cleanup};
+use signatures::{DEPTH, DIRECT_DEPTH, direct_signature};
 pub(super) use signatures::{STEP_PARAMS, drop_signature, step_signature};
 
 /// Whether ordinary glue cleans `field` in place with nothing below it to
@@ -151,16 +152,6 @@ fn direct_types(
     }
 }
 
-/// Boxes this deep below an ordinary release are handed to the drain, which
-/// bounds its own native depth: the direct cleanup's stack stays constant.
-const DIRECT_DEPTH: u64 = 32;
-
-/// `void core_direct_T(ptr context, ptr payload, i64 depth, i64 caller_site)`.
-fn direct_signature() -> FnSig {
-    FnSig::plain(Type::Void, [Type::Ptr, Type::Ptr, Type::I64, Type::I64]).with_task_context()
-}
-const DEPTH: Local = Local::Named("depth");
-
 /// An emitter for module-level glue: no CoreIR body, no debug locations.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn glue_emitter<'a>(
@@ -177,6 +168,7 @@ pub(super) fn glue_emitter<'a>(
 ) -> FunctionEmitter<'a> {
     FunctionEmitter {
         function: None,
+        restore_context: false,
         level: None,
         analyses: None,
         append_fast: false,
@@ -314,9 +306,10 @@ pub(super) fn drop_glue(
         sink.begin_function(
             &name,
             &direct_signature(),
-            &[Local::CONTEXT, Local::PAYLOAD, DEPTH, Local::CALLER_SITE],
+            &[Local::PAYLOAD, DEPTH, Local::CALLER_SITE],
             &FnAttrs::private(),
         );
+        context_reg::load(sink, target);
         let mut e = glue_emitter(
             module,
             recipes,
@@ -369,9 +362,10 @@ pub(super) fn drop_glue(
         sink.begin_function(
             &drop_name,
             &drop_signature(),
-            &[Local::CONTEXT, Local::PAYLOAD, Local::CALLER_SITE],
+            &[Local::PAYLOAD, Local::CALLER_SITE],
             &FnAttrs::private(),
         );
+        context_reg::load(sink, target);
         {
             let mut e = glue_emitter(
                 module,
@@ -470,7 +464,7 @@ impl FunctionEmitter<'_> {
             FieldTy::Inline(t) => Some(self.call(
                 &drop_signature(),
                 &Value::global(format!("core_drop_{}", t.0)),
-                &[CONTEXT, p.clone(), site],
+                &[p.clone(), site],
                 &CallAttrs::default(),
             )),
             // LANG-19: a block that owns more is released by the constant-stack
@@ -500,7 +494,7 @@ impl FunctionEmitter<'_> {
                 let failed = self.call(
                     &drop_signature(),
                     &Value::global(format!("core_drop_{}", t.0)),
-                    &[CONTEXT, block.clone(), site],
+                    &[block.clone(), site],
                     &CallAttrs::default(),
                 );
                 let logical = self.recipes[t.index()].logical_size.unwrap();
@@ -680,7 +674,7 @@ impl FunctionEmitter<'_> {
                 self.call(
                     &direct_signature(),
                     &Value::global(format!("core_direct_{}", t.0)),
-                    &[CONTEXT, p.clone(), depth.clone(), site],
+                    &[p.clone(), depth.clone(), site],
                     &CallAttrs::default(),
                 );
             }
@@ -752,7 +746,7 @@ impl FunctionEmitter<'_> {
         self.call(
             &direct_signature(),
             &Value::global(format!("core_direct_{}", t.0)),
-            &[CONTEXT, block.clone(), below, site],
+            &[block.clone(), below, site],
             &CallAttrs::default(),
         );
         let logical = self.recipes[t.index()].logical_size.unwrap();
@@ -795,12 +789,13 @@ pub(super) fn release_lasts(
         sink.begin_function(
             &name,
             &super::fast::release_last_signature(),
-            &[Local::CONTEXT, Local::PAYLOAD],
+            &[Local::PAYLOAD],
             &FnAttrs {
                 inline: Inline::Never,
                 ..FnAttrs::private()
             },
         );
+        context_reg::load(sink, target);
         let mut e = glue_emitter(
             module,
             recipes,
@@ -1148,7 +1143,7 @@ impl FunctionEmitter<'_> {
         // Shared recipes can live outside the object that owns the private
         // infallible entry. The public finalizer always returns the status byte.
         let failed = self.call(
-            &drop_signature(),
+            &signatures::finalizer_signature(),
             &Value::global(symbol.to_owned()),
             &args,
             &CallAttrs::default(),
@@ -1354,6 +1349,7 @@ fn counted_glue(
             &mut *sink,
             &mut *items,
         );
+        e.enter_context();
         let field = FieldTy::Inline(TypeRef(t as u32));
         let cursor_at = Value::Local(Local::CURSOR);
         e.release_site();
@@ -1448,6 +1444,7 @@ fn resource_glue(
             &mut *sink,
             &mut *items,
         );
+        e.enter_context();
         e.test_hooks = test_hooks;
         let recipe = recipes[t].drop.as_ref().expect("a resource drops");
         let base = Value::Local(Local::PAYLOAD);
@@ -1541,6 +1538,7 @@ fn value_glue(
             &mut *sink,
             &mut *items,
         );
+        e.enter_context();
         let field = FieldTy::Inline(TypeRef(t as u32));
         let cursor_at = Value::Local(Local::CURSOR);
         e.br(Label::plain("resume"));

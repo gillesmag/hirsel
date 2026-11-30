@@ -20,9 +20,9 @@ Invariants:
 - No raw LLVM handle is public. `context.rs` owns every handle (`Context`, `Module`,
   `TargetMachine`) and disposes of each on drop; a `Module` borrows its `Context`, so no
   handle outlives its owner.
-- Every function takes FORM's hidden task context before its destination and explicit
-  parameters, matching `hirsel-cranelift`. Exports and function pointers return scalar
-  results followed by the failure status; proven infallible bodies use a private
+- Private bodies read the task context from the register specified by PACK-11.
+  Exports and function pointers take it as the first declared C parameter and
+  return scalar results followed by the failure status. Proven infallible bodies use a private
   direct-call ABI without it. `core::symbol` is the FORM instance link name every
   declaration, definition and caller shares.
 - C results follow the Linux target convention (`abi.rs`, adapted from rustc_target):

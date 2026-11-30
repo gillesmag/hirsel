@@ -1,5 +1,15 @@
 use super::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+// Each fixture defines one CoreIR body. Its public C bridge is a separate function.
+fn fixture_body(object: &ObjectModule, function: cranelift_module::FuncId) -> bool {
+    object
+        .declarations()
+        .get_function_decl(function)
+        .name
+        .as_deref()
+        .is_some_and(|name| name.ends_with(".body"))
+}
 
 #[derive(Default)]
 struct Code(RefCell<Vec<u8>>);
@@ -14,7 +24,7 @@ impl profile::Observer for Code {
         context: &mut cranelift_codegen::Context,
     ) -> cranelift_module::ModuleResult<()> {
         object.define_function(function, context)?;
-        if function.as_u32() == 0 {
+        if fixture_body(object, function) {
             *self.0.borrow_mut() = context.compiled_code().unwrap().code_buffer().to_vec();
         }
         Ok(())
@@ -25,7 +35,7 @@ impl profile::Observer for Code {
 fn apple_targets_resolve_the_cranelift_c_abi() {
     use cranelift_codegen::{ir::ArgumentExtension, isa::CallConv};
 
-    struct CheckStep;
+    struct CheckStep(Cell<bool>);
     impl profile::Observer for CheckStep {
         type Span = ();
         fn enter(&self, _: &'static str) {}
@@ -35,15 +45,18 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
             function: cranelift_module::FuncId,
             context: &mut cranelift_codegen::Context,
         ) -> cranelift_module::ModuleResult<()> {
-            let step = context
-                .func
-                .dfg
-                .signatures
-                .values()
-                .find(|s| matches!(s.returns.as_slice(), [r] if r.value_type == types::I8))
-                .expect("step slow path has a single u8 status result");
-            assert_eq!(step.call_conv, CallConv::AppleAarch64);
-            assert_eq!(step.returns[0].extension, ArgumentExtension::Uext);
+            if fixture_body(object, function) {
+                let step = context
+                    .func
+                    .dfg
+                    .signatures
+                    .values()
+                    .find(|s| matches!(s.returns.as_slice(), [r] if r.value_type == types::I8))
+                    .expect("step slow path has a single u8 status result");
+                assert_eq!(step.call_conv, CallConv::AppleAarch64);
+                assert_eq!(step.returns[0].extension, ArgumentExtension::Uext);
+                self.0.set(true);
+            }
             object.define_function(function, context)
         }
     }
@@ -58,6 +71,7 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
         .into_iter()
         .filter(|target| target.apple().is_some())
     {
+        let check = CheckStep(Cell::new(false));
         emit_object_profiled(
             &input,
             &[],
@@ -67,15 +81,16 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0; 32]),
-            &CheckStep,
+            &check,
         )
         .unwrap_or_else(|err| panic!("{}: {err}", target.triple()));
+        assert!(check.0.get(), "missing Apple step body");
     }
 }
 
 #[test]
 fn sequential_step_checks_reuse_the_native_frame() {
-    struct Frame(RefCell<u32>);
+    struct Frame(RefCell<Option<u32>>);
     impl profile::Observer for Frame {
         type Span = ();
         fn enter(&self, _: &'static str) {}
@@ -86,15 +101,17 @@ fn sequential_step_checks_reuse_the_native_frame() {
             context: &mut cranelift_codegen::Context,
         ) -> cranelift_module::ModuleResult<()> {
             object.define_function(function, context)?;
-            if function.as_u32() == 0 {
-                *self.0.borrow_mut() = context
-                    .compiled_code()
-                    .unwrap()
-                    .buffer
-                    .frame_layout()
-                    .unwrap()
-                    .frame_to_fp_offset
-                    + 16;
+            if fixture_body(object, function) {
+                *self.0.borrow_mut() = Some(
+                    context
+                        .compiled_code()
+                        .unwrap()
+                        .buffer
+                        .frame_layout()
+                        .unwrap()
+                        .frame_to_fp_offset
+                        + 16,
+                );
             }
             Ok(())
         }
@@ -116,7 +133,7 @@ fn sequential_step_checks_reuse_the_native_frame() {
     }
     writeln!(source, "  return v{previous}\n}}").unwrap();
     let input = text::parse(&source).unwrap();
-    let frame = Frame(RefCell::new(0));
+    let frame = Frame(RefCell::new(None));
     emit_object_profiled(
         &input,
         &[],
@@ -133,13 +150,13 @@ fn sequential_step_checks_reuse_the_native_frame() {
     // check. Eight 8-byte spill homes, six saved registers, frame/return words
     // and 16-byte call alignment fit in 144 bytes. Allow 256 for ABI scratch;
     // the number of sequential checks must not multiply that storage.
-    let frame = *frame.0.borrow();
+    let frame = frame.0.into_inner().expect("missing sequential Step body");
     assert!(frame <= 256, "sequential Steps reserved {frame} bytes");
 }
 
 #[test]
 fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
-    struct Calls(RefCell<usize>);
+    struct Calls(RefCell<Option<usize>>);
     impl profile::Observer for Calls {
         type Span = ();
         fn enter(&self, _: &'static str) {}
@@ -150,14 +167,16 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
             context: &mut cranelift_codegen::Context,
         ) -> cranelift_module::ModuleResult<()> {
             object.define_function(function, context)?;
-            if function.as_u32() == 0 {
-                *self.0.borrow_mut() = context
-                    .func
-                    .layout
-                    .blocks()
-                    .flat_map(|block| context.func.layout.block_insts(block))
-                    .filter(|&inst| context.func.dfg.insts[inst].opcode().is_call())
-                    .count();
+            if fixture_body(object, function) {
+                *self.0.borrow_mut() = Some(
+                    context
+                        .func
+                        .layout
+                        .blocks()
+                        .flat_map(|block| context.func.layout.block_insts(block))
+                        .filter(|&inst| context.func.dfg.insts[inst].opcode().is_call())
+                        .count(),
+                );
             }
             Ok(())
         }
@@ -172,7 +191,7 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
     .unwrap();
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
         for optimize in [false, true] {
-            let calls = Calls(RefCell::new(0));
+            let calls = Calls(RefCell::new(None));
             emit_object_profiled(
                 &input,
                 &[],
@@ -185,7 +204,11 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
                 &calls,
             )
             .unwrap();
-            assert_eq!(calls.0.into_inner(), 0, "{target}, optimize={optimize}");
+            assert_eq!(
+                calls.0.into_inner(),
+                Some(0),
+                "{target}, optimize={optimize}"
+            );
         }
     }
 }

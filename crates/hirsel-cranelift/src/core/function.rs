@@ -229,7 +229,7 @@ pub(super) fn emit(
         frame_obligations.insert(address, obligation);
     }
     let params = b.block_params(blocks[0]).to_vec();
-    let context = params[usize::from(signature.indirect)];
+    let context = b.ins().get_pinned_reg(types::I64);
     let result_storage = signature.indirect.then(|| params[0]);
     let caller_site = if signature.pack_export {
         b.ins().iconst(types::I64, 0)
@@ -245,9 +245,7 @@ pub(super) fn emit(
     let record_dest = signature
         .record
         .map(|record| abi::record_place(&mut b, record, signature.ok.map_or(8, |ok| ok.align)));
-    let mut physical = params[usize::from(signature.indirect) + 1..]
-        .iter()
-        .copied();
+    let mut physical = params[usize::from(signature.indirect)..].iter().copied();
     let mut logical = body.blocks[0]
         .params
         .get(&body.pools.values)
@@ -875,7 +873,9 @@ impl Function<'_, '_, '_> {
                 if let Some(storage) = storage {
                     args.push(storage);
                 }
-                args.push(self.context);
+                if !matches!(call.callee, Callee::Direct(f) if self.private[f.index()].is_some()) {
+                    args.push(self.context);
+                }
                 let actual = call.args.get(&self.body.pools.args).unwrap();
                 let dest = if signature.dest || signature.record.is_some() {
                     let Arg::Address(dest) = actual[0] else {
@@ -905,7 +905,9 @@ impl Function<'_, '_, '_> {
                     }
                 }
                 let site = match call.callee {
-                    Callee::Direct(f) if !self.input.passes_caller_site(f) => self.context,
+                    Callee::Direct(f) if !self.input.passes_caller_site(f) => {
+                        self.b.ins().iconst(types::I64, 0)
+                    }
                     _ => self.site()?,
                 };
                 args.push(site);

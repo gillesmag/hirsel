@@ -67,3 +67,41 @@ pub(super) fn unwrap_programs(
     }
     unwrap_programs
 }
+
+impl<'m, H: Host<'m>> Machine<'m, H> {
+    /// A chain as the run time delivers it, a `Causes` owning `cells`: one cell per
+    /// cause, each a `Cause` in core's layout then the next cell (crate docs,
+    /// "Causes"). The head cell.
+    pub(super) fn deliver(&mut self, chain: Vec<Cause>, cells: Vec<(Limit, u64)>) -> u64 {
+        let mut head = 0;
+        for c in chain.iter().rev() {
+            let detail = c.unwrap_detail.as_str().as_bytes();
+            let payload = CELL_NEXT + 8;
+            let cell = self.block(payload + detail.len() as u64, None, 0, None);
+            let tag = CAUSE_KINDS.iter().position(|k| *k == c.kind).unwrap();
+            if c.kind == "Fail" {
+                for (j, w) in c.message.into_iter().enumerate() {
+                    self.store(cell + 8 * j as u64, 8, w);
+                }
+            } else {
+                if c.kind == "Unwrap" && !detail.is_empty() {
+                    // The native cell owns the diagnostic through delivery and drop.
+                    self.put(cell + payload, detail);
+                    self.store(cell, 8, cell + payload);
+                    self.store(cell + 8, 8, detail.len() as u64);
+                } else if c.kind == "Capacity" {
+                    // `Capacity(c)`: requested at 0, available at 8.
+                    self.store(cell, 8, c.message[0]);
+                    self.store(cell + 8, 8, c.message[1]);
+                }
+                self.store(cell + CAUSE_CAPACITY, 8, CAUSE_KIND_START + tag as u64);
+            }
+            let site = self.site_word(c.site);
+            self.store(cell + CAUSE_SITE, 8, site);
+            self.store(cell + CELL_NEXT, 8, head);
+            head = cell;
+        }
+        self.causes.insert(head, cells);
+        head
+    }
+}

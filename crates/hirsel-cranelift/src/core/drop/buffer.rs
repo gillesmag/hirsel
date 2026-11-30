@@ -23,7 +23,9 @@ impl Glues {
         let failed = b.ins().iconst(types::I8, 0);
         let (caller_site, caller_site_owner) =
             sites::worklist_site(&mut b, args[3], tables.input.track_pack_owners);
+        let saved = Some(abi::install_context(&mut b, args[0]));
         let mut g = Glue {
+            saved,
             b,
             object,
             tables,
@@ -39,7 +41,7 @@ impl Glues {
         };
         g.resume_buffer(ty, args[1], args[2], args[3])?;
         let done = g.b.ins().iconst(types::I8, 1);
-        g.b.ins().return_(&[done]);
+        g.return_status(done);
         g.b.seal_all_blocks();
         g.b.finalize(g.object.target_config());
         drop(build);

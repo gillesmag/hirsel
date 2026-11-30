@@ -1063,7 +1063,7 @@ impl FunctionEmitter<'_> {
                 let failed = self.call(
                     &super::cleanup::drop_signature(),
                     &Value::global(format!("core_drop_{}", ty.0)),
-                    &[CONTEXT, p, site],
+                    &[p, site],
                     &CallAttrs {
                         inline: if always_inline {
                             Inline::Always

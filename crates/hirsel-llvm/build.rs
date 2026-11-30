@@ -20,6 +20,10 @@ fn main() {
     );
     println!(
         "cargo:rerun-if-changed={}",
+        manifest.join("bridge/context_register.h").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
         manifest.join("bridge/frame_bound.h").display()
     );
     println!(

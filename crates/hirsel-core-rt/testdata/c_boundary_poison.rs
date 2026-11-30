@@ -238,15 +238,27 @@ pub fn law(seed: u64) -> Law {
             format!(
                 "({}) -> ({})",
                 vec!["u64"; params.len()].join(", "),
-                results.iter().map(|t| t.core()).collect::<Vec<_>>().join(", ")
+                results
+                    .iter()
+                    .map(|t| t.core())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         );
         let narrow = sig(
             &mut sigs,
             format!(
                 "({}) -> ({})",
-                params.iter().map(|t| t.core()).collect::<Vec<_>>().join(", "),
-                results.iter().map(|t| t.core()).collect::<Vec<_>>().join(", ")
+                params
+                    .iter()
+                    .map(|t| t.core())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                results
+                    .iter()
+                    .map(|t| t.core())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         );
         writeln!(insts, "inst n{function} = test@0/poison/{op} [] []").unwrap();
@@ -276,13 +288,22 @@ pub fn law(seed: u64) -> Law {
             operands.join(", ")
         )
         .unwrap();
-        let names: Vec<_> = (0..results.len()).map(|j| format!("v{}", next + j)).collect();
-        writeln!(functions, "  return {}\nb1:\n  propagate\n}}", names.join(", ")).unwrap();
+        let names: Vec<_> = (0..results.len())
+            .map(|j| format!("v{}", next + j))
+            .collect();
+        writeln!(
+            functions,
+            "  return {}\nb1:\n  propagate\n}}",
+            names.join(", ")
+        )
+        .unwrap();
 
         // The stand-in reads every argument as a full word.
         writeln!(c, "static uint64_t want_{op}[{}];", params.len()).unwrap();
         writeln!(c, "static const char *cell_{op};").unwrap();
-        let wide_params: Vec<_> = (0..params.len()).map(|i| format!("uint64_t a{i}")).collect();
+        let wide_params: Vec<_> = (0..params.len())
+            .map(|i| format!("uint64_t a{i}"))
+            .collect();
         writeln!(
             c,
             "{outcome} __wrap_{symbol}(HirselCoreContext *ctx, {}, uint64_t site) {{ (void)ctx; (void)site;",
@@ -291,12 +312,25 @@ pub fn law(seed: u64) -> Law {
         .unwrap();
         for (i, t) in params.iter().enumerate() {
             if *t != T::U64 {
-                writeln!(c, "  check_arg(cell_{op}, {i}, a{i}, want_{op}[{i}], {}, 0);", t.bits()).unwrap();
+                writeln!(
+                    c,
+                    "  check_arg(cell_{op}, {i}, a{i}, want_{op}[{i}], {}, 0);",
+                    t.bits()
+                )
+                .unwrap();
             } else {
-                writeln!(c, "  if (a{i} != want_{op}[{i}]) FAIL(\"%s arg{i} u64 changed\", cell_{op});").unwrap();
+                writeln!(
+                    c,
+                    "  if (a{i} != want_{op}[{i}]) FAIL(\"%s arg{i} u64 changed\", cell_{op});"
+                )
+                .unwrap();
             }
         }
-        writeln!(c, "  {outcome} out; memset(&out, 0, sizeof out); return out; }}").unwrap();
+        writeln!(
+            c,
+            "  {outcome} out; memset(&out, 0, sizeof out); return out; }}"
+        )
+        .unwrap();
         // A packed result record for the Hirsel entry.
         writeln!(c, "struct r{function} {{").unwrap();
         for (j, t) in results.iter().enumerate() {
@@ -332,16 +366,85 @@ pub fn law(seed: u64) -> Law {
     {
         let unit = sig(&mut sigs, "() -> ()".into());
         let word = sig(&mut sigs, "(u64) -> (u64)".into());
+        let callee = function + 1;
         writeln!(insts, "inst n{function} = test@0/poison/check_cancel [] []").unwrap();
         writeln!(
+            insts,
+            "inst n{callee} = test@0/poison/check_in_callee [] []"
+        )
+        .unwrap();
+        writeln!(
             functions,
-            "fn f{function} = n{function} g{word} {{\nb0(v0: u64):\n  call rt.check_cancel g{unit} () fail b1\n  return v0\nb1:\n  propagate\n}}"
+            "fn f{function} = n{function} g{word} {{
+b0(v0: u64):
+  v1: u64 = call f{callee} g{word} (v0) fail b1
+  call rt.check_cancel g{unit} () fail b1
+  return v1
+b1:
+  propagate
+}}
+fn f{callee} = n{callee} g{word} {{
+b0(v0: u64):
+  call rt.check_cancel g{unit} () fail b1
+  return v0
+b1:
+  propagate
+}}"
         )
         .unwrap();
         writeln!(c, "static uint64_t cancel_poison;").unwrap();
-        c.push_str("uint64_t __wrap_hirsel_core_check_cancel(HirselCoreContext *ctx, uint64_t site) { (void)ctx; (void)site; return poison_u(0, 8, cancel_poison); }\n");
         writeln!(c, "struct r{function} {{ uint64_t v0; uint8_t status; }};").unwrap();
-        writeln!(c, "extern struct r{function} @F{function}@(HirselCoreContext *, uint64_t, uint64_t);").unwrap();
+        writeln!(
+            c,
+            "extern struct r{function} @F{function}@(HirselCoreContext *, uint64_t, uint64_t);"
+        )
+        .unwrap();
+        // Capture the incoming register before the C prologue can reuse it.
+        // The C callee then keeps a different live value there while reentering
+        // the same Hirsel body with a second task context.
+        c.push_str(
+            r#"
+static HirselCoreContext *outer_ctx, *inner_ctx, *expected_ctx;
+#if defined(__x86_64__)
+#define CONTEXT_REG "r15"
+__asm__(".text\n.globl __wrap_hirsel_core_check_cancel\n"
+        "__wrap_hirsel_core_check_cancel:\nmovq %r15, %rdx\njmp check_context");
+#else
+#define CONTEXT_REG "x21"
+__asm__(".text\n.globl __wrap_hirsel_core_check_cancel\n"
+        "__wrap_hirsel_core_check_cancel:\nmov x2, x21\nb check_context");
+#endif
+extern uint64_t hirsel_core_test_available(const HirselCoreContext *);
+uint64_t check_context(HirselCoreContext *ctx, uint64_t site, HirselCoreContext *pin) {
+    if (ctx != expected_ctx || pin != expected_ctx) FAIL("runtime call lost the active context");
+    if (ctx == outer_ctx && expected_ctx == outer_ctx) {
+        register uintptr_t canary __asm__(CONTEXT_REG) = UINT64_C(0x12345);
+        __asm__ volatile("" : "+r"(canary));
+        (void)hirsel_core_test_available(ctx);
+        expected_ctx = inner_ctx;
+"#,
+        );
+        writeln!(
+            c,
+            "        struct r{function} inner = @F{function}@(inner_ctx, 17, site);"
+        )
+        .unwrap();
+        c.push_str(
+            r#"
+        expected_ctx = outer_ctx;
+        __asm__ volatile("" : "+r"(canary));
+        if (canary != UINT64_C(0x12345) || inner.status || inner.v0 != 17)
+            FAIL("nested Hirsel entry corrupted the C caller");
+    } else if (ctx != inner_ctx) {
+        FAIL("nested entry used the wrong task context");
+    }
+    return poison_u(0, 8, cancel_poison);
+}
+"#,
+        );
+        main.push_str(
+            "expected_ctx = outer_ctx = ctx; inner_ctx = hirsel_core_test_context_new(1000000);\n",
+        );
         for k in 0..4 {
             let g = rng.next() | 0x8000_0000_8000_0100;
             writeln!(
@@ -351,7 +454,7 @@ pub fn law(seed: u64) -> Law {
             .unwrap();
             cells += 1;
         }
-        function += 1;
+        function += 2;
     }
 
     // C to Hirsel: seeded signatures.
@@ -369,7 +472,11 @@ pub fn law(seed: u64) -> Law {
                 candidates.push((to, format!("widen v{i}"), format!("({})x{i}", to.c())));
             }
             if *t == T::F32 {
-                candidates.push((T::F64, format!("float_resize v{i}"), format!("(double)x{i}")));
+                candidates.push((
+                    T::F64,
+                    format!("float_resize v{i}"),
+                    format!("(double)x{i}"),
+                ));
             }
         }
         let chosen = rng.below(9) as usize;
@@ -381,13 +488,25 @@ pub fn law(seed: u64) -> Law {
             &mut sigs,
             format!(
                 "({}) -> ({})",
-                params.iter().map(|t| t.core()).collect::<Vec<_>>().join(", "),
-                results.iter().map(|t| t.core()).collect::<Vec<_>>().join(", ")
+                params
+                    .iter()
+                    .map(|t| t.core())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                results
+                    .iter()
+                    .map(|t| t.core())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         );
         writeln!(insts, "inst n{function} = test@0/poison/matrix{k} [] []").unwrap();
         writeln!(functions, "fn f{function} = n{function} g{g} {{").unwrap();
-        let inputs: Vec<_> = params.iter().enumerate().map(|(i, t)| format!("v{i}: {}", t.core())).collect();
+        let inputs: Vec<_> = params
+            .iter()
+            .enumerate()
+            .map(|(i, t)| format!("v{i}: {}", t.core()))
+            .collect();
         writeln!(functions, "b0({}):", inputs.join(", ")).unwrap();
         let mut next = params.len();
         let mut names = Vec::new();
@@ -411,17 +530,31 @@ pub fn law(seed: u64) -> Law {
 
         let shape: Vec<_> = params.iter().map(|t| t.core()).collect();
         let result_shape: Vec<_> = results.iter().map(|t| t.core()).collect();
-        let cell = format!("matrix{k}({}) -> ({})", shape.join(","), result_shape.join(","));
+        let cell = format!(
+            "matrix{k}({}) -> ({})",
+            shape.join(","),
+            result_shape.join(",")
+        );
         let wide: Vec<_> = params.iter().map(|t| t.wide()).collect();
         if results.is_empty() {
-            writeln!(c, "extern uint64_t @F{function}@(HirselCoreContext *, {}, uint64_t);", wide.join(", ")).unwrap();
+            writeln!(
+                c,
+                "extern uint64_t @F{function}@(HirselCoreContext *, {}, uint64_t);",
+                wide.join(", ")
+            )
+            .unwrap();
         } else {
             writeln!(c, "struct r{function} {{").unwrap();
             for (j, t) in results.iter().enumerate() {
                 writeln!(c, "  {} v{j};", t.c()).unwrap();
             }
             writeln!(c, "  uint8_t status; }};").unwrap();
-            writeln!(c, "extern struct r{function} @F{function}@(HirselCoreContext *, {}, uint64_t);", wide.join(", ")).unwrap();
+            writeln!(
+                c,
+                "extern struct r{function} @F{function}@(HirselCoreContext *, {}, uint64_t);",
+                wide.join(", ")
+            )
+            .unwrap();
         }
         for round in 0..2 {
             main.push_str("{ ");
@@ -429,7 +562,13 @@ pub fn law(seed: u64) -> Law {
                 let w = format!("UINT64_C({:#x})", rng.next());
                 let g = format!("UINT64_C({:#x})", rng.next());
                 write!(main, "{} x{i} = {}; ", t.c(), t.value(&w)).unwrap();
-                write!(main, "{} a{i} = {}; ", t.wide(), t.poison(&format!("x{i}"), &g)).unwrap();
+                write!(
+                    main,
+                    "{} a{i} = {}; ",
+                    t.wide(),
+                    t.poison(&format!("x{i}"), &g)
+                )
+                .unwrap();
             }
             let args: Vec<_> = (0..params.len()).map(|i| format!("a{i}")).collect();
             let label = format!("{cell} round {round}");
@@ -477,7 +616,10 @@ pub fn failures(law: &Law, stdout: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect();
     if !stdout.lines().any(|l| l == format!("ok {}", law.cells)) {
-        failures.push(format!("the run did not finish all {} cells:\n{stdout}", law.cells));
+        failures.push(format!(
+            "the run did not finish all {} cells:\n{stdout}",
+            law.cells
+        ));
     }
     failures
 }

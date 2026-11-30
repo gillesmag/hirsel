@@ -43,7 +43,7 @@ impl Keys {
             .map(|policy| policy.map(|p| p as u8))
             .collect();
         let shared = hash_fixed(
-            "hirsel.release-lowering-shared.v2",
+            "hirsel.release-lowering-shared.v3",
             &(
                 (
                     &module.items,

@@ -25,8 +25,10 @@ pub(super) fn stub(
     signature: &FnSig,
     locals: &[Local],
     linkage: Linkage,
+    target: Target,
 ) {
     sink.begin_function(name, signature, locals, &stub_attrs(linkage));
+    context_reg::load(sink, target);
     let args: Vec<_> = locals.iter().copied().map(Value::from).collect();
     let address = Local::Named("step.window.at");
     sink.instruction(

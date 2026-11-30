@@ -15,6 +15,7 @@ pub(super) struct Return {
     /// A CoreIR function's own convention, which every caller shares (status
     /// appended), rather than a C one.
     pub internal: bool,
+    pub pinned: bool,
     pub ty: Type,
     pub storage: Type,
     pub indirect: bool,
@@ -73,23 +74,28 @@ impl Return {
         body: bool,
         only_ok: bool,
     ) -> Self {
-        match layouts.ok_result(sig).filter(|_| body) {
+        let mut abi = match layouts.ok_result(sig).filter(|_| body) {
             Some(ok) => Self {
                 record: only_ok.then_some(ok.ok),
                 ok: Some(ok),
                 ..Self::core_record(target, &[], Some(ok.ok), has_status || !only_ok)
             },
             None => Self::for_signature(target, sig, layouts, has_status || !body),
-        }
+        };
+        abi.pinned = body;
+        abi
     }
 
     pub fn suffix(&self, has_status: bool) -> &'static str {
+        if !self.pinned {
+            return "";
+        }
         match (self.ok.is_some(), self.record.is_some(), has_status) {
             (true, true, true) => ".ok-only",
             (true, true, false) => ".ok-only.infallible",
             (true, false, _) => ".ok",
             (false, _, false) => ".infallible",
-            (false, _, true) => "",
+            (false, _, true) => ".body",
         }
     }
 
@@ -120,6 +126,7 @@ impl Return {
         };
         Self {
             target,
+            pinned: false,
             internal: true,
             ty,
             storage: Type::Void,
@@ -151,8 +158,11 @@ impl Return {
             params.push(Parameter::sret(self.storage.clone()));
             locals.push(Local::SRET);
         }
-        params.push(Parameter::task_context());
-        locals.push(Local::CONTEXT);
+        if !self.pinned {
+            let context = self.target.c_abi().context_argument(self.indirect).operand;
+            params.insert(context, Parameter::task_context());
+            locals.insert(context, Local::CONTEXT);
+        }
         if sig.dest.is_some() && self.record.is_none() {
             params.push(Parameter {
                 noalias: facts,
@@ -282,6 +292,7 @@ impl Return {
         Self {
             target,
             internal: false,
+            pinned: false,
             ty,
             storage,
             indirect,
@@ -360,17 +371,17 @@ impl FunctionEmitter<'_> {
         &mut self,
         site: &CallSite,
         layouts: &CallLayouts,
-        result: Option<ScalarRecord>,
+        abi: &Return,
         forward: bool,
         cold: Option<Value>,
     ) -> (Vec<CArg>, Option<(Value, Value)>) {
         let sig = &self.module.signatures[site.signature.index()];
-        let mut args = vec![ptr(CONTEXT)];
+        let mut args: Vec<_> = (!abi.pinned).then(|| ptr(CONTEXT)).into_iter().collect();
         let shadow_index = self.shadow_argument(site);
         let mut carrier_shadow = None;
         let actual = site.args.get(&self.body.pools.args).unwrap();
         let skip = usize::from(sig.dest.is_some());
-        if skip != 0 && result.is_none() {
+        if skip != 0 && abi.record.is_none() {
             let Arg::Address(dest) = actual[0] else {
                 unreachable!()
             };
@@ -479,7 +490,7 @@ impl FunctionEmitter<'_> {
         }
         let cold = abi.cold_result().map(|_| Value::Local(Local::COLD));
         let (mut args, carrier_shadow) =
-            self.call_arguments(site, layouts, abi.record, ending.destination, cold);
+            self.call_arguments(site, layouts, &abi, ending.destination, cold);
         let callee = self.callee(site.callee, abi.suffix(has_status));
         let site_word = self.call_site_word(site.callee);
         args.push(word(site_word));
@@ -681,7 +692,7 @@ impl FunctionEmitter<'_> {
         let (abi, has_status) = self.callee_abi(site.callee, sig, layouts);
         let cold = abi.cold_result().map(|ok| self.cold_slot(ok));
         let (mut args, carrier_shadow) =
-            self.call_arguments(site, layouts, abi.record, false, cold.clone());
+            self.call_arguments(site, layouts, &abi, false, cold.clone());
         let callee = self.callee(site.callee, abi.suffix(has_status));
         let site_word = self.call_site_word(site.callee);
         args.push(word(site_word));
@@ -914,12 +925,14 @@ impl FunctionEmitter<'_> {
         let attrs = FnAttrs::public_wrapper(self.level, debug.map(|(scope, _)| scope));
         let signature = self.abi.signature(params);
         self.sink.begin_function(name, &signature, &locals, &attrs);
+        context_reg::enter(self.sink, self.abi.target);
         let cold = private.cold_result().map(|ok| self.cold_slot(ok));
         let args = signature
             .params
             .into_iter()
             .zip(locals)
             .skip(usize::from(self.abi.indirect))
+            .filter(|(_, local)| *local != Local::CONTEXT)
             .filter_map(|(param, local)| {
                 let value = if local == Local::DEST && private.ok.is_some() {
                     cold.clone()?
@@ -931,8 +944,13 @@ impl FunctionEmitter<'_> {
             .collect();
         let callee = Value::global(format!("{name}{}", private.suffix(has_status)));
         let mut values = self.invoke(&private, &callee, args, &CallAttrs::default());
+        context_reg::leave(self.sink, self.abi.target);
         let Some(ok) = private.ok else {
-            self.return_values(&values);
+            if has_status {
+                self.return_abi_values(&values);
+            } else {
+                self.return_values(&values);
+            }
             self.sink.end_function();
             return;
         };

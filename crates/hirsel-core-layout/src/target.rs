@@ -288,16 +288,24 @@ impl Target {
         }
     }
 
+    /// Cranelift's pinned register is a platform callee-save on each native ABI.
+    pub const fn context_register(self) -> &'static str {
+        match self.arch() {
+            Arch::X86_64 => "r15",
+            Arch::Aarch64 => "x21",
+        }
+    }
+
     /// LLVM features for all functions, before per-version SIMD attributes.
     pub fn llvm_features(self) -> String {
         match self {
-            Self::X86_64Linux => crate::isa::X86_64_BASE.llvm_features(),
-            Self::Aarch64Linux => String::new(),
+            Self::X86_64Linux => crate::isa::X86_64_BASE.llvm_function_features(),
+            Self::Aarch64Linux => "+reserve-x21".into(),
             // LLVM 23's AArch64CodeLayoutOpt enables pair alignment in a
             // process-wide option when the first subtarget opts in. Even a
             // whole image must opt out, or later split parts can align to 64.
             Self::Aarch64Darwin | Self::Aarch64Ios | Self::Aarch64IosSim => {
-                "-align-cmp-csel-pairs".into()
+                "+reserve-x21,-align-cmp-csel-pairs".into()
             }
         }
     }
@@ -316,6 +324,28 @@ pub enum CAbi {
     /// Apple's arm64 convention: like `SysV64`, the caller extends arguments
     /// and the callee extends results to 32 bits.
     DarwinPcs,
+}
+
+/// The hidden context is the first declared C parameter. LLVM and Cranelift
+/// put a special struct-return operand before the declared parameters. On Arm
+/// that operand occupies x8 independently of the integer argument registers.
+#[derive(Clone, Copy, Debug)]
+pub struct ContextArgument {
+    pub operand: usize,
+    pub register: &'static str,
+}
+
+impl CAbi {
+    pub const fn context_argument(self, indirect_result: bool) -> ContextArgument {
+        ContextArgument {
+            operand: indirect_result as usize,
+            register: match (self, indirect_result) {
+                (Self::SysV64, false) => "rdi",
+                (Self::SysV64, true) => "rsi",
+                (Self::Aapcs64 | Self::DarwinPcs, _) => "x0",
+            },
+        }
+    }
 }
 
 /// What the producer of a C value guarantees about the bits above its width.

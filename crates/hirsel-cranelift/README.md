@@ -22,9 +22,10 @@ Interface (`core`):
 
 Invariants:
 
-- Every function takes the hidden task context before its destination and parameters
-  and returns its C scalar-result struct with a trailing u8 failure status. A call tests
-  that status once; only the instruction that raises a failure records a new cause
+- Private bodies read the task context from the pinned register specified by PACK-11.
+  Public entries take it as the first declared C parameter and return a scalar-result
+  struct with a trailing u8 failure status. A call tests that status once. Only the
+  instruction that raises a failure records a new cause
   (`failure.rs`).
 - C results follow aggregate classification on System V and AAPCS64, not source arity
   (`abi.rs`).

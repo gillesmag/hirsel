@@ -9,6 +9,7 @@ mod case;
 mod cleanup;
 mod collections;
 mod contain;
+mod context_reg;
 #[cfg(all(test, not(hirsel_lazy_core)))]
 mod copy_tests;
 mod coverage;
@@ -593,6 +594,7 @@ fn emit_prepared(
             section: None,
         });
     }
+    context_reg::declarations(&mut items);
     let mut next_scope = alias::private_steps(sink);
     let failures = &analyses.failures;
     let neutral_functions = analyses.step_neutral.as_slice();
@@ -651,7 +653,7 @@ fn emit_prepared(
             }
             continue;
         };
-        let body_attrs = analyses.body_attrs(
+        let mut body_attrs = analyses.body_attrs(
             module,
             recipes,
             role_facts,
@@ -659,6 +661,7 @@ fn emit_prepared(
             &locals,
             facts,
         );
+        body_attrs.context_register = abi.pinned.then(|| target.context_register());
         if !member(i) {
             foreign_symbols(
                 &mut foreign,
@@ -749,6 +752,7 @@ fn emit_prepared(
             });
             let flow = flow::Flow::new(body);
             let mut e = FunctionEmitter {
+                restore_context: false,
                 function: Some(FuncId(i as u32)),
                 level,
                 analyses: Some(analyses),
@@ -831,6 +835,11 @@ fn emit_prepared(
             let signature = e.abi.signature(signature_params);
             e.sink
                 .begin_function(&body_name, &signature, &locals, &attrs);
+            if f.pack_export {
+                e.enter_context();
+            } else {
+                context_reg::load(e.sink, target);
+            }
             if hirsel_core_ir::source::inherits_site(&module.instances[f.instance.index()]) {
                 e.capture_caller_site_owner();
             }
@@ -1073,6 +1082,7 @@ fn emit_prepared(
                     &signature,
                     &locals,
                     attrs.linkage,
+                    target,
                 );
             }
             if private {
@@ -1411,6 +1421,7 @@ fn include_exit_liveness(exit_live: &mut Option<Vec<u64>>, live: &Option<Vec<u64
 
 struct FunctionEmitter<'a> {
     function: Option<FuncId>,
+    restore_context: bool,
     level: Option<Level>,
     analyses: Option<&'a Analyses>,
     module: &'a Module,
@@ -1603,6 +1614,9 @@ impl FunctionEmitter<'_> {
         }
         self.flush_steps();
         self.end_scoped();
+        if self.restore_context {
+            context_reg::leave(self.sink, self.abi.target);
+        }
         self.effect(Operation::Return(value));
     }
     /// Branches a return to the shared exit to end scoped slots and view
@@ -1648,6 +1662,9 @@ impl FunctionEmitter<'_> {
             self.end_view_invariants();
         }
         self.end_scoped();
+        if self.restore_context {
+            context_reg::leave(self.sink, self.abi.target);
+        }
         self.effect(Operation::Return(value.as_ref().map(|(t, v)| (t, v))));
     }
     /// Keep a raised status out of the ordinary return's result phi so LLVM
@@ -1696,40 +1713,6 @@ impl FunctionEmitter<'_> {
                 &[ptr(token), word(int(bytes)), ptr(pointer)],
             );
         }
-    }
-    fn call(&mut self, sig: &FnSig, callee: &Value, args: &[Value], attrs: &CallAttrs) -> Value {
-        let flush = !self.neutral_step_call
-            && !matches!(callee, Value::Global(name) if name.starts_with("llvm."));
-        if flush {
-            self.flush_steps();
-        }
-        let mut attrs = attrs.clone();
-        attrs.step_neutral |= self.neutral_step_call;
-        let op = Operation::Call(sig, callee, args, &attrs);
-        let value = if sig.result.is_void() {
-            self.effect(op);
-            Value::Poison
-        } else {
-            self.emit(op)
-        };
-        if flush {
-            self.reload_steps();
-        }
-        value
-    }
-    /// Declare `name` once and call it with `args` and `attrs`.
-    fn call_declared(
-        &mut self,
-        name: &str,
-        result: Type,
-        args: &[CArg],
-        declared: FnAttrs,
-        attrs: &CallAttrs,
-    ) -> Value {
-        let sig = FnSig::new(result, args.iter().map(|(p, _)| p.clone()).collect());
-        self.items.declare(name, sig.clone(), declared);
-        let values: Vec<_> = args.iter().map(|(_, v)| v.clone()).collect();
-        self.call(&sig, &Value::global(name.to_owned()), &values, attrs)
     }
     fn vty(&self, v: ValueId) -> Ty {
         self.body.values[v.index()]

@@ -298,6 +298,7 @@ pub(super) fn glue(
             &mut *sink,
             &mut *items,
         );
+        e.enter_context();
         e.release_site();
         let per = entries
             .fields

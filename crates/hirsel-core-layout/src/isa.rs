@@ -121,6 +121,10 @@ impl Level {
         flags
     }
 
+    pub fn llvm_function_features(self) -> String {
+        format!("{},+reserve-r15", self.llvm_features())
+    }
+
     pub fn cranelift_features(self) -> impl Iterator<Item = &'static str> {
         self.features().filter_map(|feature| feature.cranelift)
     }

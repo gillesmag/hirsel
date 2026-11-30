@@ -24,14 +24,21 @@ impl Signature {
     pub fn new(s: &c::Signature, object: &ObjectModule, layouts: &CallLayouts, abi: CAbi) -> Self {
         Self::build(s, Some(layouts), object, true, abi, None)
     }
-    pub fn private_ok(
+    pub fn body(
         s: &c::Signature,
         object: &ObjectModule,
         layouts: &CallLayouts,
         abi: CAbi,
-        ok: OkResult,
+        ok: Option<OkResult>,
     ) -> Self {
-        Self::build(s, Some(layouts), object, true, abi, Some(ok))
+        Self::build(s, Some(layouts), object, true, abi, ok)
+    }
+
+    pub fn with_pinned_context(mut self, abi: CAbi) -> Self {
+        self.clif
+            .params
+            .remove(abi.context_argument(self.indirect).operand);
+        self
     }
     /// A Hirsel entry with no scalar-record parameter or result rewrites.
     /// Scalars, pointers and a destination follow the same ABI as unit code.
@@ -438,31 +445,45 @@ pub(super) fn store_result(
     store_record(b, signature.record.unwrap(), address, values);
 }
 
-/// Preserve the ordinary destination and status ABI for function pointers
-/// and other objects. Same-object direct calls use the payload registers.
-pub(super) fn emit_public_ok(
+pub(super) fn install_context(b: &mut FunctionBuilder<'_>, context: Value) -> Value {
+    let saved = b.ins().get_pinned_reg(types::I64);
+    b.ins().set_pinned_reg(context);
+    saved
+}
+
+/// Enter from the public C ABI, including task resume and indirect entry.
+pub(super) fn emit_public_entry(
     mut b: FunctionBuilder<'_>,
     object: &mut ObjectModule,
     body: cranelift_module::FuncId,
-    signature: &Signature,
+    abi: CAbi,
+    public: &Signature,
+    private: &Signature,
 ) {
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     let mut args = b.block_params(entry).to_vec();
-    let dest = args.remove(1);
+    let ctx = args.remove(abi.context_argument(public.indirect).operand);
+    let saved = install_context(&mut b, ctx);
+    let dest = private.ok.map(|_| args.remove(0));
     let body = object.declare_func_in_func(body, b.func);
     let call = b.ins().call(body, &args);
     let results = b.inst_results(call).to_vec();
-    let (&status, payload) = results.split_last().unwrap();
-    let write = b.create_block();
-    let done = b.create_block();
-    b.ins().brif(status, done, &[], write, &[]);
-    b.switch_to_block(write);
-    store_result(&mut b, signature, dest, payload);
-    b.ins().jump(done, &[]);
-    b.switch_to_block(done);
-    b.ins().return_(&[status]);
+    b.ins().set_pinned_reg(saved);
+    if let Some(dest) = dest {
+        let (&status, payload) = results.split_last().unwrap();
+        let write = b.create_block();
+        let done = b.create_block();
+        b.ins().brif(status, done, &[], write, &[]);
+        b.switch_to_block(write);
+        store_result(&mut b, private, dest, payload);
+        b.ins().jump(done, &[]);
+        b.switch_to_block(done);
+        b.ins().return_(&[status]);
+    } else {
+        b.ins().return_(&results);
+    }
     b.seal_all_blocks();
     b.finalize(object.target_config());
 }

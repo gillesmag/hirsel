@@ -4,9 +4,9 @@ use super::memory_layout::*;
 use super::storage::{Payer, zeroext};
 use super::*;
 
-/// `void core_release_last_N_{rc,arc}(ptr context, ptr node)`.
+/// `void core_release_last_N_{rc,arc}(ptr node)`.
 pub(super) fn release_last_signature() -> FnSig {
-    FnSig::plain(Type::Void, [Type::Ptr, Type::Ptr]).with_task_context()
+    FnSig::plain(Type::Void, [Type::Ptr])
 }
 
 impl FunctionEmitter<'_> {
@@ -602,7 +602,7 @@ impl FunctionEmitter<'_> {
         self.call(
             &release_last_signature(),
             &Value::global(last.to_owned()),
-            &[CONTEXT, node.clone()],
+            std::slice::from_ref(node),
             &CallAttrs {
                 cold: true,
                 ..CallAttrs::default()

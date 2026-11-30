@@ -12,7 +12,10 @@ fn nested_child(take n: u64) -> u64 {
 fn nested_outer(take input: NestedInput) -> u64 waits {
     let NestedInput(tasks: tasks, n: n) = take input
     let child = task.spawn(tasks, bytes 4096, n, nested_child)
-    result.unwrap(task.join(take child))
+    let joined = result.unwrap(task.join(take child))
+    // The resumed parent consults its own cancellation state after the wait.
+    task.check_cancel()
+    joined
 }
 
 fn nested_join(tasks: Tasks) -> u64 waits {

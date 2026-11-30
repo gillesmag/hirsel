@@ -640,9 +640,15 @@ ends the host.
 
 ## PACK-11: The context line
 
-Every native function takes its task's context as a hidden first argument. Its first 64
-bytes are one cache line, and a context starts on a 64-byte boundary. Loaded code and
-linked code read these words at the same offsets:
+Internal native calls carry the task context in `r15` on x86-64 and `x21` on
+AArch64. A C entry, including a task resume, installs its context there and
+restores the caller's register on return. At a C boundary the context is the
+first declared parameter. SysV assigns it to `rdi` for a direct result and
+`rsi` when the indirect-result address occupies `rdi`. AArch64 assigns it to
+`x0` and uses `x8` for an indirect result on both Linux and Darwin.
+
+The context starts on a 64-byte boundary. Its first 64 bytes form one cache
+line. Loaded and linked code read its words at the offsets below.
 
 | offset | bytes | word | meaning |
 |---:|---:|---|---|

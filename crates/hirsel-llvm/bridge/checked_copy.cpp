@@ -1194,13 +1194,28 @@ extern "C" void hirsel_llvm_promote_step_window(void *ModuleRef) {
   inlineLoopHelpers(M);
   for (Function &F : M) {
     if (F.isDeclaration() || F.hasAvailableExternallyLinkage()) continue;
-    // A wide return puts its sret pointer before the task context. Other
-    // helpers can have no context at all. Follow the producer's parameter
-    // attribute even if LLVM renumbers the arguments or strips their names.
-    auto *Context = find_if(F.args(), [](const Argument &Arg) {
+    if (hirsel_llvm::context_register::hoistReads(F)) hirsel_llvm_note_tail_change(wrap(&F));
+    // Context enters a C function as a marked formal and a private body
+    // through the reserved register. The initial load must follow its SSA definition.
+    auto *Formal = find_if(F.args(), [](const Argument &Arg) {
       return Arg.getType()->isPointerTy() && Arg.hasAttribute("hirsel-task-context");
     });
-    if (Context == F.arg_end()) continue;
+    Value *Context = Formal != F.arg_end() ? Formal : nullptr;
+    Instruction *ContextDefinition = nullptr;
+    if (!Context) {
+      auto Register = hirsel_llvm::step_tree::contextRegister(F);
+      if (Register.empty()) continue;
+      for (Instruction &I : F.getEntryBlock()) {
+        auto *Cast = dyn_cast<IntToPtrInst>(&I);
+        if (Cast && hirsel_llvm::step_tree::readsContext(
+                        dyn_cast<Instruction>(Cast->getOperand(0)), Register)) {
+          ContextDefinition = Cast;
+          Context = Cast;
+          break;
+        }
+      }
+      if (!Context) continue;
+    }
     SmallVector<Instruction *, 16> Accesses;
     SmallVector<CallInst *, 16> Calls;
     SmallVector<ReturnInst *, 8> Returns;
@@ -1208,6 +1223,16 @@ extern "C" void hirsel_llvm_promote_step_window(void *ModuleRef) {
     for (BasicBlock &BB : F) for (Instruction &I : BB) {
       if (windowWord(I, Context, M.getDataLayout())) Accesses.push_back(&I);
       if (auto *C = dyn_cast<CallBase>(&I)) {
+        // Inlining a C entry can install a different meter. Inlining private
+        // calls can also leave a second SSA read of the same register. Never
+        // cache one pointer's window while another read still accesses it.
+        if (auto *IntrinsicCall = dyn_cast<IntrinsicInst>(C)) {
+          auto ID = IntrinsicCall->getIntrinsicID();
+          if (ID == Intrinsic::write_register || ID == Intrinsic::write_volatile_register ||
+              (ID == Intrinsic::read_register &&
+               (!ContextDefinition || C != ContextDefinition->getOperand(0))))
+            Supported = false;
+        }
         if (auto *CI = dyn_cast<CallInst>(C)) {
           if (CI->isMustTailCall()) Supported = false;
           else if (!isa<IntrinsicInst>(CI) &&
@@ -1217,12 +1242,16 @@ extern "C" void hirsel_llvm_promote_step_window(void *ModuleRef) {
       if (auto *R = dyn_cast<ReturnInst>(&I)) Returns.push_back(R);
     }
     if (Accesses.empty() || !Supported) continue;
+    if (ContextDefinition && llvm::any_of(Calls, [&](CallInst *C) {
+        return C->getParent() == ContextDefinition->getParent() && C->comesBefore(ContextDefinition);
+    })) continue;
     MDNode *Tag = nullptr;
     for (Instruction *I : Accesses)
       if (!Tag) Tag = I->getMetadata(LLVMContext::MD_tbaa);
     IRBuilder<> B(&*F.getEntryBlock().getFirstInsertionPt());
     auto *Word = B.getInt64Ty();
     auto *Counter = B.CreateAlloca(Word, nullptr, "step.window");
+    if (ContextDefinition) B.SetInsertPoint(ContextDefinition->getNextNode());
     auto *Field = B.CreateConstGEP1_64(B.getInt8Ty(), Context, 16, "step.field");
     auto Read = [&]() { auto *V = B.CreateLoad(Word, Field); V->setMetadata(LLVMContext::MD_tbaa, Tag); return V; };
     auto Write = [&]() { auto *S = B.CreateStore(B.CreateLoad(Word, Counter), Field); S->setMetadata(LLVMContext::MD_tbaa, Tag); };
@@ -1742,15 +1771,13 @@ extern "C" void hirsel_llvm_share_cold_step_sync(
 // can fold the comparison into the decrement without changing the CFG.
 static bool exactStepRefill(BasicBlock &Slow, BinaryOperator &After,
                             Function &Refill, const DataLayout &DL) {
-  auto *Body = Slow.getParent();
-  if (Body->arg_empty() || !Body->getArg(0)->getType()->isPointerTy()) return false;
-  auto *Context = Body->getArg(0);
-  bool Stored = false;
+  StoreInst *Stored = nullptr;
   for (Instruction &I : Slow) {
     if (auto *Call = dyn_cast<CallInst>(&I); Call && !isa<IntrinsicInst>(Call))
-      return Stored && Call->getCalledFunction() == &Refill && Call->getArgOperand(0) == Context;
-    if (auto *Store = dyn_cast<StoreInst>(&I); Store && stepWord(*Store, Context, DL))
-      Stored = Store->getValueOperand() == &After;
+      return Stored && Call->getCalledFunction() == &Refill &&
+             stepWord(*Stored, Call->getArgOperand(0), DL);
+    if (auto *Store = dyn_cast<StoreInst>(&I))
+      Stored = Store->getValueOperand() == &After ? Store : nullptr;
   }
   return false;
 }

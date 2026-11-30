@@ -1,6 +1,46 @@
 use super::*;
 
 impl FunctionEmitter<'_> {
+    pub(in crate::core) fn call(
+        &mut self,
+        sig: &FnSig,
+        callee: &Value,
+        args: &[Value],
+        attrs: &CallAttrs,
+    ) -> Value {
+        let flush = !self.neutral_step_call
+            && !matches!(callee, Value::Global(name) if name.starts_with("llvm."));
+        if flush {
+            self.flush_steps();
+        }
+        let mut attrs = attrs.clone();
+        attrs.step_neutral |= self.neutral_step_call;
+        let op = Operation::Call(sig, callee, args, &attrs);
+        let value = if sig.result.is_void() {
+            self.effect(op);
+            Value::Poison
+        } else {
+            self.emit(op)
+        };
+        if flush {
+            self.reload_steps();
+        }
+        value
+    }
+    /// Declare `name` once and call it with `args` and `attrs`.
+    pub(in crate::core) fn call_declared(
+        &mut self,
+        name: &str,
+        result: Type,
+        args: &[CArg],
+        declared: FnAttrs,
+        attrs: &CallAttrs,
+    ) -> Value {
+        let sig = FnSig::new(result, args.iter().map(|(p, _)| p.clone()).collect());
+        self.items.declare(name, sig.clone(), declared);
+        let values: Vec<_> = args.iter().map(|(_, v)| v.clone()).collect();
+        self.call(&sig, &Value::global(name.to_owned()), &values, attrs)
+    }
     /// A runtime entry with C argument extensions for this target. An `i1`
     /// result is a C `bool` and takes its extension too.
     pub(in crate::core) fn runtime(

@@ -289,6 +289,11 @@ impl NativeSink {
                     )
                 }
                 Value::Bytes(bytes) => (api.constant_bytes)(self.unit, bytes.as_ptr(), bytes.len()),
+                Value::RegisterName(name) => {
+                    let string = (api.metadata_string)(self.unit, name.as_ptr().cast(), name.len());
+                    let tuple = (api.metadata_tuple)(self.unit, &string, 1, 0);
+                    (api.metadata_value)(self.unit, tuple)
+                }
                 Value::Metadata(ids) => {
                     let tuple = self.scope_list(ids);
                     (api.metadata_value)(self.unit, tuple)
@@ -418,6 +423,9 @@ impl NativeSink {
         if !attrs.carriers.is_empty() {
             string(f, "hirsel-carriers", &attrs.carriers);
         }
+        if let Some(reg) = attrs.context_register {
+            string(f, "hirsel-context-register", reg);
+        }
         if attrs.map_probe {
             string(f, "hirsel-map-probe", "");
         }
@@ -425,7 +433,7 @@ impl NativeSink {
             string(f, "no-jump-tables", "true");
         }
         if let Some(level) = attrs.level {
-            string(f, "target-features", &level.llvm_features());
+            string(f, "target-features", &level.llvm_function_features());
         }
         if let Some(scope) = attrs.subprogram {
             let scope = self.md(scope);

@@ -8,6 +8,7 @@
 #ifndef HIRSEL_LLVM_STEP_TREE_H
 #define HIRSEL_LLVM_STEP_TREE_H
 
+#include "context_register.h"
 #include <llvm/ADT/MapVector.h>
 #include <llvm/Analysis/CFG.h>
 #include <llvm/Analysis/LoopInfo.h>
@@ -29,6 +30,8 @@
 namespace hirsel_llvm {
 namespace step_tree {
 using namespace llvm;
+using context_register::contextRegister;
+using context_register::readsContext;
 
 struct Byte {
   std::optional<uint8_t> Bits;
@@ -177,7 +180,7 @@ static Summary summarize(ArrayRef<Instance> Runs) {
       if (!New && It->second != R.Charge) { Determines = false; break; }
     }
     if (!Determines) continue;
-    S.Key = Key + 1;
+    S.Key = Key;
     for (auto &[Value, Charge] : Table)
       if (Charge) S.Cases.emplace_back(Value, *Charge);
     return S;
@@ -260,6 +263,10 @@ struct Tree {
 
   std::optional<Word> instruction(Instruction &I, Values &V,
       std::vector<std::unique_ptr<Object>> &Locals, unsigned Depth) {
+    if (auto *P = dyn_cast<IntToPtrInst>(&I);
+        P && readsContext(dyn_cast<Instruction>(P->getOperand(0)), contextRegister(*I.getFunction())))
+      return Word{nullptr, {&Meter, 0}, false};
+    if (readsContext(&I, contextRegister(*I.getFunction()))) return Word{};
     if (auto *A = dyn_cast<AllocaInst>(&I)) {
       auto Size = A->getAllocationSize(DL);
       if (!A->isStaticAlloca() || !Size || Size->isScalable() ||
@@ -343,10 +350,12 @@ struct Tree {
           if (W.Meter) return {};
           Args.push_back(W);
         }
-        if (Args.empty() || Args.front().Ptr.Base != &Meter || Args.front().Ptr.Offset != 0)
+        bool Pinned = !contextRegister(*F).empty();
+        if (!Pinned && (Args.empty() || Args.front().Ptr.Base != &Meter || Args.front().Ptr.Offset != 0))
           return {};
         Instance Run;
-        for (auto &Arg : ArrayRef(Args).drop_front()) {
+        if (!Pinned) Run.Args.push_back(std::nullopt);
+        for (auto &Arg : ArrayRef(Args).drop_front(Pinned ? 0 : 1)) {
           if (Arg.Ptr.Base == &Meter) return {};
           auto *Int = dyn_cast_or_null<ConstantInt>(Arg.Bits);
           Run.Args.push_back(Int && Int->getBitWidth() <= 64
@@ -571,7 +580,16 @@ static void admit(CallInst &At, const Summary &S, Function *Fast, Function *Slow
     Peak = PeakPhi;
     Consumed = ConsumedPhi;
   }
-  auto *Field = B.CreateConstGEP1_64(B.getInt8Ty(), At.getArgOperand(0), Tree::WindowOffset);
+  auto Register = contextRegister(*At.getCalledFunction());
+  Value *Task;
+  if (Register.empty()) {
+    Task = At.getArgOperand(0);
+  } else {
+    auto *Name = MDNode::get(Context, MDString::get(Context, Register));
+    auto *Bits = B.CreateIntrinsic(Intrinsic::read_register, {Word}, {MetadataAsValue::get(Context, Name)});
+    Task = B.CreateIntToPtr(Bits, B.getPtrTy());
+  }
+  auto *Field = B.CreateConstGEP1_64(B.getInt8Ty(), Task, Tree::WindowOffset);
   auto *Before = B.CreateAlignedLoad(Word, Field, Align(8));
   Before->setMetadata(LLVMContext::MD_tbaa, Tag);
   B.CreateCondBr(B.CreateICmpSGT(Before, Peak), Prepaid, Checked);
@@ -656,8 +674,14 @@ static void replace(CallInst &At, Tree &Proof, Cost Charge) {
 
 static void tryCall(CallInst &At) {
   auto &Caller = *At.getFunction();
-  if (At.arg_empty() || Caller.arg_empty() || At.getArgOperand(0) != Caller.getArg(0) ||
-      At.isMustTailCall() || At.hasOperandBundles() || At.hasFnAttr("hirsel-step-neutral")) return;
+  auto Register = contextRegister(*At.getCalledFunction());
+  if (Register.empty()) {
+    if (!contextRegister(Caller).empty() || At.arg_empty() || Caller.arg_empty() ||
+        At.getArgOperand(0) != Caller.getArg(0)) return;
+  } else if (Register != contextRegister(Caller)) {
+    return;
+  }
+  if (At.isMustTailCall() || At.hasOperandBundles() || At.hasFnAttr("hirsel-step-neutral")) return;
   auto &M = *At.getModule();
   const auto &DL = M.getDataLayout();
   DominatorTree DT(Caller);
@@ -667,8 +691,9 @@ static void tryCall(CallInst &At) {
   if (CI.getCycle(At.getParent())) return;
   Tree Proof(DL, M.getContext());
   MapVector<AllocaInst *, std::unique_ptr<Object>> Objects;
-  SmallVector<Word, 4> Args{{nullptr, {&Proof.Meter, 0}, false}};
-  for (auto &U : llvm::drop_begin(At.args())) {
+  SmallVector<Word, 4> Args;
+  if (Register.empty()) Args.push_back({nullptr, {&Proof.Meter, 0}, false});
+  for (auto &U : llvm::drop_begin(At.args(), Args.size())) {
     Value *V = U.get();
     if (V->getType()->isPointerTy()) {
       int64_t Offset = 0;

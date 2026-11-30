@@ -257,7 +257,7 @@ impl Glues {
         let mut drops = vec![None; layouts.len()];
         let mut cleans = vec![None; layouts.len()];
         let mut resumes = vec![None; layouts.len()];
-        let drop_sig = abi::Signature::c(object, c_abi, &[P, P, U], &[B]).clif;
+        let drop_sig = abi::Signature::c(object, c_abi, &[P, U], &[B]).clif;
         let resume_sig = abi::Signature::c(object, c_abi, &[P, P, P, P], &[B]).clif;
         let mut declare = |name: String, signature: &ir::Signature| {
             object
@@ -443,71 +443,6 @@ impl Glues {
         }
         Ok(())
     }
-    /// A value's cleanup in place, resumable as a drain recipe with no frame
-    /// of its own: its holder keeps the cursor. Finalizers inherit no site. With
-    /// `resource`, the recipe of a resource's storage instead, whose release
-    /// passed its caller site through the worklist.
-    fn emit_value(
-        &self,
-        object: &mut ObjectModule,
-        tables: &Tables<'_>,
-        definition: (usize, cranelift_module::FuncId, bool),
-        observer: &impl profile::Observer,
-        scratch: &mut Compilation,
-    ) -> Result<()> {
-        let (index, function, resource) = definition;
-        let build = observer.enter("build_glue");
-        let context = &mut scratch.codegen;
-        object.clear_context(context);
-        context.func.signature = abi::Signature::c(object, tables.c_abi, &[P, P, P, P], &[B]).clif;
-        let mut b = FunctionBuilder::new(&mut context.func, &mut scratch.frontend);
-        let entry = b.create_block();
-        b.append_block_params_for_function_params(entry);
-        b.switch_to_block(entry);
-        let args = b.block_params(entry).to_vec();
-        let failed = b.ins().iconst(types::I8, 0);
-        let (caller_site, caller_site_owner) = if resource {
-            sites::worklist_site(&mut b, args[3], tables.input.track_pack_owners)
-        } else {
-            (b.ins().iconst(types::I64, 0), b.ins().iconst(types::I64, 0))
-        };
-        let mut g = Glue {
-            b,
-            object,
-            tables,
-            glues: self,
-            ctx: args[0],
-            caller_site,
-            caller_site_owner,
-            failed,
-            calls: calls::Calls::new(tables, 0),
-            point: None,
-            rank: None,
-            list: Some(args[3]),
-        };
-        let plan = if resource {
-            resume::plan_resource(tables, TypeRef(index as u32))?
-        } else {
-            plan_type(tables, TypeRef(index as u32))?
-        };
-        if plan.count() != 0 {
-            let cursor = g.load(args[2], 0);
-            let rank = g.icon(0);
-            g.resume(&plan, args[1], rank, cursor, args[2], args[3])?;
-        }
-        let done = g.b.ins().iconst(types::I8, 1);
-        g.b.ins().return_(&[done]);
-        g.b.seal_all_blocks();
-        g.b.finalize(g.object.target_config());
-        drop(build);
-        self.capture_row(
-            function,
-            if resource { "resource" } else { "clean" },
-            tables,
-            index,
-            context,
-        )
-    }
     fn emit_one(
         &self,
         object: &mut ObjectModule,
@@ -523,7 +458,7 @@ impl Glues {
         context.func.signature = abi::Signature::c(
             object,
             tables.c_abi,
-            if resume { &[P, P, P, P] } else { &[P, P, U] },
+            if resume { &[P, P, P, P] } else { &[P, U] },
             &[B],
         )
         .clif;
@@ -533,12 +468,23 @@ impl Glues {
         b.switch_to_block(entry);
         let args = b.block_params(entry).to_vec();
         let failed = b.ins().iconst(types::I8, 0);
-        let (caller_site, caller_site_owner) = if resume {
-            sites::worklist_site(&mut b, args[3], tables.input.track_pack_owners)
-        } else {
+        let (ctx, payload, site, saved) = if resume {
             (
-                args[2],
-                sites::caller_site_owner(&mut b, tables.input.track_pack_owners, args[0]),
+                args[0],
+                args[1],
+                sites::worklist_site(&mut b, args[3], tables.input.track_pack_owners),
+                Some(abi::install_context(&mut b, args[0])),
+            )
+        } else {
+            let ctx = b.ins().get_pinned_reg(types::I64);
+            (
+                ctx,
+                args[0],
+                (
+                    args[1],
+                    sites::caller_site_owner(&mut b, tables.input.track_pack_owners, ctx),
+                ),
+                None,
             )
         };
         let mut g = Glue {
@@ -546,9 +492,10 @@ impl Glues {
             object,
             tables,
             glues: self,
-            ctx: args[0],
-            caller_site,
-            caller_site_owner,
+            ctx,
+            saved,
+            caller_site: site.0,
+            caller_site_owner: site.1,
             failed,
             calls: calls::Calls::new(tables, 0),
             point: resume.then(Vec::new),
@@ -561,7 +508,7 @@ impl Glues {
                 g.b.ins()
                     .load(types::I64, MemFlagsData::trusted(), args[2], 0);
             let rank = g.icon(0);
-            g.resume(&plan, args[1], rank, cursor, args[2], args[3])?;
+            g.resume(&plan, payload, rank, cursor, args[2], args[3])?;
             let staged = g.point.take().unwrap_or_default();
             if cfg!(debug_assertions) {
                 let frames = hirsel_core_layout::frames(
@@ -583,11 +530,11 @@ impl Glues {
                 }
             }
             let done = g.b.ins().iconst(types::I8, 1);
-            g.b.ins().return_(&[done]);
+            g.return_status(done);
         } else {
             if tables.input.types[index].repr == Repr::Resource {
                 // LANG-19: a resource is released through the drain by its recipe.
-                let p = g.load(args[1], 0);
+                let p = g.load(payload, 0);
                 let (recipe, storage) = g.resource_recipe(index);
                 g.store_caller_site_owner();
                 let status = g.call(
@@ -598,11 +545,11 @@ impl Glues {
                 )?[0];
                 g.merge(status);
             } else {
-                g.finalize(index, args[1])?;
-                g.fields(args[1], index)?;
+                g.finalize(index, payload)?;
+                g.fields(payload, index)?;
             }
             let status = g.failed;
-            g.b.ins().return_(&[status]);
+            g.return_status(status);
         }
         g.b.seal_all_blocks();
         g.b.finalize(g.object.target_config());
@@ -623,6 +570,7 @@ pub(super) struct Glue<'a, 'b, 'c> {
     pub(super) tables: &'c Tables<'c>,
     glues: &'c Glues,
     pub(super) ctx: Value,
+    saved: Option<Value>,
     pub(super) caller_site: Value,
     pub(super) caller_site_owner: Value,
     failed: Value,
@@ -753,7 +701,7 @@ impl Glue<'_, '_, '_> {
     fn drop_type(&mut self, at: Value, t: TypeRef) {
         if let Some(f) = self.glues.drops[t.index()] {
             self.store_caller_site_owner();
-            let status = self.direct(f, &[self.ctx, at, self.caller_site]);
+            let status = self.direct(f, &[at, self.caller_site]);
             self.merge(status);
         }
     }

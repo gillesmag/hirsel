@@ -22,6 +22,7 @@ fn main() -> Result<(), String> {
     );
     println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     for source in [
+        &shared.join("context_register.h"),
         &shared.join("frame_bound.h"),
         &shared.join("counted_exit.h"),
         &shared.join("counter_range.h"),

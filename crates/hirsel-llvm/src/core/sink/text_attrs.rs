@@ -46,6 +46,9 @@ pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs) {
     if attrs.argmem_read {
         out.push_str(" memory(argmem: read)");
     }
+    if let Some(reg) = attrs.context_register {
+        write!(out, " \"hirsel-context-register\"=\"{reg}\"").unwrap();
+    }
     if attrs.map_probe {
         out.push_str(" \"hirsel-map-probe\"");
     }
@@ -56,7 +59,12 @@ pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs) {
         write!(out, " \"hirsel-carriers\"=\"{}\"", attrs.carriers).unwrap();
     }
     if let Some(level) = attrs.level {
-        write!(out, " \"target-features\"=\"{}\"", level.llvm_features()).unwrap();
+        write!(
+            out,
+            " \"target-features\"=\"{}\"",
+            level.llvm_function_features()
+        )
+        .unwrap();
     }
     if let Some(scope) = attrs.subprogram {
         write!(out, " !dbg !{scope}").unwrap();

@@ -187,6 +187,7 @@ fn isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTa
     for (name, value) in [
         ("is_pic", "true"),
         ("enable_verifier", "false"),
+        ("enable_pinned_reg", "true"),
         // A scalar pair and the internal failure status can occupy three GPRs.
         ("enable_llvm_abi_extensions", "true"),
         ("opt_level", if optimize { "speed" } else { "none" }),
@@ -634,30 +635,33 @@ fn emit(
         );
     }
     let result_cases = c::result_cases::ResultCases::new(input, layouts);
-    let mut direct = vec![false; input.functions.len()];
-    for body in input.functions.iter().filter_map(|f| f.body.as_ref()) {
-        for call in &body.calls {
-            if let Callee::Direct(f) = call.callee {
-                direct[f.index()] = true;
-            }
-        }
-    }
     let private = input
         .functions
         .iter()
         .zip(symbols)
         .enumerate()
         .map(|(i, (f, name))| {
-            if !direct[i] || !result_cases.only_ok(c::FuncId(i as u32)) {
+            if f.body.is_none() {
                 return Ok(None);
             }
             let sig = &input.signatures[f.signature.index()];
-            let Some(ok) = call_layouts.ok_result(sig) else {
-                return Ok(None);
+            let ok = result_cases
+                .only_ok(c::FuncId(i as u32))
+                .then(|| call_layouts.ok_result(sig))
+                .flatten();
+            let signature = if f.pack_export {
+                abi::Signature::pack_export(sig, &object, c_abi)
+            } else {
+                abi::Signature::body(sig, &object, &call_layouts, c_abi, ok)
+            }
+            .with_pinned_context(c_abi);
+            let suffix = if signature.ok.is_some() {
+                "ok-only"
+            } else {
+                "body"
             };
-            let signature = abi::Signature::private_ok(sig, &object, &call_layouts, c_abi, ok);
             let id = object
-                .declare_function(&format!("{name}.ok-only"), Linkage::Local, &signature.clif)
+                .declare_function(&format!("{name}.{suffix}"), Linkage::Local, &signature.clif)
                 .map_err(error)?;
             Ok(Some((signature, id)))
         })
@@ -767,10 +771,10 @@ fn emit(
         } else {
             &signatures[f.signature.index()]
         };
-        let (sig, body) = match &private[index] {
-            Some((sig, body)) => (sig, *body),
-            None => (public, functions[index]),
-        };
+        let (sig, body) = private[index]
+            .as_ref()
+            .expect("defined function has a private entry");
+        let body = *body;
         let context = &mut scratch.codegen;
         let builder_context = &mut scratch.frontend;
         object.clear_context(context);
@@ -792,13 +796,11 @@ fn emit(
                 context.compiled_code().unwrap(),
             ));
         }
-        if private[index].is_some() {
-            object.clear_context(context);
-            context.func.signature = public.clif.clone();
-            let builder = FunctionBuilder::new(&mut context.func, builder_context);
-            abi::emit_public_ok(builder, &mut object, body, sig);
-            tables.define(observer, &mut object, functions[index], context)?;
-        }
+        object.clear_context(context);
+        context.func.signature = public.clif.clone();
+        let builder = FunctionBuilder::new(&mut context.func, builder_context);
+        abi::emit_public_entry(builder, &mut object, body, c_abi, public, sig);
+        tables.define(observer, &mut object, functions[index], context)?;
     }
     task_entries.emit(&mut object, &tables, observer, &mut scratch)?;
     let _write = observer.enter("object_write");

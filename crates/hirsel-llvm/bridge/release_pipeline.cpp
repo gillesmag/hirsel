@@ -7,6 +7,7 @@
 #endif
 #endif
 
+#include "context_register.h"
 #include "counted_exit.h"
 #include "counter_range.h"
 #include "frame_bound.h"
@@ -177,7 +178,7 @@ public:
         BasicBlock *own_refusal =
             check_of(*own->getSuccessor(0)) == own ? own->getSuccessor(0) : own->getSuccessor(1);
         price(*own_refusal);
-        if (inner.empty()) return PreservedAnalyses::all();
+        if (inner.empty() || hirsel_llvm::context_register::switches(f)) return PreservedAnalyses::all();
         for (Instruction &i : entry) {
             if (auto *slot = dyn_cast<AllocaInst>(&i)) {
                 if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
@@ -221,31 +222,40 @@ public:
 class FrameCheckHoistPass : public PassInfoMixin<FrameCheckHoistPass> {
 public:
     PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
+        bool movedContext = hirsel_llvm::context_register::hoistReads(f);
+        auto unchanged = movedContext ? PreservedAnalyses::none() : PreservedAnalyses::all();
         BasicBlock &entry = f.getEntryBlock();
         auto *enter = dyn_cast<BranchInst>(entry.getTerminator());
-        if (!enter || enter->isConditional()) return PreservedAnalyses::all();
+        if (!enter || enter->isConditional()) return unchanged;
         for (Instruction &i : instructions(f))
             if (auto *slot = dyn_cast<AllocaInst>(&i))
-                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
-        for (Instruction &i : entry)
-            if (&i != enter && !isa<AllocaInst>(i)) return PreservedAnalyses::all();
+                if (!slot->isStaticAlloca()) return unchanged;
+        if (hirsel_llvm::context_register::switches(f)) return unchanged;
+        auto pin = hirsel_llvm::context_register::contextRegister(f);
+        for (Instruction &i : entry) {
+            if (&i == enter || isa<AllocaInst>(i)) continue;
+            auto *cast = dyn_cast<IntToPtrInst>(&i);
+            if (!hirsel_llvm::context_register::readsContext(
+                    cast ? dyn_cast<Instruction>(cast->getOperand(0)) : &i, pin))
+                return unchanged;
+        }
         BasicBlock *header = enter->getSuccessor(0);
         auto *check = dyn_cast<BranchInst>(header->getTerminator());
-        if (!check || !check->isConditional()) return PreservedAnalyses::all();
+        if (!check || !check->isConditional()) return unchanged;
         BasicBlock *refusal = nullptr;
         for (BasicBlock *next : successors(header))
             if (SharedFrameCheckPass::check_of(*next) == check) refusal = next;
-        if (!refusal) return PreservedAnalyses::all();
+        if (!refusal) return unchanged;
         BasicBlock *ready = check->getSuccessor(check->getSuccessor(0) == refusal ? 1 : 0);
         if (ready == header || ready->getSinglePredecessor() != header)
-            return PreservedAnalyses::all();
+            return unchanged;
         for (Instruction &i : *header) {
             if (isa<PHINode>(i) || &i == check) continue;
             auto *read = dyn_cast<IntrinsicInst>(&i);
             if (i.mayHaveSideEffects() && !(read && read->getIntrinsicID() == Intrinsic::stacksave))
-                return PreservedAnalyses::all();
+                return unchanged;
             for (User *user : i.users())
-                if (cast<Instruction>(user)->getParent() != header) return PreservedAnalyses::all();
+                if (cast<Instruction>(user)->getParent() != header) return unchanged;
         }
         auto &dominators = analyses.getResult<DominatorTreeAnalysis>(f);
         const BasicBlockEdge passed(header, ready);
@@ -253,11 +263,11 @@ public:
         for (BasicBlock *from : predecessors(header)) {
             if (from == &entry) continue;
             if (!dominators.dominates(passed, from) || !isa<BranchInst>(from->getTerminator()))
-                return PreservedAnalyses::all();
-            if (is_contained(again, from)) return PreservedAnalyses::all();
+                return unchanged;
+            if (is_contained(again, from)) return unchanged;
             again.push_back(from);
         }
-        if (again.empty()) return PreservedAnalyses::all();
+        if (again.empty()) return unchanged;
 
         BasicBlock *body = BasicBlock::Create(f.getContext(), "frame.ready", &f, ready);
         BranchInst::Create(ready, body);
