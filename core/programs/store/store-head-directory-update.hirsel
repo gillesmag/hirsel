@@ -87,12 +87,14 @@ fn block_probe[I: plain + shareable + send](bank: BlockBank[I], root: Arc[std.pa
 fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
     u64 {
     let at = row - 1
-    decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).links[at % SLOT_GROUP])
+    let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
+    decode(group.links[at % SLOT_GROUP])
 }
 
 fn first_row[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, decode: fn(I) -> u64) ->
     u64 {
-    decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket % SLOT_GROUP])
+    let group = directory_blocks.get(bank.rows, bucket / SLOT_GROUP)
+    decode(group.buckets[bucket % SLOT_GROUP])
 }
 
 fn set_next[I: plain + shareable + send](mut bank: BlockBank[I], previous: u64, bucket: u64,
