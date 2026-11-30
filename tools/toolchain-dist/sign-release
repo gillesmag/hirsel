@@ -184,6 +184,18 @@ def produce(args):
     print(hashlib.sha256(data).hexdigest())
 
 
+def pointer_mode(argv):
+    parser = argparse.ArgumentParser(description="Sign a catalog pointer against a verified release record.")
+    for name in ("tool", "key", "payload", "record"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    for name in ("selector", "now", "previous"):
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args(argv)
+    tool = args.tool.resolve()
+    os.execv(tool, [tool, "sign-pointer", TRUST / "root.pub", TRUST / "keys.json", args.key,
+                    args.selector, args.now, args.previous, args.payload, args.record])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -191,6 +203,9 @@ if __name__ == "__main__":
     for name in ["tool", "key", "output"]:
         parser.add_argument("--" + name, required=True, type=Path)
     try:
-        produce(parser.parse_args())
+        if sys.argv[1:2] == ["pointer"]:
+            pointer_mode(sys.argv[2:])
+        else:
+            produce(parser.parse_args())
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(f"sign-release: {error}")

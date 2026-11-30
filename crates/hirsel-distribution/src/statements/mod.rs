@@ -418,5 +418,21 @@ pub fn sign_record(
     Ok(envelope)
 }
 
+pub fn sign_pointer(
+    trust: &Trust,
+    key: &Ed25519KeyPair,
+    bytes: &[u8],
+    selector: &str,
+    now: u64,
+    previous_sequence: u64,
+    record: &[u8],
+) -> Result<Vec<u8>> {
+    let envelope = seal(POINTER, key, bytes)?;
+    trust
+        .pointer(&envelope, selector, now, previous_sequence)?
+        .record(trust, record)?;
+    Ok(envelope)
+}
+
 #[cfg(test)]
 mod tests;

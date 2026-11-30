@@ -1,8 +1,9 @@
 hirsel_guard::install!();
 
 use hirsel_distribution::{
-    Tag,
+    ArchiveLimits, Tag,
     statements::{self, ENVELOPE_LIMIT, Trust},
+    verify_archive,
 };
 use ring::signature::Ed25519KeyPair;
 use std::{
@@ -50,7 +51,10 @@ const USAGE: &str = concat!(
     " | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD",
     " | inspect-record ROOT_PUB KEYS TAG RECORD",
     " | verify-record ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD",
+    " | sign-pointer ROOT_PUB KEYS KEY_DER SELECTOR NOW PREVIOUS PAYLOAD RECORD",
+    " | inspect-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER",
     " | verify-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER RECORD",
+    " | verify-archive ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD HOST ARCHIVE",
 );
 
 fn load_record(
@@ -86,6 +90,42 @@ fn run(args: &[String]) -> Result<()> {
             serde_json::to_vec(&verified)?
         }
         [
+            "sign-pointer",
+            root,
+            keys,
+            key,
+            selector,
+            now,
+            previous,
+            payload,
+            record,
+        ] => statements::sign_pointer(
+            &trust(root, keys)?,
+            &private(key)?,
+            &read(payload, ENVELOPE_LIMIT)?,
+            selector,
+            now.parse()?,
+            previous.parse()?,
+            &read(record, ENVELOPE_LIMIT)?,
+        )?,
+        [
+            "inspect-pointer",
+            root,
+            keys,
+            selector,
+            now,
+            previous,
+            pointer,
+        ] => {
+            let verified = trust(root, keys)?.pointer(
+                &read(pointer, ENVELOPE_LIMIT)?,
+                selector,
+                now.parse()?,
+                previous.parse()?,
+            )?;
+            serde_json::to_vec(&verified)?
+        }
+        [
             "verify-pointer",
             root,
             keys,
@@ -104,6 +144,29 @@ fn run(args: &[String]) -> Result<()> {
             )?;
             pointer.record(&trust, &read(record, ENVELOPE_LIMIT)?)?;
             serde_json::to_vec(&pointer)?
+        }
+        [
+            "verify-archive",
+            root,
+            keys,
+            tag,
+            digest,
+            record,
+            host,
+            archive,
+        ] => {
+            let (record, _) = load_record(root, keys, tag, Some(digest), record)?;
+            let host = record
+                .hosts
+                .into_iter()
+                .find(|entry| entry.host == *host)
+                .ok_or("requested host absent from signed record")?;
+            let mut file = File::open(archive)?;
+            if file.metadata()?.len() != host.size {
+                return Err("compressed archive size differs from signed record".into());
+            }
+            verify_archive(&mut file, host.sha256, ArchiveLimits::default())?;
+            serde_json::to_vec(&host)?
         }
         _ => return Err(USAGE.into()),
     };

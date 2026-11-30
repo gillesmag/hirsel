@@ -110,7 +110,9 @@ A publisher retaining grants across updates preserves the validity of historical
 The shared decoder, signer and verifier are in `hirsel-distribution::statements`. The site
 producer invokes `hirsel-release inspect-record ROOT_PUB KEYS TAG RECORD` to obtain the
 verified record and its original payload digest. Use `verify-record` with an expected digest
-for a pinned lookup and `verify-pointer` with the caller's pointer checkpoint. Callers applying downloaded key updates use `Trust::update` and
+for a pinned lookup. Use `inspect-pointer` with the caller's pointer checkpoint to discover the
+exact record address, then `verify-pointer` to verify the pointer's binding to the downloaded
+record. Callers applying downloaded key updates use `Trust::update` and
 persist the verified checkpoint. This keeps the bootstrap and release tooling independent of
 the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
@@ -141,3 +143,34 @@ under `crates/hirsel-distribution/src/statements/fixtures/` contains original en
 and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of the UTF-8
 string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next`, `pointer`,
 `other` or `limited`.
+
+## Promote `v0.4.3-pre` and later releases
+
+1. Run the Release workflow for the exact tag. Wait for the host validation jobs and for
+   GitHub Releases to publish the complete asset inventory and its attestations.
+2. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
+   `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
+   its path as `--key`. Keep the signed output for the next step.
+3. In a clean, current `hirsel-site` checkout, stage the signed output with
+   `python3 tools/release_channels.py --tool "$hirsel_release_binary" stage "$tag" "$tag.json"`.
+   Commit the staged envelope and push it to site main. Wait for the deploy to pass its
+   HTTPS verification. The stage publishes the exact tag and digest URLs before the
+   floating channels can reference them.
+4. From current site main, run
+   `python3 tools/release_channels.py --tool "$hirsel_release_binary" promote "$tag" --sign-release "$hirsel_repo/tools/toolchain-dist/sign-release" --key "$HOME/.config/hirsel/hirsel-release-signer.der"`.
+   The pointer mode of `sign-release` uses the same verifier to sign the new snapshot. The producer checks the
+   published host inventory and both exact URLs before writing the snapshot. Commit it,
+   push it to site main and wait for the deploy to verify the response bytes and headers.
+   After a conflicting promotion, start again from current site main. Apply fixes forward
+   after publication so a deployment cannot restore a retired sequence.
+5. Renew the snapshot before its signed expiry with the same command and
+   `promote --renew` in place of `promote "$tag"`. Renewals retain the selected releases and increase the
+   sequence. The site producer documents the current expiry interval.
+
+The site publishes the root-signed authorization at `/releases/v2/keys.json`. Use the
+independently pinned root when verifying it. The `channels.json` object has `stable`,
+`latest` and `pre` entries. Each entry is either a signed pointer envelope or JSON
+`null` if no eligible release has been promoted. Eligibility and the record binding come
+from the signed pointer. Series use `/releases/v2/series/<major.minor>.json`.
+Commit pointers use `/releases/v2/commits/<first-two-hex>/<full-commit>.json` and
+require an explicit commit-capable pointer grant.
