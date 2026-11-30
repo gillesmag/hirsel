@@ -14,7 +14,7 @@ pub(super) enum At {
     Declared(TypeId),
     Pointer(TypeId),
     Counted(TypeId),
-    Array(FieldTy),
+    Array(FieldTy, u64),
     Other,
 }
 
@@ -30,15 +30,21 @@ fn field_at(m: &Module, f: &FieldTy) -> At {
         FieldTy::Inline(t) => held(m, TypeId(t.0)),
         FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
         FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),
-        FieldTy::Array(e, _) => At::Array((**e).clone()),
+        FieldTy::Array(e, n) => At::Array((**e).clone(), *n),
         _ => At::Other,
     }
 }
 
 /// Check address `i`'s steps and record what its place is in `ats[i]`; every
 /// base address precedes it (checked by the caller).
-pub(super) fn address(c: &Ctx, ats: &mut Vec<At>, i: usize, a: &AddressInfo) -> R {
-    let (m, b) = (c.m, c.b);
+pub(super) fn address(
+    m: &Module,
+    b: &Body,
+    ats: &mut Vec<At>,
+    i: usize,
+    a: &AddressInfo,
+    mut element: impl FnMut(ValueId, u64),
+) -> R {
     let steps = a.steps.get(&b.pools.steps).ok_or("steps out of pool")?;
     let declared = |p: PlaceTy| match p {
         PlaceTy::Declared(t) => At::Declared(t),
@@ -56,7 +62,11 @@ pub(super) fn address(c: &Ctx, ats: &mut Vec<At>, i: usize, a: &AddressInfo) -> 
     for (k, s) in steps.iter().enumerate() {
         at = match *s {
             Step::Index(v) | Step::Element(v) | Step::Byte(v) => {
-                need(c.ty(v)?.int().is_some(), || {
+                let ty = b
+                    .values
+                    .get(v.index())
+                    .ok_or_else(|| format!("v{} out of range", v.0))?;
+                need(ty.int().is_some(), || {
                     format!("a{i}: index is not an integer")
                 })?;
                 match (*s, at) {
@@ -65,7 +75,10 @@ pub(super) fn address(c: &Ctx, ats: &mut Vec<At>, i: usize, a: &AddressInfo) -> 
                         PlaceTy::Declared(t) => held(m, t),
                         _ => At::Other,
                     },
-                    (_, At::Array(e)) => field_at(m, &e),
+                    (_, At::Array(e, len)) => {
+                        element(v, len);
+                        field_at(m, &e)
+                    }
                     _ => return Err(format!("a{i}: element step on a place that is no array")),
                 }
             }
@@ -127,4 +140,19 @@ pub(super) fn read(c: &mut Ctx, result: ValueId, address: AddressId, mode: ReadM
     need(c.place(address)? == PlaceTy::Value(c.ty(result)?), || {
         "read type".into()
     })
+}
+
+/// Each checked element projection and the length supplied by its declared array type.
+pub(crate) fn inline_bounds(m: &Module, b: &Body) -> Vec<Vec<(ValueId, u64)>> {
+    let mut ats = Vec::new();
+    b.addresses
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let mut bounds = Vec::new();
+            address(m, b, &mut ats, i, a, |value, len| bounds.push((value, len)))
+                .expect("checked address");
+            bounds
+        })
+        .collect()
 }

@@ -31,6 +31,7 @@ mod checks;
 mod coreir;
 mod expr;
 mod probe;
+mod residue;
 mod snapshot;
 mod stmt;
 mod syntax;
@@ -926,6 +927,9 @@ pub(crate) fn run(invocation: Request<Opt>) -> R<()> {
         );
     }
     let output = Path::new(output.as_deref().ok_or("--output is required")?);
+    if invocation.command.name == "prof residue" {
+        return residue::write(&product, module, &invocation.arguments, output);
+    }
     if coreir {
         let target = target
             .as_deref()

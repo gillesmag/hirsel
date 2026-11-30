@@ -9,6 +9,18 @@ pub(super) fn capture(
     names: &[String],
     target: Target,
 ) -> R<Snapshot> {
+    let (module, roots) = link(product, prefix, names)?;
+    let sources = product
+        .native_sources(&module.items)
+        .map_err(|error| error.to_string())?;
+    Snapshot::capture(module, roots, target, None, &sources)
+}
+
+pub(super) fn link(
+    product: &CheckProduct,
+    prefix: &str,
+    names: &[String],
+) -> R<(hirsel_core_ir::Module, Vec<FuncId>)> {
     let roots = names
         .iter()
         .map(|name| {
@@ -45,10 +57,7 @@ pub(super) fn capture(
                 .ok_or_else(|| format!("{}: no linked definition", root.definition))
         })
         .collect::<R<Vec<_>>>()?;
-    let sources = product
-        .native_sources(&module.items)
-        .map_err(|error| error.to_string())?;
-    Snapshot::capture(module, roots, target, None, &sources)
+    Ok((module, roots))
 }
 
 #[cfg(test)]

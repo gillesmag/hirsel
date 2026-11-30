@@ -1,20 +1,20 @@
 //! Cooper-Harvey-Kennedy dominance over CoreIR continuations. A failure edge
 //! leaves its instruction before the result/address exists, so split there.
-use super::*;
+use crate::{Body, EdgeId, Terminator};
 use std::cell::OnceCell;
 
-pub(super) struct Flow<'a> {
+pub struct Flow<'a> {
     body: &'a Body,
     graph: OnceCell<Graph>,
 }
 impl<'a> Flow<'a> {
-    pub(super) fn new(body: &'a Body) -> Self {
+    pub fn new(body: &'a Body) -> Self {
         Self {
             body,
             graph: OnceCell::new(),
         }
     }
-    pub(super) fn available(&self, definition: (usize, usize), at: (usize, usize)) -> bool {
+    pub fn available(&self, definition: (usize, usize), at: (usize, usize)) -> bool {
         if definition.0 == at.0 {
             return definition.1 < at.1;
         }
@@ -29,7 +29,7 @@ impl<'a> Flow<'a> {
         }
         from == to
     }
-    pub(super) fn block_dominates(&self, from: usize, to: usize) -> bool {
+    pub fn block_dominates(&self, from: usize, to: usize) -> bool {
         let g = self.graph.get_or_init(|| Graph::new(self.body));
         let from = g.points[from][0];
         let mut to = g.points[to][0];

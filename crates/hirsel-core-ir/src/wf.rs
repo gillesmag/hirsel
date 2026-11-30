@@ -18,7 +18,7 @@ pub mod metering;
 mod own;
 pub(crate) mod own_flow;
 mod own_names;
-mod places;
+pub(crate) mod places;
 mod raised;
 mod simd;
 mod written;
@@ -549,7 +549,7 @@ fn body_with_layouts(
             })
             .map_err(Error::Invalid)?,
         }
-        places::address(&c, &mut ats, i, a).map_err(Error::Invalid)?;
+        places::address(m, b, &mut ats, i, a, |_, _| {}).map_err(Error::Invalid)?;
     }
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c

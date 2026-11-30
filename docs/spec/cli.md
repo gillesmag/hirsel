@@ -708,6 +708,7 @@ the audit. [Registry verification](registry.md#3-the-two-logs) [Packages](packag
 hirsel prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--json] [-- args...]
 hirsel prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--set KEY=VALUE] [--out FILE.hprof]
 hirsel prof attach <PID> [--duration SECS] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]
+hirsel prof residue MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...
 hirsel prof summary <FILE.hprof> [--json]
 hirsel prof tail <FILE.hprof> [--limit N] [--json]
 hirsel prof schema <FILE.hprof> [--json]
@@ -720,6 +721,14 @@ hirsel prof diff <BASE.hprof> <HEAD.hprof> [--by self|inclusive] [--group def_pa
 hirsel prof sql <FILE.hprof> "<SQL>" [--limit N] [--timeout-ms MS] [--json]
 hirsel prof export <FILE.hprof> --format pprof --out <PATH>
 ```
+
+The residue command checks and links the named functions and writes a tab-separated
+report for their call closure. Each row identifies the function, enclosing natural
+loop headers, block, instruction or terminator, source location and condition.
+An empty header field denotes a site outside a natural loop. `implied` means the
+analysis establishes the condition at that site. `open` gives the fact still
+needed. The report includes source decisions and checks on failure or growth paths.
+The counts describe checked CoreIR before backend optimization.
 
 See [live capture](profiling.md#linux-sampling), [tape replay](profiling.md#tape-replay),
 [memory and budgets](profiling.md#memory-and-budgets),

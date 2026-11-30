@@ -33,7 +33,7 @@ use native_cleanup::native_module;
 mod expose;
 mod fast;
 mod float_simd;
-mod flow;
+use hirsel_core_ir::dominance as flow;
 mod forward;
 mod frame;
 mod growth;

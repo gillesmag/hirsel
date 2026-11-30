@@ -632,3 +632,57 @@ fn only_core_marks_slots_and_finalizes_own_rows() {
         assert!(err.contains(why), "expected `{why}`, got `{err}`");
     }
 }
+
+/// A guard at one call site cannot make a signed-to-unsigned narrow safe at
+/// another entry. The negative arm remains reachable with i32::MIN.
+#[test]
+fn residue_joins_private_inputs_and_keeps_open_entries_unrestricted() {
+    let m = load(
+        "signed calls",
+        "core v1
+sig g0 = (i32) -> (u64)
+inst n0 = app@1/range/root [] []
+inst n1 = app@1/range/guarded [] []
+inst n2 = app@1/range/either [] []
+fn f0 = n0 g0 {
+b0(v0: i32):
+  v1: i32 = const 0
+  v2: bool = ge v0, v1
+  branch v2, b1, b2
+b1:
+  v3: u64 = call f1 g0 (v0)
+  v4: u64 = call f2 g0 (v0)
+  return v3
+b2:
+  v5: u64 = call f2 g0 (v0)
+  return v5
+}
+fn f1 = n1 g0 {
+b0(v0: i32):
+  v1: u64, v2: bool = try_narrow v0
+  return v1
+}
+fn f2 = n2 g0 {
+b0(v0: i32):
+  v1: u64, v2: bool = try_narrow v0
+  return v1
+}
+",
+    );
+    wf::module(&m).unwrap();
+    let implied = |roots: &[FuncId]| {
+        let mut implied = std::collections::BTreeMap::new();
+        residue::report(&m, roots, |row| {
+            if row.kind == "narrow" {
+                implied.insert(row.function, row.proven);
+            }
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+        implied
+    };
+    let private = implied(&[FuncId(0)]);
+    assert!(private[&FuncId(1)]);
+    assert!(!private[&FuncId(2)]);
+    assert!(!implied(&[FuncId(0), FuncId(1)])[&FuncId(1)]);
+}

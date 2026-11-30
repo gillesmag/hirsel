@@ -269,6 +269,8 @@ commands! {
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile.";
         Simple(NoOption), Namespace: HELP;
+    "prof residue", "prof residue MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...", "List checked CoreIR operations, loop headers and the facts needed to discharge each check.";
+        Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [-- args...]", "Build and sample a native executable from exec until exit.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
             PackageStore, Locked, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut,
