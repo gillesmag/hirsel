@@ -467,11 +467,10 @@ pub(crate) fn share_dev_closures(children: &mut [hirsel_core_materialize::Child]
     }
 }
 
-/// An authority walk's expansion of one checked instance, before native
-/// target specialization. Its arguments are identified by the instance.
+/// The authority links of a checked declaration, before type substitution.
 pub(crate) static AUTHORITY: Memo<
-    (hirsel_core_ir::Identity, Option<ContentHash>),
-    Arc<crate::reachability::authority::Expansion>,
+    (hirsel_core_ids::DefPath, ContentHash),
+    Arc<crate::reachability::authority::Declaration>,
 > = Memo::for_dev();
 
 /// The last accepted recipe header walk for an entry and its check inputs.

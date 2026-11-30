@@ -18,6 +18,7 @@ use hirsel_core_ids::work_steps::table;
 use hirsel_core_layout::{Body as ShapeBody, FieldTy};
 
 mod walk;
+pub(super) use walk::owned_edges;
 
 impl Derive<'_> {
     // Slot kernels describe their live set outside the structural fields. The

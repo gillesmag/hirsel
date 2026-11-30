@@ -30,6 +30,7 @@ use simd::SimdCall;
 mod admission;
 use admission::held_size;
 mod anchors;
+pub mod authority_dependencies;
 mod builtins;
 mod bytes;
 mod order;
@@ -63,7 +64,7 @@ mod frame_lists;
 mod frame_strings;
 mod growth;
 mod joins;
-mod key_glue;
+pub(crate) mod key_glue;
 mod lists;
 mod maps;
 mod numeric_glue;
@@ -86,7 +87,6 @@ mod temporaries;
 mod type_limits;
 mod types;
 mod writers;
-pub use key_glue::{GLUE_OPERATIONS, is_glue};
 use templates::{AllocationLayout, CallOperation, CopySize, GenericCall, NameRecipe};
 pub use templates::{
     BUILTIN_CODEC_MAKERS, GenericTemplate, NamePart, import_instance, materialize, materialize_glue,

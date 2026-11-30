@@ -43,7 +43,7 @@ enum Undo {
 
 /// The owned edges of `ty`: types it holds inline, in a `Box`, or as sequence items. A
 /// row with its own copy or a region row holds none: its copy is not a walk.
-fn owned_edges(module: &Module, ty: TypeId) -> Vec<TypeId> {
+pub(in crate::body) fn owned_edges(module: &Module, ty: TypeId) -> Vec<TypeId> {
     fn named(field: &FieldTy, out: &mut Vec<TypeId>) {
         match field {
             FieldTy::Inline(t) | FieldTy::Box(t) => out.push(TypeId(t.0)),

@@ -17,6 +17,10 @@ impl<'m> RetainedReach<'m> {
         self.0.external_functions()
     }
 
+    pub fn layouts(&self) -> impl Iterator<Item = TypeId> + '_ {
+        self.0.layouts.order.iter().map(|&ty| TypeId(ty as u32))
+    }
+
     pub fn finalizers(&self) -> impl Iterator<Item = FuncId> + '_ {
         self.0
             .types

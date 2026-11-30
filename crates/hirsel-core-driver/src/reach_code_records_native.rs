@@ -363,10 +363,10 @@ fn reach_code_descriptor_is_one_per_function() {
 #[test]
 fn package_authority_unresolved() {
     use crate::reachability::authority::{Graph, Node};
-    use hirsel_core_ir::{Identity, RtOp};
-    let export = Identity::plain(DefPath::from_full("fixture.test/m@1/mod/export").unwrap());
-    let helper = Identity::plain(DefPath::from_full("fixture.test/m@1/mod/helper").unwrap());
-    let package = export.definition.0.package.clone();
+    use hirsel_core_ir::RtOp;
+    let export = DefPath::from_full("fixture.test/m@1/mod/export").unwrap();
+    let helper = DefPath::from_full("fixture.test/m@1/mod/helper").unwrap();
+    let package = export.0.package.clone();
     let mut graph = Graph::default();
     let mut root = Node::default();
     root.children.insert(helper.clone());

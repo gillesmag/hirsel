@@ -1,7 +1,6 @@
-use super::{Graph, reached};
+use super::{Graph, declared::Exports, reached};
 use hirsel_core_front::{DeclBody, Program, TyId, TyKind};
 use hirsel_core_ids::{DefPath, PackageId};
-use hirsel_core_ir::Identity;
 use hirsel_core_resolve::{CorpusManifest, SourceId};
 use hirsel_pkg::grant::GRANT_NAMES;
 use serde::{Deserialize, Serialize};
@@ -76,32 +75,14 @@ impl Card {
     pub(super) fn set_reach(
         &mut self,
         graph: &Graph,
-        closure: &BTreeSet<PackageId>,
-        roots: &BTreeSet<Identity>,
-        exports: &BTreeSet<DefPath>,
+        exports: &Exports,
         facts: &Result<BTreeMap<u8, String>, String>,
     ) {
-        let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
-        for root in roots {
-            grouped
-                .entry(&root.definition)
-                .or_default()
-                .insert(root.clone());
-        }
-        for (path, roots) in grouped {
+        for (path, roots) in exports {
             let mut detail = Reached::default();
-            detail.unresolved = reached(graph, closure, &roots, Some(&mut detail), None).err();
-            self.reached
-                .operations
-                .extend(detail.operations.iter().cloned());
-            self.reached.kinds |= detail.kinds;
-            self.reached.provided |= detail.provided;
-            self.reached
-                .contained
-                .extend(detail.contained.iter().cloned());
-            if exports.contains(path) {
-                self.exports.entry(export_name(path)).or_default().reached = detail;
-            }
+            detail.unresolved = reached(graph, roots, Some(&mut detail)).err();
+            self.reached.merge(&detail);
+            self.exports.entry(export_name(path)).or_default().reached = detail;
         }
         self.reached.unresolved = facts.as_ref().err().cloned();
     }

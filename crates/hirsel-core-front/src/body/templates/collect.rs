@@ -5,6 +5,7 @@ use super::*;
 pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
     pub parameters: Vec<Option<TypeId>>,
+    pub(in crate::body) admits_arguments: bool,
     pub copies: Vec<CopySize>,
     pub(super) matches: Vec<patterns::MatchArms>,
     pub allocations: Vec<AllocationLayout>,
@@ -40,9 +41,20 @@ impl Cx<'_, '_, '_> {
                 signatures.entry(id).or_insert_with(|| abi.clone());
             }
         }
+        // A numeric family admits only its scalars. Each family has uniform
+        // bounds, so one representative of each can witness an allowed argument.
+        let admits_arguments = self.fd.generics.iter().all(|generic| {
+            generic.bounds & (INTEGER | FLOAT) == 0
+                || [Scalar::U64, Scalar::F64].into_iter().any(|scalar| {
+                    let ty = self.t.mk(TyKind::Scalar(scalar));
+                    crate::decls::missing_bounds(&self.p.decls, &self.t, ty, &[], generic.bounds)
+                        == 0
+                })
+        });
         GenericTemplate {
             signatures,
             parameters,
+            admits_arguments,
             copies: std::mem::take(&mut self.copies),
             matches: std::mem::take(&mut self.patterns.erasures),
             allocations: std::mem::take(&mut self.allocations),

@@ -1,8 +1,111 @@
 #[test]
 fn l38_l39_update_and_audit() {
+    audit_uses_declared_reach();
     l38_aliases_share_nominal_identity();
     l39_selection_rechecks_the_reader();
     update_refuses_widening_and_audit_reports_effects();
+}
+
+fn audit_uses_declared_reach() {
+    let law = PackageLaw::new();
+    law.write(
+        "hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "declared"])"#,
+    );
+    law.library(
+        "declared",
+        "local/declared",
+        "1.0.0",
+        r#"
+pub fn share[T](_state: T, key: Secret) -> Secret { secret.share(key) }
+
+pub fn impossible[T: float + key](_state: T) -> (Clock, ClockHand) {
+    provide.clock(0, 0)
+}
+
+pub type Tick[T: codec]: codec via u64 (to: ticks, from: from_ticks) { ticks: u64 }
+fn ticks[T: codec](t: Tick[T]) -> View[u64] in t { view t.ticks }
+fn from_ticks[T: codec](take n: u64) -> Result[Tick[T], ()] {
+    let _ = provide.clock(0, 0)
+    Ok(Tick(ticks: n))
+}
+
+pub fn read[T: codec](b: Bytes) -> Result[T, std.codec.DecodeError] {
+    std.codec.decode(std.codec.of(), b)
+}
+
+fn read_again[T: codec](b: Bytes, n: u64) -> Result[T, std.codec.DecodeError] {
+    if n == 0 { read(b) } else { read_again(b, n - 1) }
+}
+
+pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
+    read_again(b, 0)
+}
+"#,
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,
+    );
+    let app = |authority: &str| {
+        law.app(
+            "app",
+            &format!(
+                r#"dependencies: [("declared", Path(package: "local/declared", major: 1, path: "../declared", authority: {authority}))],"#
+            ),
+        );
+    };
+    app("[Clock, Secret]");
+    let audit = || {
+        let out = PackageLaw::pass(law.run(&["audit", "app", "--json"]));
+        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+        json["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "local/declared@1")
+            .unwrap()["card"]
+            .clone()
+    };
+    let declared = audit();
+    assert_eq!(
+        declared["reached"]["declared/share"]["kinds"],
+        serde_json::json!(["Secret"]),
+        "{declared}"
+    );
+    assert_eq!(
+        declared["reached"]["declared/impossible"]["kinds"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        declared["reached"]["declared/read"]["kinds"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        declared["reached"]["declared/Tick"]["kinds"],
+        serde_json::json!(["Clock"])
+    );
+    assert_eq!(
+        declared["reached"]["declared/read_tick"]["kinds"],
+        serde_json::json!(["Clock"])
+    );
+    assert_eq!(declared["verdict"], serde_json::json!(["Clock", "Secret"]));
+
+    law.write(
+        "app/main.hirsel",
+        format!(
+            "{}\npub fn use_share(s: Secret) -> Secret {{ declared.share(0u64, s) }}\n",
+            super::PACKAGE_MAIN
+        ),
+    );
+    assert_eq!(audit(), declared);
+
+    app("[Clock]");
+    PackageLaw::pass(law.run(&["lock", "app"]));
+    PackageLaw::refuse(
+        law.run(&["check", "app", "--frozen"]),
+        concat!(
+            "./app/hirsel.hcfg: dependencies.declared: local/declared@1 reaches Secret, which authority = [\"Clock\"] does not grant\n",
+            "  Secret: local/declared@1/declared/share -> SecretShare"
+        ),
+    );
 }
 
 fn l38_aliases_share_nominal_identity() {
