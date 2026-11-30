@@ -50,7 +50,28 @@ impl TaskHandle {
 pub(super) struct MountedSlot {
     task: TaskHandle,
     pub(super) waiting_on: *mut Waiters,
-    pub(super) timer: Option<Box<WaitTimer>>,
+    /// Created by the slot's first deadline wait and kept, idle, for later
+    /// waits and later occupants, so a registration never allocates.
+    timer: Option<Box<WaitTimer>>,
+}
+
+impl MountedSlot {
+    pub(super) fn timer_storage(&mut self) -> &mut WaitTimer {
+        self.timer.get_or_insert_with(Box::default)
+    }
+
+    #[inline(never)]
+    pub(super) fn armed(&self) -> Option<&WaitTimer> {
+        self.timer
+            .as_deref()
+            .filter(|timer| !matches!(timer, WaitTimer::Host(timer) if timer.arm == 0))
+    }
+
+    pub(super) fn disarm(&mut self) -> WaitTimer {
+        self.timer
+            .as_deref_mut()
+            .map_or_else(WaitTimer::default, std::mem::take)
+    }
 }
 
 #[derive(Default)]
@@ -291,12 +312,12 @@ impl MountedDirectory {
     pub fn take_timer(&mut self, key: TaskKey, arm: u64) -> Option<ptr::NonNull<Task>> {
         let slot = self.slot(key)?.as_ptr();
         // SAFETY: the serial dispatcher has the slot's only scheduling turn.
-        let stored = unsafe { &mut (*slot).timer };
-        if !matches!(stored.as_deref(), Some(WaitTimer::Host(timer)) if timer.arm == arm) {
+        let slot = unsafe { &mut *slot };
+        if !matches!(slot.armed(), Some(WaitTimer::Host(timer)) if timer.arm == arm) {
             return None;
         }
-        stored.take();
-        unsafe { ptr::NonNull::new((*slot).task.0) }
+        slot.disarm();
+        ptr::NonNull::new(slot.task.0)
     }
 
     pub fn retire(&mut self, key: TaskKey) {
@@ -319,7 +340,12 @@ impl MountedDirectory {
         let children = unsafe { &mut *self.children.get() }.as_mut().unwrap();
         // SAFETY: the dispatcher has drained the child's wait and consumed its handle.
         unsafe {
-            (*slot).mounted = MountedSlot::default();
+            (*slot).mounted.disarm();
+            let timer = (*slot).mounted.timer.take();
+            (*slot).mounted = MountedSlot {
+                timer,
+                ..MountedSlot::default()
+            };
             (*slot).links = SiblingLinks::default();
             if key.generation.get() < u32::MAX {
                 (*slot).next_free = children.free.replace(index);
@@ -331,8 +357,8 @@ impl MountedDirectory {
 impl Positions<TaskKey> for MountedDirectory {
     fn timer(&mut self, task: TaskKey) -> &mut Timer {
         // SAFETY: the dispatcher holds sole custody of this task and timer.
-        let slot = unsafe { &mut (*self.slot(task).expect("live timer").as_ptr()).timer };
-        let WaitTimer::Host(timer) = &mut **slot.get_or_insert_with(Box::default) else {
+        let slot = unsafe { &mut *self.slot(task).expect("live timer").as_ptr() };
+        let WaitTimer::Host(timer) = slot.timer_storage() else {
             unreachable!("host timer")
         };
         timer
@@ -340,8 +366,8 @@ impl Positions<TaskKey> for MountedDirectory {
 
     fn remove_timer(&mut self, task: TaskKey) -> Option<Timer> {
         // SAFETY: only the serial dispatcher removes this registration.
-        let slot = unsafe { &mut (*self.slot(task).expect("live timer").as_ptr()).timer };
-        match *slot.take()? {
+        let slot = unsafe { &mut *self.slot(task).expect("live timer").as_ptr() };
+        match slot.disarm() {
             WaitTimer::Host(timer) => Some(timer),
             WaitTimer::Cell(_) => unreachable!("host timer"),
         }
@@ -371,6 +397,7 @@ impl Task {
         unsafe { (*(*task).run).tasks.older((*task).key) }
     }
     // SAFETY: the caller owns the live task's scheduling turn.
+    #[inline(never)]
     pub(super) unsafe fn continuation(task: *mut Self) -> *mut MountedSlot {
         unsafe {
             (*(*task).run)
