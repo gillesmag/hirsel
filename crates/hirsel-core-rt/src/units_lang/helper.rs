@@ -8,7 +8,6 @@ pub(crate) struct Helper {
     parked: Option<hirsel_rt_kernel::ParkedContext>,
     run: tasks::RootRun,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
-    result: Vec<u8>,
     terms: JoinTerms,
     tape: TapeHelper,
 }
@@ -234,7 +233,18 @@ fn helper_begin(
         if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
         }
-        let mut input = vec![0u8; (xb as usize).max(layout.input.bytes)];
+        let input_extent = (xb as usize).max(layout.input.bytes);
+        let result_extent = layout.result.bytes.max(terms.result.bytes as usize);
+        let homes = match tasks::RootHomes::new(input_extent, result_extent) {
+            Ok(homes) => homes,
+            Err(stop) => {
+                hirsel_rt_kernel::run_stop::record(stop);
+                record.0.files.close(&mut context);
+                return None;
+            }
+        };
+        ptr::write_bytes(homes.input(), 0, input_extent);
+        ptr::write_bytes(homes.result(), 0, result_extent);
         let payer = context.current.payer();
         let xs = live_charge(data.as_ptr(), &xo);
         if xs > 0 && block::admit_storage(payer, Some(xs)).is_err() {
@@ -245,7 +255,7 @@ fn helper_begin(
             payer,
             &data,
             sockets.as_ref(),
-            input.as_mut_ptr(),
+            homes.input(),
             xb,
             &xo,
         );
@@ -255,7 +265,6 @@ fn helper_begin(
             lu.files = files.existing();
             lu.set_tape(tape_group(&tape));
         }
-        let mut result = vec![0u8; layout.result.bytes.max(terms.result.bytes as usize)];
         let provider = if run.is_null() {
             hirsel_rt_kernel::tasks::SchedulerProvider::default()
         } else {
@@ -268,8 +277,7 @@ fn helper_begin(
             directory,
             &raw mut context,
             body,
-            input.as_mut_ptr(),
-            result.as_mut_ptr(),
+            homes,
             layout.input.bytes,
             layout.result.bytes,
             provider,
@@ -290,7 +298,6 @@ fn helper_begin(
             parked: None,
             run,
             grant,
-            result,
             terms,
             tape,
         });
@@ -304,7 +311,6 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
         parked: _,
         run,
         grant,
-        result,
         terms,
         tape,
     } = record.state().take().unwrap();
@@ -315,8 +321,8 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
         let ended = run.finish();
         context.stack_limit = 0;
         context.stack_floor = 0;
-        let failed = match ended {
-            Ok(failed) => failed,
+        let (failed, homes) = match ended {
+            Ok(outcome) => outcome,
             Err(end) => {
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
@@ -344,10 +350,10 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
         let rb = terms.result.bytes;
         let ro = &terms.result.owners;
-        let rl = live_rows(result.as_ptr(), if failed == 0 { ro } else { &[] });
+        let rl = live_rows(homes.result(), if failed == 0 { ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
         let sockets = if failed == 0 {
-            detach_sockets(&mut context, result.as_ptr(), socket_offsets(&rl))
+            detach_sockets(&mut context, homes.result(), socket_offsets(&rl))
         } else {
             None
         };
@@ -355,7 +361,7 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
             failed: failed != 0,
             causes: CrossedCause::pack_chain(&context.causes),
             result: if failed == 0 {
-                item_charge(result.as_ptr(), &rl)
+                item_charge(homes.result(), &rl)
             } else {
                 0
             },
@@ -374,7 +380,7 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
                 tape.end(
                     failed != 0,
                     &causes,
-                    result.as_ptr(),
+                    homes.result(),
                     rb,
                     ro,
                     &raw const context,
@@ -387,9 +393,9 @@ fn helper_end(mut record: HelperRecord, mut context: Context) {
         };
         let mut ret = Value::empty();
         if failed == 0 {
-            let data = pack(result.as_ptr(), rb, &rl);
+            let data = pack(homes.result(), rb, &rl);
             ret.set_item(data, sockets);
-            free_owners(None, result.as_ptr(), &rl);
+            free_owners(None, homes.result(), &rl);
         }
         record.0.files.close(&mut context);
         #[cfg(feature = "record")]

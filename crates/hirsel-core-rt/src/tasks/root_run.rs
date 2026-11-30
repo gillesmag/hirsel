@@ -9,10 +9,9 @@ pub(crate) struct RootRun {
     run: Option<RunState>,
     root: Option<RootPhase>,
     _registered: hirsel_rt_kernel::readiness::Registered,
-    input_storage: Storage,
-    result_storage: Storage,
+    homes: RootHomes,
+    input_bytes: usize,
     _root_member: Option<Member>,
-    destination: *mut u8,
     result_bytes: usize,
     resume: Resume,
 }
@@ -40,15 +39,14 @@ struct RootContinuation {
 impl RootRun {
     /// Make the run and ready its root.
     /// # Safety
-    /// As for [`run_root`]. The caller owns the pinned directory, host registry and result destination through
-    /// [`RootRun::finish`]. This call copies the argument into root storage.
+    /// As for [`run_root`]. The caller owns the pinned directory, host registry and code through
+    /// [`RootRun::finish`]. The homes contain the initialized argument and have room for the indicated layouts.
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn begin(
         directory: std::pin::Pin<&Continuations>,
         context: *mut Context,
         body: Body,
-        argument: *mut u8,
-        destination: *mut u8,
+        homes: RootHomes,
         input_bytes: usize,
         result_bytes: usize,
         provider: SchedulerProvider,
@@ -108,21 +106,16 @@ impl RootRun {
             *run.readies.net.lock().unwrap() = Some(poller);
         }
         let registered = Registered::new(run.readies.clone());
-        let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
-        let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
         let root_stack = crate::units::Stock::default()
             .try_take()
             .map_err(EndReason::RunStop)?;
-        // SAFETY: the input is pinned by the caller through this copy.
-        unsafe { ptr::copy_nonoverlapping(argument, input_storage.as_ptr(), input_bytes) };
         Ok(Self {
             run: Some(run),
             root: Some(RootPhase::Start(body, root_stack)),
             _registered: registered,
-            input_storage,
-            result_storage,
+            homes,
+            input_bytes,
             _root_member: root_member,
-            destination,
             result_bytes,
             resume: Resume::Fresh,
         })
@@ -188,7 +181,7 @@ impl RootRun {
         };
         let first = stack.is_some();
         let descriptor = ValueLayout {
-            bytes: self.input_storage.layout.size(),
+            bytes: self.input_bytes,
             align: 16,
             logical: 0,
             clean: None,
@@ -213,8 +206,8 @@ impl RootRun {
             stack,
             sp: ptr::null_mut(),
             body: continuation.body,
-            input: self.input_storage.as_ptr(),
-            result: self.result_storage.as_ptr(),
+            input: self.homes.input(),
+            result: self.homes.result(),
             storage_layout: Layout::new::<Task>(),
             layout: TaskLayout {
                 input: descriptor,
@@ -282,13 +275,6 @@ impl RootRun {
                     let result = if hirsel_rt_kernel::run_stop::is_ended() {
                         Err(stop::teardown_ended(run, pointer))
                     } else {
-                        if root.failed == 0 {
-                            ptr::copy_nonoverlapping(
-                                root.result,
-                                self.destination,
-                                self.result_bytes,
-                            );
-                        }
                         Ok(root.failed)
                     };
                     RootPhase::Finished(result)
@@ -312,11 +298,59 @@ impl RootRun {
         }
     }
 
-    pub(crate) fn finish(mut self) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
+    pub(crate) fn finish(
+        mut self,
+    ) -> Result<(u8, RootHomes), hirsel_rt_kernel::run_stop::EndReason> {
         match self.root.take() {
-            Some(RootPhase::Finished(outcome)) => outcome,
+            Some(RootPhase::Finished(outcome)) => outcome.map(|failed| (failed, self.homes)),
             _ => unreachable!("unfinished root run"),
         }
+    }
+}
+
+/// The root scheduler loop of [`run_root_with_unit_contained`].
+/// # Safety
+/// As for [`run_root`].
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn run_root_scheduler(
+    context: *mut Context,
+    body: Body,
+    argument: *mut u8,
+    destination: *mut u8,
+    input_bytes: usize,
+    result_bytes: usize,
+    provider: SchedulerProvider,
+    unit: Option<&mut crate::units_lang::LangUnit>,
+    group: UnitGroup,
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
+    use hirsel_rt_kernel::run_stop::EndReason;
+    #[cfg(feature = "prof")]
+    let _worker_profile = prof::Worker::enter();
+    hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
+    let _alt =
+        hirsel_rt_kernel::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
+    // SAFETY: forwarded caller contract; the run stays on this stack's turn.
+    unsafe {
+        let homes = RootHomes::new(input_bytes, result_bytes).map_err(EndReason::RunStop)?;
+        ptr::copy_nonoverlapping(argument, homes.input(), input_bytes);
+        let directory = std::pin::pin!(Continuations::default());
+        let mut run = RootRun::begin(
+            directory.as_ref(),
+            context,
+            body,
+            homes,
+            input_bytes,
+            result_bytes,
+            provider,
+            unit,
+            group,
+        )?;
+        let _ = run.turn::<false>(context);
+        let (failed, homes) = run.finish()?;
+        if failed == 0 {
+            ptr::copy_nonoverlapping(homes.result(), destination, result_bytes);
+        }
+        Ok(failed)
     }
 }
 
@@ -453,7 +487,6 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         0
     }
     let mut context = crate::context::new(4096);
-    let mut entered = 0usize;
     // SAFETY: the context and result stay live through the final turn.
     unsafe {
         let directory = std::pin::pin!(Continuations::default());
@@ -461,8 +494,7 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
             directory.as_ref(),
             &raw mut context,
             body,
-            ptr::dangling_mut(),
-            (&raw mut entered).cast(),
+            RootHomes::new(0, size_of::<usize>()).unwrap(),
             0,
             size_of::<usize>(),
             SchedulerProvider::default(),
@@ -473,7 +505,8 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
         assert!(matches!(run.turn::<false>(&raw mut context), Turn::Done));
         assert_eq!(context.events, 0, "worker released its descriptor");
-        assert_eq!(run.finish(), Ok(0));
-        assert_ne!(entered, 0);
+        let (failed, homes) = run.finish().unwrap();
+        assert_eq!(failed, 0);
+        assert_ne!(homes.result().cast::<usize>().read(), 0);
     }
 }

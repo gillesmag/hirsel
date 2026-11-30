@@ -52,8 +52,8 @@ use hirsel_rt_kernel::readiness::{
     quiescence::{Member, RunView},
 };
 pub(crate) use quiet::{current_member, current_run_view, run_tag};
-pub(crate) use storage::Storage;
 use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
+pub(crate) use storage::{RootHomes, Storage};
 pub use transfer::hirsel_core_transfer;
 use transfer::{Moved, ZeroBlock};
 
@@ -2589,46 +2589,7 @@ mod root_run;
 use root_run::Resume;
 pub(crate) use root_run::{OwnThread, RootRun, Turn};
 
-/// The root scheduler loop of [`run_root_with_unit_contained`].
-/// # Safety
-/// As for [`run_root`].
-#[allow(clippy::too_many_arguments)]
-unsafe fn run_root_scheduler(
-    context: *mut Context,
-    body: Body,
-    argument: *mut u8,
-    destination: *mut u8,
-    input_bytes: usize,
-    result_bytes: usize,
-    provider: SchedulerProvider,
-    unit: Option<&mut crate::units_lang::LangUnit>,
-    group: UnitGroup,
-) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-    use hirsel_rt_kernel::run_stop::EndReason;
-    #[cfg(feature = "prof")]
-    let _worker_profile = prof::Worker::enter();
-    hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
-    let _alt =
-        hirsel_rt_kernel::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
-    // SAFETY: forwarded caller contract; the run stays on this stack's turn.
-    unsafe {
-        let directory = std::pin::pin!(Continuations::default());
-        let mut run = RootRun::begin(
-            directory.as_ref(),
-            context,
-            body,
-            argument,
-            destination,
-            input_bytes,
-            result_bytes,
-            provider,
-            unit,
-            group,
-        )?;
-        let _ = run.turn::<false>(context);
-        run.finish()
-    }
-}
+use root_run::run_root_scheduler;
 
 #[derive(Clone, Copy)]
 struct RunPtr(*mut Scheduler);

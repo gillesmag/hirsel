@@ -31,6 +31,37 @@ pub(crate) struct Storage {
     pub(super) pointer: NonNull<u8>,
     pub(super) layout: Layout,
 }
+/// Input and result addresses supplied to a root body stay aligned and
+/// disjoint while its worker changes. The owner consumes the result in place.
+pub(crate) struct RootHomes {
+    storage: Storage,
+    result_offset: usize,
+}
+
+impl RootHomes {
+    pub(crate) fn new(
+        input: usize,
+        result: usize,
+    ) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
+        let invalid = |_| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory");
+        let input = Layout::from_size_align(input, 16).map_err(invalid)?;
+        let result = Layout::from_size_align(result, 16).map_err(invalid)?;
+        let (layout, result_offset) = input.extend(result).map_err(invalid)?;
+        Ok(Self {
+            storage: Storage::try_with_layout(layout)?,
+            result_offset,
+        })
+    }
+
+    pub(crate) fn input(&self) -> *mut u8 {
+        self.storage.as_ptr()
+    }
+
+    pub(crate) fn result(&self) -> *mut u8 {
+        self.storage.as_ptr().wrapping_add(self.result_offset)
+    }
+}
+
 impl Storage {
     pub(crate) fn try_new(
         bytes: usize,
