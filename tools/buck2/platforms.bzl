@@ -134,6 +134,19 @@ LOCAL = read_root_config("hirsel", "execution", "remote") == "local"
 def budget_constraint(name):
     return "root//tools/buck2:" + name
 
+# `-c hirsel.dist_link=host` runs every action whose output binds the glibc of the
+# machine that runs it on the invoking host and leaves the rest on the pool: the
+# distribution binaries' links, the proc macros their compiler loads and the LLVM
+# engine it embeds. The pool's image is newer than the installer's floor, so a
+# build at the floor runs inside the floor image (tools/toolchain-dist/canary).
+DIST_LINK = read_root_config("hirsel", "dist_link", "pool")
+if DIST_LINK not in ["pool", "host"]:
+    fail("hirsel.dist_link must be pool or host")
+
+def floor_exec(otherwise = []):
+    """The execution constraints of an action that binds the glibc of its machine."""
+    return [budget_constraint("host")] if DIST_LINK == "host" else otherwise
+
 def _platforms(ctx):
     base = {
         key: value

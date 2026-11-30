@@ -14,11 +14,12 @@ refuses one whose bytes do not match its name. `--train-profile` writes both;
 the BOLT profile is trained on the PGO-use compiler built from the PGO profile
 beside it, the only binary it is valid for. A Linux bundle build or training
 links the compiler against the glibc of the machine that runs the link, so it
-runs only with `--local` on a host whose glibc is the installer's floor: the
-manylinux_2_28 release image (.github/workflows/release.yml). Elsewhere it is
-refused before it starts. `--host aarch64-apple-darwin` builds on an Apple
-Silicon Mac with Cargo and packages runtime archives from a Linux bundle
-(`product.py export-runtimes`). Training
+runs only with `--local` or `--link-local` on a host whose glibc is the
+installer's floor: the manylinux_2_28 release image (.github/workflows/release.yml,
+tools/toolchain-dist/canary). `--link-local` runs the distribution's binary links
+there and every other action on the pool. Elsewhere it is refused before it
+starts. `--host aarch64-apple-darwin` builds on an Apple Silicon Mac with Cargo
+and packages runtime archives from a Linux bundle (`product.py export-runtimes`). Training
 uses one tools/capped command at a time. Keep output and work outside the
 repository; profiles are never committed.
 """
@@ -69,7 +70,7 @@ def floor_link_host(local):
     image = 'run it inside the manylinux_2_28 release image as .github/workflows/release.yml does'
     if not local:
         return (f'a Linux bundle links against the glibc of whichever remote worker runs the link, '
-                f'not glibc {floor}; pass --local and {image}')
+                f'not glibc {floor}; pass --local or --link-local and {image}')
     host = os.confstr('CS_GNU_LIBC_VERSION') or 'no glibc'
     if host != f'glibc {floor}':
         return f'this host has {host}, not the glibc {floor} floor the bundle must link against; {image}'
@@ -483,6 +484,8 @@ def main():
                              '(from --train-profile, beside the --pgo profile)')
     parser.add_argument('--cpu', type=int, default=8)
     parser.add_argument('--local', action='store_true', help='build locally without the remote action cache')
+    parser.add_argument('--link-local', action='store_true',
+                        help='link the distribution binaries on this host and run every other action on the pool')
     parser.add_argument('--num-threads', type=int, help='Buck2 execution threads')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
     args = parser.parse_args()
@@ -498,10 +501,12 @@ def main():
         release_tag = os.environ.get('RELEASE_TAG', '').strip()
         if not release_tag.removeprefix('v').strip():
             parser.error('set RELEASE_TAG to the release tag or an explicit unpublished tag such as v0.0.0-local')
-        if args.host is None and (refusal := floor_link_host(args.local)):
+        if args.local and args.link_local:
+            parser.error('--local already links on this host; drop --link-local')
+        if args.host is None and (refusal := floor_link_host(args.local or args.link_local)):
             parser.error(refusal)
     if args.host is not None:
-        if args.pgo or args.bolt or args.local or args.num_threads or args.train_profile or args.check_glibc:
+        if args.pgo or args.bolt or args.local or args.link_local or args.num_threads or args.train_profile or args.check_glibc:
             parser.error('--host takes --output with --runtime-archives, or --check-fresh, and optionally --work')
         def accept(passed, prefix):
             accept_fresh(passed, prefix, {darwin_host.TARGET})
@@ -542,6 +547,8 @@ def main():
     if args.local:
         prepare.append('--local')
         options.append('--no-remote-cache')
+    if args.link_local:
+        options.extend(['-c', 'hirsel.dist_link=host'])
     if args.num_threads is not None:
         options.extend(['--num-threads', str(args.num_threads)])
     bundle_jobs = 1

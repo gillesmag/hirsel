@@ -35,7 +35,8 @@ def build(args):
     sums = checksums(body)
     for name, digest in sums.items():
         check(sha(release / name) == digest, f"{name} differs from SHA256SUMS")
-    targets = product.load()["hosts"]
+    targets = {host: row for host, row in product.load()["hosts"].items() if not args.host or host in args.host}
+    check(targets.keys() >= set(args.host), "unknown host")
     qualified = {host: sums[product.ASSET.format(tag=args.tag, target=host)] for host in targets}
     entries, _ = hosts(args.tag, args.commit, release, sums, qualified)
     record = payload(args.tag, args.commit, candidate_published_at(args.tag), sha(release / "SHA256SUMS"), entries)
@@ -81,6 +82,8 @@ def main():
     built = commands.add_parser("build", help="sign the candidate record for a sealed asset directory")
     built.add_argument("tag")
     built.add_argument("commit")
+    built.add_argument("--host", action="append", default=[],
+                       help="qualify only this host (a canary); repeat for more, default every product host")
     staged = commands.add_parser("stage", help="lay out one host's assets and the qualification executable")
     staged.add_argument("target")
     for command in (built, staged):

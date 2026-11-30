@@ -4,7 +4,7 @@ load("@prelude//rust:cargo_buildscript.bzl", "buildscript_run")
 load("@prelude//rust:cargo_package.bzl", "cargo", "get_reindeer_platforms")
 load("@prelude//utils:selects.bzl", "selects")
 load(":profile.bzl", "runtime_profile_flags", "third_party_profile_flags")
-load(":platforms.bzl", "budget_constraint", "compile_request", "pool_budget_name")
+load(":platforms.bzl", "budget_constraint", "compile_request", "floor_exec", "pool_budget_name")
 
 def third_party_http_archive(name, **kwargs):
     # The prelude's http_archive unpacks remotely when the archive has a
@@ -44,9 +44,12 @@ def _compile_constraints(name):
 
 def third_party_rust_library(name, platform = {}, **kwargs):
     compatible = _compatible(platform, kwargs)
+    constraints = _compile_constraints(name)
     if kwargs.get("proc_macro", False):
         kwargs["incoming_transition"] = "root//tools/buck2:host_transition"
-    cargo.rust_library(name = name, platform = platform, target_compatible_with = compatible, exec_compatible_with = _compile_constraints(name), **_flags(kwargs))
+        # The floor image's compiler loads it (platforms.bzl floor_exec).
+        constraints = floor_exec(constraints)
+    cargo.rust_library(name = name, platform = platform, target_compatible_with = compatible, exec_compatible_with = constraints, **_flags(kwargs))
 
 def third_party_rust_binary(name, platform = {}, **kwargs):
     compatible = _compatible(platform, kwargs)

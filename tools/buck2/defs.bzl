@@ -13,7 +13,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 """
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "RUNTIME_TARGETS")
-load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
+load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
@@ -139,10 +139,12 @@ DECODER_FUZZ_HOSTS = [
 def _env_set(key, value):
     return "--env-set={}={}".format(key, value)
 
-def _compile_constraints(name):
+def _compile_constraints(name, dist_link = False):
+    pool = [budget_constraint(pool_budget_name(*dist_compile_request(name)))]
+    dist = floor_exec(pool) if dist_link else pool
     return select({
         "root//tools/buck2:profile_release": [budget_constraint(pool_budget_name(*compile_request("release", name)))],
-        "root//tools/buck2:profile_dist": [budget_constraint(pool_budget_name(*dist_compile_request(name)))],
+        "root//tools/buck2:profile_dist": dist,
         "root//tools/buck2:profile_runtime": [budget_constraint(pool_budget_name(*compile_request("release", name)))],
         "root//tools/buck2:profile_profiling": [budget_constraint(pool_budget_name(*compile_request("release", name)))],
         "DEFAULT": [budget_constraint(pool_budget_name(*compile_request("dev", name)))],
@@ -291,7 +293,7 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
         edition = edition,
         env = env,
         rustc_flags = _flags(manifest_dir, rpath + EXECUTABLE_LINK_FLAGS + link_flags, target = name),
-        exec_compatible_with = _compile_constraints(name),
+        exec_compatible_with = _compile_constraints(name, dist_link = True),
         visibility = ["PUBLIC"],
     )
     if bin_name == "hirsel-exec-helper" and package_name == bin_name:

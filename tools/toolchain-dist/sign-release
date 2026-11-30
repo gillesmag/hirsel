@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Sign a published release on the host after verifying qualification and provenance."""
+"""Sign a release on the host after verifying qualification and provenance.
+
+    sign-release --tag TAG --run ID ...         a tagged release: GitHub release, run and attestations
+    sign-release nightly --run ID ...           a nightly: a Nightly run's artifacts on main
+    sign-release canary --evidence DIR ...      a canary the host built: DIR/qualified.json and DIR/release
+    sign-release pointer ...                    a catalog pointer against a verified record
+"""
 import argparse
 from datetime import datetime
 import hashlib
@@ -213,6 +219,39 @@ def nightly_mode(argv):
     sign(args, record)
 
 
+def canary_evidence(directory):
+    """The canary's evidence: `qualified.json`, written by tools/toolchain-dist/canary after the
+    host built, checked and smoked one commit, and the sealed `release` directory beside it."""
+    data = decode((directory / "qualified.json").read_bytes())
+    tag, commit = data["tag"], data["commit"]
+    check(data["v"] == 1 and re.fullmatch(TAG, tag) and tag_class(tag) == "canary"
+          and re.fullmatch(r"[0-9a-f]{40}", commit) and tag.endswith(".g" + commit[:7])
+          and data["published_at"] == rolling_instant(tag), "canary receipt disagrees with its tag")
+    release = directory / "release"
+    body = (release / "SHA256SUMS").read_bytes()
+    check(hashlib.sha256(body).hexdigest() == data["sums_sha256"], "qualified checksum inventory differs")
+    sums = checksums(body)
+    check({path.name for path in release.iterdir()} == sums.keys() | {"SHA256SUMS"},
+          "canary directory differs from its inventory")
+    for name, digest in sums.items():
+        path = release / name
+        check(not path.is_symlink() and path.is_file() and sha(path) == digest, f"{name} differs from SHA256SUMS")
+    entries, used = hosts(tag, commit, release, sums, data["hosts"])
+    # A rolling inventory is the host archives and their helpers; it has no fixtures.
+    check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in data["hosts"]} == sums.keys(),
+          "unrecognized or absent canary assets")
+    return payload(tag, commit, rolling_instant(tag), data["sums_sha256"], entries)
+
+
+def canary_mode(argv):
+    """Sign the canary record this host qualified, from its local evidence directory."""
+    parser = argparse.ArgumentParser(description=canary_mode.__doc__)
+    for name in ["evidence", "tool", "key", "output"]:
+        parser.add_argument("--" + name, required=True, type=Path)
+    args = parser.parse_args(argv)
+    sign(args, canary_evidence(args.evidence))
+
+
 def pointer_mode(argv):
     parser = argparse.ArgumentParser(description="Sign a catalog pointer against a verified release record.")
     for name in ("tool", "key", "payload", "record"):
@@ -236,6 +275,8 @@ if __name__ == "__main__":
             pointer_mode(sys.argv[2:])
         elif sys.argv[1:2] == ["nightly"]:
             nightly_mode(sys.argv[2:])
+        elif sys.argv[1:2] == ["canary"]:
+            canary_mode(sys.argv[2:])
         else:
             produce(parser.parse_args())
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:

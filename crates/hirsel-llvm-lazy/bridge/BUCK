@@ -1,4 +1,5 @@
 load("@toolchains//:llvm.bzl", "linux_llvm_for_target", "llvm_cxx_header_flags")
+load("//tools/buck2:platforms.bzl", "floor_exec")
 cxx_library(
     name = "engine",
     srcs = ["engine.c"],
@@ -14,6 +15,8 @@ cxx_library(
     }),
     deps = ["toolchains//:libllvm", "//crates/hirsel-llvm/bridge:checked-copy-static", ":compose"],
     preferred_linkage = "shared",
+    # The compiler loads this image, so it links at the installer's glibc floor.
+    exec_compatible_with = floor_exec(),
     visibility = ["PUBLIC"],
 )
 
@@ -36,6 +39,8 @@ cxx_library(
     deps = ["toolchains//:libllvm"],
     exported_linker_flags = ["-l:libstdc++.so.6"],
     preferred_linkage = "static",
+    # Its objects bind glibc symbols in the engine image (floor_exec).
+    exec_compatible_with = floor_exec(),
 )
 
 cxx_binary(

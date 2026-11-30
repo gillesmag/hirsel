@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Build, qualify, sign and publish a `canary` of main from the signing host's timer.
+
+    canary install [--live]     install hirsel-canary.{service,timer} as user units
+    canary tick [--publish]     one timer run (docs/spec/release-statements.md, "Publish rolling releases")
+    canary tick --commit SHA --sign-into DIR
+                                a manual run: build SHA and sign the record and pointers into DIR
+
+`install` leaves the timer disabled and publication off. `install --live` turns
+publication on (a drop-in sets HIRSEL_CANARY_PUBLISH=1) and enables and starts
+the timer; running `install` again turns both off.
+
+A tick builds from one fixed checkout (CHECKOUT) so Buck2 and the pool stay
+warm between ticks; it never kills that daemon. The Linux bundle must link
+against the installer's glibc floor, which the pool's image is above, so the
+Buck2 daemon runs in a long-lived container of the pinned manylinux release
+image (.github/workflows/release.yml): the distribution's binary links run
+there (`build --link-local`) and every other action runs on the pool. No PGO,
+BOLT or reproducibility build. The fresh-machine check runs here and the
+installer smoke runs in a clean container.
+
+Settings are operator policy: the skip threshold, pointer lifetime, renewal age
+and retention below, passed to tools/toolchain-dist/catalog when publishing.
+`status.json` in STATE holds the last attempt, the last green commit, the
+reason and the age of the `nightly` record. A failed tick exits nonzero, writes
+no statement and leaves every pointer as it was.
+"""
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+import base64
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from release_record import encode, sha
+
+HOME = Path.home()
+SHARE = HOME / ".local/share/hirsel-canary"
+CHECKOUT = SHARE / "checkout"
+STATE = HOME / ".local/state/hirsel-canary"
+UNITS = HOME / ".config/systemd/user"
+REPOSITORY = Path(os.environ.get("HIRSEL_CANARY_REPOSITORY", "/workspace/code/hirsellang"))
+KEY = HOME / ".config/hirsel/hirsel-release-rolling.der"
+CLOUDFLARE = HOME / ".config/hirsel/cloudflare.env"
+REMOTE_HOOK = HOME / ".config/hirsel/buck2-remote-config"
+BUILDER = "hirsel-canary-builder"
+BUILDER_TEMP = "/tmp/hirsel-canary"
+MAIN = "refs/hirsel-canary/main"
+HOST = "x86_64-unknown-linux-gnu"
+SMOKE_IMAGE = "ubuntu:24.04"
+TAGGED = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?")
+TRUST = HERE / "release-trust"
+DIST = ["--target-platforms", "//tools/buck2:dist", "-c", "hirsel.dist_pgo=off", "-c", "hirsel.dist_bolt=off",
+        "-c", "hirsel.dist_link=host"]
+HELPERS = ("//:hirsel-distribution-bin-hirsel-install", "//:hirsel-distribution-bin-hirsel-launcher",
+           "//:hirsel-distribution-example-fault-worker", "//:hirsel-distribution-bin-hirsel-release")
+
+# Operator settings (PLAN 5114 §D).
+MEMORY_FLOOR = 25 * 10**9
+DAY = 86400
+LIFETIME = 7 * DAY
+RENEW_AFTER = DAY
+RETENTION = 14 * DAY
+NIGHTLY = "https://dl.hirsel.ai/releases/v2/rolling/nightly.json"
+
+
+class Red(Exception):
+    """A failed qualification: the unit fails and nothing is signed."""
+
+
+def log(message):
+    print(f"canary: {message}", flush=True)
+
+
+def run(*command, **kwargs):
+    return subprocess.run([str(part) for part in command], check=True, **kwargs)
+
+
+def output(*command, **kwargs):
+    return subprocess.check_output([str(part) for part in command], text=True, **kwargs).strip()
+
+
+def git(*args):
+    return output("git", "-C", CHECKOUT, *args)
+
+
+def write_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return default
+
+
+def mem_available():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+    raise Red("no MemAvailable in /proc/meminfo")
+
+
+def tmpdir():
+    path = Path(os.environ.get("TMPDIR") or "/dev/shm/hirsel-canary")
+    path.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(path)
+
+
+# The tag ---------------------------------------------------------------------
+
+def precedence(match):
+    core = tuple(int(match[i]) for i in (1, 2, 3))
+    if match[4] is None:
+        return core, (1,)
+    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in match[4].split("."))
+    return core, (0, parts)
+
+
+def rolling_tag(commit, instant):
+    """`v<core>-canary.<YYYYMMDDHHMMSS>.g<commit7>`, `<core>` one patch above the newest
+    release tag reachable from `commit`."""
+    newest = None
+    for name in output("git", "-C", CHECKOUT, "tag", "--merged", commit, "--list", "v*").split():
+        match = TAGGED.fullmatch(name)
+        if not match or (match[4] or "").split(".")[0] in ("canary", "nightly"):
+            continue
+        if newest is None or precedence(match) > precedence(newest):
+            newest = match
+    if newest is None:
+        raise Red(f"no release tag is reachable from {commit}")
+    stamp = datetime.fromtimestamp(instant, timezone.utc).strftime("%Y%m%d%H%M%S")
+    return f"v{newest[1]}.{newest[2]}.{int(newest[3]) + 1}-canary.{stamp}.g{commit[:7]}"
+
+
+# The checkout and the floor-image builder ------------------------------------
+
+def fetch_main():
+    """Main's head, fetched into the checkout's own ref."""
+    if not (CHECKOUT / ".git").exists():
+        SHARE.mkdir(parents=True, exist_ok=True)
+        run("git", "-C", REPOSITORY, "worktree", "add", "--detach", CHECKOUT, "HEAD")
+    run("git", "-C", CHECKOUT, "fetch", "--quiet", "--tags", "origin", f"+refs/heads/main:{MAIN}")
+    return git("rev-parse", MAIN)
+
+
+def update_checkout(commit):
+    run("git", "-C", CHECKOUT, "checkout", "--quiet", "--force", "--detach", commit)
+    run("git", "-C", CHECKOUT, "clean", "--quiet", "-ffd")
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise Red("the canary checkout is not clean after checkout")
+    if git("rev-parse", "HEAD") != commit:
+        raise Red("the canary checkout is not at the attempted commit")
+
+
+def builder_image():
+    """The pinned release image plus what the bundle build needs: bubblewrap for the
+    fresh-machine check and the pinned Rust toolchain for `cargo metadata`."""
+    workflow = (CHECKOUT / ".github/workflows/release.yml").read_text()
+    (base,) = re.findall(r"^  IMAGE: (quay\.io/pypa/manylinux_2_28_x86_64@sha256:[0-9a-f]{64})$", workflow, re.M)
+    (channel,) = re.findall(r'^channel = "([0-9.]+)"$', (CHECKOUT / "rust-toolchain.toml").read_text(), re.M)
+    recipe = "\n".join([
+        f"FROM {base}",
+        "RUN dnf -y install bubblewrap dpkg zstd && dnf clean all",
+        "RUN curl --proto =https --tlsv1.2 -fsSL https://sh.rustup.rs | RUSTUP_HOME=/opt/rustup "
+        f"CARGO_HOME=/opt/cargo sh -s -- -y --no-modify-path --profile minimal --default-toolchain {channel} "
+        "&& chmod -R a+rX /opt/rustup /opt/cargo",
+        f"ENV PATH=/opt/rustup/toolchains/{channel}-x86_64-unknown-linux-gnu/bin:$PATH",
+        "",
+    ])
+    tag = f"{BUILDER}:{hashlib.sha256(recipe.encode()).hexdigest()[:16]}"
+    if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
+        log(f"building {tag}")
+        run("docker", "build", "--quiet", "-t", tag, "-", input=recipe.encode(), stdout=subprocess.DEVNULL)
+    return tag
+
+
+def remote_identity():
+    """Refresh the checkout's pool configuration; return the files it names."""
+    config = CHECKOUT / ".buckconfig.local"
+    # prepare.py appends its [test] section to what the hook writes; only the pool part
+    # decides whether the daemon must restart.
+    def pool():
+        return re.sub(r"\n*\[test\]\n[^\[]*", "\n", config.read_text()) if config.exists() else None
+    before = pool()
+    if REMOTE_HOOK.is_file():
+        run(REMOTE_HOOK, CHECKOUT, stderr=subprocess.DEVNULL)
+    text = pool()
+    files = [Path(value) for value in re.findall(r"^tls_(?:ca_certs|client_cert) = (\S+)$", text, re.M)]
+    if len(files) != 2 or "[buck2_re_client]" not in text:
+        raise Red(f"{config} does not configure the pool")
+    return files, before is not None and before != text
+
+
+def ensure_builder():
+    """Run the long-lived floor builder, recreating it when its specification changes. Its
+    Buck2 daemon and in-memory TMPDIR outlive a tick; the unit removes the host's TMPDIR."""
+    image = builder_image()
+    identity, changed = remote_identity()
+    for path in (SHARE / "home", SHARE / "cache/cargo", SHARE / "work"):
+        path.mkdir(parents=True, exist_ok=True)
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    volumes = [f"--volume={path}:{path}" for path in (CHECKOUT, common, SHARE)]
+    volumes += [f"--volume={path}:{path}:ro" for path in identity]
+    # The pool's CPU share of the unit (PLAN 5114 §D); the container is outside its cgroup.
+    spec = ["--init", "--network", "host", f"--user={os.getuid()}:{os.getgid()}", "--cpus=6",
+            "--cpu-shares=205", "--memory=24g", "--memory-swap=24g", *volumes,
+            f"--tmpfs={BUILDER_TEMP}:rw,exec,size=16g,mode=1777", f"--env=HOME={SHARE / 'home'}",
+            f"--env=CARGO_HOME={SHARE / 'cache/cargo'}", f"--env=XDG_CACHE_HOME={SHARE / 'cache/xdg'}",
+            "--env=HIRSEL_BUCK2_REMOTE_CONFIG=/bin/false", image, "sleep", "infinity"]
+    digest = hashlib.sha256(json.dumps(spec).encode()).hexdigest()
+    inspected = subprocess.run(
+        ["docker", "inspect", "-f", '{{index .Config.Labels "hirsel-canary-spec"}} {{.State.Running}}', BUILDER],
+        capture_output=True, text=True)
+    if inspected.returncode == 0 and inspected.stdout.split() == [digest, "true"]:
+        if changed:
+            in_builder(CHECKOUT / ".buck2/bin/buck2", "kill", check=False)
+        return
+    if inspected.returncode == 0:
+        run("docker", "rm", "-f", BUILDER, stdout=subprocess.DEVNULL)
+    run("docker", "run", "--detach", "--name", BUILDER, f"--label=hirsel-canary-spec={digest}", *spec,
+        stdout=subprocess.DEVNULL)
+
+
+def in_builder(*command, env=(), check=True, **kwargs):
+    environment = [f"--env={name}={value}" for name, value in (("TMPDIR", BUILDER_TEMP), *env)]
+    return subprocess.run(["docker", "exec", "--workdir", str(CHECKOUT), *environment, BUILDER,
+                           "nice", "-n", "19", *map(str, command)], check=check, **kwargs)
+
+
+# Qualification ---------------------------------------------------------------
+
+@contextmanager
+def phase(name, timings):
+    started = time.monotonic()
+    log(name)
+    yield
+    timings[name] = round(time.monotonic() - started, 1)
+    log(f"{name} took {timings[name]:.0f} s")
+
+
+def build(tag, commit, work, timings):
+    """Build and qualify the Linux host; return the sealed release directory and the
+    qualifier and verifier executables."""
+    with phase("prepare builder", timings):
+        ensure_builder()
+        in_builder("cargo", "fetch", "--locked", stdout=subprocess.DEVNULL)
+        # The build tool reads the product's config projections before it prepares.
+        in_builder("python3", "tools/buck2/prepare.py", stdout=subprocess.DEVNULL)
+    prefix, release, helpers = work / "prefix", work / "release", work / "helpers"
+    for path in (prefix, release, helpers, work / "pack"):
+        shutil.rmtree(path, ignore_errors=True)
+    release.mkdir(parents=True)
+    helpers.mkdir()
+    env = (("RELEASE_TAG", tag),)
+    with phase("build bundle", timings):
+        in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--output", prefix,
+                   "--work", SHARE / "work/build", env=env)
+    with phase("build helpers", timings):
+        built = in_builder(".buck2/bin/buck2", "build", *DIST, "-c",
+                           "hirsel.release_version=" + tag.removeprefix("v"), *HELPERS, "--show-json-output",
+                           stdout=subprocess.PIPE, text=True).stdout
+        outputs = json.loads(built)
+        for target in HELPERS:
+            name = target.rsplit("-", 1)[-1] if "example" not in target else "fault-worker"
+            asset = {"install": f"hirsel-install-{HOST}", "launcher": f"hirsel-launcher-{HOST}"}.get(name)
+            source = CHECKOUT / outputs["root" + target]
+            destination = release / asset if asset else helpers / name
+            shutil.copyfile(source, destination)
+            destination.chmod(0o755)
+            if asset:
+                in_builder("strip", destination)
+    with phase("check glibc floor and fresh machine", timings):
+        for helper in ("install", "launcher"):
+            run(sys.executable, CHECKOUT / "tools/toolchain-dist/build", "--check-glibc", prefix,
+                "--check-worker", release / f"hirsel-{helper}-{HOST}")
+        run(sys.executable, CHECKOUT / "tools/toolchain-dist/build", "--check-fresh", prefix)
+    with phase("pack", timings):
+        in_builder("python3", "tools/toolchain-dist/pack-release", "--prefix", prefix,
+                   "--release", tag, "--output", work / "pack")
+        archive = f"hirsel-{tag}-{HOST}.tar.gz"
+        (work / "pack" / archive).replace(release / archive)
+        shutil.rmtree(work / "pack")
+        shutil.rmtree(prefix)
+        names = sorted(path.name for path in release.iterdir())
+        (release / "SHA256SUMS").write_text("".join(f"{sha(release / name)}  {name}\n" for name in names))
+    with phase("installer smoke", timings):
+        smoke(tag, commit, release, helpers / "fault-worker", work)
+    return release, helpers
+
+
+def smoke(tag, commit, release, qualifier, work):
+    """Install the candidate from the release directory with its installer worker in a
+    clean container, then run tools/toolchain-dist/smoke there."""
+    candidate, witness = work / "candidate", work / "witness"
+    for path in (candidate, witness):
+        shutil.rmtree(path, ignore_errors=True)
+    witness.mkdir()
+    tools = CHECKOUT / "tools/toolchain-dist"
+    run(sys.executable, tools / "candidate", "build", "--host", HOST, tag, commit, release, qualifier, candidate,
+        stdout=subprocess.DEVNULL)
+    run(sys.executable, tools / "candidate", "stage", HOST, release, qualifier, candidate, stdout=subprocess.DEVNULL)
+    script = ('packages=$(dpkg-query -W -f="\\${Package} \\${Status}\\n")\n'
+              'if printf "%s\\n" "$packages" | grep -E "^(libc6-dev|libgcc-[0-9]+-dev) install ok installed$"; then\n'
+              '  exit 1\nfi\n'
+              'dash /candidate/release/install.sh --no-modify-path\n'
+              'cd /tmp\n'
+              'dash /smoke "$HIRSEL_VERSION" native /witness\n')
+    run("docker", "run", "--rm", "--cpus=4", "--memory=8g", "--memory-swap=8g",
+        "--security-opt", "seccomp=unconfined",
+        f"--volume={candidate}:/candidate:ro", f"--volume={witness}:/witness",
+        f"--volume={tools / 'smoke'}:/smoke:ro", f"--env=HIRSEL_VERSION={tag.removeprefix('v')}",
+        "--env=HIRSEL_CANDIDATE=/candidate", "--env=HIRSEL_DOWNLOAD_BASE=file:///candidate/release",
+        SMOKE_IMAGE, "dash", "-ec", script)
+    shutil.rmtree(candidate)
+    shutil.rmtree(witness)
+
+
+def evidence(tag, commit, instant, release):
+    """The local evidence `sign-release canary` reads: the sealed directory and its receipt."""
+    sums = (release / "SHA256SUMS").read_bytes()
+    receipt = dict(v=1, tag=tag, commit=commit, published_at=instant,
+                   sums_sha256=hashlib.sha256(sums).hexdigest(),
+                   hosts={HOST: sha(release / f"hirsel-{tag}-{HOST}.tar.gz")})
+    write_json(release.parent / "qualified.json", receipt)
+    return release.parent
+
+
+# Signing and publication -----------------------------------------------------
+
+def sign_record(source, verifier, out):
+    out.unlink(missing_ok=True)
+    run(sys.executable, CHECKOUT / "tools/toolchain-dist/sign-release", "canary", "--evidence", source,
+        "--tool", verifier, "--key", KEY, "--output", out, stdout=subprocess.DEVNULL)
+
+
+def sign_pointers(verifier, tag, record, into, now):
+    """Sign first-use `canary` and `commit:` pointers to `record`, and verify each."""
+    answer = json.loads(output(verifier, "inspect-record", TRUST / "root.pub", TRUST / "keys.json", tag, record))
+    fields = answer["record"]
+    selectors = ["canary", "commit:" + fields["commit"]]
+    retention = fields["published_at"] + RETENTION
+    for selector in selectors:
+        expires = now + LIFETIME if selector == "canary" else min(now + LIFETIME, retention)
+        payload = dict(schema=2, sequence=now, valid_from=now, expires=expires, selector=selector,
+                       tag=fields["tag"], record_sha256=answer["record_sha256"])
+        name = selector.replace(":", "-")
+        (into / f"{name}.payload.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n")
+        wire = subprocess.check_output([sys.executable, CHECKOUT / "tools/toolchain-dist/sign-release", "pointer",
+                                        "--tool", verifier, "--key", KEY, "--payload", into / f"{name}.payload.json",
+                                        "--record", record, "--selector", selector, "--now", str(now),
+                                        "--previous", "0"])
+        (into / f"{name}.json").write_bytes(wire)
+        (into / f"{name}.payload.json").unlink()
+        run(verifier, "inspect-pointer", TRUST / "root.pub", TRUST / "keys.json", selector, now, 0,
+            into / f"{name}.json", stdout=subprocess.DEVNULL)
+    return answer
+
+
+def catalog_env():
+    """The catalog's R2 object credentials, derived from the operator's Cloudflare token."""
+    values = {}
+    for line in CLOUDFLARE.read_text().splitlines():
+        name, sep, value = line.partition("=")
+        if sep and not name.startswith("#"):
+            values[name.strip().removeprefix("export ")] = value.strip().strip("'\"")
+    token = values["CLOUDFLARE_API_TOKEN"]
+    request = Request("https://api.cloudflare.com/client/v4/accounts/"
+                      f"{values['CLOUDFLARE_ACCOUNT_ID']}/tokens/verify",
+                      headers={"Authorization": f"Bearer {token}", "User-Agent": "Hirsel-Canary/1"})
+    with urlopen(request, timeout=60) as response:
+        access = json.load(response)["result"]["id"]
+    return dict(os.environ, CLOUDFLARE_ACCOUNT_ID=values["CLOUDFLARE_ACCOUNT_ID"], AWS_ACCESS_KEY_ID=access,
+                AWS_SECRET_ACCESS_KEY=hashlib.sha256(token.encode()).hexdigest())
+
+
+def catalog(env, verifier, *args):
+    run(sys.executable, CHECKOUT / "tools/toolchain-dist/catalog", "--tool", verifier, *args, env=env)
+
+
+def publish(tag, source, verifier, published):
+    """Upload and compare the assets, sign, then write the record and its pointers."""
+    env = catalog_env()
+    catalog(env, verifier, "upload", tag, source / "release")
+    envelope = source / "record.json"
+    sign_record(source, verifier, envelope)
+    catalog(env, verifier, "publish", tag, envelope, "--key", KEY, "--lifetime", LIFETIME,
+            "--retention", RETENTION)
+    published[tag] = json.loads(source.joinpath("qualified.json").read_text())["published_at"]
+
+
+def maintain(verifier, published, now):
+    """Renew the `canary` pointer near expiry and withdraw canaries past retention."""
+    env = catalog_env()
+    catalog(env, verifier, "renew", "canary", "--key", KEY, "--lifetime", LIFETIME, "--after", RENEW_AFTER,
+            "--retention", RETENTION)
+    for tag, instant in sorted(published.items()):
+        if now < instant + RETENTION:
+            continue
+        try:
+            catalog(env, verifier, "withdraw", tag, "--retention", RETENTION)
+        except subprocess.CalledProcessError:
+            log(f"kept {tag}: the catalog refused its withdrawal (still selected or a pointer still valid)")
+            continue
+        del published[tag]
+
+
+def nightly_age(now):
+    try:
+        with urlopen(Request(NIGHTLY, headers={"User-Agent": "Hirsel-Canary/1", "Cache-Control": "no-cache"}),
+                     timeout=30) as response:
+            pointer = json.loads(base64.b64decode(json.load(response)["payload"]))
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    stamp = pointer["tag"].split(".")[-2]
+    return now - int(datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp())
+
+
+# The tick ---------------------------------------------------------------------
+
+def tick(args):
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmpdir()
+    with (STATE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("another tick holds the lock")
+            return 0
+        status = read_json(STATE / "status.json", {})
+        published = read_json(STATE / "published.json", {})
+        publishing = args.publish or os.environ.get("HIRSEL_CANARY_PUBLISH") == "1"
+        status["publication"] = "on" if publishing else "off"
+        started = time.time()
+        now = int(started)
+        if (available := mem_available()) < MEMORY_FLOOR:
+            status["last_skip"] = dict(at=now, reason=f"MemAvailable {available >> 30} GiB < {MEMORY_FLOOR // 10**9} GB")
+            write_json(STATE / "status.json", status)
+            log(status["last_skip"]["reason"])
+            return 0
+        main = fetch_main()
+        commit = git("rev-parse", "--verify", (args.commit or main) + "^{commit}")
+        last = status.get("last_attempt") or {}
+        verifier = STATE / "hirsel-release"
+        code = 0
+        if last.get("commit") == commit and not args.commit:
+            status["last_skip"] = dict(at=now, reason=f"main unchanged since the {last.get('result')} attempt")
+            log(status["last_skip"]["reason"])
+            code = 1 if last.get("result") == "red" else 0
+        else:
+            attempt = dict(commit=commit, started=now, result="red")
+            status["last_attempt"] = attempt
+            write_json(STATE / "status.json", status)
+            timings = {}
+            try:
+                update_checkout(commit)
+                tag = rolling_tag(commit, now)
+                attempt["tag"] = tag
+                log(f"{tag} from {commit}")
+                work = SHARE / "work/tick"
+                release, helpers = build(tag, commit, work, timings)
+                shutil.copyfile(helpers / "hirsel-release", verifier)
+                verifier.chmod(0o755)
+                source = evidence(tag, commit, now, release)
+                with phase("sign" if not publishing else "publish", timings):
+                    if args.sign_into:
+                        into = args.sign_into.resolve()
+                        into.mkdir(parents=True, exist_ok=True)
+                        sign_record(source, verifier, into / "record.json")
+                        sign_pointers(verifier, tag, into / "record.json", into, now)
+                    if publishing:
+                        publish(tag, source, verifier, published)
+                attempt.update(result="green", reason=None)
+                status["last_green"] = dict(commit=commit, tag=tag, at=now, published=publishing)
+            except (Red, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+                attempt["reason"] = str(error)
+                log(f"red: {error}")
+                code = 1
+            finally:
+                attempt["finished"] = int(time.time())
+                attempt["wall_seconds"] = round(time.time() - started)
+                attempt["phases"] = timings
+                shutil.rmtree(SHARE / "work/tick", ignore_errors=True)
+        if publishing and verifier.exists():
+            try:
+                maintain(verifier, published, now)
+                status["nightly_age_seconds"] = nightly_age(now)
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+                status["maintenance_error"] = str(error)
+                code = 1
+        write_json(STATE / "published.json", published)
+        write_json(STATE / "status.json", status)
+        return code
+
+
+# Units -----------------------------------------------------------------------
+
+def install(args):
+    UNITS.mkdir(parents=True, exist_ok=True)
+    for name in ("hirsel-canary.service", "hirsel-canary.timer"):
+        shutil.copyfile(HERE / name, UNITS / name)
+    dropin = UNITS / "hirsel-canary.service.d/publish.conf"
+    if args.live:
+        dropin.parent.mkdir(exist_ok=True)
+        dropin.write_text("[Service]\nEnvironment=HIRSEL_CANARY_PUBLISH=1\n")
+    else:
+        dropin.unlink(missing_ok=True)
+    run("systemctl", "--user", "daemon-reload")
+    if args.live:
+        run("systemctl", "--user", "enable", "--now", "hirsel-canary.timer")
+    else:
+        run("systemctl", "--user", "disable", "--now", "hirsel-canary.timer")
+    log("installed; publication and timer " + ("on" if args.live else "off"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    installer = commands.add_parser("install")
+    installer.add_argument("--live", action="store_true", help="turn publication on and enable the timer")
+    ticker = commands.add_parser("tick")
+    ticker.add_argument("--publish", action="store_true", help="upload and publish (also HIRSEL_CANARY_PUBLISH=1)")
+    ticker.add_argument("--commit", help="build this commit instead of main's head (manual runs)")
+    ticker.add_argument("--sign-into", type=Path, help="also sign the record and first-use pointers into DIR")
+    args = parser.parse_args()
+    if args.command == "install":
+        install(args)
+        return 0
+    return tick(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

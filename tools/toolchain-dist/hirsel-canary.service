@@ -1,0 +1,17 @@
+# Installed by tools/toolchain-dist/canary install; `install --live` adds the
+# publication drop-in and enables hirsel-canary.timer.
+[Unit]
+Description=Build, qualify and publish a Hirsel canary of main
+
+[Service]
+Type=oneshot
+Nice=19
+CPUWeight=20
+IOWeight=20
+CPUQuota=600%
+Environment=TMPDIR=/dev/shm/hirsel-canary
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+TimeoutStartSec=40min
+ExecStart=/usr/bin/python3 %h/.local/share/hirsel-canary/checkout/tools/toolchain-dist/canary tick
+ExecStopPost=/bin/rm -rf /dev/shm/hirsel-canary
