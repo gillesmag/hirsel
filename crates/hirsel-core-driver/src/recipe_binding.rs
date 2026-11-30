@@ -294,6 +294,47 @@ pub(super) fn bind_module<'a>(
     added
 }
 
+/// What a relocated unit's object takes from its annex: the hints, and which
+/// anchors share a site. Files, positions and file contents reach only the
+/// recipe's source map, so an edit elsewhere in a file keeps the object.
+pub(super) fn emission_shape(annex: &Annex) -> Result<ContentHash, NativeStop> {
+    fn ordinals<'a>(
+        seen: &mut HashMap<(&'a str, u32, u32), u32>,
+        sites: &'a [Option<Site>],
+    ) -> Vec<Option<u32>> {
+        let mut out = Vec::with_capacity(sites.len());
+        for site in sites {
+            out.push(site.as_ref().map(|site| {
+                let next = seen.len() as u32;
+                *seen
+                    .entry((site.file.as_ref(), site.line, site.column))
+                    .or_insert(next)
+            }));
+        }
+        out
+    }
+    let mut seen = HashMap::new();
+    let mut functions = Vec::with_capacity(annex.0.len());
+    for function in &annex.0 {
+        functions.push(match function {
+            Some(f) => {
+                let instructions = ordinals(&mut seen, &f.instructions);
+                let terminators = ordinals(&mut seen, &f.terminators);
+                Some((
+                    instructions,
+                    terminators,
+                    &f.decisions,
+                    &f.cold_calls,
+                    &f.cold_edges,
+                    &f.callable_parameters,
+                ))
+            }
+            None => None,
+        });
+    }
+    Ok(key("hirsel.place-annex-shape.v1", &functions)?)
+}
+
 /// A prepared unit's binding as its memo keeps it.
 #[derive(PartialEq)]
 pub(in crate::native) struct Bound {
@@ -323,5 +364,14 @@ impl Bound {
             None => (0..points.len() as u32).map(|site| (site, site)).collect(),
         };
         Self { points, anchored }
+    }
+
+    /// This binding with the sites of `annex`, whose emission shape is the
+    /// same: the items keep their site ordinals.
+    pub(super) fn at(&self, annex: &Annex) -> Self {
+        Self {
+            points: Self::of(annex, None).points,
+            anchored: self.anchored.clone(),
+        }
     }
 }

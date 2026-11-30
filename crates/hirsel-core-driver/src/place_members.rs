@@ -7,6 +7,7 @@ type Definitions = BTreeMap<ContentHash, Member>;
 
 #[derive(Clone)]
 struct Product {
+    annex: ContentHash,
     member: Member,
     sites: Arc<binding::Bound>,
     definitions: Definitions,
@@ -18,6 +19,7 @@ struct Product {
 pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
     units: BTreeMap<ContentHash, Product>,
+    shapes: BTreeMap<ContentHash, ContentHash>,
     support: BTreeMap<ContentHash, Member>,
     pub(super) sources: Option<ProjectionSources>,
     revisions: Option<super::place_revisions::Carriers>,
@@ -67,6 +69,7 @@ impl ProjectionSources {
 #[derive(Default)]
 pub(super) struct Members {
     units: BTreeMap<ContentHash, Product>,
+    shapes: BTreeMap<ContentHash, ContentHash>,
     support: BTreeMap<ContentHash, Member>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) glue: Definitions,
@@ -151,12 +154,18 @@ impl Members {
         let module = unit.module.module();
         let symbols = module.link_symbols();
         let imports = contracts.imports(module, &symbols);
+        let annex = unit.code.annex.hash;
+        let shape = match prior.and_then(|p| p.shapes.get(&annex)) {
+            Some(shape) => *shape,
+            None => binding::emission_shape(&unit.annex)?,
+        };
+        self.shapes.insert(annex, shape);
         let key = super::key(
-            "hirsel.place-unit.v2",
+            "hirsel.place-unit.v3",
             &(
                 environment,
                 unit.code.body.hash,
-                unit.code.annex.hash,
+                shape,
                 &unit.builtins,
                 &unit.values,
                 &imports,
@@ -164,7 +173,12 @@ impl Members {
         )?;
         let optimized = crate::native::options::optimized(options, identity);
         let product = match prior.and_then(|p| p.units.get(&key)) {
-            Some(hit) => hit.clone(),
+            Some(hit) if hit.annex == annex => hit.clone(),
+            Some(hit) => Product {
+                annex,
+                sites: Arc::new(hit.sites.at(&unit.annex)),
+                ..hit.clone()
+            },
             None => {
                 let mut cleanup = Cleanup {
                     optimized,
@@ -197,6 +211,7 @@ impl Members {
                     .map_err(NativeStop::Module)?;
                 self.emitted += 1;
                 Product {
+                    annex,
                     sites,
                     member,
                     definitions,
@@ -281,6 +296,7 @@ impl Members {
         next.cleanup_environment = Some(environment);
         next.definitions = self.definitions;
         next.units = self.units;
+        next.shapes = self.shapes;
         next.support = self.support;
     }
 }
