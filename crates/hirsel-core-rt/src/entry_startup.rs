@@ -5,7 +5,7 @@ use hirsel_core_ids::launch::{
 };
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) fn prepare_host() -> io::Result<()> {
     // Arm the parent-death notification before acquiring store authority.
@@ -49,7 +49,7 @@ pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Resul
 pub(crate) enum StartupError {
     Io(io::Error),
     /// A path from a grant that could not be opened.
-    PathGrant(String, PathBuf, io::Error),
+    PathGrant(String, io::Error),
     /// Every grant main's parameters need and the run cannot give, in
     /// parameter order: the run names them all at once.
     Missing(Vec<Missing>),
@@ -86,14 +86,17 @@ impl From<io::Error> for StartupError {
     }
 }
 impl StartupError {
-    pub(crate) fn path_grant(grant: impl Into<String>, path: &Path, error: io::Error) -> Self {
-        Self::PathGrant(grant.into(), path.to_owned(), error)
+    pub(crate) fn path_grant(grant: &str, path: &Path, error: io::Error) -> Self {
+        Self::PathGrant(
+            path_grant_refusal(grant, path, Path::new(""), &error),
+            error,
+        )
     }
 
     pub(super) fn into_io(self) -> io::Error {
         match self {
             Self::Io(error)
-            | Self::PathGrant(_, _, error)
+            | Self::PathGrant(_, error)
             | Self::UnsupportedHostOpenat2(error)
             | Self::UnixProbe(error) => error,
             Self::Exec(reason) | Self::Xdg(reason) => io::Error::other(reason),
@@ -140,14 +143,8 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                     Missing::Secret(_, None) => {
                         line.extend_from_slice(b" [secret] has no readable nonempty source");
                     }
-                    Missing::Secret(_, Some(file)) => {
+                    Missing::Secret(_, Some(detail)) => {
                         line.push(b' ');
-                        let detail = path_grant_refusal(
-                            "[secret] source file",
-                            Path::new(&file),
-                            Path::new(""),
-                            "expected a readable, nonempty file",
-                        );
                         line.extend_from_slice(detail.as_bytes());
                     }
                 }
@@ -159,7 +156,9 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                 b"Dir requires openat2 (Linux 5.6 or later, permitted by the sandbox)\n",
             );
         }
-        StartupError::Exec(reason) | StartupError::Xdg(reason) => {
+        StartupError::Exec(reason)
+        | StartupError::Xdg(reason)
+        | StartupError::PathGrant(reason, _) => {
             line.extend_from_slice(reason.as_bytes());
             line.push(b'\n');
         }
@@ -170,12 +169,6 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
             line.extend_from_slice(
                 format!("host grants could not be configured: {error}\n").as_bytes(),
             );
-        }
-        StartupError::PathGrant(grant, path, error) => {
-            line.extend_from_slice(
-                path_grant_refusal(&grant, &path, Path::new(""), error).as_bytes(),
-            );
-            line.push(b'\n');
         }
     }
     // SAFETY: the configured diagnostic fd and line live through this write.

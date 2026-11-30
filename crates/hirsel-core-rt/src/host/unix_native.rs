@@ -63,7 +63,7 @@ pub(crate) unsafe fn configure_roots(
             .custom_flags(DIRECTORY_HANDLE)
             .open(path)
             .map_err(|error| {
-                StartupError::path_grant(format!("Net UnixRoot {label}"), path.as_ref(), error)
+                StartupError::path_grant(&format!("Net UnixRoot {label}"), path.as_ref(), error)
             })?;
         os.unix_roots.insert(label.to_owned(), directory.into());
     }

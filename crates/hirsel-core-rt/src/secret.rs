@@ -153,6 +153,17 @@ pub(crate) struct Granted {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
     bind: |bindings, views, index| bindings.add(read_grant(views, index)),
+    source_refusal: |source| {
+        use std::path::Path;
+
+        let path = std::str::from_utf8(source).ok()?.strip_prefix("file:")?;
+        Some(hirsel_core_ids::launch::path_grant_refusal(
+            "[secret] source file",
+            Path::new(path),
+            Path::new(""),
+            "expected a readable, nonempty file",
+        ))
+    },
 };
 
 pub(crate) fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Option<Granted> {

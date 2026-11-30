@@ -99,6 +99,7 @@ pub(crate) use startup::{BindRecord, Bindings};
 
 pub struct SecretOperations {
     pub(crate) bind: BindRecord<crate::secret::Granted>,
+    pub(crate) source_refusal: fn(&[u8]) -> Option<String>,
 }
 /// Operations selected by the linker for a live Compiler grant.
 pub struct CompilerOperations {
@@ -433,10 +434,11 @@ impl OsProcess {
             let mut creds = Bindings::default();
             let mut unread = Vec::new();
             if !describe_mode {
+                let secret_ops = input.secret_ops.as_ref();
                 for (i, requirement) in requirements.iter().enumerate() {
                     let binding = match requirement.kind {
                         SECRET => startup::bind_record(
-                            input.secret_ops.as_ref().map(|ops| ops.bind),
+                            secret_ops.map(|ops| ops.bind),
                             input.secret_grants,
                             input.secret_grants_len,
                             requirement.index,
@@ -453,11 +455,10 @@ impl OsProcess {
                     };
                     if let Err(source) = binding {
                         unread.push(if requirement.kind == SECRET {
-                            let file = source
-                                .and_then(|source| std::str::from_utf8(source).ok())
-                                .and_then(|source| source.strip_prefix("file:"))
-                                .map(str::to_owned);
-                            startup::Missing::Secret(i, file)
+                            let detail = secret_ops
+                                .zip(source)
+                                .and_then(|(ops, source)| (ops.source_refusal)(source));
+                            startup::Missing::Secret(i, detail)
                         } else {
                             startup::Missing::Grant(i)
                         });
