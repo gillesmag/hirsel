@@ -47,6 +47,7 @@ JOBS = {
     "fleet-sm1-trace": Job(2700, (TOOLCHAIN,)),
     "store-proofs": Job(7200),
     "fleet-proofs": Job(1800),
+    "runner-proofs": Job(900),
     "lean-proofs": Job(2700, (TOOLCHAIN, EVALUATOR)),
     "s4-counts": Job(3600, (TOOLCHAIN, "//:bench-store-transfer", RUNTIME, "//tools/buck2:sdk-node",
                           "//tools/buck2:sdk-typescript", "//tools/buck2:sdk-node-types",
@@ -437,7 +438,7 @@ def decoders(w):
 CHECKS = {
     "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws": laws,
     "store-retention-trace": trace, "fleet-sm1-trace": trace, "s4-counts": s4_counts,
-    "store-proofs": proofs, "fleet-proofs": proofs, "lean-proofs": proofs,
+    "store-proofs": proofs, "fleet-proofs": proofs, "runner-proofs": proofs, "lean-proofs": proofs,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
     "w2-damage": w2_damage, "n1-browser-room": n1, "sanitizers-miri": sanitizers, "decoder-discovery": decoders,
 }

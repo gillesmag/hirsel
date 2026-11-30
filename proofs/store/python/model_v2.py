@@ -7,6 +7,9 @@ Changes from the reviewer's v1 model:
   * v2 rules: the journal task writes a segment end file `j-<n>.end` (HEADER + END(d)) after a
     group's sync when its queue is empty, or after 64 groups; recovery refuses any bad frame
     below the durable end d as Corrupt and treats a bad frame at or above d as the torn tail;
+  * the seal is clocked by write completion (STORE-SPEC §3.3): a group is handed to the journal
+    task when no write is in flight, a commit made during a write runs ahead and seals when that
+    write completes, and an acknowledgement covers the sealed commits only;
   * unknown frames: MUST=0 payload limit 64 KiB, MUST=1 refuses Unsupported;
   * packs are named in the manifest and must exist and decode, or the open is Corrupt.
 Each scenario is a list of named primitive steps; a cut named X crashes right after step X.
@@ -136,13 +139,15 @@ class Store:
         return [('manifest tmp write', write), ('manifest sync', lambda: s.fs.sync('MANIFEST.tmp')),
                 ('manifest rename', lambda: s.fs.rename('MANIFEST.tmp', 'MANIFEST')),
                 ('manifest dir sync', s.fs.sync_dir)]
-    # one commit: writer publishes, journal task writes the group, syncs, acks; END when idle
+    # one commit: writer publishes, journal task writes the group, syncs, acks; END when idle.
+    # The write takes the commits sealed so far; the ack covers those and no commit made since.
     def commit(s, key, value):
         s.ver += 1; s.state['main'][key] = value; s.history.append(s.snap())
         s.buf += jf(K_COMMIT, {'b': 0, 'v': s.ver, 'k': key, 'val': value})
     def group_steps(s, idle=True):
-        def write(): s.fs.append(s.seg_path(), s.buf); s.buf = b''
-        def ack(): s.durable_index = len(s.history) - 1
+        sealed = {}
+        def write(): sealed['at'] = len(s.history) - 1; s.fs.append(s.seg_path(), s.buf); s.buf = b''
+        def ack(): s.durable_index = sealed['at']
         steps = [('group write', write), ('group sync', lambda: s.fs.sync(s.seg_path())), ('group ack', ack)]
         if idle:   # try_receive found the queue empty: record the durable end
             def end_write():
@@ -251,16 +256,20 @@ def scenario(family, compact_checkpoint=False):
         s.commit('base', 1)
         for _, f in s.group_steps(): f()
     if family == 'commit':
-        s.commit('k', 2); fr = s.buf; s.buf = b''
-        def ack(): s.durable_index = len(s.history) - 1
+        s.commit('k', 2); fr = s.buf; s.buf = b''; sealed = len(s.history) - 1
+        def ack(): s.durable_index = sealed
         steps = [('before write', lambda: None),
                  ('during write', lambda: fs.append(s.seg_path(), fr[:len(fr) // 2])),
+                 ('run ahead during write', lambda: s.commit('r', 3)),
                  ('after write before sync', lambda: fs.append(s.seg_path(), fr[len(fr) // 2:])),
                  ('after sync before ack', lambda: fs.sync(s.seg_path())),
-                 ('after ack', ack)] + s.group_steps()[3:]          # + END write, END sync
+                 ('after ack', ack)] + s.group_steps()              # the run-ahead commit seals at the ack, then END
     elif family == 'group':
         s.commit('a', 2); s.commit('b', 3)
-        steps = [('first handoff', lambda: None)] + s.group_steps()
+        first = s.group_steps(idle=False)                       # busy: no END between the two groups
+        steps = ([('first handoff', lambda: None)] + first[:1]
+                 + [('run ahead during write', lambda: (s.commit('c', 4), s.commit('d', 5)))] + first[1:]
+                 + [('seal at write completion', lambda: None)] + s.group_steps())
     elif family == 'checkpoint':
         s.commit('c', 2)                                        # a commit still in the old segment's group
         for _, f in s.group_steps(idle=False): f()

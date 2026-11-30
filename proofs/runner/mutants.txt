@@ -1,0 +1,9 @@
+# Seeded one-rule mutants. check_proofs.py runs every line and fails unless TLC
+# reports the named invariant violated. Columns: module, mutant, bounds (a name
+# in check_proofs.py BOUNDS), expected invariant, then the broken rule. Each
+# mutant is a `Mutant = "<name>"` branch in the module; the correct rule is the
+# branch's other arm.
+
+RunnerGate release_on_seal    gate NoByteBeforeDurable a group's rows are sent when the group is sealed, not when its write is acknowledged (H3, G1)
+RunnerGate commitless_at_once gate CommitlessAfterSeen a duplicate or refusal is sent as soon as it is decided, ahead of the commits it saw (V3)
+RunnerGate ack_covers_group   gate NoByteBeforeDurable an acknowledgement that covers a group's first commit releases the whole group (H3, STORE-SPEC §3.3 cumulative ack)

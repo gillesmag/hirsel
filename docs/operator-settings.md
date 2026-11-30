@@ -230,7 +230,7 @@ Store binds this `u64` at open. All writers. Defaults to 4194304 bytes. Accepts 
 
 ## `store.group_commits`
 
-Store binds this `u32` at open. All writers. Defaults to 64 frames per group. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
+Store binds this `u32` at open. All writers. Defaults to 64. It bounds a Bucket group's frames, sizes the journal channels and sets the END cadence in groups. A Directory group has no frame count: it seals at write completion or the byte cap. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
 
 <a id="store-lock-wait-ms"></a>
 
