@@ -1,6 +1,6 @@
 //! The statically known fields of a toolchain Runner event budget.
 use super::*;
-use hirsel_core_resolve::{ModuleId, Target};
+use hirsel_core_resolve::{ModuleId, ModulePath, Target};
 
 impl Program<'_> {
     pub(super) fn event_limits_module(&self, at: ItemRef, d: DeclId) -> Option<ModuleId> {
@@ -16,8 +16,13 @@ impl Program<'_> {
         }
         let caller = self.modules[at.module as usize].id;
         // Runner itself uses a zero budget to represent an entry that cannot emit.
-        (self.index.module_path(caller).package != path.package)
-            .then_some(self.modules[decl.at.module as usize].id)
+        if self.index.module_path(caller).package == path.package {
+            return None;
+        }
+        self.index.module(&ModulePath {
+            package: path.package.clone(),
+            modules: path.modules.clone(),
+        })
     }
 
     pub(super) fn event_limit_refusal(
