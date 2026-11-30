@@ -11,7 +11,7 @@ use hirsel_core_ids::{
         xdg_slot,
     },
 };
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -215,6 +215,21 @@ impl StartupError {
         )
     }
 
+    /// The kind of the error `into_io` gives.
+    pub(super) fn kind(&self) -> io::ErrorKind {
+        match self {
+            Self::Io(error)
+            | Self::PathGrant(_, error)
+            | Self::UnsupportedHostOpenat2(error)
+            | Self::UnixProbe(error) => error.kind(),
+            Self::Exec(_) | Self::Xdg(_) | Self::Malformed(..) => io::ErrorKind::Other,
+            Self::NonUtf8Arg(_) => io::ErrorKind::InvalidData,
+            Self::Missing(_) | Self::NetRules | Self::EnvPatterns | Self::EnvSecretOverlap(_) => {
+                io::ErrorKind::PermissionDenied
+            }
+        }
+    }
+
     pub(super) fn into_io(self) -> io::Error {
         match self {
             Self::Io(error)
@@ -330,6 +345,8 @@ pub(crate) struct DirectorySlots {
 
 /// Open the launcher's directory slots, preserving deferred creation until
 /// all grant requirements and the first open directory probe have succeeded.
+/// A relative designation resolves in `workdir`; without one it resolves in
+/// the process's working directory.
 /// # Safety
 /// The launcher pins the configuration and all regular slot views through startup.
 pub(crate) unsafe fn open_slots(
@@ -337,6 +354,7 @@ pub(crate) unsafe fn open_slots(
     input: &super::OsConfig,
     inherited: bool,
     isolated: Option<&std::path::Path>,
+    workdir: Option<BorrowedFd<'_>>,
 ) -> Result<DirectorySlots, StartupError> {
     let mut slots = DirectorySlots::default();
     let isolated_handle = isolated
@@ -364,11 +382,14 @@ pub(crate) unsafe fn open_slots(
                 | rights
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
-            let fd = directory_grant::open(path).map_err(|error| read_only_error(path, error))?;
+            let fd = directory_grant::open_in(workdir, path)
+                .map_err(|error| read_only_error(path, error))?;
             os.adopt(fd).map_err(|error| directory_error(path, error))? | rights
         } else {
             let path = resolve_directory(slot)?;
-            match Directory::prepare(&path).map_err(|error| directory_error(&path, error))? {
+            match Directory::prepare_in(workdir, &path)
+                .map_err(|error| directory_error(&path, error))?
+            {
                 Directory::Open(fd) => os
                     .adopt(fd)
                     .map_err(|error| directory_error(&path, error))?,
@@ -396,10 +417,7 @@ pub(crate) unsafe fn open_slots(
     Ok(slots)
 }
 
-pub(crate) fn host_scratch(os: &mut OsProvider) -> io::Result<u64> {
-    let path = std::env::var_os("HIRSEL_SCRATCH")
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let path = std::path::Path::new(&path);
+pub(crate) fn host_scratch(os: &mut OsProvider, path: &Path) -> io::Result<u64> {
     if !path.is_absolute() {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }

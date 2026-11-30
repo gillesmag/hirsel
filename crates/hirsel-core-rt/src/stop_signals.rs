@@ -37,8 +37,55 @@ struct State {
 pub(crate) struct StopSignals {
     provider: Provider,
     release: fn(),
+    /// One Execution's own stop state. The process relay owns the shared one.
+    scoped: Option<Arc<Mutex<State>>>,
 }
+
+/// The Process grant of an Execution that shares its process. Its host
+/// requests the stop; no signal reaches it.
+pub(crate) static EXECUTION_PROCESS_OPS: ProcessOperations = ProcessOperations {
+    install: StopSignals::scoped,
+};
+
+/// Asks one Execution's Process grant to stop.
+#[derive(Clone)]
+pub struct StopRequest(Arc<Mutex<State>>);
+
+impl StopRequest {
+    /// Wakes every wait on the grant in `execution`, the one that holds it.
+    pub fn request(&self, execution: &hirsel_rt_kernel::run_stop::Execution) {
+        let tokens = {
+            let mut state = self.0.lock().unwrap();
+            state.stopped = true;
+            std::mem::take(&mut state.tokens)
+        };
+        for token in tokens {
+            hirsel_rt_kernel::readiness::ready_execution(&execution.generation.end, token);
+        }
+    }
+}
+
 impl StopSignals {
+    fn scoped() -> io::Result<Self> {
+        let state = Arc::new(Mutex::new(State::default()));
+        Ok(Self {
+            provider: Provider {
+                state: Arc::as_ptr(&state).cast_mut().cast(),
+                wait,
+                issue: await_stop,
+                resume: await_stop,
+                abort,
+                deliver,
+            },
+            release: || {},
+            scoped: Some(state),
+        })
+    }
+
+    pub(crate) fn request(&self) -> Option<StopRequest> {
+        self.scoped.clone().map(StopRequest)
+    }
+
     fn install() -> io::Result<Self> {
         // The relay's start and its lock wait off the slot. The relay keeps
         // `state` while this user holds it.
@@ -62,6 +109,7 @@ impl StopSignals {
                 deliver,
             },
             release,
+            scoped: None,
         })
     }
 

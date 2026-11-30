@@ -42,9 +42,10 @@ pub struct DirectoryOperations {
             &crate::entry::OsConfig,
             bool,
             Option<&Path>,
+            Option<std::os::fd::BorrowedFd<'_>>,
         )
             -> Result<crate::entry::startup::DirectorySlots, crate::entry::StartupError>,
-    pub(crate) host_scratch: fn(&mut OsProvider) -> io::Result<u64>,
+    pub(crate) host_scratch: fn(&mut OsProvider, &Path) -> io::Result<u64>,
     /// A serving launch's startup resources, built only beside its scratch.
     pub(crate) serving_startup: crate::entry::ServingSlots,
     /// A directory the launch passed as an inherited descriptor.

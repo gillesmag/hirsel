@@ -4,7 +4,7 @@ use std::{
     fs::File,
     io,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
         unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     },
     path::{Component, Path},
@@ -26,6 +26,28 @@ pub(crate) fn open(path: &Path) -> io::Result<OwnedFd> {
         .map(Into::into)
 }
 
+/// Open `path` with `base` as the directory a relative path starts from.
+/// Without a base that is the process's working directory.
+pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<OwnedFd> {
+    let Some(base) = base else {
+        return open(path);
+    };
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: the caller holds the base and the path through openat.
+    let fd = unsafe {
+        libc::openat(
+            base.as_raw_fd(),
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 fn open_component(parent: RawFd, name: &CStr) -> io::Result<OwnedFd> {
     // SAFETY: the caller holds the parent and name through openat.
     let fd = unsafe {
@@ -44,16 +66,24 @@ fn open_component(parent: RawFd, name: &CStr) -> io::Result<OwnedFd> {
 
 impl Directory {
     pub(crate) fn prepare(path: &Path) -> io::Result<Self> {
+        Self::prepare_in(None, path)
+    }
+
+    /// `prepare` with `base` as the directory a relative path starts from.
+    pub(crate) fn prepare_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<Self> {
         if path.as_os_str().is_empty() {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
-        match open(path) {
+        match open_in(base, path) {
             Ok(fd) => return Ok(Self::Open(fd)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
 
-        let mut parent = open(Path::new(if path.is_absolute() { "/" } else { "." }))?;
+        let mut parent = match base {
+            Some(base) if !path.is_absolute() => base.try_clone_to_owned()?,
+            _ => open(Path::new(if path.is_absolute() { "/" } else { "." }))?,
+        };
         let names = path
             .components()
             .filter_map(|component| match component {

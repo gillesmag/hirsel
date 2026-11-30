@@ -420,7 +420,7 @@ mod launch_plan;
 pub use grant::{
     GrantRule, NetGrant, ResolveRule, RuleView, UnixDirection, UnixRule, valid_relative_path,
 };
-pub use launch_plan::{LaunchParameter, LaunchPlan};
+pub use launch_plan::{LaunchParameter, LaunchPlan, launch_rule_rows};
 mod reactor;
 pub mod ready;
 pub use reactor::{

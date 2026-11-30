@@ -9,8 +9,15 @@ pub use config::{
     PROCESS, RANDOM, SECRET, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
     hirsel_core_entry_grant, hirsel_core_entry_grants_present,
 };
+#[path = "entry_grants.rs"]
+mod grants;
 #[path = "entry_launch.rs"]
 mod launch_options;
+pub use crate::stop_signals::StopRequest;
+pub use grants::{ExecutionGrants, ExecutionRefusal, ExecutionScope, ServingScope};
+#[path = "entry_scope.rs"]
+mod scope;
+pub(crate) use scope::Scope;
 #[path = "entry_startup.rs"]
 pub(crate) mod startup;
 pub(crate) use launch_options::{LaunchChannels, receive_resolver_launch};
@@ -192,203 +199,80 @@ impl OsProcess {
     pub(crate) fn host_launch(&self) -> Option<&std::sync::Arc<ServingStartup>> {
         self.host.as_ref()
     }
+    /// Builds the grants a launch record names from an explicit scope. A
+    /// dedicated process and a packed host both end here.
+    /// # Safety
+    /// The record's tables are pinned with exact extents through this call.
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
-    /// Matching socket activation metadata is consumed during process startup,
-    /// before other threads can access the environment.
-    pub(crate) unsafe fn new(
+    pub(crate) unsafe fn open(
         input: &OsConfig,
+        scope: Scope<'_>,
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
-        launch_metadata: fn(&str, u64, bool) -> Metadata,
     ) -> Result<Box<Self>, StartupError> {
-        // SAFETY: copy launcher input before acquiring any program grant.
+        // SAFETY: the caller pins the record's tables.
         unsafe {
-            let argv = (0..input.args_len).map(|index| bytes(*input.args.add(index)));
-            if let Some(ops) = input.exec_ops.as_ref() {
-                ops.enter_supervisor(argv.clone());
-            }
-            startup::prepare_host()?;
-            for (index, value) in argv.clone().enumerate() {
-                std::str::from_utf8(value).map_err(|_| StartupError::NonUtf8Arg(index + 1))?;
-            }
-            let options = launch_options::parse(argv.clone(), input)?;
-            let args: Vec<_> = argv.skip(options.prefix).map(<[u8]>::to_vec).collect();
-            let place = input.place != 0;
-            let prepare_path = options.prepare_path(&args, input.directories_len, place)?;
-            let store_op = options.store_op_path(&args, input.directories_len, place)?;
-            let isolated_store = prepare_path.or(store_op.as_ref().map(|op| op.directory));
-            let dry_run = store_op.is_some();
-            let program_args = if dry_run { &args[2..] } else { &args[..] };
-            let installing = options.installing();
-            let launch_options::LaunchOptions {
-                compiler_worker,
-                compiler_settings,
-                compiler_assignments,
-                n_place,
-                n_place_explicit,
-                describe_mode,
-                preview_mode,
-                wake,
-                install_child,
-                move_envelope,
-                dev_store,
-                install_predecessor,
-                idle_ms,
-                store_id,
-                witness,
-                exec_approvals,
-                ..
-            } = options;
-            let requirements = startup::requirements(input, describe_mode)?;
-            let inherited_store = if dev_store {
-                // Dev pins its directory before taking the per-inode supervisor lock.
-                const DEV_STORE_FD: i32 = 5;
-                Some(take_inherited(DEV_STORE_FD)?)
-            } else {
-                None
-            };
-            let digest = crate::host::inherited::receive_launch_image()?;
-            let env = if input.grant_mask & (1 << ENV) != 0 {
-                let operations = input.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
-                (operations.load)(input, describe_mode)?
-            } else {
-                None
-            };
-            let target = std::str::from_utf8(bytes(input.target))
-                .map_err(|_| io::Error::from_raw_os_error(libc::EILSEQ))?;
-            let mut launch = match digest {
-                Some(digest) => Metadata::embedded(Some(digest), target, n_place, describe_mode),
-                None => launch_metadata(target, n_place, describe_mode),
-            }
-            .with_launch_identity(input.revision.as_ref().copied(), n_place_explicit)
-            .with_store_id(store_id)
-            .with_move_envelope(move_envelope);
-            if let Some(generation) = options.generation {
-                launch = launch.with_serving_generation(generation);
-            }
-            launch.foreign = options.foreign;
-            if wake {
-                launch = launch
-                    .with_wake(idle_ms.unwrap_or_default())
-                    .with_witness(witness);
-            }
-            if prepare_path.is_some() {
-                launch = launch_options::with_prepare(launch, &args)?;
-            }
-            if let Some(op) = store_op {
-                launch = op.configure(launch);
-            }
-            if let Some(predecessor) = install_predecessor {
-                launch = launch.with_install_predecessor(predecessor);
-            }
-            if let Some(activation) = install_child {
-                launch = launch.with_install_child(activation);
-            }
-            if preview_mode {
-                use std::io::Read;
-                let input = std::fs::File::from(duplicate(libc::STDIN_FILENO)?);
-                let mut old = Vec::new();
-                let limit = n_place.saturating_add(1);
-                off_slot(HostCall::PeerWait, || {
-                    input.take(limit).read_to_end(&mut old)
-                })?;
-                if old.len() as u64 > n_place {
-                    return Err(io::Error::from_raw_os_error(libc::EFBIG).into());
-                }
-                launch = launch.with_preview(old);
-            }
-            let launch = Box::new(launch);
-            // Receive before the first dup/open can reuse a missing activation fd.
-            let net_ops = input.socket_activation.as_ref();
-            let (inherited, operator) = if let Some(activation) = net_ops
-                && !installing
-                && !dry_run
-                && input.grant_mask & (1 << NET) != 0
-            {
-                let received = ((activation.receive)()?, (activation.operator)()?);
-                // SAFETY: startup is single-threaded until the workers below start.
-                unsafe { (activation.ingress)() }?;
-                received
-            } else {
-                (None, None)
-            };
-            let receive_launch = net_ops
-                .map(|ops| ops.receive_launch)
-                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))
-                .unwrap_or(launch_options::receive_plain_launch);
-            let LaunchChannels {
+            let Scope {
+                args,
+                skip,
+                describe: describe_mode,
+                install,
+                isolated_store,
+                inherited_store,
+                env,
+                launch,
+                listener: inherited,
+                operator,
                 resolver: broker,
                 control: host_control,
-            } = receive_launch()?;
-            if host_control.is_some() && (describe_mode || isolated_store.is_some() || installing) {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
-            }
+                scratch,
+                exec,
+                terminal,
+                stdin,
+                stdout,
+                stderr,
+                describe_out,
+                compiler: compiler_launch,
+                workdir,
+            } = scope;
+            let isolated_store = isolated_store.as_deref();
+            let program_args = &args[skip..];
+            let requirements = startup::requirements(input, describe_mode)?;
+            let net_ops = input.socket_activation.as_ref();
             let rows = if input.net_rules_len == 0 {
                 &[][..]
             } else {
                 std::slice::from_raw_parts(input.net_rules, input.net_rules_len)
             };
-            let unix = !describe_mode
-                && !installing
-                && isolated_store.is_none()
-                && input.grant_mask & (1 << NET) != 0
-                && rows.iter().any(|row| row.is_unix());
-            let exec = if input.exec_bindings_len != 0 {
-                let ops = input
-                    .exec_ops
-                    .as_ref()
-                    .ok_or_else(|| StartupError::Exec("no Exec startup operations".into()))?;
-                Some((ops.load)(input, &exec_approvals, describe_mode, unix)?)
-            } else {
-                if unix {
-                    let probe = net_ops.ok_or(StartupError::NetRules)?.unix_probe;
-                    probe().map_err(StartupError::UnixProbe)?;
-                }
-                None
-            };
-            let terminal = [
-                (libc::STDIN_FILENO, STDIN),
-                (input.stdout_fd, STDOUT),
-                (input.stderr_fd, STDERR),
-            ]
-            .map(|(fd, kind)| {
-                !describe_mode && input.grant_mask & (1 << kind) != 0 && libc::isatty(fd) == 1
-            });
-            let stdin = (!describe_mode && input.grant_mask & (1 << STDIN) != 0)
-                .then(|| Box::new(crate::stdin::Stream::new(duplicate(libc::STDIN_FILENO))));
-            let stdout = if !describe_mode
-                && !installing
-                && !dry_run
-                && input.grant_mask & (1 << STDOUT) != 0
-            {
-                duplicate_stream(input.stdout_fd, libc::STDOUT_FILENO)?
-            } else {
-                duplicate_stream(input.stderr_fd, libc::STDERR_FILENO)?
-            };
-            let stderr = duplicate_stream(input.stderr_fd, libc::STDERR_FILENO)?;
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;
             }
-            let describe_out = if describe_mode || installing || dry_run {
-                Some(duplicate(input.stdout_fd)?)
-            } else {
-                None
-            };
             let directory_ops = input.directory_ops.as_ref();
             let denied = || io::Error::from_raw_os_error(libc::EACCES);
             let dirs = match directory_ops {
                 Some(ops) if isolated_store.is_some() || !describe_mode => {
-                    (ops.open_slots)(&mut os, input, inherited_store.is_some(), isolated_store)?
+                    use std::os::fd::AsFd;
+                    let workdir = workdir.as_ref().map(|dir| dir.as_fd());
+                    (ops.open_slots)(
+                        &mut os,
+                        input,
+                        inherited_store.is_some(),
+                        isolated_store,
+                        workdir,
+                    )?
                 }
                 _ if isolated_store.is_some() => return Err(denied().into()),
                 _ => startup::DirectorySlots::default(),
             };
-            drop(inherited_store);
+            drop((inherited_store, workdir));
             let host_scratch = if host_control.is_some() {
                 let ops = directory_ops.ok_or_else(denied)?;
-                Some(((ops.host_scratch)(&mut os)?, ops.serving_startup))
+                let path = scratch
+                    .as_deref()
+                    .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+                Some(((ops.host_scratch)(&mut os, path)?, ops.serving_startup))
             } else {
                 None
             };
@@ -402,8 +286,7 @@ impl OsProcess {
                 .collect::<Vec<_>>();
             let net_granted = input.grant_mask & (1 << NET) != 0;
             // Install and prepare launches resolve no names; they get no resolver.
-            let isolated =
-                isolated_store.is_some() || (installing && install_predecessor.is_none());
+            let isolated = isolated_store.is_some() || install;
             let net_rules = if describe_mode {
                 None
             } else if isolated {
@@ -434,11 +317,10 @@ impl OsProcess {
             } else {
                 None
             };
-            let compiler = compiler_worker
+            let compiler = compiler_launch
                 .zip(compiler_ops)
-                .and_then(|(path, operations)| {
-                    (!describe_mode)
-                        .then(|| (operations.bind)(path, compiler_settings, &compiler_assignments))
+                .and_then(|((path, settings, assignments), operations)| {
+                    (!describe_mode).then(|| (operations.bind)(path, settings, &assignments))
                 })
                 .transpose()?;
             let mut metadata = Vec::new();

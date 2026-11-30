@@ -5,7 +5,7 @@
 //! a host that serves the same recipe in its own process builds the grants from
 //! the same value.
 
-use crate::{CredGrant, EnvPatterns, GrantRule, SecretGrant};
+use crate::{CredGrant, EnvPatterns, GrantRule, RuleView, SecretGrant};
 use std::collections::BTreeMap;
 
 /// One entry parameter: its grant kind and its ordinal among that kind.
@@ -36,4 +36,35 @@ pub struct LaunchPlan {
     pub root_limit: u64,
     pub place_allowance: Option<u64>,
     pub target: String,
+}
+
+/// A Net grant's launch rows: Unix roots first, then the rules in order. Each
+/// text row's view points into the text returned beside it.
+pub fn launch_rule_rows(
+    rules: &[GrantRule],
+    roots: &BTreeMap<String, String>,
+) -> Vec<(RuleView, Option<String>)> {
+    let roots = roots.iter().map(|(label, path)| {
+        let text = [label.as_str(), path.as_str()].concat();
+        (RuleView::unix_root(label.len(), &text), Some(text))
+    });
+    let rules = rules.iter().map(|rule| match rule {
+        GrantRule::Address(address) => (RuleView::address(*address), None),
+        GrantRule::Tls(rule) => {
+            let patterns = rule.pattern_text();
+            (RuleView::tls(rule, &patterns), Some(patterns))
+        }
+        GrantRule::Resolve(rule) => {
+            let patterns = rule.pattern_text();
+            (RuleView::resolve(&patterns), Some(patterns))
+        }
+        GrantRule::Unix(rule) => {
+            let (label, path) = rule
+                .endpoint()
+                .expect("launch rule has a concrete endpoint");
+            let text = [label, path].concat();
+            (RuleView::unix(rule, &text), Some(text))
+        }
+    });
+    roots.chain(rules).collect()
 }

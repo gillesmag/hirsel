@@ -1,0 +1,265 @@
+//! What a run takes from its surroundings. A dedicated process collects it
+//! from its argv, environment and inherited descriptors. A host that runs an
+//! Execution in its own process states each part.
+use super::{
+    ENV, LaunchChannels, Metadata, NET, OsConfig, OsProcess, OsProvider, STDERR, STDIN, STDOUT,
+    StartupError, bytes, duplicate, duplicate_stream, launch_options, startup, take_inherited,
+};
+use hirsel_rt_kernel::units::{HostCall, off_slot};
+use std::{
+    io,
+    os::fd::OwnedFd,
+    path::{Path, PathBuf},
+};
+
+pub(crate) struct Scope<'a> {
+    pub(crate) args: Vec<Vec<u8>>,
+    /// Leading arguments a Store operation consumed; the program sees the rest.
+    pub(crate) skip: usize,
+    /// Main receives inert designations and no authority.
+    pub(crate) describe: bool,
+    /// An install with no predecessor. It resolves no names.
+    pub(crate) install: bool,
+    /// A prepare or Store operation's directory, given in place of every Dir.
+    pub(crate) isolated_store: Option<PathBuf>,
+    /// An open Store directory, given in place of the first Dir.
+    pub(crate) inherited_store: Option<OwnedFd>,
+    pub(crate) env: Option<crate::env::Binding>,
+    pub(crate) launch: Box<Metadata>,
+    pub(crate) listener: Option<OwnedFd>,
+    pub(crate) operator: Option<(OwnedFd, u32)>,
+    pub(crate) resolver: crate::host::resolver::Resolver,
+    /// The lifecycle and Front streams of a serving launch.
+    pub(crate) control: Option<(OwnedFd, OwnedFd)>,
+    /// The serving launch's scratch directory, an absolute path.
+    pub(crate) scratch: Option<PathBuf>,
+    pub(crate) exec: Option<crate::exec::Launch>,
+    /// Whether Stdin, Stdout and Stderr are terminals.
+    pub(crate) terminal: [bool; 3],
+    pub(crate) stdin: Option<Box<crate::stdin::Stream>>,
+    pub(crate) stdout: Option<OwnedFd>,
+    pub(crate) stderr: Option<OwnedFd>,
+    /// Where a describe, install or dry run writes its record.
+    pub(crate) describe_out: Option<OwnedFd>,
+    /// The compiler worker, its settings and its assignments.
+    pub(crate) compiler: Option<(PathBuf, Option<&'a Path>, Vec<&'a str>)>,
+    /// Relative Dir designations resolve here. `None` is the process's own
+    /// working directory, which only a dedicated process may name.
+    pub(crate) workdir: Option<OwnedFd>,
+}
+
+impl OsProcess {
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
+    /// Collects a dedicated process's scope and builds its grants.
+    /// Matching socket activation metadata is consumed during process startup,
+    /// before other threads can access the environment.
+    pub(crate) unsafe fn new(
+        input: &OsConfig,
+        probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
+        launch_metadata: fn(&str, u64, bool) -> Metadata,
+    ) -> Result<Box<Self>, StartupError> {
+        // SAFETY: copy launcher input before acquiring any program grant.
+        unsafe {
+            let argv = (0..input.args_len).map(|index| bytes(*input.args.add(index)));
+            if let Some(ops) = input.exec_ops.as_ref() {
+                ops.enter_supervisor(argv.clone());
+            }
+            startup::prepare_host()?;
+            for (index, value) in argv.clone().enumerate() {
+                std::str::from_utf8(value).map_err(|_| StartupError::NonUtf8Arg(index + 1))?;
+            }
+            let options = launch_options::parse(argv.clone(), input)?;
+            let args: Vec<_> = argv.skip(options.prefix).map(<[u8]>::to_vec).collect();
+            let place = input.place != 0;
+            let prepare_path = options.prepare_path(&args, input.directories_len, place)?;
+            let store_op = options.store_op_path(&args, input.directories_len, place)?;
+            let isolated_store = prepare_path
+                .or(store_op.as_ref().map(|op| op.directory))
+                .map(Path::to_owned);
+            let dry_run = store_op.is_some();
+            let installing = options.installing();
+            let launch_options::LaunchOptions {
+                compiler_worker,
+                compiler_settings,
+                compiler_assignments,
+                n_place,
+                n_place_explicit,
+                describe_mode,
+                preview_mode,
+                wake,
+                install_child,
+                move_envelope,
+                dev_store,
+                install_predecessor,
+                idle_ms,
+                store_id,
+                witness,
+                exec_approvals,
+                ..
+            } = options;
+            let inherited_store = if dev_store {
+                // Dev pins its directory before taking the per-inode supervisor lock.
+                const DEV_STORE_FD: i32 = 5;
+                Some(take_inherited(DEV_STORE_FD)?)
+            } else {
+                None
+            };
+            let digest = crate::host::inherited::receive_launch_image()?;
+            let env = if input.grant_mask & (1 << ENV) != 0 {
+                let operations = input.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
+                (operations.load)(input, describe_mode)?
+            } else {
+                None
+            };
+            let target = std::str::from_utf8(bytes(input.target))
+                .map_err(|_| io::Error::from_raw_os_error(libc::EILSEQ))?;
+            let mut launch = match digest {
+                Some(digest) => Metadata::embedded(Some(digest), target, n_place, describe_mode),
+                None => launch_metadata(target, n_place, describe_mode),
+            }
+            .with_launch_identity(input.revision.as_ref().copied(), n_place_explicit)
+            .with_store_id(store_id)
+            .with_move_envelope(move_envelope);
+            if let Some(generation) = options.generation {
+                launch = launch.with_serving_generation(generation);
+            }
+            launch.foreign = options.foreign;
+            if wake {
+                launch = launch
+                    .with_wake(idle_ms.unwrap_or_default())
+                    .with_witness(witness);
+            }
+            if prepare_path.is_some() {
+                launch = launch_options::with_prepare(launch, &args)?;
+            }
+            if let Some(op) = store_op {
+                launch = op.configure(launch);
+            }
+            if let Some(predecessor) = install_predecessor {
+                launch = launch.with_install_predecessor(predecessor);
+            }
+            if let Some(activation) = install_child {
+                launch = launch.with_install_child(activation);
+            }
+            if preview_mode {
+                use std::io::Read;
+                let input = std::fs::File::from(duplicate(libc::STDIN_FILENO)?);
+                let mut old = Vec::new();
+                let limit = n_place.saturating_add(1);
+                off_slot(HostCall::PeerWait, || {
+                    input.take(limit).read_to_end(&mut old)
+                })?;
+                if old.len() as u64 > n_place {
+                    return Err(io::Error::from_raw_os_error(libc::EFBIG).into());
+                }
+                launch = launch.with_preview(old);
+            }
+            let launch = Box::new(launch);
+            // Receive before the first dup/open can reuse a missing activation fd.
+            let net_ops = input.socket_activation.as_ref();
+            let (listener, operator) = if let Some(activation) = net_ops
+                && !installing
+                && !dry_run
+                && input.grant_mask & (1 << NET) != 0
+            {
+                let received = ((activation.receive)()?, (activation.operator)()?);
+                // SAFETY: startup is single-threaded until the workers below start.
+                unsafe { (activation.ingress)() }?;
+                received
+            } else {
+                (None, None)
+            };
+            let receive_launch = net_ops
+                .map(|ops| ops.receive_launch)
+                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))
+                .unwrap_or(launch_options::receive_plain_launch);
+            let LaunchChannels {
+                resolver: broker,
+                control: host_control,
+            } = receive_launch()?;
+            if host_control.is_some() && (describe_mode || isolated_store.is_some() || installing) {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
+            let rows = if input.net_rules_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(input.net_rules, input.net_rules_len)
+            };
+            let unix = !describe_mode
+                && !installing
+                && isolated_store.is_none()
+                && input.grant_mask & (1 << NET) != 0
+                && rows.iter().any(|row| row.is_unix());
+            let exec = if input.exec_bindings_len != 0 {
+                let ops = input
+                    .exec_ops
+                    .as_ref()
+                    .ok_or_else(|| StartupError::Exec("no Exec startup operations".into()))?;
+                Some((ops.load)(input, &exec_approvals, describe_mode, unix)?)
+            } else {
+                if unix {
+                    let probe = net_ops.ok_or(StartupError::NetRules)?.unix_probe;
+                    probe().map_err(StartupError::UnixProbe)?;
+                }
+                None
+            };
+            let terminal = [
+                (libc::STDIN_FILENO, STDIN),
+                (input.stdout_fd, STDOUT),
+                (input.stderr_fd, STDERR),
+            ]
+            .map(|(fd, kind)| {
+                !describe_mode && input.grant_mask & (1 << kind) != 0 && libc::isatty(fd) == 1
+            });
+            let stdin = (!describe_mode && input.grant_mask & (1 << STDIN) != 0)
+                .then(|| Box::new(crate::stdin::Stream::new(duplicate(libc::STDIN_FILENO))));
+            let stdout = if !describe_mode
+                && !installing
+                && !dry_run
+                && input.grant_mask & (1 << STDOUT) != 0
+            {
+                duplicate_stream(input.stdout_fd, libc::STDOUT_FILENO)?
+            } else {
+                duplicate_stream(input.stderr_fd, libc::STDERR_FILENO)?
+            };
+            let stderr = duplicate_stream(input.stderr_fd, libc::STDERR_FILENO)?;
+            let describe_out = if describe_mode || installing || dry_run {
+                Some(duplicate(input.stdout_fd)?)
+            } else {
+                None
+            };
+            let scratch = host_control
+                .as_ref()
+                .and_then(|_| std::env::var_os("HIRSEL_SCRATCH"))
+                .map(PathBuf::from);
+            Self::open(
+                input,
+                Scope {
+                    args,
+                    skip: if dry_run { 2 } else { 0 },
+                    describe: describe_mode,
+                    install: installing && install_predecessor.is_none(),
+                    isolated_store,
+                    inherited_store,
+                    env,
+                    launch,
+                    listener,
+                    operator,
+                    resolver: broker,
+                    control: host_control,
+                    scratch,
+                    exec,
+                    terminal,
+                    stdin,
+                    stdout,
+                    stderr,
+                    describe_out,
+                    compiler: compiler_worker
+                        .map(|worker| (worker, compiler_settings, compiler_assignments)),
+                    workdir: None,
+                },
+                probe,
+            )
+        }
+    }
+}
