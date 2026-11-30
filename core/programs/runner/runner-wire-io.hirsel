@@ -35,7 +35,7 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
     WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
         socket: std.wsock.defaults(take origin), budget: 1048576, n_service: n_service,
         n_relay: 0u64, room_policy: result.unwrap(room_policy(RoomRelaySettings(
-        room_msg_blocks: None))), site: None)
+        room_msg_blocks: None, room_ring_bytes: None))), site: None)
 }
 
 fn wire_owner_task_bytes() -> u64 {

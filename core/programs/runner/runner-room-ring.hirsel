@@ -1,4 +1,6 @@
-const ROOM_RING_BYTES: u64 = 65536u64
+pub const ROOM_RING_MIN: u64 = 65536u64
+
+pub const ROOM_RING_MAX: u64 = 1048576u64
 
 const ROOM_RING_HEADER: u64 = 24u64
 
@@ -18,14 +20,14 @@ type RingMessage {
     consumed: bool,
 }
 
-fn room_ring() -> RoomRing {
-    let mut data: Bytes = list.with_capacity(ROOM_RING_BYTES)
-    list.fill(mut data, ROOM_RING_BYTES, 0u8)
+fn room_ring(size: u64) -> RoomRing {
+    let mut data: Bytes = list.with_capacity(size)
+    list.fill(mut data, size, 0u8)
     RoomRing(data: take data, head: 0u64, used: 0u64)
 }
 
 fn room_ring_at(ring: RoomRing, at: u64) -> u64 {
-    (ring.head + at) % ROOM_RING_BYTES
+    (ring.head + at) % list.len(ring.data)
 }
 
 fn room_ring_put(mut ring: RoomRing, at: u64, value: u64, width: u64) {
@@ -48,7 +50,7 @@ fn room_ring_append(mut ring: RoomRing, from_peer: u32, recv_adm: u64, from_slot
     room_slot: u8, direct: bool, payload: Bytes) -> bool {
     let len = list.len(payload)
     let width = ROOM_RING_HEADER + len
-    if width > ROOM_RING_BYTES - ring.used {
+    if width > list.len(ring.data) - ring.used {
         return false
     }
     let at = ring.used

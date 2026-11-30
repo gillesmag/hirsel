@@ -507,17 +507,24 @@ fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks
 fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent],
     settings: (u32, u64, Grant)) -> RoomOwner {
+    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    room_law_seed_sized(mut relay, rounds, id, relay_to, relay_in, to_owner, settings, (policy,
+        MESSAGE_MAX))
+}
+
+fn room_law_seed_sized(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
+    relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent],
+    settings: (u32, u64, Grant), sized: (RoomPolicy, u32)) -> RoomOwner {
     let (peers, live_limit, grant) = settings
-    let link = RoomLink(policy: wire_defaults(0u64, std.http_origin.native_origin()).room_policy,
-        relay: channel.sender(relay_to), round_read: latest.handle(rounds), max_message: 32768u64,
-        live_limit, hooks: room_hooks)
+    let (policy, message) = sized
+    let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(rounds),
+        max_message: int.widen(message), live_limit, hooks: room_hooks)
     let mut owner = result.unwrap(room_owner(take link, id, to_owner))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
     }
     let req = RoomRequest(key: RoomKey(entry: 0u32, arg: list.new()), codec: RoomCodecs(
-        state: check, message: check), bounds: RoomBounds(peers, state: STATE_MAX,
-        message: MESSAGE_MAX))
+        state: check, message: check), bounds: RoomBounds(peers, state: STATE_MAX, message))
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
     let mut grants = empty_room_grants()
@@ -553,6 +560,64 @@ fn room_law_part(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: Roo
         return None
     }
     list.pop(mut only)
+}
+
+// A late watcher drains nothing while one sender bursts eight maximal 16 KiB
+// messages: 8 x (24 + 16384) bytes overflow the default 65536-byte ring but fit
+// place.room_ring_bytes = 262144, so only the raised ring delivers all eight.
+@test
+fn room_ring_bytes_holds_late_joiner_burst() -> Result[(), u64] {
+    let (large, large_gap) = room_law_ring_burst(Some(262144u64))?
+    let (base, base_gap) = room_law_ring_burst(None)?
+    if large != 8u64 || large_gap != 0u64 || base_gap == 0u64 || base + base_gap != 8u64 {
+        return Error(1u64)
+    }
+    Ok(())
+}
+
+fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
+    let message = 16384u32
+    let policy = room_policy(RoomRelaySettings(room_msg_blocks: Some(8u64),
+        room_ring_bytes: ring)) ?=> |_| 2u64
+    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
+        policy.relay_tokens)
+    let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
+    let mut sender = room_law_seed_sized(mut relay, rounds, RoomSession(low: 1u64, high: 0u64),
+        relay_to, relay_in, to_owner, (2u32, 65536u64, Join), (policy, message))
+    let Some(joined) = room_law_part(mut relay, rounds, mut sender, None) else {
+        return Error(3u64)
+    }
+    let Complete(Some(peer)) = joined.kind else {
+        return Error(3u64)
+    }
+    let watching = RoomSession(low: 2u64, high: 0u64)
+    let mut watcher = room_law_seed_sized(mut relay, rounds, watching, relay_to, relay_in, to_owner,
+        (2u32, 65536u64, Watch), (policy, message))
+    let width: u64 = int.widen(message)
+    let payload = room_law_bytes(width - 4u64, 0x57u8)
+    for _ in 0u64 .. 8u64 {
+        room_owner_send(mut sender, 0u32, None, payload) ?=> |_| 4u64
+    }
+    while let Ok(take received_event) = channel.try_receive(relay_in) {
+        room_relay_event(mut relay, rounds, take received_event)
+    }
+    let mut delivered = 0u64
+    let mut gap = 0u64
+    for _ in 0u64 .. 8u64 {
+        let Some(part) = room_law_part(mut relay, rounds, mut watcher, None) else {
+            break
+        }
+        for (from, direct, data) in part.msgs {
+            if from != peer || direct || data != payload {
+                return Error(5u64)
+            }
+            delivered += 1u64
+        }
+        gap += int.widen(part.gap)
+    }
+    Ok((delivered, gap))
 }
 
 @test
@@ -1069,14 +1134,16 @@ fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
     let bounds = RoomBounds(peers: 300u32, state: STATE_MAX, message: MESSAGE_MAX)
     let membership_bytes = room_membership_charge(bounds, ROOM_ARGS_MAX)
     for invalid in[0u64, 18446744073709551615u64] {
-        let Error(field) = room_policy(RoomRelaySettings(room_msg_blocks: Some(invalid))) else {
+        let Error(field) = room_policy(RoomRelaySettings(room_msg_blocks: Some(invalid),
+            room_ring_bytes: None)) else {
             return Error(4u64)
         }
         if field != "place.room_msg_blocks" {
             return Error(4u64)
         }
     }
-    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(5))))
+    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(5),
+        room_ring_bytes: None)))
     let reserve = room_session_charge(membership_bytes, int.widen(MESSAGE_MAX), int.widen(
         MESSAGE_MAX), int.widen(LIVE_MAX), policy)
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(

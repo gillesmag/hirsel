@@ -1,0 +1,155 @@
+// RUNNER-SPEC Rooms, stated relay throughput: one sender to N watchers in one room.
+// Usage: room_throughput WATCHERS MESSAGE_BYTES COUNT MODE RING_BYTES
+//   MODE "check" decodes every Live frame and requires COUNT messages per watcher with
+//   gap 0; MODE "time" runs the same rounds without the client-side decode.
+// The relay runs its real round (one event, then a flush of every session) on this task,
+// and each owner drains and returns its filled Live buffer at once, as a writer that is
+// never blocked. Sender credit is room_msg_blocks = 64, so blocks never limit the burst of
+// eight; RING_BYTES is place.room_ring_bytes, which must hold that burst, and each burst is
+// delivered to every watcher before the next.
+const BURST: u64 = 8u64
+
+fn throughput_number(argv: Args, index: u64) -> u64 {
+    let Some(value) = args.get(argv, index) else {
+        fail("missing argument")
+    }
+    result.unwrap(int.parse(value))
+}
+
+fn throughput_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, relay_to: Sender[
+    RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent], grant: Grant,
+    sized: (RoomPolicy, u32)) -> RoomOwner {
+    let (policy, message) = sized
+    let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(rounds),
+        max_message: int.widen(message), live_limit: int.widen(LIVE_MAX), hooks: room_hooks)
+    let mut owner = result.unwrap(room_owner(take link, id, to_owner))
+    let check = fn(raw: Bytes) -> RoomCodecCheck {
+        ValidRoomValue
+    }
+    let req = RoomRequest(key: RoomKey(entry: 0u32, arg: list.new()), codec: RoomCodecs(
+        state: check, message: check), bounds: RoomBounds(peers: 2u32, state: STATE_MAX, message))
+    let caller = store.Caller(issuer: 2u8, subject: b"member")
+    result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
+    let mut grants = empty_room_grants()
+    grants.latest[0u64] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32,
+        publish_epoch: 0u32))
+    latest.publish(owner.grants, arc.new(take grants))
+    while let Ok(take received_event) = channel.try_receive(relay_in) {
+        room_relay_round(mut relay, rounds, take received_event)
+    }
+    take owner
+}
+
+// Each owner takes its filled buffers and hands them back; check mode decodes them first.
+// Returns (messages, gap) seen.
+fn throughput_take(mut owner: RoomOwner, check: bool) -> (u64, u64) {
+    room_owner_drain(mut owner)
+    let mut msgs = 0u64
+    let mut gap = 0u64
+    while let Some(take filled) = room_owner_live(mut owner) {
+        if check {
+            let formats: std.codec.Codec[Frame] = std.codec.of()
+            let Ok(Live(parts)) = std.codec.decode(formats, filled.data) else {
+                fail("undecodable Live frame")
+            }
+            for part in parts {
+                msgs += list.len(part.msgs)
+                gap += int.widen(part.gap)
+            }
+        }
+        let _ = channel.try_send(owner.link.relay, Back(owner.id, take filled))
+    }
+    (msgs, gap)
+}
+
+fn throughput_print(out: Stdout, mut line: String) -> () waits {
+    string.push(mut line, "\n")
+    result.unwrap(stdout.write(out, line))
+}
+
+pub fn room_throughput_main(argv: Args, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    let watchers = throughput_number(argv, 0u64)
+    let message: u32 = int.narrow(throughput_number(argv, 1u64))
+    let count = throughput_number(argv, 2u64)
+    let Some(mode) = args.get(argv, 3u64) else {
+        return Error(Exit(status: 2))
+    }
+    let check = mode == "check"
+    let ring = throughput_number(argv, 4u64)
+    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(64u64),
+        room_ring_bytes: Some(ring))))
+    let sessions = watchers + 1u64
+    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, sessions)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions *
+        policy.relay_tokens)
+    let (to_owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
+    let mut sender = throughput_desk(mut relay, rounds, RoomSession(low: 0u64, high: 0u64),
+        relay_to, relay_in, to_owner, Join, (policy, message))
+    let mut owners: List[RoomOwner] = list.with_capacity(watchers)
+    for i in 0u64 .. watchers {
+        let owner = throughput_desk(mut relay, rounds, RoomSession(low: i + 1u64, high: 0u64),
+            relay_to, relay_in, to_owner, Watch, (policy, message))
+        list.push(mut owners, take owner)
+    }
+    let _ = throughput_take(mut sender, false)
+    for i in 0u64 .. watchers {
+        let _ = throughput_take(mut owners[i], false)
+    }
+    while let Ok(take received_event) = channel.try_receive(relay_in) {
+        room_relay_round(mut relay, rounds, take received_event)
+    }
+    let width: u64 = int.widen(message)
+    let mut payload: Bytes = list.with_capacity(width)
+    std.codec.put_u32(int.narrow(width - 4u64), mut payload)
+    list.fill(mut payload, width - 4u64, 0x5au8)
+    let mut ready = string.from("READY")
+    throughput_print(out, mut ready)
+    let mut go: Bytes = list.with_capacity(1u64)
+    let _ = stdin.read(input, mut go, Never)
+    let mut relay_rounds = 0u64
+    let mut delivered = 0u64
+    let mut gap = 0u64
+    let mut sent = 0u64
+    // Each burst drains before the next: a round with no input means every buffer is
+    // back and the rings are flushed. The relay has no backpressure on a sender, so this
+    // closed loop is the rate it sustains without gap.
+    while sent < count {
+        room_owner_drain(mut sender)
+        for _ in 0u64 .. BURST {
+            if sent == count {
+                break
+            }
+            room_owner_send(mut sender, 0u32, None, payload) ?=> |_| Exit(status: 3)
+            sent += 1u64
+        }
+        loop {
+            let mut idle = true
+            while let Ok(take received_event) = channel.try_receive(relay_in) {
+                room_relay_round(mut relay, rounds, take received_event)
+                relay_rounds += 1u64
+                idle = false
+            }
+            if idle {
+                break
+            }
+            for i in 0u64 .. watchers {
+                let (msgs, lost) = throughput_take(mut owners[i], check)
+                delivered += msgs
+                gap += lost
+            }
+        }
+    }
+    let mut done = string.from("DONE ")
+    string.push_u64(mut done, relay_rounds)
+    throughput_print(out, mut done)
+    let mut sum = string.from("SUM ")
+    string.push_u64(mut sum, delivered)
+    string.push(mut sum, " ")
+    string.push_u64(mut sum, gap)
+    throughput_print(out, mut sum)
+    if check && (delivered != count * watchers || gap != 0u64) {
+        return Error(Exit(status: 1))
+    }
+    Ok(())
+}

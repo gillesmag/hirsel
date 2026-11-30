@@ -80,7 +80,7 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) ->
     }
     let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out,
         owner: channel.sender(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(
-        room_ring()), free: take free, seats: take seats, cursor: 0u64)
+        room_ring(link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64)
     let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
         marker: 0u8))) ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)

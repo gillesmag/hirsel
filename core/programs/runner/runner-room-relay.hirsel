@@ -1,6 +1,8 @@
 pub type RoomRelaySettings {
     /// Defaults to four message blocks per owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
     room_msg_blocks: Option[u64],
+    /// Defaults to 65536 bytes, the size of each session's receive ring shared by all its rooms. A value from 65536 to 1048576 bytes is allowed; the owner reserves the whole ring inside the session ceiling, so a larger ring is a per-session cost the operator chooses.
+    room_ring_bytes: Option[u64],
 }
 
 pub opaque type RoomPolicy: shareable + send {
@@ -8,6 +10,7 @@ pub opaque type RoomPolicy: shareable + send {
     blocks: u64,
     owner_tokens: u64,
     relay_tokens: u64,
+    ring_bytes: u64,
 }
 
 pub fn room_assigned(policy: RoomPolicy) -> bool {
@@ -26,8 +29,16 @@ pub fn room_policy(settings: RoomRelaySettings) -> Result[RoomPolicy, String] {
     if blocks == 0 || blocks > room_block_ceiling() {
         return Error("place.room_msg_blocks")
     }
-    Ok(RoomPolicy(assigned: !none(settings.room_msg_blocks), blocks, owner_tokens: 2u64 *
-        ROOMS_PER_SESSION + blocks + 3u64, relay_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 5u64))
+    let ring_bytes = match settings.room_ring_bytes {
+        Some(n) => n,
+        None => ROOM_RING_MIN
+    }
+    if ring_bytes < ROOM_RING_MIN || ring_bytes > ROOM_RING_MAX {
+        return Error("place.room_ring_bytes")
+    }
+    Ok(RoomPolicy(assigned: !none(settings.room_msg_blocks) || !none(settings.room_ring_bytes),
+        blocks, owner_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 3u64, relay_tokens: 2u64 *
+        ROOMS_PER_SESSION + blocks + 5u64, ring_bytes))
 }
 
 type RoomKey: key + send {

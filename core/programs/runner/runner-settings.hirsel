@@ -13,6 +13,7 @@ pub type Place {
     frame_bytes: Option[u64],
     stream_queue: Option[u64],
     room_msg_blocks: Option[u64],
+    room_ring_bytes: Option[u64],
     upkeep: Option[Upkeep],
     http: Option[Http],
     keyed: Option[Keyed],
@@ -68,7 +69,7 @@ pub type Refusal = Data(document: String, place: String, detail: std.data.Report
 pub opaque type BoundPlace: shareable + send {
     template_funds: runner.HttpAllowances,
     instance_funds: runner.HttpAllowances,
-    room: Option[(runner.RoomPolicy, Source)],
+    room: Option[(runner.RoomPolicy, Source, String)],
     upkeep: UpkeepPolicy,
     http: HttpPolicy,
     recovery_ns: u64,
@@ -277,7 +278,7 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     now_ns: u64) -> Result[BoundPlace, Refusal] {
     let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
         request_bytes: None, frame_bytes: None, stream_queue: None, room_msg_blocks: None,
-        upkeep: None, http: None, keyed: None, call_window: None)
+        room_ring_bytes: None, upkeep: None, http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => clone(empty),
@@ -330,17 +331,48 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
     let upkeep = resolve_upkeep(instance.upkeep, template.upkeep, document, place)?
-    let (blocks, source) = selected(instance.room_msg_blocks, template.room_msg_blocks, 0u64)
-    let room: Option[(runner.RoomPolicy, Source)] = if let Default = source {
-        None
-    } else {
-        Some((runner.room_policy(runner.RoomRelaySettings(room_msg_blocks: Some(
-            blocks))) ?=> |take key| Range(document: clone(document), place: clone(place), source,
-            key: take key, value: blocks, min: 1u64, max: runner.room_block_ceiling()), source))
-    }
+    let room = resolve_room((instance.room_msg_blocks, instance.room_ring_bytes), (
+        template.room_msg_blocks, template.room_ring_bytes), document, place)?
     Ok(BoundPlace(template_funds: funds_of(template), instance_funds: funds_of(instance), room,
         upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(
         first_tick), window, window_origin: Some(take origin)))
+}
+
+fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], Source) {
+    let (value, source) = selected(instance, template, 0u64)
+    if let Default = source {
+        return (None, source)
+    }
+    (Some(value), source)
+}
+
+// The room keys bind together: one policy, sourced from the Place instance when it
+// sets either key, and named by the first key set for duplicate and inapplicable refusals.
+fn resolve_room(instance: (Option[u64], Option[u64]), template: (Option[u64], Option[u64]),
+    document: String, place: String) -> Result[Option[(runner.RoomPolicy, Source, String)],
+    Refusal] {
+    let (blocks, block_source) = room_setting(instance.0, template.0)
+    let (ring, ring_source) = room_setting(instance.1, template.1)
+    let source = match (block_source, ring_source) {
+        (Default, Default) => return Ok(None),
+        (PlaceInstance, _) => PlaceInstance,
+        (_, PlaceInstance) => PlaceInstance,
+        _ => HostTemplate,
+    }
+    let named = if let Some(_) = blocks {
+        "place.room_msg_blocks"
+    } else {
+        "place.room_ring_bytes"
+    }
+    let policy = runner.room_policy(runner.RoomRelaySettings(room_msg_blocks: blocks,
+        room_ring_bytes: ring)) ?=> |take key| if key == "place.room_ring_bytes" {
+        Range(document: clone(document), place: clone(place), source: ring_source, key: take key,
+            value: option.unwrap(ring), min: runner.ROOM_RING_MIN, max: runner.ROOM_RING_MAX)
+    } else {
+        Range(document: clone(document), place: clone(place), source: block_source, key: take key,
+            value: option.unwrap(blocks), min: 1u64, max: runner.room_block_ceiling())
+    }
+    Ok(Some((policy, source, string.from(named))))
 }
 
 fn funds_of(place: Place) -> runner.HttpAllowances {
@@ -385,10 +417,10 @@ pub fn place_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -
 
 pub fn room_at_open(settings: BoundPlace, supplied: runner.RoomPolicy) -> Result[runner.RoomPolicy,
     runner.StartError] {
-    if let Some((policy, source)) = settings.room {
+    if let Some((policy, source, key)) = settings.room {
         if runner.room_assigned(supplied) {
             if let PlaceInstance = source {
-                return Error(DuplicateSetting("place.room_msg_blocks"))
+                return Error(DuplicateSetting(clone(key)))
             }
             return Ok(supplied)
         }
@@ -399,8 +431,8 @@ pub fn room_at_open(settings: BoundPlace, supplied: runner.RoomPolicy) -> Result
 
 pub fn http_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -> Result[
     runner.HttpAllowances, runner.StartError] {
-    if let Some(_) = settings.room {
-        return Error(InapplicableSetting("place.room_msg_blocks"))
+    if let Some((_, _, key)) = settings.room {
+        return Error(InapplicableSetting(clone(key)))
     }
     Ok(place_allowances(settings, supplied) ?=> DuplicateSetting)
 }

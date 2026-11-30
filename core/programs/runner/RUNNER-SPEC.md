@@ -25,7 +25,7 @@ allowance and Describe deadline. The table gives the remaining bounds used below
 | Message, write and close deadlines | 30 s, 30 s, 5 s |
 | `STATE_MAX`, `MESSAGE_MAX`, `LIVE_MAX` | 8,192 B, 32,768 B, 65,536 B |
 | `ROOM_ARGS_MAX`, `ROOMS_PER_SESSION` | 1,024 B, 8 memberships |
-| `ROOM_RING_BYTES` | 65,536 B |
+| [`place.room_ring_bytes`](../../../docs/operator-settings.md#place-room-ring-bytes) | 65,536 B (allowed 65,536 B–1 MiB) |
 | `n_granted`, `n_relay`, `n_service` | 0, 0, caller supplies `n_service` |
 | `typ`, `leeway_s`, `max_token`, `max_life_s` | None, 60 s, 8,192 B, 3,600 s |
 | `every_ms`, `stale_ms`, `fetch_ms` for remote keys | 300,000 ms, 7,200,000 ms, 10,000 ms |
@@ -563,9 +563,22 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
 - **Messages.**
   - **Message blocks.** Each session owner holds [`place.room_msg_blocks`](../../../docs/operator-settings.md#place-room-msg-blocks) message blocks of the place's largest message bound. A `Send` takes one. With none free, the `Send` is dropped and its sender's `lost` gains 1. The relay returns a block once it has copied the message.
   - **Targets.** The relay copies the message into each target's ring. A `Send` to the room reaches every other peer and every watcher. A `Send` to peer p reaches only the member whose id is p. Peer 0, and an id that is not a member, reach no one (law `direct_destination_survives_full_block`). The relay checks the sender's grant and each receiver's grant at the current round.
-  - **The ring.** Each session has one receive ring of `ROOM_RING_BYTES` bytes, shared by all its rooms. Each message in the ring is tagged with the receiver's admission. A message that does not fit adds 1 to that receiver's `gap`. A message tagged with an earlier admission of the receiver is dropped silently.
+  - **The ring.** Each session has one receive ring of [`place.room_ring_bytes`](../../../docs/operator-settings.md#place-room-ring-bytes) bytes, shared by all its rooms. The default is 65,536 B; a value outside 65,536 B to 1 MiB refuses the Place's settings, like `place.room_msg_blocks`. Each message in the ring is tagged with the receiver's admission. A message that does not fit adds 1 to that receiver's `gap`. A message tagged with an earlier admission of the receiver is dropped silently.
   - **Independent senders.** The relay takes one event per round from a FIFO sized for every admitted owner's tokens, then visits every session. A direct message queued behind N events reaches its recipient's free Live buffer within N + 1 rounds if the sender retains `Join`, both admissions stay valid and the recipient has no other pending data. Flooding a different recipient cannot consume that buffer or its ring space. A send to the same full ring counts toward that recipient's `gap` (law `independent_room_sender_progress`).
   - **The sender's `joined` first.** A message is delivered only once the receiver has been told the sender's id, in an earlier Part or in the same one. A message whose sender left before that is dropped, and the receiver's `gap` gains 1.
+  - **Measured throughput (not a guarantee).** `bench/runner/room_throughput.py` runs one sender to N watchers of one room on one relay task, with the owners returning each Live buffer at once and no socket writes. Each burst of eight messages reaches every watcher with `gap` 0 before the next. Sender credit is 64 blocks, so it never limits. Medians of 5 runs on an AMD Ryzen 9 5950X (shared host, load ~20), parent commit `4f006b36`:
+
+    | Watchers | Message | `place.room_ring_bytes` | Messages/s sent | Fan-out MB/s | Relay rounds/s | Rounds per message |
+    |---:|---:|---:|---:|---:|---:|---:|
+    | 1 | 1 KiB | 65,536 B | 118,306 | 121.1 | 162,670 | 1.38 |
+    | 8 | 1 KiB | 65,536 B | 15,436 | 126.4 | 61,817 | 4.00 |
+    | 64 | 1 KiB | 65,536 B | 542 | 35.6 | 13,561 | 25.00 |
+    | 1 | 16 KiB | 262,144 B | 17,644 | 289.1 | 26,466 | 1.50 |
+    | 8 | 16 KiB | 262,144 B | 2,177 | 285.4 | 10,894 | 5.00 |
+    | 64 | 16 KiB | 262,144 B | 228 | 238.8 | 7,517 | 33.00 |
+    | 100 | 16 KiB | 262,144 B | 119 | 195.7 | 6,093 | 51.00 |
+
+    Every round visits every session, and each watcher's returned buffer is a round, so the cost per message grows with the square of the watcher count. A burst of eight 16 KiB messages does not fit the default ring and needs `place.room_ring_bytes` of at least 131,264 B.
   - **Order.** Messages from one sender to one receiver arrive in send order. No other order holds: none across senders, and none between `Live` and `Batch`.
 - **Delivery under a full block.**
   - **Buffers.** Each session has two Live buffers, each of min(`LIVE_MAX`, `socket.max_frame`) bytes. When a buffer is free, the relay fills it with at most one Part per room that has something to send, round-robin over the session's rooms.
@@ -592,7 +605,7 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
   - **Vectors.** Law `frame_sizer_matches_vectors` pins the `Set`, `Send` and `Live` encodings against `core/programs/runner/frame-vectors.json`.
 - **Session charging (MEM-20, L15).**
   - **The owner.** A place with no room entries reserves zero owner or relay bytes for rooms. For a place that declares rooms, each owner task reserves:
-    - the desk with two Live buffers at min(`LIVE_MAX`, `socket.max_frame`) and its ring;
+    - the desk with two Live buffers at min(`LIVE_MAX`, `socket.max_frame`) and its ring of `place.room_ring_bytes`. A raised ring is a per-session cost the operator chose: a ring that does not fit `WIRE_SESSION_CEILING` refuses the start with `Exceeds(Bound("session peak",..))`;
     - [`place.room_msg_blocks`](../../../docs/operator-settings.md#place-room-msg-blocks) blocks at the largest declared message size;
     - one decode at the largest declared state or message size;
     - `ROOMS_PER_SESSION` times the largest membership charge of any declared room. Each charge uses that room's `arg_limit`, `state` and `peers`.

@@ -284,7 +284,7 @@ fn room_session_charge(per_sub: u64, message: u64, decode: u64, frame_limit: u64
     let live = option.unwrap(charge.boxed(bytes[RoomLiveBuffer])) + option.unwrap(charge.seq(1u64,
         frame_limit + 10u64)) + option.unwrap(charge.seq(bytes[RoomPartRange], ROOMS_PER_SESSION))
     let desk = option.unwrap(charge.boxed(bytes[RoomDesk])) + 2u64 * live + option.unwrap(
-        charge.seq(1u64, ROOM_RING_BYTES)) + 2u64 * option.unwrap(charge.seq(bytes[Box[
+        charge.seq(1u64, policy.ring_bytes)) + 2u64 * option.unwrap(charge.seq(bytes[Box[
         RoomLiveBuffer]], 2u64)) + option.unwrap(charge.seq(bytes[Option[Box[RoomSeat]]],
         ROOMS_PER_SESSION)) + option.unwrap(charge.channel(bytes[RoomOut], policy.owner_tokens)) +
         option.unwrap(charge.latest()) + option.unwrap(charge.counted(bytes[RoomGrantSet])) +
