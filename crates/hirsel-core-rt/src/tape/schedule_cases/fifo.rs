@@ -496,7 +496,7 @@ fn returnable_receives_rearm_on_the_recorded_turn() {
             let child = hirsel_core_spawn(context, 0, 0, input, transfer, layout::<*mut Run>(), 0);
             assert!(!child.task.is_null());
             for (index, mut value) in [31u64, 47].into_iter().enumerate() {
-                while (*run).entered <= index {
+                while (&raw const (*run).entered).read() <= index {
                     checkpoint();
                 }
                 assert_eq!(
