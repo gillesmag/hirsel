@@ -45,10 +45,31 @@ impl Arms {
     }
 }
 
+type Retire = unsafe fn(*const (), (u64, u64), u64, &Readies);
+
 pub struct Arm {
-    pub cell: *const (),
-    pub key: (u64, u64),
+    cell: *const (),
+    key: (u64, u64),
     pub token: u64,
+    retire: Retire,
+}
+
+impl Arm {
+    pub fn new(cell: *const (), key: (u64, u64), token: u64, retire: Retire) -> Self {
+        Self {
+            cell,
+            key,
+            token,
+            retire,
+        }
+    }
+
+    /// # Safety
+    /// The running task still owns this arm and pins the clock passed to `new`.
+    pub unsafe fn retire(self, readies: &Readies) {
+        // SAFETY: the clock owner supplied the operation when it armed the wait.
+        unsafe { (self.retire)(self.cell, self.key, self.token, readies) };
+    }
 }
 
 /// A provided clock pinned by a live run's capability registry, and the
@@ -74,8 +95,4 @@ unsafe extern "Rust" {
         readies: &Arc<Readies>,
         token: u64,
     ) -> Option<Arm>;
-    /// # Safety
-    /// The running task still owns the arm and pins this clock.
-    #[link_name = "hirsel_rt_channel_clock_retire"]
-    pub unsafe fn retire(arm: Arm, readies: &Readies);
 }

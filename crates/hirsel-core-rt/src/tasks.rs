@@ -488,7 +488,7 @@ impl Scheduler {
                         unreachable!()
                     };
                     self.parked.remove(arm.token);
-                    channel_clock::retire(arm, &self.readies);
+                    arm.retire(&self.readies);
                 }
                 _ => {}
             }

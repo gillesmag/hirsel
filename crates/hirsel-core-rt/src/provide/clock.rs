@@ -143,24 +143,24 @@ unsafe fn channel_clock_arm(
     } else {
         clock.channel_timers.insert(key, readies, token);
     }
-    Some(channel_clock::Arm {
-        cell: this.0,
+    Some(channel_clock::Arm::new(
+        this.0,
         key,
         token,
-    })
+        channel_clock_retire,
+    ))
 }
 
 /// # Safety
 /// The dispatcher retires the wait before releasing its clock registry.
-#[unsafe(export_name = "hirsel_rt_channel_clock_retire")]
 unsafe fn channel_clock_retire(
-    arm: channel_clock::Arm,
+    cell: *const (),
+    key: (u64, u64),
+    token: u64,
     readies: &hirsel_rt_kernel::readiness::Readies,
 ) {
-    let clock = unsafe { &*arm.cell.cast::<Mutex<ClockCell>>() };
-    lock(clock)
-        .channel_timers
-        .retire(arm.key, readies, arm.token);
+    let clock = unsafe { &*cell.cast::<Mutex<ClockCell>>() };
+    lock(clock).channel_timers.retire(key, readies, token);
 }
 
 /// The earliest arm registered on a provided clock.
