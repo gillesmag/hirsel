@@ -186,7 +186,8 @@ class BoardCompletion(unittest.TestCase):
             self.assertIn("store_rows", ran)
             self.assertIn("store_vm_rows", ran)
             self.assertNotIn("registry_rows", ran)
-            self.assertIn("its build failed", board.report["missing_reasons"]["Registry release"])
+            for goal in ("Registry release", "Registry dev"):
+                self.assertIn("its build failed", board.report["missing_reasons"][goal])
 
     def test_refused_row_does_not_hide_a_regression(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -420,6 +421,7 @@ class BoardCompletion(unittest.TestCase):
             current = deepcopy(baseline)
             candidates = {(row["goal"], row["row"]): row["samples"]["hirsel"] for row in current["rows"]}
             candidates["RTP", "parse/rewrite"].update(allocations_per_packet=0.000001, instructions_per_packet=102)
+            candidates["Registry dev", "cold"].update(peak_rss_kib=2 * 1024 * 1024 + 1)
             candidates["Registry release", "cold"].update(instructions=103, peak_rss_kib=105, seconds=99)
             candidates["Registry release", "edit"].update(peak_rss_kib=106, **{"work/compiled_parts": 99})
             candidates[board_counters.CHURN, board_counters.CHURN_ROW]["launcher_fds"] += 1
@@ -430,9 +432,20 @@ class BoardCompletion(unittest.TestCase):
             self.assertEqual({key for key, state in gates.items() if state == "fail"}, {
                 ("RTP", "parse/rewrite", "allocations_per_packet"),
                 ("Registry release", "cold", "instructions"), ("Registry release", "edit", "peak_rss_kib"),
+                ("Registry dev", "cold", "peak_rss_kib"),
                 (board_counters.CHURN, board_counters.CHURN_ROW, "launcher_fds"),
             })
             self.assertFalse(any(metric.startswith("work/") for _, _, metric in gates))
+            baseline["rows"] = [row for row in baseline["rows"] if row["goal"] != "Registry dev"]
+            with self.assertRaisesRegex(ValueError, "different workload"):
+                board_counters.compare(current, baseline)
+            baseline["expected_rows"] = [row for row in baseline["expected_rows"] if row["goal"] != "Registry dev"]
+            dev = [gate for gate in board_counters.compare(current, baseline) if gate["goal"] == "Registry dev"]
+            self.assertEqual(next(gate["status"] for gate in dev if gate["metric"] == "peak_rss_kib"), "fail")
+            for key in ("rows", "expected_rows"):
+                baseline[key] = [row for row in baseline[key] if row["goal"] != "Registry release"]
+            with self.assertRaisesRegex(ValueError, "different workload"):
+                board_counters.compare(current, baseline)
         density = json.loads(place_density.BASELINE.read_text())
         current = deepcopy(density)
         for rate, failed in ((0.1, False), (0.1001, True)):

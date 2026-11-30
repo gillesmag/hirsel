@@ -59,6 +59,9 @@ pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v5";
 const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x05\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
+mod plan;
+pub use plan::RetainedReach;
+use plan::{plan, plan_metered};
 mod results;
 use results::results;
 mod charge;
@@ -574,15 +577,7 @@ fn encode_with_orders<'m>(
             order.write_row(kind, row);
         }
     }
-    let mut slots: Vec<_> = order
-        .functions
-        .order
-        .iter()
-        .filter_map(|&row| {
-            (order.live_functions[row] && module.functions[row].body.is_none())
-                .then_some(Slot::External(FuncId(row as u32)))
-        })
-        .collect();
+    let mut slots: Vec<_> = order.external_functions().map(Slot::External).collect();
     slots.append(&mut order.slots);
     let mut bytes = BODY_MAGIC.to_vec();
     order.types.append(&mut bytes);
@@ -624,96 +619,6 @@ fn metered_closure_hash(
 ) -> DecodeResult<ContentHash> {
     let work = budget.scratch();
     Ok(module.closure_impl(ty, kind, Some(&work))?.hash)
-}
-
-fn plan(module: &Module, root: FuncId) -> ModuleOrder<'_> {
-    plan_metered(module, root, None)
-}
-
-fn plan_metered<'m>(
-    module: &'m Module,
-    root: FuncId,
-    meter: Option<&'m PlanMeter<'m>>,
-) -> ModuleOrder<'m> {
-    let mut order = ModuleOrder::metered(module, meter);
-    order.planning = true;
-    order.function(root.index());
-    let mut next = 0;
-    let mut layouts_walked = 0;
-    loop {
-        while let Some(&row) = order.functions.order.get(next) {
-            let body = module.functions[row]
-                .body
-                .as_ref()
-                .map(|body| BodyOrder::metered(body, meter));
-            write_function(&mut order, row, body);
-            next += 1;
-        }
-        let mut finalizers = Vec::new();
-        for &ty in &order.layouts.order[layouts_walked..] {
-            if let Some(f) = module.types[ty].finalizer
-                && !order.live_functions[f.0 as usize]
-                && reserve(meter, &mut finalizers, 1)
-                && let Some(hash) = planned_closure(module, TypeId(ty as u32), meter)
-            {
-                finalizers.push((hash, finalizers.len(), f));
-            }
-        }
-        layouts_walked = order.layouts.order.len();
-        if finalizers.is_empty() {
-            break;
-        }
-        finalizers.sort_unstable_by_key(|&(hash, order, _)| (hash, order));
-        for (_, _, f) in finalizers {
-            order.function(f.0 as usize);
-        }
-    }
-    let mut compact_types = Vec::new();
-    for ty in order
-        .functions
-        .order
-        .iter()
-        .filter_map(|&row| module.functions[row].body.as_ref())
-        .flat_map(|body| body.compact_roots.iter().map(|root| root.ty))
-    {
-        if reserve(meter, &mut compact_types, 1) {
-            compact_types.push(ty);
-        }
-    }
-    compact_types.sort_unstable();
-    compact_types.dedup();
-    let mut root_types = Vec::new();
-    for ty in compact_types {
-        if order
-            .types
-            .numbers
-            .by_row
-            .get(ty.index())
-            .copied()
-            .flatten()
-            .is_none()
-            && reserve(meter, &mut root_types, 1)
-            && let Some(hash) = planned_closure(module, ty, meter)
-        {
-            root_types.push((hash, ty));
-        }
-    }
-    root_types.sort_unstable();
-    for &(_, ty) in &root_types {
-        order.types.discover(ty.index(), meter);
-    }
-    for (_, ty) in root_types {
-        if let Some(meter) = meter {
-            meter.descend(|| order.write_row(GlobalRow::Type, ty.index()));
-        } else {
-            order.write_row(GlobalRow::Type, ty.index());
-        }
-    }
-    for &declaration in &order.declarations.order {
-        order.functions.number_metered(declaration, meter);
-    }
-    order.planning = false;
-    order
 }
 
 fn write_function<'m>(
@@ -948,7 +853,7 @@ pub fn decode(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<DecodedBody> {
     // slots, whose payers outlive it.
     let meter = PlanMeter::new(budget);
     let (canonical, live_functions, builtins, constant_slots) = {
-        let plan = plan_metered(&module, FuncId(0), Some(&meter));
+        let plan = plan_metered(&module, FuncId(0), Some(&meter), |_, _, _| {});
         let canonical = plan.canonical_locals
             && plan.functions.is_canonical(module.functions.len())
             && plan.types.numbers.is_canonical(module.types.len())

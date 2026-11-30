@@ -1,0 +1,106 @@
+use super::*;
+
+pub(super) const NESTED_FINALIZERS: &str = r#"core v1
+            type t0 = resource "Alpha" drop f1 { x: u64 }
+            type t1 = resource "Beta" drop f2 { x: u64 }
+            type t2 = own "Pair" codec f3 { a: t0, b: t1 }
+            type t3 = own "Codec[Pair]" { x: u64 }
+            sig g0 = (&take t2) -> ()
+            sig g1 = (ptr) -> ()
+            sig g2 = () -> () dest t3
+            inst n0 = app@1/main/dispose [] []
+            inst n1 = app@1/main/Alpha [] []
+            inst n2 = app@1/main/Beta [] []
+            inst n3 = app@1/main/maker [] []
+            fn f0 = n0 g0 {
+                addr a0 = v0 : t2
+            b0(v0: ptr):
+                address a0
+                drop a0 t2
+                return
+            }
+            fn f1 = n1 g1 extern
+            fn f2 = n2 g1 extern
+            fn f3 = n3 g2 {
+            b0(v0: ptr):
+                v1: u64 = const 7
+                return
+            }
+        "#;
+
+pub(super) fn assert_retained_reach(module: &Module, root: FuncId) {
+    fn block_ops(
+        module: &Module,
+        body: &Body,
+        block: &Block,
+    ) -> Vec<(std::mem::Discriminant<Inst>, Option<Identity>)> {
+        block
+            .insts
+            .get(&body.insts)
+            .unwrap()
+            .iter()
+            .map(|inst| {
+                let target = match inst {
+                    Inst::Call { call } => match body.calls[call.index()].callee {
+                        Callee::Direct(f) => Some(f),
+                        _ => None,
+                    },
+                    Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                        Some(*function)
+                    }
+                    _ => None,
+                };
+                (
+                    std::mem::discriminant(inst),
+                    target.map(|f| module.identity(module.functions[f.index()].instance)),
+                )
+            })
+            .collect()
+    }
+    let mut bodies = Vec::new();
+    let identity = |f: FuncId| module.identity(module.functions[f.index()].instance);
+    let reach = RetainedReach::visit(module, root, |f, body, blocks| {
+        bodies.push((
+            identity(f),
+            blocks
+                .iter()
+                .map(|&b| block_ops(module, body, &body.blocks[b]))
+                .collect::<Vec<_>>(),
+        ));
+    });
+    let (code, retained) = retain(module, root);
+    let retained_id = |f: FuncId| retained.identity(retained.functions[f.index()].instance);
+    let expected: Vec<_> = retained
+        .functions
+        .iter()
+        .filter_map(|f| {
+            let body = f.body.as_ref()?;
+            Some((
+                retained.identity(f.instance),
+                body.blocks
+                    .iter()
+                    .map(|b| block_ops(&retained, body, b))
+                    .collect::<Vec<_>>(),
+            ))
+        })
+        .collect();
+    assert_eq!(bodies, expected);
+    assert_eq!(
+        reach.external_functions().map(identity).collect::<Vec<_>>(),
+        code.slots
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::External(f) => Some(retained_id(*f)),
+                Slot::Builtin(_) => None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        reach.finalizers().map(identity).collect::<Vec<_>>(),
+        retained
+            .types
+            .iter()
+            .filter_map(|ty| ty.finalizer.map(|f| retained_id(FuncId(f.0))))
+            .collect::<Vec<_>>(),
+    );
+}

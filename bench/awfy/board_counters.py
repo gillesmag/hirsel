@@ -62,20 +62,21 @@ EXPECTED = {
     FSYNC_STORE: (f"{store_disk_bench.FSYNC_PROFILE}/{store_disk_bench.FSYNC_PHASE}/i0",),
     "Multicore S0": tuple(multicore.S0_SIZES),
     "Registry release": ("cold", "edit"),
+    "Registry dev": ("cold",),
     CHURN: (CHURN_ROW,),
 }
 # R5 commits for a fixed time, so its instructions are gated per commit (DONE reports the commit count).
 PER_COMMIT = "instructions_per_commit"
 # Absolute ceilings hold for every row, with or without a reference: 10 minutes of wall time for a Multicore
-# or Registry release row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Registry release peak RSS.
+# or Registry build row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Registry build peak RSS.
 CEILINGS = {"seconds": 600, INSTRUCTIONS: 1_000_000, "peak_rss_kib": 2 * 1024 * 1024}
 RELATIVE = (INSTRUCTIONS, "instructions", PER_COMMIT, "peak_rss_kib")
 # Reported and trended by the history detector, never gated here.
 TRENDED = ("wall_seconds", "kernel_instructions")
-NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and Registry release peak RSS at +5% over the "
+NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and Registry build peak RSS at +5% over the "
         "promoted baseline, or over the newest history value when no baseline has the row, packet allocations at "
         "zero, launcher and platform FDs and threads at their starting counts, and every row under its absolute "
-        "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Registry release peak RSS). Store phases run on "
+        "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Registry build peak RSS). Store phases run on "
         "tmpfs and also count cycles, cache misses and dTLB load misses as trends. The disk fsync row's wall time "
         "and kernel instructions and Registry build work are trends.")
 
@@ -92,7 +93,7 @@ def fields_for(goal, row, values):
         return TRENDED
     if goal == "Multicore S0":
         return ("instructions", "seconds")
-    if goal == "Registry release":
+    if goal in ("Registry dev", "Registry release"):
         return ("instructions", "peak_rss_kib", "seconds",
                 *sorted(name for name in values if name.startswith("work/")))
     return RESOURCES
@@ -147,9 +148,14 @@ def compare(report, baseline=None, history=None):
     current = [row for row in report["rows"] if row["goal"] in EXPECTED]
     if baseline is not None:
         prior = {(row["goal"], row["row"]): row for row in baseline["rows"] if row["goal"] in EXPECTED}
-        # An existing nightly baseline can acquire the whole tier on its next clean run.
-        if prior and (prior.keys() != {(goal, name) for goal, names in EXPECTED.items() for name in names}
-                      or baseline["counter_identity"] != report["counter_identity"]):
+        # Compare every counter the promoted run was required to collect. A new row
+        # starts with its absolute ceiling and any available history.
+        current_keys = {(goal, name) for goal, names in EXPECTED.items() for name in names}
+        required = {(row["goal"], row["row"]) for row in baseline["expected_rows"] if row["goal"] in EXPECTED}
+        previous_keys = current_keys - {("Registry dev", "cold")}
+        if (prior.keys() != required
+                or (prior and (required not in (previous_keys, current_keys)
+                               or baseline["counter_identity"] != report["counter_identity"]))):
             raise ValueError("nightly counter baseline has a different workload or host identity")
     gates = []
     for row in current:
@@ -334,7 +340,7 @@ def registry_closure(source):
     return sorted(names)
 
 
-def registry_phase(board, out, env, toolchain, phase, source, cold_parts=None):
+def registry_phase(board, out, env, toolchain, goal, phase, source, cold_parts=None):
     registry_env = env | LOW_MEMORY_ALLOCATOR | {"XDG_CACHE_HOME": str(out / "cache"),
                                                  "XDG_DATA_HOME": str(out / "xdg"), "HIRSEL_DAEMON": "off"}
     image = out / "registry"
@@ -342,7 +348,8 @@ def registry_phase(board, out, env, toolchain, phase, source, cold_parts=None):
     target = out / phase
     keys = out / "keys"
     # The shipping writer entry and grants (deploy/pkg/build.sh), with local key paths.
-    command = [toolchain / "hirsel", "build", source / REGISTRY, "--release", "--json",
+    command = [toolchain / "hirsel", "build", source / REGISTRY,
+               *(["--release"] if goal == "Registry release" else []), "--json",
                "--entry", "hirsel.ai/registry@1/main/static_main", "--set", "build.root_limit=4294967296",
                "--dir", out / "config", "--grant", "Compiler", "--grant", "Clock", "--grant", "Random",
                "--grant", "Tasks", "--grant", "Net=Listen 127.0.0.1/32 8111-8111;Connect 0.0.0.0/0 1-65535 public;"
@@ -369,14 +376,16 @@ def registry_phase(board, out, env, toolchain, phase, source, cold_parts=None):
               **{f"work/{key}": value for key, value in counts.items()}}
     if cold_parts is not None:
         values["work/edit_parts_pct_of_cold"] = 100 * parts / cold_parts
-    add(board, "Registry release", phase, values)
+    add(board, goal, phase, values)
     return parts
 
 
-def registry_rows(board, out, env, toolchain):
+def registry_rows(board, out, env, toolchain, goal):
     for directory in ("config", "keys"):
         (out / directory).mkdir(parents=True)
-    cold_parts = registry_phase(board, out, env, toolchain, "cold", ROOT)
+    cold_parts = registry_phase(board, out, env, toolchain, goal, "cold", ROOT)
+    if goal == "Registry dev":
+        return
     # The edit lands in a scratch copy of the package closure, never in the repository tree.
     scratch = out / "edit-source"
     closure = registry_closure(ROOT)
@@ -392,7 +401,7 @@ def registry_rows(board, out, env, toolchain):
         raise ValueError(f"Registry edit no longer matches: {old}")
     edited.write_text(before.replace(old, new))
     (out / "registry").unlink()
-    registry_phase(board, out, env, toolchain, "edit", scratch, cold_parts)
+    registry_phase(board, out, env, toolchain, goal, "edit", scratch, cold_parts)
 
 
 def churn_row(board, out, env, toolchain):
@@ -438,9 +447,10 @@ def collect(board, artifact_file, artifacts, toolchain):
     board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts,
                   budget=3600, goals=("Multicore S0",))
     if toolchain is None:
-        board.fail("Counter toolchain", "no //:hirsel-toolchain bundle: its build failed", ("Registry release", CHURN))
+        board.fail("Counter toolchain", "no //:hirsel-toolchain bundle: its build failed", ("Registry release", "Registry dev", CHURN))
     else:
-        board.attempt("Registry release counters", registry_rows, board, out / "registry", env, toolchain,
-                      budget=3600, goals=("Registry release",))
+        for goal, directory in (("Registry release", "registry"), ("Registry dev", "registry-dev")):
+            board.attempt(f"{goal} counters", registry_rows, board, out / directory, env, toolchain, goal,
+                          budget=3600, goals=(goal,))
         board.attempt("Place churn counters", churn_row, board, out / "place-churn", env, toolchain,
                       budget=1800, goals=(CHURN,))

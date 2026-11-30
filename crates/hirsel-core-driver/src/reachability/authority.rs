@@ -19,6 +19,38 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    fn from_blocks(
+        body: &hirsel_core_ir::Body,
+        blocks: &[usize],
+        identity: &mut impl FnMut(FuncId) -> Identity,
+        explicit: &mut BTreeSet<Identity>,
+    ) -> Self {
+        let mut node = Node::default();
+        for inst in blocks
+            .iter()
+            .flat_map(|&block| body.blocks[block].insts.get(&body.insts).unwrap())
+        {
+            let callee = match inst {
+                Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                    *function
+                }
+                Inst::Call { call } => match body.calls[call.index()].callee {
+                    Callee::Direct(f) => f,
+                    Callee::Indirect(_) | Callee::PackExport(_) => continue,
+                    Callee::Runtime(op) => {
+                        node.runtime(op);
+                        continue;
+                    }
+                },
+                _ => continue,
+            };
+            let target = identity(callee);
+            explicit.insert(target.clone());
+            node.children.insert(target);
+        }
+        node
+    }
+
     pub(crate) fn runtime(&mut self, op: RtOp) {
         let kinds: &[GrantKind] = match op {
             RtOp::Host(host) => {
@@ -384,42 +416,28 @@ pub(crate) struct Expansion {
 
 impl Expansion {
     fn new(id: &Identity, module: &Module, root: FuncId) -> Self {
-        // Retain the closure's local functions and implicit finalizers without
-        // specializing away branches for the build host.
-        let (code, module) = hirsel_core_ir::normal::retain(module, root);
-        let mut children = hirsel_core_materialize::children_for_slots(&module, &code.slots);
-        crate::working_sets::share_dev_closures(&mut children);
         let mut nodes = Graph::new();
         let mut explicit = BTreeSet::new();
-        for (index, fun) in module.functions.iter().enumerate() {
-            let Some(body) = &fun.body else { continue };
-            let mut node = Node::default();
-            for inst in &body.insts {
-                let callee = match inst {
-                    Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
-                        *function
-                    }
-                    Inst::Call { call } => match body.calls[call.index()].callee {
-                        Callee::Direct(f) => f,
-                        Callee::Indirect(_) | Callee::PackExport(_) => continue,
-                        Callee::Runtime(op) => {
-                            node.runtime(op);
-                            continue;
-                        }
-                    },
-                    _ => continue,
+        let mut identities = BTreeMap::new();
+        let mut identity = |function: FuncId| {
+            identities
+                .entry(function)
+                .or_insert_with(|| module.identity(module.functions[function.index()].instance))
+                .clone()
+        };
+        let reach =
+            hirsel_core_ir::normal::RetainedReach::visit(module, root, |function, body, blocks| {
+                let node = Node::from_blocks(body, blocks, &mut identity, &mut explicit);
+                let own = if function == root {
+                    id.clone()
+                } else {
+                    identity(function)
                 };
-                let target = module.identity(module.functions[callee.index()].instance);
-                explicit.insert(target.clone());
-                node.children.insert(target);
-            }
-            let own = if index == 0 {
-                id.clone()
-            } else {
-                module.identity(fun.instance)
-            };
-            nodes.insert(own, node);
-        }
+                nodes.insert(own, node);
+            });
+        let mut children =
+            hirsel_core_materialize::children_for_functions(module, reach.external_functions());
+        crate::working_sets::share_dev_closures(&mut children);
         let node = nodes.get_mut(id).unwrap();
         node.children.extend(
             children
@@ -427,11 +445,8 @@ impl Expansion {
                 .filter(|c| !explicit.contains(&c.identity))
                 .map(|c| c.identity.clone()),
         );
-        for ty in &module.types {
-            if let Some(f) = ty.finalizer {
-                node.children
-                    .insert(module.identity(module.functions[f.0 as usize].instance));
-            }
+        for f in reach.finalizers() {
+            node.children.insert(identity(f));
         }
         Self { nodes, children }
     }

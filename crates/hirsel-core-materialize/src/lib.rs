@@ -133,19 +133,28 @@ fn retained(module: &Module, function: FuncId, target: Target) -> Materialized {
 /// signature-only rows its calls, function references and layouts' finalizers reach.
 /// Closures are taken once per row of the module.
 pub fn children(module: &Module, root: FuncId) -> Vec<Child> {
-    let code = hirsel_core_ir::normal::encode(module, root);
-    children_for_slots(module, &code.slots)
+    let reach = hirsel_core_ir::normal::RetainedReach::visit(module, root, |_, _, _| {});
+    children_for_functions(module, reach.external_functions())
 }
 
 /// External instances of an already retained module, using its remapped slots.
 pub fn children_for_slots(module: &Module, slots: &[hirsel_core_ir::normal::Slot]) -> Vec<Child> {
-    let mut memo: HashMap<TypeId, Arc<Closure>> = HashMap::default();
-    slots
-        .iter()
-        .filter_map(|slot| match *slot {
+    children_for_functions(
+        module,
+        slots.iter().filter_map(|slot| match *slot {
             hirsel_core_ir::normal::Slot::External(f) => Some(f),
             hirsel_core_ir::normal::Slot::Builtin(_) => None,
-        })
+        }),
+    )
+}
+
+/// Resolve the normal form's live external functions in the producer module.
+pub fn children_for_functions(
+    module: &Module,
+    functions: impl Iterator<Item = FuncId>,
+) -> Vec<Child> {
+    let mut memo: HashMap<TypeId, Arc<Closure>> = HashMap::default();
+    functions
         .map(|f| {
             let instance = module.functions[f.index()].instance;
             let key = &module.instances[instance.index()];
@@ -170,12 +179,7 @@ pub fn children_for_slots(module: &Module, slots: &[hirsel_core_ir::normal::Slot
 /// Retained external functions, also used to continue reach diagnostics when
 /// materialization stopped before the complete instance graph was built.
 pub fn external_functions(module: &Module, root: FuncId) -> BTreeSet<FuncId> {
-    hirsel_core_ir::normal::encode(module, root)
-        .slots
-        .into_iter()
-        .filter_map(|slot| match slot {
-            hirsel_core_ir::normal::Slot::External(f) => Some(f),
-            hirsel_core_ir::normal::Slot::Builtin(_) => None,
-        })
+    hirsel_core_ir::normal::RetainedReach::visit(module, root, |_, _, _| {})
+        .external_functions()
         .collect()
 }

@@ -72,6 +72,9 @@ const PERMUTED: &str = "core v1
         }
     ";
 
+mod retained_reach;
+use retained_reach::{NESTED_FINALIZERS, assert_retained_reach};
+
 fn round_trip(encoded: &EncodedBody) -> Module {
     let decoded = decode(&encoded.bytes).unwrap();
     wf::module(&decoded).unwrap();
@@ -101,6 +104,9 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
         edge.args.start += 1;
     }
     wf::module(&b).unwrap();
+    assert_retained_reach(&a, FuncId(0));
+    assert_retained_reach(&b, FuncId(2));
+    assert_retained_reach(&checked(NESTED_FINALIZERS), FuncId(0));
     let a = encode(&a, FuncId(0));
     let b = encode(&b, FuncId(2));
     assert_eq!(a.bytes, b.bytes, "A5 canonical body bytes");
@@ -366,33 +372,7 @@ fn explicit_closure_tuples_preserve_published_identity() {
 
 #[test]
 fn retained_layouts_bind_finalizers_but_codec_metadata_does_not() {
-    let original = r#"core v1
-            type t0 = resource "Alpha" drop f1 { x: u64 }
-            type t1 = resource "Beta" drop f2 { x: u64 }
-            type t2 = own "Pair" codec f3 { a: t0, b: t1 }
-            type t3 = own "Codec[Pair]" { x: u64 }
-            sig g0 = (&take t2) -> ()
-            sig g1 = (ptr) -> ()
-            sig g2 = () -> () dest t3
-            inst n0 = app@1/main/dispose [] []
-            inst n1 = app@1/main/Alpha [] []
-            inst n2 = app@1/main/Beta [] []
-            inst n3 = app@1/main/maker [] []
-            fn f0 = n0 g0 {
-                addr a0 = v0 : t2
-            b0(v0: ptr):
-                address a0
-                drop a0 t2
-                return
-            }
-            fn f1 = n1 g1 extern
-            fn f2 = n2 g1 extern
-            fn f3 = n3 g2 {
-            b0(v0: ptr):
-                v1: u64 = const 7
-                return
-            }
-        "#;
+    let original = NESTED_FINALIZERS;
     let a = checked(original);
     let mut codec_edit = checked(&original.replace("const 7", "const 8"));
     codec_edit.functions[3].versioned = true;
