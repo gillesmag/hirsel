@@ -15,7 +15,7 @@ mod isolate;
 pub use isolate::{ISOLATE_CELL, ReservedPayer};
 mod refunds;
 use crate::mailbox::Mailbox;
-use refunds::{Inbox, Queue, Remote};
+use refunds::{Handover, Inbox, Queue, Remote};
 use std::{
     cell::{Cell, UnsafeCell},
     ptr::NonNull,
@@ -91,7 +91,7 @@ struct SlotState {
     next_pending: UnsafeCell<Option<NonNull<Slot>>>,
     /// The dirty slots this record leads, while it is a union-find root.
     queue: UnsafeCell<Queue>,
-    handover: Cell<Option<u64>>,
+    handover: Cell<Option<Handover>>,
     #[cfg(feature = "unit-check")]
     id: usize,
 }

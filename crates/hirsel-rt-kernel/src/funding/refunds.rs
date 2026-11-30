@@ -8,7 +8,7 @@
 //! the root is linked on one inbox, its live inbox. A root that changes inbox
 //! (`relink`) or a union (`unite`) therefore moves whole lists in O(1), and
 //! never walks another root's slots.
-use super::{Domain, Funding, Payer, Slot};
+use super::{Domain, Forest, Funding, Payer, Slot};
 use crate::mailbox::{Batch, Refund};
 use std::{
     cell::{Cell, UnsafeCell},
@@ -129,6 +129,19 @@ impl Inbox {
 }
 
 type Inboxes = HashMap<u64, Box<Inbox>, foldhash::fast::RandomState>;
+
+#[derive(Clone, Copy)]
+pub(super) struct Handover {
+    unused: u64,
+    settle: fn(&mut Forest, &mut Remote, Payer, u64),
+}
+
+fn settle_handover(forest: &mut Forest, remote: &mut Remote, payer: Payer, unused: u64) {
+    let original_parent = forest.record_mut(payer).parent.take().unwrap();
+    let (winner, loser) = forest.merge(payer, original_parent, unused);
+    remote.unite(winner.0, loser.0);
+    forest.release(payer);
+}
 
 pub(super) struct Remote {
     root_inbox: Option<NonNull<Inbox>>,
@@ -307,7 +320,10 @@ impl Remote {
 
     pub(super) fn enqueue_handover(&mut self, payer: Payer, unused: u64, root: Payer) {
         self.queue(payer, Some(root));
-        payer.slot().state().handover.set(Some(unused));
+        payer.slot().state().handover.set(Some(Handover {
+            unused,
+            settle: settle_handover,
+        }));
         self.notify(payer, Some(root));
     }
 
@@ -785,11 +801,8 @@ impl Funding {
             // pop cleared its intrusive link under the same domain mutex.
             let payer = Payer(slot);
             let slot = payer.slot();
-            if let Some(unused) = slot.state().handover.take() {
-                let original_parent = f.record_mut(payer).parent.take().unwrap();
-                let (winner, loser) = f.merge(payer, original_parent, unused);
-                remote.unite(winner.0, loser.0);
-                f.release(payer);
+            if let Some(handover) = slot.state().handover.take() {
+                (handover.settle)(f, remote, payer, handover.unused);
             }
             let bytes = slot.state().pending.swap(0, Ordering::Relaxed);
             let zeros = slot.state().pending_zeros.swap(0, Ordering::Relaxed);
