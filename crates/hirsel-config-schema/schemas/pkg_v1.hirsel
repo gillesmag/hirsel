@@ -1,4 +1,11 @@
+pub type ToolchainPin {
+    request: String,
+    release: String,
+    record_sha256: String,
+}
+
 pub type Package {
+    toolchain: Option[ToolchainPin],
     name: String,
     version: String,
     description: Option[String],
@@ -28,6 +35,7 @@ pub type DevPlace {
 }
 
 pub type Workspace {
+    toolchain: Option[ToolchainPin],
     dev: Option[Map[String, DevPlace]],
     members: List[String],
     charge: Option[Charge],

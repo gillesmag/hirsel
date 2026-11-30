@@ -515,7 +515,7 @@ fn read_owned<T: DeserializeOwned>(path: &Path) -> std::result::Result<T, String
     read_record(path, true).map_err(|_| format!("cannot validate {}", display_path(path)))
 }
 
-fn read_record<T: DeserializeOwned>(path: &Path, require_owner: bool) -> io::Result<T> {
+pub(crate) fn read_record<T: DeserializeOwned>(path: &Path, require_owner: bool) -> io::Result<T> {
     let fd = open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,

@@ -88,3 +88,18 @@ impl Memory {
         Ok(self)
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MemMode {
+    Exact,
+    Sampled,
+}
+
+impl MemMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::Sampled => "sampled",
+        }
+    }
+}

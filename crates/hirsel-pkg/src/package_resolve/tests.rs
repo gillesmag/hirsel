@@ -106,3 +106,39 @@ fn workspace_selection_refusal_names_declared_members() {
         assert_eq!(selected.selected().unwrap().name, "fixture.test/root");
     }
 }
+
+#[test]
+fn compiler_pin_preserves_package_content_and_lock() {
+    use crate::package_content::Root;
+    use crate::package_lock::{Lock, Mode};
+    use crate::package_resolve::Resolution;
+    use crate::package_store::PackageStore;
+    use crate::package_workspace::Workspace;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("demo.hirsel"), "").unwrap();
+    let expected_root = Root::of(
+        b"\x03\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
+    );
+    let expected_lock = "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n\n[[package]]\nid = \"fixture.test/demo@1\"\nversion = \"1.0.0\"\nsource = \"member:.\"\nedges = []\n";
+    for pin in [
+        "",
+        r#"toolchain: Some(ToolchainPin(request: "pre", release: "1.0.0-pre", record_sha256: "abababababababababababababababababababababababababababababababab")),"#,
+    ] {
+        std::fs::write(dir.path().join("hirsel.hcfg"), format!(
+            r#"pkg_v1.Package({pin} name: "fixture.test/demo", version: "1.0.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#,
+        )).unwrap();
+        let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
+        let id = workspace.member.clone().unwrap();
+        let mut res = Resolution::resolve(workspace, PackageStore::new(None), false).unwrap();
+        assert_eq!(res.member_root(&id).unwrap(), expected_root);
+        Lock::compare(&res, Mode::Update)
+            .unwrap()
+            .commit(&res.workspace)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("hirsel.lock")).unwrap(),
+            expected_lock
+        );
+    }
+}

@@ -47,6 +47,96 @@ ends without an image is a JSON-RPC error with the Fate as its data.
 Subscribing holds the query open and sends `notifications/resources/updated`
 for each later change, until unsubscribe. `notifications/cancelled` stops a
 running tool call without a reply. Closing stdin ends every open session.
+
+## Toolchain selection
+
+The public launcher at `$HIRSEL_HOME/bin/hirsel` selects a physical compiler
+before contacting a resident. The managed home defaults to `~/.hirsel`.
+Invoking a physical compiler directly runs that compiler. The launcher passes
+compiler and guest arguments to exec with their original boundaries and
+preserves the working directory, standard streams, signals and exit status.
+
+Selection uses the first available source in this order.
+
+1. A leading `+SPEC` in the first argument.
+2. `HIRSEL_TOOLCHAIN`.
+3. The nearest directory with a private override or an inline project pin.
+   A private override wins at the same directory. A nearer pin wins over an
+   ancestor's override.
+4. The exact user default.
+
+Discovery starts at the physical invocation directory. A leading `-C DIR`
+after any `+SPEC` changes both discovery and the compiler's working directory.
+The walk includes the nearest Git worktree root (including a linked worktree)
+and stops there. Elsewhere it includes the filesystem root. Compiler operands
+such as `check ../app` do not change discovery. Malformed or unavailable
+winners fail with their source. Guest arguments following a command's `--`
+are opaque.
+
+| Published selector | Decision |
+|---|---|
+| Exact SemVer, optionally prefixed by `v` | Select the named tag including prerelease and build metadata. Exact lookup bypasses channels. |
+| `MAJOR.MINOR` | Highest qualified stable patch in that series. Each numeric component has its canonical decimal spelling. An empty series fails. |
+| `stable` | Highest qualified release without a prerelease suffix. An empty stable channel fails. |
+| `pre` | Highest qualified prerelease, even after a newer stable release. |
+| `commit:<oid>` | One qualified release for that full lowercase Git commit ID. An unpublished or ambiguous commit requires an explicit local build or an exact tag, respectively. |
+
+The publisher orders versions by SemVer precedence, breaking equal precedence
+by bytewise canonical tag. Bootstrap chooses stable when available and latest
+qualified before the first stable. `upgrade --prerelease` selects latest
+including stable. A project's moving request advances only on an explicit
+pin update. The committed tag and payload digest control each invocation.
+The selectors in the table are exhaustive.
+
+An explicit local path in the first argument or environment must be absolute.
+A product directory supplies its physical `hirsel` and registration. A bare
+executable runs in place and may lack registered products. A missing or
+non-executable path, a recursive launcher or a mismatched expected commit
+fails. An unpublished commit can use a private product override with
+`--expect-commit OID`. The local build record binds the commit and executable
+digest. A bare executable cannot attest a commit. Private overrides bind the
+canonical checkout path and its opened directory identity. Replacing the
+directory invalidates the binding. `HIRSEL_TOOLCHAIN=record:<64-lowercase-hex>`
+selects an authenticated exact decision by payload digest.
+
+The release record binds the canonical tag, full source commit and a table
+of compiler hosts. Sam holds the offline release root. Its first grant
+authorizes the signer for `v0.4.2-pre`. A second grant is planned for a
+host-held signer whose private key stays outside CI. The manager verifies
+records against its accepted [release grants](release-statements.md#release-authority).
+A signed pointer binds a floating selector to an
+exact tag and payload digest. The selected host row binds the archive size,
+filename, SHA-256 and available compilation targets. Missing hosts and targets
+fail on the selected release. Archive and compiler identity may differ by
+host. The physical generation is
+`$HIRSEL_HOME/toolchains/<canonical-tag>/<host>/<archive-sha256>/`.
+
+A warm pin uses authenticated local bytes. A cold pin may fetch its exact
+record and host archive under `--locked`. A compiler-owned `--frozen` or
+`HIRSEL_OFFLINE=1` forbids all transport, including discovery, DNS, freshness
+checks and self-update. An unknown argument boundary also forbids transport.
+A frozen miss names the requested release, host and preinstallation command.
+
+| Manager command | Effect |
+|---|---|
+| `hirsel toolchain install SPEC` | Verify and publish a generation alongside the default. |
+| `hirsel toolchain default SPEC` | Set the user default to a verified exact decision. |
+| `hirsel toolchain pin SPEC` | Resolve once and atomically write the inline pin on the owning manifest. |
+| `hirsel toolchain pin --update` | Refresh the saved request, report the difference and refuse a concurrent edit. |
+| `hirsel toolchain show [--json]` | Read the effective source, requested spec, tag, commit, record digest, host, archive digest, physical root, selection kind and launcher version locally. Unknown facts are null. Report a missing generation without a download. |
+| `hirsel toolchain list` | List installed generations. |
+| `hirsel toolchain override set PATH [--expect-commit OID]` and `override unset` | Bind or unbind the invocation directory in the user's manager state. |
+| `hirsel toolchain keep` and `unkeep` | Retain or release the effective generation for physical-path consumers. |
+| `hirsel toolchain gc [--dry-run]` | Report candidates and retention reasons or reclaim eligible generations. |
+| `hirsel toolchain self-update` | Verify and replace a manager-owned launcher. Externally managed launchers remain under their installer's ownership. |
+
+Manager reads use the CLI finite JSON envelope. Invalid requests exit 2,
+integrity and availability-of-release refusals exit 1, and retryable busy,
+transport or filesystem failures exit 75. The standalone `hirsel upgrade`
+operation targets the user default, including inside a pinned project.
+Its check, dry-run and explicit downgrade semantics apply to that default.
+A project update uses the pin command. [Inline pin](hcfg.md#project-toolchain)
+
 ## Toolchain version and upgrade
 
 `hirsel --version` prints the compiler version, compiler identity, documentation

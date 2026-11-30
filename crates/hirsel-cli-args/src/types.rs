@@ -12,6 +12,7 @@ pub(crate) enum ReadContract {
     Help,
     Version,
     Upgrade,
+    ToolchainRead,
     PackageEdit,
     Deploy,
     Decision,
@@ -56,6 +57,7 @@ pub enum Invocation {
     Help(Request<HelpOption>),
     Version(Request<VersionOption>),
     Upgrade(Request<UpgradeOption>),
+    Toolchain(Request<ToolchainOption>),
     ConfigExport(Request<ConfigExportOption>),
     ConfigVectorPackage(Request<NoOption>),
     ComputeParity(Request<ComputeParityOption>),
@@ -169,7 +171,10 @@ pub(super) enum Kind<T> {
     Value(&'static str, fn(String) -> T),
     Help,
     OptionalWait(fn(Option<std::time::Duration>) -> T),
-    OptionalMem(&'static str, fn(hirsel_prof::MemMode) -> T),
+    OptionalMem(
+        &'static str,
+        fn(hirsel_core_ids::prof_settings::MemMode) -> T,
+    ),
     RefuseMem,
 }
 

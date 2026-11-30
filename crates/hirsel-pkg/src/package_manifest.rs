@@ -162,6 +162,7 @@ pub struct Workspace {
 pub type Selections = BTreeMap<Id, (Root, Option<SourceLocation>)>;
 
 pub struct Manifest {
+    pub toolchain: Option<cfg::ToolchainPin>,
     pub selections: Option<Selections>,
     pub package: Option<Package>,
     pub workspace: Option<Workspace>,
@@ -219,6 +220,15 @@ impl Manifest {
                     if root
                         .root_package
                         .as_ref()
+                        .is_some_and(|p| p.toolchain.is_some())
+                    {
+                        return Err(
+                            "root_package.toolchain: declare toolchain on the workspace".into()
+                        );
+                    }
+                    if root
+                        .root_package
+                        .as_ref()
                         .is_some_and(|p| p.selections.is_some())
                     {
                         return Err(
@@ -242,6 +252,7 @@ impl Manifest {
                         None => None,
                     };
                     Ok(Self {
+                        toolchain: root.toolchain,
                         workspace: Some(Workspace {
                             dev: root.dev,
                             members: root.members,
@@ -259,6 +270,7 @@ impl Manifest {
                     let mut pkg =
                         cfg::Package::from_value(&document.value).expect("package schema");
                     Ok(Self {
+                        toolchain: pkg.toolchain.take(),
                         selections: pkg.selections.take().map(selections).transpose()?,
                         package: Some(Self::package(pkg)?),
                         workspace: None,

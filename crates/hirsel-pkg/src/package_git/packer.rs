@@ -377,6 +377,12 @@ impl Graph<'_> {
                     .manifest_bytes(&dir)?
                     .ok_or_else(|| format!("{}: does not exist", manifest_path.display()))?;
                 let manifest = Manifest::parse(&bytes, &manifest_path)?;
+                if manifest.toolchain.is_some() {
+                    return Err(format!(
+                        "{}: toolchain belongs on the workspace manifest",
+                        manifest_path.display()
+                    ));
+                }
                 if manifest.selections.is_some() {
                     return Err(format!(
                         "{}: selections: only the workspace root's manifest selects",

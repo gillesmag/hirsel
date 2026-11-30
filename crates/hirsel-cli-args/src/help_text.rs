@@ -135,6 +135,9 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 true,
             ),
             ReadContract::Version => ("none", "local", "installation identity observed", false),
+            ReadContract::ToolchainRead => {
+                ("toolchain", "local", "effective selection observed", false)
+            }
             ReadContract::Upgrade => (
                 "toolchain",
                 "local",

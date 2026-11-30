@@ -90,6 +90,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 | `tests` | `Option[Tests]` | [Test configuration](#tests). |
 | `foreign` | `Option[Map[String, ForeignModule]]` | Module path to [foreign module configuration](#foreign-modules). |
 | `selections` | `Option[Map[String, Selection]]` | [Published-root selections](#selections), allowed here only when this package is the workspace root. |
+| `toolchain` | `Option[ToolchainPin]` | [Compiler selection](#project-toolchain) for a standalone package. |
 
 ### Workspace fields
 
@@ -103,6 +104,7 @@ The [`Workspace` schema][pkg-schema] declares the following fields.
 | `dependencies` | `Option[Map[String, Dependency]]` | Explicit bindings available to members through `Inherit`. |
 | `root_package` | `Option[Package]` | The package in the root directory. Put its selections on the surrounding `Workspace`. |
 | `selections` | `Option[Map[String, Selection]]` | [Published-root selections](#selections) for the workspace closure. |
+| `toolchain` | `Option[ToolchainPin]` | [Compiler selection](#project-toolchain) for this workspace. |
 
 The loader refuses a repeated member path, `.`, parent traversal, and other
 invalid member paths. It also refuses a workspace that tries to inherit its own
@@ -292,6 +294,45 @@ identities, and settings. Passing schema decoding alone does not validate
 a project. For instance, `sources: []` has the right type but the loader
 refuses a package with no source files. [Package diagnostics](packages.md#9-diagnostics)
 list the refusals from manifest validation and resolution. [Manifest validation][manifest-loader].
+
+## Project toolchain
+
+The optional `toolchain: Option[ToolchainPin]` field belongs to the top-level
+`pkg_v1.Package` of a standalone package or to the owning `pkg_v1.Workspace`.
+Omission and `None` both mean the manifest supplies no pin. A workspace member
+or an embedded `root_package` that declares its own pin is refused. The
+package loader enforces ownership when resolving or packing the workspace.
+
+```hcfg
+pkg_v1.Workspace(
+    members: ["app"],
+    toolchain: Some(ToolchainPin(
+        request: "pre",
+        release: "1.0.0-pre.2",
+        record_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    )),
+)
+```
+
+The example digest illustrates the spelling. The three strings record one
+decision. `request` is a published selector as defined in the CLI specification.
+`release` is its exact SemVer without a leading `v`. `record_sha256` is the
+64-digit lowercase hexadecimal SHA-256 of the signed record's original payload
+bytes. Every host uses this same pin. A commit request also binds the full
+source commit. The reader refuses a malformed or contradictory decision.
+Local paths and private overrides belong in user-owned state.
+
+The launcher parses bounded HCFG literal syntax, selects the package or
+workspace nominal root, and decodes only its top-level `toolchain` field.
+Other fields may use later labels, types and constructors. A duplicate
+`toolchain`, invalid literal or exceeded reader limit fails discovery.
+The selected compiler validates the complete project. The launcher refuses
+a pinned release older than the first compiler supporting this field and
+names the release and minimum in its diagnostic.
+
+The pin selects an executable. It contributes no bytes to package content
+or to the derivation of `hirsel.lock`. Package inputs and published bindings
+continue to use the package specification. [Package identity](packages.md)
 
 ## Other HCFG documents
 

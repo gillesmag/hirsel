@@ -2,6 +2,9 @@
 use super::{Flag, Switch, Value};
 
 flags! {
+    PinUpdate ["--update"] => "Resolve the pin's saved request again.";
+    ExpectCommit ["--expect-commit"] "OID" => "Check the local product's recorded source commit.";
+    GcDryRun ["--dry-run"] => "Show generation collection candidates and retention reasons.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
     Create ["--create"] "SPEC" => "Create a group from a host_v1.Group document if its observed name is absent.";

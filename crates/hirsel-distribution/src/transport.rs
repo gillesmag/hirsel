@@ -81,21 +81,30 @@ impl ReleaseSource {
 
     pub fn resolve(&self, channel: &Channel, target: &str) -> Result<Plan> {
         supported_host(target)?;
-        let (selected, sums_digest) = match channel {
-            Channel::Exact(tag) => (tag.clone(), None),
-            _ => {
-                let url = self.catalog.ok_or_else(|| {
-                    Failure::input(
-                        "version",
-                        "an alternative asset base requires an exact version",
-                    )
-                })?;
-                let (body, length) = self.get(url, "release channels")?;
-                let bytes = metadata(body, length, CATALOG_LIMIT, "release channels")?;
-                let Pointer { tag, sums_sha256 } = Catalog::select(&bytes, channel)?;
-                (tag, Some(sums_sha256))
-            }
-        };
+        let mut catalog = None;
+        let (selected, sums_digest) = channel
+            .resolve(
+                |tag| Ok((tag.clone(), None)),
+                |name| {
+                    if catalog.is_none() {
+                        let url = self.catalog.ok_or_else(|| {
+                            Failure::input(
+                                "version",
+                                "an alternative asset base requires an exact version",
+                            )
+                        })?;
+                        let (body, length) = self.get(url, "release channels")?;
+                        let bytes = metadata(body, length, CATALOG_LIMIT, "release channels")?;
+                        catalog = Some(Catalog::decode(&bytes)?);
+                    }
+                    Ok(catalog
+                        .as_mut()
+                        .unwrap()
+                        .take(name)
+                        .map(|Pointer { tag, sums_sha256 }| (tag, Some(sums_sha256))))
+                },
+            )?
+            .ok_or_else(|| Failure::new(Code::ReleaseMissing, "the release channel is empty"))?;
         let asset = selected.asset(target);
         let tag = selected.canonical();
         let (body, length) = self.asset(&tag, "SHA256SUMS")?;

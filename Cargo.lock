@@ -1029,7 +1029,6 @@ version = "0.1.0"
 dependencies = [
  "hirsel-core-ids",
  "hirsel-guard",
- "hirsel-prof",
  "serde",
  "serde_json",
 ]
@@ -1420,6 +1419,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "flate2",
+ "hirsel-cli-args",
+ "hirsel-config-schema",
  "hirsel-guard",
  "hirsel-http",
  "ring",

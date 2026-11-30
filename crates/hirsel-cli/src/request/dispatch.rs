@@ -126,6 +126,11 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Upgrade(request) => conclude(Outcome::Exit(
             crate::operator_cli::upgrade::upgrade(request),
         )),
+        Invocation::Toolchain(request) => conclude(Outcome::Exit(operator_cli::finite::invalid(
+            request.command.name,
+            "invoke the public hirsel launcher to manage toolchains".into(),
+            json,
+        ))),
         Invocation::SettingsDescribe(request) => {
             match request.positional.as_deref() {
                 None => {

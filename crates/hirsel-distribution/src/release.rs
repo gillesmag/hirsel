@@ -124,6 +124,26 @@ pub enum Channel {
 }
 
 impl Channel {
+    /// Resolve the bootstrap policy once for either catalog transport. Exact
+    /// requests bypass pointers. A missing stable may use latest, whereas a
+    /// failed stable lookup propagates its failure.
+    pub(crate) fn resolve<T>(
+        &self,
+        exact: impl FnOnce(&Tag) -> Result<T>,
+        mut pointer: impl FnMut(&str) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        match self {
+            Self::Exact(tag) => return exact(tag).map(Some),
+            Self::Default => {
+                if let Some(stable) = pointer("stable")? {
+                    return Ok(Some(stable));
+                }
+            }
+            Self::Prerelease => {}
+        }
+        pointer("latest")
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Default => "default",
@@ -158,7 +178,7 @@ fn nullable_pointer<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Catalog {
-    pub(crate) fn select(bytes: &[u8], channel: &Channel) -> Result<Pointer> {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
         let catalog: Self = serde_json::from_slice(bytes)
             .map_err(|_| Failure::integrity("malformed release channels JSON"))?;
         if catalog.v != 1 {
@@ -182,12 +202,15 @@ impl Catalog {
                 "inconsistent stable and latest release channels",
             ));
         }
-        let chosen = if matches!(channel, Channel::Default) {
-            catalog.stable.or(catalog.latest)
-        } else {
-            catalog.latest
-        };
-        chosen.ok_or_else(|| Failure::new(Code::ReleaseMissing, "the release channel is empty"))
+        Ok(catalog)
+    }
+
+    pub(crate) fn take(&mut self, channel: &str) -> Option<Pointer> {
+        match channel {
+            "stable" => self.stable.take(),
+            "latest" => self.latest.take(),
+            _ => unreachable!(),
+        }
     }
 }
 

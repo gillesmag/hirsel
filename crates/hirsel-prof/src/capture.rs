@@ -34,20 +34,7 @@ pub struct CaptureOptions<'a> {
     pub stack_bytes: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MemMode {
-    Exact,
-    Sampled,
-}
-
-impl MemMode {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Exact => "exact",
-            Self::Sampled => "sampled",
-        }
-    }
-}
+pub use hirsel_core_ids::prof_settings::MemMode;
 
 #[derive(Clone, Copy)]
 pub struct ObservationOptions<'a> {

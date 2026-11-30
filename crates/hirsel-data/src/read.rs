@@ -85,7 +85,21 @@ fn semantic<'s, const EDIT: bool>(
         return Err(error(ErrorKind::Limit("nodes"), root.span()));
     }
     let mut kids = root.kids();
-    let head = kids.next().unwrap();
+    let schema = nominal(kids.next().unwrap(), roots)?;
+    selected(schema);
+    let mut reader = Reader::<EDIT> {
+        schema,
+        limits,
+        pay,
+    };
+    let Body::Record(fields) = &schema.types[0].body else {
+        unreachable!()
+    };
+    let (value, index) = reader.record(root, kids, fields, 1)?;
+    Ok((schema, value, index))
+}
+
+fn nominal<'s>(head: Site<'_>, roots: &[&'s Descriptor]) -> Result<&'s Descriptor> {
     let mut words = head.words();
     let module = words.next().unwrap();
     let name = words.nth(1).unwrap();
@@ -100,17 +114,62 @@ fn semantic<'s, const EDIT: bool>(
     if accepted.any(|s| s.digest() != schema.digest()) {
         return Err(head.error("ambiguous schema digest"));
     }
-    selected(schema);
-    let mut reader = Reader::<EDIT> {
-        schema,
-        limits,
-        pay,
+    Ok(schema)
+}
+
+/// Decode one named root field. Sibling values need only satisfy the bounded
+/// literal grammar, even when their labels or constructors postdate this reader.
+pub fn project_field<'s>(
+    bytes: &[u8],
+    roots: &[&'s Descriptor],
+    name: Option<&str>,
+    limits: Limits,
+) -> Result<(&'s Descriptor, Option<Value>)> {
+    if bytes.len() > limits.input_bytes {
+        return Err(error(ErrorKind::Limit("input bytes"), Span::default()));
+    }
+    let parsed = parse_data(bytes).map_err(parse_error)?;
+    let item = parsed.item();
+    let root = Site(item, item.root);
+    if item.tree.nodes.len() > limits.nodes {
+        return Err(error(ErrorKind::Limit("nodes"), root.span()));
+    }
+    let mut kids = root.kids();
+    let schema = nominal(kids.next().unwrap(), roots)?;
+    let Some(name) = name else {
+        return Ok((schema, None));
     };
     let Body::Record(fields) = &schema.types[0].body else {
         unreachable!()
     };
-    let (value, index) = reader.record(root, kids, fields, 1)?;
-    Ok((schema, value, index))
+    let field = fields
+        .iter()
+        .find(|f| f.name == name)
+        .ok_or_else(|| root.error("unknown projection field"))?;
+    let mut reader = Reader::<false> {
+        schema,
+        limits,
+        pay: &mut |_| Ok(()),
+    };
+    reader.length(kids.len(), root)?;
+    let mut value = None;
+    for arg in kids {
+        if arg.kind() != NodeKind::LabelledArgument {
+            return Err(arg.error("expected a labelled field"));
+        }
+        if arg.token() == Some(name) {
+            if value.is_some() {
+                return Err(arg.error("duplicate field"));
+            }
+            value = Some(
+                reader
+                    .check(arg.kids().next().unwrap(), &field.shape, 2)?
+                    .0
+                    .projection(),
+            );
+        }
+    }
+    Ok((schema, value))
 }
 struct Reader<'s, 'a, const EDIT: bool> {
     pay: &'a mut dyn FnMut(u64) -> Result<()>,

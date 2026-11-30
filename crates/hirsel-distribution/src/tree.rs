@@ -26,6 +26,8 @@ const SMOKE_OUTPUT: u64 = 64 * 1024;
 #[derive(Deserialize)]
 struct Registration {
     #[serde(default)]
+    version: u32,
+    #[serde(default)]
     products: BTreeMap<String, PathBuf>,
     #[serde(default)]
     runtimes: Vec<RuntimeRow>,
@@ -38,6 +40,38 @@ struct Registration {
 #[derive(Deserialize)]
 struct RuntimeRow {
     path: PathBuf,
+}
+
+/// The selected compiler interprets its own registration version. A directory
+/// must actually contain registered products to serve as a local product root.
+pub(crate) fn local_product(root: &Path) -> Result<()> {
+    let registration: Registration =
+        crate::install::read_record(&root.join("hirsel-core-toolchain.json"), false)
+            .map_err(|e| Failure::filesystem("read local product registration", e))?;
+    if registration.version == 0 || registration.products.is_empty() {
+        return Err(Failure::input(
+            "toolchain",
+            format!("{} has no registered products", root.display()),
+        ));
+    }
+    for path in registration.products.values() {
+        if path.as_os_str().is_empty()
+            || !path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+            || !root.join(path).is_dir()
+        {
+            return Err(Failure::input(
+                "toolchain",
+                format!(
+                    "{} has an invalid registered product {}",
+                    root.display(),
+                    path.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Check the release format's required members, registration containment and
@@ -225,15 +259,11 @@ fn walk(
                     out.push((path, None));
                     continue;
                 }
-                let mut hash = Sha256::new();
-                let bytes = io::copy(
-                    &mut File::from(fd).take(limits.member + 1),
-                    &mut HashWriter(&mut hash),
-                )
-                .map_err(fsx::io_failure("hash generation file"))?;
-                (bytes == stat.st_size as u64).then(|| MemberKind::File {
+                let (bytes, sha256) = hash_reader(&mut File::from(fd).take(limits.member + 1))
+                    .map_err(fsx::io_failure("hash generation file"))?;
+                (bytes == stat.st_size as u64).then_some(MemberKind::File {
                     executable: stat.st_mode as u32 & 0o111,
-                    sha256: Digest::finish(hash),
+                    sha256,
                     group_other_write,
                 })
             }
@@ -285,6 +315,12 @@ pub(crate) fn inventory_differences(
     differences.extend(expected.into_keys().map(Path::to_owned));
     differences.sort();
     Ok(differences)
+}
+
+pub(crate) fn hash_reader(reader: &mut impl Read) -> io::Result<(u64, Digest)> {
+    let mut hash = Sha256::new();
+    let bytes = io::copy(reader, &mut HashWriter(&mut hash))?;
+    Ok((bytes, Digest::finish(hash)))
 }
 
 pub(crate) struct HashWriter<'a>(pub(crate) &'a mut Sha256);

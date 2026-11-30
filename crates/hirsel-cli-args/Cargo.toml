@@ -8,7 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 hirsel-core-ids = { path = "../hirsel-core-ids" }
-hirsel-prof = { path = "../hirsel-prof" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

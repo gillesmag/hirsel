@@ -1,0 +1,11 @@
+[
+  {"bug":"a newer default replaces a pinned prerelease","cwd":"nested","argv":["check","."],"winner":"project"},
+  {"bug":"an outer private override shadows a nested project","cwd":"nested","override_at":".","argv":["run","--","--frozen","+stable","-C",".."],"winner":"project"},
+  {"bug":"the pin shadows a private override in the same directory","cwd":"nested","override_at":"nested","argv":["run"],"winner":"override"},
+  {"bug":"a replaced checkout inherits its former owner's binding","cwd":"nested","override_at":"nested","stale":true,"argv":["run"],"winner":"project"},
+  {"bug":"the environment replaces the first-argument selector","cwd":".","argv":["+v2.1.0","-C","nested","check",".."],"env":"pre","winner":"argument"},
+  {"bug":"a compiler path operand changes the project selection","cwd":".","argv":["check","nested"],"winner":"default"},
+  {"bug":"the project pin shadows an environment override","cwd":"nested","argv":["check","."],"env":"stable","winner":"environment"},
+  {"bug":"a compiler-owned frozen option permits discovery transport","cwd":"nested","argv":["run","--frozen","--","x"],"offline":true,"winner":"project"},
+  {"bug":"an unknown compiler boundary permits discovery transport","cwd":"nested","argv":["future-compiler-verb"],"offline":true,"winner":"project"}
+]

@@ -92,8 +92,8 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                             "sampled".to_owned()
                         };
                         parse(match value.as_str() {
-                            "exact" => hirsel_prof::MemMode::Exact,
-                            "sampled" => hirsel_prof::MemMode::Sampled,
+                            "exact" => hirsel_core_ids::prof_settings::MemMode::Exact,
+                            "sampled" => hirsel_core_ids::prof_settings::MemMode::Sampled,
                             _ => {
                                 return Err(ParseError::Arguments(
                                     "--mem requires exact or sampled".into(),
@@ -246,4 +246,48 @@ pub fn command_path(args: &[String]) -> &str {
             .unwrap_or(name),
         None => "help",
     }
+}
+
+/// A launcher may acquire a compiler only when the command's guest boundary
+/// is known. Preserve opaque OS strings in the payload passed on to exec.
+pub fn requires_offline(args: &[std::ffi::OsString]) -> bool {
+    let Some((first, rest)) = args.split_first() else {
+        return false;
+    };
+    let Some(name) = first.to_str() else {
+        return true;
+    };
+    if is_help(name) || name == "--version" {
+        return false;
+    }
+    let Ok(command) = named(name) else {
+        return true;
+    };
+    let command = select(
+        command,
+        &mut rest
+            .iter()
+            .map_while(|s| s.to_str().map(str::to_owned))
+            .peekable(),
+    );
+    if matches!(
+        command.name,
+        "toolchain show"
+            | "toolchain list"
+            | "toolchain gc"
+            | "toolchain override set"
+            | "toolchain override unset"
+    ) {
+        return true;
+    }
+    let tail = matches!(command.schema.positionals(), Positionals::Tail);
+    for arg in rest {
+        if arg == "--frozen" {
+            return true;
+        }
+        if arg == "--" {
+            return !tail;
+        }
+    }
+    matches!(command.schema.positionals(), Positionals::Namespace)
 }

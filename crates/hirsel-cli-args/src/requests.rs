@@ -15,6 +15,15 @@ pub enum UpgradeOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolchainOption {
+    PinUpdate,
+    ExpectCommit(String),
+    GcDryRun,
+    Frozen,
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelpOption {
     Json,
 }
@@ -394,7 +403,7 @@ pub enum CompilerOption {
     Output(String),
     PackageStore(String),
     ProfKernel,
-    ProfMem(hirsel_prof::MemMode),
+    ProfMem(hirsel_core_ids::prof_settings::MemMode),
     ProfOut(String),
     ProfPmu(String),
     ProfRecordingRuntime(String),

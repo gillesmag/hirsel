@@ -81,7 +81,7 @@ fn main() {
                         let decl = field_decls(&schema, fields, true);
                         let values = field_values(&schema, fields);
                         writeln!(out,"#[derive(Clone,Debug,PartialEq)] pub struct {n} {{{decl}}}
-                            impl {n} {{fn project(v:&Value)->Option<Self>{{ Some(Self{{{values}}}) }} }}").unwrap()
+                            impl {n} {{pub(super) fn project(v:&Value)->Option<Self>{{ Some(Self{{{values}}}) }} }}").unwrap()
                     }
                     Body::Sum(cases) => {
                         let mut decl = String::new();

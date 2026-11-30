@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 pub use declaration::{ResolvedType, SchemaLimits};
 pub use edit::{Edit, PathPart, quote};
-pub use read::{decode, decode_with_root};
+pub use read::{decode, decode_with_root, project_field};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {

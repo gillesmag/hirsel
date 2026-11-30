@@ -81,3 +81,20 @@ pub fn package_document(
         &mut |s| *is_workspace = s.root() == "Workspace",
     )
 }
+
+/// Bootstrap projection, independent of package dependency and member decoding.
+pub fn project_toolchain(
+    bytes: &[u8],
+    root_only: bool,
+) -> Result<(bool, Option<pkg_v1::ToolchainPin>), DataError> {
+    let (root, value) = hirsel_data::project_field(
+        bytes,
+        &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],
+        (!root_only).then_some("toolchain"),
+        Limits::default(),
+    )?;
+    let pin = value.and_then(|v| {
+        optional(&v, pkg_v1::ToolchainPin::project).expect("checked toolchain field")
+    });
+    Ok((root.root() == "Workspace", pin))
+}

@@ -218,6 +218,7 @@ fn discover(
                 dir: member.dir.try_clone()?,
                 path: member.path.clone(),
                 manifest: Ok(Manifest {
+                    toolchain: None,
                     selections: None,
                     package: None,
                     workspace: None,
@@ -234,6 +235,7 @@ fn discover(
             dir: first.dir.try_clone()?,
             path: first.path.clone(),
             manifest: Ok(Manifest {
+                toolchain: None,
                 selections: None,
                 package: None,
                 workspace: None,
@@ -457,6 +459,13 @@ impl Workspace {
                         })?;
                         Manifest::parse(&captured.bytes, &manifest_path)?
                     };
+                    if manifest.toolchain.is_some() {
+                        return Err(format!(
+                            "{}: toolchain belongs on the workspace manifest",
+                            manifest_path.display()
+                        )
+                        .into());
+                    }
                     if manifest.selections.is_some() {
                         return Err(format!(
                             "{}: selections: only the workspace root's manifest selects",
