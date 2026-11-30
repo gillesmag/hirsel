@@ -27,6 +27,7 @@ export interface RoomHandlers<S, M> {
   // id it replaces.
   onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void;
   onMessage?: (from: PeerId, message: M, direct: boolean) => void;
+  /** Runs before any onMessage callback for the same Part. */
   onGap?: (dropped: number) => void;
   onLost?: (dropped: number) => void;
   onFull?: () => void;
@@ -126,6 +127,7 @@ export class RoomMember {
       const known = this.peers.get(peer);
       if (known) { this.peers.set(peer, {caller: known.caller, state}); set.add(peer); }
     }
+    if (part.gap > 0 && this.sub.active) this.handlers.onGap?.(part.gap);
     for (const [from, message, direct] of msgs) {
       if (!this.sub.active) return;
       this.handlers.onMessage?.(from, message, direct);
@@ -143,7 +145,6 @@ export class RoomMember {
     if (selfChanged || renewed || joined.length || set.size || left.length || this.revision !== before) {
       this.handlers.onPeers?.(this.peers, {incarnation: this.incarnation!, revision: this.revision, renewed, selfChanged, joined, left, set: [...set]});
     }
-    if (part.gap > 0) this.handlers.onGap?.(part.gap);
     if (part.lost > 0) this.handlers.onLost?.(part.lost);
     if (full) this.handlers.onFull?.();
     this.flush();

@@ -186,7 +186,9 @@ from this client that were dropped, never for seat loss; `onFull()` when the
 grant holds but the room has no place yet; and `onEnd` as for a subscription,
 once after the server's `Ended`. The SDK applies each Part's `joined`, then
 `states`, then `msgs`, then `left`, so a message's sender is in `peers()` when
-`onMessage` runs. There is no order between `Live` and `Batch`.
+`onMessage` runs. For a Part that reports a gap, `onGap` runs before any
+`onMessage` from that Part. Native `RoomIn` likewise delivers `Gap` before the
+same Part's `Message` events. There is no order between `Live` and `Batch`.
 
 In Hirsel, `runner.room_client.Membership[S, M]` takes the registered state and message
 types. `Room[M]` uses `Bytes` for state. `set(mut room, Some(value))` publishes state

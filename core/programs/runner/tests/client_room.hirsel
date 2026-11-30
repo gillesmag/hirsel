@@ -69,9 +69,18 @@ fn room_exchange(clock: Clock, mut membership: room_client.Membership[List[Bytes
 // socket pressure. Send the very same bytes to the TypeScript reader.
 fn room_status_parts(out: Stdout) waits {
     let mut parts: List[Part] = list.new()
+    let mut joined: List[(u32, store.Caller)] = list.new()
+    list.push(mut joined, (1u32, store.Caller(issuer: 2u8, subject: b"reader")))
+    list.push(mut joined, (7u32, store.Caller(issuer: 2u8, subject: b"sender")))
     list.push(mut parts, Part(sub: 0, kind: Complete(Some(1)), incarnation: (1, 0), revision: 2,
-        snapshot: true, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
-        gap: 2, lost: 3))
+        snapshot: true, joined: take joined, states: list.new(), msgs: list.new(), left: list.new(),
+        gap: 0, lost: 0))
+    let mut messages: List[(u32, bool, Bytes)] = list.new()
+    list.push(mut messages, (7u32, false, b"\x0b\x00\x00\x00"))
+    list.push(mut messages, (7u32, true, b"\x16\x00\x00\x00"))
+    list.push(mut parts, Part(sub: 0, kind: Delta(false), incarnation: (1, 0), revision: 2,
+        snapshot: false, joined: list.new(), states: list.new(), msgs: take messages,
+        left: list.new(), gap: 2, lost: 3))
     list.push(mut parts, Part(sub: 0, kind: Delta(true), incarnation: (0, 0), revision: 0,
         snapshot: false, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
         gap: 0, lost: 0))
@@ -81,12 +90,25 @@ fn room_status_parts(out: Stdout) waits {
         result.unwrap(room_client.take_part(mut m, std.codec.of_u32(), std.codec.of_u32(), part,
             mut items))
     }
-    if list.len(items) != 5 || !m.full || m.you != None || m.roster.revision != Some(2u64) {
+    if !m.full || m.you != None || m.roster.revision != Some(2u64) {
         fail("loss or full changed the image")
     }
-    match (items[0], items[1], items[2], items[3], items[4]) {
-        (Gap(2), Dropped(3), Part(_, 2, Complete(Some(1)), true), PartEnd, Full) => (),
-        _ => fail("wrong room notices"),
+    let mut notices: List[(u8, u32)] = list.new()
+    for item in items {
+        match item {
+            Gap(n) => list.push(mut notices, (0u8, n)),
+            Message(_, _, n) => list.push(mut notices, (1u8, n)),
+            Dropped(n) => list.push(mut notices, (2u8, n)),
+            Full => list.push(mut notices, (3u8, 0u32)),
+            _ => (),
+        }
+    }
+    let mut expected: List[(u8, u32)] = list.new()
+    for notice in[(0u8, 2u32), (2u8, 3u32), (1u8, 11u32), (1u8, 22u32), (3u8, 0u32)] {
+        list.push(mut expected, notice)
+    }
+    if notices != expected {
+        fail("wrong native room notice order")
     }
     let frame: Frame = Live(take parts)
     let mut wire_bytes: Bytes = list.new()

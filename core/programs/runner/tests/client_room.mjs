@@ -26,14 +26,18 @@ async function exchange() {
   const port = (await output.next()).value;
   assert.match(port, /^[1-9]\d*$/);
   const notices = [];
-  const status = new RoomMember({}, {
+  const message = {decode: raw => new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, true)};
+  const status = new RoomMember({message}, {
+    onMessage: (_from, value) => notices.push(['message', value]),
     onGap: n => notices.push(['gap', n]), onLost: n => notices.push(['dropped', n]),
     onFull: () => notices.push(['full']), onSeat: id => notices.push(['seat', id]),
   }, {}, {active: true});
   for (const part of Frame.decode(Buffer.from((await output.next()).value, 'base64')).value) {
     status.apply(part, status.decode(part));
   }
-  assert.deepEqual(notices, [['seat', 1], ['gap', 2], ['dropped', 3], ['seat', undefined], ['full']]);
+  assert.deepEqual(notices, [
+    ['seat', 1], ['gap', 2], ['message', 11], ['message', 22], ['dropped', 3], ['seat', undefined], ['full'],
+  ], 'deliver the Part gap before its messages');
   assert.equal(status.revision, 2n);
   async function join(handlers) {
     const client = await Client.open({url: `ws://127.0.0.1:${port}/hirsel`, frame: Frame,
