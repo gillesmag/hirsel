@@ -112,6 +112,23 @@ fn compute_stream_framing() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: Release Compute into a busy uplink, violate a receiver's per-link share, or delay Fleet control past its slack.
+/// oracle: With all 63 incoming links saturated, every release starts at an empty uplink, the ingress envelope holds over all arrival intervals, and every heartbeat and renewal meets its deadline. Ignoring the egress clock must fail the uplink check.
+@test
+fn compute_control_liveness() -> Result[(), ()] {
+    if let Error(fault) = placement_sim.check_control_liveness(false) {
+        match fault {
+            Egress => fail("Compute released into a busy egress queue"),
+            Ingress => fail("Compute exceeded its per-link ingress envelope"),
+            Deadline => fail("Compute caused a control deadline miss"),
+        }
+    }
+    if let Error(Egress) = placement_sim.check_control_liveness(true) {} else {
+        fail("disabling the egress clock did not violate the egress law")
+    }
+    Ok(())
+}
+
 type SimClockDriver: send {
     clocks: std.sim.world.Clocks,
     tasks: Tasks

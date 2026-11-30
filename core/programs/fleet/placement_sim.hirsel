@@ -276,6 +276,129 @@ fn check_refused_exchanges(credit: compute.protocol.Credit[u64, u64], ambiguous:
     fail("refused invocation did not finish")
 }
 
+// A saturated 63-to-one path. The independently simulated FIFO receives each
+// burst at egress completion plus a fixed propagation delay. Control is sent
+// at its own periodic deadlines, even when the egress clock is busy.
+const CONTROL_EGRESS_BPS: u64 = 100000000
+
+const CONTROL_INGRESS_BPS: u64 = 63000000
+
+const CONTROL_SLACK_NS: u64 = 50000000
+
+const CONTROL_BURST_BYTES: u64 = 3125
+
+const CONTROL_PATH_NS: u64 = 200000
+
+const CONTROL_WIRE_NS: u64 = 80
+
+const CONTROL_SHARE_NS: i64 = 8000
+
+const CONTROL_END_NS: u64 = 9000000000
+
+pub type ControlFault: key = Egress | Ingress | Deadline
+
+type ControlArrival {
+    at: u64,
+    count: u64,
+    sent: Option[u64],
+}
+
+fn saturate_sender(mut arrivals: List[ControlArrival], sender: u64, bypass_egress: bool) -> Result[
+    (), ControlFault] {
+    let mut uplink = host_links.compute_uplink(CONTROL_EGRESS_BPS)
+    let mut link = host_links.compute_release(CONTROL_INGRESS_BPS, CONTROL_BURST_BYTES)
+    let mut egress_end = 0u64
+    let mut heartbeat_a = sender * 10
+    let mut heartbeat_b = 10000 + sender * 10
+    let mut renewal = directory.HOME_RENEW_NS + sender * 10
+    let mut step = 0u64
+    let mut total = 0i64
+    let mut min_prefix = 0i64
+    loop {
+        let ready = if bypass_egress {
+            host_links.compute_link_release_at(link)
+        } else {
+            host_links.compute_release_at(uplink, link)
+        }
+        let control = order.min(heartbeat_a, order.min(heartbeat_b, renewal))
+        if order.min(ready, control) >= CONTROL_END_NS {
+            // A permanently closed gate would trivially satisfy the queue bounds.
+            if step < 100 {
+                return Error(Egress)
+            }
+            return Ok(())
+        }
+        if control <= ready {
+            if control == heartbeat_a {
+                heartbeat_a += 250000000
+            } else if control == heartbeat_b {
+                heartbeat_b += 1000000000
+            } else {
+                renewal += directory.HOME_RENEW_NS
+            }
+            egress_end = order.max(egress_end, control) + 120 * CONTROL_WIRE_NS
+            host_links.compute_charge_uplink(mut uplink, control, 120)
+            list.push(mut arrivals, ControlArrival(at: egress_end + CONTROL_PATH_NS, count: 120,
+                sent: Some(control)))
+        } else {
+            let burst = if step % 2 == 0 {
+                CONTROL_BURST_BYTES
+            } else {
+                1200u64
+            }
+            if ready < egress_end || burst > CONTROL_BURST_BYTES {
+                return Error(Egress)
+            }
+            egress_end = ready + burst * CONTROL_WIRE_NS
+            host_links.compute_charge_link(mut link, uplink, ready, burst)
+            host_links.compute_charge_uplink(mut uplink, ready, burst)
+            let arrives = egress_end + CONTROL_PATH_NS
+            list.push(mut arrivals, ControlArrival(at: arrives, count: burst, sent: None))
+            let t: i64 = int.truncate(arrives)
+            // For every suffix ending at this arrival, sum * 8000 <= cap * 8000 + elapsed.
+            // The least prefix before any packet is the strongest constraint.
+            let before = total * CONTROL_SHARE_NS - t
+            min_prefix = if step == 0 {
+                before
+            } else {
+                order.min(min_prefix, before)
+            }
+            total += int.truncate(burst)
+            if total * CONTROL_SHARE_NS - t - min_prefix > 3125 * CONTROL_SHARE_NS {
+                return Error(Ingress)
+            }
+            step += 1
+        }
+    }
+    Ok(())
+}
+
+pub fn check_control_liveness(bypass_egress: bool) -> Result[(), ControlFault] {
+    let mut arrivals: List[ControlArrival] = list.new()
+    for sender in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES - 1 {
+        saturate_sender(mut arrivals, sender, bypass_egress)?
+    }
+    list.sort(mut arrivals, fn(a, b) {
+        if a.at != b.at {
+            return order.compare(a.at, b.at)
+        }
+        order.compare(a.sent == None, b.sent == None)
+    })
+    let mut ingress_end = 0u64
+    for p in arrivals {
+        ingress_end = order.max(ingress_end, p.at) + int.div_ceil(p.count * 8000000000,
+            CONTROL_INGRESS_BPS)
+        if let Some(sent) = p.sent {
+            // Without Compute, 63 simultaneous 120-byte packets drain in <2 ms,
+            // including sender serialization and propagation.
+            if ingress_end - sent > 2000000 + CONTROL_SLACK_NS {
+                return Error(Deadline)
+            }
+        }
+    }
+    Ok(())
+}
+
 fn redeem(mut world: World, credit: compute.protocol.Credit[u64, u64],
     req: compute.protocol.Attempt) -> compute.protocol.Consumption[u64, u64] {
     let actions = worker_event(mut world, credit.host, Redeem(credit, req, Pure, Authenticated(

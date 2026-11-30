@@ -1,4 +1,5 @@
 hirsel.laws 1
+hirsel.ai/fleet@1/laws/compute_control_liveness src=40f68a8aefb19f88 sig=235892bdf166f0a3 run=5ffc56bae06a36d7 bug=bba8954b35c6357f oracle=8a4e4966c8889e2f rows=pending
 hirsel.ai/fleet@1/laws/compute_rate_refusal src=4fd74b49a2c590b8 sig=9a6895bf5efd9ba1 run=5ffc56bae06a36d7 bug=993b379147b0b0db oracle=5f9469b9cace75c8 rows=pending
 hirsel.ai/fleet@1/laws/compute_stream_framing src=667f2196ee61b4c6 sig=5f0a384280d65f63 run=5ffc56bae06a36d7 bug=38f799ade494010e oracle=eb7cbf8eed8466ba rows=pending
 hirsel.ai/fleet@1/laws/compute_transport_backpressure src=818d0abf8d2b5584 sig=2f4042bc760d93bc run=5ffc56bae06a36d7 bug=e4bec17c498301b5 oracle=7f1ddd484b3ce44b rows=pending

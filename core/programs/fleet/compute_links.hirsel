@@ -67,6 +67,10 @@ pub fn bind_compute_transport(cfg: ComputeTransportSettings) -> Result[ComputeTr
 
 pub type ComputeRateRefusal: key = MissingRate | BelowPacket | BurstRange
 
+const INCOMING_LINKS: u64 = fleet_kernel.advisory.MAX_ADVISORY_ENTRIES - 1
+
+const BIT_NANOS_PER_BYTE: u64 = 8000000000
+
 // For u32 milliseconds and the fixed roster width, the remainder product fits u64.
 fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusal] {
     let Some(whole) = int.checked_mul(ms, bps / divisor) else {
@@ -79,13 +83,12 @@ fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusa
 }
 
 fn compute_burst(slack_ms: u32, egress: u64, ingress: u64) -> Result[u64, ComputeRateRefusal] {
-    let peers = fleet_kernel.advisory.MAX_ADVISORY_ENTRIES - 1
     let ms: u64 = int.widen(slack_ms)
     // Divide the ingress share only in the final quotient so the cap has one floor.
-    if egress <= ingress / peers {
+    if egress <= ingress / INCOMING_LINKS {
         scaled_rate(ms, egress, 16000)
     } else {
-        scaled_rate(ms, ingress, 16000 * peers)
+        scaled_rate(ms, ingress, 16000 * INCOMING_LINKS)
     }
 }
 
@@ -111,4 +114,104 @@ pub fn compute_link_budget(policy: ComputeTransportPolicy, local: fleet_kernel.r
         return Error(BelowPacket)
     }
     Ok((send, receive))
+}
+
+pub opaque type ComputeUplink {
+    egress_bps: u64,
+    busy_until: u64,
+}
+
+pub opaque type ComputeRelease {
+    ingress_bps: u64,
+    burst_bytes: u64,
+    next_at: u64,
+}
+
+pub fn compute_uplink(egress_bps: u64) -> ComputeUplink {
+    ComputeUplink(egress_bps, busy_until: 0)
+}
+
+pub fn compute_release(ingress_bps: u64, burst_bytes: u64) -> ComputeRelease {
+    ComputeRelease(ingress_bps, burst_bytes, next_at: 0)
+}
+
+// ceil(bytes * bit_nanos / bps), including products that do not fit in u64.
+// An unrepresentable wait must never open the gate early.
+fn compute_wire_time(count: u64, bit_nanos: u64, bps: u64) -> u64 {
+    if count == 0 {
+        return 0
+    }
+    let (hi, lo) = int.mul_wide(count, bit_nanos)
+    if hi >= bps {
+        return 0xffffffffffffffff
+    }
+    if hi == 0 {
+        return int.div_ceil(lo, bps)
+    }
+    let mut remainder = hi
+    let mut quotient = 0u64
+    for i in 0u64 .. 64 {
+        let bit = (lo >> (63 - i)) & 1
+        let carry = remainder >> 63
+        remainder = (remainder << 1) | bit
+        quotient = quotient << 1
+        if carry != 0 || remainder >= bps {
+            remainder = int.wrapping_sub(remainder, bps)
+            quotient = quotient | 1
+        }
+    }
+    int.saturating_add(quotient, if remainder == 0 {
+        0
+    } else {
+        1
+    })
+}
+
+/// Control never waits for this clock, but its accepted bytes still charge the uplink.
+pub fn compute_charge_uplink(mut clock: ComputeUplink, now: u64, count: u64) {
+    if count != 0 {
+        clock.busy_until = int.saturating_add(order.max(now, clock.busy_until), compute_wire_time(
+            count, BIT_NANOS_PER_BYTE, clock.egress_bps))
+    }
+}
+
+/// After control has run, both clocks must permit a release on this link.
+pub fn compute_release_at(clock: ComputeUplink, link: ComputeRelease) -> u64 {
+    order.max(clock.busy_until, link.next_at)
+}
+
+pub fn compute_link_release_at(link: ComputeRelease) -> u64 {
+    link.next_at
+}
+
+/// Advance the link clock from committed stream-packet bytes, not the grant or queued bytes.
+/// The uplink is charged separately for all accepted datagrams.
+pub fn compute_charge_link(mut link: ComputeRelease, clock: ComputeUplink, now: u64, count: u64) {
+    if count != 0 {
+        let egress = compute_wire_time(count, BIT_NANOS_PER_BYTE, clock.egress_bps)
+        let share = compute_wire_time(count, BIT_NANOS_PER_BYTE * INCOMING_LINKS, link.ingress_bps)
+        link.next_at = int.saturating_add(now, int.saturating_add(egress, share))
+    }
+}
+
+/// The caller opens only this link, with all other Compute gates closed. Poll and commit
+/// before finishing the release; a staged or declined datagram never advances the clocks.
+fn open_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, clock: ComputeUplink,
+    link: ComputeRelease, now: u64) -> Result[bool, quic.QuicError] {
+    if now < compute_release_at(clock, link) {
+        return Ok(false)
+    }
+    quic.release_gate(mut ep, c, now, link.burst_bytes)?
+    Ok(true)
+}
+
+fn finish_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, mut clock: ComputeUplink,
+    mut link: ComputeRelease, now: u64, udp_bytes: u64) -> Result[(), quic.QuicError] {
+    compute_charge_uplink(mut clock, now, udp_bytes)
+    let unspent = quic.release_grant(ep, c)
+    quic.release_gate(mut ep, c, now, 0)?
+    if let Some(grant) = unspent {
+        compute_charge_link(mut link, clock, now, link.burst_bytes - grant)
+    }
+    Ok(())
 }
