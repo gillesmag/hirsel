@@ -34,9 +34,8 @@ fn batch_test_answer(job: Job, count: u64, faults: bool, download: bool) -> Resu
             let part_number: u64 = int.widen(number)
             string.push_u64(mut expected_query, part_number + 1)
             string.push(mut expected_query, "&uploadId=one%2Ftwo%2Bthree")
-            if job.path != "/batch/object" || job.query != expected_query {
-                fail("multipart request was numbered or encoded incorrectly")
-            }
+            assert(job.path == "/batch/object")
+            assert(job.query == expected_query)
             meta.etag = batch_test_tag(number)
             if faults && number == 1 {
                 return Error(NotFound)
@@ -51,9 +50,8 @@ fn batch_test_answer(job: Job, count: u64, faults: bool, download: bool) -> Resu
         S3FetchRange => {
             meta.size = count
             if download {
-                if job.tag != batch_test_tag(65) || job.hi != job.lo + 1 {
-                    fail("the multipart download lost its tag or byte range")
-                }
+                assert(job.tag == batch_test_tag(65))
+                assert(job.hi == job.lo + 1)
                 if job.lo == 0 {
                     return Error(NotFound)
                 }
@@ -454,9 +452,7 @@ fn opener_ask_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let queued = new_job(S3Head, request_path(o.bucket, "key", false), list.new(),
         opener_deadline_ms(o, 25))
     let queued_reply = result.unwrap(issue_with_reply(lane, take queued))
-    if !deadline_test_open(o, c) {
-        fail("open exceeded its reply deadline behind a slow request")
-    }
+    assert(deadline_test_open(o, c))
     if let Error(Full(_)) = channel.try_send(lane, Reap) {} else {
         fail("the lane inbox should still contain both expired reads")
     }
@@ -465,9 +461,8 @@ fn opener_ask_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if let Error(Retriable(Deadline)) = stat(o, "key", stat_deadline) {} else {
         fail("stat did not report its admission deadline")
     }
-    if !deadline_test_elapsed(c, stat_deadline) || !deadline_test_open(o, c) {
-        fail("a full inbox delayed an opener past its admission deadline")
-    }
+    assert(deadline_test_elapsed(c, stat_deadline))
+    assert(deadline_test_open(o, c))
     let _ = result.unwrap(channel.receive(slow_reply))
     let _ = take socket
     let _ = result.unwrap(channel.receive(queued_reply))

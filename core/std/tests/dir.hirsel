@@ -101,16 +101,13 @@ fn list_small_batches(d: Dir) -> bool waits {
     loop {
         let count = result.unwrap(dir.next_entries(mut handle, mut buf))
         if count == 0 {
-            if list.len(buf) != 0 {
-                fail("an empty batch appended bytes")
-            }
+            assert(list.len(buf) == 0)
             break
         }
         let size: u16 = list.word_le(buf, 1)
         let name_len: u64 = int.widen(size)
-        if count != 1 || list.len(buf) != 3 + name_len {
-            fail("a batch did not contain exactly one whole record")
-        }
+        assert(count == 1)
+        assert(list.len(buf) == 3 + name_len)
         let first = buf[3]
         let mask: u8 = if first == b'b' && size == 255 && buf[0] == 1 {
             1
@@ -121,15 +118,11 @@ fn list_small_batches(d: Dir) -> bool waits {
         } else {
             fail("unexpected listing record")
         }
-        if seen & mask != 0 {
-            fail("a directory entry was delivered twice")
-        }
+        assert(seen & mask == 0)
         seen = seen | mask
         list.clear(mut buf)
     }
-    if seen != 7 {
-        fail("an entry was lost between batches")
-    }
+    assert(seen == 7)
     let sorted = result.unwrap(dir.list(scan, None))
     list.len(sorted) == 3 && sorted[0].name == c && sorted[1].name == a && sorted[2].name == b
 }

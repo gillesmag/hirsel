@@ -30,9 +30,7 @@ fn recv_exact(mut r: ReadHalf, mut buf: Bytes, size: u64) -> bool waits {
 }
 
 fn relay[T](mut r: ReadHalf, mut buf: Bytes, size: u64, take tag: T) -> T waits {
-    if !recv_exact(mut r, mut buf, size) {
-        fail("short relay")
-    }
+    assert(recv_exact(mut r, mut buf, size))
     take tag
 }
 
@@ -77,9 +75,7 @@ fn serve(take job: ServeJob) -> u64 waits {
                 list.clear(mut b)
                 result.unwrap(host.recv_bounded(mut rr, mut b, 1, Never))
             })
-            if got != 1 {
-                fail("closure read")
-            }
+            assert(got == 1)
             list.push(mut log, 99)
             list.append(mut log, buf)
         }

@@ -163,29 +163,9 @@ fn scalar_option_word[T: integer](value: Option[T]) -> (u64, u64) {
     }
 }
 
-fn scalar_mismatch(group: String, row: u64, field: u64, got: u64, want: u64) {
-    let mut message = string.new()
-    string.push(mut message, group)
-    string.push(mut message, " row ")
-    string.push_u64(mut message, row)
-    string.push(mut message, " output ")
-    string.push_u64(mut message, field)
-    string.push(mut message, " got ")
-    string.push_u64(mut message, got)
-    string.push(mut message, " expected ")
-    string.push_u64(mut message, want)
-    fail(take message)
-}
-
-fn assert_scalar(group: String, row: u64, field: u64, got: u64, want: u64) {
-    if got != want {
-        scalar_mismatch(group, row, field, got, want)
-    }
-}
-
-fn exhaustive_pair[T: integer](a: T, b: T, wide_a: i64, wide_b: i64, row: u64) {
+fn exhaustive_pair[T: integer](a: T, b: T, wide_a: i64, wide_b: i64) {
     let mean = (wide_a + wide_b) / 2
-    assert_scalar("midpoint", row, 1, scalar_word(int.midpoint(a, b)), scalar_word(mean))
+    assert(scalar_word(int.midpoint(a, b)) == scalar_word(mean))
     if wide_b == 0 {
         return
     }
@@ -210,14 +190,14 @@ fn exhaustive_pair[T: integer](a: T, b: T, wide_a: i64, wide_b: i64, row: u64) {
         ceil
     }
     let remainder = wide_a - euclid * wide_b
-    assert_scalar("rem_euclid", row, 1, scalar_word(int.rem_euclid(a, b)), scalar_word(remainder))
+    assert(scalar_word(int.rem_euclid(a, b)) == scalar_word(remainder))
     // The overflow pair is covered by the failure-cause contract.
     if wide_a == -128 && wide_b == -1 {
         return
     }
-    assert_scalar("div_floor", row, 1, scalar_word(int.div_floor(a, b)), scalar_word(floor))
-    assert_scalar("div_ceil", row, 1, scalar_word(int.div_ceil(a, b)), scalar_word(ceil))
-    assert_scalar("div_euclid", row, 1, scalar_word(int.div_euclid(a, b)), scalar_word(euclid))
+    assert(scalar_word(int.div_floor(a, b)) == scalar_word(floor))
+    assert(scalar_word(int.div_ceil(a, b)) == scalar_word(ceil))
+    assert(scalar_word(int.div_euclid(a, b)) == scalar_word(euclid))
 }
 
 // expect: run scalar_pairs_i8() = 65536
@@ -227,7 +207,7 @@ fn scalar_pairs_i8() -> u64 {
         for b in -128i64 .. 128i64 {
             let small_a: i8 = int.narrow(a)
             let small_b: i8 = int.narrow(b)
-            exhaustive_pair(small_a, small_b, a, b, pairs)
+            exhaustive_pair(small_a, small_b, a, b)
             pairs += 1
         }
     }
@@ -241,7 +221,7 @@ fn scalar_pairs_u8() -> u64 {
         for b in 0i64 .. 256i64 {
             let small_a: u8 = int.narrow(a)
             let small_b: u8 = int.narrow(b)
-            exhaustive_pair(small_a, small_b, a, b, pairs)
+            exhaustive_pair(small_a, small_b, a, b)
             pairs += 1
         }
     }
@@ -281,10 +261,13 @@ fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
     }
     let reversed_wide: i64 = int.narrow(reversed)
     let reversed_word = signed_byte_word(reversed_wide, signed)
-    assert_scalar("reverse_bits", raw, 1, scalar_word(int.reverse_bits(typed)), reversed_word)
-    assert_scalar("count_zeros", raw, 1, int.widen(int.count_zeros(typed)), unset)
-    assert_scalar("leading_ones", raw, 1, int.widen(int.leading_ones(typed)), leading)
-    assert_scalar("trailing_ones", raw, 1, int.widen(int.trailing_ones(typed)), trailing)
+    assert(scalar_word(int.reverse_bits(typed)) == reversed_word)
+    let zeros: u64 = int.widen(int.count_zeros(typed))
+    assert(zeros == unset)
+    let ones_leading: u64 = int.widen(int.leading_ones(typed))
+    assert(ones_leading == leading)
+    let ones_trailing: u64 = int.widen(int.trailing_ones(typed))
+    assert(ones_trailing == trailing)
     for count in 0u32 .. 8u32 {
         let shift: u64 = int.widen(count)
         let factor: i64 = int.narrow(1u64 << shift)
@@ -297,13 +280,11 @@ fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
         let left = signed_byte_word(raw_byte(wide * factor), signed)
         let (left_tag, left_word) = scalar_option_word(int.checked_shl(typed, count))
         let (right_tag, right_word) = scalar_option_word(int.checked_shr(typed, count))
-        let row = raw * 8 + shift
-        assert_scalar("checked_shl", row, 1, left_tag, 1)
-        assert_scalar("checked_shl", row, 2, left_word, left)
-        assert_scalar("checked_shr", row, 1, right_tag, 1)
-        assert_scalar("checked_shr", row, 2, right_word, scalar_word(right))
-        assert_scalar("wrapping_shr", row, 1, scalar_word(int.wrapping_shr(typed, count)),
-            scalar_word(right))
+        assert(left_tag == 1)
+        assert(left_word == left)
+        assert(right_tag == 1)
+        assert(right_word == scalar_word(right))
+        assert(scalar_word(int.wrapping_shr(typed, count)) == scalar_word(right))
     }
 }
 

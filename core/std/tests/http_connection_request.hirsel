@@ -132,9 +132,7 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let body = b"\x00\xffh\r\n"
     let received = exchange(n, c, addr, head, body)
     let mut reply = http1.head()
-    if http1.response(received, mut reply) != Complete {
-        fail("missing response to buffered POST")
-    }
+    assert(http1.response(received, mut reply) == Complete)
     if reply.status != 200 {
         let mut detail = string.from("buffered POST returned HTTP ")
         string.push_u64(mut detail, int.widen(reply.status))
@@ -393,9 +391,7 @@ fn asset_request(n: Net, c: Clock, addr: Addr, target: Bytes) -> (u16, Bytes) wa
     list.append(mut request, b" HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
     let wire = exchange(n, c, addr, request, b"")
     let mut reply = http1.head()
-    if http1.response(wire, mut reply) != Complete {
-        fail("missing asset response")
-    }
+    assert(http1.response(wire, mut reply) == Complete)
     (reply.status, clone(list.slice(wire, reply.end, list.len(wire))))
 }
 
@@ -406,9 +402,10 @@ fn asset_mount_wire(n: Net, c: Clock, addr: Addr) -> bool waits {
     let (encoded, _) = asset_request(n, c, addr, b"/vm/assets/r1/%2e%2E/x")
     let (mixed, _) = asset_request(n, c, addr, b"/vm/assets/r1/.%2e/x")
     let (slash, _) = asset_request(n, c, addr, b"/vm/assets/r1/..%2fx")
-    if parent != 400 || encoded != 400 || mixed != 400 || slash != 404 {
-        fail("asset traversal refusal changed")
-    }
+    assert(parent == 400)
+    assert(encoded == 400)
+    assert(mixed == 400)
+    assert(slash == 404)
     if mounted != 200 || outside != 404 {
         let mut detail = string.from("mounted asset returned HTTP ")
         string.push_u64(mut detail, int.widen(mounted))
@@ -753,11 +750,10 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
         }
         let late = exchange(n, c, addr,
             b"GET /late HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
-        if http1.response(late, mut h) != Complete || h.status != 200 || list.slice(late, h.end,
-            list.len(late)) != b"prefix" || http.response_framing(late, view h, false, 128) != Ok(
-            ContentLength(7)) {
-            fail("measured callback must leave its committed prefix and EOF")
-        }
+        assert(http1.response(late, mut h) == Complete)
+        assert(h.status == 200)
+        assert(list.slice(late, h.end, list.len(late)) == b"prefix")
+        assert(http.response_framing(late, view h, false, 128) == Ok(ContentLength(7)))
         string.push(mut expected, "GET /late Capacity@# limit=4096 requested=# available=#\n")
         let mut logged = result.unwrap(task.join(take log))
         let _ = task.cancel_join(take server)
@@ -768,9 +764,7 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
             budget_routes(), ())
         let wire = exchange(n, c, timed_addr,
             b"HEAD /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
-        if wire != string.as_bytes(EMPTY_503) {
-            fail("HEAD deadline refusal")
-        }
+        assert(wire == string.as_bytes(EMPTY_503))
         string.push(mut logged, result.unwrap(string.from_utf8(sim.io.collect(take timed_capture))))
         let _ = task.cancel_join(take timer)
         string.push(mut expected, "GET /ok handler_ms limit=0 elapsed=#\n")
@@ -1108,9 +1102,7 @@ fn managed_trap(take work: stream.Work, take phase: u64) waits {
                     flush: scoped fn(Bytes) -> bool waits) -> bool waits {
                     flush(string.as_bytes("abc"))
                 }, gate: None)
-                if !stream.managed_offer(writer, take chunk, 18446744073709551615, true) {
-                    fail("offer refused")
-                }
+                assert(stream.managed_offer(writer, take chunk, 18446744073709551615, true))
             },
             Sent(ItemSent) => explicit_failure(),
             _ => {},

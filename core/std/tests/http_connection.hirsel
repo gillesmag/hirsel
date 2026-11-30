@@ -1335,13 +1335,10 @@ fn http_client_round_trip(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         headers: list.new(), body: Fixed(5))
     let end = after_ms(host.mono_ns(c), 100)
     let mut client = result.unwrap(http_client.open(n, address, "example.test", c, end))
-    if http_client.request_started(client) || !http_client.reusable(client) {
-        fail("opening a connection started a request")
-    }
+    assert(!http_client.request_started(client))
+    assert(http_client.reusable(client))
     result.unwrap(http_client.start(mut client, fixed, end))
-    if !http_client.request_started(client) {
-        fail("a successful start committed no request bytes")
-    }
+    assert(http_client.request_started(client))
     result.unwrap(http_client.write(mut client, string.as_bytes("hel")))
     result.unwrap(http_client.write(mut client, string.as_bytes("lo")))
     if !post_echo(mut client, "hello") {
@@ -1396,66 +1393,43 @@ fn read_response_train(n: Net, c: Clock) -> bool waits {
     let mut client = result.unwrap(http_client.attach(take socket, "example.test", c, request, end))
     let until = At(c, end)
     let head = string.as_bytes("HTTP/1.1 200 OK\r\nContent-Length: 9003\r\n\r\nabc")
-    if !client_send(mut output, head, until) {
-        fail("failed to send the head and its payload prefix")
-    }
+    assert(client_send(mut output, head, until))
     result.unwrap(http_client.finish_request(mut client, 9003))
     let mut body: Bytes = list.with_capacity(9004)
-    if result.unwrap(http_client.read(mut client, mut body)) != 3 || body != string.as_bytes(
-        "abc") {
-        fail("read-ahead payload differs from the sent prefix")
-    }
+    assert(result.unwrap(http_client.read(mut client, mut body)) == 3)
+    assert(body == string.as_bytes("abc"))
     let mut sent: Bytes = list.with_capacity(9000)
     list.fill(mut sent, 8997, b'x')
     list.append(mut sent, string.as_bytes("end"))
-    if !client_send(mut output, sent, until) {
-        fail("failed to send the large payload fragment")
-    }
-    if result.unwrap(http_client.read(mut client, mut body)) != 9000 {
-        fail("read did not accept the offered 9000-byte payload fragment")
-    }
-    if list.slice(body, 3, 9003) != sent {
-        fail("direct payload differs from the sent bytes")
-    }
-    if result.unwrap(http_client.read(mut client, mut body)) != 0 || !http_client.reusable(client) {
-        fail("fixed response did not end on a reusable connection")
-    }
+    assert(client_send(mut output, sent, until))
+    assert(result.unwrap(http_client.read(mut client, mut body)) == 9000)
+    assert(list.slice(body, 3, 9003) == sent)
+    assert(result.unwrap(http_client.read(mut client, mut body)) == 0)
+    assert(http_client.reusable(client))
     result.unwrap(http_client.start(mut client, request, end))
     let first = string.as_bytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhe")
-    if !client_send(mut output, first, until) {
-        fail("failed to send the chunked head and first payload prefix")
-    }
+    assert(client_send(mut output, first, until))
     result.unwrap(http_client.finish_request(mut client, 8))
     let mut small: Bytes = list.with_capacity(2)
     while list.len(small) < 2 {
-        if result.unwrap(http_client.read(mut client, mut small)) == 0 {
-            fail("unexpected EOF before the two-byte buffer filled")
-        }
+        assert(result.unwrap(http_client.read(mut client, mut small)) != 0)
     }
-    if small != string.as_bytes("he") {
-        fail("first chunk prefix differs from the sent bytes")
-    }
+    assert(small == string.as_bytes("he"))
     if let Error(NoSpace) = http_client.read(mut client, mut small) {
-        if small != string.as_bytes("he") {
-            fail("NoSpace changed the caller buffer")
-        }
+        assert(small == string.as_bytes("he"))
     } else {
         fail("a full caller buffer did not return NoSpace")
     }
     list.clear(mut body)
-    if !client_send(mut output, string.as_bytes("llo\r"), until) || result.unwrap(http_client.read(
-        mut client, mut body)) != 3 {
-        fail("read did not resume with the rest of the first chunk")
-    }
+    assert(client_send(mut output, string.as_bytes("llo\r"), until))
+    assert(result.unwrap(http_client.read(mut client, mut body)) == 3)
     let last = string.as_bytes("\n3;tag=ok\r\nbye\r\n0\r\nX-Trailer: end\r\n\r\n")
-    if !client_send(mut output, last, until) || result.unwrap(http_client.read(mut client,
-        mut body)) != 3 {
-        fail("read did not cross the split chunk delimiter")
-    }
+    assert(client_send(mut output, last, until))
+    assert(result.unwrap(http_client.read(mut client, mut body)) == 3)
     let eof = result.unwrap(http_client.read(mut client, mut body)) == 0
-    if !eof || body != string.as_bytes("llobye") || !http_client.reusable(client) {
-        fail("chunked response did not deliver the sent payload and preserve reuse")
-    }
+    assert(eof)
+    assert(body == string.as_bytes("llobye"))
+    assert(http_client.reusable(client))
     http_client.close(take client)
     let _ = take server_input
     true
@@ -1893,9 +1867,7 @@ fn fetch_room() -> u64 {
 fn empty_fetch(cl: http_client.Client, req: http_client.Fetch, end: u64) waits {
     let mut reply = result.unwrap(http_client.fetch(cl, req, end))
     let mut sink: Bytes = list.with_capacity(8)
-    if result.unwrap(http_client.fetch_read(mut reply, mut sink)) != 0 {
-        fail("expected an empty body")
-    }
+    assert(result.unwrap(http_client.fetch_read(mut reply, mut sink)) == 0)
 }
 
 // HTTP-18 / MEM-20. A handler that exits while its connection is parked leaves
@@ -2024,10 +1996,8 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
         body_max: Some(4096), upgrade_bytes: None, stream_bytes: None, steps: None)))
     let (_server, addr) = listen_for_assets(n, c, tasks, take cfg, result.unwrap(router.build(
         take routes)))
-    if !route_wire(n, c, addr, b"GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        200, "5", "", b"hello") {
-        fail("static GET did not return its body")
-    }
+    let get = b"GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    assert(route_wire(n, c, addr, get, 200, "5", "", b"hello"))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
@@ -2039,16 +2009,13 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
-    if client_head(mut input, mut received, c, deadline) != 101 {
-        fail("WebSocket route did not return 101")
-    }
+    assert(client_head(mut input, mut received, c, deadline) == 101)
     let mut head = http1.head()
-    if http1.response(received, mut head) != Complete || !asset_field(received, head, "Upgrade",
-        "websocket") || !asset_field(received, head, "Connection", "Upgrade") || !asset_field(
-        received, head, "Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") || !asset_field(
-        received, head, "Sec-WebSocket-Protocol", "hirsel.8") {
-        fail("WebSocket response fields did not match RFC 6455")
-    }
+    assert(http1.response(received, mut head) == Complete)
+    assert(asset_field(received, head, "Upgrade", "websocket"))
+    assert(asset_field(received, head, "Connection", "Upgrade"))
+    assert(asset_field(received, head, "Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+    assert(asset_field(received, head, "Sec-WebSocket-Protocol", "hirsel.8"))
     let masked = b"\x82\x82\x01\x02\x03\x04ik"
     if !client_send(mut output, masked, until) {
         return false

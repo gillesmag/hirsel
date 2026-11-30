@@ -210,9 +210,9 @@ resource type RetainAudit {
 } drop(audit) {
     let first_pair = list.contains(audit.xs, "a") && list.contains(audit.xs, "bb")
     let second_pair = list.contains(audit.xs, "ccc") && list.contains(audit.xs, "dddd")
-    if list.len(audit.xs) != 4 || !first_pair || !second_pair {
-        fail("list.retain lost or duplicated an element")
-    }
+    assert(list.len(audit.xs) == 4)
+    assert(first_pair)
+    assert(second_pair)
 }
 
 // Reject a, move bb, then fail on ccc. The audit sees all four inputs when
@@ -252,9 +252,7 @@ fn helpers_retain_failure() -> bool {
 resource type RetainDrop {
     id: u64
 } drop(item) {
-    if item.id == 1 {
-        fail("removed item cleaned")
-    }
+    assert(item.id != 1)
 }
 
 // The first item is rejected and its finalizer fails. All three predicate
@@ -912,9 +910,7 @@ resource type UnstableSortAudit {
     n: u64,
     shape: u64
 } drop(audit) {
-    if !sort_law_permutation(audit.items, audit.n, audit.shape) {
-        fail("list.sort changed its input permutation")
-    }
+    assert(sort_law_permutation(audit.items, audit.n, audit.shape))
 }
 
 fn sort_law_fail_at(n: u64, shape: u64, k: u64) {
@@ -982,9 +978,8 @@ fn sort_inconsistent_comparator_law() -> bool {
     let mut xs = sort_law_input(129, 5)
     let mut calls: u64 = 0
     list.sort(mut xs, scoped fn(a: SortLawItem, b: SortLawItem) -> Order {
-        if a.payload != "live" || b.payload != "live" {
-            fail("list.sort compared an invalid element")
-        }
+        assert(a.payload == "live")
+        assert(b.payload == "live")
         calls += 1
         match calls % 3 {
             0 => Less,

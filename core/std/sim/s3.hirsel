@@ -1365,9 +1365,8 @@ fn flush(config: Config, gate: Gate, mut schedule: Schedule, mut bucket: Bucket,
 /// Runs a single bucket over a served Net. A clock controller drives stalls.
 pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, clock: Clock,
     take served: Served[NetOp]) -> Report waits {
-    if n.fragment_bytes == 0 || (n.exists_status != 412 && n.exists_status != 304) {
-        fail("sim.s3 needs a positive fragment size and a 412 or 304 dialect")
-    }
+    assert(n.fragment_bytes != 0)
+    assert(n.exists_status == 412 || n.exists_status == 304)
     let mut port = take served
     let gate = Gate(rules: Rules(exists_status: n.exists_status, max_body: n.max_body), cut: clone(
         n.cut), signing: Scoped(clone(n.credential), secret.share(n.signing_key)))
@@ -1533,9 +1532,7 @@ fn serve_connection(request: u64, gate: Gate, mut bucket: Bucket, take conn: Soc
 /// Every answer to an authenticated request carries `PROOF_FIELD`.
 pub fn serve_loopback(mut listener: Listener, take service: Loopback, clock: Clock) ->
     Report waits {
-    if service.exists_status != 412 && service.exists_status != 304 {
-        fail("sim.s3 needs a 412 or 304 dialect")
-    }
+    assert(service.exists_status == 412 || service.exists_status == 304)
     let gate = Gate(rules: Rules(exists_status: service.exists_status, max_body: service.max_body),
         cut: None, signing: Rooted(take service))
     let mut bucket = new_bucket()

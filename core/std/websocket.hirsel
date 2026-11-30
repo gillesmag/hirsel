@@ -292,9 +292,8 @@ pub opaque type Decoder: send {
 // Configured payload caps are powers of two (WIRE section 2.2). This keeps
 // the old-plus-new growth bound independent of arbitrary read boundaries.
 fn check_max(max_frame: u64) {
-    if max_frame == 0 || max_frame & (max_frame - 1) != 0 {
-        fail("websocket: max_frame must be a nonzero power of two")
-    }
+    assert(max_frame != 0)
+    assert(max_frame & (max_frame - 1) == 0)
 }
 
 /// Empty frame decoder. max_frame caps each frame and the assembled message.

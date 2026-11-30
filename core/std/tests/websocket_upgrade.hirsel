@@ -530,9 +530,7 @@ pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
         let (n, served) = provide.net(bytes 256)
         let mut port = take served
         let upgrading = task.spawn(tasks, bytes 65536, ServedReader(n: n, c: c), served_upgraded)
-        if !served_upgrade(mut port) {
-            fail("WebSocket upgrade failed")
-        }
+        assert(served_upgrade(mut port))
         let upgraded = result.unwrap(task.join(take upgrading))
         let wsock.Upgraded(reader: take input, writer: take writer, source: _, timers: _,
             pending: take lease, ..) = take upgraded
@@ -541,9 +539,7 @@ pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
         let Some(take ready) = provide.next(mut port) else {
             fail("reader did not wait for readiness")
         }
-        if !matches_ready(ready) {
-            fail("reader issued a call other than Ready")
-        }
+        assert(matches_ready(ready))
         list.push(mut sessions, IdleSession(port: take port, ready: take ready, reader: take reader,
             writer: take writer))
     }
@@ -551,14 +547,11 @@ pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     while let Some(IdleSession(port: take served, ready: take ready, reader: take reader,
         writer: take writer)) = list.pop(mut sessions) {
         let mut port = take served
-        if !answered(mut port, take ready, Done) || !served_recv(mut port,
-            b"\x82\x82\x00\x00\x00\x00hi", Count(8)) {
-            fail("could not deliver the frame")
-        }
+        assert(answered(mut port, take ready, Done))
+        assert(served_recv(mut port, b"\x82\x82\x00\x00\x00\x00hi", Count(8)))
         let _ = take writer
-        if !served_drain(mut port) || !result.unwrap(task.join(take reader)) {
-            fail("idle reader did not resume")
-        }
+        assert(served_drain(mut port))
+        assert(result.unwrap(task.join(take reader)))
     }
     let _ = take hand
     Ok(())
@@ -572,9 +565,7 @@ fn world_reply(take requests: Receiver[Sender[Bytes]]) waits {
 fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]) waits {
     let started: upgrade.Started[()] = result.unwrap(upgrade.start(take handover))
     let mut session = take started
-    if !upgrade.established(mut session.socket) {
-        fail("world session lost its admission")
-    }
+    assert(upgrade.established(mut session.socket))
     let (reply, replies): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
     result.unwrap(channel.send(world, take reply))
     let payload = result.unwrap(channel.receive(replies))
@@ -585,9 +576,7 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
     while sent < list.len(frame) {
         let n = result.unwrap(upgrade.write(mut session.socket, list.slice(frame, sent, list.len(
             frame)), Never))
-        if n == 0 {
-            fail("short world frame")
-        }
+        assert(n != 0)
         sent += n
     }
 }

@@ -546,9 +546,9 @@ fn number_theory() -> u64 {
         number_check("isqrt", rows, root, want)
         let (lower_hi, lower_lo) = int.mul_wide(root, root)
         let (upper_hi, upper_lo) = int.mul_wide(root + 1, root + 1)
-        if lower_hi != 0 || lower_lo > value || (upper_hi == 0 && upper_lo <= value) {
-            fail("isqrt failed its square bounds")
-        }
+        assert(lower_hi == 0)
+        assert(lower_lo <= value)
+        assert(upper_hi != 0 || upper_lo > value)
         rows += 1
     }
     for entry in factors_vectors() {

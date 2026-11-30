@@ -2184,15 +2184,11 @@ pub fn cursor(at: u64) -> Cursor {
 }
 
 fn check_cache(re: Regex, c: Cache) {
-    if re.owner != c.owner {
-        fail("regex: cache belongs to another regex")
-    }
+    assert(re.owner == c.owner)
 }
 
 fn check_groups(re: Regex, g: Groups) {
-    if re.owner != g.owner {
-        fail("regex: groups belong to another regex")
-    }
+    assert(re.owner == g.owner)
 }
 
 fn check_start(s: String, at: u64) {

@@ -1805,9 +1805,9 @@ pub fn max(x: f64, y: f64) -> f64 {
 
 /// Bounds x to [lo, hi], preserving its bits on equality or NaN. Fails with Fail for invalid bounds.
 pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
-    if is_nan(lo) || is_nan(hi) || float.gt(lo, hi) {
-        fail("float.clamp: invalid bounds")
-    }
+    assert(!is_nan(lo))
+    assert(!is_nan(hi))
+    assert(!float.gt(lo, hi))
     if float.lt(x, lo) {
         lo
     } else if float.gt(x, hi) {
@@ -2081,9 +2081,9 @@ pub fn max_f32(x: f32, y: f32) -> f32 {
 
 /// Bounds x to [lo, hi], preserving its bits on equality or NaN. Fails with Fail for invalid bounds.
 pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
-    if is_nan_f32(lo) || is_nan_f32(hi) || float.gt(lo, hi) {
-        fail("float.clamp: invalid bounds")
-    }
+    assert(!is_nan_f32(lo))
+    assert(!is_nan_f32(hi))
+    assert(!float.gt(lo, hi))
     if float.lt(x, lo) {
         lo
     } else if float.gt(x, hi) {

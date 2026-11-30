@@ -767,9 +767,7 @@ fn advance(mut world: sim.world.World, tasks: Tasks, clock: Clock, arrivals: Hea
 
 /// Runs the UDP provider and drives its virtual clock when the run is idle.
 pub fn serve(take server: Server) waits {
-    if sim.world.driven(server.world) {
-        fail("sim.udp: a server on a driven clock starts with sim.udp.start")
-    }
+    assert(!sim.world.driven(server.world))
     run(take server, None)
 }
 
@@ -855,12 +853,18 @@ pub fn restore(n: Net, from: Ip, to: Ip) -> Result[(), NetError] waits {
 fn run(take server: Server, network: Option[Net]) waits {
     let Server(config, plan: take initial, world: take driver, clock, tasks, port: take served,
         captures: take records) = take server
-    if config.loss.good_to_bad > ppm || config.loss.bad_to_good > ppm || config.loss.good_loss >
-        ppm || config.loss.bad_loss > ppm || config.reorder > ppm || config.duplicate > ppm ||
-        config.rebind > ppm || config.jitter_ns == 0xffffffffffffffff || !v6(config.source_v6) ||
-        unspecified(config.source_v6) || v6(config.source_v4) || unspecified(config.source_v4) {
-        fail("invalid sim.udp configuration")
-    }
+    assert(config.loss.good_to_bad <= ppm)
+    assert(config.loss.bad_to_good <= ppm)
+    assert(config.loss.good_loss <= ppm)
+    assert(config.loss.bad_loss <= ppm)
+    assert(config.reorder <= ppm)
+    assert(config.duplicate <= ppm)
+    assert(config.rebind <= ppm)
+    assert(config.jitter_ns != 0xffffffffffffffff)
+    assert(v6(config.source_v6))
+    assert(!unspecified(config.source_v6))
+    assert(!v6(config.source_v4))
+    assert(!unspecified(config.source_v4))
     let mut port = take served
     let mut plan = take initial
     let mut world = take driver

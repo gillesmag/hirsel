@@ -333,12 +333,8 @@ fn make_failure[A](show: own fn(A, mut String), b: Bounds, links: List[Breadcrum
 }
 
 fn validate[S: key, A](m: Model[S, A]) {
-    if list.len(m.init) == 0 {
-        fail("model: config: empty init")
-    }
-    if list.len(m.sometimes) == 0 {
-        fail("model: config: no sometimes")
-    }
+    assert(list.len(m.init) != 0)
+    assert(list.len(m.sometimes) != 0)
 }
 
 fn witness_counts[S: key, A](m: Model[S, A]) -> List[(String, u64)] {

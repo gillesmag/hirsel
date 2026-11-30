@@ -671,9 +671,8 @@ fn profile_encode[T](f: json.Format[T], v: T) -> String {
     }, scoped fn(byte: u8) {
         list.push(mut output, byte)
     }))
-    if measured != declared || measured != list.len(output) {
-        fail("typed JSON length differs from bytes written")
-    }
+    assert(measured == declared)
+    assert(measured == list.len(output))
     result.unwrap(string.from_utf8(take output))
 }
 
@@ -902,9 +901,7 @@ fn typed_json_profile_refusals() -> bool {
         n: u64) {
         starts = n
     }, scoped fn(byte: u8) {
-        if byte != 0 {
-            fail("over-depth JSON sent a byte")
-        }
+        assert(byte == 0)
     }) {
         Error(DepthLimit) => starts == 0,
         _ => false,

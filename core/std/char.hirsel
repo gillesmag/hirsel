@@ -46,9 +46,8 @@ pub fn is_ascii_whitespace(c: char) -> bool {
 /// Cost: O(1).
 /// Ex: `char.digit('f', 16)` is Some(15)
 pub fn digit(c: char, base: u32) -> Option[u32] {
-    if base < 2 || base > 36 {
-        fail("char.digit: base outside 2..=36")
-    }
+    assert(base >= 2)
+    assert(base <= 36)
     let byte: Option[u8] = int.try_narrow(char.to_u32(c))
     let Some(b) = byte else {
         return None

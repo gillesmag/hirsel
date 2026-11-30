@@ -235,21 +235,15 @@ pub fn nanos(c: Civil) -> u32 {
     c.nanos
 }
 
-fn require_bounds(ok: bool) {
-    if !ok {
-        let empty = string.as_bytes("")
-        let _ = empty[0]
-    }
-}
-
 fn offset_seconds(offset: i32) -> i64 {
-    require_bounds(offset >= -1439 && offset <= 1439)
+    assert(offset >= -1439)
+    assert(offset <= 1439)
     let minutes: i64 = int.widen(offset)
     minutes * 60
 }
 
 /// The wall-clock reading at offset minutes east of UTC.
-/// Fails: Bounds outside -1439..=1439, None when the reading leaves years 0-9999.
+/// Fails: Fail("assert") outside -1439..=1439, None when the reading leaves years 0-9999.
 /// Alloc: nothing. Cost: O(1).
 pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] {
     let secs = t.secs + offset_seconds(offset)
@@ -261,7 +255,7 @@ pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] {
 }
 
 /// The UTC instant at which a clock at offset minutes east of UTC reads c.
-/// Fails: Bounds outside -1439..=1439, None outside the timestamp range.
+/// Fails: Fail("assert") outside -1439..=1439, None outside the timestamp range.
 /// Alloc: nothing. Cost: O(1). Ex: `time.timestamp(time.civil(t, o)?, o) == Some(t)`.
 pub fn timestamp(c: Civil, offset: i32) -> Option[Timestamp] {
     let east = offset_seconds(offset)
@@ -481,12 +475,12 @@ fn write_rfc3339(mut out: String, c: Civil, offset: i32, digits: u64) {
 
 /// Appends YYYY-MM-DDThh:mm:ss, exactly digits fraction digits (truncated), and Z
 /// for offset zero or signed hh:mm. Omits the dot when digits is zero.
-/// Fails: Bounds when digits > 9 or offset is outside -1439..=1439, Range when the
+/// Fails: Fail("assert") when digits > 9 or offset is outside -1439..=1439, Range when the
 /// wall reading leaves years 0-9999. Raises Capacity. The append is atomic.
 /// Alloc: reserves the exact additional length first. Cost: O(1).
 /// Ex: `time.push_rfc3339(mut line, now, 0, 3)?` gives 2026-11-18T09:30:00.250Z.
 pub fn push_rfc3339(mut out: String, t: Timestamp, offset: i32, digits: u8) -> Result[(), Error] {
-    require_bounds(digits <= 9)
+    assert(digits <= 9)
     let c = match civil(t, offset) {
         Some(value) => value,
         None => return Error(Range),

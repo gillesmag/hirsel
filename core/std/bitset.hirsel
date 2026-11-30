@@ -23,13 +23,6 @@ fn words_for(n: u64) -> u64 {
     n / WORD + tail
 }
 
-fn require_index(size: u64, i: u64) {
-    if i >= size {
-        let empty = string.as_bytes("")
-        let _ = empty[0]
-    }
-}
-
 /// A set of n zero bits. Fails: a refused allocation raises Capacity, keeping nothing.
 /// Alloc: the word list, current limit. Cost: O(ceil(n / 64)).
 /// Ex: `let mut seen: std.bitset.BitSet = std.bitset.new(128)`
@@ -82,25 +75,25 @@ pub fn try_resize(mut s: BitSet, n: u64) -> Result[(), Capacity] {
     Ok(())
 }
 
-/// Whether bit i is set. Fails: Bounds when i >= len. Alloc: nothing. Cost: O(1).
+/// Whether bit i is set. Fails: Fail("assert") when i >= len. Alloc: nothing. Cost: O(1).
 /// Ex: `std.bitset.get(seen, field)`
 pub fn get(s: BitSet, i: u64) -> bool {
-    require_index(s.len, i)
+    assert(i < s.len)
     (s.words[i / WORD] >> int.truncate(i % WORD)) & 1 != 0
 }
 
-/// Sets bit i. Fails: Bounds when i >= len; the set is unchanged. Alloc: nothing.
+/// Sets bit i. Fails: Fail("assert") when i >= len; the set is unchanged. Alloc: nothing.
 /// Cost: O(1). Ex: `std.bitset.set(mut seen, field)`
 pub fn set(mut s: BitSet, i: u64) {
-    require_index(s.len, i)
+    assert(i < s.len)
     let bit = 1u64 << int.truncate(i % WORD)
     s.words[i / WORD] = s.words[i / WORD] | bit
 }
 
-/// Clears bit i. Fails: Bounds when i >= len; the set is unchanged. Alloc: nothing.
+/// Clears bit i. Fails: Fail("assert") when i >= len; the set is unchanged. Alloc: nothing.
 /// Cost: O(1). Ex: `std.bitset.clear(mut seen, field)`
 pub fn clear(mut s: BitSet, i: u64) {
-    require_index(s.len, i)
+    assert(i < s.len)
     let bit = 1u64 << int.truncate(i % WORD)
     s.words[i / WORD] = s.words[i / WORD] & (bit ^ ALL)
 }

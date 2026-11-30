@@ -362,11 +362,10 @@ fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits
     let wire = exchange(n, c, address, request("/blob", "Range: bytes=500-999\r\n"))
     let _ = task.cancel_join(take server)
     let mut head = http1.head()
-    if http1.response(wire, mut head) != Complete || head.status != 206 || !one_value(wire, head,
-        b"Content-Range", b"bytes 500-999/10000") || !one_value(wire, head, b"Content-Length",
-        b"500") {
-        fail("expected the 206 head to promise 500 bytes")
-    }
+    assert(http1.response(wire, mut head) == Complete)
+    assert(head.status == 206)
+    assert(one_value(wire, head, b"Content-Range", b"bytes 500-999/10000"))
+    assert(one_value(wire, head, b"Content-Length", b"500"))
     list.slice(wire, head.end, list.len(wire)) == slice_of(500, 1000)
 }
 

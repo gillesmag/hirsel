@@ -45,9 +45,8 @@ pub fn push_i64(mut s: String, n: i64) {
 /// 2..=36; Error(c) when a growth is refused, s then holding a prefix of the text.
 /// Alloc: GROWTH per push_char. Cost: O(digits + width). Ex: `string.push_uint(mut out, 31, 16, 4, '0')` appends "001f"
 pub fn push_uint(mut s: String, n: u64, base: u32, width: u64, pad: char) {
-    if base < 2 || base > 36 {
-        fail("string.push_uint: base outside 2..=36")
-    }
+    assert(base >= 2)
+    assert(base <= 36)
     let mut digits: Inline[u8, 64] =[0; 64]
     let start = int.radix_digits(n, base, mut digits)
     string.push_fill(mut s, pad, int.saturating_sub(width, 64 - start))
@@ -354,9 +353,7 @@ pub fn next_split(s: String, at: u64, sep: String) -> Option[(View[String], u64)
         return None
     }
     let m = string.byte_len(sep)
-    if m == 0 {
-        fail("string.next_split: the separator is empty")
-    }
+    assert(m != 0)
     match find(s, at, sep) {
         Some(i) => Some((string.slice(s, at, i), i + m)),
         None => Some((string.slice(s, at, n), n + 1)),

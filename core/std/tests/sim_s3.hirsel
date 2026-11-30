@@ -302,9 +302,7 @@ fn begin_parts(w: Wire, key: String, id: String) -> String waits {
     add(mut fields, "x-amz-meta-hirsel-put-id", id)
     let init_path = join_path(key, "?uploads=")
     let started = result.unwrap(call(w, "POST", init_path, fields, "", 1000000))
-    if started.status != 200 {
-        fail("create multipart failed")
-    }
+    assert(started.status == 200)
     let xml = result.unwrap(string.from_utf8(clone(started.data)))
     xml_field(xml, "<UploadId>", "</UploadId>")
 }
@@ -319,9 +317,7 @@ fn first_part(w: Wire, key: String, upload: String, payload: String) -> String w
     let mut path = join_path(key, "?partNumber=1&uploadId=")
     string.push(mut path, upload)
     let saved = plain(w, "PUT", path, payload)
-    if saved.status != 200 {
-        fail("upload part failed")
-    }
+    assert(saved.status == 200)
     let mut xml = string.from("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>")
     string.push(mut xml, header_value(saved, "etag"))
     string.push(mut xml, "</ETag></Part></CompleteMultipartUpload>")
@@ -365,9 +361,7 @@ fn competing_manifest(w: Wire, mode: ManifestMode) waits {
     }
     let retry = result.unwrap(call(w, "PUT", manifest_key(1), fields, "checkpoint=/p-unissued",
         1000000))
-    if retry.status != 412 && retry.status != 200 {
-        fail("unexpected stale manifest status")
-    }
+    assert(retry.status == 412 || retry.status == 200)
 }
 
 fn reference_writer(w: Wire, cut: u64, mode: ManifestMode) -> Progress waits {
@@ -390,15 +384,11 @@ fn reference_writer(w: Wire, cut: u64, mode: ManifestMode) -> Progress waits {
         }
         if mode != EarlyManifest {
             let complete = plain(w, "POST", complete_path(path, upload_id), xml)
-            if complete.status != 200 {
-                fail("pack was not completed")
-            }
+            assert(complete.status == 200)
         } else {
             progress.issued = gen
             let manifest = result.unwrap(publish_manifest(w, gen))
-            if manifest.status != 200 {
-                fail("early manifest was not published")
-            }
+            assert(manifest.status == 200)
             progress.acked = gen
         }
         step += 1
@@ -407,15 +397,11 @@ fn reference_writer(w: Wire, cut: u64, mode: ManifestMode) -> Progress waits {
         }
         if mode == EarlyManifest {
             let complete = plain(w, "POST", complete_path(path, upload_id), xml)
-            if complete.status != 200 {
-                fail("late pack was not completed")
-            }
+            assert(complete.status == 200)
         } else {
             progress.issued = gen
             if let Ok(response) = publish_manifest(w, gen) {
-                if response.status != 200 {
-                    fail("manifest was not published")
-                }
+                assert(response.status == 200)
                 progress.acked = gen
             }
         }
@@ -760,9 +746,9 @@ fn jitter_clock(tasks: Tasks, seed: u64) -> u64 waits {
     let _ = take c
     let observed = result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
-    if !created(made, 4) || observed.attempts != 9 || observed.writes != 1 {
-        fail("jitter case changed the retry budget or result")
-    }
+    assert(created(made, 4))
+    assert(observed.attempts == 9)
+    assert(observed.writes == 1)
     finished
 }
 
@@ -781,15 +767,12 @@ fn object_ranges(tasks: Tasks) -> bool waits {
     let meta = result.unwrap(take stored)
     let dst: Bytes = list.with_capacity(7)
     let (fetched, got) = object.fetch(mut c, "one", take dst, OBJECT_END)
-    if result.unwrap(take fetched).etag != meta.etag || got != string.as_bytes("payload") {
-        fail("GET did not append exactly the missing bytes")
-    }
+    assert(result.unwrap(take fetched).etag == meta.etag)
+    assert(got == string.as_bytes("payload"))
     let too_small: Bytes = list.with_capacity(2)
     let (refused, short) = object.fetch(mut c, "one", take too_small, OBJECT_END)
     if let Error(TooLarge) = refused {
-        if list.len(short) != 0 {
-            fail("GET read an oversized object")
-        }
+        assert(list.len(short) == 0)
     } else {
         fail("GET did not recognize insufficient capacity")
     }
@@ -804,26 +787,17 @@ fn object_ranges(tasks: Tasks) -> bool waits {
 
 // expect: run s3_client_laws(tasks) = true
 fn s3_client_laws(tasks: Tasks) -> bool waits {
-    if !wire_semantics(tasks) || !object_ranges(tasks) {
-        fail("DNS, TLS, range resume, DELETE or multipart abort")
-    }
-    if !object_l1(tasks) {
-        fail("L1 no-clobber and complete")
-    }
-    if !object_l2(tasks, 412) || !object_l2(tasks, 304) {
-        fail("L2 uncertain resolution")
-    }
-    if !object_l3(tasks) {
-        fail("L3 attempt budget and deadline")
-    }
-    if !l4(tasks, reference_writer, reference_recovery, Fenced) || l4(tasks, reference_writer,
-        reference_recovery, EarlyManifest) || l4(tasks, reference_writer, reference_recovery,
-        FirstGeneration) || l4(tasks, reference_writer, reference_recovery, Unfenced) {
-        fail("L4 manifest recovery")
-    }
-    if !object_l5(tasks) {
-        fail("L5 seeded retry schedule")
-    }
+    assert(wire_semantics(tasks))
+    assert(object_ranges(tasks))
+    assert(object_l1(tasks))
+    assert(object_l2(tasks, 412))
+    assert(object_l2(tasks, 304))
+    assert(object_l3(tasks))
+    assert(l4(tasks, reference_writer, reference_recovery, Fenced))
+    assert(!l4(tasks, reference_writer, reference_recovery, EarlyManifest))
+    assert(!l4(tasks, reference_writer, reference_recovery, FirstGeneration))
+    assert(!l4(tasks, reference_writer, reference_recovery, Unfenced))
+    assert(object_l5(tasks))
     true
 }
 
@@ -1088,8 +1062,6 @@ fn cancelled_call_keeps_its_reply(tasks: Tasks) -> bool waits {
     let Ok(got) = answered else {
         fail("the finalizer's read of b sent no bytes")
     }
-    if got == string.as_bytes("alpha") {
-        fail("the read of b took the cancelled call's reply for a")
-    }
+    assert(got != string.as_bytes("alpha"))
     got == string.as_bytes("bravo")
 }

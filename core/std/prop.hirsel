@@ -169,12 +169,6 @@ pub fn reject(mut s: Source) {
     s.invalid = true
 }
 
-fn require_range(ok: bool) {
-    if !ok {
-        let _ = string.as_bytes("")[0]
-    }
-}
-
 fn inclusive(mut s: Source, distance: u64) -> u64 {
     if distance == 18446744073709551615 {
         word(mut s)
@@ -204,7 +198,7 @@ pub fn bool_() -> Gen[bool] {
 }
 
 pub fn u64_in(lo: u64, hi: u64) -> Gen[u64] {
-    require_range(lo <= hi)
+    assert(lo <= hi)
     let distance = hi - lo
     make(fn(mut s: Source) -> u64 {
         lo + inclusive(mut s, distance)
@@ -249,7 +243,7 @@ fn zigzag(index: u64, origin: u64, left: u64, right: u64) -> u64 {
 }
 
 pub fn i64_in(lo: i64, hi: i64) -> Gen[i64] {
-    require_range(lo <= hi)
+    assert(lo <= hi)
     let first = signed_rank(lo)
     let last = signed_rank(hi)
     let origin = order.max(first, order.min(SIGN_BIT, last))
@@ -298,7 +292,7 @@ fn show_char(c: char, mut out: String) {
 pub fn char_in(lo: char, hi: char) -> Gen[char] {
     let first = scalar_rank(lo)
     let last = scalar_rank(hi)
-    require_range(first <= last)
+    assert(first <= last)
     make(fn(mut s: Source) -> char {
         let rank = first + below(mut s, last - first + 1)
         let code = if rank >= 0xd800 {
@@ -345,7 +339,7 @@ fn show_close(mut s: Source, take text: String, close: String) {
 }
 
 pub fn list_of[T](take g: Gen[T], min: u64, max: u64) -> Gen[List[T]] {
-    require_range(min <= max)
+    assert(min <= max)
     make(fn(mut s: Source) -> List[T] {
         let mut values: List[T] = list.new()
         let mut text = string.new()
@@ -416,7 +410,7 @@ pub fn option_of[T](take g: Gen[T]) -> Gen[Option[T]] {
 }
 
 pub fn one_of[T](take gs: List[Gen[T]]) -> Gen[T] {
-    require_range(list.len(gs) != 0)
+    assert(list.len(gs) != 0)
     make(fn(mut s: Source) -> T {
         let i = below(mut s, list.len(gs))
         let mut text = string.new()
@@ -1519,9 +1513,7 @@ pub fn shrink_tasks_from[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(
     let Some((take value, take s)) = generate(cfg, g, index, Some(take prefix)) else {
         generation_failed(index)
     }
-    if !consumed(s, values) {
-        fail("prop: fixed tape did not round trip")
-    }
+    assert(consumed(s, values))
     let Some(take info) = task_failure(tasks, cfg, take value, index, law) else {
         fail("prop: starting tape does not fail")
     }

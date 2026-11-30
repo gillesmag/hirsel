@@ -448,14 +448,10 @@ fn base64_phase_steps() -> bool {
 resource type Base64AppendAudit {
     out: Bytes
 } drop(audit) {
-    if list.len(audit.out) != 7 {
-        fail("base64 changed the destination length before admission")
-    }
+    assert(list.len(audit.out) == 7)
     let prefix: Inline[u8, 7] =[b'p', b'r', b'e', b'f', b'i', b'x', b':']
     for i in 0u64 .. 7u64 {
-        if audit.out[i] != prefix[i] {
-            fail("base64 changed the destination bytes before admission")
-        }
+        assert(audit.out[i] == prefix[i])
     }
 }
 

@@ -20,9 +20,10 @@ pub opaque type Writer {
 }
 
 fn check_delimiter(d: Dialect) {
-    if d.delimiter >= 128 || d.delimiter == b'"' || d.delimiter == 13 || d.delimiter == 10 {
-        fail("csv: delimiter must be ASCII and distinct from quote, CR and LF")
-    }
+    assert(d.delimiter < 128)
+    assert(d.delimiter != b'"')
+    assert(d.delimiter != 13)
+    assert(d.delimiter != 10)
 }
 
 fn buffer_end(at: u64, eof: bool) -> Next {

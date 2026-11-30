@@ -113,12 +113,8 @@ fn scalar_check_{ty}() -> u64 {{
         }} else {{
             scalar_typed_{ty}(op, scalar_x)
         }}
-        if first != want_first {{
-            scalar_mismatch("{ty}", index, 1, first, want_first)
-        }}
-        if second != want_second {{
-            scalar_mismatch("{ty}", index, 2, second, want_second)
-        }}
+        assert(first == want_first)
+        assert(second == want_second)
     }}
     index
 }}''')

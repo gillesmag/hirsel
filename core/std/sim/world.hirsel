@@ -216,10 +216,9 @@ pub fn take_fault(mut p: Plan, site: u64) -> Option[Fault] {
 }
 
 pub fn set_write_faults(mut p: Plan, rates: WriteFaults) {
-    if rates.corrupt > 10000 || rates.misdirect > 10000 - rates.corrupt || rates.lost_write >
-        10000 - rates.corrupt - rates.misdirect {
-        fail("sim.world: write fault chances must sum to at most 10000")
-    }
+    assert(rates.corrupt <= 10000)
+    assert(rates.misdirect <= 10000 - rates.corrupt)
+    assert(rates.lost_write <= 10000 - rates.corrupt - rates.misdirect)
     p.writes = rates
 }
 
@@ -244,9 +243,7 @@ pub fn write_fault(mut p: Plan) -> Option[Fault] {
 }
 
 pub fn set_rest_faults(mut p: Plan, rates: RestFaults) {
-    if rates.rot > 10000 {
-        fail("sim.world: the rot chance must be at most 10000")
-    }
+    assert(rates.rot <= 10000)
     p.rest = rates
 }
 
@@ -338,9 +335,8 @@ pub fn clocks(mut w: World) -> Clocks {
 /// Its index is the number of clocks added before it plus one.
 pub fn drifting(mut c: Clocks, start_mono_ns: u64, start_wall_ms: u64, rate_ppm: i64) -> (u64,
     Clock) {
-    if rate_ppm <= -1000000 || rate_ppm >= 1000000 {
-        fail("sim.world: a clock rate must lie strictly between -1000000 and 1000000 ppm")
-    }
+    assert(rate_ppm > -1000000)
+    assert(rate_ppm < 1000000)
     let (clock, take hand) = provide.clock(start_mono_ns, start_wall_ms)
     list.push(mut c.hands, Hand(hand: Some(take hand), start: start_mono_ns, rate_ppm,
         pauses: list.new()))
@@ -350,9 +346,7 @@ pub fn drifting(mut c: Clocks, start_mono_ns: u64, start_wall_ms: u64, rate_ppm:
 /// Steps clock `index` forward by `by_ns` once `at_ns` nanoseconds of the
 /// timeline have passed.
 pub fn step_at(mut c: Clocks, index: u64, at_ns: u64, by_ns: u64) {
-    if index >= list.len(c.hands) {
-        fail("sim.world: no clock has that index")
-    }
+    assert(index < list.len(c.hands))
     list.push(mut c.steps, Jump(index, at: at_ns, by_ns))
 }
 
@@ -360,17 +354,14 @@ pub fn step_at(mut c: Clocks, index: u64, at_ns: u64, by_ns: u64) {
 /// Pauses on the same clock must be nonempty and disjoint. Clock 0 can pause
 /// too: the driver's timeline continues independently of its reading.
 pub fn pause_at(mut c: Clocks, index: u64, start_ns: u64, end_ns: u64) {
-    if index >= list.len(c.hands) || start_ns >= end_ns {
-        fail("sim.world: a pause needs a clock index and a nonempty interval")
-    }
+    assert(index < list.len(c.hands))
+    assert(start_ns < end_ns)
     let mut i: u64 = 0
     for p in c.hands[index].pauses {
         if p.start >= end_ns {
             break
         }
-        if p.end > start_ns {
-            fail("sim.world: pauses on a clock must be disjoint")
-        }
+        assert(p.end <= start_ns)
         i += 1
     }
     list.insert(mut c.hands[index].pauses, i, Pause(start: start_ns, end: end_ns))
@@ -621,9 +612,7 @@ pub type ScriptRun: send {
 /// Records the consumed word and modeled outcome of a observation from a scripted plan.
 pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u64, arity: u64) ->
     u64 {
-    if arity == 0 {
-        fail("sim.world: a observation must have positive arity")
-    }
+    assert(arity != 0)
     let word = if let Some(mut scripted) = p.scripted {
         scripted_word(mut scripted, mut p.state)
     } else {
@@ -755,15 +744,11 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
 
 /// Encodes the words and list continuations consumed by script_gen.
 pub fn script_tape(s: Script, providers: u64, max_draws: u64) -> List[u64] {
-    if list.len(s.streams) != providers {
-        fail("sim.world: script does not match the provider count")
-    }
+    assert(list.len(s.streams) == providers)
     let mut tape: List[u64] = list.new()
     list.push(mut tape, s.tail_seed)
     for stream in s.streams {
-        if list.len(stream) > max_draws {
-            fail("sim.world: script exceeds the generator's prefix limit")
-        }
+        assert(list.len(stream) <= max_draws)
         for word in stream {
             list.push(mut tape, 1)
             list.push(mut tape, word)

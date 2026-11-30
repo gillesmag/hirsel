@@ -1568,9 +1568,7 @@ fn unicode_case_exact_charge() -> bool {
 resource type CaseAppendAudit {
     out: String
 } drop(audit) {
-    if audit.out != "123456" {
-        fail("append changed out before admission")
-    }
+    assert(audit.out == "123456")
 }
 
 // The first mapped scalar fits the bound, but all three require 16 bytes.
@@ -1635,9 +1633,7 @@ fn micro_string() -> bool {
     let mut producer_state = "ready"
     let source = "xé"
     string.join_with(mut streamed, "§", scoped fn(accept_item: scoped fn(String)) {
-        if producer_state != "ready" {
-            fail("join repeated the producer")
-        }
+        assert(producer_state == "ready")
         producer_state = "sent"
         accept_item("")
         accept_item(string.slice(source, 1, 3))

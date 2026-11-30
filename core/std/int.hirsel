@@ -9,9 +9,8 @@
 /// needs no per-digit overflow check.
 /// Ex: `let cp: Option[u32] = int.try_narrow(int.parse_uint(hex4, 16)?)`
 pub fn parse_uint(s: String, base: u32) -> Result[u64, ParseError] {
-    if base < 2 || base > 36 {
-        fail("int.parse_uint: base outside 2..=36")
-    }
+    assert(base >= 2)
+    assert(base <= 36)
     let b = string.as_bytes(s)
     if list.len(b) == 0 {
         return Error(Empty)
@@ -22,9 +21,8 @@ pub fn parse_uint(s: String, base: u32) -> Result[u64, ParseError] {
 /// As parse_uint, with an optional leading '-'; "-" alone is Error(Invalid(1)), and the
 /// range is i64's, so "-9223372036854775808" parses. Ex: `let d = int.parse_int(field, 10)?`
 pub fn parse_int(s: String, base: u32) -> Result[i64, ParseError] {
-    if base < 2 || base > 36 {
-        fail("int.parse_int: base outside 2..=36")
-    }
+    assert(base >= 2)
+    assert(base <= 36)
     let b = string.as_bytes(s)
     let n = list.len(b)
     if n == 0 {

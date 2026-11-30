@@ -32,8 +32,8 @@ pub type Error = Invalid(u64) | Range
 - A **duration** is an `i64` count of nanoseconds, as Go's `time.Duration`: about ±292
   years. No wrapper type is used. Arithmetic on durations is `int`'s checked arithmetic.
 - An **offset** is an `i32` count of minutes east of UTC, `-1439 ..= 1439`, as RFC 3339
-  writes `±hh:mm`. Functions that take one fail Bounds outside that range: an offset is
-  either parsed (so already in range) or written by the program.
+  writes `±hh:mm`. Functions that take one fail with `Fail("assert")` outside that range:
+  an offset is either parsed (so already in range) or written by the program.
 - `Invalid(i)` gives the byte offset of the first byte the grammar refuses. `Range` means
   the text is well formed but names a value outside its type, such as 2023-02-29, hour 24,
   or a duration past `i64`. A refused allocation raises Capacity rather than returning it.

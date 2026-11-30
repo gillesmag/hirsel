@@ -439,18 +439,12 @@ fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool
     let options = UdpOptions(slots: 1, slot_bytes: 1536)
     result.unwrap(host.udp_bind_group(n, endpoint, options, 2, Hash, mut members))
     let charged = udp_room()
-    if charged != before - 4624 {
-        fail("group admitted a different pool charge")
-    }
+    assert(charged == before - 4624)
     list.clear(mut members)
-    if udp_room() != charged {
-        fail("CLOSE returned the charge before the intake retired")
-    }
+    assert(udp_room() == charged)
     host.sleep_until(clock, host.mono_ns(clock) + 1000000u64)
     task.check_cancel()
-    if udp_room() != before {
-        fail("the owning task's next event did not return every pool charge")
-    }
+    assert(udp_room() == before)
     true
 }
 
@@ -466,15 +460,11 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
     let helper = result.unwrap(task.spawn_unit(tasks, bytes 4096, n, udp_helper_bind))
     let socket = result.unwrap(task.join(take helper))
     let charged = udp_room()
-    if charged != before - 1544 {
-        fail("join changed the live UDP socket charge")
-    }
+    assert(charged == before - 1544)
     let endpoint = result.unwrap(host.udp_local_addr(socket))
     let _ = take socket
     let retired = udp_room()
-    if retired != before {
-        fail("retirement did not refund the UDP socket charge")
-    }
+    assert(retired == before)
     endpoint.ip == net.LOCALHOST_V4 && endpoint.port != 0
 }
 

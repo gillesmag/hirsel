@@ -2,12 +2,6 @@ const loopback: Ip = net.LOCALHOST_V4
 
 const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536)
 
-fn require(ok: bool, message: String) {
-    if !ok {
-        fail(clone(message))
-    }
-}
-
 fn timed_out(outcome: Result[u64, NetError]) -> bool {
     match outcome {
         Error(TimedOut) => true,
@@ -48,8 +42,7 @@ fn udp_bind_slot_size(tasks: Tasks) -> bool waits {
 fn send_one(mut socket: UdpSocket, to: Addr, data: Bytes, ecn: u8) waits {
     let mut tx: List[UdpTx] = list.with_capacity(1)
     list.push(mut tx, UdpTx(to, at: 0, len: list.len(data), ecn))
-    require((result.unwrap(host.udp_send(mut socket, data, tx, Never))) == (1u64),
-        "single datagram committed")
+    assert(result.unwrap(host.udp_send(mut socket, data, tx, Never)) == 1u64)
 }
 
 fn batch(mut socket: UdpSocket, to: Addr, n: u64) waits {
@@ -59,7 +52,7 @@ fn batch(mut socket: UdpSocket, to: Addr, n: u64) waits {
         list.push(mut data, int.truncate(i))
         list.push(mut tx, UdpTx(to, at: i, len: 1, ecn: int.truncate(i % 4)))
     }
-    require((result.unwrap(host.udp_send(mut socket, data, tx, Never))) == (n), "batch committed")
+    assert(result.unwrap(host.udp_send(mut socket, data, tx, Never)) == n)
 }
 
 fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
@@ -90,17 +83,17 @@ fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
     for _ in 0u64 .. 24 {
         let count = result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock,
             1000)))
-        require((count) == (1u64), "one entry per receive")
+        assert(count == 1u64)
         let UdpPacket(peer, ecn, ..) = packets[0]
         let i: u64 = int.widen(data[0])
-        require((ecn) == (int.truncate(i % 4)), "ECN preserved")
+        assert(ecn == int.truncate(i % 4))
         copies[i] += 1
         let previous = observed[i]
         if previous == 0u16 {
-            require(!list.contains(observed, peer.port), "rebind allocates a new source port")
+            assert(!list.contains(observed, peer.port))
             observed[i] = peer.port
         } else {
-            require((peer.port) == (previous), "duplicate keeps original source port")
+            assert(peer.port == previous)
         }
         reordered = reordered || data[0] < prior
         prior = data[0]
@@ -114,13 +107,16 @@ fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
         list.clear(mut data)
         list.clear(mut packets)
     }
-    require(reordered && earliest >= 20 && earliest <= 29 && latest >= 120 && latest <= 129 &&
-        (earliest > 20 || latest > 120), "arrival times show delay, jitter and reordering")
+    assert(reordered)
+    assert(earliest >= 20)
+    assert(earliest <= 29)
+    assert(latest >= 120)
+    assert(latest <= 129)
+    assert(earliest > 20 || latest > 120)
     for count in copies {
-        require(count == 2, "each datagram is delivered twice")
+        assert(count == 2)
     }
-    require(timed_out(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 1000))),
-        "duplicates stop after the expected deliveries")
+    assert(timed_out(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 1000))))
     let _ = take sender
     let _ = take receiver
     result.unwrap(task.join(take server))
@@ -145,13 +141,12 @@ fn loss_rate(tasks: Tasks) waits {
     // pi_bad = p/(p+q) = 1/4. Stationary loss is 1/4. With p+q = 1,
     // subsequent states are IID. Use six binomial standard deviations and
     // round up to account for the first packet starting in Good.
-    require(lost >= 1024 - 167 && lost <= 1024 + 167,
-        "loss frequency lies within the stationary bound")
-    require((list.len(data)) == (got), "one byte for every surviving datagram")
+    assert(lost >= 1024 - 167)
+    assert(lost <= 1024 + 167)
+    assert(list.len(data) == got)
     list.clear(mut data)
     list.clear(mut packets)
-    require(timed_out(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 100))),
-        "no additional datagrams")
+    assert(timed_out(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 100))))
     let _ = take sender
     let _ = take receiver
     result.unwrap(task.join(take server))
@@ -179,23 +174,22 @@ fn ingress_grant(tasks: Tasks) waits {
     send_one(mut allowed_b, to_broad, string.as_bytes("b"), 1)
     let mut data: Bytes = list.with_capacity(1)
     let mut packets: List[UdpPacket] = list.with_capacity(1)
-    require(timed_out(host.udp_recv(mut narrow, mut data, mut packets, At(clock, 20))),
-        "narrow grant discards B and waits to its deadline")
-    require(list.len(data) == 0 && list.len(packets) == 0,
-        "discard leaves both output buffers empty")
-    require(result.unwrap(host.udp_recv(mut broad, mut data, mut packets, At(clock, 40))) == 1,
-        "broad grant receives from B")
-    require(list.len(data) == 1 && data[0] == 98u8, "broad grant receives the payload from B")
+    assert(timed_out(host.udp_recv(mut narrow, mut data, mut packets, At(clock, 20))))
+    assert(list.len(data) == 0)
+    assert(list.len(packets) == 0)
+    assert(result.unwrap(host.udp_recv(mut broad, mut data, mut packets, At(clock, 40))) == 1)
+    assert(list.len(data) == 1)
+    assert(data[0] == 98u8)
     let UdpPacket(peer: source_b, ..) = packets[0]
-    require(source_b == b, "broad grant sees B as the peer")
+    assert(source_b == b)
     list.clear(mut data)
     list.clear(mut packets)
     send_one(mut allowed_a, to_narrow, string.as_bytes("a"), 2)
-    require(result.unwrap(host.udp_recv(mut narrow, mut data, mut packets, At(clock, 40))) == 1,
-        "provider remains available after the discard")
-    require(list.len(data) == 1 && data[0] == 97u8, "narrow grant receives the payload from A")
+    assert(result.unwrap(host.udp_recv(mut narrow, mut data, mut packets, At(clock, 40))) == 1)
+    assert(list.len(data) == 1)
+    assert(data[0] == 97u8)
     let UdpPacket(peer: source_a, ..) = packets[0]
-    require(source_a == a, "narrow grant sees A as the peer")
+    assert(source_a == a)
     let _ = take narrow
     let _ = take broad
     let _ = take allowed_a
@@ -209,39 +203,36 @@ fn rebinding(tasks: Tasks) waits {
     let (network, clock, take server) = start(tasks, config, 4621, list.new())
     let endpoint = Addr(ip: loopback, port: 4050)
     let mut members: List[UdpSocket] = list.with_capacity(8)
-    require(result.unwrap(host.udp_bind_group(network, endpoint, normal, 8, Hash, mut members)) ==
-        endpoint, "bind rebind group")
+    let local = result.unwrap(host.udp_bind_group(network, endpoint, normal, 8, Hash, mut members))
+    assert(local == endpoint)
     let mut second = list.remove(mut members, 3)
     let mut first = list.remove(mut members, 0)
     let mut sender = result.unwrap(host.udp_open(network, false, normal))
     send_one(mut sender, endpoint, string.as_bytes("x"), 0)
     let original = result.unwrap(host.udp_local_addr(sender))
     send_one(mut sender, endpoint, string.as_bytes("y"), 0)
-    require(result.unwrap(host.udp_local_addr(sender)) == original,
-        "rebind preserves local endpoint")
+    assert(result.unwrap(host.udp_local_addr(sender)) == original)
     let mut data: Bytes = list.with_capacity(1)
     let mut packets: List[UdpPacket] = list.with_capacity(1)
     let until = At(clock, 100u64)
     // Host FNV-1a over 04 7f000001 1dbe and 04 7f000001 1dbf
     // gives members 0 and 3 respectively, for eight members.
-    require(result.unwrap(host.udp_recv(mut first, mut data, mut packets, until)) == 1,
-        "first public port steers to member 0")
+    assert(result.unwrap(host.udp_recv(mut first, mut data, mut packets, until)) == 1)
     let UdpPacket(peer: old, ..) = packets[0]
-    require(old == Addr(ip: loopback, port: 7614) && data[0] == 120u8,
-        "first public port and payload")
+    assert(old == Addr(ip: loopback, port: 7614))
+    assert(data[0] == 120u8)
     list.clear(mut data)
     list.clear(mut packets)
-    require(result.unwrap(host.udp_recv(mut second, mut data, mut packets, until)) == 1,
-        "new public port steers to member 3")
+    assert(result.unwrap(host.udp_recv(mut second, mut data, mut packets, until)) == 1)
     let UdpPacket(peer: new, ..) = packets[0]
-    require(new == Addr(ip: loopback, port: 7615) && data[0] == 121u8,
-        "new public port and payload")
+    assert(new == Addr(ip: loopback, port: 7615))
+    assert(data[0] == 121u8)
     list.clear(mut data)
     list.clear(mut packets)
     send_one(mut second, old, string.as_bytes("z"), 0)
     send_one(mut second, new, string.as_bytes("w"), 0)
-    require(result.unwrap(host.udp_recv(mut sender, mut data, mut packets, until)) == 1 &&
-        data[0] == 119u8, "traffic follows the new public port")
+    assert(result.unwrap(host.udp_recv(mut sender, mut data, mut packets, until)) == 1)
+    assert(data[0] == 119u8)
     let _ = take sender
     let _ = take first
     let _ = take second
@@ -270,26 +261,23 @@ fn capture_law(tasks: Tasks) waits {
     let opts = UdpOptions(slots: 2, slot_bytes: 1536)
     // NET-16's 192.0.2.1:443 vector lands on member 2 of 8. The other
     // source hashes to member 6 of 8. Retire it before its record arrives.
-    require((result.unwrap(host.udp_bind_group(network, destination, opts, 8, Hash,
-        mut members))) == (destination), "bind capture group")
+    let local = result.unwrap(host.udp_bind_group(network, destination, opts, 8, Hash, mut members))
+    assert(local == destination)
     let mut member = list.remove(mut members, 2)
     let _ = list.remove(mut members, 5)
     let mut data: Bytes = list.with_capacity(629)
     let mut packets: List[UdpPacket] = list.with_capacity(3)
-    require(result.unwrap(host.udp_recv(mut member, mut data, mut packets, At(clock, 8))) == 1,
-        "first GRO segment arrives alone")
-    require(gro_packet(packets[0], source), "first GRO segment is whole")
-    require((data[599]) == (65u8), "first GRO segment payload")
+    assert(result.unwrap(host.udp_recv(mut member, mut data, mut packets, At(clock, 8))) == 1)
+    assert(gro_packet(packets[0], source))
+    assert(data[599] == 65u8)
     list.clear(mut data)
     list.clear(mut packets)
-    require(result.unwrap(host.udp_recv(mut member, mut data, mut packets, At(clock, 8))) == 1,
-        "second GRO segment remains queued")
-    require(gro_packet(packets[0], source), "second GRO segment is whole")
-    require((data[599]) == (66u8), "second GRO segment payload")
+    assert(result.unwrap(host.udp_recv(mut member, mut data, mut packets, At(clock, 8))) == 1)
+    assert(gro_packet(packets[0], source))
+    assert(data[599] == 66u8)
     list.clear(mut data)
     list.clear(mut packets)
-    require(timed_out(host.udp_recv(mut member, mut data, mut packets, At(clock, 20))),
-        "discarded records do not reach the group")
+    assert(timed_out(host.udp_recv(mut member, mut data, mut packets, At(clock, 20))))
     let _ = take member
     let _ = take members
     result.unwrap(task.join(take server))
@@ -300,12 +288,11 @@ fn capture_law(tasks: Tasks) waits {
 fn udp_network_laws(tasks: Tasks) -> bool waits {
     let first = trace(tasks, 442278)
     let second = trace(tasks, 442278)
-    require((first) == (second), "same seed produces byte-identical traces")
-    require((sim.udp.steer_member(Hash, 1024, Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1),
-        port: 4433), string.as_bytes(""))) == (230u16), "NET-16 IPv6 Hash vector")
+    assert(first == second)
+    let v6_peer = Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), port: 4433)
+    assert(sim.udp.steer_member(Hash, 1024, v6_peer, string.as_bytes("")) == 230u16)
     let long = option.unwrap(hex.decode(string.as_bytes("8000000000088394c8f03e515708")))
-    require((sim.udp.steer_member(Quic, 8, Addr(ip: loopback, port: 443), long)) == (0u16),
-        "NET-16 QUIC DCID hash vector")
+    assert(sim.udp.steer_member(Quic, 8, Addr(ip: loopback, port: 443), long) == 0u16)
     loss_rate(tasks)
     ingress_grant(tasks)
     rebinding(tasks)

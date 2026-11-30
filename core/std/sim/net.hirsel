@@ -63,9 +63,8 @@ type State {
 }
 
 pub fn new(config: Config) -> Network {
-    if config.queue_bytes == 0 || config.fragment_bytes == 0 {
-        fail("sim.net needs positive pipe and fragment sizes")
-    }
+    assert(config.queue_bytes != 0)
+    assert(config.fragment_bytes != 0)
     Network(config: config, partitions: list.new(), source_ip: None, dns: map.new(),
         tls_outcomes: map.new(), local: list.new())
 }
@@ -111,9 +110,7 @@ pub fn resolve_as(mut n: Network, take hostname: String, take addrs: List[Ip]) {
 /// one repeats. `answer_name` keeps no count, so it refuses a name with more than
 /// one answer.
 pub fn resolve_sequence(mut n: Network, take hostname: String, take answers: List[List[Ip]]) {
-    if list.len(answers) == 0 {
-        fail("sim.net.resolve_sequence needs at least one answer")
-    }
+    assert(list.len(answers) != 0)
     let mut key = take hostname
     string.make_ascii_lower(mut key)
     map.insert(mut n.dns, take key, take answers)
