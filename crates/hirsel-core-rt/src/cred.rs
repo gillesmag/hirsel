@@ -31,6 +31,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+mod startup;
+pub use startup::{GrantOperations, hirsel_core_os_cred_ops};
+
 /// A `Cred` grant as the run holds it: its record, parsed source and policy,
 /// and the provider handle its fetches carry (a tape's grant handle, or 0).
 #[derive(Clone)]
@@ -41,21 +44,6 @@ pub(crate) struct Granted {
     policy: SecretPolicy,
     pub(crate) handle: u64,
 }
-
-/// Parses the startup grant without contacting the credential source.
-pub struct GrantOperations {
-    pub(crate) check_settings: fn() -> std::io::Result<()>,
-    pub(crate) bind: crate::entry::BindRecord<Granted>,
-    pub(crate) receive_launch:
-        fn() -> Result<crate::entry::LaunchChannels, crate::entry::StartupError>,
-}
-
-#[unsafe(no_mangle)]
-pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
-    check_settings: || hirsel_core_net::imds_ttl_s().map(|_| ()),
-    bind: |bindings, views, _| bindings.add(Granted::read(views)).then_some(()).ok_or(None),
-    receive_launch: crate::entry::receive_resolver_launch,
-};
 
 impl Granted {
     pub(crate) fn read([name, source, policy]: [&[u8]; 3]) -> Option<Self> {

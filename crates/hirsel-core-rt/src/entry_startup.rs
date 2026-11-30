@@ -123,17 +123,16 @@ pub(crate) struct Services {
 
 impl Services {
     /// The launcher service grant `i` of `kind` needs and was not given.
-    /// `cred` is a Cred grant's source.
-    fn missing(&self, i: usize, kind: u8, cred: Option<&[u8]>) -> Option<Missing> {
+    /// `cred` is a Cred grant's operations and source.
+    fn missing(
+        &self,
+        i: usize,
+        kind: u8,
+        cred: Option<(&crate::cred::GrantOperations, &[u8])>,
+    ) -> Option<Missing> {
         let needs_resolver = match kind {
             NET => self.resolves,
-            CRED => {
-                self.cred
-                    && cred
-                        .and_then(|source| std::str::from_utf8(source).ok())
-                        .and_then(|source| hirsel_core_net::CredSource::parse(source).ok())
-                        .is_some_and(|source| source.needs_resolver())
-            }
+            CRED => self.cred && cred.is_some_and(|(ops, source)| (ops.needs_resolver)(source)),
             COMPILER if !self.compiler => {
                 return Some(Missing::Launcher(i, LauncherService::Compiler));
             }
@@ -157,9 +156,14 @@ impl Services {
     ) -> Vec<Missing> {
         let mut unread = Vec::new();
         for (i, requirement) in requirements.iter().enumerate() {
-            let cred = (requirement.kind == CRED && requirement.index < input.cred_grants_len)
-                // SAFETY: bounds-checked against the linked Cred records.
-                .then(|| unsafe { bytes((*input.cred_grants.add(requirement.index))[1]) });
+            let cred = if requirement.kind == CRED && requirement.index < input.cred_grants_len {
+                // SAFETY: the linked Cred operations, and a record bounds-checked
+                // against the linked Cred records.
+                let record = unsafe { &*input.cred_grants.add(requirement.index) };
+                unsafe { input.cred_ops.as_ref() }.map(|ops| (ops, unsafe { bytes(record[1]) }))
+            } else {
+                None
+            };
             if let Some(missing) = self.missing(i, requirement.kind, cred) {
                 unread.push(missing);
                 continue;
