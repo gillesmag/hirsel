@@ -885,8 +885,6 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     launch_metadata: fn(&str, u64, bool) -> Metadata,
     run: impl Fn(&Config, hirsel_rt_kernel::process::Entry) -> u8 + Sync,
 ) -> u8 {
-    // SAFETY: the generated OS entry is still on its original thread.
-    unsafe { crate::law_timing::init() };
     #[cfg(feature = "prof")]
     let _profile = crate::prof::Run::start();
     if UNITS && let Some(w) = crate::units::workers() {

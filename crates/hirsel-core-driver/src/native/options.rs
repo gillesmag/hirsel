@@ -37,6 +37,8 @@ pub struct NativeOptions {
     /// Recording runtime (`build --set build.recording=true`, `run --record`, `replay`, `test --replay`).
     pub recording: bool,
     pub store_teardown: bool,
+    /// A test worker: its entry installs the law board's worker timing.
+    pub law_timing: bool,
     /// Coverage build (`docs/coverage.md`) scope, or none.
     pub coverage: Option<hirsel_core_ir::coverage::Scope>,
     pub replay: Option<ReplayPlan>,
@@ -172,6 +174,7 @@ impl NativeOptions {
             instance_limit: DEFAULT_INSTANCE_LIMIT,
             recording: false,
             store_teardown: false,
+            law_timing: false,
             coverage: None,
             replay: None,
             directories: vec![],

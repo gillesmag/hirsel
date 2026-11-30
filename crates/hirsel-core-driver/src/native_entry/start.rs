@@ -34,6 +34,9 @@ pub(super) fn emit(
         hirsel_core_layout::Arch::X86_64 => f.void_call("hirsel_core_init_isa", &[])?,
         hirsel_core_layout::Arch::Aarch64 => {}
     }
+    if plan.law_timing {
+        f.void_call("hirsel_core_law_timing_init", &[])?;
+    }
     if let Some(bytes) = plan.stack_reserve() {
         let bytes = f.constant(bytes);
         f.void_call("hirsel_core_stack_reserve", &[bytes])?;

@@ -543,6 +543,7 @@ impl<'product> TestProduct<'product> {
     /// `options` reduced to what `test`'s parameters take.
     fn granted(&self, test: &DefPath, options: &NativeOptions) -> NativeOptions {
         let mut options = options.clone();
+        options.law_timing = true;
         if let Some(Ok(decl)) = self.0.test_entry(test) {
             grant_parameters(decl, &mut options);
         }

@@ -119,6 +119,10 @@ pub(crate) struct Plan<'a> {
     /// encoding, which is the encoding it had before coverage.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     coverage: bool,
+    /// A test worker's entry installs the law board's worker timing. Absent
+    /// from every other plan's encoding.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    law_timing: bool,
     /// The program reaches a Runner host root, so the entry reads the
     /// place-only launch words (launch.md, "Private prefix"). Absent from a
     /// plain plan's encoding, which keeps every other program's link key.
@@ -330,6 +334,7 @@ impl<'a> Plan<'a> {
             directories: &options.directories,
             recording: options.recording,
             coverage: options.coverage.is_some(),
+            law_timing: options.law_timing,
             place: false,
             place_allowance: options.place_allowance,
             backend: options.backend,

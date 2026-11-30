@@ -93,6 +93,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         compiler,
         recording,
         store_teardown,
+        law_timing,
         coverage,
         replay,
         backend,
@@ -166,6 +167,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     }
     if *store_teardown {
         tuple.extend(encode(&"hirsel.store-teardown.v1")?);
+    }
+    if *law_timing {
+        tuple.extend(encode(&"hirsel.law-timing.v1")?);
     }
     if *require_entry_grants {
         tuple.extend(encode(&"hirsel.require-entry-grants.v1")?);
