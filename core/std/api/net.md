@@ -35,13 +35,14 @@ the original deadline across accepts.
 
 ## Name lookup
 
-`std.net.lookup(n: Net, name: String, until: Until) -> Result[List[Ip], LookupError] waits`
-reserves room for 16 addresses under the current limit, calls `host.resolve`
-([name resolution](../../../docs/spec/net.md#net-11-name-resolution)) and returns the addresses in
-resolver order. `LookupError = Network(NetError) | NoAddress`.
+`std.net.lookup(n: Net, mut out: List[Ip], name: String, until: Until) -> Result[(), LookupError] waits`
+reserves room in `out` for 16 more addresses under the current limit, calls `host.resolve`
+([name resolution](../../../docs/spec/net.md#net-11-name-resolution)) and appends the addresses
+in resolver order, up to `out`'s spare capacity. `LookupError = Network(NetError) | NoAddress`.
+An error leaves `out` at its entry length.
 `NoAddress` is a name with no address, which `host.resolve` reports as `Ok(0)`, so callers
-of `lookup` do not mistake an empty list for success. That is how Go's `LookupIP` reports
-"no such host". Call `host.resolve` directly to choose the bound or to reuse a list.
+of `lookup` do not mistake an empty result for success. That is how Go's `LookupIP` reports
+"no such host". Call `host.resolve` directly to choose the bound.
 
 - **Authority.** A `Resolve` rule of `n` must cover `name`. Otherwise the result is
   `Network(Denied)` and no query is sent. Connecting to a result still needs a `Connect`
@@ -87,7 +88,7 @@ decimal length. Ingress's mapped-peer trust policy uses these operations.
 
 ## Address refusals
 
-`std.net.error_text(error, direction, address)` formats the attempted endpoint, for
+`std.net.push_error(mut out, error, direction, address)` appends the attempted endpoint, for
 example `Denied: Connect IPv4 192.0.2.7 port 443`. For a rejected UDP batch,
 `net.denials(n).last_missing` identifies the first uncovered destination in that batch
 until another missing-rule refusal on the same provider replaces it.

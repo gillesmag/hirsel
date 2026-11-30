@@ -517,8 +517,9 @@ fn dial(n: Net, hostname: String, port: u16, until: Until) -> Result[(Socket, Ad
             Error(e) => Error(transport(e)),
         }
     }
-    let addresses = match std.net.lookup(n, hostname, until) {
-        Ok(take a) => take a,
+    let mut addresses: List[Ip] = list.new()
+    match std.net.lookup(n, mut addresses, hostname, until) {
+        Ok(()) => (),
         Error(Network(e)) => return Error(transport(e)),
         Error(NoAddress) => return Error(NoAddress),
     }

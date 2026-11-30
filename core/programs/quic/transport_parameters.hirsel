@@ -216,12 +216,23 @@ fn put_numeric_parameter(mut out: Bytes, kind: u64, n: u64) -> Result[(), Error]
     parameter(mut out, kind, data)
 }
 
-/// Advertise the local MTU and reliable stream reset support. Zero DATAGRAM credit omits it.
-pub fn write_parameters(p: TransportParameters, side: schedule.Side) -> Result[Bytes, Error] {
+/// Appends the transport parameters block: the local MTU and reliable stream reset support.
+/// Zero DATAGRAM credit omits it. An error leaves out at its entry length.
+pub fn write_parameters(mut out: Bytes, p: TransportParameters, side: schedule.Side) -> Result[(),
+    Error] {
+    let start = list.len(out)
+    let written = append_parameters(mut out, p, side)
+    if let Error(_) = written {
+        list.truncate(mut out, start)
+    }
+    written
+}
+
+fn append_parameters(mut out: Bytes, p: TransportParameters, side: schedule.Side) -> Result[(),
+    Error] {
     if !valid_limits(p) || list.len(p.initial_source) > 20 {
         return Error(LocalFailure)
     }
-    let mut out: Bytes = list.new()
     match side {
         Client => {
             if p.original_destination != None || p.retry_source != None ||
@@ -277,5 +288,5 @@ pub fn write_parameters(p: TransportParameters, side: schedule.Side) -> Result[B
     if p.max_datagram_frame != 0 {
         put_numeric_parameter(mut out, 0x20, p.max_datagram_frame)?
     }
-    Ok(take out)
+    Ok(())
 }

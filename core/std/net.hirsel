@@ -45,14 +45,20 @@ pub fn finish(take w: WriteHalf, take r: ReadHalf, c: Clock, deadline_ns: u64) -
 
 pub type LookupError: send = Network(NetError) | NoAddress
 
-/// Look up at most 16 distinct addresses using a Resolve rule on n.
-/// Alloc: room for 16 addresses, refunded on failure. Waits until lookup or until.
-pub fn lookup(n: Net, name: String, until: Until) -> Result[List[Ip], LookupError] waits {
-    let mut addresses: List[Ip] = list.with_capacity(16)
-    match host.resolve(n, name, mut addresses, until) {
+/// Appends name's distinct addresses to out, up to its spare capacity after reserving room
+/// for 16, using a Resolve rule on n. An error leaves out at its entry length.
+/// Alloc: reserves room for 16 more addresses. Waits until lookup or until.
+pub fn lookup(n: Net, mut out: List[Ip], name: String, until: Until) -> Result[(),
+    LookupError] waits {
+    let start = list.len(out)
+    list.reserve(mut out, 16)
+    match host.resolve(n, name, mut out, until) {
         Ok(0) => Error(NoAddress),
-        Ok(_) => Ok(take addresses),
-        Error(error) => Error(Network(error))
+        Ok(_) => Ok(()),
+        Error(error) => {
+            list.truncate(mut out, start)
+            Error(Network(error))
+        }
     }
 }
 
@@ -480,8 +486,8 @@ pub fn push_ip(mut out: String, ip: Ip) {
     append_spelling(mut out, ascii, at)
 }
 
-/// Formats an address operation's error with its direction, IP family, address and port.
-pub fn error_text(e: NetError, dir: NetDirection, addr: Addr) -> String {
+/// Appends an address operation's error with its direction, IP family, address and port.
+pub fn push_error(mut out: String, e: NetError, dir: NetDirection, addr: Addr) {
     let (name, detail): (String, Option[u32]) = match e {
         Denied => ("Denied", None),
         Refused => ("Refused", None),
@@ -497,25 +503,24 @@ pub fn error_text(e: NetError, dir: NetDirection, addr: Addr) -> String {
         Exhausted => ("Exhausted", None),
         NeedsHirselLauncher => ("NeedsHirselLauncher (run under a Hirsel launcher)", None),
     }
-    let mut text = string.from(name)
+    string.push(mut out, name)
     if let Some(code) = detail {
-        string.push(mut text, " ")
-        string.push_u64(mut text, int.widen(code))
+        string.push(mut out, " ")
+        string.push_u64(mut out, int.widen(code))
     }
-    string.push(mut text, match dir {
+    string.push(mut out, match dir {
         Listen => ": Listen ",
         Connect => ": Connect ",
         UdpBind => ": UdpBind ",
         UdpSend => ": UdpSend ",
     })
-    string.push(mut text, match addr.ip {
+    string.push(mut out, match addr.ip {
         V4(_, _, _, _) => "IPv4 ",
         V6(_, _, _, _, _, _, _, _) => "IPv6 "
     })
-    push_ip(mut text, addr.ip)
-    string.push(mut text, " port ")
-    string.push_u64(mut text, int.widen(addr.port))
-    text
+    push_ip(mut out, addr.ip)
+    string.push(mut out, " port ")
+    string.push_u64(mut out, int.widen(addr.port))
 }
 
 /// Appends p's canonical network address, '/' and decimal prefix length.

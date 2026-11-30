@@ -186,14 +186,39 @@ fn invalid_parameter_vectors() {
     }
 }
 
-/// bug: Misparse either published Initial or accept an invalid QUIC transport parameter.
-/// oracle: RFC 9001 A.2–A.4, RFC 9000 §7.3 and §18.2, RFC 9221 §3.
+// Appending to a non-empty sink leaves its prefix and adds the same block as an empty one; a
+// failure part-way through the block leaves the sink at its entry length.
+fn parameter_sink_prefix() {
+    let mut server = handshake.default_parameters(b"\xa1")
+    server.original_destination = Some(b"\xa2")
+    let mut alone: Bytes = list.new()
+    result.unwrap(handshake.write_parameters(mut alone, server, Server))
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"\x01\x02\x03")
+    result.unwrap(handshake.write_parameters(mut out, server, Server))
+    if list.len(out) != 3 + list.len(alone) || list.slice(out, 0, 3) != b"\x01\x02\x03" ||
+        list.slice(out, 3, list.len(out)) != alone {
+        fail("transport parameters appended after an existing prefix")
+    }
+    server.stateless_reset_token = Some(b"\x00")
+    if let Error(LocalFailure) = handshake.write_parameters(mut out, server, Server) {} else {
+        fail("short stateless reset token")
+    }
+    if list.len(out) != 3 + list.len(alone) {
+        fail("failed transport parameters left partial output")
+    }
+}
+
+/// bug: Misparse either published Initial, accept an invalid QUIC transport parameter, or write
+/// the parameter block over an existing sink prefix or leave half a block on failure.
+/// oracle: RFC 9001 A.2–A.4, RFC 9000 §7.3 and §18.2, RFC 9221 §3; the empty-sink block.
 @test
 fn rfc9001_client_initial_parses() -> Result[(), ()] {
     client_vector()
     server_vector()
     retry_vector()
     invalid_parameter_vectors()
+    parameter_sink_prefix()
     Ok(())
 }
 

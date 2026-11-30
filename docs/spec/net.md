@@ -402,7 +402,7 @@ different action. `net.denials(n)` returns the counts of refusals made by `n`'s
 provider for the run: `not_public` (part 1), `own_address` (part 2) and `missing_rule`
 (a connect, listen, UDP bind or UDP send outside its address rules). The same snapshot
 contains `last_missing`, the most recent uncovered direction and endpoint, or `None`
-before the first missing rule. `std.net.error_text(error, dir, addr)` formats the error
+before the first missing rule. `std.net.push_error(mut out, error, dir, addr)` appends the error
 with the operation's direction, address family, IP literal and port. Every `Net` value
 from one provider shares the counts. It is a capability query, answered at issue without
 waiting, and its value is a function of the run's checks and recorded deliveries, so a

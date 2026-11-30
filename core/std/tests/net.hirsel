@@ -308,8 +308,10 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let Some(miss) = counts.last_missing else {
         return false
     }
-    if counts.missing_rule != 1 || miss.address != target || net.error_text(e, miss.direction,
-        miss.address) != "Denied: Connect IPv4 192.0.2.7 port 443" {
+    let mut text = string.new()
+    net.push_error(mut text, e, miss.direction, miss.address)
+    if counts.missing_rule != 1 || miss.address != target || text !=
+        "Denied: Connect IPv4 192.0.2.7 port 443" {
         return false
     }
     let loopback = net.LOCALHOST_V4

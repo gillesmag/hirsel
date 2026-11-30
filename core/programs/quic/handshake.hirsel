@@ -61,7 +61,8 @@ fn key_share(r: Random, group: secret.Group, mut public: Bytes) -> Result[secret
 pub fn start_client(random: Random, take config: ClientConfig) -> Result[(Handshake, Flight),
     Error] {
     let client_random = draw_random(random)
-    let parameters = write_parameters(config.parameters, Client)?
+    let mut parameters: Bytes = list.new()
+    write_parameters(mut parameters, config.parameters, Client)?
     let group = config.group
     let mut public: Bytes = list.with_capacity(65)
     let share = key_share(random, group, mut public)?
@@ -153,8 +154,9 @@ pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionId
     record(mut log, initial)
     let mut keys = derive_keys(suite, Server, take share, peer, log)?
     let mut encrypted: Bytes = list.new()
-    send(mut log, mut encrypted, encrypted_extensions(alpn, write_parameters(config.parameters,
-        Server)?)?)
+    let mut parameters: Bytes = list.new()
+    write_parameters(mut parameters, config.parameters, Server)?
+    send(mut log, mut encrypted, encrypted_extensions(alpn, parameters)?)
     let (stage, pins) = match config.client_pins {
         Some(pins) => {
             send(mut log, mut encrypted, certificate_request()?)
@@ -202,7 +204,8 @@ fn receive_hello(mut h: Handshake, message: Message, wire: Bytes, mut flight: Fl
             None => return Error(LocalFailure),
         }
         retry_transcript(mut h.log, h.suite, wire)?
-        let parameters = write_parameters(c.parameters, Client)?
+        let mut parameters: Bytes = list.new()
+        write_parameters(mut parameters, c.parameters, Client)?
         let initial = client_hello(h.client_random, h.group, h.public, c.name, c.protocols,
             parameters, hello.cookie)?
         record(mut h.log, initial)

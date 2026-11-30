@@ -77,7 +77,11 @@ fn assertion(r: Random, ed: bool, challenge: String, origin: String, rp_id: Stri
     } else {
         let key = result.unwrap(secret.seal(unhex(P_PRIVATE), "sign(p256)"))
         let _ = result.unwrap(secret.sign(key, P256, r, signed, mut sig))
-        sig = option.unwrap(std.x509_build.p256_signature_der(sig))
+        let mut der: Bytes = list.with_capacity(72)
+        if !std.x509_build.p256_signature_der(mut der, sig) {
+            fail("P-256 signature is 64 bytes")
+        }
+        sig = take der
     }
     Assertion(client: take client, data: take raw, signature: take sig)
 }

@@ -282,7 +282,9 @@ fn minimal_der_vector() {
         })
     }
     // r=128 needs a sign octet; s=0 needs exactly one zero octet.
-    if std.x509_build.p256_signature_der(raw) != Some(b"\x30\x07\x02\x02\x00\x80\x02\x01\x00") {
+    let mut der: Bytes = list.new()
+    if !std.x509_build.p256_signature_der(mut der, raw) || der !=
+        b"\x30\x07\x02\x02\x00\x80\x02\x01\x00" {
         fail("ASN.1 DER requires minimal signed INTEGER encodings")
     }
 }

@@ -135,7 +135,8 @@ fn certificate_verify(id: Identity, random: Random, of: schedule.Side, hash: Byt
     }
     let signature = match alg {
         P256 => {
-            let Some(der) = std.x509_build.p256_signature_der(raw) else {
+            let mut der: Bytes = list.with_capacity(72)
+            if !std.x509_build.p256_signature_der(mut der, raw) {
                 return Error(LocalFailure)
             }
             take der
