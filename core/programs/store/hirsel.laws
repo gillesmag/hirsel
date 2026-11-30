@@ -641,7 +641,7 @@ store@1/store/test_typed_read_laws src=cf3f0463be8bc6ae sig=82c1e190c475e571 run
 store@1/store/test_typed_resident src=21f7984dd1915115 sig=56436f2b05dead1c run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_typed_snapshot_task src=3444a22253eaf161 sig=d9c6b75bcd711cff run=c9049a952ba23a49 bug=- oracle=- rows=pending
 store@1/store/test_unique_conflict_atomic src=6c4ea1097d1cbad6 sig=0ddd3c50c6b1ff91 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/tiered_l70_refusals src=c377e14a339f0967 sig=b9fe694bb8ad0f11 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+store@1/store/tiered_l70_refusals src=f8217a1a1da36c25 sig=b9fe694bb8ad0f11 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/tiered_residency_object_crash src=6238dbdeb4fc442f sig=5b0b065d60e88524 run=6f00978aede37470 bug=- oracle=- rows=pending
 store@1/store/trim_and_table_frame src=7c9b733305ca2418 sig=ca7b46b6f477ac24 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/tx_pop_and_range_oracle src=e756deb6d6585048 sig=00b381af89cd9576 run=e0b7a0a702e2cf42 bug=- oracle=- rows=pending
