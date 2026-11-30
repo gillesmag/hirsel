@@ -1253,7 +1253,7 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
         File::create("/dev/null").unwrap().into(),
     );
     let (client, mut host) = resolver_peer();
-    os.resolver = Some(client);
+    os.resolver = client;
     let provider = os.provider();
     let parent = RulesStorage::new([hirsel_core_net::GrantRule::parse(
         "Resolve localhost,*.a.test,127.0.0.1",
@@ -1413,7 +1413,7 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
     // SAFETY: the fixture owns the OS provider before the tasks start.
     unsafe {
         let provider = *hirsel_core_capability_provider(context, parent);
-        (*provider.state.cast::<crate::os::OsProvider>()).resolver = Some(client);
+        (*provider.state.cast::<crate::os::OsProvider>()).resolver = client;
         let rules =
             RulesStorage::new([hirsel_core_net::GrantRule::parse("Resolve *.test").unwrap()]);
         let net = (*crate::host_file::files(context))

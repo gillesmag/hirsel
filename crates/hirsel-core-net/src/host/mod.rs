@@ -1,6 +1,7 @@
 //! Net's host seam: the socket, confined-path and executable-image mechanisms
 //! that differ between host kernels, with one provider per host OS chosen at
 //! compile time. Readiness has its own seam in `reactor`.
+
 #[cfg(target_vendor = "apple")]
 mod darwin;
 #[cfg(target_os = "linux")]
@@ -35,6 +36,15 @@ pub mod exec_api {
 pub mod pinned {
     #[cfg(target_os = "macos")]
     pub use super::darwin::unix::{Frozen, freeze, socket_identity};
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod launcher;
+/// The Place's private channel to its launcher. An iOS app has no launcher,
+/// so this is empty there.
+pub mod launcher_api {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub use super::launcher::*;
 }
 
 pub(crate) fn checked(result: i32) -> std::io::Result<i32> {

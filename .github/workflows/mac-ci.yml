@@ -515,7 +515,7 @@ jobs:
           echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Generate Swift packages and symbol reference objects
-        run: python3 tools/ci/ios_gate/export.py "$RUNNER_TEMP/ios-artifacts"
+        run: .buck2/bin/buck2 build -j4 //:ios-gate-inputs --out "$RUNNER_TEMP/ios-artifacts"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-gate-inputs

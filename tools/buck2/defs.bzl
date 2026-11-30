@@ -617,6 +617,61 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
 
 PRODUCT_MEMORY_LIMIT = "2G"
 
+def _ios_gate_inputs_impl(ctx):
+    entries = {}
+    views = {}
+    for package in ("SimGate", "SimGateAlternate", "CounterGate"):
+        output = ctx.actions.declare_output(package, dir = True)
+        ctx.actions.run(
+            cmd_args(
+                "python3", ctx.attrs.script, package, output.as_output(),
+                "--driver", ctx.attrs._driver,
+                "--kit", ctx.attrs._kit,
+                "--mac-runtime", ctx.attrs._mac_runtime,
+                "--mac-embed", ctx.attrs._mac_embed,
+                "--ios-embed", ctx.attrs._ios_embed,
+                hidden = ctx.attrs.sources + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs,
+            ),
+            env = {"HIRSEL_JOBS": "1"},
+            category = "ios_swift_package",
+            identifier = package,
+        )
+        entries[package] = output
+        views[package] = [DefaultInfo(default_output = output)]
+
+    for target in APPLE_TARGETS.values():
+        if target["family"] != "ios":
+            continue
+        triple = target["triple"]
+        name = triple + ".o"
+        output = ctx.actions.declare_output(name)
+        ctx.actions.run(
+            cmd_args("python3", ctx.attrs._link_kit_source, "symbol-fixture",
+                     "--llvm", ctx.attrs._llvm, "--kit", ctx.attrs._kit,
+                     "--target", triple, "--output", output.as_output()),
+            category = "ios_symbol_fixture",
+            identifier = triple,
+        )
+        entries[name] = output
+
+    return [DefaultInfo(default_output = ctx.actions.copied_dir("ios-artifacts", entries), sub_targets = views)]
+
+hirsel_ios_gate_inputs = rule(
+    impl = _ios_gate_inputs_impl,
+    attrs = {
+        "sources": attrs.list(attrs.source()),
+        "script": attrs.source(),
+        "_driver": attrs.source(default = "//:hirsel-cli-bin-hirsel"),
+        "_kit": attrs.source(default = "//tools/buck2/native-toolchain:kit"),
+        "_llvm": attrs.source(default = "//tools/buck2/native-toolchain:llvm"),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+        "_link_kit_source": attrs.source(default = "//tools/buck2/native-toolchain:link-kit-source"),
+        "_mac_runtime": attrs.source(default = "//:hirsel-core-rt-archives[aarch64-apple-darwin]"),
+        "_mac_embed": attrs.source(default = "//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]"),
+        "_ios_embed": attrs.source(default = "//:hirsel-core-rt-ios-embed-archives"),
+    },
+)
+
 def _core_image_impl(ctx):
     sources = ctx.actions.symlinked_dir("sources", {f.short_path: f for f in ctx.attrs.srcs})
     image = ctx.actions.declare_output("core-image", dir = True)

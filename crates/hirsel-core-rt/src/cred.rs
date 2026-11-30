@@ -119,7 +119,7 @@ pub(crate) struct CredRequest {
     pub network: NetworkRequest,
     source: CredSource,
     binding: hirsel_core_net::resolver::Binding,
-    pub(crate) broker: Option<hirsel_core_net::resolver::Client>,
+    pub(crate) broker: crate::host::resolver::Resolver,
     imds_ttl_s: u32,
     /// The spare capacities of `key_id` and `token` at issue, for the tape.
     pub(crate) spares: [u64; 2],
@@ -257,7 +257,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
         .spawn(move || {
             let answer = match source {
                 CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
-                CredSource::Sts(sts) => assume_role(&sts, broker.as_ref(), &binding, deadline),
+                CredSource::Sts(sts) => assume_role(&sts, &broker, &binding, deadline),
             };
             let mut result = result.lock().unwrap();
             if let Some(active) = result.active.take() {
@@ -590,7 +590,7 @@ fn form(out: &mut Vec<u8>, value: &[u8]) {
 /// endpoint's name, with the token file's bytes as `WebIdentityToken`.
 fn assume_role(
     source: &StsSource,
-    broker: Option<&hirsel_core_net::resolver::Client>,
+    broker: &crate::host::resolver::Resolver,
     binding: &hirsel_core_net::resolver::Binding,
     deadline: Option<u64>,
 ) -> Answer {
@@ -626,10 +626,10 @@ fn assume_role(
     let addresses = if let Ok(ip) = source.host.parse() {
         vec![SocketAddr::new(ip, source.port)]
     } else {
-        use hirsel_core_net::resolver::{Failure, Query};
+        use hirsel_core_net::resolver::Failure;
         broker
+            .sts(&source.host, binding)
             .ok_or_else(|| net(14))?
-            .lookup(Query::Sts(binding))
             .map_err(|error| match error {
                 Failure::Denied => net(1),
                 Failure::Resolver(_) => net(NET_UNREACHABLE),
@@ -935,7 +935,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             binding: grant.map_or([0; 32], |g| {
                 hirsel_core_net::resolver::cred_binding(&g.record.source)
             }),
-            broker: None,
+            broker: Default::default(),
             imds_ttl_s: grant.map_or(0, |g| g.imds_ttl_s),
             spares: [spare(key_id) as u64, spare(token) as u64],
             job: None,

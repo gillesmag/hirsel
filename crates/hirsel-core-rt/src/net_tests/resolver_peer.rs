@@ -1,13 +1,11 @@
 /// Script the launcher side of the actual per-call descriptor protocol.
 pub(super) fn resolver_peer() -> (
-    hirsel_core_net::resolver::Client,
+    crate::host::resolver::Resolver,
     std::os::unix::net::UnixStream,
 ) {
     let (host, place) = std::os::unix::net::UnixStream::pair().unwrap();
-    (
-        hirsel_core_net::resolver::Client::new(place, [42; 16]),
-        host,
-    )
+    let client = hirsel_core_net::resolver::Client::new(place, [42; 16]);
+    (crate::host::resolver::Resolver::launcher(client), host)
 }
 
 pub(super) fn next_lookup(

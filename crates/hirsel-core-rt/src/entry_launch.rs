@@ -331,51 +331,29 @@ pub(crate) fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
     Ok(out)
 }
 
+use crate::host::resolver::Resolver;
+
 type HostStreams = (OwnedFd, OwnedFd);
 
 pub(crate) struct LaunchChannels {
-    pub(super) resolver: Option<hirsel_core_net::resolver::Client>,
+    pub(super) resolver: Resolver,
     pub(super) control: Option<HostStreams>,
 }
 
 pub(crate) fn receive_resolver_launch() -> io::Result<LaunchChannels> {
-    let resolver = receive_resolver()?;
-    let control = receive_host_control(|| match &resolver {
-        Some(client) => {
-            let stream = client.lifecycle()?;
-            stream.set_nonblocking(true)?;
-            Ok(stream.into())
-        }
+    let resolver = Resolver::receive(super::startup::take_inherited)?;
+    let control = receive_host_control(|| match resolver.lifecycle() {
+        Some(stream) => Ok(stream?.into()),
         None => connected_stream(4),
     })?;
     Ok(LaunchChannels { resolver, control })
 }
 
 pub(super) fn receive_plain_launch() -> io::Result<LaunchChannels> {
-    if std::env::var_os(hirsel_core_net::resolver::INSTANCE_ENV).is_some() {
-        return Err(hirsel_core_net::resolver::invalid());
-    }
     Ok(LaunchChannels {
-        resolver: None,
+        resolver: Resolver::without_channel()?,
         control: receive_host_control(|| connected_stream(4))?,
     })
-}
-
-fn receive_resolver() -> io::Result<Option<hirsel_core_net::resolver::Client>> {
-    use hirsel_core_net::resolver::{Client, INSTANCE_ENV, SLOT};
-    let Some(value) = std::env::var_os(INSTANCE_ENV) else {
-        return Ok(None);
-    };
-    let instance = value
-        .to_str()
-        .and_then(hirsel_core_ids::hex::decode)
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(hirsel_core_net::resolver::invalid)?;
-    let fd = super::startup::take_inherited(SLOT)?;
-    Ok(Some(Client::new(
-        std::os::unix::net::UnixStream::from(fd),
-        instance,
-    )))
 }
 
 fn receive_host_control(

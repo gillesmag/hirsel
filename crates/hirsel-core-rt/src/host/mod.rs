@@ -26,6 +26,7 @@ pub(crate) mod foreign;
 pub(crate) mod inherited;
 #[cfg(target_os = "linux")]
 mod linux;
+pub(crate) mod resolver;
 pub(crate) mod trust;
 #[cfg(target_os = "linux")]
 pub use linux::file::register_file_buffers;

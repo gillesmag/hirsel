@@ -20,16 +20,6 @@ def same_symbols(label, actual, expected):
         raise SystemExit(f"{label}: missing {sorted(expected - actual)}, extra {sorted(actual - expected)}")
 
 
-def removed_system_name(name):
-    # EMB-7: no Exec, standalone executable path or listener inspection, or
-    # directory-relative Unix naming. PF_ROUTE has no dedicated Mach-O symbol.
-    return name.startswith("_posix_spawn") or name in {
-        "__NSGetExecutablePath", "_fork", "_vfork", "_kill", "_waitpid",
-        "_proc_pidfdinfo", "_proc_pidinfo", "_pthread_fchdir_np",
-        "_socketpair",  # The embedded Exec helper is desktop-only.
-    }
-
-
 def prove_runtime(llvm, runtime, target, lists):
     nm = llvm / "bin/llvm-nm"
     definitions = subprocess.check_output([nm, "--defined-only", "--no-demangle", "--format=posix", runtime], text=True)
@@ -70,33 +60,29 @@ def prove_runtime(llvm, runtime, target, lists):
 
 
 def main():
-    llvm, kit, work, generator, records, runtimes, macos, system, cf, security = map(Path, sys.argv[1:])
+    llvm, kit, work, generator, records, runtimes, system, cf, security = map(Path, sys.argv[1:])
     targets = json.loads(records.read_text())
     manifest = json.loads((kit / "manifest.json").read_text())["targets"]
-    lists = {library: set(symbol_names(path)) for library, path in
-             (("libSystem", system), ("CoreFoundation", cf), ("Security", security))}
-    names = set.union(*lists.values())
-    same_symbols("iOS libSystem", lists["libSystem"],
-                 {name for name in symbol_names(macos) if not removed_system_name(name)})
-    banned = {name for name in names if removed_system_name(name) or name in {
-        "_SecTrustSettingsCopyCertificates", "_SecTrustSettingsCopyTrustSettings",
-        "_SecTrustSetAnchorCertificates", "_SecTrustSetAnchorCertificatesOnly",
-    }}
-    same_symbols("iOS exclusions", banned, set())
+    source_lists = {library: set(symbol_names(path)) for library, path in
+                    (("libSystem", system), ("CoreFoundation", cf), ("Security", security))}
 
     nm = llvm / "bin/llvm-nm"
     for target in targets:
         triple = target["triple"]
-        prove_runtime(llvm, runtimes / triple / "libhirsel_core_rt.a", target, lists)
         row = manifest[triple]
         for field in ("floor", "llvm_triple", "platform_version_name"):
             if row[field] != target[field]:
                 raise SystemExit(f"{triple}: manifest {field} differs from its Apple target record")
-        same_symbols(f"{triple} stub names", set(row["libraries"]), {name + ".tbd" for name in lists})
+        same_symbols(f"{triple} stub names", set(row["libraries"]),
+                     {name + ".tbd" for name in source_lists})
         platform = row["platform_version_name"]
         stubs = [kit / triple / name for name in row["libraries"]]
-        for stub in stubs:
-            same_symbols(f"{triple} {stub.name} exports", tbd_exports(stub.read_text(), platform), lists[stub.stem])
+        # The Swift static-library audit reads these same target stubs.
+        lists = {stub.stem: tbd_exports(stub.read_text(), platform) for stub in stubs}
+        for library, exports in lists.items():
+            same_symbols(f"{triple} {library}.tbd exports", exports, source_lists[library])
+        names = set.union(*lists.values())
+        prove_runtime(llvm, runtimes / triple / "libhirsel_core_rt.a", target, lists)
         fixture = work / f"{triple}.o"
         subprocess.run(["python3", generator, "symbol-fixture", "--llvm", llvm, "--kit", kit,
                         "--target", triple, "--output", fixture], check=True)

@@ -20,6 +20,8 @@ final class TLSTests: XCTestCase {
             await probe(runtime, "hirsel-ci.test", fixture.expired, fixture.roots, expected: 3, "Roots Expired")
             await probe(runtime, "hirsel-ci.test", fixture.future, fixture.roots, expected: 4, "Roots NotYetValid")
             await probe(runtime, "hirsel-ci.test", fixture.valid, fixture.other, expected: 5, "Roots digest Denied")
+            await probe(runtime, "localhost", fixture.valid, fixture.roots, lookup: true, expected: 2,
+                        "localhost resolves in-process")
         }
     }
 
@@ -74,15 +76,15 @@ final class TLSTests: XCTestCase {
         var grants: String {
             let pin = SHA256.hash(data: roots).map { String(format: "%02x", $0) }.joined()
             var rules = [
-                "Resolve www.apple.com",
+                "Resolve www.apple.com,localhost",
                 "Connect 0.0.0.0/0 443-443 public",
                 "Connect 2000::/3 443-443 public",
                 "Tls www.apple.com 443-443 System",
             ]
             for port in Set([valid, expired, future, unanchored]).sorted() {
                 rules.append("Connect 127.0.0.1/32 \(port)-\(port)")
-                rules.append("Tls hirsel-ci.test,wrong.test \(port)-\(port) System")
-                rules.append("Tls hirsel-ci.test,wrong.test \(port)-\(port) Roots=sha256:\(pin)")
+                rules.append("Tls hirsel-ci.test,wrong.test,localhost \(port)-\(port) System")
+                rules.append("Tls hirsel-ci.test,wrong.test,localhost \(port)-\(port) Roots=sha256:\(pin)")
             }
             return "Clock\nRandom\nTasks\nStderr\nNet=" + rules.joined(separator: ";")
         }

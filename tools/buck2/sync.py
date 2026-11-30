@@ -435,7 +435,7 @@ def first_party(meta: dict, fixture_deps) -> str:
     out = [
         HEADER,
         'load("//tools/buck2:apple_check.bzl", "apple_metadata_checks")\n',
-        'load("//tools/buck2:defs.bzl", "cargo_platforms", "hirsel_binary", "hirsel_build_script", "hirsel_core_llvm_native_test", "hirsel_core_driver_native_test", "hirsel_driver_archive_test", "hirsel_core_image", "hirsel_library", "hirsel_pic_staticlib", "hirsel_core_runtime_archives", "hirsel_script_test", "hirsel_toolchain_package", "hirsel_toolchain_packages", "hirsel_test", "hirsel_toolchain_base", "hirsel_toolchain_bundle", "hirsel_toolchain_helpers", "hirsel_store_retain", "hirsel_std_release", "hirsel_darwin_foreign_kit", "hirsel_dev_fixture_cache")\n',
+        'load("//tools/buck2:defs.bzl", "cargo_platforms", "hirsel_binary", "hirsel_build_script", "hirsel_core_llvm_native_test", "hirsel_core_driver_native_test", "hirsel_driver_archive_test", "hirsel_core_image", "hirsel_ios_gate_inputs", "hirsel_library", "hirsel_pic_staticlib", "hirsel_core_runtime_archives", "hirsel_script_test", "hirsel_toolchain_package", "hirsel_toolchain_packages", "hirsel_test", "hirsel_toolchain_base", "hirsel_toolchain_bundle", "hirsel_toolchain_helpers", "hirsel_store_retain", "hirsel_std_release", "hirsel_darwin_foreign_kit", "hirsel_dev_fixture_cache")\n',
     ]
     out.append(apple_metadata_gate(READS, starlark))
     out.append("\n" + call("cxx_library", name="hirsel-abort-renderer",

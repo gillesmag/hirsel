@@ -1,6 +1,6 @@
 # The iOS libSystem allowlist for device and simulator (EMB-7).
-# The macOS list loses Exec, directory-relative Unix naming, and the
-# standalone executable path and inherited-listener inspection hooks.
+# Omits desktop process creation, launcher socket pairs, directory-relative
+# Unix naming, executable-path lookup, and inherited-listener inspection.
 _CCRandomGenerateBytes
 __NSGetArgc
 __NSGetArgv

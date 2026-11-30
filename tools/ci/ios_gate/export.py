@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Build the Linux installation, then export only inputs the Mac gate consumes."""
+"""Export one Swift package consumed by Mac CI."""
 
 import argparse
-import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,12 +9,12 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-BUCK = ROOT / ".buck2/bin/buck2"
-DRIVER = "root//:hirsel-cli-bin-hirsel"
-MAC_RUNTIME = "root//:hirsel-core-rt-archives[aarch64-apple-darwin]"
-MAC_EMBED = "root//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]"
-IOS_EMBED = "root//:hirsel-core-rt-ios-embed-archives"
-KIT = "root//tools/buck2/native-toolchain:kit"
+IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
+PACKAGES = {
+    "SimGate": ("fixture.hirsel", "sim_gate"),
+    "SimGateAlternate": ("fixture.hirsel", "sim_gate"),
+    "CounterGate": ("counter_embed.hirsel", "counter_gate"),
+}
 PACKAGE = '''pkg_v1.Package(
     name: "local/sim_gate",
     version: "1.0.0",
@@ -36,80 +35,64 @@ PACKAGE = '''pkg_v1.Package(
 '''
 
 
-def export(compiler, kit, output):
-    output.mkdir(parents=True)
+def export(compiler, package, output):
+    filename, package_name = PACKAGES[package]
+    source = (HERE / filename).read_text()
+    if package == "SimGateAlternate":
+        alternate = source.replace("n + 7u64", "n + 8u64")
+        assert source != alternate
+        source = alternate
     with tempfile.TemporaryDirectory(prefix="hirsel-swift-inputs-") as directory:
-        work = Path(directory)
-        fixture = (HERE / "fixture.hirsel").read_text()
-        alternate = fixture.replace("n + 7u64", "n + 8u64")
-        assert fixture != alternate
-        counter = (HERE / "counter_embed.hirsel").read_text()
-        for package, source, package_name in (
-            ("SimGate", fixture, "sim_gate"),
-            ("SimGateAlternate", alternate, "sim_gate"),
-            ("CounterGate", counter, "counter_gate"),
-        ):
-            workspace = work / package
-            libraries = workspace / "libraries"
-            programs = libraries / "programs"
-            programs.mkdir(parents=True)
-            (workspace / "hirsel.hcfg").write_text(
-                'pkg_v1.Workspace(members: ["store", "runner", "app"])\n'
-            )
-            for name in ("core", "std"):
-                (libraries / name).symlink_to(ROOT / "core" / name, target_is_directory=True)
-            for name in ("runner", "store"):
-                staged = workspace / name
-                shutil.copytree(ROOT / "core/programs" / name, staged)
-                (programs / name).symlink_to(staged, target_is_directory=True)
+        workspace = Path(directory)
+        libraries = workspace / "libraries"
+        programs = libraries / "programs"
+        programs.mkdir(parents=True)
+        (workspace / "hirsel.hcfg").write_text(
+            'pkg_v1.Workspace(members: ["store", "runner", "app"])\n'
+        )
+        for name in ("core", "std"):
+            (libraries / name).symlink_to(ROOT / "core" / name, target_is_directory=True)
+        for name in ("runner", "store"):
+            staged = workspace / name
+            shutil.copytree(ROOT / "core/programs" / name, staged)
+            (programs / name).symlink_to(staged, target_is_directory=True)
 
-            app = workspace / "app"
-            app.mkdir()
-            (app / "hirsel.hcfg").write_text(PACKAGE.replace('name: "local/sim_gate"', f'name: "local/{package_name}"'))
-            (app / "fixture.hirsel").write_text(source)
-            shutil.copyfile(HERE / "counter.hirsel", app / "counter.hirsel")
-            shutil.copyfile(ROOT / "core/programs/runner/fixtures/ingress.hirsel",
-                            app / "ingress_fixture.hirsel")
-            subprocess.run(
-                [compiler, "sdk", "swift", app, "--libraries", libraries,
-                 "--store", work / "compiler-store", '--set', 'build.root_limit=1073741824',
-                 "-o", output / package],
-                check=True,
-            )
-
-    for triple in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
+        app = workspace / "app"
+        app.mkdir()
+        (app / "hirsel.hcfg").write_text(PACKAGE.replace('name: "local/sim_gate"', f'name: "local/{package_name}"'))
+        (app / "fixture.hirsel").write_text(source)
+        shutil.copyfile(HERE / "counter.hirsel", app / "counter.hirsel")
+        shutil.copyfile(ROOT / "core/programs/runner/fixtures/ingress.hirsel",
+                        app / "ingress_fixture.hirsel")
         subprocess.run(
-            ["python3", ROOT / "tools/buck2/native-toolchain/link_kit.py", "symbol-fixture",
-             "--llvm", ROOT / "tools/buck2/toolchains/llvm-files", "--kit", kit,
-             "--target", triple, "--output", output / f"{triple}.o"],
+            [compiler, "sdk", "swift", app, "--libraries", libraries,
+             "--store", workspace / "compiler-store", '--set', 'build.root_limit=1073741824',
+             "-o", output],
             check=True,
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", choices=PACKAGES)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--jobs", type=int, default=4)
+    for name in ("driver", "kit", "mac-runtime", "mac-embed", "ios-embed"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
-    built = json.loads(subprocess.check_output(
-        [BUCK, "build", "-j", str(args.jobs), "--show-json-output",
-         DRIVER, KIT, MAC_RUNTIME, MAC_EMBED, IOS_EMBED],
-        cwd=ROOT, text=True,
-    ))
-    kit = ROOT / built[KIT]
     with tempfile.TemporaryDirectory(prefix="hirsel-swift-installation-") as directory:
         prefix = Path(directory) / "prefix"
-        install = [ROOT / built[DRIVER], "core-product", "--install", prefix, "--link-kit", kit]
+        install = [args.driver.resolve(), "core-product", "--install", prefix,
+                   "--link-kit", args.kit.resolve()]
         subprocess.run(
-            [*install, "--target", "aarch64-apple-darwin", "--runtime", ROOT / built[MAC_RUNTIME],
-             "--embed-runtime", ROOT / built[MAC_EMBED]],
+            [*install, "--target", "aarch64-apple-darwin", "--runtime", args.mac_runtime.resolve(),
+             "--embed-runtime", args.mac_embed.resolve()],
             cwd=ROOT, check=True,
         )
-        for triple in ("aarch64-apple-ios", "aarch64-apple-ios-sim"):
-            archive = ROOT / built[IOS_EMBED] / triple / "libhirsel_core_rt.a"
+        for triple in IOS_TARGETS:
+            archive = args.ios_embed.resolve() / triple / "libhirsel_core_rt.a"
             subprocess.run([*install, "--target", triple, "--embed-runtime", archive],
                            cwd=ROOT, check=True)
-        export(prefix / "hirsel", kit, args.output.resolve())
+        export(prefix / "hirsel", args.package, args.output.resolve())
 
 
 if __name__ == "__main__":

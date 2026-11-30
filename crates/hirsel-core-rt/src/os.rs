@@ -71,7 +71,7 @@ pub struct OsProvider {
     tables: std::sync::OnceLock<Installed<Mutex<Tables>>>,
     /// Written only while the run starts, before any unit issues.
     pub(crate) unix_roots: UnixRoots,
-    pub(crate) resolver: Option<hirsel_core_net::resolver::Client>,
+    pub(crate) resolver: crate::host::resolver::Resolver,
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
@@ -114,7 +114,7 @@ impl OsProvider {
             epoch,
             tables: Default::default(),
             unix_roots: Default::default(),
-            resolver: None,
+            resolver: Default::default(),
             next: AtomicU64::new(1),
             temporary: AtomicU64::new(0),
             inherited_listener: Mutex::new(None),

@@ -1,4 +1,5 @@
-//! NET-11 broker delivery. The launcher owns libc and its resolver context.
+//! NET-11 delivery. The host seam names who owns libc's resolver: the
+//! launcher on Linux and macOS, this process on iOS.
 use crate::{
     host_input::{DeadlineSite, Due},
     os_net::{Operations, signal},
@@ -8,7 +9,7 @@ use crate::{
 };
 use hirsel_core_net::{
     Name,
-    resolver::{Answer, Failure, Query},
+    resolver::{Answer, Failure},
 };
 use hirsel_rt_kernel::provider::*;
 use std::{
@@ -115,7 +116,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     };
     let token = submit.token;
     let name = std::mem::take(&mut submit.name);
-    let Some(broker) = resolve.broker.clone() else {
+    let Some(lookup) = resolve.broker.net() else {
         return signal(14);
     };
     let completion = Arc::new(Mutex::new(Completion {
@@ -126,7 +127,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let helper = std::thread::Builder::new()
         .name("hirsel-resolver-reply".into())
         .spawn(move || {
-            let answer = broker.lookup(Query::Net(&name, capacity));
+            let answer = lookup(&name, capacity);
             let mut result = result.lock().unwrap();
             if let Some(active) = result.active.take() {
                 result.answer = Some(answer);
