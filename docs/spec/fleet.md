@@ -223,9 +223,17 @@ window:
     source seal is durable, and the target incarnation's last report with the controller
     times it was last heard and last advanced), release pending, release settled by the
     source's receipt, or release waived.
-  - The controller `(node, incarnation)` that answered. A reader that waits for
-    completion rereads the record after any interruption, and refuses an answer whose
-    controller identity differs from the one that accepted the drain.
+  - The controller `(node, incarnation)` that answered.
+- **Operator requests.** The controller answers three requests (`live_control.operator`):
+  the record of every roster member; a drain of one node; and the record for a drain
+  receipt. A drain commits the roster's drain intent before it answers, and the answer is
+  the record together with a receipt `(node, controller, controller incarnation)`. It says
+  the drain is accepted, never that it is completed. The same drain again returns the same
+  receipt. A waiter keeps the receipt and, after any interruption, asks for its record
+  again. A controller answers only a receipt its own incarnation issued. Any other receipt
+  is refused with the answering controller's identity, and the operator must issue the
+  drain again. A drain of a node that has stopped answering is accepted and stays
+  incomplete while the node holds a Place.
 - **Routing.** Durable intent travels over scoped `CoverSet` subscriptions; volatile placement
   snapshots and deltas carry `(issuer_epoch, seq)` plus per-key monotone range generations
   (`merge = max(parent_a, parent_b) + 1`), bounded redirect hops and full snapshot repair on

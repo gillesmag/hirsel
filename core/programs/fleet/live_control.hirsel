@@ -435,6 +435,64 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         owed_releases: owed, places: take places, as_of_ns: host_links.boot_now(hub)))
 }
 
+/// What an accepted drain returns: the node whose admission closed and the controller
+/// identity that closed it. A waiter keeps it and presents it on every reread.
+pub type DrainReceipt: codec + key + send {
+    node: u64,
+    controller: u64,
+    controller_incarnation: u64
+}
+
+/// One operator request to the controller (FLT-4 "Operator requests").
+pub type OperatorAsk: codec + send = FleetStatus | DrainNode(u64) | DrainRecord(DrainReceipt)
+
+/// The controller's reply. `DrainAccepted` says only that admission is closed; completion
+/// is read from the record. `StaleController` carries the identity that answered.
+pub type OperatorAnswer: codec + send = FleetRecord(List[DrainStatus]) | DrainAccepted(DrainReceipt,
+    DrainStatus) | DrainRecorded(DrainStatus) | StaleController(u64, u64) | UnknownNode(u64)
+    | NotDrainable(u64) | NotController
+
+/// Answer one operator request. `DrainNode` commits the roster's drain intent before it
+/// answers, and the same request again returns the same receipt. `DrainRecord` answers
+/// only the receipt this controller incarnation issued.
+pub fn operator(c: Control, mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
+    fleet_kernel.roster.Roster], ask: OperatorAsk) -> OperatorAnswer waits {
+    let me = host_links.local_node(hub)
+    let incarnation = host_links.local_incarnation(hub)
+    match ask {
+        FleetStatus => {
+            let mut all: List[DrainStatus] = list.new()
+            for at in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES {
+                if let Some(m) = host_links.member_at(hub, at) {
+                    if let Some(take status) = drain_status(c, hub, m.node) {
+                        list.push(mut all, take status)
+                    }
+                }
+            }
+            FleetRecord(take all)
+        },
+        DrainNode(node) => match host_links.configure(mut hub, mut db, cell, SetDrain(node, true)) {
+            Ok(_) => match drain_status(c, hub, node) {
+                Some(take status) => DrainAccepted(DrainReceipt(node, controller: me,
+                    controller_incarnation: incarnation), take status),
+                None => UnknownNode(node),
+            },
+            Error(Unknown) => UnknownNode(node),
+            Error(NotPinned) => NotController,
+            Error(_) => NotDrainable(node),
+        },
+        DrainRecord(receipt) => {
+            if receipt.controller != me || receipt.controller_incarnation != incarnation {
+                return StaleController(me, incarnation)
+            }
+            match drain_status(c, hub, receipt.node) {
+                Some(take status) => DrainRecorded(take status),
+                None => UnknownNode(receipt.node),
+            }
+        },
+    }
+}
+
 /// Repeat the pending datagram of every moving place, and start a move for
 /// each place whose holder the roster marks `Draining`.
 pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks,
