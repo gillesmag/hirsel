@@ -23,3 +23,28 @@ pub fn default_limits() -> StoreLimits {
 pub fn store_limits(db: Db) -> StoreLimits {
     db.limits
 }
+
+fn push_capacity_case(mut line: String, name: String, capacity: Capacity) {
+    string.push(mut line, name)
+    string.push(mut line, "(requested: ")
+    string.push_u64(mut line, capacity.requested)
+    string.push(mut line, ", available: ")
+    string.push_u64(mut line, capacity.available)
+    string.push(mut line, ")")
+}
+
+pub fn full_refusal(cause: StoreCapacity) -> String {
+    let mut line = string.from("Full(")
+    match cause {
+        Journal(c) => push_capacity_case(mut line, "Journal", c),
+        Resident(c) => push_capacity_case(mut line, "Resident", c),
+        Allocation(c) => push_capacity_case(mut line, "Allocation", c),
+        Cache(c) => push_capacity_case(mut line, "Cache", c),
+        Slots(c) => push_capacity_case(mut line, "Slots", c),
+        Pins(c) => push_capacity_case(mut line, "Pins", c),
+        Register(c) => push_capacity_case(mut line, "Register", c),
+        OpeningShare(c) => push_capacity_case(mut line, "OpeningShare", c),
+    }
+    string.push(mut line, ")")
+    take line
+}

@@ -19,31 +19,6 @@ fn id_hex(hi: u64, lo: u64) -> String {
     std.hex.encode(raw)
 }
 
-fn push_capacity_case(mut line: String, name: String, capacity: Capacity) {
-    string.push(mut line, name)
-    string.push(mut line, "(requested: ")
-    string.push_u64(mut line, capacity.requested)
-    string.push(mut line, ", available: ")
-    string.push_u64(mut line, capacity.available)
-    string.push(mut line, ")")
-}
-
-fn full_refusal(cause: store.StoreCapacity) -> String {
-    let mut line = string.from("Full(")
-    match cause {
-        Journal(c) => push_capacity_case(mut line, "Journal", c),
-        Resident(c) => push_capacity_case(mut line, "Resident", c),
-        Allocation(c) => push_capacity_case(mut line, "Allocation", c),
-        Cache(c) => push_capacity_case(mut line, "Cache", c),
-        Slots(c) => push_capacity_case(mut line, "Slots", c),
-        Pins(c) => push_capacity_case(mut line, "Pins", c),
-        Register(c) => push_capacity_case(mut line, "Register", c),
-        OpeningShare(c) => push_capacity_case(mut line, "OpeningShare", c),
-    }
-    string.push(mut line, ")")
-    take line
-}
-
 fn store_refusal(e: store.Error) -> String {
     match e {
         Held => "Held",
@@ -51,7 +26,7 @@ fn store_refusal(e: store.Error) -> String {
         Corrupt(_) => "Corrupt",
         Unsupported(_) => "Unsupported",
         Io(_) => "Io",
-        Full(cause) => full_refusal(cause),
+        Full(cause) => store.full_refusal(cause),
         Exists(_) => "Exists",
         PreviewSource => "PreviewSource",
         PreviewExpired => "PreviewExpired",
@@ -290,7 +265,7 @@ fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr
 fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Part]) -> Result[(),
     Exit] waits {
     let mut text = string.from("hirsel store: refused: ")
-    string.push(mut text, full_refusal(Allocation(c)))
+    string.push(mut text, store.full_refusal(Allocation(c)))
     string.push(mut text, ": ")
     string.push(mut text, verb)
     string.push(mut text, " needs these parts\n")
