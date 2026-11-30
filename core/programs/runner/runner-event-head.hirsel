@@ -300,7 +300,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
                 DONE_POSITION_BYTES)
             let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
-                q.caller, mut q.arg)
+                q.caller, reply_session(hd.r, q.reply_to), mut q.arg)
             EventDecision(take before, take ran)
         },
         _ => Unregistered(store.untried(take complete)),
@@ -322,7 +322,7 @@ fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q
         Some(Emitting(_, _, go)) => {
             let before = store.snapshot(hd.db)
             let ran = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h, q.caller,
-                q.arg)
+                reply_session(hd.r, q.reply_to), q.arg)
             (take before, take ran)
         },
         _ => fail("runner: a parked call's entry is registered"),

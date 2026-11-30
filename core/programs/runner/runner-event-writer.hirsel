@@ -7,17 +7,17 @@ type EmittingWriter[H: shareable + inert + send]: send {
     limits: EventLimits,
     directory: Option[EventDirectory],
     serve: own[send] fn(mut store.Db, take store.Completion, store.Plan, EventDirectory, H, Caller,
-        mut Bytes) -> EventServe waits,
-    resume: own[send] fn(mut store.Db, take store.Parked, EventDirectory, H, Caller, Bytes) ->
-        EventServe waits,
+        Option[SessionId], mut Bytes) -> EventServe waits,
+    resume: own[send] fn(mut store.Db, take store.Parked, EventDirectory, H, Caller, Option[
+        SessionId], Bytes) -> EventServe waits,
     trigger: own[send] fn(mut store.Db, EventDirectory, H, Caller, triggers.Tables,
         triggers.Pending) -> Result[store.Outcome[(TriggerSettlement, EventTail), TriggerBodyError],
         store.Error] waits,
     attempt: own[send] fn(mut store.Db, EventDirectory, H, Caller, triggers.Tables,
         triggers.Attempt, Bytes) -> Result[store.Outcome[(Outcome, EventTail), FencedRefusal],
         store.Error] waits,
-    local: own[send] fn(mut store.Db, EventDirectory, H, Caller, u64, Bytes, take Bytes) ->
-        EventLocal waits,
+    local: own[send] fn(mut store.Db, EventDirectory, H, Caller, Option[SessionId], u64, Bytes,
+        take Bytes) -> EventLocal waits,
 }
 
 type EventEntry[H, F, A, R, E]: send {
@@ -35,6 +35,7 @@ type EventInvocation[H, F, A, R, E] {
     directory: EventDirectory,
     handles: H,
     author: Caller,
+    sent_by: Option[SessionId],
     boot: u64,
     session: Bytes,
     argument: Bytes,
@@ -43,6 +44,7 @@ type EventInvocation[H, F, A, R, E] {
 fn invoke_events[H: shareable + inert + send, F, A, R, E](mut raw: store.Tx, input: EventInvocation[
     H, F, A, R, E]) -> (Ran, EventTail) {
     store.bind_reply_room(mut raw, input.entry.room)
+    bind_session(mut raw, input.sent_by)
     let result = event_attempt(mut raw, input.directory, input.entry.limits, scoped fn(
         mut tx: EventTx) -> Result[R, Ran] {
         let argument = std.codec.decode(input.entry.args, input.argument) ?=> |e| Refuse(Malformed(
@@ -113,11 +115,11 @@ fn event_attempt_body[H: shareable + inert + send, F, A, R, E](mut tx: store.Tx,
 }
 
 fn make_event_input[H: shareable + inert + send, F, A, R, E](entry: EventEntry[H, F, A, R, E],
-    declared: EventDirectory, h: H, author: Caller, boot: u64, session: Bytes, take arg: Bytes) ->
-    EventInvocation[H, F, A, R, E] {
+    declared: EventDirectory, h: H, author: Caller, sent_by: Option[SessionId], boot: u64,
+    session: Bytes, take arg: Bytes) -> EventInvocation[H, F, A, R, E] {
     EventInvocation(entry: store.copy_env(entry), directory: arc.share(declared),
-        handles: store.copy_env(h), author: clone(author), boot: boot, session: clone(session),
-        argument: take arg)
+        handles: store.copy_env(h), author: clone(author), sent_by, boot: boot, session: clone(
+        session), argument: take arg)
 }
 
 fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: codec, E: codec](
@@ -145,29 +147,32 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     let scheduled_entry = store.copy_env(entry)
     let attempt_entry = store.copy_env(entry)
     let fresh = fn(mut db: store.Db, take token: store.Completion, plan: store.Plan,
-        declared: EventDirectory, h: H, caller: Caller, mut arg: Bytes) -> EventServe waits {
-        let input = make_event_input(entry, declared, h, caller, 0u64, list.new(), replace(mut arg,
-            list.new()))
+        declared: EventDirectory, h: H, caller: Caller, sent_by: Option[SessionId],
+        mut arg: Bytes) -> EventServe waits {
+        let input = make_event_input(entry, declared, h, caller, sent_by, 0u64, list.new(), replace(
+            mut arg, list.new()))
         let result = store.serve_with_output(mut db, take token, plan, input, event_reply)
         let EventInvocation(argument: take restored, ..) = take input
         arg = take restored
         take result
     }
     let resumed = fn(mut db: store.Db, take parked: store.Parked, declared: EventDirectory, h: H,
-        caller: Caller, arg: Bytes) -> EventServe waits {
-        let input = make_event_input(resume_entry, declared, h, caller, 0u64, list.new(), clone(
-            arg))
+        caller: Caller, sent_by: Option[SessionId], arg: Bytes) -> EventServe waits {
+        let input = make_event_input(resume_entry, declared, h, caller, sent_by, 0u64, list.new(),
+            clone(arg))
         store.resume_with_output(mut db, take parked, input, event_reply)
     }
-    let local = fn(mut db: store.Db, declared: EventDirectory, h: H, caller: Caller, boot: u64,
-        session: Bytes, take arg: Bytes) -> EventLocal waits {
-        let input = make_event_input(local_entry, declared, h, caller, boot, session, take arg)
+    let local = fn(mut db: store.Db, declared: EventDirectory, h: H, caller: Caller,
+        sent_by: Option[SessionId], boot: u64, session: Bytes, take arg: Bytes) ->
+        EventLocal waits {
+        let input = make_event_input(local_entry, declared, h, caller, sent_by, boot, session,
+            take arg)
         store.run(mut db, Some(s), (take input, n), event_local_body)
     }
     let scheduled = fn(mut db: store.Db, declared: EventDirectory, h: H, author: Caller,
         tables: triggers.Tables, pending: triggers.Pending) -> Result[store.Outcome[(
         TriggerSettlement, EventTail), TriggerBodyError], store.Error] waits {
-        let input = make_event_input(scheduled_entry, declared, h, author, 0u64, b"", clone(
+        let input = make_event_input(scheduled_entry, declared, h, author, None, 0u64, b"", clone(
             triggers.argument(pending)))
         store.run(mut db, Some(s), (take input, store.copy_env(tables), store.copy_env(pending), n),
             event_trigger_body)
@@ -175,7 +180,8 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     let attempt = fn(mut db: store.Db, declared: EventDirectory, h: H, author: Caller,
         tables: triggers.Tables, active: triggers.Attempt, arg: Bytes) -> Result[store.Outcome[(
         Outcome, EventTail), FencedRefusal], store.Error] waits {
-        let input = make_event_input(attempt_entry, declared, h, author, 0u64, b"", clone(arg))
+        let input = make_event_input(attempt_entry, declared, h, author, None, 0u64, b"", clone(
+            arg))
         store.run(mut db, Some(s), (take input, store.copy_env(tables), store.copy_env(active), n),
             event_attempt_body)
     }

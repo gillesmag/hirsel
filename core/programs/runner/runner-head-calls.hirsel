@@ -50,7 +50,7 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
         let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
             Some(Checked(Transact(_, _, _, go))) => Ran((go.resume)(mut hd.db, take parked_call,
-                hd.h, q.caller, q.arg)),
+                hd.h, q.caller, reply_session(hd.r, q.reply_to), q.arg)),
             Some(WriterOwned(Emitting(..))) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
         }
@@ -73,7 +73,8 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
         Some(Checked(Transact(n, s, _, go))) => {
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
                 DONE_POSITION_BYTES)
-            Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
+            Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, reply_session(hd.r,
+                q.reply_to), mut q.arg))
         },
         Some(WriterOwned(Emitting(..))) => Emits(take complete),
         _ => Unlisted(store.untried(take complete)),
@@ -201,7 +202,7 @@ fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Requ
 }
 
 fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: LocalRequest,
-    closed: bool) -> Result[(), store.Error] waits {
+    tagged: Option[SessionId], closed: bool) -> Result[(), store.Error] waits {
     if !latest.read(q.lease).active {
         return Ok(())
     }
@@ -232,7 +233,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 let Some(run) = adapters.local else {
                     return Error(Missing("unrecovered transaction"))
                 }
-                run(mut hd.db, hd.h, caller, take arg)?
+                run(mut hd.db, hd.h, caller, hooked_session(hd.r, tagged), take arg)?
             },
             WriterOwned(Participating(_, _, run)) => {
                 let Some(session) = view hd.session else {
@@ -240,7 +241,8 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 }
                 // H6: one read per logical call. Store retries inside `run` reuse it.
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
-                (run.go)(mut hd.db, hd.h, caller, stamp, session, take arg)?
+                (run.go)(mut hd.db, hd.h, caller, hooked_session(hd.r, tagged), stamp, session,
+                    take arg)?
             },
             WriterOwned(Emitting(_, _, go)) => {
                 let before = store.snapshot(hd.db)
@@ -249,10 +251,11 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                         return Error(Missing("takeover session"))
                     }
                     let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, stamp, session,
-                        take arg)?
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, hooked_session(hd.r,
+                        tagged), stamp, session, take arg)?
                 } else {
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, 0u64, b"", take arg)?
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, hooked_session(hd.r,
+                        tagged), 0u64, b"", take arg)?
                 }
                 unpack_event_local(take ran, take before, mut emitted)
             },
@@ -432,10 +435,10 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
         },
         SessionLocal(take item) => {
             let (take q, take tag) = box.unbox(take item)
-            execute_local(mut hd, take q, closed || hold)?
+            execute_local(mut hd, take q, Some(tag.id), closed || hold)?
             drop(take tag)
         },
-        LocalRequested(take q) => execute_local(mut hd, take q, closed || hold)?,
+        LocalRequested(take q) => execute_local(mut hd, take q, None, closed || hold)?,
         OwnerLeft => refresh_waiting(mut hd, false),
     }
     Ok(())

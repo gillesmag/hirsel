@@ -411,7 +411,7 @@ fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
         take message else {
         fail("L15 head did not get the relay's position")
     }
-    let RelayRecipient(to: _, position, backing: take buffer) = take destination
+    let RelayRecipient(to: _, position, backing: take buffer, ..) = take destination
     let mut backing = take buffer
     relay_fill(answer, mut backing)
     RelayTold(position, RelayOutcome(payload: take backing, replayed: false, expires: None))
@@ -581,12 +581,12 @@ fn l15_forward(to: Sender[HeadInput], during: Sender[RelayEvent], take msg: Head
     }
     let Request(caller: take caller, stream: take stream_bytes, stream_id, p, key: take key,
         arg: take arg, digest, deadline, claim: take claim, reply_to: RelayReply(RelayRecipient(
-        to: take answer_to, position, backing: take backing)), live: take live,
+        to: take answer_to, position, backing: take backing, session)), live: take live,
         identity: take identity, seed: take seed) = take req else {
         fail("L15 expected relay reply authority")
     }
     let target = RelayReply(RelayRecipient(to: channel.sender(during), position,
-        backing: take backing))
+        backing: take backing, session))
     let request = Request(caller: take caller, stream: take stream_bytes, stream_id, p,
         key: take key, arg: take arg, digest, deadline, claim: take claim, reply_to: take target,
         live: take live, identity: take identity, seed: take seed)

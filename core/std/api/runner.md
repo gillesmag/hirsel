@@ -461,6 +461,30 @@ store, with typed calls whose replies are durable, `seen_at` for the first
 batch at or after a version, relative bounds on the place's clock, and release
 of every resource on `end` or on drop. It runs natively on real or simulated sockets.
 
+### Presence for a service outside a room
+
+`runner.on_connect` and `runner.on_disconnect` register session hooks. A transact body reads
+the session that sent its call with `runner.call_session(tx) -> Option[SessionId]`. It is `None`
+for a trigger run, for a keyed claim recovered at open, and in a Place with no disconnect
+hook. Disconnect runs after every call of its session is decided, and after a crash it runs
+at the next open with cause `Orphaned`.
+
+A service that is no member of a Room learns who sits in it from Store, not from the Room:
+
+1. The Place registers `on_disconnect` and declares a presence table keyed
+   `(SessionId, room key)` with an index on the room key.
+2. A member calls a transact entry `present(room key)` after each `you`. Its body upserts
+   `(runner.call_session(tx), room key) -> Caller`, after applying the rule the admission view
+   applies if it needs one. A member that leaves calls `absent`. A kick deletes the row in
+   the transaction that makes the admission view return `Denied`.
+3. `on_disconnect` deletes the rows under its SessionId. A session holds at most 8 Room
+   memberships, so that is at most 8 rows.
+4. The service subscribes to a `query` over the index. It receives no Room state or
+   messages and reads only what that query allows.
+
+A row means that a live session of this Caller reported a seat in this Room. It is in
+commit order, and the commit of that session's disconnect removes it. A member that never
+reports is not listed.
 
 ### Store triggers
 

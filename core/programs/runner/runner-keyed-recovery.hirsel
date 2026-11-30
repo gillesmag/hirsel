@@ -307,11 +307,11 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
         let decision: Effect = match registered_entry(hd.r, entry) {
             Some(Checked(Transact(_, _, _, go))) => OrdinaryDecision((go.serve)(mut hd.db,
                 store.keyed_completion(take completion, plan.reply_max), plan, hd.h, run.caller,
-                mut run.arguments)),
+                None, mut run.arguments)),
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery == Recovered => {
                 let before = store.snapshot(hd.db)
                 let ran = (go.serve)(mut hd.db, store.keyed_completion(take completion,
-                    plan.reply_max), plan, writer_directory(go), hd.h, run.caller,
+                    plan.reply_max), plan, writer_directory(go), hd.h, run.caller, None,
                     mut run.arguments)
                 EventDecision(take before, take ran)
             },
@@ -499,11 +499,11 @@ fn resume_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> 
         reserve_event_turn(mut hd, run.entry)?
         let decision: Effect = match registered_entry(hd.r, run.entry) {
             Some(Checked(Transact(_, _, _, go))) => OrdinaryDecision((go.resume)(mut hd.db,
-                take parked_call, hd.h, run.caller, run.arguments)),
+                take parked_call, hd.h, run.caller, None, run.arguments)),
             Some(WriterOwned(Emitting(_, _, go))) => {
                 let before = store.snapshot(hd.db)
                 let result = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h,
-                    run.caller, run.arguments)
+                    run.caller, None, run.arguments)
                 EventDecision(take before, take result)
             },
             _ => fail("runner: a parked keyed call's entry is registered"),

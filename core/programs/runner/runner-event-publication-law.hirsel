@@ -41,7 +41,7 @@ fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identi
         peer.to), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
         identity), seed: None)
     map.insert(mut peer.owner.local_inflight, id, None)
-    execute_local(mut hd, take req, false) ?=> |_| "head failed emitting call"
+    execute_local(mut hd, take req, None, false) ?=> |_| "head failed emitting call"
     Ok(())
 }
 

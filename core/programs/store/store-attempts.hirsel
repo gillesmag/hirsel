@@ -342,7 +342,7 @@ fn look_attempt[E: inert, R](s: Snapshot, steps: Option[u64], env: E, body: fn(T
                 resident: 0, retain_old: false, journaled: false, limits: types.default_limits())
             let tx = Tx(inner: txn.begin_tx(scope, s.bases, start), indexes: None, info: CallInfo(
                 id: CallId(store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0),
-                reply_room: None)
+                reply_room: None, sent_by: None)
             body(tx, env)
         }
         match steps {

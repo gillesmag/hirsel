@@ -338,7 +338,11 @@ rows as `Orphaned` in key order and waits for each transaction to become durable
 before taking another row. While an obligation survives, Runner refuses an
 activation that removes or changes the disconnect contract recorded in Store.
 A hook fault leaves its obligation recoverable and reports the SessionId, close
-cause and Store failure.
+cause and Store failure. A transact body reads the session that sent its call
+with `runner.call_session(tx)`. It is `None` for a trigger run, for a keyed claim
+recovered at open, and in a Place with no disconnect hook. Disconnect runs after
+every call of its session is decided, so a row a body keyed by its session is
+present when that session's disconnect runs.
 
 Only `Closed(session, cause)` starts disconnect cleanup. The session task frees the row after settlement. For each accepted session with a disconnect hook, the session task asks the head to discharge the durable admission obligation exactly once. An open Place that loses the Front connection takes this transition for all its live sessions. The admitted session pool bounds the simultaneous obligations, including cleanup already pending. A refused Open has no obligation.
 
@@ -647,6 +651,7 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
   - **The admission view.** It is charged on the session's `budget` ledger like any subscription.
 - **Leaving.** A membership ends on `Unsubscribe`, on a grant of `Denied`, or when the session ends. If it held a seat, the relay frees it and marks it changed so members that were told the peer get `left`. A room sub that is leaving does not block its successor (law `leaving_sub_does_not_block_successor`). Rooms exist only in sessions (§14.4), so `serve` votes idle only when no owner remains. A bound session's expiry ends its memberships with the session (L62; the room case is OPEN there).
 - **Kick.** An application removes a member by making its admission view return `Denied`. The kick API is specified in docs/spec/webrtc.md.
+- **Presence outside a room.** The Runner keeps no list of rooms and gives a session that holds no membership nothing about one. A place that needs that fact stores it: a member reports its seat in a transaction keyed by `runner.call_session(tx)`, the disconnect hook removes that session's rows, and the outside reader subscribes to a query over them. The fact is then in commit order and under the query's own access rule.
 Room admission uses the room limits in Settings. A declared maximum that cannot fit in the available frame or relay memory refuses startup.
 - **Room laws**
   1. `first_admission_installs_adm`: the first member gets peer 1 and the second peer 2, each in a `Complete` Part with `you`. A broadcast reaches the other member once. A third session gets `full`, and on a leave it is promoted as peer 3, whose broadcast then arrives once. The view allowance exceeds the argument limit. A roomless place costs the same with or without `n_relay`. A Watch member receives an image and a broadcast without appearing in the roster, and its direct and room sends reach no one.
@@ -904,6 +909,12 @@ The stream laws compare outcomes, effects and release order on both sides of Sto
   the server's G_c and the client's sent items
 - L79 (`credit_exact_item_bytes`): each client sizes a Call item as Runner charges it, 36 bytes plus the argument when recovered and 20 plus the argument otherwise. A grant one byte short sends nothing and the exact grant sends the item
   frame-vectors.json `call_streamid` and `call_local`
+- L80 (`call_socket_cuts`, §3 "Native call liveness"): a recovered transact call under a bound Caller whose reply never comes returns `Unsettled(pending)`. The next call starts on a fresh stream at p 0, and `settle` from a new client re-sends the pending stream, position and bytes and returns the one outcome. Unrecovered and granted calls cut after their send keep `LocallyUnknown`
+  the peer's capture of the first send's stream, position and argument; the hand-chosen reply
+- L81 (`settle_after_reopen`, §3 "Native call liveness"): a recovered call's reply is lost and the place crashes. After the reopen, `settle` returns the stored outcome and the body has run once
+  hand-derived from one increment: `settle` returns count 1 and a later read returns 1
+- L82 (`presence_follows_session`, §3 "Session hooks"): two sessions of one Caller seat rooms 1 and 2 through `runner.call_session(tx)`. When the first ends, its disconnect removes only its own row. After a crash, `Orphaned` cleanup removes the open session's row and leaves a new session's row
+  hand-derived: only room 2 stays, under the version `present` returned to the second session
 
 L7's held-head case sends p+1 before p. At its deadline the send receives `Abandoned` and retains its credit until the §3.1 return condition. Sending p and retrying p+1 executes p+1 once.
 For L15, count received rows and outstanding sends lost at session end. Their sum never exceeds sends and equals sends when no work remains.

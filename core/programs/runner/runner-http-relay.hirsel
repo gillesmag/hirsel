@@ -30,7 +30,8 @@ type RelayEvent: send = RelayAsk(Send, Sender[RelayResult]) | RelayExpired(u64) 
 type RelayRecipient: send {
     to: Sender[RelayEvent],
     position: u64,
-    backing: Bytes
+    backing: Bytes,
+    session: Option[SessionId]
 }
 
 type RelayTell: send {
@@ -411,7 +412,11 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
                 relay_refuse(reply, Overloaded)
                 return
             }
-            if !relay_forward(mut s, id, send) {
+            let session = match work {
+                Some(node) => Some(node.work.id),
+                None => None,
+            }
+            if !relay_forward(mut s, id, send, session) {
                 relay_refuse(reply, Overloaded);
                 return
             }
@@ -427,10 +432,10 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     let _ = list.set(mut s.sends, index, Active(id, position, take reply, take alarm))
 }
 
-fn relay_forward(mut s: RelayState, id: u64, sent: Send) -> bool {
+fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[SessionId]) -> bool {
     let seed = result.unwrap(owner_seed(s.owner))
     let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
-        backing: list.with_capacity(sent.reply_max))
+        backing: list.with_capacity(sent.reply_max), session)
     let owned = Send(stream: clone(sent.stream), key: std.http.copy_bytes(sent.key), p: sent.p,
         arg: std.http.copy_bytes(sent.arg), digest: sent.digest, deadline: sent.deadline,
         budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim),

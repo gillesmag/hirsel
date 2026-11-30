@@ -211,12 +211,13 @@ pub fn exercise_transact(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraf
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let author = store.Caller(issuer: 0u8, subject: list.new())
+    let sent_by: Option[runner.SessionId] = None
     let raw = raw_number(7u64)
     let attempted = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
         mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[runner.Outcome,
         runner.Outcome] {
         dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
-            author: view author, raw: view raw))
+            author: view author, sent_by: view sent_by, raw: view raw))
     }))
     let reply = match attempted {
         Committed(done) => transact_reply(done.value),
@@ -246,11 +247,12 @@ pub fn exercise_durable_body(binding: u64, dispatch: Code[fn(u64, mut store.Body
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let author = store.Caller(issuer: 0u8, subject: list.new())
+    let sent_by: Option[runner.SessionId] = None
     let raw = raw_number(7u64)
     let attempt = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
         mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[Bytes, Bytes] {
         dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
-            author: view author, raw: view raw))
+            author: view author, sent_by: view sent_by, raw: view raw))
     }))
     let (committed, take wire) = match take attempt {
         Committed(store.Done(value: take raw_reply, ..)) => (true, take raw_reply),

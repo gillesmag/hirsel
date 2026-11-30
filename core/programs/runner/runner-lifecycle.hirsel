@@ -8,6 +8,46 @@ pub type SessionId: codec + key + shareable + cross {
 
 pub type ConnectRefusal: codec + send = Denied()
 
+/// The client session that sent the call this transaction serves. None for a trigger run,
+/// a keyed claim recovered at open, and a Place with no `on_disconnect` hook.
+pub fn call_session(tx: store.Tx) -> Option[SessionId] {
+    match store.bound_sent_by(tx) {
+        Some(id) => Some(SessionId(store_hi: id.store.hi, store_lo: id.store.lo, branch: id.branch,
+            version: id.version)),
+        None => None,
+    }
+}
+
+fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
+    if let Some(id) = sent_by {
+        store.bind_sent_by(mut tx, store.CallId(store: store.StoreId(hi: id.store_hi,
+            lo: id.store_lo), branch: id.branch, version: id.version))
+    }
+}
+
+// The session a call answered at `to` reports to its body.
+fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], to: ReplyTarget) ->
+    Option[SessionId] {
+    match to {
+        SessionWire(item) => hooked_session(r, Some(item.2 .id)),
+        RelayReply(recipient) => hooked_session(r, recipient.session),
+        WireReply(..) => None,
+    }
+}
+
+// Only a Place with a disconnect hook names the session, so a row a body keys by it is removed
+// by that session's disconnect.
+fn hooked_session[G: send, H: shareable + inert + send](r: Registry[G, H], sent_by: Option[
+    SessionId]) -> Option[SessionId] {
+    let Some(hooks) = view r.lifecycle else {
+        return None
+    }
+    if none(hooks.disconnect) {
+        return None
+    }
+    sent_by
+}
+
 pub type CloseCause: codec + shareable + cross = Clean | PeerLost | TimedOut | AuthExpired
     | Draining | Protocol | Orphaned
 

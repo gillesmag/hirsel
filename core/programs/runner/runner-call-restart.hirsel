@@ -822,3 +822,207 @@ fn test_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tasks:
         Error(())
     }
 }
+
+// The settle law's read: the effect counter `bump` writes, without writing.
+fn bump_seen(mut tx: store.Tx, h: Hd, author: runner.Caller, take unused: ()) -> Result[u64, u32] {
+    match store.fetch(tx, h.t, 0u64) {
+        Ok(Some(count)) => Ok(count),
+        Ok(None) => Ok(0u64),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn settle_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(bump), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(bump_seen), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn settle_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> (Task[Result[
+    runner.Ended, runner.StartError]], Sender[()], Addr) waits {
+    let mut settings = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+    settings.place = code.describe(settle_place)
+    settings.selection = Reopen
+    settings.max_sessions = 2u64
+    let (take running, take stop, take phases, status) = start_managed(tasks, take settings, false)
+    while let Ok(phase) = channel.receive(phases) {
+        if let Ready = phase {
+            return (take running, take stop, managed_address(latest.read(status)))
+        }
+    }
+    fail("settle: the place did not reach Ready")
+}
+
+// Both clients present one credential, so ingress binds both to one Caller.
+fn settle_client(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net,
+    take supplied: Bytes) -> client.Client waits {
+    let wanted = result.unwrap(client.entry_keys(code.describe(settle_place)))
+    let source: runner.credential.Credential = Provider(fn() -> Option[Bytes] {
+        Some(clone(supplied))
+    })
+    result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net, clock,
+        random, wanted, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+        take source, None, 5000u64))
+}
+
+/// bug: a recovered call whose reply was lost is not recoverable across a place reopen, or `settle` runs its body a second time.
+/// oracle: hand-derived from one increment: `settle` after the reopen returns count 1, and a later read of the counter returns 1.
+@test
+fn settle_after_reopen(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let bump_entry = client.transact_entry(code.describe(bump))
+    let supplied = ingress_fixture.credential(random)
+    let (take running, _stop, address) = settle_start(dir, clock, random, tasks, net)
+    let relay = result.unwrap(fixture.relay(tasks, net, address, clock, random))
+    let mut c = settle_client(tasks, fixture.relay_address(relay), clock, random, net, clone(
+        supplied))
+    // The place commits the increment and releases its reply (H3). The relay loses it and takes
+    // no second connection, so the call's deadline passes.
+    fixture.relay_cut(relay)
+    let Error(Unsettled(take pending)) = client.call(mut c, bump_entry, (), 2000u32) else {
+        fail("settle: a lost recovered reply under a bound Caller was not Unsettled")
+    }
+    client.close(take c)
+    fixture.relay_end(take relay)
+    let _ = task.cancel_join(take running)
+    let (take reopened, stop, again) = settle_start(dir, clock, random, tasks, net)
+    let mut d = settle_client(tasks, again, clock, random, net, take supplied)
+    if let Ok(client.Replied(answer: Returned(Ok(1u64)), ..)) = client.settle(mut d, bump_entry,
+        take pending, 2000u32) {} else {
+        fail("settle: the saved reply did not come back after the reopen")
+    }
+    if let Ok(client.Replied(answer: Returned(Ok(1u64)), ..)) = client.call(mut d,
+        client.transact_entry(code.describe(bump_seen)), (), 2000u32) {} else {
+        fail("settle: the settled call ran more than once")
+    }
+    client.close(take d)
+    result.unwrap(channel.send(stop, ()))
+    let _ = result.unwrap(result.unwrap(task.join(take reopened)))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}
+
+// The presence recipe of RUNNER-SPEC §4 on the call table: row PRESENCE + room holds the
+// version of the session that reported a seat there.
+const PRESENCE: u64 = 5000u64
+
+fn present(mut tx: store.Tx, h: Hd, author: runner.Caller, take room: u64) -> Result[u64, u32] {
+    let Some(id) = runner.call_session(tx) else {
+        return Error(2u32)
+    }
+    match store.put(mut tx, h.t, PRESENCE + room, id.version) {
+        Ok(()) => Ok(id.version),
+        Error(_) => Error(1u32),
+    }
+}
+
+// The session's version on `room`'s row, or 0 when no live session reported a seat there.
+fn seated(mut tx: store.Tx, h: Hd, author: runner.Caller, take room: u64) -> Result[u64, u32] {
+    match store.fetch(tx, h.t, PRESENCE + room) {
+        Ok(Some(version)) => Ok(version),
+        Ok(None) => Ok(0u64),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn presence_gone(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId,
+    why: runner.CloseCause) -> Result[(), store.Error] {
+    for room in 1u64 .. 4u64 {
+        if store.fetch(tx, h.t, PRESENCE + room)? == Some(id.version) {
+            let _ = store.delete(mut tx, h.t, PRESENCE + room)?
+        }
+    }
+    Ok(())
+}
+
+fn presence_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.on_disconnect(mut r, code.describe(presence_gone), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(present), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(seated), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn presence_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> (Task[Result[
+    runner.Ended, runner.StartError]], Sender[()], Addr) waits {
+    let mut settings = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+    settings.place = code.describe(presence_place)
+    settings.selection = Reopen
+    settings.max_sessions = 3u64
+    let (take running, take stop, take phases, status) = start_managed(tasks, take settings, false)
+    while let Ok(phase) = channel.receive(phases) {
+        if let Ready = phase {
+            return (take running, take stop, managed_address(latest.read(status)))
+        }
+    }
+    fail("presence: the place did not reach Ready")
+}
+
+fn presence_client(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net,
+    take supplied: Bytes) -> client.Client waits {
+    let wanted = result.unwrap(client.entry_keys(code.describe(presence_place)))
+    let source: runner.credential.Credential = Provider(fn() -> Option[Bytes] {
+        Some(clone(supplied))
+    })
+    result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net, clock,
+        random, wanted, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+        take source, None, 5000u64))
+}
+
+fn presence_call(mut c: client.Client, f: StaticFn[fn(mut store.Tx, Hd, runner.Caller, take u64) ->
+    Result[u64, u32]], room: u64) -> u64 waits {
+    match client.call(mut c, client.transact_entry(f), room, 2000u32) {
+        Ok(client.Replied(answer: Returned(Ok(version)), ..)) => version,
+        _ => fail("presence: a presence call did not return"),
+    }
+}
+
+// The disconnect hook commits after the session ends; read until `room`'s row is gone.
+fn presence_cleared(mut c: client.Client, clock: Clock, room: u64) waits {
+    for _ in 0u64 .. 500u64 {
+        if presence_call(mut c, code.describe(seated), room) == 0u64 {
+            return
+        }
+        std.clock.sleep_ns(clock, 10000000u64)
+    }
+    fail("presence: an ended session's row was not removed")
+}
+
+/// bug: `runner.call_session(tx)` names another session than the one that sent the call, so a session's disconnect removes another session's presence row or leaves its own, after a close and after a crash (`Orphaned`).
+/// oracle: hand-derived from RUNNER-SPEC §3 "Session hooks": two sessions of one Caller seat rooms 1 and 2 and the first ends, so only room 2 stays, under the version `present` returned to the second; after a crash both rows go and a new session's seat stays.
+@test
+fn presence_follows_session(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let supplied = ingress_fixture.credential(random)
+    let (take running, _halt, address) = presence_start(dir, clock, random, tasks, net)
+    let mut first = presence_client(tasks, address, clock, random, net, clone(supplied))
+    let mut second = presence_client(tasks, address, clock, random, net, clone(supplied))
+    let one = presence_call(mut first, code.describe(present), 1u64)
+    let two = presence_call(mut second, code.describe(present), 2u64)
+    if one == two {
+        fail("presence: two sessions reported one session")
+    }
+    client.close(take first)
+    presence_cleared(mut second, clock, 1u64)
+    if presence_call(mut second, code.describe(seated), 2u64) != two {
+        fail("presence: the first session's end removed the second session's row")
+    }
+    // The Place crashes with the second session open. Reopen ends it as Orphaned.
+    let _ = task.cancel_join(take running)
+    client.close(take second)
+    let (take reopened, stop, again) = presence_start(dir, clock, random, tasks, net)
+    let mut third = presence_client(tasks, again, clock, random, net, take supplied)
+    presence_cleared(mut third, clock, 2u64)
+    let three = presence_call(mut third, code.describe(present), 3u64)
+    if three == two || presence_call(mut third, code.describe(seated), 3u64) != three {
+        fail("presence: the orphaned session's cleanup removed a live session's row")
+    }
+    client.close(take third)
+    result.unwrap(channel.send(stop, ()))
+    let _ = result.unwrap(result.unwrap(task.join(take reopened)))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}

@@ -305,7 +305,7 @@ fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]
             CallAnswer(take recipient, take row) => keep_wire_answer(mut waiting, take recipient,
                 take row),
             RelayAnswer(take recipient, take outcome, replayed, expires) => {
-                let RelayRecipient(to: take to, position: position, backing: take storage) =
+                let RelayRecipient(to: take to, position: position, backing: take storage, ..) =
                     take recipient
                 let mut backing = take storage
                 fill_delivery(outcome, mut backing)
