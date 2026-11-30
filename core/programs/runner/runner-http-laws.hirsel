@@ -780,9 +780,11 @@ fn http_law_lexical(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits
 fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys: List[
     Bytes]) waits {
     let credential = http_law_credential()
-    if let Error(Transport(Protocol(1008u16))) = http_law_socket(d, keys, std.http.copy_bytes(
-        b"bad")) {} else {
-        fail("L11 the wire binding did not refuse the credential")
+    match http_law_socket(d, keys, std.http.copy_bytes(b"bad")) {
+        Error(Transport(Protocol(1008u16))) => (),
+        // The fixture client refuses before its Hello when this task cannot fund its workers.
+        Error(Underfunded(_)) => fail("L11 the law's client could not fund its socket workers"),
+        _ => fail("L11 the wire binding did not refuse the credential"),
     }
     let unit_arg = b"\x00\x00\x00\x00"
     if http_law_post(d.net, d.clock, addr, "/run", b"bad", http_law_stream(d.birth, 4u32), 0u64,
@@ -844,7 +846,9 @@ fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) ->
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let drive = HttpLawDrive(head: take head, publisher_out: post(mail), net: n, clock: c,
         random: r, tasks: tasks, case: case, birth: host.wall_ms(c))
-    let work = task.spawn(tasks, bytes 16777216u64, take drive, http_law_drive)
+    // The drive holds the HTTP server and one paired session, each 4 MiB, and that session's
+    // client workers while a refusal case pairs a second session and funds its client.
+    let work = task.spawn(tasks, bytes 25165824u64, take drive, http_law_drive)
     result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES, None,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {
