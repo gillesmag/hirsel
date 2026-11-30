@@ -4,11 +4,13 @@
 //! until clock advance, process trigger or scheduler quiescence. Cells never read host time.
 //! Construction charges `charge::PROVIDE_CELL` to the current limit (MEM-24).
 //! Ending that limit withdraws its cells.
+mod calls;
 mod cells;
 pub(crate) mod clock;
 mod net;
 pub(crate) mod payload;
 mod quiet;
+use calls::{Calls, PortCall};
 use cells::{Cells, WITHDRAWN, cell, live};
 pub(crate) use cells::{RETIRED, pinned};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
@@ -83,7 +85,7 @@ struct Port {
     closed: Outcome,
     /// The order of calls and Released notices: a call's id is its stamp.
     next_id: u64,
-    calls: BTreeMap<u64, PortCall>,
+    calls: Calls,
     /// `next` waits: the token and whether quiescence answered it `None`.
     servers: Vec<(u64, bool)>,
     /// The server's live objects by id (id 0 is the root Dir).
@@ -198,28 +200,6 @@ const R_ACCEPTED: u64 = 19;
 const PORT_KEYS: u64 = 1 << 33;
 /// Root designations are distinct from derived object keys and aligned rule pointers.
 pub(crate) const PORT_ROOT: u64 = 1 << 63;
-
-struct PortCall {
-    /// The caller's operation; 0 for a Released notice, which has none.
-    token: u64,
-    /// The caller's request, pinned until the caller collects the outcome
-    /// or its abort settles the call; read only while the call is unsettled.
-    request: *mut Request,
-    /// The call's `Op` as scalars, copied at issue: tag, then fields.
-    words: [u64; 9],
-    taken: bool,
-    /// The server holds this call's `Call`.
-    held: bool,
-    /// The reply, `Call` drop or seal that settled it, not yet collected.
-    answer: Option<Outcome>,
-    /// The caller collected the answer, or its abort settled the call.
-    finished: bool,
-    /// Reply bytes `fill` staged in the room.
-    staged: Vec<u8>,
-    staged_packets: Vec<hirsel_core_net::udp::Packet>,
-    /// A SendSecret's Secrets, narrowed to the stream's name at issue.
-    secret: Option<Vec<crate::secret::Secret>>,
-}
 
 enum Queued {
     Call(u64),

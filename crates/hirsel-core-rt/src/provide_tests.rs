@@ -50,7 +50,7 @@ fn a_dir_port_refuses_every_handle_it_does_not_hold_live_for_the_op() {
         unreachable!()
     };
     assert!(
-        lock(port).calls.is_empty(),
+        lock(port).calls.keys().next().is_none(),
         "a refused handle queued a call"
     );
     // The same ops on held objects of their kind are queued for the server.
@@ -65,7 +65,7 @@ fn a_dir_port_refuses_every_handle_it_does_not_hold_live_for_the_op() {
         let Cell::Port(port) = &cell.cell else {
             unreachable!()
         };
-        lock(port).calls.clear();
+        lock(port).calls = Calls::default();
     }
 }
 
@@ -101,7 +101,8 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
     }
     let held = {
         let mut p = lock(port);
-        let (&id, call) = p.calls.iter_mut().find(|(_, c)| c.token == 2).unwrap();
+        let id = p.by_token(2).unwrap();
+        let call = p.calls.get_mut(&id).unwrap();
         (call.taken, call.held) = (true, true);
         id
     };
@@ -121,10 +122,10 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
         let tag = WITHDRAWN.error.tag;
         assert!(
             p.calls
-                .values()
-                .all(|c| c.answer.is_some_and(|a| a.error.tag == tag))
+                .iter()
+                .all(|(_, c)| c.answer.is_some_and(|a| a.error.tag == tag))
         );
-        assert!(p.calls.contains_key(&held), "the server's Call stays");
+        assert!(p.calls.get(&held).is_some(), "the server's Call stays");
     }
     for (operation, id, tag) in [
         (READ, 5, WITHDRAWN.error.tag),
@@ -144,5 +145,49 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
         (step.kind, step.outcome.error.tag),
         (STEP_DONE, WITHDRAWN.error.tag)
     );
-    lock(port).calls.clear();
+    lock(port).calls = Calls::default();
+}
+
+/// A call issued after an earlier one was forgotten reuses its storage but
+/// keeps its own place and identity: `next` takes calls in issue order, and
+/// settling the forgotten id readies nobody. Catches call storage whose
+/// order follows reused slots, or whose forgotten id still reaches the
+/// call now stored where it was.
+#[test]
+fn a_call_issued_into_freed_storage_keeps_issue_order_and_identity() {
+    let mut port = Port {
+        vocab: Vocab::Dir,
+        room: 1 << 20,
+        ..Port::default()
+    };
+    port.handles.insert(0, handle(Kind::Dir, State::Live));
+    port.handles.insert(5, handle(Kind::File, State::Live));
+    port.keys.insert(5, 5);
+    port.next_id = 6;
+    let mut cell = cells::test_slot(Cell::Port(Box::new(Mutex::new(port))));
+    let state = (&raw mut *cell).cast::<u8>();
+    let Cell::Port(port) = &cell.cell else {
+        unreachable!()
+    };
+    let mut requests = [1, 2, 3, 4].map(|_| empty_request(READ, 5, 0));
+    // SAFETY: `state` is the live cell; the requests outlive their calls.
+    unsafe {
+        for (request, token) in requests.iter_mut().zip(1..4) {
+            assert_eq!(issue(state, request, token).kind, STEP_PENDING);
+        }
+        let forgotten = lock(port).by_token(1).unwrap();
+        assert!(collect(port, &requests[0], 1, Some(TIMED_OUT)).is_some());
+        assert_eq!(issue(state, &mut requests[3], 4).kind, STEP_PENDING);
+        let taken: Vec<u64> = (0..3)
+            .map(|_| {
+                let id = next_step(state, port, 0, 9).outcome.value;
+                lock(port).calls[&id].token
+            })
+            .collect();
+        assert_eq!(taken, [2, 3, 4], "next takes calls in issue order");
+        assert_eq!(lock(port).settle(forgotten, TIMED_OUT), None);
+        let newest = lock(port).by_token(4).unwrap();
+        assert_eq!(lock(port).settle(newest, TIMED_OUT), Some(4));
+    }
+    lock(port).calls = Calls::default();
 }

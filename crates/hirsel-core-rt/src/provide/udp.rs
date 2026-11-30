@@ -143,11 +143,10 @@ pub(super) fn reply(
     let ready = if deliver(&mut p, id, tag, w, &mut outcome, sequence) {
         // Requeue a receive whose entire batch failed ingress.
         p.free_staged(id);
-        let mut call = p.calls.remove(&id).expect("live UDP receive");
-        call.taken = false;
+        p.calls.get_mut(&id).expect("live UDP receive").taken = false;
         let next = p.next_id;
         p.next_id += 1;
-        p.calls.insert(next, call);
+        p.calls.reorder(&id, next);
         p.servers.iter().map(|&(t, _)| t).collect()
     } else {
         p.settle(id, outcome).into_iter().collect()
