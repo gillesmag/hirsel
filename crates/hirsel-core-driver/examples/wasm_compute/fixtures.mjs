@@ -115,12 +115,15 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
     equal(row.argumentsFingerprint.storage, nativeDigest, 'AbiRow argument fingerprint');
     equal(row.resultFingerprint.storage, nativeDigest, 'AbiRow result fingerprint');
     const reused = independent ? null : await load(binary);
+    // The largest fixture result is the 64 KiB byte echo.
+    const dest = new Uint8Array(65540);
     const results = [];
     for (const test of cases) {
         const binding = reused ?? await load(binary);
         const [namespace, name] = test.entry.split('.');
         const input = fromHex(test.input);
-        const outcome = normalize(binding.raw[namespace][name](input, limits(test.limits)));
+        const n = binding.rawInto[namespace][name](dest, input, limits(test.limits));
+        const outcome = normalize(typeof n === 'number' ? returned(dest.subarray(0, n)) : n);
         if (namespace === 'docs') equal(toHex(input), test.input, 'Doc argument bytes after ' + outcome.tag);
         if (outcome.tag === 'Failed') {
             const semantic = outcome.causes.map(({site, ...cause}) => {

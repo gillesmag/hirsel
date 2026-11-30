@@ -70,6 +70,12 @@ const binding = await load(bytes, {crypto: webcrypto}), other = await renamed(ch
 const descriptor = bytes => JSON.parse(new TextDecoder().decode(
     WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v1')[0])).descriptor;
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+// Copy an encoded call's result out of a reused destination for comparison.
+const dest = new Uint8Array(4096);
+const into = (f, frame) => {
+    const n = f(dest, frame, limits);
+    return typeof n === 'number' ? {tag: 'Returned', value: dest.slice(0, n)} : n;
+};
 for (const [name, args, message] of [
     ['abort_missing', [], 'NotFound("missing")'],
     ['abort_depth', [], 'Deep(A(B(C(D(...)))))'],
@@ -92,12 +98,18 @@ assert.equal(expected.tag, 'Returned');
 const echo = descriptor(bytes).entries.find(({path}) => path.join('.') === 'ledger.echo');
 const {root, definitions} = echo.parameters[0];
 assert.deepEqual(makeCodec(root, definitions).encode(value), expected.value);
-assert.deepEqual(binding.raw.ledger.echo(expected.value, limits), expected);
+assert.deepEqual(into(binding.rawInto.ledger.echo, expected.value), expected);
+// A destination one byte short is refused with the needed length and left untouched.
+const short = new Uint8Array(expected.value.length - 1).fill(0xee);
+assert.deepEqual(binding.rawInto.ledger.echo(short, expected.value, limits),
+    {tag: 'Refused', error: {kind: 'Destination', required: expected.value.length}});
+assert.ok(short.every(byte => byte === 0xee));
+assert.deepEqual(into(binding.rawInto.ledger.echo, expected.value), expected);
 assert.deepEqual(binding.call.ledger.echo(value, limits), {tag: 'Returned', value});
 const invalid = expected.value.slice();
 const at = invalid.length - 8;
 invalid[at] = 1;
-assert.deepEqual(binding.raw.ledger.echo(invalid, limits), {tag: 'Refused', error: {kind: 'Invalid', offset: BigInt(at)}});
+assert.deepEqual(into(binding.rawInto.ledger.echo, invalid), {tag: 'Refused', error: {kind: 'Invalid', offset: BigInt(at)}});
 await writeFile(new URL('./ledger-parity.json', import.meta.url), JSON.stringify(
     [expected.value, invalid].map(input => ({export: echo.definition, input: Buffer.from(input).toString('hex')}))));
 assert.equal(binding.call.ledger.unselected, undefined);
@@ -106,7 +118,7 @@ const labels = [3, 5, 7, 11, 13, limits];
 const expectedLabel = {tag: 'Returned', value: Uint8Array.of(180, 0, 0, 0)};
 for (const sdk of [binding, other]) {
     assert.deepEqual(sdk.call.labels.apply(...labels), {tag: 'Returned', value: 180});
-    assert.deepEqual(sdk.raw.labels.apply(words, limits), expectedLabel);
+    assert.deepEqual(into(sdk.rawInto.labels.apply, words), expectedLabel);
 }
 const signatures = bytes => descriptor(bytes).entries.map(({id, path, argumentsFingerprint, resultFingerprint}) =>
     ({id, path, argumentsFingerprint, resultFingerprint}));
@@ -198,6 +210,9 @@ def check_dx(compiler, scratch, node, tsc):
 RESERVATION_CONSUMER = '''
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
+import {PerformanceObserver, performance} from 'node:perf_hooks';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {load} from './reservation-sdk/index.js';
 import {load as loadOracle} from './reservation-oracle/index.js';
 import {makeCodec} from './reservation-sdk/codec.js';
@@ -221,10 +236,44 @@ assert.deepEqual(entry.path, ['client', 'amount']);
 const {root, definitions} = entry.parameters[0];
 const codec = makeCodec(root, definitions);
 assert.deepEqual(codec.encode(terms), expected.value);
-assert.deepEqual(binding.raw.client.amount(expected.value, limits),
-    {tag: 'Returned', value: Uint8Array.of(7, 0, 0, 0, 0, 0, 0, 0)});
+const amount = Uint8Array.of(7, 0, 0, 0, 0, 0, 0, 0);
+const dest = new Uint8Array(4096);
+const into = (f, frame) => {
+    const n = f(dest, frame, limits);
+    return typeof n === 'number' ? {tag: 'Returned', value: dest.slice(0, n)} : n;
+};
+assert.deepEqual(into(binding.rawInto.client.amount, expected.value), {tag: 'Returned', value: amount});
+// After warm-up, steady-state encoded calls allocate nothing on the JS heap: a
+// per-call object of even 16 bytes would fill new space and force scavenges.
+assert.ok(!descriptor.mapKey, 'the allocation law needs an artifact without a Map key');
+const out = new Uint8Array(8);
+const step = () => binding.rawInto.client.amount(out, expected.value, limits);
+for (let i = 0; i < 20_000; i++) step();
+const youngBytes = () => v8.getHeapSpaceStatistics().find(space => space.space_name === 'new_space').space_used_size;
+// Empty the young generation so warm-up garbage cannot force a collection
+// inside the measured loop, then count only collections that start in it.
+v8.setFlagsFromString('--expose-gc');
+vm.runInNewContext('gc')();
+const starts = [];
+const observer = new PerformanceObserver(list => { for (const entry of list.getEntries()) starts.push(entry.startTime); });
+observer.observe({entryTypes: ['gc']});
+const calls = 1_000_000;
+const before = youngBytes();
+const opened = performance.now();
+let written = 0;
+for (let i = 0; i < calls; i++) written += step();
+const closed = performance.now();
+const grown = youngBytes() - before;
+await new Promise(resolve => setTimeout(resolve, 10));
+observer.disconnect();
+const collections = starts.filter(at => at >= opened && at <= closed).length;
+assert.equal(written, amount.length * calls);
+assert.deepEqual(out, amount);
+assert.ok(collections === 0 && grown < calls,
+    `${calls} steady rawInto calls caused ${collections} collections and ${grown} young bytes`);
+console.log(`dist: ${calls} steady rawInto calls allocated ${grown} young bytes with ${collections} collections`);
 assert.deepEqual(binding.call.client.amount(terms, limits), {tag: 'Returned', value: 7n});
-assert.deepEqual(oracle.raw.client.echo(expected.value, limits), expected);
+assert.deepEqual(into(oracle.rawInto.client.echo, expected.value), expected);
 assert.deepEqual(oracle.call.client.echo(terms, limits), {tag: 'Returned', value: terms});
 await writeFile(new URL('./reservation-parity.json', import.meta.url), JSON.stringify(['amount', 'echo'].map(name => ({
     export: entry.definition.replace(/amount$/, name), input: Buffer.from(expected.value).toString('hex'),

@@ -810,12 +810,23 @@ accounting. An embedder can pass its own Web Crypto provider to
 
 `binding.call.<module>.<name>(...arguments, {bytes, steps})` accepts unsigned
 64-bit budgets as bigint. It takes a bounded snapshot of the arguments and
-writes their SEM-10 representation into the staged span. A raw call through
-`binding.raw` takes the complete encoded argument tuple. The guest decodes
-every argument, rejects trailing input, calls the selected function, measures
-the result and encodes it within the output cap. Nominal conversions participate
-in decode. A successful call returns owned bytes for each byte field. The raw
-result holds one owned byte array. Reentry on a live call is refused.
+writes their SEM-10 representation into the staged span. An encoded call,
+`binding.rawInto.<module>.<name>(dest, encodedTuple, {bytes, steps})`, takes
+the complete encoded argument tuple and a caller-owned destination byte array.
+The guest decodes every argument, rejects trailing input, calls the selected
+function, measures the result and encodes it within the output cap. Nominal
+conversions participate in decode. A successful typed call returns owned bytes
+for each byte field. A successful encoded call writes the encoded result to the
+start of `dest` and returns its byte length as a number. It leaves the rest of
+`dest` alone. Any other outcome is returned as the object described below. A
+`dest` shorter than the result is refused with
+`{tag: 'Refused', error: {kind: 'Destination', required}}`. In that case `dest`
+is unchanged, and `required` gives the result length. The tuple and `dest` may
+share a buffer. The binding builds its control row, memory view and per-entry
+functions once. After warm-up, an encoded call that returns allocates nothing
+on the JavaScript heap. The exception is an artifact that sets `mapKey`: its
+fresh key reaches `hc_begin` as two 64-bit bigints. Reentry on a live call is
+refused.
 Run [`hirsel compute parity`](cli.md#checking-compute-parity) to compare
 these encoded calls on the host native target and Wasm32.
 

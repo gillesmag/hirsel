@@ -114,7 +114,7 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
     )?;
     let mut ts = include_str!("sdk_compute.d.ts").to_owned();
     let mut calls = StubTypes::default();
-    let mut raw = StubTypes::default();
+    let mut raw_into = StubTypes::default();
     for e in descriptor.entries {
         let mut params = Vec::new();
         let mut used = BTreeSet::new();
@@ -132,16 +132,16 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
             &e.path,
             format!("({}) => Outcome<{name}>", params.join(", ")),
         );
-        raw.insert(
+        raw_into.insert(
             &e.path,
-            "(encodedTuple: Uint8Array, limits: Limits) => Outcome<Uint8Array>".into(),
+            "(dest: Uint8Array, encodedTuple: Uint8Array, limits: Limits) => IntoOutcome".into(),
         );
     }
     writeln!(
         ts,
-        "export interface Binding {{ readonly call: {}; readonly raw: {} }}",
+        "export interface Binding {{ readonly call: {}; readonly rawInto: {} }}",
         calls.render(),
-        raw.render()
+        raw_into.render()
     )?;
     let mut files = BTreeMap::from([
         ("package.json", "{\"type\":\"module\",\"exports\":{\"types\":\"./index.d.ts\",\"default\":\"./index.js\"}}\n".into()),

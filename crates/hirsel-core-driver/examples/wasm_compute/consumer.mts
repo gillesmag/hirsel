@@ -1,4 +1,4 @@
-import {load, type Outcome} from './sdk/index.js';
+import {load, type IntoOutcome, type Outcome} from './sdk/index.js';
 
 export async function echo(source: ArrayBuffer, payload: Uint8Array) {
     const binding = await load(source);
@@ -8,6 +8,6 @@ export async function echo(source: ArrayBuffer, payload: Uint8Array) {
     const nested = binding.call.compute.abi7_nested({
         label: 'é', value: {tag: 'Present', value: payload}, number: -0
     }, limits);
-    const wire: Outcome<Uint8Array> = binding.raw.compute.abi7_nested(payload, limits);
+    const wire: IntoOutcome = binding.rawInto.compute.abi7_nested(new Uint8Array(64), payload, limits);
     return {number, bytes, nested, wire};
 }

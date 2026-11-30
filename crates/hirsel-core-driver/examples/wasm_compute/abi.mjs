@@ -230,7 +230,8 @@ if (process.argv[4]) {
     }});
     try {
         const binding = await load(binary);
-        const {call:{compute:call},raw:{compute:raw}} = binding;
+        const {call:{compute:call},rawInto:{compute:raw}} = binding;
+        const dest = new Uint8Array(64);
         const ok = {tag:'Returned',value:undefined};
         const empty = () => assert.deepEqual(call.abi0_empty(limits),ok);
         empty();
@@ -244,7 +245,7 @@ if (process.argv[4]) {
             assert.equal(result.causes[0].kind,kind);
             empty();
         }
-        assert.deepEqual(raw.abi6_echo(new Uint8Array(9),limits),{tag:'Refused',error:{kind:'Trailing',offset:8n}});
+        assert.deepEqual(raw.abi6_echo(dest,new Uint8Array(9),limits),{tag:'Refused',error:{kind:'Trailing',offset:8n}});
         assert.equal(instances,1);
         empty();
         const nestedValue = {label:'é',value:{tag:'Present',value:Uint8Array.of(255)},number:-0};
@@ -287,7 +288,7 @@ if (process.argv[4]) {
             if (this.buffer === memory.buffer) throw new Error('caller staging error');
             return set.call(this,src,at);
         };
-        try { assert.throws(() => raw.abi6_echo(max64,limits),/caller staging error/); }
+        try { assert.throws(() => raw.abi6_echo(dest,max64,limits),/caller staging error/); }
         finally { ar.prototype.set = set; }
         empty();
         assert.equal(instances,1);

@@ -8,7 +8,10 @@ export type Cause = {site:number} & (
   {kind:'OutOfTime'; steps:bigint});
 export type BoundaryError = {kind:'WireLimit'} |
   {kind:'Truncated'|'Invalid'|'Utf8'|'Duplicate'|'Trailing'|'Schema'|'Value'|'CountOverflow'; offset:bigint};
-export type Outcome<T> = {tag:'Returned'; value:T} | {tag:'Failed'; causes:Cause[]} |
-  {tag:'Refused'; error:BoundaryError} | {tag:'Stopped'; reason:'HostMemory'};
+export type Unreturned = {tag:'Failed'; causes:Cause[]} | {tag:'Refused'; error:BoundaryError} |
+  {tag:'Stopped'; reason:'HostMemory'};
+export type Outcome<T> = {tag:'Returned'; value:T} | Unreturned;
+/** The result length written into the destination, or why nothing was written. */
+export type IntoOutcome = number | Unreturned | {tag:'Refused'; error:{kind:'Destination'; required:number}};
 export interface LoadOptions {crypto?:Pick<Crypto,'subtle'|'getRandomValues'>}
 export function load(source:Uint8Array|ArrayBuffer|Response, options?:LoadOptions):Promise<Binding>;
