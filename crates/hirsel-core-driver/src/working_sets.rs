@@ -479,6 +479,16 @@ pub(crate) static RECIPE_REACH: WorkingMemo<
     Arc<Mutex<Option<crate::reachability::RecipeGraph>>>,
 > = WorkingMemo::for_dev();
 
+/// Canonical source annexes published by a resident compiler, keyed by
+/// the materialized identity, body, values and resolved source positions.
+pub(crate) static PUBLISHED_ANNEXES: Memo<
+    ContentHash,
+    (
+        hirsel_core_ir::release_recipe::BodyRef,
+        Arc<hirsel_core_ir::normal::Annex>,
+    ),
+> = Memo::for_dev();
+
 /// Address plans for entries of a local build.
 pub(crate) static RECIPE_GROUPS: WorkingMemo<
     ContentHash,
@@ -596,6 +606,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     TYPE_CLOSURES.release(drop);
     RECIPE_REACH.0.release(drop);
     RECIPE_GROUPS.0.release(drop);
+    PUBLISHED_ANNEXES.release(drop);
     REFERENCED.release(drop);
     CONSTANTS.release(drop);
     OBJECT_RECORDS.release(drop);

@@ -113,7 +113,7 @@ pub(super) struct Unit {
     module: UnitModule,
     /// The values the constant slots of `code` bind (PROG-10).
     values: crate::instances::Bindings,
-    annex: Annex,
+    annex: Arc<Annex>,
     builtins: Vec<u32>,
     /// The unit's key in its store's unit index, when its publication keeps
     /// one ([`Memo`]).
@@ -499,6 +499,33 @@ impl CheckProduct {
                 }
                 _ => None,
             };
+            // A public dev Place builds its image from the admitted recipe. Its
+            // previous publication can still supply this unit's exact source
+            // annex, even though executable assembly never wrote a unit index.
+            let cached_key =
+                memo.filter(|_| local.is_some() && defer_modules && coverage.is_none());
+            if let Some((code, annex)) =
+                cached_key.and_then(|key| crate::working_sets::PUBLISHED_ANNEXES.get(&key))
+                && store.contains(ObjectKind::Body, code.body)?
+                && store.contains(ObjectKind::Annex, code.annex)?
+            {
+                units.insert(
+                    identity.clone(),
+                    Unit {
+                        code,
+                        module: UnitModule::Encoded(
+                            Arc::clone(&instance.code),
+                            instance.values.clone(),
+                        ),
+                        values: instance.values.clone(),
+                        annex,
+                        builtins: instance_builtins(instance),
+                        memo,
+                        coverage: None,
+                    },
+                );
+                continue;
+            }
             // The materialised body is the unit's, before binding: it still
             // has its anchors.
             let coverage = match coverage {
@@ -539,6 +566,10 @@ impl CheckProduct {
                 body: store.put_shared(ObjectKind::Body, instance.body, &instance.code)?,
                 annex: store.put(ObjectKind::Annex, &annex.encode())?,
             };
+            let annex = Arc::new(annex);
+            if let Some(key) = cached_key {
+                crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
+            }
             units.insert(
                 identity.clone(),
                 Unit {
@@ -648,7 +679,7 @@ fn publish_adapter(
         code,
         module: UnitModule::Encoded(body.bytes.into(), None),
         values: None,
-        annex,
+        annex: Arc::new(annex),
         builtins,
         memo: None,
         coverage: None,

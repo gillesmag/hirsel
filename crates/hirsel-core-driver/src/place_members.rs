@@ -19,9 +19,48 @@ pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
     units: BTreeMap<ContentHash, Product>,
     support: BTreeMap<ContentHash, Member>,
+    pub(super) sources: Option<ProjectionSources>,
     cleanup_environment: Option<ContentHash>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
+}
+
+/// Source ordinals depend on the bound identity and sites of every member.
+pub(super) struct ProjectionSources {
+    bound: BTreeMap<Identity, Arc<binding::Bound>>,
+    pub(super) map: SourceMap,
+    pub(super) digest: ContentHash,
+    pub(super) encoded: Vec<u8>,
+}
+
+impl ProjectionSources {
+    pub(super) fn for_members(
+        previous: Option<Self>,
+        bound: BTreeMap<Identity, Arc<binding::Bound>>,
+    ) -> Result<Self, NativeStop> {
+        if let Some(previous) = previous
+            && previous.bound.len() == bound.len()
+            && previous
+                .bound
+                .iter()
+                .zip(&bound)
+                .all(|((old_id, old), (id, sites))| {
+                    old_id == id && (Arc::ptr_eq(old, sites) || old == sites)
+                })
+        {
+            return Ok(Self { bound, ..previous });
+        }
+        let map = binding::projected_sources(&bound)?;
+        let digest = key("hirsel.place-source-map.v1", &map)?;
+        let encoded = crate::native_entry::encode_module_sources(&map)
+            .map_err(|e| NativeStop::Module(e.to_string()))?;
+        Ok(Self {
+            bound,
+            map,
+            digest,
+            encoded,
+        })
+    }
 }
 
 #[derive(Default)]

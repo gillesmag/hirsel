@@ -295,6 +295,7 @@ pub(super) fn bind_module<'a>(
 }
 
 /// A prepared unit's binding as its memo keeps it.
+#[derive(PartialEq)]
 pub(in crate::native) struct Bound {
     pub(super) points: Vec<Point>,
     pub(super) anchored: Vec<(u32, u32)>,

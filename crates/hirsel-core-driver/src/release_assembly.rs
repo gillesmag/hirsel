@@ -208,7 +208,7 @@ impl Publication {
                                 .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
                                 .collect()
                         }),
-                        annex: Arc::unwrap_or_clone(unit.annex),
+                        annex: unit.annex,
                         builtins: unit.builtins,
                         memo: None,
                         coverage: None,
@@ -273,7 +273,7 @@ impl Publication {
                         code: unit.code,
                         module,
                         values,
-                        annex: (*unit.annex).clone(),
+                        annex: Arc::clone(&unit.annex),
                         builtins: unit.builtins.clone(),
                         memo: None,
                         coverage: None,

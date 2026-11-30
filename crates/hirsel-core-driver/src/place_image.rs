@@ -81,9 +81,11 @@ impl VerifiedRelease {
             .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
         let (mut options, decl) = launch_options(self.recipe(), parameters, None, options)?;
         options.output_kind = OutputKind::Module;
+        let phase = crate::meter::trace::span("Place verified projection");
         let export = self
             .place_image(std::convert::identity)
             .expect("verified Place projection");
+        drop(phase);
         let root = self.root();
         let target = hirsel_core_layout::Target::from_triple(&options.target)
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
@@ -175,6 +177,7 @@ impl VerifiedRelease {
             schema,
             ..Default::default()
         };
+        let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
         for (identity, unit) in export.units {
             activation::collect_bindings(unit.module.module(), &mut table)?;
@@ -183,6 +186,8 @@ impl VerifiedRelease {
             objects.push(member);
             bound.insert(identity, sites);
         }
+        drop(phase);
+        let phase = crate::meter::trace::span("Place sites and support");
         let revisions = export
             .addresses
             .iter()
@@ -193,25 +198,34 @@ impl VerifiedRelease {
                 )
             })
             .collect::<Vec<_>>();
-        let sources = binding::projected_sources(&bound)?;
+        let sources = place_members::ProjectionSources::for_members(
+            retained.as_deref_mut().and_then(|link| link.sources.take()),
+            bound,
+        )?;
         let support = members.support(
             retained.as_deref(),
             key(
-                "hirsel.place-support.v1",
-                &(target.triple(), &sources, &revisions),
+                "hirsel.place-support.v2",
+                &(target.triple(), sources.digest, &revisions),
             )?,
             || {
                 crate::native_entry::emit_module_support_with_sites(
                     target,
-                    &sources,
+                    &sources.map,
                     &[],
                     &revisions,
                 )
                 .map_err(|e| e.to_string())
             },
         )?;
-        let sites = crate::native_entry::encode_module_sources(&sources)
-            .map_err(|e| error(e.to_string()))?;
+        let sites = if let Some(link) = retained.as_deref_mut() {
+            let bytes = sources.encoded.clone();
+            link.sources = Some(sources);
+            bytes
+        } else {
+            sources.encoded
+        };
+        drop(phase);
         let mut inputs = vec![support, wrapper];
         if let Some(bytes) = baseline_fma(target) {
             let key = key("hirsel.place-baseline.v1", &target.triple())?;
@@ -219,6 +233,7 @@ impl VerifiedRelease {
         }
         inputs.extend(objects);
         inputs.extend(members.glue.values().cloned());
+        let phase = crate::meter::trace::span("Place link and encode");
         let image = module_link::link_members(
             header,
             &inputs,
@@ -229,9 +244,12 @@ impl VerifiedRelease {
         )
         .map_err(NativeStop::Module)?
         .encode();
+        drop(phase);
+        let phase = crate::meter::trace::span("Place parse and digest");
         let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
         let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
         let identity = hirsel_mod::digest(&image);
+        drop(phase);
         counters.source_map_rebased = 0;
         members.reads.report();
         let product = BuildProduct {
