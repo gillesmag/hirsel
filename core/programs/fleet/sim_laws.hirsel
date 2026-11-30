@@ -57,6 +57,61 @@ fn compute_transport_backpressure() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: Treat an unknown kind, oversized header or invalid SEM-10 body as a message, or read beyond one frame.
+/// oracle: Only kinds 0..2 decode; incomplete input needs more bytes; malformed input refuses; a coalesced valid suffix is left unread.
+@test
+fn compute_stream_framing() -> Result[(), ()] {
+    let c: std.codec.Codec[bool] = std.codec.of()
+    let desk: host_links.ComputeStreamKind = DeskSession
+    let dispatcher: host_links.ComputeStreamKind = DispatcherSession
+    let exchange: host_links.ComputeStreamKind = Exchange
+    let kinds =[(0u8, desk), (1u8, dispatcher), (2u8, exchange)]
+    for (byte, kind) in kinds {
+        let encoded = result.unwrap(host_links.encode_compute_frame(c, true, 1, Some(kind)))
+        if result.unwrap(host_links.compute_stream_kind(encoded[0])) != kind {
+            fail("wrong Compute stream kind")
+        }
+        let expected = b"\x00\x01\x00\x00\x00\x01"
+        let mut wire: Bytes = clone(expected)
+        wire[0] = byte
+        if encoded != wire {
+            fail("wrong Compute first-frame wire bytes")
+        }
+    }
+    if let Error(UnknownKind) = host_links.compute_stream_kind(3) {} else {
+        fail("unknown stream kind was accepted")
+    }
+    let complete = b"\x01\x00\x00\x00\x01"
+    for end in 0u64 .. 5 {
+        if result.unwrap(host_links.decode_compute_frame(c, list.slice(complete, 0, end), 1)) !=
+            None {
+            fail("fragmented input was consumed early")
+        }
+    }
+    if let Error(FrameLength) = host_links.decode_compute_frame(c, b"\x00\x01\x00\x00",
+        255) {} else {
+        fail("oversized frame did not refuse on its header")
+    }
+    if let Error(FrameLength) = host_links.encode_compute_frame(c, true, 0, None) {} else {
+        fail("oversized frame was encoded for send")
+    }
+    if let Error(FrameDecode(_)) = host_links.decode_compute_frame(c, b"\x01\x00\x00\x00\x02",
+        1) {} else {
+        fail("undecodable frame did not refuse")
+    }
+    let mut two = result.unwrap(host_links.encode_compute_frame(c, true, 1, None))
+    let second = result.unwrap(host_links.encode_compute_frame(c, false, 1, None))
+    list.append(mut two, second)
+    let Some((true, used)) = result.unwrap(host_links.decode_compute_frame(c, two, 1)) else {
+        fail("the first frame consumed part of its successor")
+    }
+    if used != 5 || result.unwrap(host_links.decode_compute_frame(c, list.slice(two, used, list.len(
+        two)), 1)) != Some((false, 5)) {
+        fail("the next frame did not remain intact")
+    }
+    Ok(())
+}
+
 type SimClockDriver: send {
     clocks: std.sim.world.Clocks,
     tasks: Tasks

@@ -1,0 +1,72 @@
+/// The kind is fixed by the opener for both directions of a bidirectional stream.
+pub type ComputeStreamKind: key = DeskSession | DispatcherSession | Exchange
+
+pub type ComputeFrameError = UnknownKind | FrameLength | FrameEncode(std.codec.BoundedEncodeError)
+    | FrameDecode(std.codec.DecodeError)
+
+fn kind_byte(kind: ComputeStreamKind) -> u8 {
+    match kind {
+        DeskSession => 0,
+        DispatcherSession => 1,
+        Exchange => 2,
+    }
+}
+
+/// The caller reads just this byte before selecting a stream's message decoder.
+pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameError] {
+    match byte {
+        0 => Ok(DeskSession),
+        1 => Ok(DispatcherSession),
+        2 => Ok(Exchange),
+        _ => Error(UnknownKind),
+    }
+}
+
+/// Validate the length before reserving any body storage. None means the prefix is incomplete.
+pub fn compute_frame_length(header: Bytes, max: u32) -> Result[Option[u32], ComputeFrameError] {
+    if list.len(header) < 4 {
+        return Ok(None)
+    }
+    let len: u32 = list.word_le(header, 0)
+    if len > max {
+        return Error(FrameLength)
+    }
+    Ok(Some(len))
+}
+
+/// Encode one whole send admission. Include kind only on the opener's first write.
+pub fn encode_compute_frame[T](c: std.codec.Codec[T], message: T, max: u32, opening: Option[
+    ComputeStreamKind]) -> Result[Bytes, ComputeFrameError] {
+    let len = std.codec.encoded_len(c, message) ?=> |_e| FrameLength
+    if len > int.widen(max) {
+        return Error(FrameLength)
+    }
+    let prefix: u64 = if let Some(_) = opening {
+        5
+    } else {
+        4
+    }
+    let mut out: Bytes = list.with_capacity(prefix + len)
+    if let Some(kind) = opening {
+        list.push(mut out, kind_byte(kind))
+    }
+    let size: u32 = int.truncate(len)
+    list.put_word_le(mut out, size)
+    std.codec.encode_bounded(c, message, mut out, len) ?=> |e| FrameEncode(e)
+    Ok(take out)
+}
+
+/// Decode only the first frame; return its wire bytes consumed. A decode error is
+/// local to the stream and the caller resets it rather than scanning for another header.
+pub fn decode_compute_frame[T](c: std.codec.Codec[T], input: Bytes, max: u32) -> Result[Option[(T,
+    u64)], ComputeFrameError] {
+    let Some(len) = compute_frame_length(input, max)? else {
+        return Ok(None)
+    }
+    let end = 4u64 + int.widen(len)
+    if list.len(input) < end {
+        return Ok(None)
+    }
+    let value = std.codec.decode(c, list.slice(input, 4, end)) ?=> |e| FrameDecode(e)
+    Ok(Some((take value, end)))
+}
