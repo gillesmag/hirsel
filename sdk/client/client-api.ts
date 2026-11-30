@@ -31,7 +31,7 @@ export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
 // Each tuple gives the default and the largest exact value accepted by the host API.
 const clientFields = {
-  // Milliseconds sent in the u32 wire deadline. A local timeout after possible execution reports LocallyUnknown.
+  // Milliseconds sent in the u32 wire deadline and the default time a call can wait when submitted before Ready. A local timeout after possible execution reports LocallyUnknown.
   'client.call.deadline_ms': [30000, 4294967295],
   // Milliseconds between checks while an unsent Set waits for the socket.
   'host.sdk.room_check_ms': [16, 2147483647],

@@ -10,7 +10,9 @@ pub type Admission {
 }
 
 pub type Limits {
-    /// No default. A refused Origin receives 403 before the application is asked.
+    /// No default. Build the policy with an explicit origin allowlist and `require_origin` flag.
+    /// Invalid entries refuse configuration. A refused Origin receives 403 before the application is asked.
+    /// See the [shared upgrade rules](spec/http.md#websocket-origin-policy).
     origin: std.http_origin.OriginPolicy,
     /// No default. Zero disables sessions. A request over the endpoint limit receives 429.
     /// Opening refuses with Budget if the endpoint grant cannot cover all session slots.

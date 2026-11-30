@@ -500,9 +500,7 @@ Registry binds this `Purge` at registry startup. Set `purge: Some(Purge(endpoint
 
 ## `host.registry.checkpoint_cache_s`
 
-Registry binds this `u64` at registry startup. Seconds. Cache lifetime for release checkpoints,
-historical heads and version hints with revalidation. HTTP responses cap the lifetime at 60
-seconds. Defaults to 5.
+Registry binds this `u64` at registry startup. Seconds. Cache lifetime for release checkpoints, historical heads and version hints with revalidation. HTTP responses cap the lifetime at 60 seconds. Defaults to 5.
 
 <a id="host-registry-mcp-source-bytes"></a>
 
@@ -724,7 +722,7 @@ Platform binds this `u64` at in-process host startup. Defaults to 65536 bytes pe
 
 ## `trigger_retry_delay`
 
-Runner binds this delay at Place registration. It defaults to 1000 milliseconds; zero refuses registration with `Bounds`. The running head waits this long on its monotonic clock before retrying the same transactional trigger. The delay does not change the trigger's durable due time.
+Runner binds this `u64` at Place registration. Milliseconds. Defaults to 1000. Zero refuses registration with `Bounds`. The running head waits this long on its monotonic clock before retrying the same transactional trigger. The delay does not change the trigger's durable due time.
 
 <a id="entry-schedule-history"></a>
 
@@ -754,7 +752,7 @@ The WebTransport endpoint owner binds this `List[String]` at endpoint creation. 
 
 ## `place.webtransport.origin`
 
-The WebTransport endpoint owner supplies a `std.http_origin.OriginPolicy` at endpoint creation. There is no default. Build the policy with an explicit origin allowlist and `require_origin` flag. Invalid entries refuse configuration. See the [shared upgrade rules](spec/http.md#websocket-origin-policy).
+The WebTransport endpoint owner supplies this `std.http_origin.OriginPolicy` at endpoint creation. No default. Build the policy with an explicit origin allowlist and `require_origin` flag. Invalid entries refuse configuration. A refused Origin receives 403 before the application is asked. See the [shared upgrade rules](spec/http.md#websocket-origin-policy).
 
 <a id="place-webtransport-sessions"></a>
 

@@ -154,7 +154,7 @@ def local_reference():
     return "".join(rows).encode()
 
 
-def record_reference(path, record_name, prefix, owner, boundary="at open", qualified=None):
+def record_reference(path, record_name, prefix, owner, boundary="at open", qualified=None, supplied=None):
     source = (ROOT / path).read_text()
     header = re.search(rf"^pub type {record_name}(?:: (?:shareable \+ )?send)? \{{", source, re.M)
     record = source[header.end():].split("}", 1)[0]
@@ -173,9 +173,14 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
             optional = kind.startswith("Option[")
             if optional:
                 kind = kind[7:-1]
-            omission = "" if optional else f" Omission refuses with `Missing(\"{key}\")`."
+            if name in (supplied or {}):
+                # The owner passes this field in code; no settings document can omit it.
+                binding, omission = f"{supplied[name]} supplies", ""
+            else:
+                binding = f"{owner} binds"
+                omission = "" if optional else f" Omission refuses with `Missing(\"{key}\")`."
             sections.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
-                            f'{owner} binds this `{kind}` {boundary}. {" ".join(description)}'
+                            f'{binding} this `{kind}` {boundary}. {" ".join(description)}'
                             f'{omission}\n')
             description.clear()
     return "".join(sections).encode()
@@ -193,20 +198,35 @@ def search_reference():
     return "".join(rows).encode()
 
 
+def setter_reference(path, name, kind, owner, boundary):
+    """A setting the owner passes to a `pub fn name(..)` setter documented with `///` lines."""
+    source = (ROOT / path).read_text()
+    comment = re.search(rf"((?:^/// .*\n)+)pub fn {name}\b", source, re.M)
+    if not comment:
+        raise ValueError(f"undocumented setter {name} in {path}")
+    description = " ".join(line[4:] for line in comment[1].splitlines())
+    anchor = name.replace("_", "-")
+    return (f'\n<a id="{anchor}"></a>\n\n## `{name}`\n\n'
+            f'{owner} binds this `{kind}` {boundary}. {description}\n').encode()
+
+
 def place_references():
     rtp = "core/programs/rtp/profile.hirsel"
-    return b"".join(record_reference(*declaration) for declaration in (
+    return b"".join(declaration if isinstance(declaration, bytes) else record_reference(*declaration)
+                    for declaration in (
         ("core/programs/runner/runner-operate-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
         ("core/programs/fleet_kernel/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
         ("core/programs/runner/runner-room-relay.hirsel", "RoomRelaySettings", "place", "Runner", "at relay creation"),
         ("core/programs/platform/local-shards.hirsel", "ShardSettings", "host.shards", "Platform", "at in-process host startup"),
+        setter_reference("core/programs/runner/runner-trigger-context.hirsel", "trigger_retry_delay", "u64",
+                         "Runner", "at Place registration"),
         ("core/programs/runner/schedule.hirsel", "Settings", "entry.schedule", "Runner", "at schedule table declaration"),
         ("core/programs/webtransport/endpoint.hirsel", "Settings", "place.webtransport",
          "WebTransport", "at endpoint creation"),
         ("core/programs/webtransport/endpoint.hirsel", "Admission", "place.webtransport",
          "The WebTransport endpoint owner", "at endpoint creation"),
         ("core/programs/webtransport/endpoint.hirsel", "Limits", "place.webtransport",
-         "WebTransport", "at endpoint creation"),
+         "WebTransport", "at endpoint creation", None, {"origin": "The WebTransport endpoint owner"}),
         ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
         ("core/programs/webrtc_sfu/signal_funding.hirsel", "FundingSettings", "place.sfu", "The SFU"),
         ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),

@@ -35,6 +35,8 @@ pub opaque type Tables: shareable + send {
 
 pub type Settings {
     /// Defaults to 16 recent events. Zero keeps only the alarm and last run.
+    /// Counts above the u32 collection length refuse declaration.
+    /// Each tick trims the oldest events under the bound for this open.
     history: Option[u64],
 }
 

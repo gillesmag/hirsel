@@ -34,6 +34,9 @@ pub fn use_schedule_tables[G: send, H: shareable + inert + send](mut r: Registry
     r.settle_alarm = Some(take run_alarm)
 }
 
+/// Milliseconds. Defaults to 1000. Zero refuses registration with `Bounds`. The running head waits
+/// this long on its monotonic clock before retrying the same transactional trigger. The delay does
+/// not change the trigger's durable due time.
 pub fn trigger_retry_delay[G: send, H: shareable + inert + send](mut r: Registry[G, H], ms: u64) ->
     Result[(), RegisterError] {
     if ms == 0 {

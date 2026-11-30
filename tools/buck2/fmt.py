@@ -161,6 +161,15 @@ def check_compiler_metadata():
         cwd=ROOT).returncode
 
 
+def check_settings_reference():
+    """docs/operator-settings.md and docs/launch-settings.md match their declarations."""
+    toolchain = build_executable('root//:hirsel-toolchain')
+    runtime = build_executable('root//:core-driver-runtime-pic')
+    return subprocess.run([sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check',
+                           '--compiler', str(toolchain / 'hirsel'), '--runtime', str(runtime)],
+                          cwd=ROOT).returncode
+
+
 def check_cases(paths):
     if not paths:
         return 0
@@ -271,7 +280,8 @@ def run(argv):
     try:
         docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
                 or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
-                                  cwd=ROOT).returncode)
+                                  cwd=ROOT).returncode
+                or check_settings_reference())
         if docs or not check_runners(ROOT):
             return docs or 1
         return check_compiler_metadata() or check_cases(changed_cases())
