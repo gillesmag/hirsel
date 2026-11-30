@@ -71,6 +71,8 @@
 
 using namespace llvm;
 
+extern "C" void hirsel_llvm_spill_caller_registers(LLVMModuleRef module);
+
 namespace {
 
 // An instance symbol (`h` and 64 lowercase hex digits) with its bridge
@@ -813,6 +815,8 @@ public:
 
     void run(TargetMachine &tm, Module &part, Miss &miss) {
         part.setDataLayout(tm.createDataLayout());
+        // Only here: a lent entry must still fold its identity installs.
+        hirsel_llvm_spill_caller_registers(wrap(&part));
         bool resolved = place_link_resolved_constants(part, tm.getTargetTriple());
         hirsel_llvm::PassCost cost("object-emission", part);
         if (!passes) {

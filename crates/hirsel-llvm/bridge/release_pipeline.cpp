@@ -1475,6 +1475,11 @@ extern "C" LLVMErrorRef hirsel_llvm_sweep_release(LLVMModuleRef module,
     return runPasses(module, machine, "cleanup", "globaldce");
 }
 
+// Both object emitters call this on the module they are about to lower.
+extern "C" void hirsel_llvm_spill_caller_registers(LLVMModuleRef module) {
+    for (Function &f : *unwrap(module)) hirsel_llvm::context_register::spillCallerRegister(f);
+}
+
 extern "C" LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMModuleRef module,
                                           char **message, LLVMMemoryBufferRef *buffer) {
     // LLVM's legacy codegen pass manager exposes no before/after callbacks.
@@ -1482,7 +1487,7 @@ extern "C" LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMMo
     auto &tm = *reinterpret_cast<TargetMachine *>(machine);
     auto &m = *unwrap(module);
     m.setDataLayout(tm.createDataLayout());
-    for (Function &f : m) hirsel_llvm::context_register::spillCallerRegister(f);
+    hirsel_llvm_spill_caller_registers(module);
     SmallVector<char, 0> bytes;
     raw_svector_ostream stream(bytes);
     hirsel_llvm::FramePassManager passes;
