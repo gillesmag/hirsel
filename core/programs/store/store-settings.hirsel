@@ -29,7 +29,7 @@ pub type Settings: cross {
     pager_task_bytes: Option[u64],
     /// Tiered disk writers. Total reader reservation in bytes. Defaults to the format value limit plus 1 MiB. This and the writer pin partition must fit the cache.
     readers: Option[u64],
-    /// Genesis, all Stores. Frame, value and MANIFEST metadata byte limits default to the format ceilings. Value and meta are at least 4096. Frame covers value plus the format allowance. Reopen uses the recorded limits and refuses a conflicting explicit value with LimitsDiffer.
+    /// Genesis, all Stores. Assigns the frame, value and meta limits together. Genesis records them in the MANIFEST. Reopen adopts the recorded limits when omitted and refuses a conflicting explicit value with LimitsDiffer.
     limits: Option[StoreLimits],
     /// Directory and Bucket. Defaults to true. False requires an existing Store. Creation still requires the appropriate authority.
     create: Option[bool],

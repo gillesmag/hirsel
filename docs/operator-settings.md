@@ -272,7 +272,25 @@ Store binds this `u64` at open. Tiered disk writers. Total reader reservation in
 
 ## `store.limits`
 
-Store binds this `StoreLimits` at open. Genesis, all Stores. Frame, value and MANIFEST metadata byte limits default to the format ceilings. Value and meta are at least 4096. Frame covers value plus the format allowance. Reopen uses the recorded limits and refuses a conflicting explicit value with LimitsDiffer.
+Store binds this `StoreLimits` at open. Genesis, all Stores. Assigns the frame, value and meta limits together. Genesis records them in the MANIFEST. Reopen adopts the recorded limits when omitted and refuses a conflicting explicit value with LimitsDiffer.
+
+<a id="store-limits-frame"></a>
+
+## `store.limits.frame`
+
+Store binds this `u64` at open. Journal frame limit in bytes: the 16-byte head plus the largest COMMIT payload. Defaults to 16777296. Accepts value plus 65616 through 16777296, otherwise the open refuses with `Missing("store.limits.frame")`. One transaction's COMMIT payload may use the frame limit less 16 bytes.
+
+<a id="store-limits-value"></a>
+
+## `store.limits.value`
+
+Store binds this `u64` at open. Stored-value limit in bytes. Defaults to 16711680. Accepts 4096 through 16711680, otherwise the open refuses with `Missing("store.limits.value")`.
+
+<a id="store-limits-meta"></a>
+
+## `store.limits.meta`
+
+Store binds this `u64` at open. MANIFEST branch and pin metadata limit in bytes. Defaults to 16777216. Accepts 4096 through 16777216, otherwise the open refuses with `Missing("store.limits.meta")`.
 
 <a id="store-create"></a>
 

@@ -9,8 +9,11 @@ pub const VALUE_LIMIT: u64 = types.VALUE_LIMIT
 /// `frame` bounds a journal frame (16 + the COMMIT payload), `value` a stored
 /// value, `meta` the MANIFEST's branch and pin records.
 pub type StoreLimits: codec + shareable + cross {
+    /// Journal frame limit in bytes: the 16-byte head plus the largest COMMIT payload. Defaults to FRAME_LIMIT. Accepts value plus LIMIT_FRAME_ROOM through FRAME_LIMIT, otherwise the open refuses with `Missing("store.limits.frame")`. One transaction's COMMIT payload may use the frame limit less 16 bytes.
     frame: u64,
+    /// Stored-value limit in bytes. Defaults to VALUE_LIMIT. Accepts LIMIT_VALUE_FLOOR through VALUE_LIMIT, otherwise the open refuses with `Missing("store.limits.value")`.
     value: u64,
+    /// MANIFEST branch and pin metadata limit in bytes. Defaults to META_LIMIT. Accepts LIMIT_META_FLOOR through META_LIMIT, otherwise the open refuses with `Missing("store.limits.meta")`.
     meta: u64
 }
 

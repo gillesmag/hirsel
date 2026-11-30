@@ -42,19 +42,27 @@ def generate(compiler, runtime):
 
 
 def store_reference():
-    source = (ROOT / "core/programs/store/store-settings.hirsel").read_text()
+    store = ROOT / "core/programs/store"
+    source = (store / "store-settings.hirsel").read_text()
+    limits = (store / "store-api-limits.hirsel").read_text()
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
+    for path in ("store-limits.hirsel", "store-types.hirsel"):
+        constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", (store / path).read_text(), re.M))
+    constants["VALUE_LIMIT"] = re.search(r"^pub const VALUE_MAX: u64 = (\d+)$",
+                                         (ROOT / "core/std/page.hirsel").read_text(), re.M)[1]
+    constants["LIMIT_FRAME_ROOM"] = str(int(constants["FRAME_LIMIT"]) - int(constants["VALUE_LIMIT"]))
     sections = []
 
     def fields(record_name, prefix, boundary="at open", required=False, declarations=source, owner="Store"):
-        record = declarations.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
+        header = re.search(rf"^pub type {record_name}: (?:[\w ]+ \+ )*cross \{{", declarations, re.M)
+        record = declarations[header.end():].split("}", 1)[0]
         description = []
         for line in record.splitlines():
             line = line.strip()
             if line.startswith("/// "):
                 description.append(line[4:])
             elif line:
-                pattern = r"(\w+): (\w+)," if required else r"(\w+): Option\[(\w+)\],"
+                pattern = r"(\w+): (\w+),?" if required else r"(\w+): Option\[(\w+)\],"
                 field = re.fullmatch(pattern, line)
                 if not field:
                     raise ValueError(f"invalid Store setting declaration at {line}")
@@ -76,6 +84,8 @@ def store_reference():
                                 f'## `{key}`\n\n{owner} binds this `{value_type}` '
                                 f'{boundary}. {prose}\n')
                 description.clear()
+                if value_type == "StoreLimits":
+                    fields(value_type, key, boundary, required=True, declarations=limits, owner=owner)
 
     fields("Settings", "store")
     fields("PreviewSettings", "preview", "at admission or extension", required=True)

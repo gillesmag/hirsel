@@ -667,6 +667,23 @@ fn store_setting_refusals() -> Result[(), ()] {
             _ => fail("invalid Store policy was accepted"),
         }
     }
+    // AP4a: value and meta from 4096 through their format ceilings, frame from
+    // value + 65,616 through 16,777,296.
+    for (key, frame, value, meta) in[("store.limits.value", 69711u64, 4095u64, 4096u64), (
+        "store.limits.value", 16777296u64, 16711681u64, 4096u64), ("store.limits.frame",
+        16777297u64, 16711680u64, 4096u64), ("store.limits.meta", 16777296u64, 16711680u64,
+        4095u64), ("store.limits.meta", 16777296u64, 16711680u64, 16777217u64)] {
+        let mut input = default_settings()
+        input.limits = Some(StoreLimits(frame, value, meta))
+        if invalid_store_setting(Directory, input) != Some(clone(key)) {
+            fail("an out-of-range Store limit did not name its qualified field")
+        }
+    }
+    let mut floors = default_settings()
+    floors.limits = Some(StoreLimits(frame: 69712, value: 4096, meta: 4096))
+    if invalid_store_setting(Directory, floors) != None {
+        fail("Store refused its limit floors")
+    }
     let mut supplied = default_settings()
     supplied.limits = Some(StoreLimits(frame: 327759, value: 262144, meta: 65536))
     if let Ok(_) = bind_settings(Directory, 536870912, supplied) {
