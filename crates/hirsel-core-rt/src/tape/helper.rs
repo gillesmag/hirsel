@@ -10,11 +10,12 @@
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
 use super::*;
-use crate::{host_file, units_lang::SpawnEntry};
+use crate::host_file;
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,
 };
+use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 use hirsel_rt_kernel::{
     cause::{CANCELLED, CAPACITY, Cause, FAIL},
     recording::group::Group,

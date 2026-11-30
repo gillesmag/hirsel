@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_rt::tasks::ValueLayout;
+use hirsel_rt_kernel::tasks::layout::ValueLayout;
 
 #[repr(C)]
 struct Admission {

@@ -2,9 +2,10 @@
 //! before publication and never allocates at send, receive, close or cleanup.
 use crate::{
     counted,
-    tasks::{self, Storage, ValueLayout},
+    tasks::{self, Storage},
 };
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::tasks::layout::ValueLayout;
 use hirsel_rt_kernel::{
     Context,
     block::Block,

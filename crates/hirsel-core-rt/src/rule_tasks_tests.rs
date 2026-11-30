@@ -2,6 +2,7 @@
 use super::*;
 use crate::context;
 use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};
+use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout, ValueLayout};
 use std::sync::Arc;
 #[derive(Default)]
 struct Trace {

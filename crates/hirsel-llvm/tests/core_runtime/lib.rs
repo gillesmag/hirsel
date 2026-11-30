@@ -103,7 +103,7 @@ pub unsafe extern "C" fn hirsel_core_test_probe_admission(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_run(
     context: *mut hirsel_rt_kernel::Context,
-    body: hirsel_core_rt::tasks::Body,
+    body: hirsel_rt_kernel::tasks::layout::Body,
     input: *mut u8,
     output: *mut u8,
     input_bytes: usize,
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn hirsel_core_test_run(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_run_events(
     context: *mut hirsel_rt_kernel::Context,
-    body: hirsel_core_rt::tasks::Body,
+    body: hirsel_rt_kernel::tasks::layout::Body,
     input: *mut u8,
     output: *mut u8,
     input_bytes: usize,

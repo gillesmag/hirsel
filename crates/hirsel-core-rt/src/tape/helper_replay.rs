@@ -11,9 +11,10 @@ use super::{
     },
     *,
 };
-use crate::{host_file, units_lang::SpawnEntry};
+use crate::host_file;
 use hirsel_core_layout::cross::FUNCTION;
 use hirsel_rt_kernel::recording::group::Group;
+use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 
 /// One helper stream of the tape, read through its own file.
 pub(super) struct Stream {

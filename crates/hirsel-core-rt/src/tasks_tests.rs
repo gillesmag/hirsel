@@ -1,5 +1,5 @@
 use crate::{abi::*, channel::*, context, tasks::*};
-use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider, layout::*};
 use hirsel_rt_kernel::{
     Context,
     block::Block,

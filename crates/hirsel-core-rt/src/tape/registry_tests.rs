@@ -1,13 +1,14 @@
 use super::*;
 use crate::{
     host_file,
-    tasks::{TaskLayout, ValueLayout, hirsel_core_join, hirsel_core_spawn},
+    tasks::{hirsel_core_join, hirsel_core_spawn},
 };
 use hirsel_core_net::{
     agreement_registry::{AgreementRegistry, ShareTicket},
     key_agreement::{Group, KeyShare},
     tls_kdf::Side,
 };
+use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering::Relaxed},

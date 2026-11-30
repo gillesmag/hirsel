@@ -21,12 +21,13 @@
 //! capacity. Clients move as handles. Sockets move with their registrations detached.
 use crate::{
     context,
-    tasks::{self, Body, TaskLayout, Waiters},
+    tasks::{self, Waiters},
 };
 use hirsel_core_layout::{
     charge::{self, CONNECTION_MAX_CAPACITY as MAX_CAP, CONNECTION_MAX_ROOM as MAX_ROOM},
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
+use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout};
 use hirsel_rt_kernel::{
     Context, block,
     cause::{BOUNDS, CANCELLED, Cause},
@@ -51,10 +52,10 @@ pub use inbox::{
 };
 mod crossing;
 mod ending;
-pub use crossing::SpawnEntry;
 use crossing::{TapeHelper, tape_group};
 use ending::{RESULTS, ResultsExt, end_take, wait_end};
 pub(crate) use ending::{abandon, cancel};
+use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 pub(crate) mod packing;
 #[cfg(feature = "record")]
 pub(crate) mod replay;

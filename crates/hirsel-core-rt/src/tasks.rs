@@ -56,10 +56,7 @@ use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
 pub use transfer::hirsel_core_transfer;
 use transfer::{Moved, ZeroBlock};
 
-pub use storage::{TaskLayout, ValueLayout};
-/// A generated body cleans every local owner, including task handles, before
-/// returning. The runtime trusts that cleanup; it never scans for omitted drops.
-pub type Body = unsafe extern "C" fn(*mut Context, *mut u8, *mut u8) -> u8;
+use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout, ValueLayout};
 
 pub use hirsel_core_layout::event::{
     ARC_NEW, ARC_RELEASE, ARC_SHARE, ARC_UNWRAP, CANCEL, CANCELLED, CAPACITY, CHECK_CANCEL, CLOSE,

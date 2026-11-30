@@ -1,4 +1,4 @@
-use crate::tasks::{TaskLayout, ValueLayout};
+use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 
 pub(crate) fn value<T>(logical: u64) -> ValueLayout {
     ValueLayout {

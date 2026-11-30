@@ -151,14 +151,14 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
                 1 << 16,
                 (&mut job as *mut Other).cast(),
                 other,
-                crate::tasks::TaskLayout {
-                    input: crate::tasks::ValueLayout {
+                hirsel_rt_kernel::tasks::layout::TaskLayout {
+                    input: hirsel_rt_kernel::tasks::layout::ValueLayout {
                         bytes: size_of::<Other>(),
                         align: align_of::<Other>(),
                         logical: 0,
                         clean: None,
                     },
-                    result: crate::tasks::ValueLayout {
+                    result: hirsel_rt_kernel::tasks::layout::ValueLayout {
                         bytes: 0,
                         align: 1,
                         logical: 0,

@@ -1,4 +1,4 @@
-use super::{Body, Task};
+use super::{Body, Task, TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{Context, code::ExecutionPin};
 use std::{
     alloc::{Layout, alloc, dealloc},
@@ -19,37 +19,6 @@ impl Drop for ChildTask {
         // primary before dropping its record and result charges.
         unsafe { std::mem::ManuallyDrop::drop(&mut self.context) };
         drop(self.task.record.take());
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ValueLayout {
-    pub bytes: usize,
-    pub align: usize,
-    pub logical: u64,
-    /// The compiler's resumable cleanup of one value in place, run on the
-    /// active drain (hirsel_rt_kernel::counted::Recipe). None for a task input, which the child
-    /// body always cleans itself.
-    pub clean: Option<hirsel_rt_kernel::counted::Recipe>,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct TaskLayout {
-    pub input: ValueLayout,
-    pub result: ValueLayout,
-}
-
-impl TaskLayout {
-    pub(super) fn pin_recipes(&self, context: &Context, body: Body) -> Box<[ExecutionPin]> {
-        [
-            ExecutionPin::pin_pc(Some(context), body as usize),
-            ExecutionPin::recipe(context, self.input.clean),
-            ExecutionPin::recipe(context, self.result.clean),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
     }
 }
 

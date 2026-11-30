@@ -8,7 +8,6 @@ use hirsel_core_rt::isa;
 use hirsel_core_rt::run_stop::Execution;
 use hirsel_core_rt::run_stop::run_contained_worker;
 use hirsel_core_rt::steps;
-use hirsel_core_rt::tasks::ValueLayout;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::allocator::try_allocate_raw;
 use hirsel_rt_kernel::block::Block;
@@ -16,6 +15,7 @@ use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::steps::EMBED_QUANTUM;
+use hirsel_rt_kernel::tasks::layout::ValueLayout;
 use hirsel_rt_kernel::worker_fault::{RUNTIME_ROOM, room};
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::{

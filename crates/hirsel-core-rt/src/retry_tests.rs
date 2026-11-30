@@ -1,6 +1,7 @@
 //! The M1 ready/gate handshake: Full offers a peer turn but never cancellation.
 use crate::{channel::*, context, tasks::*};
 use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};
+use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{Context, cause, causes, object_abi, tasks::*};
 use std::{
     process::Stdio,

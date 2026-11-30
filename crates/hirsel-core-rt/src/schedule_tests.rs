@@ -3,6 +3,7 @@
 //! the spec's reverse cleanup and complete causes, not runtime implementation state.
 use crate::{abi::*, channel::*, context, tasks::*};
 use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};
+use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{Context, cause, causes, object_abi, tasks::*};
 use std::{ptr, sync::Arc};
 #[derive(Clone, Copy, Debug)]

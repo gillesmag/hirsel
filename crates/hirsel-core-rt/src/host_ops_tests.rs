@@ -703,15 +703,15 @@ struct TimerRoot {
     order: *const AtomicU64,
 }
 
-fn timer_layout<T>() -> crate::tasks::TaskLayout {
-    crate::tasks::TaskLayout {
-        input: crate::tasks::ValueLayout {
+fn timer_layout<T>() -> hirsel_rt_kernel::tasks::layout::TaskLayout {
+    hirsel_rt_kernel::tasks::layout::TaskLayout {
+        input: hirsel_rt_kernel::tasks::layout::ValueLayout {
             bytes: size_of::<T>(),
             align: align_of::<T>(),
             logical: 0,
             clean: None,
         },
-        result: crate::tasks::ValueLayout {
+        result: hirsel_rt_kernel::tasks::layout::ValueLayout {
             bytes: 0,
             align: 1,
             logical: 0,

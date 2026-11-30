@@ -1,5 +1,6 @@
 //! Foreign-call oracles: float canonicalization, helper parking and handle release order.
 use super::*;
+use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 
 #[test]
 fn foreign_host_call_canonicalizes_nan_and_restores_floats() {

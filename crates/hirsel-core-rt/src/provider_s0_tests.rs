@@ -12,7 +12,7 @@ use hirsel_rt_kernel::{
         Step, WAIT_PARK, WAIT_UNTIL, Wait,
     },
     readiness::hirsel_core_ready,
-    tasks::*,
+    tasks::{layout::*, *},
 };
 use std::{
     ptr,

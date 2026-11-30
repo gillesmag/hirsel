@@ -593,7 +593,7 @@ fn stackful_guest_wait_delivers_its_stack_budget_refusal() {
     check_host_case("guest-park-refusal");
 }
 
-fn assert_guest_stack_stop(body: crate::tasks::Body) {
+fn assert_guest_stack_stop(body: hirsel_rt_kernel::tasks::layout::Body) {
     use crate::{context, tasks};
     use hirsel_rt_kernel::run_stop::EndReason;
     let mut ctx = context::new(1 << 20);

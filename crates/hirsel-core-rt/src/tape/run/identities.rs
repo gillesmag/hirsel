@@ -12,7 +12,7 @@
 //! `SpawnEntry` for its `(X, R)` (the bridge, layout and both crossing
 //! descriptors a spawn of it passes), so a helper can be started from its
 //! entry identity alone.
-use crate::units_lang::SpawnEntry;
+use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 static INDEX: AtomicPtr<u64> = AtomicPtr::new(std::ptr::null_mut());
@@ -121,7 +121,7 @@ unsafe fn code_word(d: *const u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tasks::{TaskLayout, ValueLayout};
+    use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
     use hirsel_rt_kernel::unit::cross::Cross;
 
     unsafe extern "C" fn bridge(_: *mut hirsel_rt_kernel::Context, _: *mut u8, _: *mut u8) -> u8 {

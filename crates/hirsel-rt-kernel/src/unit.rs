@@ -130,6 +130,7 @@ pub const NONE: u32 = u32::MAX;
 pub mod room;
 
 pub mod sockets;
+pub mod spawn;
 
 #[cfg(feature = "unit-check")]
 pub mod checked_lock;

@@ -1,6 +1,7 @@
 //! PACK-16 erased storage. The owner keeps the producer's resumable cleanup
 //! until it has finished every staged child.
-use crate::{counted, tasks::ValueLayout};
+use crate::counted;
+use hirsel_rt_kernel::tasks::layout::ValueLayout;
 use hirsel_rt_kernel::{
     Context,
     block::Block,
