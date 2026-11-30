@@ -963,6 +963,908 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     Ok((replace(mut st.trace, None), st.outcomes))
 }
 
+// ---- sharing obliviousness (S4 throughput; AP6, AP10, §1.11) ----------------
+// One seeded workload runs twice, each on its own simulated disk: alone, and
+// beside a nemesis that takes every kind of share a commit can meet. Whether a
+// commit edits a page in place or copies it depends on who else holds the
+// page, so the bug this catches is a commit whose journal bytes, reply,
+// ticket, call seed, stamp draws, refusal or step and byte charge depend on
+// those holders: replay, a follower and a metered caller would then disagree
+// with the writer that acknowledged the call. Inside the nemesis run, every
+// share reads the rows it read when it was taken, so an edit applied in place
+// to a page a reader still holds fails here too.
+//
+// The workload owns everything durable: commits, cuts, pins, unpins, forks,
+// crashes and reopens. The nemesis holds only memory:
+//   - Snapshots of a head taken and dropped at seeded points;
+//   - the Snapshot of a pin (`pinned`), beside the pin the workload made;
+//   - `follow` on a head and its published Snapshots (the commit builds its
+//     candidate roots before admission);
+//   - a head Snapshot replaced after every commit, as a publisher holding the
+//     current image for a Query adapter does;
+//   - a Snapshot taken just before one commit and dropped after it, as a
+//     commit-bound event's pre-event rows are;
+//   - a second holder of a head's directory, the only way a commit finds its
+//     directory shared without a durable fork. A cut holds the Db for its
+//     whole run here, so no commit meets one in flight; this holder stands in
+//     for it.
+// The twin fails when a seed list never reaches one of these beside an
+// in-place commit, so the comparison cannot pass by copying everything.
+const TWIN_STEPS: u64 = 96
+
+// The top of both grant searches. A call that needs more stops under this
+// step grant in both runs alike.
+const TWIN_GRANT: u64 = 131072
+
+const TW_PLAIN: u64 = 0
+
+const TW_SNAPSHOT: u64 = 1
+
+const TW_PIN: u64 = 2
+
+const TW_FOLLOW: u64 = 3
+
+const TW_IMAGE: u64 = 4
+
+const TW_EVENT: u64 = 5
+
+const TW_BANK: u64 = 6
+
+const TWIN_SEEDS: Inline[u64, 4] =[3910, 3911, 3912, 3913]
+
+fn twin_site(k: u64) -> String {
+    match k {
+        0 => "an in-place commit on pages nothing else held",
+        1 => "a held Snapshot of the edited head",
+        2 => "a pin of the edited head's version",
+        3 => "a commit on a followed head",
+        4 => "a published head image replaced at each commit",
+        5 => "a pre-event Snapshot dropped after its commit",
+        _ => "a second holder of the head directory",
+    }
+}
+
+type TwinHeld {
+    snap: Arc[Snapshot],
+    rows: Map[u64, u8],
+    what: u64
+}
+
+type TwinNemesis {
+    g: std.rand.Pcg,
+    held: List[TwinHeld],
+    feeds: List[(u32, Latest[Snapshot])],
+    publishing: bool,
+    published: Option[TwinHeld],
+    banks: List[(u32, head_directory.Bank)],
+    reach: Inline[u64, 7]
+}
+
+type TwinTrace {
+    lines: List[String],
+    disks: List[Map[String, Bytes]],
+    reach: Inline[u64, 7]
+}
+
+type TwinPut {
+    table: Table[u64, Bytes],
+    edits: List[(u64, Option[u8])]
+}
+
+// The reply is each edited key's prior edit byte (255: no row), so it
+// depends on the base the call ran on.
+fn twin_body(mut tx: Tx, env: TwinPut) -> Result[Bytes, Error] {
+    let mut reply: Bytes = list.with_capacity(list.len(env.edits))
+    for (k, edit) in env.edits {
+        let prior: Option[Bytes] = fetch(tx, env.table, k)?
+        list.push(mut reply, match prior {
+            Some(v) if list.len(v) != 0 => v[0u64],
+            _ => 255u8,
+        })
+        match edit {
+            Some(e) => put(mut tx, env.table, k, csim_value(k, e))?,
+            None => {
+                let _ = delete(mut tx, env.table, k)?
+            },
+        }
+    }
+    Ok(take reply)
+}
+
+// Stages the call under a step or a byte grant and drops the draft. The stamp
+// counter is put back, so a probe leaves the store as it found it. Returns
+// whether the call staged and whether its edits were planned in place.
+fn twin_probe(mut db: Db, i: u64, job: TwinPut, steps: Option[u64], grant: Option[u64]) -> (bool,
+    bool) {
+    let saved = pages.holder_next_node(db.holders)
+    let wall = host.wall_ms(db.clock)
+    let keep: Option[fn(Error) -> bool] = None
+    let attempt: Option[core.Cell[pager.TieredTouchSet]] = None
+    let limit = match grant {
+        Some(n) => n,
+        None => TWIN_GRANT * 2048,
+    }
+    let staged = bound bytes limit {
+        stage(mut db, i, wall, steps, keep, attempt, map.new(), scoped fn(mut tx: Tx) -> Result[
+            Bytes, Error] {
+            twin_body(mut tx, job)
+        })
+    }
+    pages.set_next_node(mut db.holders, saved)
+    match staged {
+        Ok(Ran(draft)) => (true, match draft.inline_plan {
+            Some(_) => true,
+            None => false,
+        }),
+        _ => (false, false),
+    }
+}
+
+// The smallest grant under which the call stages: steps, or bytes.
+fn twin_boundary(mut db: Db, i: u64, job: TwinPut, by_room: bool) -> u64 {
+    let mut lo = 0u64
+    let mut hi = TWIN_GRANT
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let (staged, _) = if by_room {
+            twin_probe(mut db, i, job, None, Some(mid))
+        } else {
+            twin_probe(mut db, i, job, Some(mid), None)
+        }
+        if staged {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    lo
+}
+
+fn twin_hold(db: Db, rows: Table[u64, Bytes], take s: Arc[Snapshot], what: u64) -> Result[TwinHeld,
+    String] waits {
+    let seen = csim_read(db, rows, s) ?=> |_| "sharing twin: a share could not be read when taken"
+    Ok(TwinHeld(snap: take s, rows: take seen, what: what))
+}
+
+// A share reads the rows it read when it was taken, whatever committed since.
+fn twin_release(db: Db, rows: Table[u64, Bytes], take h: TwinHeld) -> Result[(), String] waits {
+    let now = csim_read(db, rows, h.snap) ?=> |_| "sharing twin: a held share became unreadable"
+    if !csim_rows_equal(now, map_copy(h.rows)) {
+        let mut text = string.from("sharing twin: a commit changed the rows read through ")
+        string.push(mut text, twin_site(h.what))
+        return Error(take text)
+    }
+    Ok(())
+}
+
+fn twin_release_all(mut n: TwinNemesis, db: Db, rows: Table[u64, Bytes]) -> Result[(),
+    String] waits {
+    while let Some(take h) = list.pop(mut n.held) {
+        twin_release(db, rows, take h)?
+    }
+    if let Some(take h) = replace(mut n.published, None) {
+        twin_release(db, rows, take h)?
+    }
+    n.publishing = false
+    list.clear(mut n.feeds)
+    list.clear(mut n.banks)
+    Ok(())
+}
+
+// One seeded nemesis move between two workload steps.
+fn twin_turn(mut n: TwinNemesis, mut db: Db, rows: Table[u64, Bytes]) -> Result[(), String] waits {
+    let heads = list.len(pages.holder_heads(db.holders))
+    let slot = std.rand.below(mut n.g, heads)
+    let id = pages.holder_heads(db.holders)[slot].id
+    let roll = std.rand.below(mut n.g, 12)
+    if roll < 4 {
+        if list.len(n.held) == 4 {
+            let gone = list.remove(mut n.held, 0)
+            twin_release(db, rows, take gone)?
+        }
+        let h = twin_hold(db, rows, arc.new(head_snapshot(db, slot)), TW_SNAPSHOT)?
+        list.push(mut n.held, take h)
+    } else if roll < 6 {
+        if list.len(n.held) != 0 {
+            let gone = list.remove(mut n.held, std.rand.below(mut n.g, list.len(n.held)))
+            twin_release(db, rows, take gone)?
+        }
+    } else if roll == 6 {
+        if let Some(take s) = pinned(db, csim_pin_name(std.rand.below(mut n.g, 3))) {
+            let h = twin_hold(db, rows, arc.new(take s), TW_PIN)?
+            list.push(mut n.held, take h)
+        }
+    } else if roll < 9 {
+        let mut known: Option[u64] = None
+        for k in 0u64 .. list.len(n.feeds) {
+            if n.feeds[k].0 == id {
+                known = Some(k)
+            }
+        }
+        match known {
+            Some(k) => {
+                let h = twin_hold(db, rows, latest.read(n.feeds[k].1), TW_FOLLOW)?
+                list.push(mut n.held, take h)
+            },
+            None => {
+                let on = Branch(store: db.store, id: id)
+                let feed = follow(mut db, on) ?=> |_| "sharing twin: follow refused"
+                list.push(mut n.feeds, (id, take feed))
+            },
+        }
+    } else if roll == 9 {
+        n.publishing = !n.publishing
+        if !n.publishing {
+            if let Some(take h) = replace(mut n.published, None) {
+                twin_release(db, rows, take h)?
+            }
+        }
+    } else if roll == 10 {
+        if list.len(n.banks) < 2 {
+            list.push(mut n.banks, (id, clone(pages.holder_heads(db.holders)[slot].bank)))
+        } else {
+            let _ = list.remove(mut n.banks, 0)
+        }
+    }
+    Ok(())
+}
+
+fn twin_push_mark(mut text: String, t: Ticket) {
+    string.push(mut text, " open=")
+    string.push_u64(mut text, t.open)
+    match t.mark {
+        Journal(n, on, offset) => {
+            string.push(mut text, " journal=")
+            string.push_u64(mut text, n)
+            string.push(mut text, "/")
+            string.push_u64(mut text, int.widen(on))
+            string.push(mut text, "/")
+            string.push_u64(mut text, offset)
+        },
+        Cut(n) => {
+            string.push(mut text, " cut=")
+            string.push_u64(mut text, n)
+        },
+    }
+}
+
+fn twin_push_rows(mut text: String, label: String, got: Map[u64, u8]) {
+    string.push(mut text, " ")
+    string.push(mut text, label)
+    string.push(mut text, "=[")
+    for k in 0u64 .. CSIM_KEYS {
+        if let Some(e) = map.get(got, k) {
+            string.push_u64(mut text, k)
+            string.push(mut text, ":")
+            string.push_u64(mut text, int.widen(e))
+            string.push(mut text, " ")
+        }
+    }
+    string.push(mut text, "]")
+}
+
+// The store's accounts, its stamp counter and the rows of every head and pin.
+fn twin_push_state(mut text: String, db: Db, rows: Table[u64, Bytes]) -> Result[(), String] waits {
+    let a = accounts(db)
+    string.push(mut text, "; directory=")
+    string.push_u64(mut text, a.directory_used)
+    string.push(mut text, "/")
+    string.push_u64(mut text, a.directory_grant)
+    string.push(mut text, " logical=")
+    string.push_u64(mut text, a.logical)
+    string.push(mut text, " tiered=")
+    string.push_u64(mut text, a.tiered)
+    string.push(mut text, if a.exact {
+        " exact"
+    } else {
+        " settling"
+    })
+    string.push(mut text, " frames=")
+    string.push_u64(mut text, a.frames)
+    string.push(mut text, " journal=")
+    string.push_u64(mut text, a.journal)
+    string.push(mut text, " stamps=")
+    string.push_u64(mut text, pages.holder_next_node(db.holders))
+    string.push(mut text, ";")
+    let w = csim_observe(db, rows) ?=> |_| "sharing twin: a head or pin could not be read"
+    for i in 0u64 .. 4 {
+        let name = if i == 0 {
+            string.from("")
+        } else {
+            csim_fork_name(i - 1)
+        }
+        if let Some(got) = map.get(w.heads, name) {
+            twin_push_rows(mut text, if i == 0 {
+                "main"
+            } else {
+                name
+            }, got)
+        }
+    }
+    for i in 0u64 .. 3 {
+        let name = csim_pin_name(i)
+        if let Some(got) = map.get(w.pins, name) {
+            twin_push_rows(mut text, name, got)
+        }
+    }
+    Ok(())
+}
+
+// Every file of the store directory, by name.
+fn twin_disk(root: Dir) -> Result[Map[String, Bytes], String] waits {
+    let dir = host.open_dir(root, "s") ?=> |_| "sharing twin: the store directory did not open"
+    twin_files(dir)
+}
+
+fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
+    let listed = std.dir.list(dir, None) ?=> |_| "sharing twin: the store directory did not list"
+    let mut files: Map[String, Bytes] = map.new()
+    for entry in listed {
+        if let File = entry.kind {
+            let raw = manifest.disk_read_file(dir, entry.name,
+                CSIM_ROOM) ?=> |_| "sharing twin: a store file did not read"
+            map.insert(mut files, clone(entry.name), take raw)
+        }
+    }
+    Ok(take files)
+}
+
+// One commit of 1 to 3 rows on head `slot`. Both runs first find the exact
+// step and byte grants the call needs, then commit under exactly that step
+// grant, so a charge that depended on a holder shows as a different grant or
+// as a stop.
+fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64, Option[u8])],
+    mut nemesis: Option[TwinNemesis], mut line: String) -> Result[(), String] waits {
+    let id = pages.holder_heads(db.holders)[slot].id
+    let was = pages.holder_heads(db.holders)[slot].head
+    let job = TwinPut(table: clone(rows), edits: clone(edits))
+    let steps = twin_boundary(mut db, slot, job, false)
+    let room = twin_boundary(mut db, slot, job, true)
+    let (_, in_place) = twin_probe(mut db, slot, job, Some(steps), None)
+    string.push(mut line, " steps=")
+    string.push_u64(mut line, steps)
+    string.push(mut line, " bytes=")
+    string.push_u64(mut line, room)
+    string.push(mut line, if in_place {
+        " in-place"
+    } else {
+        " rebuilt"
+    })
+    let mut before: Option[TwinHeld] = None
+    if let Some(mut n) = nemesis {
+        if std.rand.below(mut n.g, 3) == 0 {
+            before = Some(twin_hold(db, rows, arc.new(head_snapshot(db, slot)), TW_EVENT)?)
+        }
+    }
+    let root_alone = pages.edit_head_bank(mut db.holders, slot, scoped fn(
+        mut _bank: head_directory.Bank, mut tree: pages.PageTree) -> bool {
+        arc.with_unique(mut tree.root, scoped fn(mut _page) {}) != None
+    })
+    let bank_alone = pages.edit_head_bank(mut db.holders, slot, scoped fn(
+        mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
+        head_directory.exclusive(mut bank)
+    })
+    let mut pin_holds = false
+    for p in 0u64 .. 3 {
+        if let Some(s) = pinned(db, csim_pin_name(p)) {
+            if s.branch == id && s.head == was {
+                pin_holds = true
+            }
+        }
+    }
+    let followed = match branch_follower_slot(db.followers, id) {
+        Some(_) => true,
+        None => false,
+    }
+    let on = Branch(store: db.store, id: id)
+    let outcome = run_on(mut db, on, Some(steps), copy_env(job), twin_body) ?=> |e| csim_error_name(
+        e)
+    let committed = match take outcome {
+        Committed(done) => {
+            string.push(mut line, " committed")
+            twin_push_mark(mut line, done.ticket)
+            if let Some(call) = done.info {
+                string.push(mut line, " version=")
+                string.push_u64(mut line, call.id.version)
+                string.push(mut line, " at=")
+                string.push_u64(mut line, call.at)
+                string.push(mut line, " seed=")
+                string.push_u64(mut line, call.seed)
+            }
+            string.push(mut line, " reply=")
+            for b in done.value {
+                string.push_uint(mut line, int.widen(b), 16, 2, '0')
+            }
+            match durable(mut db, done.ticket) {
+                Ok(()) => (),
+                Error(e) => {
+                    string.push(mut line, " durable=")
+                    string.push(mut line, csim_error_name(e))
+                },
+            }
+            true
+        },
+        Aborted(undone) => {
+            string.push(mut line, " aborted=")
+            string.push(mut line, csim_error_name(undone.value))
+            false
+        },
+        Failed(_) => {
+            string.push(mut line, " failed")
+            false
+        },
+        Refused(_) => {
+            string.push(mut line, " refused")
+            false
+        },
+        Stopped(_) => {
+            string.push(mut line, " stopped")
+            false
+        },
+    }
+    if let Some(mut n) = nemesis {
+        if committed && in_place {
+            let mut by: Inline[bool, 7] =[false, false, false, false, false, false, false]
+            for h in n.held {
+                if h.snap.branch == id && h.snap.head == was {
+                    by[h.what] = true
+                }
+            }
+            if let Some(h) = n.published {
+                if h.snap.branch == id && h.snap.head == was {
+                    by[TW_IMAGE] = true
+                }
+            }
+            if let Some(_) = before {
+                by[TW_EVENT] = true
+            }
+            if pin_holds {
+                by[TW_PIN] = true
+            }
+            for k in TW_SNAPSHOT .. TW_BANK {
+                if k != TW_FOLLOW && by[k] && !root_alone {
+                    n.reach[k] += 1
+                }
+            }
+            if followed {
+                n.reach[TW_FOLLOW] += 1
+            }
+            // The head's directory was shared before the commit and is its own
+            // again after it: the commit built candidate roots and replaced it.
+            let replaced = pages.edit_head_bank(mut db.holders, slot, scoped fn(
+                mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
+                head_directory.exclusive(mut bank)
+            })
+            let mut ours = false
+            for held in n.banks {
+                if held.0 == id {
+                    ours = true
+                }
+            }
+            if ours && !bank_alone && replaced {
+                n.reach[TW_BANK] += 1
+            }
+            if root_alone && bank_alone && !followed {
+                n.reach[TW_PLAIN] += 1
+            }
+        }
+        if let Some(take h) = take before {
+            twin_release(db, rows, take h)?
+        }
+        if n.publishing && committed {
+            if let Some(take h) = replace(mut n.published, None) {
+                twin_release(db, rows, take h)?
+            }
+            n.published = Some(twin_hold(db, rows, arc.new(head_snapshot(db, slot)), TW_IMAGE)?)
+        }
+    }
+    Ok(())
+}
+
+fn twin_ticket(mut line: String, what: String, take got: Result[Ticket, Error]) {
+    string.push(mut line, " ")
+    string.push(mut line, what)
+    match take got {
+        Ok(t) => twin_push_mark(mut line, t),
+        Error(e) => {
+            string.push(mut line, "=")
+            string.push(mut line, csim_error_name(e))
+        },
+    }
+}
+
+// The whole workload on one disk. `beside` adds the nemesis; its draws come
+// from their own stream, so the workload's draws are the same in both runs.
+fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] waits {
+    let (c, _hand) = provide.clock(0, 0)
+    let r = provide.random(seed)
+    let options = csim_index_options()
+    let mut g = std.rand.new(seed, 3910)
+    let mut nemesis: Option[TwinNemesis] = if beside {
+        Some(TwinNemesis(g: std.rand.new(seed, 3911), held: list.new(), feeds: list.new(),
+            publishing: false, published: None, banks: list.new(), reach: [0u64, 0u64, 0u64, 0u64,
+            0u64, 0u64, 0u64]))
+    } else {
+        None
+    }
+    let mut trace = TwinTrace(lines: list.new(), disks: list.new(), reach: [0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64])
+    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
+        CSIM_ROOM)
+    host.mkdir(clean, "s") ?=> |_| "sharing twin: setup mkdir failed"
+    host.sync_dir(clean) ?=> |_| "sharing twin: setup sync_dir failed"
+    let setup_dir = host.open_dir(clean, "s") ?=> |_| "sharing twin: setup open_dir failed"
+    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(
+        options)) ?=> |_| "sharing twin: setup open failed"
+    let rows = csim_schema(mut setup_db) ?=> |_| "sharing twin: setup schema failed"
+    close(take setup_db) ?=> |_| "sharing twin: setup close failed"
+    let mut image = sim_disk_unmount(take clean, take clean_server)
+    let mut at = 0u64
+    let mut epoch = 0u64
+    while at < TWIN_STEPS {
+        epoch += 1
+        let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + epoch),
+            CSIM_ROOM)
+        let dir = host.open_dir(root, "s") ?=> |_| "sharing twin: open_dir failed"
+        let mut db = open_funded(tasks, dir, c, r, clone(
+            options)) ?=> |_| "sharing twin: open failed"
+        let mut opened = string.from("open")
+        twin_push_state(mut opened, db, rows)?
+        list.push(mut trace.lines, take opened)
+        let mut power = false
+        let mut tidy = false
+        let mut up = true
+        while up && at < TWIN_STEPS {
+            at += 1
+            if let Some(mut n) = nemesis {
+                twin_turn(mut n, mut db, rows)?
+            }
+            let heads = list.len(pages.holder_heads(db.holders))
+            let slot = std.rand.below(mut g, heads)
+            let roll = std.rand.below(mut g, 100)
+            let mut line = string.from("step ")
+            string.push_u64(mut line, at)
+            if roll < 66 {
+                let mut edits: List[(u64, Option[u8])] = list.new()
+                let many = 1 + std.rand.below(mut g, 3)
+                for _ in 0u64 .. many {
+                    let k = std.rand.below(mut g, CSIM_KEYS)
+                    // Most values keep the 8-byte width, so most edits fit
+                    // the leaf they replace a row in.
+                    let band = if std.rand.below(mut g, 10) < 7 {
+                        0u64
+                    } else {
+                        std.rand.below(mut g, 4)
+                    }
+                    let edit: Option[u8] = if std.rand.below(mut g, 16) == 0 {
+                        None
+                    } else {
+                        Some(int.truncate(4 * std.rand.below(mut g, 63) + band))
+                    }
+                    list.push(mut edits, (k, edit))
+                }
+                string.push(mut line, " commit head=")
+                string.push_u64(mut line, slot)
+                twin_commit(mut db, rows, slot, edits, mut nemesis, mut line)?
+            } else if roll < 76 {
+                twin_ticket(mut line, "cut", checkpoint(mut db))
+            } else if roll < 82 {
+                let name = csim_pin_name(std.rand.below(mut g, 3))
+                let from = head_snapshot(db, slot)
+                twin_ticket(mut line, "pin", pin(mut db, name, take from))
+            } else if roll < 85 {
+                twin_ticket(mut line, "unpin", unpin(mut db, csim_pin_name(std.rand.below(mut g,
+                    3))))
+            } else if roll < 90 {
+                let name = csim_fork_name(std.rand.below(mut g, 2))
+                string.push(mut line, " fork")
+                let from = head_snapshot(db, slot)
+                match fork(mut db, name, take from) {
+                    Ok((_, t)) => twin_push_mark(mut line, t),
+                    Error(e) => {
+                        string.push(mut line, "=")
+                        string.push(mut line, csim_error_name(e))
+                    },
+                }
+            } else {
+                up = false
+                tidy = roll >= 97
+                power = roll < 94
+                string.push(mut line, if tidy {
+                    " close"
+                } else if power {
+                    " power cut"
+                } else {
+                    " crash"
+                })
+            }
+            if up {
+                twin_push_state(mut line, db, rows)?
+            }
+            list.push(mut trace.lines, take line)
+        }
+        if let Some(mut n) = nemesis {
+            twin_release_all(mut n, db, rows)?
+        }
+        if tidy || at >= TWIN_STEPS {
+            close(take db) ?=> |_| "sharing twin: close failed"
+        } else {
+            drop(take db)
+        }
+        list.push(mut trace.disks, twin_disk(root)?)
+        image = sim_disk_unmount(take root, take server)
+        if power {
+            let mut cut = std.sim.world.plan(seed + 1000 + epoch)
+            std.sim.fs.crash(mut image, mut cut)
+        }
+    }
+    let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + 2000),
+        CSIM_ROOM)
+    let dir = host.open_dir(root, "s") ?=> |_| "sharing twin: final open_dir failed"
+    let ended_db = open_funded(tasks, dir, c, r, options) ?=> |_| "sharing twin: final open failed"
+    let mut ended = string.from("final open")
+    twin_push_state(mut ended, ended_db, rows)?
+    list.push(mut trace.lines, take ended)
+    close(take ended_db) ?=> |_| "sharing twin: final close failed"
+    list.push(mut trace.disks, twin_disk(root)?)
+    let _ = sim_disk_unmount(take root, take server)
+    if let Some(n) = nemesis {
+        trace.reach = n.reach
+    }
+    Ok(take trace)
+}
+
+fn twin_differs(seed: u64, what: String, alone: String, beside: String) -> String {
+    let mut text = string.from("sharing twin seed ")
+    string.push_u64(mut text, seed)
+    string.push(mut text, ": ")
+    string.push(mut text, what)
+    string.push(mut text, " depends on who else holds the head's pages. Alone: ")
+    string.push(mut text, alone)
+    string.push(mut text, " | beside the nemesis: ")
+    string.push(mut text, beside)
+    take text
+}
+
+fn twin_file_text(name: String, raw: Option[View[Bytes]], at: u64) -> String {
+    let mut text = string.from(name)
+    match raw {
+        Some(found) => {
+            string.push(mut text, " of ")
+            string.push_u64(mut text, list.len(found))
+            string.push(mut text, " bytes, first difference at ")
+            string.push_u64(mut text, at)
+        },
+        None => string.push(mut text, " absent"),
+    }
+    take text
+}
+
+fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), String] {
+    let shared = order.min(list.len(alone.lines), list.len(beside.lines))
+    for i in 0u64 .. shared {
+        if alone.lines[i] != beside.lines[i] {
+            return Error(twin_differs(seed, "a step's outcome, charge or state", alone.lines[i],
+                beside.lines[i]))
+        }
+    }
+    if list.len(alone.lines) != list.len(beside.lines) || list.len(alone.disks) != list.len(
+        beside.disks) {
+        return Error(twin_differs(seed, "the number of steps run", "", ""))
+    }
+    for i in 0u64 .. list.len(alone.disks) {
+        for (name, raw) in alone.disks[i] {
+            let other = map.get(beside.disks[i], name)
+            let mut at = 0u64
+            let same = match other {
+                Some(found) => {
+                    let width = order.min(list.len(raw), list.len(found))
+                    while at < width && raw[at] == found[at] {
+                        at += 1
+                    }
+                    at == list.len(raw) && at == list.len(found)
+                },
+                None => false,
+            }
+            if !same {
+                return Error(twin_differs(seed, "a file of the store directory", twin_file_text(
+                    name, Some(view raw), at), twin_file_text(name, other, at)))
+            }
+        }
+        for (name, _) in beside.disks[i] {
+            if !map.contains(alone.disks[i], name) {
+                return Error(twin_differs(seed, "a file of the store directory", twin_file_text(
+                    name, None, 0), "present"))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn twin_seed(tasks: Tasks, seed: u64, mut reach: Inline[u64, 7]) -> Result[(), String] waits {
+    let alone = twin_run(tasks, seed, false)?
+    let beside = twin_run(tasks, seed, true)?
+    twin_compare(seed, alone, beside)?
+    for k in 0u64 .. 7 {
+        reach[k] += beside.reach[k]
+    }
+    Ok(())
+}
+
+fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
+    let mut reach: Inline[u64, 7] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    for seed in TWIN_SEEDS {
+        twin_seed(tasks, seed, mut reach)?
+    }
+    for k in 0u64 .. 7 {
+        if !std.prop.sometimes(twin_site(k), reach[k] != 0) {
+            let mut text = string.from("sharing twin: no in-place commit met ")
+            string.push(mut text, twin_site(k))
+            string.push(mut text, ", so the comparison says nothing about it")
+            return Error(take text)
+        }
+    }
+    if let Some(seed) = extra {
+        let mut unused: Inline[u64, 7] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        twin_seed(tasks, seed, mut unused)?
+    }
+    Ok(())
+}
+
+// ---- cut, edit, retire, crash (S4 throughput; AP6, AP16) --------------------
+// A cut writes only the subtrees whose stamp it has not recorded, then retires
+// the journal segments it covers. An edit applied in place must therefore
+// leave a new stamp on every page from the edited leaf up to the root. The
+// bug this catches is an in-place edit that keeps a page's stamp: the next
+// cut skips that subtree, retires the segment holding the edit's frame, and
+// after a crash the row is gone although its commit was durable.
+//
+// Each case runs a base cut, one edit planned in place, a second cut, a check
+// that every journal segment present before that cut is gone, then a crash
+// and a reopen that must read the edit. The cases cover three positions in
+// the key range, an edit that keeps the row's width and one that shrinks it,
+// and an edit made alone and one made while a Snapshot holds the head's
+// pages (the writer then edits a private copy of each page).
+const CER_ANCHORS: Inline[u64, 3] =[0, 10, 20]
+
+fn cer_segments(root: Dir) -> Result[List[String], String] waits {
+    let files = twin_disk(root)?
+    let mut names: List[String] = list.new()
+    for (name, _) in files {
+        if string.starts_with(name, "j-") && !string.ends_with(name, ".end") {
+            list.push(mut names, clone(name))
+        }
+    }
+    Ok(take names)
+}
+
+fn cer_commit(mut db: Db, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) -> Result[(),
+    String] waits {
+    let job = TwinPut(table: clone(rows), edits: clone(edits))
+    let on = main_branch(db)
+    let outcome = run_on(mut db, on, Some(CSIM_TX_STEPS), copy_env(job),
+        twin_body) ?=> |_| "cut, edit, retire, crash: a commit failed"
+    let Committed(done) = take outcome else {
+        return Error("cut, edit, retire, crash: a commit did not commit")
+    }
+    durable(mut db, done.ticket) ?=> |_| "cut, edit, retire, crash: a commit did not become durable"
+    Ok(())
+}
+
+fn cer_cut(mut db: Db) -> Result[(), String] waits {
+    let t = checkpoint(mut db) ?=> |_| "cut, edit, retire, crash: a cut failed"
+    durable(mut db, t) ?=> |_| "cut, edit, retire, crash: a cut did not become durable"
+    Ok(())
+}
+
+fn cer_expect(db: Db, rows: Table[u64, Bytes], model: Map[u64, u8]) -> Result[(), String] waits {
+    let got = csim_read(db, rows, arc.new(snapshot(
+        db))) ?=> |_| "cut, edit, retire, crash: the head could not be read"
+    if csim_rows_equal(got, map_copy(model)) {
+        Ok(())
+    } else {
+        Error("cut, edit, retire, crash: an in-place edit covered by a cut was lost in the crash")
+    }
+}
+
+fn csim_cut_edit_retire_scenario(tasks: Tasks) -> Result[(), String] waits {
+    let world_seed = 3920u64
+    let (c, _hand) = provide.clock(0, 0)
+    let r = provide.random(world_seed)
+    let options = csim_index_options()
+    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+        world_seed), CSIM_ROOM)
+    host.mkdir(clean, "s") ?=> |_| "cut, edit, retire, crash: setup mkdir failed"
+    host.sync_dir(clean) ?=> |_| "cut, edit, retire, crash: setup sync_dir failed"
+    let setup_dir = host.open_dir(clean,
+        "s") ?=> |_| "cut, edit, retire, crash: setup open_dir failed"
+    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(
+        options)) ?=> |_| "cut, edit, retire, crash: setup open failed"
+    let rows = csim_schema(mut setup_db) ?=> |_| "cut, edit, retire, crash: setup schema failed"
+    // Every key starts with a 408-byte row, so the rows span several leaves.
+    let mut model: Map[u64, u8] = map.new()
+    let mut base: List[(u64, Option[u8])] = list.new()
+    for k in 0u64 .. CSIM_KEYS {
+        list.push(mut base, (k, Some(1u8)))
+        map.insert(mut model, k, 1u8)
+    }
+    cer_commit(mut setup_db, rows, base)?
+    close(take setup_db) ?=> |_| "cut, edit, retire, crash: setup close failed"
+    let mut image = sim_disk_unmount(take clean, take clean_server)
+    let mut round = 0u64
+    for anchor in CER_ANCHORS {
+        for shape in 0u64 .. 4 {
+            round += 1
+            // Shapes 0 and 1 replace the anchor's row at the same width;
+            // shapes 2 and 3 shrink a neighbour's row to 8 bytes. Odd shapes
+            // run while a Snapshot holds the head.
+            let shrink = shape >= 2
+            let held = shape % 2 == 1
+            let key = if shrink {
+                anchor + shape - 1
+            } else {
+                anchor
+            }
+            let mut new = 4u8
+            if !shrink {
+                if let Some(old) = map.get(model, key) {
+                    new = old + 4
+                }
+            }
+            let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(
+                world_seed + round), CSIM_ROOM)
+            let dir = host.open_dir(root, "s") ?=> |_| "cut, edit, retire, crash: open_dir failed"
+            let mut db = open_funded(tasks, dir, c, r, clone(
+                options)) ?=> |_| "cut, edit, retire, crash: open failed"
+            cer_expect(db, rows, model)?
+            cer_cut(mut db)?
+            let before = cer_segments(root)?
+            let mut edits: List[(u64, Option[u8])] = list.new()
+            list.push(mut edits, (key, Some(new)))
+            let (_, in_place) = twin_probe(mut db, 0, TwinPut(table: clone(rows), edits: clone(
+                edits)), None, None)
+            if !in_place {
+                return Error(
+                    "cut, edit, retire, crash: the edit was not planned in place, so the case checks nothing")
+            }
+            let holder: Option[Snapshot] = if held {
+                Some(snapshot(db))
+            } else {
+                None
+            }
+            cer_commit(mut db, rows, edits)?
+            let _ = take holder
+            map.insert(mut model, key, new)
+            cer_cut(mut db)?
+            let after = cer_segments(root)?
+            if list.len(before) == 0 {
+                return Error("cut, edit, retire, crash: no journal segment held the edit")
+            }
+            for name in before {
+                if list.contains(after, name) {
+                    return Error(
+                        "cut, edit, retire, crash: the cut kept the segment holding the edit, so the case checks nothing")
+                }
+            }
+            drop(take db)
+            image = sim_disk_unmount(take root, take server)
+            if round % 2 == 1 {
+                let mut cut = std.sim.world.plan(world_seed + 100 + round)
+                std.sim.fs.crash(mut image, mut cut)
+            }
+        }
+    }
+    let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed + 99),
+        CSIM_ROOM)
+    let dir = host.open_dir(root, "s") ?=> |_| "cut, edit, retire, crash: final open_dir failed"
+    let ended_db = open_funded(tasks, dir, c, r,
+        options) ?=> |_| "cut, edit, retire, crash: final open failed"
+    cer_expect(ended_db, rows, model)?
+    close(take ended_db) ?=> |_| "cut, edit, retire, crash: final close failed"
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}
+
 fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
     let cfg = csim_config(seed)
     let replayable = match env.get(seed_grant, "HIRSEL_TEST_CSIM_REPLAY") {
@@ -992,6 +1894,8 @@ const CSIM_QUICK: Inline[u64, 166] =[0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15,
 @test
 fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
     csim_index_conversion_scenario(tasks)?
+    csim_cut_edit_retire_scenario(tasks)?
+    twin_scenario(tasks, std.sim.world.test_seed(seed_grant))?
     match std.sim.world.test_seed(seed_grant) {
         Some(seed) => match csim_seed(tasks, seed_grant, seed) {
             Ok(()) => Ok(()),

@@ -591,8 +591,134 @@ fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, renamed:
     Ok(reopened)
 }
 
+// ---- sharing obliviousness on the swarm arm (S4 throughput; AP10) -----------
+// The swarm case runs its drawn workload twice more on fault-free disks:
+// alone, and beside a nemesis that holds head Snapshots, follows heads and
+// holds a head's directory between the workload's steps. The bug this catches
+// is the one `twin_scenario` names, on a store with a Tiered table, residency
+// moves and MANIFEST-rename crashes: a commit or cut whose stamp draws,
+// accounts, head versions or journal and MANIFEST bytes depend on who else
+// holds the head's pages. Pack files are not compared: a Snapshot's lease
+// keeps the packs it reads, by design.
+type RandomTwin {
+    g: std.rand.Pcg,
+    watch: bool,
+    beside: bool,
+    held: List[Arc[Snapshot]],
+    feeds: List[(u32, Latest[Snapshot])],
+    banks: List[(u32, head_directory.Bank)],
+    lines: List[String],
+    met: u64
+}
+
+fn random_twin(seed: u64, watch: bool, beside: bool) -> RandomTwin {
+    RandomTwin(g: std.rand.new(seed, 3911), watch, beside, held: list.new(), feeds: list.new(),
+        banks: list.new(), lines: list.new(), met: 0)
+}
+
+// One seeded nemesis move before a workload step.
+fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] {
+    if !twin.beside {
+        return Ok(())
+    }
+    let slot = std.rand.below(mut twin.g, list.len(pages.holder_heads(db.holders)))
+    let id = pages.holder_heads(db.holders)[slot].id
+    let roll = std.rand.below(mut twin.g, 8)
+    if roll < 3 {
+        if list.len(twin.held) == 3 {
+            let _ = list.remove(mut twin.held, 0)
+        }
+        list.push(mut twin.held, arc.new(head_snapshot(db, slot)))
+    } else if roll < 5 {
+        if list.len(twin.held) != 0 {
+            let _ = list.remove(mut twin.held, std.rand.below(mut twin.g, list.len(twin.held)))
+        }
+    } else if roll == 5 {
+        let mut known: Option[u64] = None
+        for k in 0u64 .. list.len(twin.feeds) {
+            if twin.feeds[k].0 == id {
+                known = Some(k)
+            }
+        }
+        match known {
+            Some(k) => list.push(mut twin.held, latest.read(twin.feeds[k].1)),
+            None => {
+                let on = Branch(store: db.store, id: id)
+                let feed = follow(mut db, on)?
+                list.push(mut twin.feeds, (id, take feed))
+            },
+        }
+    } else if roll == 6 {
+        if list.len(twin.banks) < 2 {
+            list.push(mut twin.banks, (id, clone(pages.holder_heads(db.holders)[slot].bank)))
+        } else {
+            let _ = list.remove(mut twin.banks, 0)
+        }
+    }
+    Ok(())
+}
+
+// Before a close: a closing store has no readers.
+fn random_twin_release(mut twin: RandomTwin) {
+    list.clear(mut twin.held)
+    list.clear(mut twin.feeds)
+    list.clear(mut twin.banks)
+}
+
+// Counts a commit on a head the nemesis shares at that moment.
+fn random_twin_meets(mut twin: RandomTwin, db: Db, slot: u64) {
+    let id = pages.holder_heads(db.holders)[slot].id
+    let at = pages.holder_heads(db.holders)[slot].head
+    let mut shared = false
+    for s in twin.held {
+        if s.branch == id && s.head == at {
+            shared = true
+        }
+    }
+    for held in twin.banks {
+        if held.0 == id {
+            shared = true
+        }
+    }
+    for feed in twin.feeds {
+        if feed.0 == id {
+            shared = true
+        }
+    }
+    if shared {
+        twin.met += 1
+    }
+}
+
+fn random_twin_note(mut twin: RandomTwin, db: Db, iteration: u64, op: u64) {
+    if !twin.watch {
+        return ()
+    }
+    let a = accounts(db)
+    let mut line = string.from("step ")
+    string.push_u64(mut line, iteration)
+    string.push(mut line, " op=")
+    string.push_u64(mut line, op)
+    string.push(mut line, " stamps=")
+    string.push_u64(mut line, pages.holder_next_node(db.holders))
+    string.push(mut line, " logical=")
+    string.push_u64(mut line, a.logical)
+    string.push(mut line, " journal=")
+    string.push_u64(mut line, a.journal)
+    string.push(mut line, " directory=")
+    string.push_u64(mut line, a.directory_used)
+    string.push(mut line, " heads=")
+    for h in pages.holder_heads(db.holders) {
+        string.push_u64(mut line, int.widen(h.id))
+        string.push(mut line, ":")
+        string.push_u64(mut line, h.head)
+        string.push(mut line, " ")
+    }
+    list.push(mut twin.lines, take line)
+}
+
 fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables: (Table[u64, Bytes],
-    Table[u64, Bytes]), swarm: StoreSwarm) -> Result[(), Error] waits {
+    Table[u64, Bytes]), swarm: StoreSwarm, mut twin: RandomTwin) -> Result[(), Error] waits {
     let (take rows, take marks) = take tables
     let options = view swarm.options
     let mut db = open_funded(tasks, d, c, r, clone(options))?
@@ -624,9 +750,11 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
         } else {
             swarm_pick(swarm, mut g)
         }
+        random_twin_turn(mut twin, mut db)?
         if op == SWARM_PUT || op == SWARM_DELETE {
             let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
             let id = pages.holder_heads(db.holders)[slot].id
+            random_twin_meets(mut twin, db, slot)
             let on_marks = std.rand.below(mut g, 4) == 0
             let key = std.rand.below(mut g, if on_marks {
                 MARK_ROWS
@@ -767,6 +895,7 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
         } else if op == SWARM_TX {
             let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
             let id = pages.holder_heads(db.holders)[slot].id
+            random_twin_meets(mut twin, db, slot)
             let on_marks = std.rand.below(mut g, 2) == 0
             let n = if on_marks {
                 MARK_ROWS
@@ -895,6 +1024,7 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
                 drop(take s)
             }
             history = None
+            random_twin_release(mut twin)
             let renamed = op == SWARM_CRASH_AFTER
             let crashing = take db
             db = random_crash(d, c, r, tasks, take crashing, renamed, clone(options))?
@@ -906,7 +1036,9 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let _ = checkpoint(mut db)?
             random_check(d, db, rows, Some(clone(marks)), model)?
         }
+        random_twin_note(mut twin, db, iteration, op)
     }
+    random_twin_release(mut twin)
     if let Some((take s, _)) = take history {
         drop(take s)
     }

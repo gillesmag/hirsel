@@ -135,6 +135,47 @@ fn swarm_pick(s: StoreSwarm, mut rng: std.rand.Pcg) -> u64 {
     fail("L69 swarm: a workload weight was skipped")
 }
 
+// One comparison arm of the swarm case: the drawn workload on its own
+// fault-free disk, alone or beside the sharing nemesis (`RandomTwin`).
+fn swarm_twin_arm(tasks: Tasks, world_seed: u64, swarm: StoreSwarm, beside: bool) -> Result[(
+    TwinTrace, u64), String] waits {
+    let (c, _hand) = provide.clock(0, 0)
+    let r = provide.random(world_seed)
+    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+        world_seed), 33554432)
+    let fixture = random_tables(clean, c, r, tasks,
+        swarm.options) ?=> |_| "L69 swarm: comparison setup failed"
+    let image = sim_disk_unmount(take clean, take init_server)
+    let (disk, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(
+        std.prop.world_seed(world_seed, 2)), 33554432)
+    let mut twin = random_twin(world_seed, true, beside)
+    match random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut twin) {
+        Ok(()) => (),
+        Error(_) => return Error(if beside {
+            "L69 swarm: the workload failed beside the sharing nemesis on a fault-free disk"
+        } else {
+            "L69 swarm: the workload failed on a fault-free disk"
+        }),
+    }
+    let mut files = twin_files(disk)?
+    let _ = sim_disk_unmount(take disk, take server)
+    let mut packs: List[String] = list.new()
+    for (name, _) in files {
+        if string.starts_with(name, "p-") {
+            list.push(mut packs, clone(name))
+        }
+    }
+    for name in packs {
+        let _ = map.remove(mut files, name)
+    }
+    let mut disks: List[Map[String, Bytes]] = list.new()
+    list.push(mut disks, take files)
+    let met = twin.met
+    let lines = replace(mut twin.lines, list.new())
+    Ok((TwinTrace(lines: take lines, disks: take disks, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64]), met))
+}
+
 fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits {
     let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
@@ -150,7 +191,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
         SWARM_TAP)
     let (disk, fault_server) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432,
         Some(take tx))
-    let verdict = random_arm(disk, c, r, tasks, world_seed, take fixture, swarm)
+    let mut unwatched = random_twin(world_seed, false, false)
+    let verdict = random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut unwatched)
     let final_image = sim_disk_unmount(take disk, take fault_server)
     // Corrupt is expected only after the store read damaged bytes of the
     // file it names (store_crash_sim_oracle.hirsel).
@@ -162,6 +204,11 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
         return Error(
             "L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete")
     }
+    let (alone, _) = swarm_twin_arm(tasks, world_seed, swarm, false)?
+    let (beside, met) = swarm_twin_arm(tasks, world_seed, swarm, true)?
+    twin_compare(world_seed, alone, beside)?
+    // vopr probe
+    let _ = std.prop.sometimes("a commit on a head the nemesis shares", met != 0)
     match take verdict {
         Ok(()) => Ok(()),
         Error(take problem) if csim_damage_excused(ev, problem) && trust_expected_reopen_fault(
