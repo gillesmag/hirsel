@@ -324,10 +324,10 @@ and fail, and lists the tripwires and `sometimes` labels no test reached
 ([law table](laws.md)). `--locked` keeps its package meaning.
 
 Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock`, `fetch`,
-`pack`, `publish`, `--locked`, `--frozen`; [Packages](spec/packages.md)), inspection and
-profiling (`inspect`, `prof`, `primer`; [Profiling](spec/profiling.md)), resident builds
+`pack`, `registry publish`, `--locked`, `--frozen`; [Packages](spec/packages.md)), inspection and
+profiling (`inspect`, `prof`, `explain primer`; [Profiling](spec/profiling.md)), resident builds
 (`serve`, `--resident`), SDK generation and RPC calls (`sdk ts`, `sdk json`, `sdk swift`,
-`call`), and platform hosting (`host`, `launcher`, `register`, `deploy`, `decide`,
+`call`), and platform hosting (`host`, `launcher`, `deploy`, `op decide`,
 `manifest show`; [Launch](spec/launch.md), [CLI](spec/cli.md)).
 
 Use `hirsel host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE`

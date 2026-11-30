@@ -247,7 +247,7 @@ Hirsel is a new language—do not guess Rust, Zig, or Go syntax.
 
 ## Before editing
 
-- Run `hirsel primer` for the full language primer matching this installed binary (trust it over web docs).
+- Run `hirsel explain primer` for the full language primer matching this installed binary (trust it over web docs).
 - Never guess library names or signatures; query them with:
   - `hirsel inspect --std --module <name> --interface` (or `--filter <text>`)
   - `hirsel inspect --core --interface`
@@ -264,11 +264,6 @@ Hirsel is a new language—do not guess Rust, Zig, or Go syntax.
 - Repeat `mut` and `take` modes at call sites; unmarked parameters are views.
 - Annotate `let` bindings of literals or generic calls (`let n: u64 = 0`); never shadow names.
 - Pass capabilities (`Stdout`, `Clock`, `Dir`, `Net`) as parameters; mark functions `waits` iff they call something that waits.
-
-## Project changes
-
-- Replace superseded Hirsel formats, wire revisions, APIs, persisted records, identities, and configs in the same change.
-- Refuse old artifacts with an unsupported error. Re-create them using the new format. Keep one reader and writer, without migrations, compatibility adapters, fallbacks, or rollout flags.
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
