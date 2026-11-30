@@ -122,7 +122,12 @@ def install(root) -> None:
     """Make this file the clone's `hirsel` merge driver (.gitattributes)."""
     for name, value in (('name', 'files many lanes add to (tools/buck2/merging.py)'),
                         ('driver', 'python3 tools/buck2/merging.py %O %A %B %P')):
-        subprocess.run(['git', 'config', f'merge.{DRIVER}.{name}', value], cwd=root, check=True)
+        key = f'merge.{DRIVER}.{name}'
+        configured = subprocess.run(['git', 'config', '--local', '--get-all', key], cwd=root,
+                                    stdout=subprocess.PIPE, text=True)
+        if configured.returncode == 0 and configured.stdout == f'{value}\n':
+            continue
+        subprocess.run(['git', 'config', '--local', key, value], cwd=root, check=True)
 
 
 def main(base_file: str, ours_file: str, theirs_file: str, path: str) -> int:

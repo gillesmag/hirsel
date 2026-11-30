@@ -69,6 +69,16 @@ class HotFiles(unittest.TestCase):
         self.registry.write_text('')
         self.commit(name)
 
+    def test_linked_worktree_prepare_needs_no_config_write_when_configured(self):
+        checkout = self.root / 'linked'
+        self.git('worktree', 'add', '--detach', str(checkout))
+        lock = self.root / '.git/config.lock'
+        with lock.open('x'):
+            try:
+                merging.install(checkout)
+            finally:
+                lock.unlink()
+
     def test_add_against_add(self):
         self.lane('alpha')
         self.lane('beta')
