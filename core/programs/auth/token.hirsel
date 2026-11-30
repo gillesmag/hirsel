@@ -70,6 +70,35 @@ pub fn verify_scoped(token: String, key: std.jwt.Key, alg: std.jwt.Alg, scope: S
     Ok(Scoped(scope: clone(scope), session: take active))
 }
 
+pub opaque type ScopedVerifier: send {
+    key: std.jwt.Key,
+    alg: std.jwt.Alg,
+    scope: Scope
+}
+
+/// A verifier and its code descriptor for the app's bind grant.
+pub type ScopedCredential: send {
+    verifier: ScopedVerifier,
+    bind: StaticFn[fn(ScopedVerifier, Bytes, u64) -> Result[Session, runner.BindRefusal]]
+}
+
+/// Configure a Place binder for compact `mint_scoped` tokens sent as UTF-8 bytes.
+/// The app passes the current wall time in milliseconds and receives either
+/// the verified Session or `Rejected` (J5, WebSocket Close 1008).
+pub fn scoped_credential(take key: std.jwt.Key, alg: std.jwt.Alg, take scope: Scope) ->
+    ScopedCredential {
+    ScopedCredential(verifier: ScopedVerifier(key: take key, alg: alg, scope: take scope),
+        bind: code.describe(scoped_session))
+}
+
+fn scoped_session(v: ScopedVerifier, credential: Bytes, now_ms: u64) -> Result[Session,
+    runner.BindRefusal] {
+    let token = string.from_utf8(clone(credential)) ?=> |_| Rejected
+    let verified = verify_scoped(token, v.key, v.alg, v.scope, now_ms) ?=> |_| Rejected
+    let Scoped(scope: _, session: take session) = take verified
+    Ok(take session)
+}
+
 /// Caller identity includes the scope and source Store. Its 32-byte digest
 /// cannot fit the full-session adapter's 22-byte lookup key.
 pub fn bind_scoped(access: Scoped, issuer: u8, service: Sender[std.stream_watch.Probe],

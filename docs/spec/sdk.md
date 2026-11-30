@@ -274,6 +274,31 @@ The CLI uses the driver's shared bounded describe child. Capacity and duplicate
 registration errors retain their typed payloads; an expired child reports
 `PlaceTimedOut` after the launcher kills and reaps it.
 
+### Scoped bearer credentials
+
+In this example, a same-origin `/read-token` endpoint authenticates the browser and
+returns the compact token from `auth.mint_scoped` as its response body. The
+generated client sends that token as UTF-8 Hello credential bytes.
+
+```ts
+import {openPlace} from './generated/place.js';
+
+const place = await openPlace('/hirsel', {
+  credential: async () => {
+    const response = await fetch('/read-token', {cache: 'no-store'});
+    if (!response.ok) throw new Error('Could not obtain a read token');
+    return new TextEncoder().encode(await response.text());
+  },
+});
+await place.whenReady();
+```
+
+The Place configures `auth.scoped_credential` with its verification key, the
+signer's algorithm and the exact issuer, audience and action for this endpoint.
+Its `bind_app` uses the returned `Session` to choose the Caller and forwards the
+Session's expiry to the Runner. Invalid credentials produce J5 (Close 1008).
+See the [Place binder example](../../core/programs/auth/README.md#scoped-bearer-credentials).
+
 ## Schema manifest
 
 `hirsel sdk json <program>` writes the same `manifest.json` bytes to stdout.

@@ -110,3 +110,119 @@ fn scoped_token_limits(r: Random) -> Result[(), ()] {
     }
     Ok(())
 }
+
+type ScopedBindSeed: send {
+    key: Secret,
+    clock: Clock
+}
+
+type ScopedBindGrant: send {
+    token: auth.ScopedCredential,
+    clock: Clock
+}
+
+fn read_scope() -> auth.Scope {
+    auth.Scope(issuer: "source", audience: "target", action: "read")
+}
+
+fn scoped_bind_mint(seed: ScopedBindSeed, _tables: (), _request: ()) -> Result[ScopedBindGrant,
+    Capacity] {
+    let key = std.jwt.hmac_key(secret.share(seed.key))
+    Ok(ScopedBindGrant(token: auth.scoped_credential(take key, Hs256, read_scope()),
+        clock: seed.clock))
+}
+
+fn scoped_bind_app(g: ScopedBindGrant, credential: Bytes) -> Result[runner.BoundCaller,
+    runner.BindRefusal] {
+    let session = (code.callable(g.token.bind))(g.token.verifier, credential, host.wall_ms(
+        g.clock))?
+    runner.check_subject_length(list.len(session.subject))?
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 7u8, subject: clone(session.subject)),
+        expires_at_ms: Some(session.expires_at_ms)))
+}
+
+fn scoped_bind_entries(mut _reg: runner.Registry[ScopedBindGrant, ()]) -> Result[(),
+    runner.RegisterError] {
+    Ok(())
+}
+
+fn scoped_bind_schema(mut _d: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+/// bug: A Place binder can accept a scoped grant after expiry or under a different scope or key.
+/// oracle: A token minted at 1000 for 1000 ms refuses at 2000. A token signed for another action
+/// or under another key also refuses. J5 sends Close 1008 before Welcome for each refusal.
+@test
+fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+    let (clock, take hand) = provide.clock(0u64, 2000u64)
+    let raw = b"0123456789abcdef0123456789abcdef"
+    let signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(raw), "mac")))
+    let other_signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(
+        b"fedcba9876543210fedcba9876543210", "mac")))
+    let seed = ScopedBindSeed(key: result.unwrap(secret.seal(clone(raw), "verify")), clock: clock)
+    let principal = auth.Session(origin: store.StoreId(hi: 11u64, lo: 22u64), id: "session",
+        subject: b"actor", expires_at_ms: 9000u64)
+    let scope = read_scope()
+    let wrong_scope = auth.Scope(issuer: "source", audience: "target", action: "write")
+    let valid = result.unwrap(auth.mint_scoped(signer, Hs256, scope, principal, 1000u64, 2000u64))
+    let expired = result.unwrap(auth.mint_scoped(signer, Hs256, scope, principal, 1000u64, 1000u64))
+    let wrong_action = result.unwrap(auth.mint_scoped(signer, Hs256, wrong_scope, principal,
+        1000u64, 2000u64))
+    let wrong_key = result.unwrap(auth.mint_scoped(other_signer, Hs256, scope, principal, 1000u64,
+        2000u64))
+    let grant = result.unwrap(scoped_bind_mint(seed, (), ()))
+    let session = result.unwrap((code.callable(grant.token.bind))(grant.token.verifier,
+        string.as_bytes(valid), 2000u64))
+    if session.origin != principal.origin || session.id != "session" || session.subject !=
+        b"actor" || session.expires_at_ms != 3000u64 {
+        fail("verified scoped Session")
+    }
+    let bind_bytes = 262144u64
+    let bind_steps = 1048576u64
+    let identity = result.unwrap(runner.bind_credential(tasks, clock, result.unwrap(
+        scoped_bind_mint(seed, (), ())), code.describe(scoped_bind_app), clone(string.as_bytes(
+        valid)), bind_bytes, bind_steps))
+    if identity.caller.issuer != 7u8 || identity.caller.subject != b"actor" ||
+        identity.expires_at_ms != Some(3000u64) {
+        fail("static Place bind did not carry the scoped Session's identity and expiry")
+    }
+    let bind = runner.Mint(seed: take seed, mint: scoped_bind_mint, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
+    let grants: runner.Grants[ScopedBindGrant, (), ScopedBindSeed] = runner.Grants(attempt: None,
+        call: None, claim: None, bind: Some(take bind))
+    let mut limits = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    limits.n_pool = 4194304u64
+    let config = runner.PlaceConfig(backing: runner.memory_backing(),
+        sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
+        scoped_bind_entries), n_place: 1048576u64, on_migrate: None, schema: code.describe(
+        scoped_bind_schema), session: limits, max_sessions: 4u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
+        net: net, tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(scoped_bind_app), bind_bytes,
+        bind_steps)), grants: Some(take grants), triggers: None, idle: None)
+    let place = result.unwrap(runner.fixture.start(take config, 5000u64))
+    let client_budget = runner.client.worker_cost(SocketWorkers)
+    for (token, failure) in[(take expired, "expired token"), (take wrong_action, "wrong scope"), (
+        take wrong_key, "wrong key")] {
+        let credential = string.as_bytes(token)
+        if let Error(Rejected) = (code.callable(grant.token.bind))(grant.token.verifier, credential,
+            2000u64) {} else {
+            fail(clone(failure))
+        }
+        if let Error(Transport(Protocol(1008u16))) = runner.fixture.connect(place, client_budget,
+            Some(clone(credential)), 5000u64) {} else {
+            fail(clone(failure))
+        }
+    }
+    let client = result.unwrap(runner.fixture.client(place, client_budget, Some(clone(
+        string.as_bytes(valid))), 5000u64))
+    let caller = runner.fixture.bound_caller(client)
+    if caller.issuer != 7u8 || caller.subject != b"actor" {
+        fail("valid scoped token did not bind its caller on Hello")
+    }
+    runner.fixture.close(take client)
+    let _ = result.unwrap(runner.fixture.end(take place, 5000u64))
+    let _ = take hand
+    Ok(())
+}

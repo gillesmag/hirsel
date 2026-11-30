@@ -7,6 +7,7 @@ auth@1/laws/passkey_ed25519 src=b0e4c9097887748b sig=cb6bcd699c73f61c run=733860
 auth@1/laws/passkey_es256 src=76146f0fa753e38f sig=cb6bcd699c73f61c run=7338608ae6c89dee bug=- oracle=- rows=pending
 auth@1/laws/restored_cookie src=6759a1ef79fdf1a9 sig=d559a8d73c590331 run=ba799caff9b50348 bug=- oracle=- rows=pending
 auth@1/laws/revoke_open_response src=4fc55bbd1da04a41 sig=ac2d26aae3f02184 run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
+auth@1/laws/scoped_credential_binding src=554cd02efbc850d6 sig=278f886ed542e65d run=b068454df6ce3cee bug=9cc14bd5c1c8e525 oracle=435ff0f9286a2619 rows=pending
 auth@1/laws/scoped_invalidation src=f5df15cdd4f4071d sig=e2ac22b4d0891927 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 auth@1/laws/scoped_token_limits src=8fe705c9828ed7dd sig=b7c2757c9dea3ffd run=2c429cb51b7fff22 bug=- oracle=- rows=pending
 auth@1/laws/session_lifecycle src=a4bac12043935941 sig=3eb209afab7b407e run=7338608ae6c89dee bug=- oracle=- rows=pending
