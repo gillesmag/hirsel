@@ -310,7 +310,7 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         let mut d = result.unwrap(store.declare(db, Migrate))
         let _ = result.unwrap(subs_data(mut d))
         let mut stage = result.unwrap(store.finish_migration(db, take d))
-        result.unwrap(stage_session_table(reg, mut stage, list.new()))
+        result.unwrap(stage_session_table(reg, mut stage))
         result.unwrap(store.install_activation(mut db, take stage))
         result.unwrap(store.close(take db))
         return Ok(())
@@ -330,7 +330,12 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         let clean = after_close && completed == 2u64
         let two_orphans = recovering && completed == 2u64
         let table = result.unwrap(session_table(db))
-        let first = result.unwrap(first_obligation(db, table))
+        let first = {
+            let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+            let mut rows = result.unwrap(store.scan(read, store.snapshot(db), table, Unbounded,
+                Unbounded))
+            result.unwrap(store.next(read, mut rows))
+        }
         if completed == 0u64 || clean {
             if let Some(_) = first {
                 fail("unexpected recovered obligation")
@@ -404,7 +409,7 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
             if result.unwrap(store.get(read, snap, data, 3u64)) != second {
                 fail("second orphan not cleaned")
             }
-            if let Some(_) = result.unwrap(first_obligation(db, table)) {
+            if result.unwrap(store.count_at(read, snap, table, Unbounded, Unbounded)) != 0u64 {
                 fail("cleanup left a debt")
             }
         }

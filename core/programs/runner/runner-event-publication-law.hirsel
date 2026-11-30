@@ -429,7 +429,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let mut d = result.unwrap(store.declare(db, Migrate))
     let h = result.unwrap(sse_law_schema(mut d))
     let mut stage = result.unwrap(store.finish_migration(db, take d))
-    result.unwrap(stage_session_table(reg, mut stage, list.new()))
+    result.unwrap(stage_session_table(reg, mut stage))
     result.unwrap(store.install_activation(mut db, take stage))
     let Committed(_) = result.unwrap(store.run(mut db, None, h.unit_rows, fn(mut tx, t) -> Result[
         (), store.Error] {

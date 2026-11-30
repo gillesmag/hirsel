@@ -530,22 +530,31 @@ pub fn import_migration(imported: ValidatedImport) -> Result[(Bytes, List[Bytes]
 
 const SESSION_OBLIGATION_TABLE: String = "hirsel.runner.sessions"
 
-fn session_obligation_catalog_key() -> FrozenBytes {
-    let key = result.unwrap(catalog.table_key(SESSION_OBLIGATION_TABLE))
+const SESSION_CONTRACT_TABLE: String = "hirsel.runner.session_contract"
+
+pub fn session_obligations[K, V](db: Db, key: std.codec.Key[K], value: std.codec.Codec[V]) ->
+    Result[Table[K, V], Error] {
+    system_table(db, SESSION_OBLIGATION_TABLE, key, value)
+}
+
+fn session_contract_catalog_key() -> FrozenBytes {
+    let key = result.unwrap(catalog.table_key(SESSION_CONTRACT_TABLE))
     bytebuf.freeze(take key)
 }
 
-const SESSION_OBLIGATION_KEY: FrozenBytes = session_obligation_catalog_key()
+const SESSION_CONTRACT_KEY: FrozenBytes = session_contract_catalog_key()
 
-/// Check the catalog for the obligation table without constructing a table handle.
-pub fn has_session_obligation_table(db: Db) -> Result[bool, Error] {
-    healthy(db)?
-    let key = SESSION_OBLIGATION_KEY
-    let catalog = pages.holder_heads(db.holders)[0].roots.catalog
-    Ok(match pages.get_page_row(catalog, bytebuf.as_bytes(key)) {
+fn session_contract_exists(tree: pages.PageTree) -> bool {
+    let key = SESSION_CONTRACT_KEY
+    match pages.get_page_row(tree, bytebuf.as_bytes(key)) {
         Some(_) => true,
         None => false,
-    })
+    }
+}
+
+pub fn has_session_contract(db: Db) -> Result[bool, Error] {
+    healthy(db)?
+    Ok(session_contract_exists(pages.holder_heads(db.holders)[0].roots.catalog))
 }
 
 // Only the Store writer or the owner of a staged activation can install the
@@ -556,22 +565,45 @@ pub fn stage_session_obligations[K, V](mut staged: StagedMigration, key: std.cod
     Ok(())
 }
 
-/// Records lifecycle hook declarations in the activation's staged catalog.
-pub fn stage_session_contract[V](mut staged: StagedMigration, release_binding: Bytes,
-    codec: std.codec.Codec[V], contracts: V) -> Result[(), Error] {
-    let manifest = stage_system_table(mut staged.plan, "hirsel.runner.session_contract",
-        std.codec.key_bytes(), codec)?
-    stage_system_put(mut staged.plan, manifest, release_binding, contracts)
+/// Replaces the active lifecycle hook declarations in the staged catalog.
+pub fn stage_session_contract[V](mut staged: StagedMigration, codec: std.codec.Codec[List[V]],
+    contracts: List[V]) -> Result[(), Error] {
+    let exists = session_contract_exists(staged.plan.schema.roots.catalog)
+    if list.len(contracts) == 0u64 && !exists {
+        return Ok(())
+    }
+    let manifest = stage_system_table(mut staged.plan, SESSION_CONTRACT_TABLE, std.codec.key_u8(),
+        codec)?
+    if exists {
+        // PREPARED carries the replacement of an existing row as a rewrite.
+        stage_rewrite(mut staged, manifest, 0u8, contracts)
+    } else {
+        stage_system_put(mut staged.plan, manifest, 0u8, contracts)
+    }
 }
 
-/// Reads the first persisted obligation from the exported activation.
-pub fn first_exported_session[K, V](source: Preparation, key: std.codec.Key[K],
-    value: std.codec.Codec[V]) -> Result[Option[(K, V)], Error] waits {
-    if !has_session_obligation_table(source.db)? {
-        return Error(Missing(SESSION_OBLIGATION_TABLE))
+/// Reads the active contract only when there is an outstanding session obligation.
+pub fn owed_session_contract[K, V, C](db: Db, key: std.codec.Key[K], value: std.codec.Codec[V],
+    codec: std.codec.Codec[C]) -> Result[Option[C], Error] {
+    let obligations = match session_obligations(db, key, value) {
+        Ok(take selected) => take selected,
+        Error(Missing(_)) => return Ok(None),
+        Error(take problem) => return Error(take problem),
     }
-    let selected = system_table(source.db, SESSION_OBLIGATION_TABLE, key, value)?
-    let handle = staged_reader(source, READER_PIN_MIN)?
-    let mut rows = scan(handle, snapshot(source.db), selected, Unbounded, Unbounded)?
-    next(handle, mut rows)
+    let roots = pages.holder_heads(db.holders)[0].roots
+    if maintenance.collection_rows(roots.collections, obligations.id) == 0u64 {
+        return Ok(None)
+    }
+    let manifest = system_table(db, SESSION_CONTRACT_TABLE, std.codec.key_u8(), codec)?
+    let encoded = failure_result_from_rep(catalog.encode_key(manifest.key, 0u8))?
+    let logical = failure_result_from_rep(catalog.logical_key(manifest.id, encoded))?
+    let Some(raw) = pages.get_page_row(roots.collections, logical) else {
+        return Error(Missing(SESSION_CONTRACT_TABLE))
+    }
+    Ok(Some(row_value(manifest.readers, manifest.id, raw)?))
+}
+
+pub fn exported_owed_session_contract[K, V, C](source: Preparation, key: std.codec.Key[K],
+    value: std.codec.Codec[V], codec: std.codec.Codec[C]) -> Result[Option[C], Error] {
+    owed_session_contract(source.db, key, value, codec)
 }

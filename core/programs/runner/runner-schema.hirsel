@@ -56,10 +56,11 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let h = if installing {
             let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
             let made = (code.callable(schema))(mut declaration) ?=> Migrate
-            if !none(reg.lifecycle) || store.reply_expiry_changes(db, expiry) {
+            if !none(reg.lifecycle) || (store.has_session_contract(db) ?=> Store) ||
+                store.reply_expiry_changes(db, expiry) {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
                 store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
-                stage_session_table(reg, mut stage, list.new()) ?=> Migrate
+                stage_session_table(reg, mut stage) ?=> Migrate
                 store.install_activation(mut db, take stage) ?=> Migrate
             } else {
                 let _ = store.seal(mut db, take declaration) ?=> Migrate
@@ -210,7 +211,7 @@ fn commit_registered[G: send, H: shareable + inert + send](mut db: store.Db,
     Result[u64, OpenError] waits {
     let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
-    stage_session_table(reg, mut stage, record.binding) ?=> Migrate
+    stage_session_table(reg, mut stage) ?=> Migrate
     settle_held(db, mut stage, selection, reg, h, current, record.binding)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()

@@ -199,9 +199,10 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     }
     let _ = allowed_reply_expiry(prepare_open_result(store.assess_export_replies(source,
         reply_declarations(registered.t.exported)))?) ?=> |take problem| Open(take problem)
-    let first = store.first_exported_session(source, (std.codec.key_of() : std.codec.Key[
-        SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))
-    check_session_contract(registered, take first) ?=> |problem| Open(Store(problem))
+    let owed = prepare_open_result(store.exported_owed_session_contract(source,
+        (std.codec.key_of() : std.codec.Key[SessionId]), (std.codec.of() : std.codec.Codec[
+        SessionDebt]), (std.codec.of_list() : std.codec.Codec[List[HookContract]])))?
+    prepare_open_result(check_session_contract(session_contracts(registered), owed))?
     let mut declaration = store.declare_export(source, p.tasks, p.on_migrate) ?=> |problem| Open(
         Migrate(problem))
     let handles = (code.callable(p.schema))(mut declaration) ?=> |problem| Open(Migrate(problem))
@@ -210,7 +211,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     let (take description, take record) = prepare_activation(registered, p.n_place,
         prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(
         Place(problem))
-    stage_session_table(registered, mut staged, record.binding) ?=> |problem| Open(Migrate(problem))
+    stage_session_table(registered, mut staged) ?=> |problem| Open(Migrate(problem))
     if let Error(take problem) = store.validate_preparation(source, staged) {
         return Error(Open(Store(take problem)))
     }
@@ -369,6 +370,8 @@ fn write_trigger_scan(d: Dir, raw: Bytes) -> Result[(), PrepareError] waits {
 fn target_release(db: store.Db, target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Result[(
     ReleaseRecord, store.ReplyExpiry), store.DeployError] {
     let description = decode_description(target.describe) ?=> Store
+    let owed = owed_session_contract(db) ?=> Store
+    check_session_contract(description.hooks, owed) ?=> Store
     let binding = identity_digest(description) ?=> |_| ImportMalformed
     let release = described_release(description) ?=> |_| ImportMalformed
     if release != target.release {

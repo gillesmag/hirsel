@@ -88,8 +88,7 @@ fn hook_contract[F](role: HookRole, f: StaticFn[F], n: u64, s: u64) -> HookContr
 }
 
 type SessionDebt: codec + shareable + send {
-    caller: Caller,
-    contract: HookContract
+    caller: Caller
 }
 
 type SessionTable = store.Table[SessionId, SessionDebt]
@@ -118,13 +117,8 @@ fn admit_session[H: shareable + inert + send](mut tx: store.Tx, body: OpenSessio
             Error(_) => return Error(Budget),
         }
     }
-    if let Some(hook) = body.hooks.disconnect {
-        let Some(table) = view body.debt else {
-            fail("runner: disconnect hook requires an obligation table")
-        }
-        let row = SessionDebt(caller: clone(body.caller), contract: hook_contract(Disconnect,
-            hook.run, hook.n, hook.s))
-        store.put(mut tx, table, id, row) ?=> Store
+    if let Some(table) = view body.debt {
+        store.put(mut tx, table, id, SessionDebt(caller: clone(body.caller))) ?=> Store
     }
     Ok(id)
 }
@@ -141,10 +135,6 @@ fn clean_session[H: shareable + inert + send](mut tx: store.Tx, body: CloseSessi
     Result[(), SessionFailure] {
     let Some(owed) = (store.fetch(tx, body.debt, body.id) ?=> Store) else {
         return Ok(())
-    }
-    let contract = hook_contract(Disconnect, body.hook.run, body.hook.n, body.hook.s)
-    if owed.contract != contract {
-        return Error(Store(Changed("session disconnect contract")))
     }
     let cleaned = bound bytes body.hook.n {
         (code.callable(body.hook.run))(mut tx, body.handles, owed.caller, body.id, body.cause)
@@ -174,10 +164,9 @@ fn session_contracts[G: send, H: shareable + inert + send](reg: Registry[G, H]) 
 }
 
 fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H],
-    mut stage: store.StagedMigration, binding: Bytes) -> Result[(), store.Error] {
+    mut stage: store.StagedMigration) -> Result[(), store.Error] {
+    store.stage_session_contract(mut stage, std.codec.of_list(), session_contracts(reg))?
     if let Some(hooks) = view reg.lifecycle {
-        store.stage_session_contract(mut stage, binding, (std.codec.of_list() : std.codec.Codec[
-            List[HookContract]]), session_contracts(reg))?
         if let Some(_) = hooks.disconnect {
             return store.stage_session_obligations(mut stage, (std.codec.key_of() : std.codec.Key[
                 SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))
@@ -187,8 +176,7 @@ fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H]
 }
 
 fn session_table(db: store.Db) -> Result[SessionTable, store.Error] {
-    store.system_table(db, "hirsel.runner.sessions", (std.codec.key_of() : std.codec.Key[
-        SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))
+    store.session_obligations(db, std.codec.key_of(), std.codec.of())
 }
 
 type SessionDecision: send = Accepted(SessionId) | Denied | Unavailable
@@ -509,48 +497,36 @@ fn run_session_cleanup[H: shareable + inert + send](mut db: store.Db, handles: A
     }
 }
 
-fn first_obligation(db: store.Db, table: SessionTable) -> Result[Option[(SessionId, SessionDebt)],
-    store.Error] waits {
-    let reader = store.reader(db, store.READER_PIN_MIN)?
-    let mut rows = store.scan(reader, store.snapshot(db), table, Unbounded, Unbounded)?
-    store.next(reader, mut rows)
-}
-
-fn check_session_contract[G: send, H: shareable + inert + send](reg: Registry[G, H],
-    take first: Result[Option[(SessionId, SessionDebt)], store.Error]) -> Result[(), store.Error] {
-    let (id, take owed) = match take first {
-        Error(Missing(_)) => return Ok(()),
-        Error(take problem) => return Error(take problem),
-        Ok(None) => return Ok(()),
-        Ok(Some(take row)) => take row,
+fn check_session_contract(proposed: List[HookContract], owed: Option[List[HookContract]]) -> Result[
+    (), store.Error] {
+    let Some(contracts) = view owed else {
+        return Ok(())
     }
-    if let Some(hooks) = view reg.lifecycle {
-        if let Some(hook) = hooks.disconnect {
-            if hook_contract(Disconnect, hook.run, hook.n, hook.s) == owed.contract {
+    for prior in contracts {
+        if prior.role != Disconnect {
+            continue
+        }
+        for candidate in proposed {
+            if candidate == prior {
                 return Ok(())
             }
         }
+        let mut detail = string.from("outstanding disconnect ")
+        string.push(mut detail, std.hex.encode(prior.identity))
+        return Error(Changed(take detail))
     }
-    let mut detail = string.from("outstanding disconnect ")
-    string.push(mut detail, std.hex.encode(owed.contract.identity))
-    string.push(mut detail, " at session ")
-    let codec: std.codec.Key[SessionId] = std.codec.key_of()
-    let mut raw: Bytes = list.new()
-    std.codec.encode_key(codec, id, mut raw)
-    string.push(mut detail, std.hex.encode(raw))
-    Error(Changed(take detail))
+    Error(Missing("session disconnect contract"))
+}
+
+fn owed_session_contract(db: store.Db) -> Result[Option[List[HookContract]], store.Error] {
+    store.owed_session_contract(db, (std.codec.key_of() : std.codec.Key[SessionId]),
+        (std.codec.of() : std.codec.Codec[SessionDebt]), std.codec.of_list())
 }
 
 fn check_live_session_contract[G: send, H: shareable + inert + send](db: store.Db, reg: Registry[G,
-    H]) -> Result[(), store.Error] waits {
-    if !store.has_session_obligation_table(db)? {
-        return Ok(())
-    }
-    let first = match session_table(db) {
-        Ok(table) => first_obligation(db, table),
-        Error(take problem) => Error(take problem),
-    }
-    check_session_contract(reg, take first)
+    H]) -> Result[(), store.Error] {
+    let owed = owed_session_contract(db)?
+    check_session_contract(session_contracts(reg), owed)
 }
 
 fn recover_sessions[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
@@ -562,12 +538,20 @@ fn recover_sessions[G: send, H: shareable + inert + send](mut db: store.Db, reg:
         return Ok(())
     }
     let table = session_table(db) ?=> Store
-    while let Some((id, _)) = (first_obligation(db, table) ?=> Store) {
+    loop {
+        let next = {
+            let read = store.reader(db, store.READER_PIN_MIN) ?=> Store
+            let mut rows = store.scan(read, store.snapshot(db), table, Unbounded,
+                Unbounded) ?=> Store
+            store.next(read, mut rows) ?=> Store
+        }
+        let Some((id, _)) = next else {
+            return Ok(())
+        }
         let ticket = run_session_cleanup(mut db, handles, hook, id,
             Orphaned) ?=> |take failure| SessionCleanup(id, Orphaned, take failure)
         store.durable(mut db, ticket) ?=> |take failure| SessionCleanup(id, Orphaned, take failure)
     }
-    Ok(())
 }
 
 fn close_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], request: SessionClose) ->

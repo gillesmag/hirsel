@@ -297,13 +297,15 @@ receives an empty 403 response. On acceptance Runner waits for durability and
 sequences the release through the publisher before dispatch.
 
 With a disconnect hook, the same admission transaction inserts an obligation
-keyed by SessionId with the Caller and disconnect contract. Disconnect receives
-these values and the terminal cause. Cleanup and removal of the row commit in
-one transaction. On writer open Runner processes surviving rows as `Orphaned`
-in key order and waits for each transaction to become durable before taking
-another row. An incompatible disconnect contract refuses activation while an
-obligation survives. A hook fault leaves its obligation recoverable and
-reports the SessionId, close cause and Store failure.
+keyed by SessionId whose value contains only the Caller. The disconnect contract
+is recorded in the Store's active session contract, not in each obligation.
+Disconnect receives the Caller, SessionId and terminal cause. Cleanup and removal
+of the row commit in one transaction. On writer open Runner processes surviving
+rows as `Orphaned` in key order and waits for each transaction to become durable
+before taking another row. While an obligation survives, Runner refuses an
+activation that removes or changes the disconnect contract recorded in Store.
+A hook fault leaves its obligation recoverable and reports the SessionId, close
+cause and Store failure.
 
 The supervisor keeps the first terminal observation. A completed peer close
 handshake or HTTP response is `Clean`. Transport loss is `PeerLost`, a
