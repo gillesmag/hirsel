@@ -143,7 +143,7 @@ fn relay_child_bytes(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: 
 
 pub fn relay_bytes[G: send, H: shareable + inert + send](r: Registry[G, H], c: RelayConfig) ->
     Option[u64] {
-    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.slots)),
+    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.t.rows)),
         template_reply_max(r.t), map.len(r.t.keyed) != 0)?)
 }
 
@@ -159,7 +159,7 @@ fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
 pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head: Sender[HeadInput],
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
     Refusal] waits {
-    start_registered_relay(r.t, list.len(r.slots), head, pub_to, clock, tasks, c,
+    start_registered_relay(r.t, list.len(r.t.rows), head, pub_to, clock, tasks, c,
         operator.http_defaults().relay_principal_max)
 }
 

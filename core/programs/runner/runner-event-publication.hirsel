@@ -14,8 +14,8 @@ type EventTopics {
 fn event_sequence_room[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> u64 {
     let mut arena = 0u64
     let mut count = 0u64
-    for entry in reg.slots {
-        if let Emitting(_, _, writer) = entry.adapter {
+    for entry in reg.writers {
+        if let Emitting(_, _, writer) = entry.hook {
             arena = order.max(arena, writer.limits.byte_count)
             count = order.max(count, int.widen(writer.limits.count))
         }

@@ -180,8 +180,8 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     let writer = EmittingWriter(recovery: recovery, limits: limits, directory: None,
         serve: take fresh, resume: take resumed, trigger: take scheduled, attempt: take attempt,
         local: take local)
-    insert(mut r, take key, code.identity(definition), take description, Emitting(n, s, box.new(
-        take writer)), Some(checked_argument(args, n, s)))
+    insert_writer(mut r, take key, code.identity(definition), take description, Emitting(n, s,
+        box.new(take writer)), Some(checked_argument(args, n, s)))
 }
 
 fn ordinary_event_call[H, A, R, E](mut tx: EventTx, h: H, author: Caller, _boot: u64,

@@ -321,16 +321,13 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
     }
     let adapters = TransactAdapters(local: take local, serve: take serve_entry,
         resume: take resume_entry, trigger: take trigger, attempt: take attempt)
+    let adapter: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
+        store.WriteIndexes, PackedWrite[H]) -> Result[Outcome, Outcome]] = bound_adapter(
+        bound_transact)
+    let row = packed_row(key, 2u64, descriptor_word(adapter), BoundTransact(entry: store.copy_env(
+        entry), n: n), n, s)
     insert(mut r, take key, code.identity(definition), take d, Transact(n, s, check, take adapters),
-        Some(checked_argument(ca, n, s)))?
-    if keeps_rows(r) {
-        let adapter: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
-            store.WriteIndexes, PackedWrite[H]) -> Result[Outcome, Outcome]] = bound_adapter(
-            bound_transact)
-        bind_row(mut r, 2u64, descriptor_word(adapter), BoundTransact(entry: store.copy_env(entry),
-            n: n), n, s)
-    }
-    Ok(())
+        Some(checked_argument(ca, n, s)), take row)
 }
 
 // The typed capture of a packed transact registration and its closed adapter (PACK-17):
@@ -444,15 +441,12 @@ pub fn register_attempt[G: send, H: shareable + inert + send, F, Env: inert + se
     }
     let ready: own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[
         store.Outcome[Outcome, FencedRefusal], store.Error] waits = take adapter
+    let closed: StaticFn[fn(BoundFenced[H, Env, A, R], mut store.BodyDraft, store.WriteIndexes,
+        PackedAttempt[H]) -> Result[Outcome, FencedRefusal]] = bound_adapter(bound_fenced)
+    let row = packed_row(key, 4u64, descriptor_word(closed), BoundFenced(entry: take kept, n: n), n,
+        steps)
     insert(mut registered, take key, code.identity(definition), None, Fenced(n, steps, take ready),
-        None)?
-    if keeps_rows(registered) {
-        let closed: StaticFn[fn(BoundFenced[H, Env, A, R], mut store.BodyDraft, store.WriteIndexes,
-            PackedAttempt[H]) -> Result[Outcome, FencedRefusal]] = bound_adapter(bound_fenced)
-        bind_row(mut registered, 4u64, descriptor_word(closed), BoundFenced(entry: take kept, n: n),
-            n, steps)
-    }
-    Ok(())
+        None, take row)
 }
 
 // The Store owns these operands. Packing lends each call record as one native

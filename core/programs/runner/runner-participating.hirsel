@@ -97,8 +97,8 @@ pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec
             caller: clone(author), boot_ns: boot_ns, session: clone(session), raw: take raw)
         store.run(mut db, Some(s), (take body, n), run_stamped)
     }
-    insert(mut r, take key, code.identity(definition), take d, Participating(n, s, StampedRun(
-        go: take go)), Some(checked_argument(ca, n, s)))
+    insert_writer(mut r, take key, code.identity(definition), take d, Participating(n, s,
+        StampedRun(go: take go)), Some(checked_argument(ca, n, s)))
 }
 
 type TakeoverEntry[H, S, E]: send {
@@ -145,13 +145,13 @@ pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](mut r: Regist
 fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H], h: H) ->
     Result[Option[Bytes], OpenError] waits {
     let Some(hook) = view r.takeover else {
-        for row in r.slots {
-            if let Emitting(_, _, writer) = row.adapter {
+        for row in r.writers {
+            if let Emitting(_, _, writer) = row.hook {
                 if writer.recovery == Participating {
                     return Error(Store(Missing("takeover hook")))
                 }
             }
-            if let Participating(..) = row.adapter {
+            if let Participating(..) = row.hook {
                 return Error(Store(Missing("takeover hook")))
             }
         }

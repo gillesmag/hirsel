@@ -2,7 +2,10 @@ fn replace_publication_for_law[G: send, H: shareable + inert + send](mut reg: Re
     key: Bytes, take replacement: own[send] fn(store.Change) -> Result[Option[Bytes],
     store.Error]) {
     let ordinal = option.unwrap(registered_ordinal(reg, key))
-    if let Query(_, _, mut entry) = reg.slots[ordinal].adapter {
+    let CheckedSlot(index) = reg.t.rows[ordinal].index else {
+        fail("expected query")
+    }
+    if let Query(_, _, mut entry) = reg.slots[index].adapter {
         if let Some(mut entries) = entry.bindings {
             entries[0u64].publish_value = take replacement
             return

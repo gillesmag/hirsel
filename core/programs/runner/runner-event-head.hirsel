@@ -151,7 +151,7 @@ fn reserve_event_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], 
     if hd.r.event_width == 0u64 {
         return Ok(())
     }
-    let entry = match registered_adapter(hd.r, key) {
+    let entry = match registered_writer(hd.r, key) {
         Some(Emitting(n, _, _)) => n,
         _ => return Ok(())
     }
@@ -298,7 +298,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     take complete: store.Completion) -> Result[(), store.Error] waits {
     let mut q = take incoming
     reserve_event_turn(mut hd, q.key)?
-    let tried: Effect = match registered_adapter(hd.r, q.key) {
+    let tried: Effect = match registered_writer(hd.r, q.key) {
         Some(Emitting(n, s, go)) if go.recovery == Recovered => {
             let before = store.snapshot(hd.db)
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
@@ -321,7 +321,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
 fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take parked_call: store.Parked) -> Result[(), store.Error] waits {
     reserve_event_turn(mut hd, q.key)?
-    let (take before, take ran): (store.Snapshot, EventServe) = match registered_adapter(hd.r,
+    let (take before, take ran): (store.Snapshot, EventServe) = match registered_writer(hd.r,
         q.key) {
         Some(Emitting(_, _, go)) => {
             let before = store.snapshot(hd.db)
@@ -352,8 +352,8 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
     (), Capacity] {
     let mut maximum = 0u64
     let mut entry = 0u64
-    for installed in reg.slots {
-        if let Emitting(n, _, writer) = installed.adapter {
+    for installed in reg.writers {
+        if let Emitting(n, _, writer) = installed.hook {
             maximum = order.max(maximum, writer.limits.byte_count)
             entry = order.max(entry, n)
         }
@@ -373,8 +373,8 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
         return Error(Capacity(requested: int.saturating_add(entry, reserved), available))
     }
     let declared = event_directory(reg)
-    for i in 0u64 .. list.len(reg.slots) {
-        if let Emitting(_, _, mut writer) = reg.slots[i].adapter {
+    for i in 0u64 .. list.len(reg.writers) {
+        if let Emitting(_, _, mut writer) = reg.writers[i].hook {
             bind_writer_directory(mut writer, declared)
         }
     }

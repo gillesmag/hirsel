@@ -275,10 +275,10 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
     if let Gone = known {
         return Ok(LocalRefusal(id, Failed(Gone)))
     }
-    let unrecovered = match registered_adapter(r, key) {
-        Some(Transact(_, _, _, adapters)) => !none(adapters.local),
-        Some(Participating(..)) => true,
-        Some(Emitting(_, _, writer)) => writer.recovery != Recovered,
+    let unrecovered = match registered_entry(r, key) {
+        Some(Checked(Transact(_, _, _, adapters))) => !none(adapters.local),
+        Some(WriterOwned(Participating(..))) => true,
+        Some(WriterOwned(Emitting(_, _, writer))) => writer.recovery != Recovered,
         _ => false,
     }
     if !unrecovered {
@@ -454,25 +454,26 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
     match prepare(r, context, take want) {
         Ok(take sent) => {
             let backing: Bytes = list.with_capacity(entry_reply_max(r, sent.key))
-            let run = match registered_adapter(r, sent.key) {
-                Some(Compute(_)) => Computed(call(r, sent.key, sent.arg)),
-                Some(Granted(launch)) => match s.grants {
+            let run = match registered_entry(r, sent.key) {
+                Some(Checked(Compute(_))) => Computed(call(r, sent.key, sent.arg)),
+                Some(Checked(Granted(launch))) => match s.grants {
                     Some(grant) if call_grant_allows(grant, r, sent.key) => {
                         list.push(mut s.launches, launch());
                         Launched
                     },
                     _ => Uncallable,
                 },
-                Some(Transact(_, _, _, adapters)) => if none(adapters.local) {
+                Some(Checked(Transact(_, _, _, adapters))) => if none(adapters.local) {
                     Durable
                 } else {
                     return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64))))
                 },
-                Some(Emitting(_, _, writer)) if writer.recovery == Recovered => Durable,
-                Some(Emitting(..)) => return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32,
-                    at: 0u64)))),
-                Some(Participating(..)) => return Ok(PlanRefusal(stream, p, Malformed(Bad(
+                Some(WriterOwned(Emitting(_, _, writer))) if writer.recovery == Recovered =>
+                    Durable,
+                Some(WriterOwned(Emitting(..))) => return Ok(PlanRefusal(stream, p, Malformed(Bad(
                     kind: 6u32, at: 0u64)))),
+                Some(WriterOwned(Participating(..))) => return Ok(PlanRefusal(stream, p, Malformed(
+                    Bad(kind: 6u32, at: 0u64)))),
                 None => Durable,
                 _ => Uncallable,
             }

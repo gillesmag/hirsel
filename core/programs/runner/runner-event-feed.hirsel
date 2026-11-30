@@ -79,16 +79,13 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
         read_event_query(definition, n, s, declarations, bindings, access, reader, h, caller, arg,
             newest, prior, rows, old)
     }
+    let adapter: StaticFn[fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried,
+        RegisterError] waits] = bound_adapter(bound_event)
+    let row = packed_row(key, 3u64, descriptor_word(adapter), BoundEvent(feed: definition, n: n,
+        s: s), n, s)
     insert(mut r, take key, mark, take description, Query(n, s, QueryEntry(by_caller: true,
         bindings: None, ephemeral: None, slots: take declared, run: take go)), Some(
-        checked_argument(ca, n, s)))?
-    if keeps_rows(r) {
-        let adapter: StaticFn[fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried,
-            RegisterError] waits] = bound_adapter(bound_event)
-        bind_row(mut r, 3u64, descriptor_word(adapter), BoundEvent(feed: definition, n: n, s: s), n,
-            s)
-    }
-    Ok(())
+        checked_argument(ca, n, s)), take row)
 }
 
 type BoundEvent[H, K, R, P]: send {

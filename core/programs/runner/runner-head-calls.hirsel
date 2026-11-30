@@ -48,10 +48,10 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             continue
         }
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
-        let run: HeadRun[store.Parked] = match registered_adapter(hd.r, q.key) {
-            Some(Transact(_, _, _, go)) => Ran((go.resume)(mut hd.db, take parked_call, hd.h,
-                q.caller, q.arg)),
-            Some(Emitting(..)) => Emits(take parked_call),
+        let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
+            Some(Checked(Transact(_, _, _, go))) => Ran((go.resume)(mut hd.db, take parked_call,
+                hd.h, q.caller, q.arg)),
+            Some(WriterOwned(Emitting(..))) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
         }
         match take run {
@@ -69,13 +69,13 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
     // An emitting entry runs out of line, so an ordinary call's frame never holds the
     // snapshot and event result.
     let mut q = take incoming
-    let run: HeadRun[store.Completion] = match registered_adapter(hd.r, q.key) {
-        Some(Transact(n, s, _, go)) => {
+    let run: HeadRun[store.Completion] = match registered_entry(hd.r, q.key) {
+        Some(Checked(Transact(n, s, _, go))) => {
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
                 DONE_POSITION_BYTES)
             Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
         },
-        Some(Emitting(..)) => Emits(take complete),
+        Some(WriterOwned(Emitting(..))) => Emits(take complete),
         _ => Unlisted(store.untried(take complete)),
     }
     match take run {
@@ -226,15 +226,15 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         (Refused(Overloaded), None)
     } else if host.mono_ns(clock) >= deadline {
         (Refused(Deadline), None)
-    } else if let Some(entry) = registered_adapter(hd.r, key) {
+    } else if let Some(entry) = registered_entry(hd.r, key) {
         let ran = match entry {
-            Transact(_, _, _, adapters) => {
+            Checked(Transact(_, _, _, adapters)) => {
                 let Some(run) = adapters.local else {
                     return Error(Missing("unrecovered transaction"))
                 }
                 run(mut hd.db, hd.h, caller, take arg)?
             },
-            Participating(_, _, run) => {
+            WriterOwned(Participating(_, _, run)) => {
                 let Some(session) = view hd.session else {
                     return Error(Missing("takeover session"))
                 }
@@ -242,7 +242,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
                 (run.go)(mut hd.db, hd.h, caller, stamp, session, take arg)?
             },
-            Emitting(_, _, go) => {
+            WriterOwned(Emitting(_, _, go)) => {
                 let before = store.snapshot(hd.db)
                 let ran = if go.recovery == Participating {
                     let Some(session) = view hd.session else {

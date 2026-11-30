@@ -223,16 +223,13 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         As(_) => true,
         Plain(_) => false
     }
+    let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], PackedRead[Outer]) -> Result[
+        Queried, RegisterError] waits] = bound_adapter(bound_query)
+    let row = packed_row(key, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
+        select: select, n: n, s: s), n, s)
     insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller,
         bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)),
-        Some(checked_argument(ca, n, s)))?
-    if keeps_rows(r) {
-        let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], PackedRead[Outer]) ->
-            Result[Queried, RegisterError] waits] = bound_adapter(bound_query)
-        bind_row(mut r, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
-            select: select, n: n, s: s), n, s)
-    }
-    Ok(())
+        Some(checked_argument(ca, n, s)), take row)
 }
 
 // The typed capture of a packed query registration and its closed adapter (PACK-17).
@@ -267,23 +264,22 @@ fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H],
 
 // Registration may still inspect a prior query while building later entries.
 // Only after the registration returns may its checkout take the selectors.
-fn finish_bound_rows[G: send, H: shareable + inert + send](mut r: Registry[G, H], take staged: List[
-    BoundRow]) -> List[BoundRow] {
-    let mut rows = take staged
-    for i in 0u64 .. list.len(rows) {
-        if rows[i].kind == 3u64 {
-            let ordinal = option.unwrap(map.get(r.t.by_key, rows[i].key))
-            if let Query(_, _, mut entry) = r.slots[ordinal].adapter {
-                let mut held: List[Slots[H]] = list.with_capacity(1u64)
-                list.push(mut held, replace(mut entry.slots, slots()))
-                let at: own[send] fn() -> u64 = fn() -> u64 {
-                    capture_word(held[0u64])
-                }
-                rows[i].declarations = Some(take at)
-            } else {
-                fail("runner: query row lacks its registered selectors")
+fn finish_bound_rows[G: send, H: shareable + inert + send](take entries: List[RegisteredSlot[G,
+    H]]) -> List[BoundRow] {
+    let mut rows: List[BoundRow] = list.with_capacity(list.len(entries))
+    for take registered in entries {
+        let RegisteredSlot(adapter: take adapter, binding: take row, ..) = take registered
+        let mut stored = take row
+        if let Query(_, _, take entry) = take adapter {
+            let mut held: List[Slots[H]] = list.with_capacity(1u64)
+            let QueryEntry(slots: take selectors, ..) = take entry
+            list.push(mut held, take selectors)
+            let at: own[send] fn() -> u64 = fn() -> u64 {
+                capture_word(held[0u64])
             }
+            stored.declarations = Some(take at)
         }
+        list.push(mut rows, take stored)
     }
     take rows
 }

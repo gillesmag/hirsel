@@ -271,7 +271,7 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
     H], h: H, drive: Box[TriggerDrive[G]], p: triggers.Pending, key: Option[Bytes]) -> Result[
     TriggerDraft, store.Error] waits {
     let wire_slot = match key {
-        Some(wanted) => registered_adapter(r, wanted),
+        Some(wanted) => registered_entry(r, wanted),
         None => None
     }
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
@@ -287,8 +287,8 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         })
     } else {
         match wire_slot {
-            Some(Transact(_, _, _, go)) => (go.trigger)(mut db, h, drive.author, drive.tables, p),
-            Some(Emitting(_, _, go)) if go.recovery != Participating => {
+            Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut db, h, drive.author, drive.tables, p),
+            Some(WriterOwned(Emitting(_, _, go))) if go.recovery != Participating => {
                 let before = store.snapshot(db)
                 let result = (go.trigger)(mut db, writer_directory(go), h, drive.author,
                     drive.tables, p)?
@@ -647,7 +647,7 @@ fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     reserve_event_turn(mut hd, key)?
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let invoked: Result[store.Outcome[Outcome, FencedRefusal], store.Error] =
-        match registered_adapter(hd.r, key) {
+        match registered_writer(hd.r, key) {
         Some(Emitting(_, _, go)) if go.recovery != Participating => {
             let before = store.snapshot(hd.db)
             let ran = (go.attempt)(mut hd.db, writer_directory(go), hd.h, author, trigger_tables, a,

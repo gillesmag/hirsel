@@ -11,7 +11,9 @@ type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Byt
     | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, own[send] fn(Bytes) ->
     Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64, u64,
     own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[store.Outcome[
-    Outcome, FencedRefusal], store.Error] waits) | Participating(u64, u64, StampedRun[H])
+    Outcome, FencedRefusal], store.Error] waits)
+
+type WriterHook[H: shareable + inert + send]: send = Participating(u64, u64, StampedRun[H])
     | Emitting(u64, u64, Box[EmittingWriter[H]])
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
@@ -35,8 +37,16 @@ type Template[G: send]: shareable + send {
 
 type RegisteredSlot[G: send, H: shareable + inert + send]: send {
     adapter: Slot[G, H],
+    binding: BoundRow,
     argument: Option[CheckedArgument],
 }
+
+type RegisteredWriter[H: shareable + inert + send]: send {
+    hook: WriterHook[H],
+    argument: Option[CheckedArgument],
+}
+
+type EntryIndex: key + shareable + send = CheckedSlot(u64) | Writer(u64)
 
 // One registered slot: its entry key and the code.identity of the StaticFn it was
 // registered from, which a replay must present at the same ordinal to take the key.
@@ -44,6 +54,7 @@ type SlotRow: shareable + send {
     key: Bytes,
     mark: Bytes,
     reply_max: u64,
+    index: EntryIndex,
 }
 
 // A Registry is a shared Template and the adapters one task calls. Adapters are owning
@@ -58,6 +69,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     seen: u64,
     reply_max: u64,
     slots: List[RegisteredSlot[G, H]],
+    writers: List[RegisteredWriter[H]],
     event_width: u64,
     event_bytes: u64,
     trigger_tables: Option[own[send] fn(H) -> triggers.Tables],
@@ -65,7 +77,6 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     trigger_retry_ms: u64,
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
-    binds: Option[List[BoundRow]],
 }
 
 // One registration of a packed Place (PACK-17): its entry key, kind, the descriptor of its
@@ -108,27 +119,15 @@ fn capture_word[C](_capture: C) -> u64 {
     0u64
 }
 
-fn keeps_rows[G: send, H: shareable + inert + send](r: Registry[G, H]) -> bool {
-    match r.binds {
-        Some(_) => true,
-        None => false,
-    }
-}
-
-// Records the slot just inserted as a row. The capture lives in a one-element list the row
-// owns, so its address holds wherever the table moves.
-fn bind_row[G: send, H: shareable + inert + send, C: inert + send](mut r: Registry[G, H], kind: u64,
-    adapter: u64, take capture: C, n: u64, s: u64) {
-    let key: Bytes = clone(r.t.rows[list.len(r.t.rows) - 1u64].key)
+fn packed_row[C: inert + send](key: Bytes, kind: u64, adapter: u64, take capture: C, n: u64,
+    s: u64) -> BoundRow {
     let mut held: List[C] = list.new()
     list.push(mut held, take capture)
     let at: own[send] fn() -> u64 = fn() -> u64 {
         capture_word(held[0u64])
     }
-    if let Some(mut rows) = r.binds {
-        list.push(mut rows, BoundRow(key: take key, kind: kind, adapter: adapter, room: n, steps: s,
-            capture: take at, declarations: None))
-    }
+    BoundRow(key: clone(key), kind: kind, adapter: adapter, room: n, steps: s, capture: take at,
+        declarations: None)
 }
 
 fn refusal_code(e: RegisterError) -> u64 {
@@ -151,11 +150,10 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
     let ran = isolate(scoped fn() -> Result[Result[List[BoundRow], RegisterError], Capacity] {
         bound bytes n_place {
             let mut r: Registry[G, H] = registry()
-            r.binds = Some(list.new())
             match go(mut r) {
-                Ok(()) => match replace(mut r.binds, None) {
-                    Some(take rows) => Ok(finish_bound_rows(mut r, take rows)),
-                    None => fail("runner: binding rows lost"),
+                Ok(()) => {
+                    let Registry(slots: take checked_entries, ..) = take r
+                    Ok(finish_bound_rows(take checked_entries))
                 },
                 Error(take e) => Error(take e),
             }
@@ -248,16 +246,16 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
-        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), event_width: 0u64, event_bytes: 0u64,
+        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64,
         trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000, takeover: None,
-        lifecycle: None, binds: None)
+        lifecycle: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
-        slots: list.new(), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
-        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
+        slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
+        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -349,7 +347,7 @@ fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: B
 fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
     Option[u64] {
     let at = map.get(r.t.by_key, key)?
-    if at < list.len(r.slots) {
+    if at < list.len(r.slots) + list.len(r.writers) {
         Some(at)
     } else {
         None
@@ -359,18 +357,45 @@ fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], k
 fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
     Option[View[Slot[G, H]]] in r {
     let at = registered_ordinal(r, key)?
-    Some(view r.slots[at].adapter)
+    let CheckedSlot(index) = r.t.rows[at].index else {
+        return None
+    }
+    Some(view r.slots[index].adapter)
+}
+
+scoped type RegisteredEntry[G: send, H: shareable + inert + send] = Checked(View[Slot[G, H]])
+    | WriterOwned(View[WriterHook[H]])
+
+fn registered_entry[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
+    RegisteredEntry[G, H]] in r {
+    let at = registered_ordinal(r, key)?
+    match r.t.rows[at].index {
+        CheckedSlot(index) => Some(Checked(view r.slots[index].adapter)),
+        Writer(index) => Some(WriterOwned(view r.writers[index].hook)),
+    }
+}
+
+fn registered_writer[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
+    View[WriterHook[H]]] in r {
+    let at = registered_ordinal(r, key)?
+    let Writer(index) = r.t.rows[at].index else {
+        return None
+    }
+    Some(view r.writers[index].hook)
 }
 
 fn argument_check[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
     CheckedArgument] {
     let at = registered_ordinal(r, key)?
-    r.slots[at].argument
+    match r.t.rows[at].index {
+        CheckedSlot(index) => r.slots[index].argument,
+        Writer(index) => r.writers[index].argument,
+    }
 }
 
-fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes,
-    take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument]) -> Result[
-    (), RegisterError] {
+fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
+    mark: Bytes, take d: Option[Exported], index: EntryIndex, argument: Option[CheckedArgument]) ->
+    Result[(), RegisterError] {
     if !r.replay {
         if map.contains(r.t.by_key, key) {
             return Error(AlreadyRegistered(take key))
@@ -380,7 +405,7 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
         if let Some(mut exported) = carried {
             exported.described.reply_max = maximum
         }
-        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum))
+        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index))
         edit_template(mut r, scoped fn(mut t: Template[G]) {
             if let Some(take e) = replace(mut carried, None) {
                 list.push(mut t.exported, take e)
@@ -391,12 +416,33 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
             }
         })
     } else {
+        if r.t.rows[r.at].index != index {
+            return Error(Diverged(r.at))
+        }
         if let Some(_) = argument {
             r.seen += 1u64
         }
         r.at += 1u64
     }
-    list.push(mut r.slots, RegisteredSlot(adapter: take s, argument: take argument))
+    Ok(())
+}
+
+fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes,
+    take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument],
+    take binding: BoundRow) -> Result[(), RegisterError] {
+    let index: EntryIndex = CheckedSlot(list.len(r.slots))
+    register_index(mut r, take key, mark, take d, index, argument)?
+    list.push(mut r.slots, RegisteredSlot(adapter: take s, binding: take binding,
+        argument: take argument))
+    Ok(())
+}
+
+fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
+    mark: Bytes, take d: Option[Exported], take hook: WriterHook[H], take argument: Option[
+    CheckedArgument]) -> Result[(), RegisterError] {
+    let index: EntryIndex = Writer(list.len(r.writers))
+    register_index(mut r, take key, mark, take d, index, argument)?
+    list.push(mut r.writers, RegisteredWriter(hook: take hook, argument: take argument))
     Ok(())
 }
 
@@ -589,13 +635,10 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
             Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
         })
     }
+    let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
+        bound_adapter(bound_granted)
+    let row = packed_row(key, 1u64, descriptor_word(adapter), BoundGranted(f: f, ca: ca, cr: cr,
+        reply_max, s: s), n, s)
     insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n,
-        s)))?
-    if keeps_rows(r) {
-        let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
-            bound_adapter(bound_granted)
-        bind_row(mut r, 1u64, descriptor_word(adapter), BoundGranted(f: f, ca: ca, cr: cr,
-            reply_max, s: s), n, s)
-    }
-    Ok(())
+        s)), take row)
 }

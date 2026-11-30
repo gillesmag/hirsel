@@ -958,6 +958,10 @@ bindings before publishing the complete immutable table. Use image-relative entr
 indices inside it and one external image owner, so entries cannot keep their own image
 alive in a cycle. The worker borrows the table and entry under the same generation pin.
 
+Each checked Registry slot has a BoundRow for its PACK-15 body. The writer task
+owns the Emitting and Participating closures and their recovery state. Those
+closures contribute no additional PACK-15 rows to the recipe.
+
 A registration builder may exist during installation. No serving task replays the
 registration function or keeps its own map of owning adapter closures. The installer
 separates a capture into immutable checked image input or a typed instance argument.

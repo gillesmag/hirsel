@@ -190,14 +190,7 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
             Transact(n, _, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
             },
-            Emitting(n, _, writer) => {
-                plan.head_entry = order.max(plan.head_entry, n)
-                event_max = order.max(event_max, writer.limits.byte_count)
-            },
             Fenced(n, _, _) => {
-                plan.head_entry = order.max(plan.head_entry, n)
-            },
-            Participating(n, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
             },
             _ => (),
@@ -208,6 +201,17 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
                 (hooks.fold)(mut plan, registered)
                 plan.hooks = Some(registered.hooks)
             }
+        }
+    }
+    for registered in r.writers {
+        match registered.hook {
+            Emitting(n, _, writer) => {
+                plan.head_entry = order.max(plan.head_entry, n)
+                event_max = order.max(event_max, writer.limits.byte_count)
+            },
+            Participating(n, _, _) => {
+                plan.head_entry = order.max(plan.head_entry, n)
+            },
         }
     }
     if event_max != 0u64 {

@@ -261,7 +261,10 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
     let base_key = result.unwrap(feed_key(feed(code.describe(caller_cover), std.codec.of_u8()),
         result.unwrap(caller_cover_slots())))
     // Two registered adapters can project the same collection bytes differently.
-    let position = option.unwrap(option.copied(map.get(reg.t.by_key, alt)))
+    let ordinal = option.unwrap(registered_ordinal(reg, alt))
+    let CheckedSlot(position) = reg.t.rows[ordinal].index else {
+        fail("expected query")
+    }
     if let Query(_, _, mut query_entry) = reg.slots[position].adapter {
         if let Some(mut bound_slots) = query_entry.bindings {
             bound_slots[0u64].publish_value = alternate_row

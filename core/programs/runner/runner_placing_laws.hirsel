@@ -39,7 +39,7 @@ fn placing_law[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, 
 
 fn placing_law_slots[G: send, H: shareable + inert + send](r: Registry[G, H]) -> List[Bytes] {
     let mut keys: List[Bytes] = list.new()
-    for i in 0u64 .. list.len(r.slots) {
+    for i in 0u64 .. list.len(r.t.rows) {
         list.push(mut keys, clone(r.t.rows[i].key))
     }
     take keys
@@ -47,8 +47,8 @@ fn placing_law_slots[G: send, H: shareable + inert + send](r: Registry[G, H]) ->
 
 fn placing_law_checks[G: send, H: shareable + inert + send](r: Registry[G, H]) -> List[Bytes] {
     let mut keys: List[Bytes] = list.new()
-    for i in 0u64 .. list.len(r.slots) {
-        if let Some(_) = r.slots[i].argument {
+    for i in 0u64 .. list.len(r.t.rows) {
+        if let Some(_) = argument_check(r, r.t.rows[i].key) {
             list.push(mut keys, clone(r.t.rows[i].key))
         }
     }
