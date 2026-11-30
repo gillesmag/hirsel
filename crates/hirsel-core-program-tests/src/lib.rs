@@ -188,7 +188,7 @@ mod spec_tests;
 mod std_seed;
 
 mod source;
-pub use source::{SourceProgram, combine, counted_loops};
+pub use source::{SourceProgram, combine, counted_loops, site_bindings};
 
 #[cfg(test)]
 pub(crate) fn checked_inputs(

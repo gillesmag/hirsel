@@ -155,11 +155,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 .available()
                 .min(65_536 - t.slice_steps)
         });
-        let granted = eligible && window > count;
+        let granted = eligible && window > count && self.steps.checked_add(count).is_some();
         if granted {
             self.take_steps(t, count)?;
         }
         Ok(granted)
+    }
+
+    pub(super) fn refund_steps(&mut self, t: &mut Task, count: u64) -> Vec<u64> {
+        if let Some(bound) = t.step_bounds.last() {
+            self.account(bound.id).left += count;
+            t.slice_steps -= count;
+        }
+        self.steps -= count;
+        Vec::new()
     }
 
     /// The innermost account's balance; a work charge reads it around itself.
@@ -205,6 +214,30 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
         self.release_steps(id);
         id
+    }
+
+    pub(super) fn step_catch(&mut self, t: &mut Task) -> bool {
+        let id = self.step_leave(t);
+        let caught = !t.chain.is_empty()
+            && t.chain
+                .iter()
+                .all(|c| c.kind == "OutOfTime" && c.message[0] == id);
+        if caught {
+            t.chain.clear();
+            let mut cells = std::mem::take(&mut t.cells).into_iter();
+            if t.obligations.last().is_some_and(Option::is_none) {
+                let (limit, amount) = cells.next().expect("a cause's prepaid cell");
+                *t.obligations.last_mut().unwrap() = Some(Cell {
+                    limit,
+                    amount,
+                    resource: t.obligations.len() > 1,
+                });
+            }
+            for (limit, amount) in cells {
+                self.refund(limit, amount);
+            }
+        }
+        caught
     }
 
     /// A same-unit child's bounds: the spawner's innermost account, shared.

@@ -9,6 +9,8 @@ const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 struct Counted {
     header: usize,
     latch: usize,
+    back: EdgeId,
+    early: Option<(ValueId, bool, EdgeId)>,
     index: ValueId,
     slot: Option<AddressId>,
     limit: ValueId,
@@ -60,10 +62,19 @@ impl Counted {
         {
             return None;
         }
-        let Terminator::Jump(back) = b.terminators[latch] else {
-            return None;
+        let (back_id, early) = match b.terminators[latch] {
+            Terminator::Jump(e) => (e, None),
+            Terminator::Branch { condition, yes, no } => {
+                let on_yes = b.edges[yes.index()].target.index() == header;
+                let (back, exit) = if on_yes { (yes, no) } else { (no, yes) };
+                if [header, latch].contains(&b.edges[exit.index()].target.index()) {
+                    return None;
+                }
+                (back, Some((condition, !on_yes, exit)))
+            }
+            _ => return None,
         };
-        let back = &b.edges[back.index()];
+        let back = &b.edges[back_id.index()];
         if back.target.index() != header {
             return None;
         }
@@ -112,6 +123,8 @@ impl Counted {
         (steps != 0).then_some(Self {
             header,
             latch,
+            back: back_id,
+            early,
             index: *index,
             slot,
             limit: *limit,
@@ -231,7 +244,8 @@ impl Fresh {
 struct Version {
     values: Vec<Ty>,
     addresses: Vec<(AddressBase, Vec<Step>, PlaceTy)>,
-    blocks: [BlockPlan; 3],
+    blocks: Vec<BlockPlan>,
+    refund: Option<ValueId>,
     count: ValueId,
     eligible: ValueId,
     granted: ValueId,
@@ -519,18 +533,82 @@ impl Version {
         }
         guard.push((Inst::Call { call: p.call }, None));
         let fast = p.guard + 1;
-        let Terminator::Jump(back) = b.terminators[q.latch] else {
-            return None;
-        };
-        let back = b.edges[back.index()]
+        let back = b.edges[q.back.index()]
             .args
             .get(&b.pools.values)?
             .iter()
             .map(|&v| fresh.get(v))
             .collect();
+        let back = EdgeTo::new(fast, back);
+        let mut refund = None;
+        let mut refund_block = None;
+        let latch_end = if let Some((condition, exit_yes, edge)) = q.early {
+            let remaining = fresh.value(WORD);
+            let mut rows = vec![(
+                Inst::IntArith {
+                    result: remaining,
+                    flag: None,
+                    op: ArithOp::Sub,
+                    mode: ArithMode::Wrapping,
+                    left: q.limit,
+                    right: fresh.get(q.next),
+                },
+                None,
+            )];
+            let suffix = if q.steps == 1 {
+                remaining
+            } else {
+                let weight = fresh.value(WORD);
+                rows.push((
+                    Inst::Const {
+                        result: weight,
+                        bits: q.steps,
+                    },
+                    None,
+                ));
+                let suffix = fresh.value(WORD);
+                rows.push((
+                    Inst::IntArith {
+                        result: suffix,
+                        flag: None,
+                        op: ArithOp::Mul,
+                        mode: ArithMode::Wrapping,
+                        left: remaining,
+                        right: weight,
+                    },
+                    None,
+                ));
+                suffix
+            };
+            refund = Some(suffix);
+            rows.push((
+                Inst::Call {
+                    call: CallId(p.call.0 + 1),
+                },
+                None,
+            ));
+            let edge = &b.edges[edge.index()];
+            let args = edge
+                .args
+                .get(&b.pools.values)?
+                .iter()
+                .map(|v| fresh.get(*v))
+                .collect();
+            refund_block = Some(BlockPlan {
+                params: vec![],
+                rows,
+                end: End::Jump(EdgeTo::new(edge.target.index(), args)),
+                anchor: None,
+            });
+            let exit = EdgeTo::new(p.guard + 3, vec![]);
+            let (yes, no) = if exit_yes { (exit, back) } else { (back, exit) };
+            End::Branch(fresh.get(condition), yes, no)
+        } else {
+            End::Jump(back)
+        };
         // The checked header runs once on exit to publish its parameters to
-        // the original continuation. Its only instruction is a comparison.
-        let blocks = [
+        // the original continuation. It reads the private counter, if any, and compares.
+        let mut blocks = vec![
             BlockPlan {
                 params: vec![],
                 rows: guard,
@@ -554,11 +632,13 @@ impl Version {
             BlockPlan {
                 params: vec![],
                 rows: latch,
-                end: End::Jump(EdgeTo::new(fast, back)),
+                end: latch_end,
                 anchor: b.blocks[q.latch].anchor,
             },
         ];
+        blocks.extend(refund_block);
         Some(Self {
+            refund,
             values: fresh.types,
             addresses,
             blocks,
@@ -574,18 +654,28 @@ fn confined(b: &Body, q: &Counted) -> bool {
     // matching live-out on the fast exit. The checked header publishes only
     // its block parameters. Locals stored through addresses remain shared.
     let mut defs = BTreeSet::new();
-    for inst in b.blocks[q.latch].insts.get(&b.insts).unwrap() {
-        extent::visit_operands(
-            b,
-            inst,
-            |_| {},
-            |v| {
-                defs.insert(v);
-            },
+    for block in std::iter::once(q.latch).chain(q.early.map(|_| q.header)) {
+        defs.extend(
+            b.blocks[block]
+                .params
+                .get(&b.pools.values)
+                .unwrap()
+                .iter()
+                .map(|v| v.index()),
         );
+        for inst in b.blocks[block].insts.get(&b.insts).unwrap() {
+            extent::visit_operands(
+                b,
+                inst,
+                |_| {},
+                |v| {
+                    defs.insert(v);
+                },
+            );
+        }
     }
     for (n, block) in b.blocks.iter().enumerate() {
-        if n == q.latch {
+        if n == q.latch || (q.early.is_some() && n == q.header) {
             continue;
         }
         for inst in block.insts.get(&b.insts).unwrap() {
@@ -604,12 +694,31 @@ fn confined(b: &Body, q: &Counted) -> bool {
     true
 }
 
-fn insert(m: &Module, b: &mut Body, signature: SigId) -> bool {
+fn add_call(m: &mut Module, b: &mut Body, op: RtOp, arguments: &[ValueId], returns: &[ValueId]) {
+    let signature = op.signature();
+    let id = m
+        .signatures
+        .iter()
+        .position(|s| *s == signature)
+        .unwrap_or_else(|| {
+            m.signatures.push(signature);
+            m.signatures.len() - 1
+        });
+    b.calls.push(CallSite {
+        callee: Callee::Runtime(op),
+        signature: SigId(id as u32),
+        args: PoolRange::push(&mut b.pools.args, arguments.iter().copied().map(Arg::Value)),
+        results: PoolRange::push(&mut b.pools.values, returns.iter().copied()),
+        fail: None,
+        cold: false,
+    });
+}
+
+fn insert(m: &mut Module, b: &mut Body) {
     let constants = failure::constants(b);
     let locals = body::isolated_locals(b);
     let original = b.blocks.len();
     let membership = headers(b);
-    let mut installed = false;
     for header in 0..original {
         if membership[header] != [header] {
             continue;
@@ -620,14 +729,11 @@ fn insert(m: &Module, b: &mut Body, signature: SigId) -> bool {
         if !confined(b, &q) {
             continue;
         }
-        let Terminator::Jump(back) = b.terminators[q.latch] else {
-            unreachable!()
-        };
         let mut entries = b
             .edges
             .iter()
             .enumerate()
-            .filter(|(i, e)| *i != back.index() && e.target.index() == header);
+            .filter(|(i, e)| *i != q.back.index() && e.target.index() == header);
         let Some((entry, edge)) = entries.next() else {
             continue;
         };
@@ -644,19 +750,16 @@ fn insert(m: &Module, b: &mut Body, signature: SigId) -> bool {
         let Some(v) = Version::derive(m, b, &q, &start_args, &p) else {
             continue;
         };
-        let args = PoolRange::push(
-            &mut b.pools.args,
-            [Arg::Value(v.count), Arg::Value(v.eligible)],
+        add_call(
+            m,
+            b,
+            RtOp::ReserveSteps,
+            &[v.count, v.eligible],
+            &[v.granted],
         );
-        let results = PoolRange::push(&mut b.pools.values, [v.granted]);
-        b.calls.push(CallSite {
-            callee: Callee::Runtime(RtOp::ReserveSteps),
-            signature,
-            args,
-            results,
-            fail: None,
-            cold: false,
-        });
+        if let Some(suffix) = v.refund {
+            add_call(m, b, RtOp::RefundSteps, &[suffix], &[]);
+        }
         b.values.extend(v.values);
         for (base, steps, ty) in v.addresses {
             b.addresses.push(AddressInfo {
@@ -670,9 +773,7 @@ fn insert(m: &Module, b: &mut Body, signature: SigId) -> bool {
         for block in v.blocks {
             block.emit(b)
         }
-        installed = true;
     }
-    installed
 }
 
 /// Version counted loops only after call-context specialization has chosen
@@ -686,10 +787,6 @@ pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) -> Re
     if m.coverage.is_some() {
         return wf::specialized_unit(m, imported);
     }
-    let sig = RtOp::ReserveSteps.signature();
-    let existing = m.signatures.iter().position(|s| *s == sig);
-    let id = SigId(existing.unwrap_or(m.signatures.len()) as u32);
-    let mut used = false;
     for i in 0..m.functions.len() {
         if !m.functions[i]
             .body
@@ -699,19 +796,19 @@ pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) -> Re
             continue;
         }
         let mut body = m.functions[i].body.take().unwrap();
-        used |= insert(m, &mut body, id);
+        insert(m, &mut body);
         m.functions[i].body = Some(body);
-    }
-    if used && existing.is_none() {
-        m.signatures.push(sig)
     }
     wf::specialized_unit(m, imported)
 }
 
 pub(crate) fn has_reservation(b: &Body) -> bool {
-    b.calls
-        .iter()
-        .any(|c| c.callee == Callee::Runtime(RtOp::ReserveSteps))
+    b.calls.iter().any(|c| {
+        matches!(
+            c.callee,
+            Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
+        )
+    })
 }
 
 /// Checked header and latch already guarded by a CoreIR reservation, and
@@ -746,13 +843,17 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
     let locals = body::isolated_locals(b);
     let mut incoming = vec![BTreeSet::new(); b.blocks.len()];
     let mut guards = BTreeMap::new();
+    let mut refunds = BTreeSet::new();
     for (i, block) in b.blocks.iter().enumerate() {
         for_each_successor(b, i, |j| {
             incoming[j.index()].insert(i);
         });
         for inst in block.insts.get(&b.insts).unwrap() {
             if let Inst::Call { call } = inst
-                && b.calls[call.index()].callee == Callee::Runtime(RtOp::ReserveSteps)
+                && matches!(
+                    b.calls[call.index()].callee,
+                    Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
+                )
                 && guards.insert(*call, i).is_some()
             {
                 return Err(invalid());
@@ -808,6 +909,19 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
         };
         let v = Version::derive(m, b, &q, slow.args.get(&b.pools.values).unwrap(), &p)
             .ok_or_else(invalid)?;
+        if let Some(suffix) = v.refund {
+            let refund = CallId(call_id.0 + 1);
+            let block = latch + 1;
+            let call = b.calls.get(refund.index()).ok_or_else(invalid)?;
+            if incoming.get(block) != Some(&BTreeSet::from([latch]))
+                || guards.get(&refund) != Some(&block)
+                || call.callee != Callee::Runtime(RtOp::RefundSteps)
+                || call.args.get(&b.pools.args) != Some(&[Arg::Value(suffix)][..])
+                || !refunds.insert(refund)
+            {
+                return Err(invalid());
+            }
+        }
         let first = p.first_value as usize;
         if b.values.get(first..first + v.values.len()) != Some(&v.values[..])
             || call.args.get(&b.pools.args)
@@ -844,6 +958,11 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
                 }
             }
         }
+    }
+    if b.calls.iter().enumerate().any(|(i, c)| {
+        c.callee == Callee::Runtime(RtOp::RefundSteps) && !refunds.contains(&CallId(i as u32))
+    }) {
+        return Err(invalid());
     }
     Ok(())
 }

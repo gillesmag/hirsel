@@ -20,6 +20,13 @@ impl FunctionEmitter<'_> {
             self.store_steps(&value, &counter);
         }
     }
+    pub(in crate::core) fn refund_reserved_steps(&mut self, count: &Value) -> Vec<Value> {
+        let counter = self.step_counter();
+        let before = self.load_steps(&counter);
+        let after = self.bin(Binary::Add, &Type::I64, &before, count);
+        self.store_steps(&after, &counter);
+        vec![]
+    }
     pub(in crate::core) fn reserve_steps(&mut self, count: &Value, eligible: &Value) -> Value {
         let counter = self.step_counter();
         let before = self.load_steps(&counter);

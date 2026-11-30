@@ -465,6 +465,7 @@ impl FunctionEmitter<'_> {
                     u(&at),
                 ],
             ),
+            RtOp::RefundSteps => self.refund_reserved_steps(&args[0]),
             RtOp::ReserveSteps => vec![self.reserve_steps(&args[0], &args[1])],
             RtOp::StepEnter => self.native_call(
                 hirsel_core_step_enter_at,

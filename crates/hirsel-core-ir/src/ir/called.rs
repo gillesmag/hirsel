@@ -151,6 +151,7 @@ fn no_callback(op: RtOp) -> bool {
             | IsolateLeave
             | IsolateCatch
             | ReserveSteps
+            | RefundSteps
             | StepEnter
             | StepLeave
             | StepCatch

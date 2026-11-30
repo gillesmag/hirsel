@@ -261,19 +261,7 @@ impl SourceProgram {
             .collect()
     }
     pub fn site_bindings(&self) -> String {
-        let mut bindings = String::new();
-        for (item, &site) in self.items.iter().zip(&self.sites) {
-            if site == 0 {
-                continue;
-            }
-            writeln!(
-                bindings,
-                "__asm__(\".globl {0}\\n.hidden {0}\\n.set {0}, {site}\\n\");",
-                hirsel_core_ir::source::site_symbol(item),
-            )
-            .unwrap();
-        }
-        bindings
+        site_bindings(self, &self.sites, Target::X86_64Linux)
     }
     pub fn llvm_eager_object(
         &self,
@@ -566,4 +554,29 @@ fn {name}(trips: u64, at: u64, value: u64, depth: u64) -> u64 {{
             )
         }
     }
+}
+
+pub fn site_bindings(module: &Module, sites: &[u64], target: Target) -> String {
+    let mut bindings = String::new();
+    for (item, &site) in module.items.iter().zip(sites) {
+        if site == 0 {
+            continue;
+        }
+        let directive = if target.symbol_prefix().is_empty() {
+            ".hidden"
+        } else {
+            ".private_extern"
+        };
+        writeln!(
+            bindings,
+            "__asm__(\".globl {0}\\n{directive} {0}\\n.set {0}, {site}\\n\");",
+            format_args!(
+                "{}{}",
+                target.symbol_prefix(),
+                hirsel_core_ir::source::site_symbol(item)
+            ),
+        )
+        .unwrap();
+    }
+    bindings
 }

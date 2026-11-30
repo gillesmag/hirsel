@@ -346,6 +346,8 @@ pub enum RtOp {
     /// Specialization only. Spend the count from the running step window on
     /// an eligible path strictly inside the slice. Refusal leaves it intact.
     ReserveSteps,
+    /// Return the unspent tail of a verified reservation at an early exit.
+    RefundSteps,
 }
 
 impl RtOp {
@@ -710,6 +712,7 @@ impl RtOp {
             RtOp::DescribeEmit => (vec![V(p)], vec![bool_]),
             RtOp::Flow(_) => (vec![V(p), V(p), V(p)], vec![]),
             RtOp::ReserveSteps => (vec![V(u64_), V(bool_)], vec![bool_]),
+            RtOp::RefundSteps => (vec![V(u64_)], vec![]),
             RtOp::StepEnter => (vec![V(u64_)], vec![bool_]),
             RtOp::WorkSteps => (vec![V(u64_), V(u64_), V(u64_)], vec![]),
             RtOp::StepLeave | RtOp::IsolateLeave | RtOp::Closed(_) => (vec![], vec![]),
@@ -894,6 +897,7 @@ impl RtOp {
             | RtOp::IsolateLeave
             | RtOp::IsolateCatch
             | RtOp::ReserveSteps
+            | RtOp::RefundSteps
             | RtOp::StepEnter
             | RtOp::StepLeave
             | RtOp::StepCatch

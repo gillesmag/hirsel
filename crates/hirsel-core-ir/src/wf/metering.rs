@@ -108,7 +108,10 @@ pub fn metering_checks_with_budget(
         if let Some(b) = &f.body {
             for call in &b.calls {
                 budget.check()?;
-                if call.callee == Callee::Runtime(RtOp::ReserveSteps) {
+                if matches!(
+                    call.callee,
+                    Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
+                ) {
                     return Err(Error::Invalid(
                         "step reservation in canonical CoreIR".into(),
                     ));

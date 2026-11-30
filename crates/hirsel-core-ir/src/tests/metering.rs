@@ -138,6 +138,21 @@ fn sum_to_requires_its_user_loop_charge() {
     // exhausting its caller's bound. Both amounts have the same CoreIR type.
     let mut counted = load("count", include_str!("../../samples/steps.core"));
     residue::version(&mut counted).unwrap();
+    // Returning the full trip count on an early exit would mint credit for
+    // the already executed prefix. Only the computed suffix can be refunded.
+    let mut overpaid = counted.clone();
+    let early = overpaid.functions[7].body.as_mut().unwrap();
+    let refund = early
+        .calls
+        .iter()
+        .find(|c| c.callee == Callee::Runtime(RtOp::RefundSteps))
+        .expect("early exit refunds its unexecuted iterations");
+    early.pools.args[refund.args.start as usize] = Arg::Value(ValueId(0));
+    assert!(
+        wf::specialized_module(&overpaid)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
     let b = counted.functions[0].body.as_mut().unwrap();
     let reservation = b
         .calls

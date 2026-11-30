@@ -3845,35 +3845,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(match op {
             RtOp::DataDecode { .. } => return self.data_decode(t, a),
             RtOp::WorkSteps => self.work_steps(t, a)?,
+            RtOp::RefundSteps => self.refund_steps(t, a[0]),
             RtOp::ReserveSteps => vec![u64::from(self.reserve_steps(t, a[0], a[1] != 0)?)],
             RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
             RtOp::StepLeave => {
                 self.step_leave(t);
                 vec![]
             }
-            RtOp::StepCatch => {
-                let id = self.step_leave(t);
-                let caught = !t.chain.is_empty()
-                    && t.chain
-                        .iter()
-                        .all(|c| c.kind == "OutOfTime" && c.message[0] == id);
-                if caught {
-                    t.chain.clear();
-                    let mut cells = std::mem::take(&mut t.cells).into_iter();
-                    if t.obligations.last().is_some_and(Option::is_none) {
-                        let (limit, amount) = cells.next().expect("a cause's prepaid cell");
-                        *t.obligations.last_mut().unwrap() = Some(Cell {
-                            limit,
-                            amount,
-                            resource: t.obligations.len() > 1,
-                        });
-                    }
-                    for (limit, amount) in cells {
-                        self.refund(limit, amount);
-                    }
-                }
-                vec![u64::from(caught)]
-            }
+            RtOp::StepCatch => vec![u64::from(self.step_catch(t))],
             RtOp::CauseNext => vec![self.load(a[0] + CELL_NEXT, 8)],
             RtOp::CauseValue => vec![a[0]],
             // Isolation (crate docs): a reservation on entry, set aside with the

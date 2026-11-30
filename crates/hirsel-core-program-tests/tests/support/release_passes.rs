@@ -38,6 +38,14 @@ fn same_report(what: &str, got: &eval::Report, want: &eval::Report) {
     assert_eq!(got.stderr, want.stderr, "{what}: stderr");
 }
 
+fn native_target() -> Target {
+    if std::env::consts::OS == "macos" {
+        Target::Aarch64Darwin
+    } else {
+        Target::X86_64Linux
+    }
+}
+
 fn check_result_case_reachability(
     program: &hirsel_core_program_tests::SourceProgram,
     names: &HashMap<String, FuncId>,
@@ -46,11 +54,7 @@ fn check_result_case_reachability(
 ) {
     use hirsel_core_layout::PhysicalLayout;
     let module: &Module = program;
-    let target = if std::env::consts::OS == "macos" {
-        Target::Aarch64Darwin
-    } else {
-        Target::X86_64Linux
-    };
+    let target = native_target();
     let recipes = PhysicalLayout::Native64.recipes(&module.types).unwrap();
     let native = native_layout::resolve(std::borrow::Cow::Borrowed(module), &recipes);
     let result = result_cases::ResultCases::new(&native, &recipes);
@@ -327,19 +331,33 @@ fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
     let mut planned = checked.clone();
     residue::specialize(&mut planned, None).unwrap();
     residue::version(&mut planned).unwrap();
-    let prefix = FuncId(6);
-    let cases = [(0, 0), (3, 8), (3, 3), (3, 1), (4, 8)].map(|(count, budget)| Case {
-        function: prefix,
+    let cases = [
+        (6, 0, 0),
+        (6, 3, 8),
+        (6, 3, 3),
+        (6, 3, 1),
+        (6, 4, 8),
+        (7, 10, 11),
+        (7, 10, 7),
+        (7, 10, 6),
+        (7, 1, 6),
+        (7, 1, 5),
+    ]
+    .map(|(function, count, budget)| Case {
+        function: FuncId(function),
         args: vec![count, budget],
         limit: 1_000_000,
         injection: None,
     });
     let layouts = hirsel_core_layout::compute(&planned.types).unwrap();
+    let target = native_target();
+    let sites = checked.sites();
+    let bindings = hirsel_core_program_tests::site_bindings(&checked, &sites, target);
     let cranelift = hirsel_cranelift::core::emit_object_for_test(
         &planned,
         &layouts,
         &hirsel_cranelift::core::Options {
-            target: "x86_64-unknown-linux-gnu",
+            target: target.triple(),
             optimize: false,
             debug_lines: false,
         },
@@ -347,18 +365,18 @@ fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
     )
     .unwrap()
     .bytes;
-    for (mode, object) in [
-        (Optimization::None, Some(cranelift)),
-        (Optimization::Speed, None),
+    for (mode, object, bindings) in [
+        (Optimization::None, Some(cranelift), bindings.as_str()),
+        (Optimization::Speed, None, ""),
     ] {
-        let reports = execute_object(&planned, &cases, "", "", mode, object);
+        let reports = execute_object(&planned, &cases, bindings, "", mode, object);
         for (case, native) in cases.iter().zip(reports) {
-            let reference = eval::run(&checked, prefix, &case.args, case.limit);
+            let reference = eval::run(&checked, case.function, &case.args, case.limit);
             assert_eq!(native.outcome, reference.outcome, "{:?}", case.args);
             let sites: Vec<_> = reference
                 .sites
                 .iter()
-                .map(|a| anchor_word(&checked.sites(), *a))
+                .map(|a| anchor_word(&sites, *a))
                 .collect();
             assert_eq!(native.sites, sites, "{:?}", case.args);
         }

@@ -81,7 +81,21 @@ impl Function<'_, '_, '_> {
         self.calls
             .c(self.object, &mut self.b, name, params, results, args)
     }
-    pub(super) fn reserve_steps(&mut self, count: Value, eligible: Value) -> Value {
+    pub(super) fn refund_reserved_steps(&mut self, count: Value) -> usize {
+        let field = memory_layout::CONTEXT_STEPS as i32;
+        let flags = MemFlagsData::trusted();
+        let before = self.b.ins().load(types::I64, flags, self.context, field);
+        let after = self.b.ins().iadd(before, count);
+        self.b.ins().store(flags, after, self.context, field);
+        0
+    }
+
+    pub(super) fn reserve_steps(
+        &mut self,
+        count: Value,
+        eligible: Value,
+        output: &mut Value,
+    ) -> usize {
         let field = memory_layout::CONTEXT_STEPS as i32;
         let flags = MemFlagsData::trusted();
         let before = self.b.ins().load(types::I64, flags, self.context, field);
@@ -92,7 +106,8 @@ impl Function<'_, '_, '_> {
         let after = self.b.ins().isub(before, count);
         let remaining = self.b.ins().select(granted, after, before);
         self.b.ins().store(flags, remaining, self.context, field);
-        granted
+        *output = granted;
+        1
     }
     fn step(&mut self, fail: Option<BlockId>) -> Result<()> {
         // Keep the counter in its existing Context word. A function-long SSA

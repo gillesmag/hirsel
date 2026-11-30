@@ -496,6 +496,7 @@ tags!(RtOp {
     124 => RunnerFencedAttempt { output, draft, indexes, input },
     125 => IngressRight,
     126 => ReserveSteps,
+    127 => RefundSteps,
 });
 
 tags!(Wait {
