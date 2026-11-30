@@ -167,8 +167,9 @@ fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[std.pa
         let i = at % SLOT_GROUP
         if group.marks[i] == mark {
             let n = decode(group.row_leaves[i]) - 1
-            if block_collection(bank, n) == collection {
-                let (_, stamp) = binding_at(bank, n)
+            let leaves = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
+            if leaves.collections[n % LEAF_GROUP] == collection {
+                let stamp = leaves.leaves[n % LEAF_GROUP].stamp_or_next
                 let slot: u64 = int.widen(group.slots[i])
                 if let Some(found) = check_slot(root, key, slot, stamp) {
                     return Some(found)
