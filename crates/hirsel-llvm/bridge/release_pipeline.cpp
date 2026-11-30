@@ -12,7 +12,6 @@
 #include "counter_range.h"
 #include "frame_bound.h"
 #include "guarded_check.h"
-#include "implied_check.h"
 #include "pass_cost.h"
 
 #include <llvm-c/Core.h>
@@ -776,68 +775,6 @@ public:
     }
 };
 
-// Nontrivial unswitching prices a loop-invariant switch at the loop body its
-// arms share, times one clone per extra successor. A pure value computed above
-// the switch and used only inside some arms counts as shared, so a seven-way
-// match over one byte stayed unswitched though each clone keeps one small arm
-// (langarena LogParser's `candidate` folds the byte's case before its match on
-// the pattern: 2.19G instructions, 1.81G once unswitched). Each such value is
-// recomputed at the head of every arm that uses it instead: the shared body is
-// then what every arm really runs, and an arm that never uses the value never
-// computes it. Values with any other user, memory access or side effect stay.
-class InvariantArmSinkPass : public OptionalPassInfoMixin<InvariantArmSinkPass> {
-public:
-    PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
-        LoopInfo &loops = analyses.getResult<LoopAnalysis>(f);
-        DominatorTree &tree = analyses.getResult<DominatorTreeAnalysis>(f);
-        bool changed = false;
-        for (BasicBlock &block : f) {
-            auto *choice = dyn_cast<SwitchInst>(block.getTerminator());
-            Loop *loop = loops.getLoopFor(&block);
-            if (!choice || !loop || !loop->isLoopInvariant(choice->getCondition())) continue;
-            SmallVector<BasicBlock *, 8> arms;
-            for (BasicBlock *arm : successors(&block))
-                if (arm->getUniquePredecessor() == &block && loop->contains(arm) &&
-                    !is_contained(arms, arm))
-                    arms.push_back(arm);
-            for (Instruction &value : make_early_inc_range(reverse(block))) {
-                if (value.isTerminator() || isa<PHINode>(value) || value.mayReadOrWriteMemory() ||
-                    value.mayHaveSideEffects() || value.use_empty())
-                    continue;
-                // The arm each use lies in, or none when a use is shared.
-                SmallVector<std::pair<Use *, BasicBlock *>, 8> uses;
-                for (Use &use : value.uses()) {
-                    auto *user = cast<Instruction>(use.getUser());
-                    BasicBlock *at = user->getParent();
-                    if (auto *phi = dyn_cast<PHINode>(user)) at = phi->getIncomingBlock(use);
-                    BasicBlock *home = nullptr;
-                    for (BasicBlock *arm : arms)
-                        if (tree.dominates(arm, at)) home = arm;
-                    if (!home) break;
-                    uses.push_back({&use, home});
-                }
-                if (uses.size() != value.getNumUses()) continue;
-                SmallDenseMap<BasicBlock *, Instruction *, 8> copies;
-                for (auto [use, home] : uses) {
-                    Instruction *&copy = copies[home];
-                    if (!copy) {
-                        copy = value.clone();
-                        copy->setName(value.getName());
-                        copy->insertBefore(home->getFirstInsertionPt());
-                    }
-                    use->set(copy);
-                }
-                value.eraseFromParent();
-                changed = true;
-            }
-        }
-        if (!changed) return PreservedAnalyses::all();
-        PreservedAnalyses kept;
-        kept.preserveSet<CFGAnalyses>();
-        return kept;
-    }
-};
-
 // A loop that keeps C running values in a stack array and updates the one its
 // counter selects modulo C, C a power of two, runs C copies of its body per
 // iteration instead (langarena Hash::SHA256 updates `hashes[at % 8]` per byte:
@@ -1097,10 +1034,6 @@ using CounterRangeReport = void (*)(void *, const char *, size_t, unsigned);
 void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirsel_llvm::SourceRemark source, void *receiver) {
     builder.registerPipelineParsingCallback(
         [report, source, receiver](StringRef name, FunctionPassManager &passes, ArrayRef<PassBuilder::PipelineElement>) {
-            if (name == "implied-check-hoist") {
-                passes.addPass(hirsel_llvm::ImpliedCheckHoistPass());
-                return true;
-            }
             if (name == "counter-range") {
                 passes.addPass(hirsel_llvm::CounterRangePass(report, source, receiver));
                 return true;
@@ -1135,10 +1068,6 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
             }
             if (name == "frame-check-hoist") {
                 passes.addPass(FrameCheckHoistPass());
-                return true;
-            }
-            if (name == "invariant-arm-sink") {
-                passes.addPass(InvariantArmSinkPass());
                 return true;
             }
             if (name != "early-vector-combine") return false;
@@ -1373,8 +1302,8 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
         "function<eager-inv;no-rerun>("
             "shared-frame-check,sroa<modify-cfg>,early-cse<memssa>,jump-threading,correlated-propagation,"
             "jump-table-to-switch,simplifycfg<switch-range-to-icmp>,instcombine<no-verify-fixpoint>,"
-            "aggressive-instcombine,libcalls-shrinkwrap,tailcallelim,frame-check-hoist,implied-check-hoist,"
-            "simplifycfg<switch-range-to-icmp>,reassociate,constraint-elimination,invariant-arm-sink,"
+            "aggressive-instcombine,libcalls-shrinkwrap,tailcallelim,frame-check-hoist,"
+            "simplifycfg<switch-range-to-icmp>,reassociate,constraint-elimination,"
             "loop-mssa(loop-instsimplify,loop-simplifycfg,licm<no-allowspeculation>,"
                       "loop-rotate,licm<allowspeculation>,priced-unswitch),"
             "simplifycfg<switch-range-to-icmp>,instcombine<no-verify-fixpoint>,counted-exit-split,bulk-copy-unroll-limit,"

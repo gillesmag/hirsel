@@ -853,14 +853,11 @@ fn emit_prepared(
             }
             // Eager and lazy objects use the same exact-metering CFG at every
             // optimization level. LLVM promotes its joins to registers at Speed.
-            let (step_loops, step_regions, step_groups) =
-                steps::batch(module, body, e.constants, neutral_functions, batch_steps);
-            e.open_contain(&step_loops, &step_regions);
-            if !step_loops.is_empty()
-                || !step_regions.is_empty()
-                || step_groups.iter().any(|g| !g.is_empty())
-            {
-                // Both loop copies define the same source values and addresses.
+            let (step_regions, step_groups) =
+                steps::batch(module, body, neutral_functions, batch_steps);
+            e.open_contain(&step_regions);
+            if !step_regions.is_empty() || step_groups.iter().any(|g| !g.is_empty()) {
+                // Both region copies define the same source values and addresses.
                 // Entry allocas give mem2reg their joins before ordinary O3 runs.
                 e.value_slots.fill(true);
                 e.address_slots.fill(true);
@@ -876,10 +873,6 @@ fn emit_prepared(
                     e.sink.alloca(Local::Address(i), &Type::Ptr, 0);
                 }
             }
-            let step_ends = step_loops
-                .iter()
-                .map(|_| e.step_window())
-                .collect::<Vec<_>>();
             let region_windows = step_regions
                 .iter()
                 .map(|_| e.step_window())
@@ -971,13 +964,6 @@ fn emit_prepared(
                 e.block(Label::block(i));
                 e.enter_block(i);
                 e.law_enter(i);
-                if let Some((number, plan)) = step_loops
-                    .iter()
-                    .enumerate()
-                    .find(|(_, p)| p.reserve == i && p.reserve != p.header)
-                {
-                    e.step_dispatch(plan, step_ends[number], number);
-                }
                 if let Some((number, plan)) =
                     step_regions.iter().enumerate().find(|(_, p)| p.header == i)
                 {
@@ -1029,21 +1015,8 @@ fn emit_prepared(
                 if !returned {
                     e.anchor = b.anchor;
                     e.debug_location = function_debug.map(|d| d.location(b.anchor));
-                    if let Some((number, plan)) = step_loops
-                        .iter()
-                        .enumerate()
-                        .find(|(_, p)| p.header == i && p.reserve == i)
-                    {
-                        e.step_dispatch(plan, step_ends[number], number);
-                    } else {
-                        e.term(i)?;
-                    }
+                    e.term(i)?;
                 }
-            }
-            for (number, plan) in step_loops.iter().enumerate() {
-                e.step_versions(plan, step_ends[number], number, |anchor| {
-                    function_debug.map(|d| d.location(anchor))
-                })?;
             }
             for (number, plan) in step_regions.iter().enumerate() {
                 e.region_version(plan, region_windows[number], number, |anchor| {

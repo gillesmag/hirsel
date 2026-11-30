@@ -28,7 +28,6 @@ fn main() -> Result<(), String> {
         &shared.join("counter_range.h"),
         &shared.join("forward_reads.h"),
         &shared.join("guarded_check.h"),
-        &shared.join("implied_check.h"),
         &shared.join("loop_version.h"),
         &shared.join("pass_cost.h"),
         &shared.join("step_tree.h"),

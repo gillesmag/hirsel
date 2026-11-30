@@ -51,16 +51,10 @@ fn visit(
     Some(cost)
 }
 
-fn plans(
-    module: &Module,
-    body: &Body,
-    neutral: &[bool],
-    counted: &[super::Loop],
-    checked: &BTreeSet<usize>,
-) -> Vec<Region> {
+fn plans(module: &Module, body: &Body, neutral: &[bool], checked: &BTreeSet<usize>) -> Vec<Region> {
     let flow = flow::Flow::new(body);
-    // Other loop headers are boundaries. A region starting at an uncounted
-    // header covers one trip and refunds before its back edge.
+    // Other loop headers are boundaries. A region starting at a loop header
+    // covers one trip and refunds before its back edge.
     let mut headers = BTreeSet::new();
     for b in 0..body.blocks.len() {
         for next in super::next(body, b).unwrap_or_default() {
@@ -88,7 +82,7 @@ fn plans(
     }
     let mut regions = Vec::new();
     for header in 0..body.blocks.len() {
-        if !allowed[header] || counted.iter().any(|p| p.header == header) {
+        if !allowed[header] {
             continue;
         }
         let mut region_allowed = allowed.clone();
@@ -225,20 +219,17 @@ impl FunctionEmitter<'_> {
 pub(in crate::core) fn batch(
     module: &Module,
     body: &Body,
-    constants: &[Option<u64>],
     neutral: &[bool],
     enabled: bool,
-) -> (Vec<Loop>, Vec<Region>, Vec<BTreeMap<usize, Group>>) {
+) -> (Vec<Region>, Vec<BTreeMap<usize, Group>>) {
     if !enabled {
         return (
-            Vec::new(),
             Vec::new(),
             body.blocks.iter().map(|_| BTreeMap::new()).collect(),
         );
     }
     let checked = hirsel_core_ir::residue::checked_loop_blocks(body);
-    let loops = super::loops(module, body, constants, neutral, &checked);
-    let regions = plans(module, body, neutral, &loops, &checked);
+    let regions = plans(module, body, neutral, &checked);
     let groups = body
         .blocks
         .iter()
@@ -251,5 +242,5 @@ pub(in crate::core) fn batch(
             }
         })
         .collect();
-    (loops, regions, groups)
+    (regions, groups)
 }

@@ -52,10 +52,6 @@ fn main() {
     );
     println!(
         "cargo:rerun-if-changed={}",
-        manifest.join("bridge/implied_check.h").display()
-    );
-    println!(
-        "cargo:rerun-if-changed={}",
         manifest.join("bridge/forward_reads.h").display()
     );
     println!(

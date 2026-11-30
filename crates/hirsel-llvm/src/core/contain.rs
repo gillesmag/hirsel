@@ -12,10 +12,10 @@ const ROOM: Local = Local::Named("hirsel.contain.room");
 const CREDIT: Local = Local::Named("hirsel.contain.credit");
 
 impl FunctionEmitter<'_> {
-    /// Plan the body's fused rows. A byte row inside a step loop or region,
-    /// which pay steps ahead and refund on the way out, starts no group: the
+    /// Plan the body's fused rows. A byte row inside a step region,
+    /// which pays steps ahead and refund on the way out, starts no group: the
     /// refund must reach the step bound current when the steps were paid.
-    pub(super) fn open_contain(&mut self, loops: &[steps::Loop], regions: &[steps::Region]) {
+    pub(super) fn open_contain(&mut self, regions: &[steps::Region]) {
         let body = self.body;
         let mut blocks = vec![0; body.insts.len()];
         for (block, row) in body.blocks.iter().enumerate() {
@@ -30,10 +30,7 @@ impl FunctionEmitter<'_> {
                 Inst::LimitExit => bounds.exits.contains(&row),
                 _ => false,
             },
-            &|row| {
-                loops.iter().any(|plan| plan.covers(blocks[row]))
-                    || regions.iter().any(|plan| plan.covers(blocks[row]))
-            },
+            &|row| regions.iter().any(|plan| plan.covers(blocks[row])),
         );
         if !self.contain.enters.is_empty() {
             self.sink.alloca(MADE, &Type::I64, 8);

@@ -5,7 +5,7 @@ LLVM_BRIDGE_FLAGS = ["-std=c++17", "-O2", "-fno-exceptions", "-fno-rtti"] + llvm
 cxx_library(
     name = "bridge",
     srcs = ["core_passes.cpp", "checked_copy.cpp", "release_pipeline.cpp", "pass_cost.cpp"],
-    headers = ["context_register.h", "frame_bound.h", "aggregate_phi.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "implied_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
+    headers = ["context_register.h", "frame_bound.h", "aggregate_phi.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],
@@ -24,12 +24,11 @@ export_file(name = "loop_version.h", mode = "reference", visibility = ["PUBLIC"]
 export_file(name = "counted_exit.h", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "counter_range.h", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "guarded_check.h", mode = "reference", visibility = ["PUBLIC"])
-export_file(name = "implied_check.h", mode = "reference", visibility = ["PUBLIC"])
 
 cxx_library(
     name = "checked-copy-static",
     srcs = ["checked_copy.cpp", "release_pipeline.cpp", "pass_cost.cpp"],
-    headers = ["context_register.h", "frame_bound.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "implied_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
+    headers = ["context_register.h", "frame_bound.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],
