@@ -41,7 +41,7 @@ mod sites;
 mod spawns;
 use crate::*;
 use hirsel_core_ids::ContentHash;
-use sites::{Calling, HeldWait, Site, sites_of};
+use sites::{Calling, Site, sites_of};
 use spawns::Spawn;
 pub(crate) use spawns::spawns;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -683,7 +683,6 @@ struct Shape {
     dest: Option<(ValueId, TypeId, u64, u64)>,
     /// The function's whole area, its own word first.
     area: u64,
-    held: HeldWait,
     sizes: Sizes,
 }
 
@@ -742,7 +741,7 @@ fn shape(
     body: &Body,
     dest: Option<TypeId>,
     sites: BTreeMap<usize, Site>,
-    callee: &dyn Fn(FuncId) -> (u64, HeldWait),
+    callee: &dyn Fn(FuncId) -> u64,
 ) -> Result<Shape, Refusal> {
     if sites.is_empty() {
         return Err(Refusal::NoSite);
@@ -882,7 +881,7 @@ fn shape(
             }
         }
     }
-    let (child, held) = sites::storage(sites.values(), callee);
+    let child = sites::child_area(sites.values(), callee);
     let mut at = round(CHILD + child, ALIGN);
     let mut sizes = Sizes {
         child,
@@ -950,7 +949,6 @@ fn shape(
         kept_at,
         dest,
         area: round(at, ALIGN),
-        held,
         sizes,
     })
 }
@@ -1142,14 +1140,8 @@ fn build(
     }
     let rec = if root {
         let size = b.konst(u64_, s.area);
-        let flag = Ty::Scalar(Scalar::U8);
-        let net = b.konst(flag, u64::from(s.held == HeldWait::Net));
-        let send = b.konst(flag, u64::from(s.held == HeldWait::Send));
         let rec = b.value(Ty::Ptr);
-        let args = PoolRange::push(
-            &mut b.n.pools.args,
-            [Arg::Value(size), Arg::Value(net), Arg::Value(send)],
-        );
+        let args = PoolRange::push(&mut b.n.pools.args, [Arg::Value(size)]);
         let results = PoolRange::push(&mut b.n.pools.values, [rec]);
         b.n.calls.push(CallSite {
             callee: Callee::Runtime(RtOp::FrameRecord),
@@ -1809,7 +1801,7 @@ fn shaped(
     body: &Body,
     dest: Option<TypeId>,
     calling: Calling<'_>,
-    callee: &dyn Fn(FuncId) -> (u64, HeldWait),
+    callee: &dyn Fn(FuncId) -> u64,
 ) -> Result<Shape, Refusal> {
     let all = sites_of(body, calling, true);
     let owned = sites_of(body, calling, false);
@@ -1912,7 +1904,7 @@ pub fn apply(module: &mut Module) -> Applied {
                     }
                     let callee = |g: FuncId| {
                         let s = &shapes[&g.index()];
-                        (s.area, s.held)
+                        s.area
                     };
                     let dest = module.signatures[module.functions[f].signature.index()].dest;
                     match shaped(module, &recipes, body, dest, calling, &callee) {
@@ -1993,7 +1985,7 @@ pub fn apply(module: &mut Module) -> Applied {
                 body.calls[indirect.index()].signature = module.functions[callee.index()].signature;
                 let layout = |g: FuncId| {
                     let s = &shapes[&g.index()];
-                    (s.area, s.held)
+                    s.area
                 };
                 let dest = module.signatures[function.signature.index()].dest;
                 let calling = Calling {

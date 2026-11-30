@@ -1,155 +1,196 @@
-//! The frame record that a returnable task keeps between parks.
-
+//! Compiler-described homes and the operation that currently pins them.
 use super::{Operation, transfer::ZeroBlock, zero_block};
+use crate::{net::OwnedNet, units_lang::SendRec};
 use hirsel_rt_kernel::Context;
+use std::{marker::PhantomData, mem::MaybeUninit, ptr};
 
-/// A task's frame record for the returnable form (DESIGN "Eager records"):
-/// one block of the task's unit heap, funded by the task's payer at zero
-/// logical charge and outside the observed retained backing, like the stack
-/// it stands in for, made at the root's first
-/// call and at a stable address until the task ends or a transfer hands it to
-/// a new root (`hirsel_core_transfer`), which gets a fresh record at its own
-/// first call. Its header holds the
-/// owned operation state; the area after it holds the represented frames the
-/// compiler lays out.
+/// The represented guest area stays at one address across calls and parks.
+/// A waiting send or socket operation owns a separate allocation only until
+/// settlement. Each allocation retains its original payer on worker migration.
 pub(super) struct FrameRecord {
+    wait: Option<Held>,
     block: ZeroBlock,
     #[cfg(debug_assertions)]
     size: usize,
 }
 
-/// The fixed prefix of a frame record. When a wait needs held state, the
-/// state follows this prefix and the represented frames follow that state.
-#[repr(C)]
-struct FrameHeader {
-    operation: std::mem::MaybeUninit<Operation>,
+struct Pinned<T> {
+    block: ZeroBlock,
+    value: PhantomData<T>,
 }
-// A waiting send fits in the room the network waits already take.
-const _: () = assert!(
-    size_of::<crate::units_lang::SendRec>() <= hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES
-        && align_of::<crate::units_lang::SendRec>() <= 8
-);
-pub(crate) const FRAME_HEADER: usize = size_of::<FrameHeader>();
-const _: () = assert!(FRAME_HEADER % 8 == 0 && align_of::<FrameHeader>() <= 8);
+
+impl<T> Pinned<T> {
+    fn new(context: &Context, value: T) -> Self {
+        const { assert!(align_of::<T>() <= 8) };
+        let base = zero_block(context, size_of::<T>());
+        // SAFETY: this fresh task-owned allocation has the size and alignment of T.
+        unsafe { base.cast::<T>().as_ptr().write(value) };
+        Self {
+            block: ZeroBlock { base },
+            value: PhantomData,
+        }
+    }
+
+    fn pointer(&self) -> *mut T {
+        self.block.base.cast::<T>().as_ptr()
+    }
+}
+
+impl<T> Drop for Pinned<T> {
+    fn drop(&mut self) {
+        // SAFETY: this sole owner initialized T before publishing the address.
+        unsafe { ptr::drop_in_place(self.pointer()) };
+    }
+}
+
+struct NetWait {
+    request: MaybeUninit<OwnedNet>,
+    operation: MaybeUninit<Operation>,
+}
+
+// The network provider owns the request between initialization and delivery.
+// Both its internal pointers and the scheduling operation borrow this allocation.
+const _: () = assert!(!std::mem::needs_drop::<OwnedNet>() && !std::mem::needs_drop::<Operation>());
+
+enum Held {
+    Send(Pinned<SendRec>),
+    Net(Pinned<NetWait>),
+}
+
 impl FrameRecord {
-    /// A record of `size` area bytes. Only the root's own resume word, the
-    /// area's first, starts zeroed: every other word is written before it is
-    /// read (a caller zeroes its callee's word before each fresh call), so
-    /// testing builds fill the rest to catch a word read before it is set.
-    fn new(context: &Context, size: usize, header_bytes: usize) -> Self {
-        let bytes = header_bytes
-            .checked_add(size.max(8))
-            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"));
+    fn new(context: &Context, size: usize) -> Self {
+        let bytes = size.max(8);
         let base = zero_block(context, bytes);
-        // SAFETY: the block holds `bytes` writable bytes, the word in bounds.
+        // SAFETY: the first aligned word is the root's initial program counter.
         unsafe {
             #[cfg(any(test, debug_assertions, feature = "testing"))]
-            std::ptr::write_bytes(base.as_ptr(), 0xA5, bytes);
-            base.as_ptr().add(header_bytes).cast::<u64>().write(0);
+            ptr::write_bytes(base.as_ptr(), 0xA5, bytes);
+            base.cast::<u64>().as_ptr().write(0);
         }
         Self {
+            wait: None,
             block: ZeroBlock { base },
             #[cfg(debug_assertions)]
             size,
         }
     }
-    /// Give the block back through the task's live context.
+
     /// # Safety
-    /// `context` is the running task's; nothing borrows the record now.
+    /// The task returned from every represented call and holds no operation.
     pub(super) unsafe fn release(self, context: &Context) {
-        // SAFETY: the record retains its plain zero-charge block until this release.
+        debug_assert!(self.wait.is_none());
         unsafe { self.block.release(context) }
     }
-    fn header(&self) -> *mut FrameHeader {
-        self.block.base.as_ptr().cast()
-    }
+
     pub(super) fn operation(&self) -> *mut Operation {
-        // SAFETY: the header is in bounds; MaybeUninit is repr(transparent).
-        unsafe { (&raw mut (*self.header()).operation).cast() }
+        let Some(Held::Net(net)) = &self.wait else {
+            unreachable!("active network wait")
+        };
+        // SAFETY: net keeps this storage pinned through the final delivery.
+        unsafe { (&raw mut (*net.pointer()).operation).cast() }
+    }
+
+    unsafe fn current() -> *mut Self {
+        let task = super::current_task();
+        // SAFETY: called only inside a represented root's running turn.
+        unsafe { (*task).frame.as_mut().expect("represented task frame") }
     }
 }
-/// The current task's frame record of `size` area bytes: made at the root's
-/// first call, and the same one at each resume, so a represented frame reads
-/// back what it stored before its task returned the stack.
+
 /// # Safety
-/// Called by a returnable root in its own task, with the same size and flags
-/// each time. `net` reserves room for either kind of held state, and `send`
-/// reserves room for a connection send. The root and the represented calls
-/// that use this record must reserve room for every kind of held state used.
+/// The active task runs the represented root. Each entry supplies its area's
+/// compiler-described size and each caller initializes its child's entry word.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_frame_record(
-    context: *mut Context,
-    size: u64,
-    net: u8,
-    send: u8,
-) -> *mut u8 {
-    let task = crate::tasks::current_task();
+pub unsafe extern "C" fn hirsel_core_frame_record(context: *mut Context, size: u64) -> *mut u8 {
+    let task = super::current_task();
     if task.is_null() {
         hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord");
     }
     let size = usize::try_from(size)
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"));
-    let held_bytes = if net != 0 {
-        hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES
-    } else if send != 0 {
-        size_of::<crate::units_lang::SendRec>()
-    } else {
-        0
-    };
-    let header_bytes = FRAME_HEADER + held_bytes.next_multiple_of(8);
-    // SAFETY: CURRENT pins the task, and only its own fiber touches the record.
-    // The same flags on each entry place the area within the same allocation.
+    // SAFETY: the task owns the represented homes until completion or transfer.
     unsafe {
-        let record = (*task)
+        let frame = (*task)
             .frame
-            .get_or_insert_with(|| FrameRecord::new(&*context, size, header_bytes));
+            .get_or_insert_with(|| FrameRecord::new(&*context, size));
         #[cfg(debug_assertions)]
-        debug_assert_eq!(record.size, size);
-        record.block.base.as_ptr().add(header_bytes)
+        debug_assert_eq!(frame.size, size);
+        frame.block.base.as_ptr()
     }
+}
+
+/// # Safety
+/// The running task owns this send and has no other unsettled operation.
+pub(crate) unsafe fn hold_send(context: &Context, send: SendRec) -> *mut SendRec {
+    unsafe {
+        let frame = FrameRecord::current();
+        debug_assert!((*frame).wait.is_none());
+        (*frame).wait = Some(Held::Send(Pinned::new(context, send)));
+        held_send()
+    }
+}
+
+/// # Safety
+/// The returning call resumes the same send it previously registered.
+pub(crate) unsafe fn held_send() -> *mut SendRec {
+    unsafe {
+        let Some(Held::Send(send)) = &(*FrameRecord::current()).wait else {
+            unreachable!("active send")
+        };
+        send.pointer()
+    }
+}
+
+/// # Safety
+/// A resumed network call owns its existing state. A fresh call has no held wait.
+pub(crate) unsafe fn held_network(context: &Context, fresh: bool) -> *mut OwnedNet {
+    unsafe {
+        let frame = FrameRecord::current();
+        if fresh {
+            debug_assert!((*frame).wait.is_none());
+            (*frame).wait = Some(Held::Net(Pinned::new(
+                context,
+                NetWait {
+                    request: MaybeUninit::uninit(),
+                    operation: MaybeUninit::uninit(),
+                },
+            )));
+        }
+        let Some(Held::Net(net)) = &(*frame).wait else {
+            unreachable!("active network wait")
+        };
+        (&raw mut (*net.pointer()).request).cast()
+    }
+}
+
+/// # Safety
+/// All provider or settlement borrows ended before releasing this pinned state.
+pub(crate) unsafe fn finish_wait() {
+    unsafe { (*FrameRecord::current()).wait = None };
 }
 
 #[test]
-fn frame_record_reserves_only_the_wait_state_its_root_needs() {
-    unsafe extern "C" fn root(context: *mut Context, out: *mut u8, input: *mut u8) -> u8 {
-        // SAFETY: the test pins both flag bytes and a u64 result through the
-        // root's lifetime. The requested area holds one u64.
+fn represented_homes_keep_their_address_and_only_live_operations_hold_storage() {
+    unsafe extern "C" fn root(context: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
+        // SAFETY: this represented root owns its pinned area for the whole test.
         unsafe {
-            let [net, send] = input.cast::<[u8; 2]>().read();
-            let area = hirsel_core_frame_record(context, 8, net, send);
-            let word = area.cast::<u64>();
-            assert_eq!(word.read(), 0);
-            word.write(42);
-            assert_eq!(hirsel_core_frame_record(context, 8, net, send), area);
-            assert_eq!(word.read(), 42);
-            let header = frame_header().unwrap().cast::<u8>();
-            out.cast::<u64>().write(area.offset_from(header) as u64);
+            let area = hirsel_core_frame_record(context, 104);
+            area.cast::<u64>().write(42);
+            let frame = (*crate::tasks::current_task()).frame.as_ref().unwrap();
+            assert_eq!(
+                area,
+                frame.block.base.as_ptr(),
+                "idle frame has only its represented homes"
+            );
+            let net = held_network(&*context, true);
+            assert_eq!(held_network(&*context, false), net);
+            assert_ne!(net.cast::<u8>(), area);
+            finish_wait();
+            assert!((*FrameRecord::current()).wait.is_none());
+            assert_eq!(hirsel_core_frame_record(context, 104), area);
+            out.cast::<u64>().write(area.cast::<u64>().read());
         }
         0
     }
-
-    let prefix = size_of::<Operation>() as u64;
-    let send = size_of::<crate::units_lang::SendRec>().next_multiple_of(8) as u64;
-    let net = hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES.next_multiple_of(8) as u64;
-    assert_eq!(crate::tasks_tests::run(root, [0u8, 0]).0, prefix);
-    assert_eq!(crate::tasks_tests::run(root, [0u8, 1]).0, prefix + send);
-    assert_eq!(crate::tasks_tests::run(root, [1u8, 0]).0, prefix + net);
-}
-
-/// The current task's frame-record header, when it runs a returnable root.
-fn frame_header() -> Option<*mut FrameHeader> {
-    let task = crate::tasks::current_task();
-    // SAFETY: CURRENT pins the task.
-    unsafe { task.as_ref()?.frame.as_ref().map(FrameRecord::header) }
-}
-/// The current task's held-wait room. Only one wait can use it at a time.
-/// # Safety
-/// The current task runs a returnable root that reserved room for `T`, either
-/// `OwnedNet` or `SendRec`. Only that task may access the state during the wait.
-pub(crate) unsafe fn held_wait<T>() -> *mut T {
-    match frame_header() {
-        // SAFETY: the reserved, 8-aligned state follows the fixed prefix.
-        Some(header) => unsafe { header.add(1).cast() },
-        None => hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"),
-    }
+    assert_eq!(crate::tasks_tests::run(root, ()).0, 42);
 }

@@ -444,7 +444,7 @@ fn returnable_receives_rearm_on_the_recorded_turn() {
     unsafe extern "C" fn transfer(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
         // SAFETY: the represented entry owns its input and transfers it once.
         unsafe {
-            hirsel_core_frame_record(context, 8, 0, 0);
+            hirsel_core_frame_record(context, 8);
             assert_eq!(
                 hirsel_core_transfer(
                     context,
@@ -464,7 +464,7 @@ fn returnable_receives_rearm_on_the_recorded_turn() {
         // SAFETY: the root keeps Run and both endpoints through the join.
         unsafe {
             let run = input.cast::<*mut Run>().read();
-            let word = hirsel_core_frame_record(context, 8, 0, 0).cast::<u64>();
+            let word = hirsel_core_frame_record(context, 8).cast::<u64>();
             while (*run).seen.len() < 2 {
                 (*run).entered = (*run).seen.len() + 1;
                 let mut item = 0u64;

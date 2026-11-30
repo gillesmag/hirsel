@@ -28,7 +28,6 @@ impl Default for SchedulerProvider {
 }
 
 pub mod channel_clock;
-pub mod held;
 pub mod layout;
 pub mod running;
 pub mod shared_receives;

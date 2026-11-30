@@ -482,7 +482,7 @@ impl RtOp {
             RtOp::FrontSession => (vec![], vec![u64_]),
             RtOp::LaunchWord => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::LaunchHandle | RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
-            RtOp::FrameRecord => (vec![V(u64_), V(u8_), V(u8_)], vec![p]),
+            RtOp::FrameRecord => (vec![V(u64_)], vec![p]),
             RtOp::Transfer { x, .. } => (vec![take(x), V(p), V(u8_)], vec![bool_]),
             RtOp::Returnable(wait) => {
                 let row = wait.row().signature();

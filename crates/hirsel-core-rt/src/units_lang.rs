@@ -489,9 +489,9 @@ unsafe fn conn_send<const REC: bool>(
         let mut local = MaybeUninit::<SendRec>::uninit();
         // The returnable form's state is in the record; the fast path that
         // never waits leaves it untouched.
-        let mut state: *mut SendRec = local.as_mut_ptr();
+        let state: *mut SendRec;
         if REC && resumed {
-            state = tasks::held_wait();
+            state = tasks::held_send();
         } else {
             tasks::before_commit_for(task);
             if wait && tasks::check_cancel_for(context, site, task) != 0 {
@@ -532,10 +532,7 @@ unsafe fn conn_send<const REC: bool>(
                 #[cfg(feature = "record")]
                 SendAdmission::ReplayEnded => return restore(failed),
             };
-            if REC {
-                state = tasks::held_wait();
-            }
-            state.write(SendRec {
+            let pending = SendRec {
                 frame: SendWait {
                     waiters: Waiters::default(),
                     settled: None,
@@ -543,7 +540,12 @@ unsafe fn conn_send<const REC: bool>(
                 id,
                 withdrawn: false,
                 sockets,
-            });
+            };
+            state = if REC {
+                tasks::hold_send(&*context, pending)
+            } else {
+                local.write(pending)
+            };
             let unit = tasks::lang_unit_for(task);
             (*unit).sends.insert(id, &raw mut (*state).frame);
             (*unit).waits += 1;
@@ -563,7 +565,10 @@ unsafe fn conn_send<const REC: bool>(
             let settled = st.frame.settled.take();
             if settled.is_some() {
                 u.waits -= 1;
-                let sockets = ptr::read(&st.sockets);
+                let sockets = st.sockets.take();
+                if REC {
+                    tasks::finish_wait();
+                }
                 #[cfg(feature = "record")]
                 let replaying = u.ctx.parking;
                 #[cfg(not(feature = "record"))]

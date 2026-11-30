@@ -43,9 +43,9 @@ pub(crate) use stop::{
 };
 mod transfer;
 use frame::FrameRecord;
-pub(crate) use frame::held_wait;
 #[cfg(test)]
-pub(crate) use frame::{FRAME_HEADER, hirsel_core_frame_record};
+pub(crate) use frame::hirsel_core_frame_record;
+pub(crate) use frame::{finish_wait, held_network, held_send, hold_send};
 use hirsel_rt_kernel::readiness::{
     Readies, Registered,
     quiescence::{Member, RunView},

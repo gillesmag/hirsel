@@ -1,7 +1,7 @@
 //! Represented calls and what they keep in the root's frame record.
 
 use super::{leaf, receive};
-use crate::{Body, Callee, FuncId, Inst, RtOp, Wait};
+use crate::{Body, Callee, FuncId, Inst, RtOp};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,14 +14,6 @@ pub(super) enum Site {
     /// they held is freed before `g` runs. In a stackful caller it
     /// is a plain call of `g`.
     Transfer(FuncId),
-}
-
-/// The largest wait state that may be held outside the stack in this record.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum HeldWait {
-    None,
-    Send,
-    Net,
 }
 
 /// Which calls of a body are sites: callees that can be represented (`ok`),
@@ -67,26 +59,15 @@ pub(super) fn sites_of(body: &Body, calling: Calling<'_>, receives: bool) -> BTr
     sites
 }
 
-/// The largest child area and held-wait state used by these sites.
-pub(super) fn storage<'a>(
+/// A tail transfer gets its own record after this one has returned.
+pub(super) fn child_area<'a>(
     sites: impl Iterator<Item = &'a Site>,
-    callee: &dyn Fn(FuncId) -> (u64, HeldWait),
-) -> (u64, HeldWait) {
-    let mut child = 8;
-    let mut held = HeldWait::None;
-    for site in sites {
-        let wait = match *site {
-            Site::Leaf(RtOp::Returnable(Wait::Host(_))) => HeldWait::Net,
-            Site::Leaf(RtOp::Returnable(Wait::ConnSend { .. })) => HeldWait::Send,
-            Site::Callee(g) => {
-                let (area, held) = callee(g);
-                child = child.max(area);
-                held
-            }
-            // A transfer target makes its own record after this one is freed.
-            Site::Leaf(_) | Site::Transfer(_) => HeldWait::None,
-        };
-        held = held.max(wait);
-    }
-    (child, held)
+    callee: &dyn Fn(FuncId) -> u64,
+) -> u64 {
+    sites
+        .filter_map(|site| match *site {
+            Site::Callee(g) => Some(callee(g)),
+            Site::Leaf(_) | Site::Transfer(_) => None,
+        })
+        .fold(8, u64::max)
 }

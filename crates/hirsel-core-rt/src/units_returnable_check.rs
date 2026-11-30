@@ -334,7 +334,7 @@ unsafe extern "C" fn client(context: *mut Context, _: *mut u8, input: *mut u8) -
         let job = &*input.cast::<Job>();
         let mut local = std::mem::MaybeUninit::<Area>::zeroed();
         let a: *mut Area = if job.returnable {
-            hirsel_core_frame_record(context, size_of::<Area>() as u64, 1, 0).cast()
+            hirsel_core_frame_record(context, size_of::<Area>() as u64).cast()
         } else {
             local.as_mut_ptr()
         };
@@ -633,7 +633,7 @@ mod receiving {
             let job = input.cast::<Job>().read();
             let mut local = std::mem::MaybeUninit::<SetupArea>::zeroed();
             let a: *mut SetupArea = if job.returnable {
-                hirsel_core_frame_record(context, size_of::<SetupArea>() as u64, 0, 0).cast()
+                hirsel_core_frame_record(context, size_of::<SetupArea>() as u64).cast()
             } else {
                 local.as_mut_ptr()
             };
@@ -670,12 +670,12 @@ mod receiving {
         let Some(area) = SETUP.lock().unwrap().take() else {
             return;
         };
-        let bytes = FRAME_HEADER + size_of::<SetupArea>();
+        let bytes = size_of::<SetupArea>();
         // SAFETY: a zero-charge block of this context's heap, freed here.
         unsafe {
             let block = zero_block(&*context, bytes);
             assert_eq!(
-                block.as_ptr() as usize + FRAME_HEADER,
+                block.as_ptr() as usize,
                 area,
                 "the scribbler did not reuse the freed setup record"
             );
@@ -690,7 +690,7 @@ mod receiving {
             let job = &*input.cast::<Job>();
             let mut local = std::mem::MaybeUninit::<Area>::zeroed();
             let a: *mut Area = if job.returnable {
-                hirsel_core_frame_record(context, size_of::<Area>() as u64, 0, 0).cast()
+                hirsel_core_frame_record(context, size_of::<Area>() as u64).cast()
             } else {
                 local.as_mut_ptr()
             };
