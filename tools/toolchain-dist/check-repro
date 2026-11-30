@@ -17,6 +17,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from fixture_dist import stage
+
 ROOT = Path(__file__).resolve().parents[2]
 CHUNK = 1024 * 1024
 # A release std is built once per target and shipped, and programs key their
@@ -193,6 +195,10 @@ def main():
         # A checkout's Buck2 state is about 18 GB; keep only the bundle.
         build(args.tag, Path(scratch) / 'checkout', args.num_threads,
               ['--output', rebuilt, '--pgo', args.pgo.resolve(), '--bolt', args.bolt.resolve()])
+        # pack-release writes the fixture pair record into the prefix before packing it.
+        commit = subprocess.check_output(['git', 'rev-parse', f'refs/tags/{args.tag}^{{commit}}'],
+                                         cwd=ROOT, text=True).strip()
+        stage(rebuilt, Path(scratch) / 'fixtures', args.tag, STD_TARGET, commit)
     equal = compare_archive(archive, rebuilt)
     with tempfile.TemporaryDirectory(prefix='hirsel-std-jobs-', dir=output) as scratch:
         equal &= check_std_jobs(rebuilt, Path(scratch))
