@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Exercise the release signer on the historical two-host publication without a release environment.
+set -euo pipefail
+umask 077
+tool=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tag=v0.4.2-pre
+for role in root delegate; do
+    openssl genpkey -algorithm ED25519 -outform DER -out "$work/$role.der"
+    openssl pkey -inform DER -in "$work/$role.der" -pubout -outform DER | tail -c 32 > "$work/$role.pub"
+done
+jq -cn --arg key "$(base64 -w0 "$work/delegate.pub")" --arg tag "$tag" \
+    '{schema:2,sequence:1,keys:[{public_key:$key,role:"record",scope:$tag}]}' > "$work/grants"
+"$tool" authorize "$work/root.der" "$work/grants" > "$work/keys"
+gh release download "$tag" -R hirsel-lang/hirsel -D "$work/assets" -p '*'
+digest=$(tools/toolchain-dist/sign-release --tag "$tag" --run 46322135618 --historical \
+    --tool "$tool" --root "$work/root.pub" --keys "$work/keys" --key "$work/delegate.der" \
+    --assets "$work/assets" --output "$work/record")
+"$tool" verify-record "$work/root.pub" "$work/keys" "$tag" "$digest" "$work/record"
