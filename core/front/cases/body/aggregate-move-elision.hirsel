@@ -1,0 +1,164 @@
+// A moved aggregate may keep its bytes where they are, but only while nothing can tell.
+// expect: accept
+// expect: run swapped() = 2010
+// expect: run reassigned_source() = 907
+// expect: run taken_and_viewed() = 3100
+// expect: run literal_matches_copy() = 1
+// expect: run through_callable() = 1043
+// expect: run rebuilt() = 5030
+// expect: run payload_then_case() = 61
+// expect: run looped() = 15
+type Big {
+    a: Inline[u64, 8]
+    b: Inline[u64, 8]
+}
+
+type Pair {
+    left: Big
+    right: Big
+}
+
+type Wrap {
+    inner: Big
+    n: u64
+}
+
+type Holder {
+    state: Option[Big]
+    n: u64
+}
+
+fn big(a: u64, b: u64) -> Big {
+    Big(a: [a; 8], b: [b; 8])
+}
+
+// The literal reads the place it is assigned to: built in that place, the
+// second field would read the first field's new bytes.
+fn swapped() -> u64 {
+    let mut x = big(10, 20)
+    x = Big(a: x.b, b: x.a)
+    x.a[0] * 100 + x.b[7]
+}
+
+// `moved` holds the old bytes of `source` after `source` is given a new value.
+fn reassigned_source() -> u64 {
+    let mut source = big(7, 1)
+    let mut moved = take source
+    moved.b[2] = 9
+    source = big(0, 0)
+    source.a[0] = moved.b[2] * 100
+    source.a[0] + moved.a[5] + source.b[1]
+}
+
+fn edit_and_read(take mine: Inline[u64, 8], theirs: Inline[u64, 8]) -> u64 {
+    let mut edited = take mine
+    edited[0] = 100
+    theirs[0] * 1000 + edited[0]
+}
+
+// A copyable value is taken from a place the same call still views.
+fn taken_and_viewed() -> u64 {
+    let both = [3u64; 8]
+    edit_and_read(both, both)
+}
+
+fn same(x: Big, y: Big) -> bool {
+    let mut i = 0u64
+    let mut equal = true
+    while i < 8 {
+        equal = equal && x.a[i] == y.a[i] && x.b[i] == y.b[i]
+        i = i + 1
+    }
+    equal
+}
+
+// A pair built from moved temporaries equals one built from fresh values.
+fn literal_matches_copy() -> u64 {
+    let mut first = big(4, 5)
+    first.a[3] = 44
+    let mut second = big(6, 7)
+    second.b[6] = 77
+    let built = Pair(left: take first, right: take second)
+    let mut want_left = big(4, 5)
+    want_left.a[3] = 44
+    let mut want_right = big(6, 7)
+    want_right.b[6] = 77
+    if same(built.left, want_left) && same(built.right, want_right) {
+        1
+    } else {
+        0
+    }
+}
+
+fn apply(mut h: Holder, body: scoped[view] fn(mut Wrap) -> u64) -> u64 {
+    let Some(take state) = replace(mut h.state, None) else {
+        fail("no state")
+    }
+    let mut w = Wrap(inner: take state, n: h.n)
+    let result = body(mut w)
+    let Wrap(inner: take done, ..) = take w
+    h.state = Some(take done)
+    result
+}
+
+// The state leaves its holder, crosses a callable inside a wrapper and returns.
+fn through_callable() -> u64 {
+    let mut h = Holder(state: Some(big(1, 2)), n: 40)
+    let got = apply(mut h, scoped fn(mut w: Wrap) -> u64 {
+        w.inner.a[4] = w.inner.a[4] + w.n
+        w.inner.b[0]
+    })
+    match h.state {
+        Some(state) => got + state.a[4] + state.a[0] * 1000,
+        None => 0,
+    }
+}
+
+fn rebuild(take x: Big) -> Big {
+    let Big(a: take a, b: take b) = take x
+    Big(a: take b, b: take a)
+}
+
+// A destructured value is rebuilt with its fields crossed.
+fn rebuilt() -> u64 {
+    let r = rebuild(big(30, 50))
+    r.a[1] * 100 + r.b[1]
+}
+
+// The payload is moved out, edited and put back; the case is read again.
+fn payload_then_case() -> u64 {
+    let mut slot = Some(big(6, 1))
+    let Some(take inner) = replace(mut slot, None) else {
+        fail("empty")
+    }
+    let empty = match slot {
+        Some(_) => 0u64,
+        None => 1u64,
+    }
+    let mut edited = take inner
+    edited.a[0] = edited.a[0] * 10
+    slot = Some(take edited)
+    match slot {
+        Some(now) => now.a[0] + empty,
+        None => 0,
+    }
+}
+
+fn step(take x: Big) -> Big {
+    let mut next = take x
+    next.a[0] = next.a[0] + next.b[0]
+    next.b[0] = next.b[0] + 1
+    next
+}
+
+// Each round moves the value through a temporary that the next round reuses.
+fn looped() -> u64 {
+    let mut current = big(0, 1)
+    let mut i = 0u64
+    while i < 5 {
+        let held = take current
+        current = step(take held)
+        i = i + 1
+    }
+    current.a[0]
+}

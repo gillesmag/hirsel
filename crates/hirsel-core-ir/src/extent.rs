@@ -18,7 +18,9 @@ mod budget;
 pub(crate) use budget::use_after_end_with_budget;
 mod input_slots;
 mod list_projection;
+mod moves;
 pub use input_slots::forward_inputs;
+pub use moves::{MOVE_BYTES, forward_moves};
 mod operands;
 pub(crate) mod projections;
 mod view_results;
@@ -301,6 +303,11 @@ enum Loans {
     /// the engine writes the item into it during the call and keeps no
     /// pointer to it after, and its result is a flag, not a place.
     Scoped,
+    /// As `Scoped`, and every loan lasts its call, an indirect one's too: a
+    /// by-address parameter's loan is its signature's (crate docs, "Loans").
+    /// A `mut` loan stays held only by a pointer result, or by a destination
+    /// its signature anchors on that parameter.
+    Typed,
 }
 
 fn escaping(
@@ -327,7 +334,7 @@ fn escaping(
                 }
                 let sig = signatures.get(site.signature.index());
                 let dest = sig.is_some_and(|g| g.dest.is_some());
-                let received = loans == Loans::Scoped
+                let received = matches!(loans, Loans::Scoped | Loans::Typed)
                     && matches!(
                         site.callee,
                         Callee::Runtime(
@@ -336,8 +343,9 @@ fn escaping(
                                 | RtOp::TryReceive { .. }
                         )
                     );
-                let lent =
-                    received || loans != Loans::Escape && matches!(site.callee, Callee::Direct(_));
+                let lent = received
+                    || loans != Loans::Escape && matches!(site.callee, Callee::Direct(_))
+                    || loans == Loans::Typed && matches!(site.callee, Callee::Indirect(_));
                 // A `mut` loan to a call with results may leave a result
                 // anchored to the place (crate docs, "Loans", Ruling 7).
                 let anchored =
@@ -354,14 +362,20 @@ fn escaping(
                     }
                     if lent && matches!(arg, Arg::Address(_)) {
                         let param = sig.and_then(|g| g.params.get(i - usize::from(dest)));
-                        let held = anchored
-                            && matches!(
-                                param,
-                                Some(Param::Address {
-                                    loan: Loan::Mut,
-                                    ..
-                                })
-                            );
+                        let held = matches!(
+                            param,
+                            Some(Param::Address {
+                                loan: Loan::Mut,
+                                ..
+                            })
+                        ) && if loans == Loans::Typed {
+                            sig.is_some_and(|g| {
+                                g.results.contains(&Ty::Ptr)
+                                    || g.anchors.contains(&((i - usize::from(dest)) as u32))
+                            })
+                        } else {
+                            anchored
+                        };
                         if !held {
                             continue;
                         }
