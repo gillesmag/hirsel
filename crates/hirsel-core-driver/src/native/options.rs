@@ -49,6 +49,8 @@ pub struct NativeOptions {
     pub cas: PathBuf,
     pub output: PathBuf,
     pub output_kind: OutputKind,
+    /// Standalone executable builds refuse entries with missing grants (R3).
+    pub require_entry_grants: bool,
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<crate::ExportSelection>,
     pub root_limit: u64,
@@ -161,6 +163,7 @@ impl NativeOptions {
             cas,
             output,
             output_kind: OutputKind::Executable,
+            require_entry_grants: false,
             module_exports: vec![],
             root_limit: hirsel_config_schema::launch::DEVELOPMENT_ROOT,
             default_place_root: None,

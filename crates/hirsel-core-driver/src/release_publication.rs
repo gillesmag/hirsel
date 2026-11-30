@@ -202,13 +202,6 @@ pub struct Publication {
     index: Option<Memos>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
     link_archives: LinkArchives,
-    /// The entry's parameters the recipe leaves ungranted, in order (R3).
-    pub(crate) ungranted: Vec<String>,
-}
-impl Publication {
-    pub fn ungranted(&self) -> &[String] {
-        &self.ungranted
-    }
 }
 
 pub(super) enum RootAnnex<'a> {
@@ -373,7 +366,6 @@ impl CheckProduct {
         values.sort_unstable_by_key(|value| value.hash);
         let foreign =
             self.release_foreign(&entry.definition, &foreign_functions, options, decl, store)?;
-        let ungranted = super::recipe_grants::ungranted(&foreign.grants, &decl.parameters);
         let launch = Launch {
             backend: match options.backend {
                 Backend::Cranelift => wire::Backend::Cranelift,
@@ -422,7 +414,6 @@ impl CheckProduct {
             index,
             addresses,
             link_archives: foreign.link_archives,
-            ungranted,
         })
     }
 

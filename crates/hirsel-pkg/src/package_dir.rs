@@ -664,9 +664,9 @@ impl crate::package_resolve::Resolution {
         };
         let program = selected_member
             .and_then(|member| {
-                let run = member.package.program.as_ref()?;
+                let grants = member.package.program.as_ref()?.grants.as_ref()?;
                 Some(
-                    grants::decode(run.grants.iter().flatten().cloned())
+                    grants::decode(grants.iter().cloned())
                         .map_err(|e| {
                             io::Error::other(format!("{}: {e}", member.manifest_path.display()))
                         })

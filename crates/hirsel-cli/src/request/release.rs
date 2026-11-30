@@ -153,25 +153,21 @@ impl Report {
     }
 }
 
-/// R3: one warning line per `main` parameter the build leaves ungranted, in
-/// parameter order. The build is still accepted.
-pub fn warn_ungranted(names: &[String]) {
-    for name in names {
-        eprintln!(
-            "hirsel: warning: grant `{name}` is not in the build's configuration; the executable will not start"
-        );
+pub(super) fn published(
+    root: hirsel_core_ids::ContentHash,
+    json: bool,
+    meter: &Meter,
+    metrics: Option<std::path::PathBuf>,
+) -> std::io::Result<()> {
+    if let Some(path) = metrics {
+        meter.write_metrics(path)?;
     }
-}
-
-pub(super) fn published(root: hirsel_core_ids::ContentHash, json: bool, meter: &Meter, metrics: Option<std::path::PathBuf>) -> std::io::Result<()> {
-    if let Some(path) = metrics { meter.write_metrics(path)?; }
     if json {
         use crate::operator_cli::finite::Envelope;
         let mut env = Envelope::read("build");
         env.contract = "execute";
         env.result = serde_json::json!({"recipe":root.to_string()});
-        env.outcome =
-            serde_json::json!({"kind":"Published","effect":"committed"});
+        env.outcome = serde_json::json!({"kind":"Published","effect":"committed"});
         env.render(true);
     } else {
         println!("{root}");

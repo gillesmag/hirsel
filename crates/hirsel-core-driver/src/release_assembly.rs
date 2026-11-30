@@ -43,6 +43,9 @@ pub(super) fn launch_options(
             "grant bindings do not match main parameters".into(),
         ));
     }
+    if options.require_entry_grants {
+        super::recipe_grants::refuse_ungranted(&recipe.launch.grants, parameters)?;
+    }
     let mut next = [0usize; GRANT_NAMES.len()];
     for (i, (binding, parameter)) in recipe.launch.grants.iter().zip(parameters).enumerate() {
         let name = &parameter.name;
@@ -227,7 +230,6 @@ impl Publication {
             index: None,
             addresses: export.addresses,
             link_archives,
-            ungranted: Vec::new(),
         }
     }
 
@@ -289,7 +291,6 @@ impl Publication {
             index: None,
             addresses: export.addresses.clone(),
             link_archives,
-            ungranted: Vec::new(),
         })
     }
 }

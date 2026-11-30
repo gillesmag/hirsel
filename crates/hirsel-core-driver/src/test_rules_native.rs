@@ -232,20 +232,6 @@ fn pure() -> Result[(), ()] { Ok(()) }
     west_server.join().unwrap();
 }
 
-/// R3's warnings in a build's stderr, one per ungranted `main` parameter.
-fn ungranted_warnings(stderr: &str) -> Vec<&str> {
-    stderr
-        .lines()
-        .filter(|line| line.starts_with("hirsel: warning: grant"))
-        .collect()
-}
-
-fn ungranted(name: &str) -> String {
-    format!(
-        "hirsel: warning: grant `{name}` is not in the build's configuration; the executable will not start"
-    )
-}
-
 const PROGRAM_GRANTED: &str = "pub fn main(out: Stdout, clock: Clock) -> Result[(), Exit] waits {\n    let _ = host.mono_ns(clock)\n    result.unwrap(stdout.write(out, \"granted\\n\"))\n    Ok(())\n}\n";
 
 /// Law A (R3): `[program]` grants and limit reach the recipe, so the built
@@ -258,7 +244,6 @@ fn program_manifest_grants_build_an_executable_that_starts() {
     law.write("app/main.hirsel", PROGRAM_GRANTED);
     let (status, stdout, stderr) = law.run(&["build", "app", "--output", "program"]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    assert_eq!(ungranted_warnings(&stderr), Vec::<&str>::new());
     let run = Command::new(law.path("program")).output().unwrap();
     assert_eq!(
         run.status.code(),
@@ -291,50 +276,75 @@ fn program_manifest_grants_refuse_command_line_grants() {
     }
 }
 
-/// Law C (R3, guard): a dependency's `[program]` is never read, so it cannot
-/// grant the program that binds it anything.
+/// R3: an ungranted entry must fail before writing an executable, including
+/// when a dependency grants the missing kinds or a stored recipe omits them.
 #[test]
-fn program_grants_of_a_dependency_are_never_applied() {
+fn program_build_refuses_each_ungranted_parameter_before_output() {
     let law = PackageLaw::new();
     law.write(
         "work/hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"app\", \"util\"])\n",
     );
-    law.manifest("work/app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"util\", Path(package: \"local/util\", major: 1, path: \"../util\", authority: []))],");
-    law.write("work/app/main.hirsel", PROGRAM_GRANTED);
+    let fields = "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"util\", Path(package: \"local/util\", major: 1, path: \"../util\", authority: []))],";
+    law.manifest(
+        "work/app",
+        "local/app",
+        "1.0.0",
+        &format!("{fields} program: Some(Program(grants: Some([Clock, Dir(\"data\")]))),"),
+    );
     law.library(
         "work/util",
         "local/util",
         "1.0.0",
         "pub fn one() -> u64 { 1u64 }\n",
-        "dependencies: [], program: Some(Program(grants: Some([Stdout, Clock]))),",
+        "dependencies: [], program: Some(Program(grants: Some([Stdout, Stderr]))),",
     );
-    let (status, stdout, stderr) = law.run(&["build", "work/app", "--output", "program"]);
-    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    assert_eq!(
-        ungranted_warnings(&stderr),
-        [ungranted("out"), ungranted("clock")]
-    );
-}
-
-/// Law D (R3): a build names every `main` parameter it leaves ungranted, in
-/// parameter order, and is still accepted. `dir` takes the manifest's one
-/// directory and `clock` its grant, so only `out` and `err` are named. Red
-/// with no warning, with the warning in kind order, or with `dirs` dropped.
-#[test]
-fn program_build_warns_for_each_ungranted_parameter_in_order() {
-    let law = PackageLaw::new();
-    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(grants: Some([Clock, Dir(\"data\")]))),");
     law.write(
-        "app/main.hirsel",
+        "work/app/main.hirsel",
         "pub fn main(err: Stderr, dir: Dir, clock: Clock, out: Stdout) -> Result[(), Exit] waits {\n    let _ = host.mono_ns(clock)\n    result.unwrap(stdout.write(out, \"x\"))\n    result.unwrap(stderr.write(err, \"x\"))\n    Ok(())\n}\n",
     );
-    let (status, stdout, stderr) = law.run(&["build", "app", "--output", "program"]);
-    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    assert_eq!(
-        ungranted_warnings(&stderr),
-        [ungranted("err"), ungranted("out")]
+    let refuse = |args: &[&str], missing: &[&str]| {
+        let (status, stdout, stderr) = law.run(args);
+        assert_eq!(status, Some(2), "{args:?}: {stdout}\n{stderr}");
+        assert!(
+            !law.path("program").exists(),
+            "{args:?} wrote an executable"
+        );
+        let names = stderr
+            .lines()
+            .filter_map(|line| line.split_once("not granted: `"))
+            .map(|(_, name)| name.trim_end_matches('`'))
+            .collect::<Vec<_>>();
+        assert_eq!(names, missing, "{args:?}: {stderr}");
+        assert!(stderr.contains("hirsel.hcfg [program]"), "{stderr}");
+        assert!(stderr.contains("--dir or --grant"), "{stderr}");
+    };
+    refuse(&["build", "work/app", "-o", "program"], &["err", "out"]);
+    let recipe = PackageLaw::pass(law.run(&["build", "work/app", "--emit", "recipe"]));
+    refuse(
+        &["build", "--recipe", recipe.trim(), "-o", "program"],
+        &["err", "out"],
     );
+
+    // Naming an entry without declaring program grants leaves the CLI in
+    // charge. An empty manifest grant list would reject the flags instead.
+    law.manifest(
+        "work/app",
+        "local/app",
+        "1.0.0",
+        &format!("{fields} program: Some(Program(function: Some(\"main\"))),"),
+    );
+    law.write("work/app/main.hirsel", PROGRAM_GRANTED);
+    refuse(
+        &["build", "work/app", "--grant", "Clock", "-o", "program"],
+        &["out"],
+    );
+    PackageLaw::pass(law.run(&[
+        "build", "work/app", "--grant", "Clock", "--grant", "Stdout", "-o", "program",
+    ]));
+    let run = Command::new(law.path("program")).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"granted\n");
 }
 
 #[test]

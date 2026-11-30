@@ -54,8 +54,7 @@ pub fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
     units
 }
 
-/// CAP-4: a grant with no matching parameter of the entry, then FFI-4's
-/// ungranted `Foreign` parameters ([`refuse_ungranted_foreign`]).
+/// CAP-4: a grant with no matching parameter of the entry.
 pub(crate) fn refuse_unmatched_grants(
     entry: &str,
     parameters: &[EntryParameter],
@@ -139,16 +138,16 @@ pub(crate) fn refuse_unmatched_grants(
             "{grant} has no matching parameter of {entry}"
         )));
     }
-    refuse_ungranted_foreign(parameters, options).map_err(NativeStop::Entry)
+    Ok(())
 }
 
 /// FFI-4: every `Foreign[I]` parameter whose interface the options do not
 /// grant, one `not granted: Foreign[D]` line each, in parameter order; the
 /// caller refuses the entry with them.
-fn refuse_ungranted_foreign(
+pub(crate) fn refuse_ungranted_foreign(
     parameters: &[EntryParameter],
     options: &NativeOptions,
-) -> Result<(), String> {
+) -> Result<(), NativeStop> {
     let mut lines: Vec<String> = Vec::new();
     for interface in parameters
         .iter()
@@ -162,7 +161,7 @@ fn refuse_ungranted_foreign(
     if lines.is_empty() {
         Ok(())
     } else {
-        Err(lines.join("\n"))
+        Err(NativeStop::Entry(lines.join("\n")))
     }
 }
 
@@ -212,13 +211,25 @@ pub(super) fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
     }
 }
 
-/// R3: the names of the entry's parameters that a recipe's grant bindings leave
-/// ungranted, in parameter order. A binding gives a parameter no values exactly
-/// when the launch would refuse it (CAP-4); `Args` is always present.
-pub(crate) fn ungranted(bindings: &[GrantBinding], parameters: &[EntryParameter]) -> Vec<String> {
-    bindings
+/// R3: an executable build must grant every entry parameter. Bindings follow
+/// parameter order. `Args` is always present (CAP-4).
+pub(super) fn refuse_ungranted(
+    bindings: &[GrantBinding],
+    parameters: &[EntryParameter],
+) -> Result<(), NativeStop> {
+    let mut lines = bindings
         .iter()
         .filter(|binding| binding.kind != GrantKind::Args && binding.values.is_empty())
-        .map(|binding| parameters[binding.ordinal as usize].name.clone())
-        .collect()
+        .map(|binding| {
+            format!(
+                "not granted: `{}`",
+                parameters[binding.ordinal as usize].name
+            )
+        })
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    lines.push("Declare grants in hirsel.hcfg [program]. If the package declares no program grants, use --dir or --grant for grants available on the command line.".into());
+    Err(NativeStop::Entry(lines.join("\n")))
 }

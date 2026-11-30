@@ -228,6 +228,7 @@ impl<'a> Plan<'a> {
             &binding.parameters,
             options,
         )?;
+        crate::native::recipe_grants::refuse_ungranted_foreign(&binding.parameters, options)?;
         let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
         let mut grant_mask = options.grant_mask;
         let parameters = binding

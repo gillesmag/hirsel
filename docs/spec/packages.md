@@ -185,6 +185,13 @@ Every package is a library and can be bound as a dependency. A program also
 has an entry. A build whose selected entry registers a Place requires a
 package manifest.
 
+An executable build with an ungranted `main` parameter exits with status 2
+before writing the output. The diagnostic names each ungranted parameter on
+its own line, in declaration order. This applies to builds from the selected
+package and to assembly from a stored recipe. Declare the grants in
+[`Program.grants`](hcfg.md#grants) in `hirsel.hcfg`, or use `--dir` and
+`--grant` when the package declares no program grants.
+
 Source visibility controls lookup. Canonical content includes internal library sources, so
 a body-only edit changes the root even when the public interface stays equal. Only `pub`
 declarations appear in the external interface and signature diff. Changing `pub` to `pkg`

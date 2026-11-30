@@ -328,15 +328,19 @@ fn bindings(
         &decl.parameters,
         options,
     )?;
+    if !options.require_entry_grants {
+        super::recipe_grants::refuse_ungranted_foreign(&decl.parameters, options)?;
+    }
     let mut next = [0usize; GRANT_NAMES.len()];
     let mut bound = Vec::new();
     for (ordinal, param) in decl.parameters.iter().enumerate() {
         if let Some(interface) = param.foreign_interface() {
+            let granted = options.foreign_grants.contains(interface);
             bound.push(GrantBinding {
                 ordinal: ordinal as u32,
                 kind: GrantKind::Foreign,
-                values: vec![interface.to_owned()],
-                archive: Some(archive(interface)?),
+                values: granted.then(|| interface.to_owned()).into_iter().collect(),
+                archive: granted.then(|| archive(interface)).transpose()?,
                 policy: None,
             });
             continue;
@@ -367,15 +371,16 @@ fn bindings(
                 }
                 None => Vec::new(),
             },
-            GrantKind::Loader => vec![
-                options
-                    .loader_pools
-                    .get(index)
-                    .ok_or_else(|| {
-                        NativeStop::Entry(format!("not granted: Loader parameter {}", param.name))
-                    })?
-                    .clone(),
-            ],
+            GrantKind::Loader => match options.loader_pools.get(index) {
+                Some(pool) => vec![pool.clone()],
+                None if options.require_entry_grants => Vec::new(),
+                None => {
+                    return Err(NativeStop::Entry(format!(
+                        "not granted: Loader parameter {}",
+                        param.name
+                    )));
+                }
+            },
             GrantKind::Dir => options
                 .directories
                 .get(index)
@@ -420,6 +425,9 @@ fn bindings(
             archive: None,
             policy,
         });
+    }
+    if options.require_entry_grants {
+        super::recipe_grants::refuse_ungranted(&bound, &decl.parameters)?;
     }
     Ok(bound)
 }

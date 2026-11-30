@@ -437,6 +437,7 @@ fn run_compiler_request(
             hirsel_core_driver::store::collect::user()?,
         );
         options.output_kind = output_kind;
+        options.require_entry_grants = output_kind == OutputKind::Executable;
         options.remote = remote.clone();
         options.backend = match recipe.launch.backend {
             RecipeBackend::Cranelift => Backend::Cranelift,
@@ -760,6 +761,8 @@ fn run_compiler_request(
                 hirsel_core_driver::store::collect::user()?,
             );
             options.output_kind = output_kind;
+            options.require_entry_grants =
+                recipe_command && !emit_recipe && output_kind == OutputKind::Executable;
             options.remote = remote.clone();
             if release {
                 options.backend = Backend::Llvm;
@@ -1022,9 +1025,6 @@ fn run_compiler_request(
                 n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
             ) {
                 Ok(publication) => {
-                    if command == "build" && !emit_recipe && output_kind == OutputKind::Executable {
-                        release::warn_ungranted(&publication.ungranted());
-                    }
                     let root = publication.root();
                     if emit_recipe {
                         release::published(root, json, &meter, metrics)?;
