@@ -5,7 +5,7 @@ use crate::{context, host_file};
 fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
     let mut files = host_file::Files::default();
     let mut context = context::new(16 << 20);
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     context.limit_enter(1 << 20).unwrap();
     let registry = &files.registry;
     let mut previous = Vec::new();

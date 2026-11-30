@@ -26,7 +26,7 @@ fn media_import_marks_follow_secret_aliases() {
         let second = slots.push(narrowed, None);
         let mut files = host_file::Files::default();
         let mut context = context::new(u64::MAX);
-        context.host_files = files.handle();
+        context.host_files = files.handle().into();
         for (slot, spent) in [(second, false), (first, true)] {
             let query = crate::host_input::SecretImport {
                 secret: &slots.entry(slot).secret,

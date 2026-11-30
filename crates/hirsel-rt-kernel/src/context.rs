@@ -57,9 +57,8 @@ pub struct Context {
     pub causes: causes::Causes,
     pub(crate) task_record: Option<block::Block>,
     pub active_resource: *mut causes::Resource,
-    /// Socket prefix of the pinned host registry. The pointer retains the
-    /// provenance of the complete registry for host-owned operations.
-    pub host_files: *mut hirsel_core_net::Sockets,
+    /// Directory for this Unit's sockets and host-owned operations.
+    pub host_files: crate::unit::files::HostFiles,
     pub step_bounds: crate::steps::Bounds,
     /// This task's unspent step account ids ([`crate::steps::Ids`]).
     pub step_ids: crate::steps::Ids,
@@ -246,7 +245,7 @@ impl Context {
             causes: causes::Causes::default(),
             task_record: None,
             active_resource: std::ptr::null_mut(),
-            host_files: std::ptr::null_mut(),
+            host_files: crate::unit::files::HostFiles::Installed(std::ptr::null_mut()),
             frame_lists: crate::frame_list::FrameLists::new(
                 execution.and_then(crate::execution::Generation::frame_charges),
             ),
@@ -274,7 +273,7 @@ impl Context {
     #[cfg(feature = "testing")]
     pub unsafe fn adopt_fixture_socket(&mut self, fd: std::os::fd::OwnedFd) -> u64 {
         unsafe {
-            (*self.host_files)
+            (*self.host_files.open())
                 .insert(fd)
                 .unwrap_or_else(|| crate::run_stop::stop_static(b"HostHandles"))
         }

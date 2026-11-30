@@ -37,12 +37,14 @@ pub(in crate::tasks) unsafe fn wait_alone(
 ) -> bool {
     crate::code::worker_park();
     loop {
+        // SAFETY: the direct ABI caller pins the registry during this wait.
+        let files = unsafe { (*context).host_files.existing() };
         if crate::units::running().is_some() {
             // mc-units-untied: the unit parks; its worker runs other units.
-            if !unsafe { (*context).host_files }.is_null() {
+            if !files.is_null() {
                 // SAFETY: the unit's own registry, pinned through this wait.
                 unsafe {
-                    let sockets = &mut (*(*context).host_files);
+                    let sockets = &mut (*files);
                     sockets
                         .poll(0, |token| readies.push(token))
                         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
@@ -60,9 +62,9 @@ pub(in crate::tasks) unsafe fn wait_alone(
             crate::units::park(deadline);
             continue;
         }
-        if !unsafe { (*context).host_files }.is_null() {
+        if !files.is_null() {
             // SAFETY: direct ABI caller pins its registry through this wait.
-            unsafe { (*(*context).host_files).poll(0, |token| readies.push(token)) }
+            unsafe { (*files).poll(0, |token| readies.push(token)) }
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
         if readies.posted.take_if_pending(token) {
@@ -78,7 +80,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                 return false;
             }
             unsafe {
-                (*(*context).host_files).poll(HostDeadline::poll_timeout(deadline), |token| {
+                (*files).poll(HostDeadline::poll_timeout(deadline), |token| {
                     readies.push(token)
                 })
             }

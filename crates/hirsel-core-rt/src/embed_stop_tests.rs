@@ -62,7 +62,7 @@ fn front_stream_is_taken_once_by_its_place() {
             if first == 0 || crate::process::hirsel_core_front_session(ctx) != 0 {
                 return 1;
             }
-            let fd = (*(*ctx).host_files).fd(first);
+            let fd = (*(*ctx).host_files.open()).fd(first);
             let mut byte = 0u8;
             u8::from(
                 libc::read(fd, (&raw mut byte).cast(), 1) != 1

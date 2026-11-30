@@ -359,14 +359,6 @@ impl Registry {
         &self.run
     }
 
-    pub(crate) fn for_unit(&self) -> Self {
-        Self {
-            owned: Default::default(),
-            run: self.run.clone(),
-            #[cfg(feature = "record")]
-            unit_grants: BTreeMap::new(),
-        }
-    }
     #[cfg(feature = "record")]
     pub(crate) fn designate_in_unit(&mut self, word: u64, provider: *const Provider, handle: u64) {
         self.unit_grants.insert(word, (provider as usize, handle));
@@ -569,7 +561,7 @@ impl Default for Files {
 /// # Safety
 /// The task is live and has an installed file registry.
 pub(crate) unsafe fn files(context: *const Context) -> *mut Files {
-    Files::from_handle(unsafe { (*context).host_files })
+    Files::from_handle(unsafe { (*context).host_files.open() })
 }
 
 /// # Safety
@@ -577,14 +569,30 @@ pub(crate) unsafe fn files(context: *const Context) -> *mut Files {
 #[unsafe(export_name = "hirsel_rt_unit_files_grants")]
 unsafe fn unit_grants(context: *const Context) -> hirsel_rt_kernel::unit::files::Grants {
     // SAFETY: by the contract; a context without files grants nothing.
-    let registry = unsafe { files(context).as_ref() }
-        .map_or_else(Registry::default, |files| files.registry.for_unit());
-    hirsel_rt_kernel::unit::files::Grants(Box::new(registry))
+    use hirsel_rt_kernel::unit::files::{Grants, HostFiles};
+    match unsafe { (*context).host_files } {
+        HostFiles::Helper(slot) => unsafe { (*slot).grants.clone() },
+        HostFiles::Installed(handle) => {
+            let run = unsafe { Files::from_handle(handle).as_ref() }
+                .map_or_else(Arc::default, |files| files.registry.run.clone());
+            Grants(run)
+        }
+    }
 }
 
 #[unsafe(export_name = "hirsel_rt_unit_files_open")]
-fn unit_open(grants: hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core_net::Sockets {
-    let registry = *grants.0.downcast::<Registry>().unwrap();
+fn unit_open(grants: &hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core_net::Sockets {
+    let run = grants
+        .0
+        .clone()
+        .downcast::<RunGrants>()
+        .expect("host file grants");
+    let registry = Registry {
+        run,
+        owned: Default::default(),
+        #[cfg(feature = "record")]
+        unit_grants: BTreeMap::new(),
+    };
     Box::into_raw(Box::new(Files::with_registry(registry))).cast()
 }
 
@@ -592,16 +600,14 @@ fn unit_open(grants: hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core_
 /// `files` came from `unit_open` and is not closed.
 #[unsafe(export_name = "hirsel_rt_unit_files_hand_over")]
 unsafe fn unit_hand_over(
-    files: *mut hirsel_core_net::Sockets,
+    grants: &hirsel_rt_kernel::unit::files::Grants,
     payer: hirsel_rt_kernel::funding::Payer,
 ) -> hirsel_rt_kernel::funding::charge::HandedOver {
-    // SAFETY: by the contract.
-    unsafe {
-        (*Files::from_handle(files))
-            .registry
-            .run_grants()
-            .hand_over(payer)
-    }
+    grants
+        .0
+        .downcast_ref::<RunGrants>()
+        .expect("host file grants")
+        .hand_over(payer)
 }
 
 /// # Safety

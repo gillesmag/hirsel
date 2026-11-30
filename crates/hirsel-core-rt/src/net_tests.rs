@@ -90,7 +90,7 @@ fn net_laws_child() {
         let run = hirsel_core_os_process_config(owner.process);
         let mut context = context::new(1 << 20);
         let mut files = Files::default();
-        context.host_files = files.handle();
+        context.host_files = files.handle().into();
         context.run = run;
         let n = hirsel_core_entry_grant(run, NET, 0);
         if law == "denied" {
@@ -159,7 +159,7 @@ fn net_narrow_retains_charge_until_run_end_and_refuses_invalid_or_capacity() {
         .registry
         .grant(provider, (&rules as *const Rules) as u64);
     let mut context = context::new(40);
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     unsafe {
         let narrow = |context: &mut Context, net, bits, first| {
             let b = hirsel_core_net_narrow_begin(context, net, 1).value;
@@ -481,7 +481,7 @@ unsafe fn connected(context: *mut Context, n: u64, family: u8) -> (u64, u64, u64
         assert_ne!(l.port, 0);
         let c = hirsel_core_host_connect(context, n, family, 0, ip, l.port, 0, 0, 0, 2);
         assert_eq!(c.error, IoError::OK);
-        let fd = (*(*context).host_files).fd(c.value);
+        let fd = (*(*context).host_files.open()).fd(c.value);
         let client_fd = std::os::fd::BorrowedFd::borrow_raw(fd)
             .try_clone_to_owned()
             .unwrap();
@@ -498,6 +498,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
         os::fd::{AsRawFd, FromRawFd},
     };
     unsafe {
+        let files = (*context).host_files.open();
         match law {
             "resolve_wait" => resolve_wait_law(context, n, clock),
             "join" => {
@@ -568,9 +569,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     // Register the adopted listener with the reactor so its
                     // release below retires a live registration. Retiring it
                     // must leave the shared socket accepting for the successor.
-                    (*(*context).host_files)
-                        .arm(listener.value, false, 1)
-                        .unwrap();
+                    (*files).arm(listener.value, false, 1).unwrap();
                     println!("\ninherited listener ready");
                     std::io::stdout().flush().unwrap();
                     std::io::stdin().read_exact(&mut [0]).unwrap();
@@ -758,7 +757,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                 for key in [c.value, s.value, s.written, listener] {
                     hirsel_core_socket_drop(context, key);
                 }
-                assert!((*(*context).host_files).is_empty());
+                assert!((*files).is_empty());
             }
             "partial_send" => {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -779,7 +778,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     ),
                     0
                 );
-                let key = (*(*context).host_files).insert(socket.into()).unwrap();
+                let key = (*files).insert(socket.into()).unwrap();
                 let split = hirsel_core_net_split(context, key, 1);
                 let mut payload = vec![0x5a; 256 * 1024];
                 let len = payload.len();
@@ -813,7 +812,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     crate::loopback::accept_from_address(&listener, socket.local_addr().unwrap())
                         .unwrap();
                 socket.set_nonblocking(true).unwrap();
-                let key = (*(*context).host_files).insert(socket.into()).unwrap();
+                let key = (*files).insert(socket.into()).unwrap();
                 let split = hirsel_core_net_split(context, key, 1);
                 peer.write_all(b"queued").unwrap();
                 // Fixture-only reset. Product sockets never configure linger.
@@ -944,8 +943,8 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     crate::loopback::accept_from_address(&listener, socket.local_addr().unwrap())
                         .unwrap();
                 socket.set_nonblocking(true).unwrap();
-                let key = (*(*context).host_files).insert(socket.into()).unwrap();
-                let sockets = &mut (*(*context).host_files);
+                let key = (*files).insert(socket.into()).unwrap();
+                let sockets = &mut (*files);
                 let mut tokens = Vec::new();
                 sockets.arm(key, false, 101).unwrap();
                 sockets.arm(key, true, 102).unwrap();
@@ -975,13 +974,13 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                 if law == "spurious_connect" {
                     let fd = sys::socket(libc::AF_INET, libc::SOCK_STREAM);
                     assert!(fd >= 0);
-                    let key = (*(*context).host_files)
+                    let key = (*files)
                         .insert(OwnedFd::from_raw_fd(fd as std::os::fd::RawFd))
                         .unwrap();
                     let mut network = NetworkRequest {
                         send_tail: ptr::null(),
                         address: Address::default(),
-                        sockets: &mut (*(*context).host_files),
+                        sockets: &mut (*files),
                         until: None,
                         backlog: 0,
                         connecting: Some(key),
@@ -1185,7 +1184,8 @@ unsafe fn scheduler_socket_law(context: *mut Context, cancel: bool) {
         let peer =
             crate::loopback::accept_from_address(&listener, socket.local_addr().unwrap()).unwrap();
         socket.set_nonblocking(true).unwrap();
-        let key = (*(*context).host_files).insert(socket.into()).unwrap();
+        let files = (*context).host_files.open();
+        let key = (*files).insert(socket.into()).unwrap();
         let halves = hirsel_core_net_split(context, key, 1);
         let mut scenario = SocketScenario {
             key: halves.value,
@@ -1262,7 +1262,7 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
     let mut files = Files::default();
     let net = files.registry.grant(provider, parent.handle());
     let mut context = context::new(1 << 20);
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     let queries = Arc::new(AtomicUsize::new(0));
     let counter = queries.clone();
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);

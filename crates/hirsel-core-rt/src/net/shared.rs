@@ -175,7 +175,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
     // SAFETY: the task pins its run, its files and the borrowed sender.
     unsafe {
         let sets = sets();
-        if sets.is_null() || (*context).host_files.is_null() {
+        if sets.is_null() || (*context).host_files.open().is_null() {
             return DENIED;
         }
         let files = host_file::files(context);

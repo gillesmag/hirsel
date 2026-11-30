@@ -57,7 +57,7 @@ pub(crate) unsafe fn take_front(context: *mut Context) -> u64 {
             return 0;
         };
         let key = stream.map_or(0, |fd| {
-            crate::os_net::adopt_socket((*context).host_files, fd)
+            crate::os_net::adopt_socket((*context).host_files.open(), fd)
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
         });
         let (provider, handle) = tape

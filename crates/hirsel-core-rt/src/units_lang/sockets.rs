@@ -17,7 +17,10 @@ pub(super) unsafe fn detach_sockets(
         let keys: Vec<_> = offsets
             .map(|offset| word(value.add(offset as usize)))
             .collect();
-        hirsel_rt_kernel::unit::files::detach((*context).host_files, &keys)
+        if keys.is_empty() {
+            return None;
+        }
+        hirsel_rt_kernel::unit::files::detach((*context).host_files.open(), &keys)
     }
 }
 
@@ -44,7 +47,7 @@ unsafe fn attach_crossing(
 ) {
     // SAFETY: the caller owns the destination and runs in its registry's unit.
     unsafe {
-        let files = (*context).host_files;
+        let files = (*context).host_files.open();
         let keys = sockets.keys(files);
         for (offset, key) in offsets.zip(keys) {
             set_word(value.add(offset as usize), key);
@@ -74,9 +77,10 @@ unsafe fn take_crossing(u: &mut LangUnit, h: &InboxH) {
         .and_then(|item| item.value().item_sockets())
     {
         // SAFETY: the inbox belongs to this unit, which owns its host files.
-        unsafe { sockets.take(h.files) };
-        if unsafe { (*h.files).active_poller().is_some() } {
-            u.socket_registry = h.files;
+        let files = unsafe { h.files.open() };
+        unsafe { sockets.take(files) };
+        if unsafe { (*files).active_poller().is_some() } {
+            u.socket_registry = files;
         }
     }
 }

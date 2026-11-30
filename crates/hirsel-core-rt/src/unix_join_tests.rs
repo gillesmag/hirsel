@@ -19,7 +19,7 @@ fn unix_stream_halves_never_rejoin() {
     let mut files = Box::new(host_file::Files::default());
     let mut f = Fixture::new();
     // SAFETY: both allocations are pinned until the fixture is dropped.
-    unsafe { (*f.context).host_files = files.handle() };
+    unsafe { (*f.context).host_files = files.handle().into() };
     f.os.unix_roots
         .insert("test".into(), File::open(f.root.path()).unwrap().into());
     let provider = f.os.provider();

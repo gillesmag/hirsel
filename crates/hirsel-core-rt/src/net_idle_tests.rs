@@ -96,7 +96,9 @@ unsafe fn short_wake_law(context: *mut Context) {
             crate::loopback::accept_from_address(&listener, socket.local_addr().unwrap()).unwrap();
         socket.set_nonblocking(true).unwrap();
         peer.set_nodelay(true).unwrap();
-        let key = (*(*context).host_files).insert(socket.into()).unwrap();
+        let key = (*(*context).host_files.open())
+            .insert(socket.into())
+            .unwrap();
         let halves = hirsel_core_net_split(context, key, 1);
         let mut scenario = ShortWakeScenario {
             key: halves.value,

@@ -19,7 +19,7 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
         let mut files = Box::new(host_file::Files::default());
         let fixture = Fixture::new();
         // SAFETY: both allocations are pinned until the fixture is dropped.
-        unsafe { (*fixture.context).host_files = files.handle() };
+        unsafe { (*fixture.context).host_files = files.handle().into() };
         (files, fixture)
     }
 

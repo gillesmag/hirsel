@@ -26,7 +26,7 @@ impl LangUnit {
         let context = tasks::current_context();
         if self.files.is_null() && !context.is_null() {
             // SAFETY: the running task pins its context.
-            self.files = unsafe { (*context).host_files };
+            self.files = unsafe { (*context).host_files.existing() };
         }
         if group.is_some_and(|group| group.replaying()) {
             self.ctx.park();
@@ -97,7 +97,7 @@ pub(crate) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
             let (flat, content) = (inbox.flat_ptr(t), t.value().cross_parts().1);
             let sockets = t.value().item_sockets();
             // SAFETY: the inbox belongs to this unit, whose thread this is.
-            let files = unsafe { (*h).files };
+            let files = unsafe { (*h).files.open() };
             Arrival::Item {
                 conn: id,
                 flat,

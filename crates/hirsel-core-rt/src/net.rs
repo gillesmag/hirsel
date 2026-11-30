@@ -225,7 +225,7 @@ impl SocketTape {
         }
         // SAFETY: cleanup owns this half/whole object and pins Files through CLOSE.
         unsafe {
-            let sockets = (*context).host_files;
+            let sockets = (*context).host_files.open();
             let mut request = Request {
                 operation: CLOSE,
                 mode: SOCKET_CLOSE | (key as u8 & 3),

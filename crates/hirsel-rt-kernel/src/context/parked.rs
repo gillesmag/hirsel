@@ -20,7 +20,7 @@ struct Custody {
     allocation_custody: u8,
     run: *const crate::process::Config,
     foreign: *const std::ffi::c_void,
-    host_files: *mut hirsel_core_net::Sockets,
+    host_files: crate::unit::files::HostFiles,
     make_heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
     root_limit: u64,
     cancel_requested: bool,

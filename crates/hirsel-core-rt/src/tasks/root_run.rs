@@ -96,7 +96,7 @@ impl RootRun {
         }
         // A helper's entry can carry sockets already registered for this unit.
         // SAFETY: the caller pins the context and its registry through the run.
-        if let Some(sockets) = unsafe { (*context).host_files.as_mut() }
+        if let Some(sockets) = unsafe { (*context).host_files.existing().as_mut() }
             && let Some(poller) = sockets.active_poller()
         {
             run.net = sockets;

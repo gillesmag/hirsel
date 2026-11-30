@@ -247,7 +247,7 @@ pub(crate) fn check() {
             case.clock = Clock::default();
             let mut context = context::new(1 << 20);
             let mut files = host_file::Files::default();
-            context.host_files = files.handle();
+            context.host_files = files.handle().into();
             causes::task_start(&mut context).unwrap();
             let mut input = &raw mut case;
             // SAFETY: pinned cooperative fixture and copy of its address.

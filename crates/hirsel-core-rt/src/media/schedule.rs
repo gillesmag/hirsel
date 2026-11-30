@@ -129,7 +129,7 @@ pub(super) fn track_as(context: &Context, charge: Charge, kind: media::Tracked) 
     // SAFETY: the caller entered with a running context.
     unsafe {
         super::run_state(
-            (*host_file::Files::from_handle(context.host_files))
+            (*host_file::Files::from_handle(context.host_files.open()))
                 .registry
                 .run_grants(),
         )

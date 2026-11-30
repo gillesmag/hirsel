@@ -1341,7 +1341,7 @@ fn operator_listener_is_private() {
         let mut files = Box::new(host_file::Files::default());
         let mut f = Fixture::new();
         // SAFETY: both allocations are pinned until the fixture is dropped.
-        unsafe { (*f.context).host_files = files.handle() };
+        unsafe { (*f.context).host_files = files.handle().into() };
         let dir = f.root.path().to_owned();
         let bound = dir.join("operator.sock");
         let _decoy = UnixListener::bind(dir.join("decoy")).unwrap();

@@ -80,7 +80,7 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
     };
     let Some(fd) = fd else { return 0 };
     // SAFETY: this worker owns the socket registry through guest return.
-    unsafe { crate::os_net::adopt_socket((*context).host_files, fd) }
+    unsafe { crate::os_net::adopt_socket((*context).host_files.open(), fd) }
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
 }
 
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn hirsel_core_launch_handle(context: *mut Context, field:
             let control = host.control.lock().unwrap().take();
             control
                 .and_then(|fd| unsafe {
-                    crate::os_net::adopt_socket((*context).host_files, fd).ok()
+                    crate::os_net::adopt_socket((*context).host_files.open(), fd).ok()
                 })
                 .unwrap_or(0)
         }
@@ -525,7 +525,7 @@ unsafe fn run_prepared_config(
         #[cfg(feature = "charge-observation")]
         let _observation = crate::peak::Run::start(&context);
         let mut files = host_file::Files::default();
-        context.host_files = files.handle();
+        context.host_files = files.handle().into();
         if let Err(capacity) = causes::task_start(&mut context) {
             diagnostic(
                 config,

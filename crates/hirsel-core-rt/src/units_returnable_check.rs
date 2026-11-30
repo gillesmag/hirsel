@@ -512,7 +512,7 @@ fn run_form(returnable: bool) -> (Vec<String>, Vec<usize>, Vec<usize>, u64) {
             origin: crate::net::TcpOrigin::Accepted,
         },
     );
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let mut input = Root {
         returnable,

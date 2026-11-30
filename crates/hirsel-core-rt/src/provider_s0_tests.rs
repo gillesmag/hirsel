@@ -354,7 +354,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
 fn run(rec: &mut Rec, lifo_choice: bool, body: unsafe fn(*mut Context, *mut Rec)) {
     let mut context = context::new(1 << 20);
     let mut files = host_file::Files::default();
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     causes::task_start(&mut context).unwrap();
     let state: *mut Rec = rec;
     let mut input = Root { rec: state, body };

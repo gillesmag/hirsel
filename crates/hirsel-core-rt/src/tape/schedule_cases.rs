@@ -240,7 +240,7 @@ fn run_case(bytes: Option<&[u8]>, chooser: u8, pending: bool, fault_case: bool) 
     }
     let mut context = context::new(1 << 20);
     let mut files = host_file::Files::default();
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     causes::task_start(&mut context).unwrap();
     let mut input: *mut Run = &mut run;
     // SAFETY: all borrowed case state is pinned for the cooperative run.
@@ -859,7 +859,7 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
     }
     let mut context = context::new(1 << 20);
     let mut files = host_file::Files::default();
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     causes::task_start(&mut context).unwrap();
     let tape = if matches!(scenario, Scenario::CancelWait) {
         let mut h = header(REVISION);

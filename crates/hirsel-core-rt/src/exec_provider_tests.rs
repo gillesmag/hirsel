@@ -93,7 +93,7 @@ fn with_exec_context(
     };
     let mut files = host_file::Files::default();
     let mut context = context::new(1 << 20);
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     context.run = &config;
     body(&mut context, &files);
 }

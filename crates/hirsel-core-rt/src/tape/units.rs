@@ -467,7 +467,7 @@ pub(crate) unsafe fn send_item(
     sockets: Option<&CrossingSockets>,
 ) -> Option<Result<(u64, Vec<u8>), &'static str>> {
     // SAFETY: by the contract.
-    let grants = unsafe { item_grants(context, (*context).host_files, conn, item, None) };
+    let grants = unsafe { item_grants(context, (*context).host_files.open(), conn, item, None) };
     let grants = &grants[..];
     noting(group, |live| {
         let Some(&ordinal) = live.takes.clients.get(&client) else {

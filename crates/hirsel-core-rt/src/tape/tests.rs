@@ -1836,7 +1836,7 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
             let mut context = context::new(1 << 20);
             files.net_tape = Some(SocketTape::new(provider, key));
             let grant = files.registry.grant(provider, key);
-            context.host_files = files.handle();
+            context.host_files = files.handle().into();
             let spawned = hirsel_core_exec_spawn(
                 &mut context,
                 grant,

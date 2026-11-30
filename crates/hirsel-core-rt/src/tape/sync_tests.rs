@@ -295,7 +295,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     let bare = |mode: Mode, host: Provider, wd: u64| -> Vec<Ob> {
         let mut context = context::new(1 << 20);
         let mut files = host_file::Files::default();
-        context.host_files = files.handle();
+        context.host_files = files.handle().into();
         hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
         TASK.set(&mut context);
         // SAFETY: the tape's store is the OS provider's store grant.

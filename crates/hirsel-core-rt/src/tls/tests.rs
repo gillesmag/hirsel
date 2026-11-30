@@ -73,7 +73,7 @@ impl Run {
             // Initialize the per-run reactor before measuring descriptor counts.
             files.sockets.poller().unwrap();
             let mut context = Box::new(context::new(1 << 20));
-            context.host_files = files.handle();
+            context.host_files = files.handle().into();
             context.run = run;
             Self {
                 os: os.process,

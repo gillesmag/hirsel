@@ -106,6 +106,7 @@ pub(crate) struct LangUnit {
     /// The run's root task, cancelled by a cancel arrival (helpers).
     pub(crate) root: *mut tasks::Task,
     helper: Option<Arc<HelperShared>>,
+    helper_files: Option<hirsel_rt_kernel::unit::files::UnitFiles>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
     tape: Option<hirsel_rt_kernel::recording::group::Group>,
@@ -164,6 +165,7 @@ impl LangUnit {
             waits: 0,
             root: ptr::null_mut(),
             helper,
+            helper_files: None,
             #[cfg(feature = "record")]
             tape: None,
             #[cfg(feature = "record")]
@@ -278,7 +280,7 @@ unsafe fn unit() -> &'static mut LangUnit {
 // ---------------------------------------------------------------------------
 
 pub struct InboxH {
-    files: *mut hirsel_core_net::Sockets,
+    files: hirsel_rt_kernel::unit::files::HostFiles,
     inbox: Inbox,
     waiters: Waiters,
     owners: Vec<[u64; 4]>,

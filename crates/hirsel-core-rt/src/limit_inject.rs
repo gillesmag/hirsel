@@ -30,9 +30,10 @@ extern "C" fn hirsel_core_test_sweep_room() -> u64 {
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
-    let registry = host_file::Files::from_handle(running_context().host_files);
-    // SAFETY: the run pins its shared file registry across every live task.
-    unsafe { (*registry).registry.owned_count() as u64 }
+    // SAFETY: the fixture owns the active Unit's turn and registry slot.
+    let files = unsafe { running_context().host_files.existing() };
+    unsafe { host_file::Files::from_handle(files).as_ref() }
+        .map_or(0, |files| files.registry.owned_count() as u64)
 }
 
 /// Count one emitted admission and consult the deterministic test injector.

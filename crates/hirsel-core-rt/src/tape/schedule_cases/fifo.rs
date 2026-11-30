@@ -308,7 +308,7 @@ unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut 
             if case.live {
                 let (ours, theirs) = UnixStream::pair().unwrap();
                 peers.push(theirs);
-                let key = (*(*context).host_files)
+                let key = (*(*context).host_files.open())
                     .insert(OwnedFd::from(ours))
                     .unwrap();
                 let split = hirsel_core_net_split(context, key, 0);
@@ -383,7 +383,7 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<(u64, Vec<
     let mut input = &raw mut case;
     let mut files = host_file::Files::default();
     let mut context = context::new(1 << 20);
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     causes::task_start(&mut context).unwrap();
     // SAFETY: all state stays pinned and the root has no result storage.
     unsafe {

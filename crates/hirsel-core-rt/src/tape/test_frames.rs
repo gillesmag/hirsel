@@ -41,7 +41,7 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt
     }
     let mut context = context::new(1 << 20);
     let mut files = host_file::Files::default();
-    context.host_files = files.handle();
+    context.host_files = files.handle().into();
     hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let mut body: Body<'_> = body;
     let mut input: *mut Body<'_> = &mut body;

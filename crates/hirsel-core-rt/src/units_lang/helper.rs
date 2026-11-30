@@ -6,7 +6,6 @@ use super::*;
 pub(crate) struct Helper {
     _pins: Vec<hirsel_rt_kernel::code::CodePin>,
     parked: Option<hirsel_rt_kernel::ParkedContext>,
-    files: *mut hirsel_core_net::Sockets,
     lu: Box<LangUnit>,
     run: Box<tasks::RootRun>,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
@@ -177,9 +176,12 @@ fn helper_begin(
         let grant = crate::steps::install_grant(&mut context, steps);
         context.run = run;
         context.foreign = foreign;
-        let files = hirsel_rt_kernel::unit::files::open(registry);
+        let mut lu = LangUnit::new(hctx, Some(shared));
+        lu.helper_files = Some(hirsel_rt_kernel::unit::files::UnitFiles::new(registry));
+        let files =
+            hirsel_rt_kernel::unit::files::HostFiles::Helper(lu.helper_files.as_ref().unwrap());
         #[cfg(feature = "record")]
-        tape.iter().for_each(|tape| tape.bind_files(files));
+        tape.iter().for_each(|tape| tape.bind_files(files.open()));
         context.host_files = files;
         if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
@@ -200,10 +202,9 @@ fn helper_begin(
             &xo,
         );
         drop(data);
-        let mut lu = LangUnit::new(hctx, Some(shared));
         #[cfg(feature = "record")]
         {
-            lu.files = files;
+            lu.files = files.existing();
             lu.set_tape(tape_group(&tape));
         }
         let mut result = vec![0u8; layout.result.bytes.max(terms.result.bytes as usize)];
@@ -228,7 +229,7 @@ fn helper_begin(
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                hirsel_rt_kernel::unit::files::close(files, &mut context);
+                lu.helper_files.as_ref().unwrap().close(&mut context);
                 return None;
             }
         };
@@ -236,7 +237,6 @@ fn helper_begin(
             Box::new(Helper {
                 _pins: pins,
                 parked: None,
-                files,
                 lu,
                 run,
                 grant,
@@ -253,7 +253,6 @@ fn helper_end(helper: Helper, mut context: Context) {
     let Helper {
         _pins,
         parked: _,
-        files,
         mut lu,
         run,
         grant,
@@ -274,7 +273,7 @@ fn helper_end(helper: Helper, mut context: Context) {
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                hirsel_rt_kernel::unit::files::close(files, &mut context);
+                lu.helper_files.as_ref().unwrap().close(&mut context);
                 return;
             }
         };
@@ -292,7 +291,10 @@ fn helper_end(helper: Helper, mut context: Context) {
             .chain(kept.homed.drain())
             .collect();
         let payer = context.current.payer();
-        let charges = hirsel_rt_kernel::unit::files::hand_over(files, payer);
+        let charges = hirsel_rt_kernel::unit::files::hand_over(
+            &lu.helper_files.as_ref().unwrap().grants,
+            payer,
+        );
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
         let rb = terms.result.bytes;
         let ro = &terms.result.owners;
@@ -343,7 +345,7 @@ fn helper_end(helper: Helper, mut context: Context) {
             ret.set_item(data, sockets);
             free_owners(None, result.as_ptr(), &rl);
         }
-        hirsel_rt_kernel::unit::files::close(files, &mut context);
+        lu.helper_files.as_ref().unwrap().close(&mut context);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.
