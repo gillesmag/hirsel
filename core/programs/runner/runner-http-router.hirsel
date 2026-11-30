@@ -412,8 +412,7 @@ fn http_binding_error(req: std.http.Request, stream: bool, take problem: HttpBin
     policy: operator.HttpPolicy) -> Result[std.http.Response, std.http.HandlerError] {
     match take problem {
         BindingRefused(why) => http_binding_reply(req, stream, why, policy),
-        BindMintFailed(OutOfBytes(_)) => http_reply(503u16, "", false, Some(policy.binding_retry_s),
-            false),
+        BindMintFailed(OutOfBytes(_)) => http_bind_retry_reply(policy),
         BindMintFailed(fault) => http_fault(fault, false),
         _ => http_reply(503u16, "", false, Some(policy.refusal_retry_s), false),
     }

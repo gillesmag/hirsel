@@ -759,6 +759,7 @@ type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller,
     BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits])
 
 pub type BindRefusal: codec + send = Rejected | Unavailable | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
 
 pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
     if actual > SUBJECT_MAX {

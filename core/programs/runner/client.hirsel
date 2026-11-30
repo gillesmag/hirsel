@@ -1,9 +1,9 @@
-pub type WorkerBudget: key + send {
+pub type WorkerBudget: codec + key + send {
     tasks: u64,
     byte_count: u64,
 }
 
-pub type WorkerShortage: key + send {
+pub type WorkerShortage: codec + key + send {
     needed: WorkerBudget,
     available: WorkerBudget,
 }

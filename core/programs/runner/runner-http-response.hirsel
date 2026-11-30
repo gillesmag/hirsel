@@ -16,11 +16,17 @@ fn http_reply(status: u16, take body: String, close: bool, retry: Option[u64], r
     Ok(take response)
 }
 
+fn http_bind_retry_reply(policy: operator.HttpPolicy) -> Result[std.http.Response,
+    std.http.HandlerError] {
+    http_reply(503u16, "", false, Some(policy.binding_retry_s), false)
+}
+
 fn http_bind_refusal(why: BindRefusal, policy: operator.HttpPolicy) -> Result[std.http.Response,
     std.http.HandlerError] {
     match why {
         Rejected => http_reply(401u16, "", false, None, false),
-        Unavailable => http_reply(503u16, "", false, Some(policy.binding_retry_s), false),
+        Unavailable => http_bind_retry_reply(policy),
+        Underfunded(_) => http_bind_retry_reply(policy),
         SubjectTooLong(limit, actual) => {
             let mut body = string.from("{\"refused\":\"subject_too_long\",\"limit\":")
             string.push_u64(mut body, limit)

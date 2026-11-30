@@ -100,6 +100,9 @@ fn http_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
 }
 
 fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+    if credential == b"underfunded" {
+        return runner_calls.short_worker_binding((), credential)
+    }
     if credential == b"unavailable" {
         return Error(Unavailable)
     }
@@ -490,7 +493,7 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
 }
 
 type HttpLawCase: key + send = RawParity | RawRefusals | GeneratedParity | BindCodes
-    | SubjectLengths
+    | SubjectLengths | WorkerShortageBinding
 
 type HttpLawDrive: send {
     head: Sender[HeadInput],
@@ -511,7 +514,8 @@ fn http_law_drive(take d: HttpLawDrive) waits {
         arg_max: HTTP_LAW_ARG_MAX)))
     let (take listener, addr) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let generated = d.case == GeneratedParity || d.case == BindCodes || d.case == SubjectLengths
+    let generated = d.case == GeneratedParity || d.case == BindCodes || d.case == SubjectLengths ||
+        d.case == WorkerShortageBinding
     let (take intake, take _owner): (HttpLawIntake, Option[LocalHttpFront]) = if generated {
         let (take http_front, take owner) = http_law_front(take listener, d.tasks, d.clock,
             http_law_config())
@@ -523,7 +527,7 @@ fn http_law_drive(take d: HttpLawDrive) waits {
         claim_mint: d.case == SubjectLengths, clock: d.clock, random: d.random, tasks: d.tasks)
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
-    if d.case == BindCodes {
+    if d.case == BindCodes || d.case == WorkerShortageBinding {
         // Each refusal case opens and closes its own socket.
         http_law_binding_codes(d, addr, keys)
     } else if d.case == SubjectLengths {
@@ -536,6 +540,7 @@ fn http_law_drive(take d: HttpLawDrive) waits {
             RawRefusals => http_law_refusals(d, addr, socket, keys),
             GeneratedParity => http_law_lexical(d, addr, socket),
             BindCodes => (),
+            WorkerShortageBinding => (),
             SubjectLengths => (),
         }
         let _ = wire_client.close(take socket)
@@ -644,23 +649,32 @@ fn http_law_parity(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits 
     }
 }
 
+fn http_law_binding_refusal(d: HttpLawDrive, address: Addr, keys: List[Bytes], credential: Bytes,
+    close_code: u16, status: u16, retry_after: Option[u64]) waits {
+    match http_law_socket(d, keys, std.http.copy_bytes(credential)) {
+        Error(Transport(Protocol(code))) if code == close_code => (),
+        _ => fail("L67 the Hello got the wrong binding close code"),
+    }
+    let reply = http_law_post(d.net, d.clock, address, "/generated", credential, http_law_stream(
+        d.birth, 7u32), 0u64, b"{\"request\":\"Unit\"}", 1000u32)
+    if reply.status != status || reply.retry_after != retry_after || reply.committed ||
+        reply.replayed {
+        fail("L67 the HTTP bind refusal got the wrong status or headers")
+    }
+}
+
 // L67's transport cases use an application-selected refusal before any call is admitted.
 fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) waits {
-    let refusals =[
-        (b"unavailable", 1013u16, 503u16, Some(5u64)),
-        (b"rejected", 1008u16, 401u16, (None : Option[u64])),
-        (b"expired", 1008u16, 401u16, (None : Option[u64])),
-    ]
-    for (credential, close_code, status, retry_after) in refusals {
-        match http_law_socket(d, keys, std.http.copy_bytes(credential)) {
-            Error(Transport(Protocol(code))) if code == close_code => (),
-            _ => fail("L67 the Hello got the wrong binding close code"),
-        }
-        let reply = http_law_post(d.net, d.clock, address, "/generated", credential,
-            http_law_stream(d.birth, 7u32), 0u64, b"{\"request\":\"Unit\"}", 1000u32)
-        if reply.status != status || reply.retry_after != retry_after || reply.committed ||
-            reply.replayed {
-            fail("L67 the HTTP bind refusal got the wrong status or headers")
+    if d.case == WorkerShortageBinding {
+        http_law_binding_refusal(d, address, keys, b"underfunded", 1013u16, 503u16, Some(5u64))
+    } else {
+        let refusals =[
+            (b"unavailable", 1013u16, 503u16, Some(5u64)),
+            (b"rejected", 1008u16, 401u16, (None : Option[u64])),
+            (b"expired", 1008u16, 401u16, (None : Option[u64])),
+        ]
+        for (credential, close_code, status, retry_after) in refusals {
+            http_law_binding_refusal(d, address, keys, credential, close_code, status, retry_after)
         }
     }
     let accepted = http_law_post(d.net, d.clock, address, "/generated", http_law_credential(),
@@ -924,6 +938,13 @@ pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
         n) && match http_law_run(c, r, tasks, n, BindCodes) {
         Ok(()) => true,
         Error(()) => false
+    }
+}
+
+pub fn law_bind_worker_transport(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+    match http_law_run(c, r, tasks, n, WorkerShortageBinding) {
+        Ok(()) => true,
+        Error(()) => false,
     }
 }
 

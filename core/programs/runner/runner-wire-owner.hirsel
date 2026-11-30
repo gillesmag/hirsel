@@ -850,17 +850,18 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], po
     WireAllocation[C]], take result: Result[Caller, BindRefusal]) -> Option[Box[Service[C]]] waits {
     let caller = match take result {
         Ok(take caller) => take caller,
-        Error(SubjectTooLong(limit, actual)) => {
-            st.hello_refusal = Some((limit, actual))
-            st.closing = true
-            return Some(take held)
-        },
-        Error(Rejected) => {
-            wire_owner_refuse(mut st, 1008u16)
-            return Some(take held)
-        },
-        Error(Unavailable) => {
-            wire_owner_refuse(mut st, 1013u16)
+        Error(why) => {
+            let code = match why {
+                SubjectTooLong(limit, actual) => {
+                    st.hello_refusal = Some((limit, actual))
+                    st.closing = true
+                    return Some(take held)
+                },
+                Rejected => 1008u16,
+                Unavailable => 1013u16,
+                Underfunded(_) => 1013u16,
+            }
+            wire_owner_refuse(mut st, code)
             return Some(take held)
         },
     }
