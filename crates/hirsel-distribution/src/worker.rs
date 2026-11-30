@@ -7,7 +7,7 @@
 use crate::{
     Applied, ArchiveLimits, Change, Channel, Code, Digest, Effect, Failure, Hooks, Locked,
     PathPolicy, Plan, Receipt, ReleaseSource, Request, Result, Status, Tag, display_path, fsx,
-    install::shell_quote,
+    install::{check_fresh_path, shell_quote},
     release::checksum,
     transaction::{
         Bootstrap, Recovery,
@@ -49,6 +49,7 @@ struct Prepared {
     asset: String,
     sha256: Digest,
     path: PathPolicy,
+    default_fresh: bool,
     expect: Option<Receipt>,
     legacy: Option<PreparedLegacy>,
 }
@@ -270,6 +271,10 @@ fn prepare_selection(
     active: Option<crate::Active>,
     legacy: Option<&Legacy>,
 ) -> Result<i32> {
+    let default_fresh = options.prefix.is_none() && active.is_none() && legacy.is_none();
+    if default_fresh {
+        check_fresh_path(prefix, HOST)?;
+    }
     let source = source(options)?;
     let mut plan = source.resolve(channel, HOST)?;
     if let Some(legacy) = legacy {
@@ -387,6 +392,7 @@ fn prepare_selection(
         asset: plan.asset.clone(),
         sha256: plan.sha256,
         path,
+        default_fresh,
         expect: active.map(|active| active.receipt),
         legacy,
     };
@@ -517,6 +523,9 @@ fn apply_prepared(dir: &Path, prepared: &Prepared, hooks: &dyn Hooks) -> Result<
         }
         (locked, Some(receipt))
     } else {
+        if prepared.default_fresh && prepared.expect.is_none() {
+            check_fresh_path(&prepared.prefix, HOST)?;
+        }
         let locked = Locked::open(&prepared.prefix, HOST, prepared.expect.is_none())?
             .ok_or_else(|| Failure::new(Code::StaleInstall, "the installation disappeared"))?;
         (locked, None)

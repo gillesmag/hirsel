@@ -1,10 +1,11 @@
 mod managers;
 
 use crate::{Code, Digest, Failure, Result, Tag};
-use rustix::fs::{Mode, OFlags, open};
+use rustix::fs::{Access, AtFlags, CWD, Mode, OFlags, accessat, open};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
+    env,
     ffi::OsStr,
     fs::{self, File, Metadata},
     io::{self, Read},
@@ -135,7 +136,20 @@ impl Install {
         if let Some(manager) = managers::classify(identity.executable, query_managers) {
             return Self { commit, ..manager };
         }
-        match standalone(identity, build.is_some()) {
+        let ownership = if identity.registered_root.is_some()
+            && identity.registered_root == identity.executable.parent()
+        {
+            standalone(
+                identity.executable,
+                identity.executable_metadata,
+                identity.version,
+                identity.target,
+                build.is_some(),
+            )
+        } else {
+            Err("executable, registration and generation disagree".into())
+        };
+        match ownership {
             Ok(mut install) => {
                 install.commit = commit;
                 install
@@ -245,6 +259,46 @@ impl Active {
     }
 }
 
+/// Check the first executable Hirsel on the invoking PATH without running it.
+pub(crate) fn check_fresh_path(prefix: &Path, target: &str) -> Result<()> {
+    let selected = env::var_os("PATH").and_then(|path| {
+        env::split_paths(&path).find_map(|directory| {
+            let candidate = directory.join("hirsel");
+            accessat(CWD, &candidate, Access::EXEC_OK, AtFlags::EACCESS).ok()?;
+            let executable = candidate.canonicalize().ok()?;
+            let metadata = executable.metadata().ok()?;
+            metadata.is_file().then_some((executable, metadata))
+        })
+    });
+    let Some((executable, metadata)) = selected else {
+        return Ok(());
+    };
+    if executable.starts_with(prefix) {
+        return Ok(());
+    }
+    if let Some(manager) = managers::classify(&executable, false) {
+        return manager.refusal.map_or(Ok(()), Err);
+    }
+    let directory = executable
+        .parent()
+        .expect("resolved executable has a parent");
+    let label = directory
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    match standalone(
+        &executable,
+        &metadata,
+        label,
+        target,
+        build_record(directory).is_some(),
+    ) {
+        Ok(install) if install.method == Method::Standalone => Ok(()),
+        Ok(install) => install.refusal.map_or(Ok(()), Err),
+        Err(reason) => Err(unknown(&executable, reason)),
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct BuildRecord {
     pub(crate) commit: String,
@@ -258,11 +312,13 @@ fn build_record(root: &Path) -> Option<BuildRecord> {
 }
 
 fn standalone(
-    identity: &Identity<'_>,
+    executable: &Path,
+    executable_metadata: &Metadata,
+    version: &str,
+    target: &str,
     recognized_build: bool,
 ) -> std::result::Result<Install, String> {
-    let directory = identity
-        .executable
+    let directory = executable
         .parent()
         .ok_or("executable has no toolchain directory")?;
     let versions = directory
@@ -270,12 +326,10 @@ fn standalone(
         .filter(|path| path.file_name() == Some(OsStr::new("versions")))
         .ok_or("executable is outside an installer generation")?;
     let prefix = versions.parent().ok_or("missing install prefix")?;
-    let label = identity
-        .version
+    let label = version
         .parse::<Tag>()
         .map_err(|_| "invalid installed version")?;
-    if identity.executable.file_name() != Some(OsStr::new("hirsel"))
-        || identity.registered_root != Some(directory)
+    if executable.file_name() != Some(OsStr::new("hirsel"))
         || directory.file_name().and_then(OsStr::to_str)
             != Some(label.version().to_string().as_str())
     {
@@ -287,8 +341,8 @@ fn standalone(
     for path in [prefix, versions, directory, &prefix.join("bin")] {
         owned(path, true)?;
     }
-    let image = owned(identity.executable, false)?;
-    if !same_inode(&image, identity.executable_metadata) {
+    let image = owned(executable, false)?;
+    if !same_inode(&image, executable_metadata) {
         return Err("running executable was replaced".into());
     }
     let public = prefix.join("bin/hirsel");
@@ -340,13 +394,7 @@ fn standalone(
     if owner.v != 1 || !valid_hex(&owner.install_id, 32) {
         return Err("invalid installer owner record".into());
     }
-    validate_receipt(
-        &receipt,
-        &owner.install_id,
-        prefix,
-        identity.version,
-        identity.target,
-    )?;
+    validate_receipt(&receipt, &owner.install_id, prefix, version, target)?;
     if !active {
         let active_receipt: Receipt = read_owned(&active_root.join(RECEIPT))?;
         validate_receipt(
@@ -354,7 +402,7 @@ fn standalone(
             &owner.install_id,
             prefix,
             &active_label.version().to_string(),
-            identity.target,
+            target,
         )?;
     }
     let refusal = (!active).then(|| Failure {

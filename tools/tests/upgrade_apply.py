@@ -93,7 +93,8 @@ class Fixture:
         directory = self.work / f"plan-{self.serial}"
         directory.mkdir(mode=0o700)
         base = base or self.release(version)
-        output = self.call("prepare", "--dir", directory, "--prefix", prefix, "--version", version,
+        destination = ("--prefix", prefix) if prefix is not None else ()
+        output = self.call("prepare", "--dir", directory, *destination, "--version", version,
                            "--asset-base", f"file://{base}", *flags, home=home, **env)
         return directory, output
 
@@ -596,6 +597,49 @@ def prune_laws(fx, home):
     assert result.returncode == 1 and b"archive checksum changed" in result.stderr, result
 
 
+def fresh_path_laws(fx):
+    home = fx.root / "PATH ownership home"
+    home.mkdir()
+    keg = fx.root / "brew root/Cellar/hirsel-tools/1.2.3_1"
+    executable = keg / "bin/hirsel"
+    executable.parent.mkdir(parents=True)
+    ran = fx.root / "external Hirsel ran"
+    executable.write_text('#!/bin/sh\n: > "$HIRSEL_TEST_EXTERNAL_RAN"\n')
+    executable.chmod(0o755)
+    (keg / "INSTALL_RECEIPT.json").write_text(json.dumps(dict(source=dict(
+        path="/custom/tap/Formula/hirsel-tools.rb", tap="fixture/tools",
+        versions=dict(stable="1.2.3"),
+    ))))
+    public = fx.root / "brew bin"
+    public.mkdir()
+    (public / "hirsel").symlink_to(executable)
+    env = dict(PATH=str(public), HIRSEL_TEST_EXTERNAL_RAN=str(ran))
+    diagnostic = (
+        f"hirsel-install: ExternallyManaged: Homebrew formula fixture/tools/hirsel-tools owns {executable}\n"
+        "next brew upgrade fixture/tools/hirsel-tools\n"
+    )
+
+    def refused(result):
+        assert result.returncode == 1 and not result.stdout, result
+        assert result.stderr.decode() == diagnostic, result
+        assert not list(home.iterdir()) and not ran.exists()
+
+    directory, checked = fx.prepare(None, A, "--check", home=home, base=fx.root / "missing release", **env)
+    refused(checked)
+    assert not list(directory.iterdir())
+
+    directory, prepared = fx.prepare(None, A, home=home, PATH=str(fx.root / "empty PATH"))
+    assert prepared.returncode == 0 and (directory / "ready").is_file(), prepared
+    refused(fx.call("apply", "--dir", directory, home=home, **env))
+
+    separate = fx.root / "explicit separate prefix"
+    fx.install(separate, A, "--no-modify-path", home=home, **env)
+    assert public_version(separate) == A and not ran.exists() and not list(home.iterdir())
+    _, checked = fx.prepare(None, A, "--check", home=home, PATH=f"{separate}/bin:{public}")
+    assert checked.returncode == 1 and not checked.stderr, checked
+    assert checked.stdout.decode() == f"Hirsel {A} is available to install.\n", checked
+
+
 def ownership_laws(fx, prefix, home):
     """Foreign files, moved and unowned prefixes, uninstall/apply and PATH policies."""
     other = fx.root / "user's files"
@@ -684,6 +728,7 @@ def main():
         fault_laws(fx)
         legacy_laws(fx)
         prune_laws(fx, worker_home)
+        fresh_path_laws(fx)
         ownership_laws(fx, prefix, worker_home)
         shutil.rmtree(root / "work")
     print("upgrade apply laws passed")
