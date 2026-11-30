@@ -33,6 +33,8 @@ pub mod sym {
     pub const CROSS: Symbol = Symbol(120);
     pub const PKG: Symbol = Symbol(122);
     pub const COLD: Symbol = Symbol(121);
+    pub const NOALLOC: Symbol = Symbol(123);
+    pub const NOALLOC_DROP: Symbol = Symbol(124);
     pub const FN: Symbol = Symbol(1);
     pub const LET: Symbol = Symbol(2);
     pub const MUT: Symbol = Symbol(3);
@@ -295,7 +297,18 @@ impl Default for Symbols {
         strings.push(Arc::from("codec"));
         strings.extend(
             [
-                "via", "to", "from", "removed", "steps", "Simd", "inert", "cross", "cold", "pkg",
+                "via",
+                "to",
+                "from",
+                "removed",
+                "steps",
+                "Simd",
+                "inert",
+                "cross",
+                "cold",
+                "pkg",
+                "noalloc",
+                "noalloc_drop",
             ]
             .map(Arc::from),
         );
@@ -469,6 +482,8 @@ pub(crate) fn fixed_symbol(text: &str) -> Option<Symbol> {
         "cross" => sym::CROSS,
         "cold" => sym::COLD,
         "pkg" => sym::PKG,
+        "noalloc" => sym::NOALLOC,
+        "noalloc_drop" => sym::NOALLOC_DROP,
         _ => return None,
     })
 }

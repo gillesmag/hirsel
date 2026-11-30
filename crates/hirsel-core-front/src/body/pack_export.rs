@@ -104,7 +104,7 @@ impl Emitter {
             "hirsel.pack-export.v1",
             std::iter::once(spelling.as_bytes()).chain(parts.iter().map(|h| h.0.as_slice())),
         );
-        Some((adapter, digest, waits))
+        Some((adapter, digest, waits.waits))
     }
 
     /// A typed handle already carries the admission proof. A call needs the

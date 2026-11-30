@@ -90,7 +90,12 @@ impl NameRecipe {
                     });
                     self.ty(p, t, ty);
                 }
-                self.text(if *waits { ") waits -> " } else { ") -> " });
+                self.text(match (waits.waits, waits.noalloc) {
+                    (true, true) => ") waits noalloc -> ",
+                    (true, false) => ") waits -> ",
+                    (false, true) => ") noalloc -> ",
+                    (false, false) => ") -> ",
+                });
                 self.ty(p, t, *r);
             }
             TyKind::Anchored(x, _) => self.ty(p, t, *x),

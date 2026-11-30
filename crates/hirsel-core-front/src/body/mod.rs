@@ -68,6 +68,7 @@ mod joins;
 pub(crate) mod key_glue;
 mod lists;
 mod maps;
+mod noalloc;
 mod numeric_glue;
 mod numeric_lower;
 mod ops;
@@ -1098,6 +1099,8 @@ struct Cx<'c, 'a, 'e> {
     flow_literals: HashSet<ValueId>,
     shared_flow_holds: &'c [std::sync::OnceLock<(u8, u64)>],
     local_flow_holds: Vec<Option<(u8, u64)>>,
+    /// Each cleaned row's type, for LANG-8's `noalloc_drop`.
+    drop_types: HashMap<TypeId, TyId>,
     /// The growth path is cold (growth.rs).
     growth: growth::Growth,
     /// The signature a source body's entry was emitted against. A row first mentioned
@@ -1296,6 +1299,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                     .collect()
             }),
             local_flow_holds: Vec::new(),
+            drop_types: HashMap::default(),
             growth: growth::Growth::default(),
             emitted: None,
             ir_item,
@@ -1684,7 +1688,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let scoped_callable = self.scoped_callable_view(t, w.ty);
         let callable = matches!((self.t.kind(t), self.t.kind(w.ty)),
             (TyKind::Fn(a, ar, aw, ak), TyKind::Fn(b, br, bw, bk))
-                if a == b && ar == br && (ak == bk || matches!((ak,bk), (Callable::OwnSend, Callable::Own) | (Callable::ScopedView, Callable::Scoped))) && (!aw || *bw))
+                if a == b && ar == br && (ak == bk || matches!((ak,bk), (Callable::OwnSend, Callable::Own) | (Callable::ScopedView, Callable::Scoped))) && aw.fits(*bw))
             || scoped_callable
             || self.plain_callable_fit(t, w.ty);
         if !callable
@@ -1858,7 +1862,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     #[inline(always)]
     fn inst(&mut self, i: Inst, n: NodeId) {
         crate::cost_scope!("phase", "CoreIR emission");
-        if self.live() {
+        if self.live() && self.emits_within_noalloc(&i, n) {
             if let Inst::Call { call } = i
                 && self.growth.cold
             {

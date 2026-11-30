@@ -39,7 +39,7 @@ pub opaque const where true false bytes
 A keyword cannot be declared or used as a name anywhere, after a `.` included. These names
 are contextual and ordinary elsewhere: `drop` after a resource declaration; `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `integer`, `float`, `packed`,
 `streamable`, `codec` and `inert` in a bound list; `via` after a bound list, and `to` and `from` in
-its parentheses; `removed` before a field or variant name; `own` before `fn` in a type; `waits` after a function or callable header; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `grant` after a type's bounds. Library types and functions, including `Region`,
+its parentheses; `removed` before a field or variant name; `own` before `fn` in a type; `waits` after a function or callable header; `noalloc` after a function, callable or closure header, after `waits`, and after a finalizer's parameter; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `grant` after a type's bounds. Library types and functions, including `Region`,
 `View`, `Rc`, `Arc` and `Capacity`, are ordinary names. `_` is the discard pattern, and after `const` it names an assertion
 ([LANG-20](language.md#lang-20-constants)); it is not a name.
 
@@ -237,7 +237,7 @@ visibility  = "pub" | "pkg" ;
 const-def   = "const", name, ":", type, "=", expression ;
 function    = "fn", name, fn-header, block ;
 fn-header   = [ generics ], "(", list(parameter), ")", [ "->", type ],
-              [ "waits" ], [ outlives ] ;
+              [ "waits" ], [ "noalloc" ], [ outlives ] ;
 parameter   = [ "take" | "mut" | "bytes" | "steps" ], name, ":", type ;
 generics    = "[", nonempty(generic), "]" ;
 generic     = name, [ ":", bounds ] | "in", name ;
@@ -256,7 +256,7 @@ type-rhs    = variant, "|", variant, { "|", variant }
             | type ;
 variant     = [ "removed" ], name, [ "(", list(payload), ")" ] ;
 payload     = [ name, ":" ], type ;
-drop        = "drop", "(", name, ")", block ;
+drop        = "drop", "(", name, ")", [ "noalloc" ], block ;
 
 (* types *)
 type        = type-atom, [ "in", place ] ;
@@ -267,7 +267,7 @@ type-atom   = type-path, [ "[", nonempty(type-arg), "]" ]
             | "(", ")" | "(", type, ")" | "(", type, ",", list(type), ")"
             | [ ( "scoped" | "own" ), [ "[", callable-bound, { "+", callable-bound }, "]" ] ],
               "fn", "(", list(fn-param), ")",
-              [ "->", type ], [ "waits" ] ;
+              [ "->", type ], [ "waits" ], [ "noalloc" ] ;
 type-arg    = type | "in", place | integer ;
 callable-bound = "view" | bound-name ;
 fn-param    = [ "take" | "mut" | "bytes" | "steps" ], [ name, ":" ], type ;
@@ -312,7 +312,7 @@ if-expr     = "if", cond, block, [ "else", ( block | if-expr ) ] ;
 match-expr  = "match", expression, "{", [ arm, { entry-sep, arm }, [ entry-sep ] ], "}" ;
 arm         = pattern, [ "if", expression ], "=>", expression ;
 closure     = [ "scoped" ], "fn", "(", list(closure-param), ")", [ "->", type ], [ "waits" ],
-              block ;
+              [ "noalloc" ], block ;
 closure-param = [ "take" | "mut" | "bytes" ], name, [ ":", type ] ;
 
 (* patterns *)

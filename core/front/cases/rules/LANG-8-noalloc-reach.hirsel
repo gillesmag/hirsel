@@ -1,0 +1,11 @@
+// LANG-8 (language.md): when a refused call names a function of the same package, the
+// report names the chain of calls from it to an operation that may allocate, and that
+// operation's site is a cause. The chain is diagnostic only: `top` is refused for the
+// unmarked `mid`, whatever `mid` reaches. A reach pass that stopped at the first callee,
+// or reported the wrong operation, would change the message or the cause site.
+// expect: refuse LANG-8 at 11:37
+// expect: message LANG-8 at 11:37 | noalloc function calls 'main.mid', which may allocate (mid → leaf → list.push)
+// expect: cause LANG-8 at 11:37 from 9:30
+fn leaf(mut xs: List[u64]) { list.push(mut xs, 1) }
+fn mid(mut xs: List[u64]) { leaf(mut xs) }
+fn top(mut xs: List[u64]) noalloc { mid(mut xs) }

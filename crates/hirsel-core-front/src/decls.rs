@@ -2,6 +2,7 @@
 //! dependency order, and one checked signature per function (LANG-8). No body is read.
 
 mod named_types;
+mod noalloc;
 mod signatures;
 mod visibility;
 use crate::types::*;
@@ -10,6 +11,7 @@ use hirsel_core_ids::{DefPath, ItemPath};
 use hirsel_core_layout::{Recipe, Scalar, Width};
 use hirsel_core_resolve::{DefinitionId, Site, Target, Visibility};
 use hirsel_core_syntax::{NodeId, NodeKind, Symbol};
+pub(crate) use noalloc::noalloc_drop;
 pub use signatures::SignatureCache;
 use std::hash::BuildHasher;
 /// Bound bits (OWN-4).
@@ -34,6 +36,9 @@ pub const CODEC: u16 = 1024;
 pub const INERT: u16 = 2048;
 /// May move to another unit (CONC-2); every `cross` type is `send`.
 pub const CROSS: u16 = 4096;
+/// Cleanup reaches no finalizer other than `noalloc` functions (OWN-4, LANG-8): computed
+/// like `inert`, never declared on a type.
+pub const NOALLOC_DROP: u16 = 8192;
 /// A declared bound set closed under implication (OWN-4): `integer` and `float` imply
 /// every bound all their admitted types have, and `streamable` implies `packed`.
 pub fn implied(mut b: u16) -> u16 {
@@ -64,6 +69,7 @@ pub fn bound_bit(name: &str) -> u16 {
         "streamable" => STREAMABLE,
         "codec" => CODEC,
         "inert" => INERT,
+        "noalloc_drop" => NOALLOC_DROP,
         _ => ORDERED,
     }
 }
@@ -90,6 +96,7 @@ pub(crate) fn declared_bound_names(b: u16) -> impl Iterator<Item = &'static str>
         (STREAMABLE, "streamable"),
         (CODEC, "codec"),
         (INERT, "inert"),
+        (NOALLOC_DROP, "noalloc_drop"),
     ];
     names
         .into_iter()
@@ -218,6 +225,9 @@ pub struct Summary {
     pub holds: u8,
     /// Parameters named anywhere in the fields: an argument there adds its holds.
     pub holds_params: u64,
+    /// Cleanup of a value reaches a finalizer that is not `noalloc`, with every
+    /// parameter in `holds_params` taken as `noalloc_drop` (OWN-4).
+    pub drop_admits: bool,
     /// The layout recipe of a declaration with no parameters, when its fields map onto
     /// the layout crate's field types.
     pub recipe: Option<Recipe>,
@@ -331,6 +341,8 @@ pub struct FnDecl {
     /// Declared outlives edges; queries take their reflexive transitive closure.
     pub outlives: Vec<(TyId, TyId)>,
     pub waits: bool,
+    /// Written `noalloc`: a completed call admits nothing (LANG-8).
+    pub noalloc: bool,
     pub body: Option<NodeId>,
     /// A resource's finalizer: the `drop` block of this type's item, under the type's
     /// own path. Its one parameter is the resource, `mut`, passed as its block pointer
@@ -485,11 +497,11 @@ impl Program<'_> {
                             for &b in item.tree.children(c) {
                                 let t = item.tree.node(b).token.unwrap();
                                 let bit = bound_bit(item.tree.token_text(item.text, t));
-                                if bit & (PLAIN | INERT | ENCODED) != 0 {
+                                if bit & (PLAIN | INERT | NOALLOC_DROP | ENCODED) != 0 {
                                     self.refusals.push(refusal(
                                         "OWN-4",
                                         self.site(at, b),
-                                        "plain, inert, packed and streamable are computed, never declared",
+                                        "plain, inert, noalloc_drop, packed and streamable are computed, never declared",
                                     ));
                                 }
                                 if bit == CODEC
@@ -583,6 +595,7 @@ impl Program<'_> {
                             region_anchors: vec![],
                             outlives: vec![],
                             waits: false,
+                            noalloc: false,
                             body,
                             drop_of: None,
                             clone_of: None,
@@ -604,6 +617,7 @@ impl Program<'_> {
                 let finalizer = drop.map(|d| {
                     let f = self.fns.len() as u32;
                     let body = item.tree.children(d).last().copied();
+                    let noalloc = self.finalizer_noalloc(at, d, grant);
                     self.fns.push(FnDecl {
                         visibility: Visibility::Module,
                         is_test: false,
@@ -622,6 +636,7 @@ impl Program<'_> {
                         region_anchors: vec![],
                         outlives: vec![],
                         waits: true,
+                        noalloc,
                         body,
                         drop_of: Some(id),
                         clone_of: None,
@@ -763,6 +778,7 @@ impl Program<'_> {
             region_anchors: vec![],
             outlives: vec![],
             waits: false,
+            noalloc: false,
             body,
             drop_of: None,
             clone_of: None,
@@ -824,7 +840,7 @@ impl Program<'_> {
         let callable = self.types.intern(TyKind::Fn(
             vec![(Mode::View, ty)],
             result,
-            false,
+            Marks::NONE,
             Callable::Plain,
         ));
         let fd = &mut self.fns[f];
@@ -1243,7 +1259,7 @@ impl Program<'_> {
                 };
                 let mut params = vec![];
                 let mut result = UNIT;
-                let mut waits = false;
+                let mut marks = Marks::NONE;
                 for &c in children {
                     match item.tree.node(c).kind {
                         NodeKind::Parameters => {
@@ -1294,7 +1310,8 @@ impl Program<'_> {
                                 node,
                             });
                         }
-                        NodeKind::Waits => waits = true,
+                        NodeKind::Waits => marks.waits = true,
+                        NodeKind::Noalloc => marks.noalloc = true,
                         NodeKind::Generics => self.gaps.push(Gap::new(
                             self.site(at, c),
                             "generic callable types are not built",
@@ -1303,7 +1320,7 @@ impl Program<'_> {
                     }
                 }
                 self.types
-                    .intern(TyKind::Fn(params, result, waits, callable))
+                    .intern(TyKind::Fn(params, result, marks, callable))
             }
             _ => {
                 self.gaps
@@ -1791,10 +1808,12 @@ impl Program<'_> {
         let base = self.decls.base_len();
         let n = self.decls.len() - base;
         let mut direct = vec![0u8; n];
+        let mut admits = vec![0u8; n];
         let mut refs: Vec<Vec<usize>> = vec![vec![]; n];
         for d in base..self.decls.len() {
             let decl = &self.decls[d];
             let mut params = 0u64;
+            let mut admits_below = false;
             let mut h = match decl.role {
                 Some(Role::Capability) => H_CAPABILITY,
                 Some(Role::Secret | Role::Media) => H_CAPABILITY | H_RESOURCE,
@@ -1856,6 +1875,7 @@ impl Program<'_> {
                     // owning resources (FFI-6). Folding it here would mark an
                     // owning resource of a published `foreign.Ptr` as raw.
                     h |= self.decls[*other].summary.holds & !H_RAW_HANDLE;
+                    admits_below |= self.decls[*other].summary.drop_admits;
                     false
                 } else {
                     *other -= base;
@@ -1863,25 +1883,20 @@ impl Program<'_> {
                 }
             });
             direct[d - base] = h;
+            admits[d - base] = u8::from(
+                admits_below
+                    || decl
+                        .finalizer
+                        .is_some_and(|f| !self.fns[f as usize].noalloc),
+            );
             self.decls[d].summary.holds_params = params;
         }
-        let mut t = Tarjan {
-            index: vec![u32::MAX; n],
-            low: vec![0; n],
-            on: vec![false; n],
-            stack: vec![],
-            next: 0,
-            refs: &refs,
-            direct: &direct,
-            out: vec![0; n],
-        };
-        for d in 0..n {
-            if t.index[d] == u32::MAX {
-                t.visit(d);
-            }
-        }
+        // OWN-4 `noalloc_drop` closes the same graph over each row's finalizer.
+        let holds = Tarjan::close(&refs, &direct);
+        let admits = Tarjan::close(&refs, &admits);
         for d in base..self.decls.len() {
-            self.decls[d].summary.holds = t.out[d - base];
+            self.decls[d].summary.holds = holds[d - base];
+            self.decls[d].summary.drop_admits = admits[d - base] != 0;
         }
     }
 
@@ -2073,7 +2088,28 @@ struct Tarjan<'a> {
     direct: &'a [u8],
     out: Vec<u8>,
 }
-impl Tarjan<'_> {
+impl<'a> Tarjan<'a> {
+    /// Each row's facts with those of every row it reaches; a cycle shares them.
+    fn close(refs: &'a [Vec<usize>], direct: &'a [u8]) -> Vec<u8> {
+        let n = refs.len();
+        let mut t = Tarjan {
+            index: vec![u32::MAX; n],
+            low: vec![0; n],
+            on: vec![false; n],
+            stack: vec![],
+            next: 0,
+            refs,
+            direct,
+            out: vec![0; n],
+        };
+        for d in 0..n {
+            if t.index[d] == u32::MAX {
+                t.visit(d);
+            }
+        }
+        t.out
+    }
+
     fn visit(&mut self, v: usize) {
         self.index[v] = self.next;
         self.low[v] = self.next;
@@ -2371,7 +2407,9 @@ fn missing_codec_declarations(
 
 /// The bounds a type has (OWN-4, SEM-7).
 pub fn has_bounds(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId, params: &[u16]) -> u16 {
-    bounds_inner::<true>(decls, t, ty, params) | inert(decls, t, ty, params)
+    bounds_inner::<true>(decls, t, ty, params)
+        | inert(decls, t, ty, params)
+        | noalloc_drop(decls, t, ty, params)
 }
 
 /// `inert` (OWN-4) is exactly an empty holds set (OWN-2), so no other bound conditions it.
@@ -2403,7 +2441,8 @@ pub(crate) fn missing_bounds(
     } else {
         available
     };
-    required & !available
+    let computed = (required & NOALLOC_DROP != 0).then(|| noalloc_drop(decls, t, ty, params));
+    required & !(available | computed.unwrap_or(0))
 }
 
 fn bounds_inner<const ENCODING: bool>(
@@ -2666,11 +2705,11 @@ fn write_canonical<const LAYOUT: bool>(
                 });
                 child(*p, s);
             }
-            s.push_str(if LAYOUT && *w { ") waits -> " } else { ") -> " });
+            s.push(')');
+            s.push_str(if LAYOUT { w.words() } else { "" });
+            s.push_str(" -> ");
             child(*r, s);
-            if !LAYOUT && *w {
-                s.push_str(" waits");
-            }
+            s.push_str(if LAYOUT { "" } else { w.words() });
         }
     }
 }

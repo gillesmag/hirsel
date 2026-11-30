@@ -5,6 +5,7 @@ mod borrowed;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
 mod document;
+mod marks;
 mod recovery;
 mod strings;
 mod subject;
@@ -478,13 +479,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             }
         }
         if self.at(sym::DROP) {
-            let st = self.pos;
-            self.bump();
-            self.expect(sym::LPAREN)?;
-            let n = self.name()?;
-            self.expect(sym::RPAREN)?;
-            let body = self.block()?;
-            c.push(self.node(st, NodeKind::Drop, Some(n), &[body])?);
+            c.push(self.finalizer()?);
         }
 
         self.node(s, kind, Some(name), &c)
@@ -639,9 +634,8 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             let t = self.ty()?;
             c.push(self.node(st, NodeKind::ResultType, None, &[t])?);
         }
-        if self.eat(sym::WAITS) {
-            c.push(self.node(self.pos - 1, NodeKind::Waits, None, &[])?);
-        }
+        self.mark(&mut c, sym::WAITS, NodeKind::Waits)?;
+        self.mark(&mut c, sym::NOALLOC, NodeKind::Noalloc)?;
         if kind == Header::Function && self.eat(sym::WHERE) {
             let st = self.pos - 1;
             let mut cs: Nodes = smallvec![];

@@ -31,6 +31,7 @@ pub const BOUNDS: &[Symbol] = &[
     sym::STREAMABLE,
     sym::CODEC,
     sym::INERT,
+    sym::NOALLOC_DROP,
 ];
 pub const ASSIGN: &[Symbol] = &[
     sym::EQ,

@@ -349,7 +349,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.callable_type_depth += 1;
                 let mut params = vec![];
                 let mut result = UNIT;
-                let mut waits = false;
+                let mut marks = Marks::NONE;
                 for &child in c {
                     match self.kind(child) {
                         NodeKind::Parameters => {
@@ -420,7 +420,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                                 }
                             }
                         }
-                        NodeKind::Waits => waits = true,
+                        NodeKind::Waits => marks.waits = true,
+                        NodeKind::Noalloc => marks.noalloc = true,
                         NodeKind::Generics => {
                             self.gap(child, "generic callable types are not built")
                         }
@@ -428,7 +429,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                 }
                 self.callable_type_depth -= 1;
-                self.t.mk(TyKind::Fn(params, result, waits, callable))
+                self.t.mk(TyKind::Fn(params, result, marks, callable))
             }
             NodeKind::UnitType => UNIT,
             NodeKind::GroupType => self.ty_result(c[0], scoped_roots),

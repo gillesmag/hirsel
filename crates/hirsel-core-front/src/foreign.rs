@@ -249,6 +249,13 @@ impl Program<'_> {
             if !self.index.module_is_foreign(module) {
                 continue;
             }
+            if fd.noalloc && function >= local_start {
+                refusals.push(refusal(
+                    "LANG-8",
+                    fd.site,
+                    "a foreign signature is outside the checker, so it promises no `noalloc`",
+                ));
+            }
             // A frozen declaration's ItemRef indexes its publishing request.
             let handle_site = |header| {
                 if function < local_start {

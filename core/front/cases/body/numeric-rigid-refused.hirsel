@@ -30,9 +30,9 @@ fn open_call() { let x = one() }
 // expect: refuse OWN-4 at 3:13
 // expect: compared OWN-4 at 3:13 | float bound on a declaration in package app | numeric bound on a declaration's type parameter
 // expect: refuse LANG-5 at 5:19
-// expect: compared LANG-5 at 5:19 | signed | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert
+// expect: compared LANG-5 at 5:19 | signed | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert, noalloc_drop
 // expect: refuse LANG-5 at 6:21
-// expect: compared LANG-5 at 6:21 | unsigned | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert
+// expect: compared LANG-5 at 6:21 | unsigned | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert, noalloc_drop
 // expect: refuse LANG-12 at 8:32
 // expect: compared LANG-12 at 8:32 | bool | integer
 // expect: refuse LANG-12 at 9:36

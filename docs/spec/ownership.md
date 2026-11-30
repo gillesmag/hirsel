@@ -175,6 +175,12 @@ The bounds are:
   `Dir` is plain and not inert. On a type parameter it is a bound the argument must have,
   and a body may rely on it: a value of type `T: inert` carries no authority, so an owning
   closure may capture it ([LANG-14](language.md#lang-14-captures)).
+- `noalloc_drop`: exactly the types whose cleanup reaches no finalizer other than `noalloc`
+  ones ([LANG-8](language.md#lang-8-signatures)). It is computed, never declared on a type;
+  every `plain` type has it, and a generic type has it when the arguments its cleanup reaches
+  do. On a type parameter it is a bound the argument must have: a `noalloc` function that may
+  drop a `T`, or a value that holds one, writes `[T: noalloc_drop]`. A parameter bounded
+  `plain`, `shareable`, `inert` or `codec` has it too.
 - `integer` admits the eight signed and unsigned integer types. `float` admits `f32` and
   `f64`. Both bounds apply to function and type parameters in any package. A transparent
   alias of an admitted scalar satisfies its bound. A nominal declaration cannot promise

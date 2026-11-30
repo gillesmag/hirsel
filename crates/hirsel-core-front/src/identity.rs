@@ -307,7 +307,7 @@ impl<'a> Words<'a> {
         t: &impl TyRead,
         params: &[(Mode, TyId)],
         result: TyId,
-        waits: bool,
+        marks: Marks,
     ) -> Option<()> {
         self.punct("(");
         for (i, &(mode, p)) in params.iter().enumerate() {
@@ -324,8 +324,11 @@ impl<'a> Words<'a> {
             self.ty(t, p)?;
         }
         self.punct(")");
-        if waits {
+        if marks.waits {
             self.word("waits");
+        }
+        if marks.noalloc {
+            self.word("noalloc");
         }
         self.punct("->");
         self.ty(t, result)

@@ -2081,6 +2081,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.token_text(n) == "steps" {
             return self.step_bound(n, want);
         }
+        self.may_admit(n, noalloc::Admits::Operation("opens `bound bytes`"));
         let c = self.kids(n);
         let (size_ty, bytes) = self.expr(c[0], expect(scalar(Scalar::U64)));
         if size_ty == NEVER {

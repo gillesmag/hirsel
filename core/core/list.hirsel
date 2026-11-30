@@ -8,23 +8,23 @@ pub fn with_capacity[T](n: u64) -> List[T]
 // not keep it, so a caller that needs it never grows past n (core.md).
 pub fn with_capacity_aligned[T](n: u64, alignment: u64) -> List[T]
 
-pub fn len[T](xs: List[T]) -> u64
+pub fn len[T](xs: List[T]) -> u64 noalloc
 
-pub fn capacity[T](xs: List[T]) -> u64
+pub fn capacity[T](xs: List[T]) -> u64 noalloc
 
 pub fn reserve[T](mut xs: List[T], n: u64)
 
 // Like reserve, returning a refusal as a value instead of raising it (MEM-21).
 pub fn try_reserve[T](mut xs: List[T], n: u64) -> Result[(), Capacity]
 
-pub fn get[T](xs: List[T], i: u64) -> Option[View[T]] in xs
+pub fn get[T](xs: List[T], i: u64) -> Option[View[T]] in xs noalloc
 
 pub fn slice[T](xs: List[T], lo: u64, hi: u64) -> View[List[T]] in xs
 
 // Read a little-endian u16, u32 or u64. The expected type fixes the width;
 // without one the width is u64. An invalid range, including an overflowing
 // end, fails with Bounds. Alloc: nothing.
-pub fn word_le[T: integer](b: Bytes, at: u64) -> T
+pub fn word_le[T: integer](b: Bytes, at: u64) -> T noalloc
 
 // Like word_le, in big-endian byte order.
 pub fn word_be[T: integer](b: Bytes, at: u64) -> T
@@ -49,7 +49,7 @@ pub fn put_word_be[T: integer](mut b: Bytes, x: T)
 
 // The lexicographic order of a and b by unsigned byte, a proper prefix first, in one
 // pass over their common prefix.
-pub fn compare_bytes(a: Bytes, b: Bytes) -> Order
+pub fn compare_bytes(a: Bytes, b: Bytes) -> Order noalloc
 
 // Overwrite the u16, u32 or u64 x at byte offset at, little-endian. A range past
 // len (including an overflowing end) fails with Bounds before any write.
@@ -73,11 +73,11 @@ fn grow_by[T](mut xs: List[T], additional: u64) {
     reserve(mut xs, additional)
 }
 
-pub fn pop[T](mut xs: List[T]) -> Option[T]
+pub fn pop[T](mut xs: List[T]) -> Option[T] noalloc
 
 pub fn set[T](mut xs: List[T], i: u64, take x: T) -> T
 
-pub fn swap[T](mut xs: List[T], i: u64, j: u64)
+pub fn swap[T](mut xs: List[T], i: u64, j: u64) noalloc
 
 pub fn clear[T](mut xs: List[T])
 

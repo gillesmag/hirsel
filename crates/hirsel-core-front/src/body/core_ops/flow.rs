@@ -25,7 +25,7 @@ impl Cx<'_, '_, '_> {
                 (Mode::View, a),
             ],
             returned,
-            false,
+            Marks::NONE,
             Callable::Plain,
         ));
         let code = self.runtime_code_callable(vals[6]?, callable, n)?;

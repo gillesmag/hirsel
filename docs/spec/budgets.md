@@ -79,6 +79,9 @@ failure is: by an enclosing `isolate` ([FAIL-16](failure.md#fail-16-isolation)) 
 task's joiner ([CONC-6](tasks.md#conc-6-join)). An allocating operation's result type does
 not mention `Capacity`.
 
+A `noalloc` call ([LANG-8](language.md#lang-8-signatures)) performs no admission; under
+`bound bytes 0` it never raises or returns `Capacity`.
+
 Four admissions return their refusal as the value `Error(c)` instead, because the caller
 recovers at the point of refusal: entering a bound scope (MEM-25), entering an `isolate`
 ([FAIL-16](failure.md#fail-16-isolation)), a resource literal
@@ -280,7 +283,9 @@ cause cell ([FAIL-10](failure.md#fail-10-cause-chain)), and abandons the finaliz
 four value refusals of MEM-21 stay values under a grant too. When the finalizer ends, the unused part of the grant is
 refunded, and what survives it (cause cells, sent values) is handed over to the limit that
 funded the resource (MEM-20). So cleanup, failure cleanup included, never admits from any
-limit but a grant.
+limit but a grant. A `noalloc` finalizer
+([LANG-8](language.md#lang-8-signatures)) never admits, so its type declares no grant: one
+that declares `grant bytes n` with `n > 0` is refused here, at the word.
 
 While the finalizer runs, the grant's record belongs to the task running it; when the finalizer returns
 in another task than the one that created the resource, handing the grant's unused part and records back

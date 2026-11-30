@@ -15,7 +15,9 @@ pub(in crate::body) fn registration_types(
     t: &impl TyRead,
     callable: TyId,
 ) -> Option<[TyId; 2]> {
-    let TyKind::Fn(parameters, result, false, Callable::Plain) = t.kind(callable) else {
+    let TyKind::Fn(parameters, result, Marks { waits: false, .. }, Callable::Plain) =
+        t.kind(callable)
+    else {
         return None;
     };
     let [(Mode::Mut, registry)] = parameters.as_slice() else {
@@ -68,7 +70,9 @@ impl Emitter {
         let registration = subst(&mut c.t, p.fns[reg].callable, &reg_args);
         let [_, handles] = registration_types(p, &c.t, registration)?;
         let callable = subst(&mut c.t, p.fns[item].callable, &types);
-        let TyKind::Fn(parameters, output, false, Callable::Plain) = c.t.kind(callable) else {
+        let TyKind::Fn(parameters, output, Marks { waits: false, .. }, Callable::Plain) =
+            c.t.kind(callable)
+        else {
             return None;
         };
         let [(Mode::Mut, declare)] = parameters.as_slice() else {

@@ -100,6 +100,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         || self.type_kind(ty) != Kind::Plain
                         || self.e.runs_known_code(id)) =>
             {
+                self.drop_types.entry(id).or_insert(ty);
                 Some(id)
             }
             _ => None,
@@ -596,6 +597,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if let Some(storage) = refund {
                 self.inst(Inst::FrameRefund { storage }, n);
             }
+            return;
+        }
+        // LANG-8: only a drop that runs a finalizer can admit (FAIL-13).
+        self.may_admit_drop(id, n);
+        if !self.live() {
             return;
         }
         // FAIL-12: a failed drop has cleaned its value's fields. During failure

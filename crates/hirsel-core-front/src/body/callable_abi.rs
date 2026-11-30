@@ -478,9 +478,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// The input a task of `fn(take x) -> r` takes: the function, then `x`;
     /// with the function's type.
     pub(super) fn task_input_ty(&mut self, x: TyId, r: TyId) -> (TyId, TyId) {
-        let callback = self
-            .t
-            .mk(TyKind::Fn(vec![(Mode::Take, x)], r, true, Callable::Plain));
+        let callback = self.t.mk(TyKind::Fn(
+            vec![(Mode::Take, x)],
+            r,
+            Marks::WAITS,
+            Callable::Plain,
+        ));
         (self.t.mk(TyKind::Tuple(vec![callback, x])), callback)
     }
 

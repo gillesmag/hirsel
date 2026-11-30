@@ -39,6 +39,61 @@ impl CheckProduct {
         diagnostics
     }
 
+    /// LANG-8's reach note: a `noalloc` body's refused call of a function of its own
+    /// package gains the chain to the first operation that may admit, as PROG-6 names
+    /// its reach. Acceptance never reads it.
+    pub(crate) fn noalloc_reach(&mut self, mut bind: impl FnMut(&DefinitionProduct, &mut Site)) {
+        let mut notes = Vec::new();
+        for definition in self.definitions.values() {
+            for (site, callee) in &definition.check.flow.noalloc_calls {
+                let mut chain = vec![callee.0.name.clone()];
+                let mut seen = vec![callee.clone()];
+                let mut at = callee.clone();
+                let end = loop {
+                    let Ok(body) = self.demand_body(&at) else {
+                        break None;
+                    };
+                    let Some(admit) = &body.check.flow.admits else {
+                        break None;
+                    };
+                    match &admit.through {
+                        Some(next) if !seen.contains(next) => {
+                            chain.push(next.0.name.clone());
+                            seen.push(next.clone());
+                            at = next.clone();
+                        }
+                        _ => {
+                            let mut end = admit.at;
+                            bind(&body, &mut end);
+                            if admit.through.is_none() {
+                                chain.push(admit.what.clone());
+                            }
+                            break Some(end);
+                        }
+                    }
+                };
+                if let Some(end) = end {
+                    let mut site = *site;
+                    bind(definition, &mut site);
+                    notes.push((site, chain.join(" → "), end));
+                }
+            }
+        }
+        for (site, chain, end) in notes {
+            if let Some(refusal) = self
+                .diagnostics
+                .iter_mut()
+                .find(|r| r.rule == "LANG-8" && r.primary == site && r.causal.is_empty())
+            {
+                refusal.message.push_str(&format!(" ({chain})"));
+                refusal.causal.push(hirsel_core_resolve::Cause {
+                    site: end,
+                    role: hirsel_core_resolve::CausalRole::DerivedHere,
+                });
+            }
+        }
+    }
+
     fn fragment_revision(&self, root: &hirsel_core_ir::Identity) -> Result<ContentHash, String> {
         let mut instances = InstanceSet::default();
         let mut resolver = Resolver::default();

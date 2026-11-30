@@ -6,3 +6,6 @@ pub opaque type Laws {}
 
 pub fn version(f: Foreign[Laws]) -> u64 { native.version(f) }
 // expect: call version local/ffi_laws@1/native/version
+// LANG-8: a foreign call in a `noalloc` body is refused at the call.
+fn quiet(f: Foreign[Laws]) -> u64 noalloc { native.version(f) }
+// expect: refuse LANG-8 at 10:45

@@ -1,0 +1,77 @@
+// Law N1 (LANG-8, MEM-21): a `noalloc` call performs no admission. `subjects` calls every
+// core function that is marked `noalloc`, and is `noalloc` itself, so the checker accepts
+// it from the signatures alone. The law runs it under `bound bytes 0` on generated
+// arguments. That limit is the oracle and is independent of the checker: it is the
+// run-time admission counter, and it refuses any admission of one byte or more with the
+// cause `Capacity`. The law catches a core function that is marked `noalloc` and whose
+// lowering admits on some input: a `pop` that gives storage back through a new block, a
+// `swap` through a temporary block, a `compare_bytes` that copies an operand.
+// A function that gains the mark gains a call in `subjects`.
+fn subjects(mut xs: List[u64], b: Bytes, s: String, i: u64, j: u64) -> u64 noalloc {
+    let n = list.len(xs)
+    let mut acc = int.wrapping_add(n, list.capacity(xs))
+    acc = int.wrapping_add(acc, string.byte_len(s))
+    acc = int.wrapping_add(acc, int.saturating_mul(i, j))
+    if let Some(sum) = int.checked_add(i, j) {
+        acc = int.wrapping_add(acc, sum)
+    }
+    if int.count_ones(i) > 3u32 {
+        acc = int.wrapping_add(acc, 1)
+    }
+    if n > 0 {
+        list.swap(mut xs, i % n, j % n)
+    }
+    if let Some(_) = list.get(xs, i % 16) {
+        acc = int.wrapping_add(acc, 2)
+    }
+    if list.len(b) >= 8 {
+        let w: u64 = list.word_le(b, 0)
+        acc = int.wrapping_add(acc, w)
+    }
+    if let Equal = list.compare_bytes(b, b) {
+        acc = int.wrapping_add(acc, 4)
+    }
+    if j % 2 == 0 {
+        if let Some(x) = list.pop(mut xs) {
+            acc = int.wrapping_add(acc, x)
+        }
+    }
+    acc
+}
+
+fn admits_nothing(sample: ((List[u64], Bytes), (String, (u64, u64)))) -> Result[(), String] {
+    let (i, j) = sample.1.1
+    let got = isolate(fn() -> Result[u64, Capacity] {
+        let mut xs: List[u64] = clone(sample.0.0)
+        bound bytes 0 {
+            subjects(mut xs, sample.0.1, sample.1.0, i, j)
+        }
+    })
+    match got {
+        Ok(Ok(Ok(_))) => Ok(()),
+        Ok(Ok(Error(_))) => Error(string.from("bound bytes 0 refused its own entry")),
+        Ok(Error(causes)) => {
+            for c in causes {
+                if let Capacity(_) = c.kind {
+                    return Error(string.from("a noalloc function admitted under bound bytes 0"))
+                }
+            }
+            Error(string.from("a noalloc subject failed"))
+        },
+        Error(_) => Error(string.from("isolate was refused its cause cell")),
+    }
+}
+
+// expect: run noalloc_admits_nothing() = true
+fn noalloc_admits_nothing() -> bool {
+    let mut config = prop.config()
+    config.cases = 128
+    let sample = prop.pair(prop.pair(prop.list_of(prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), 0, 24),
+        prop.bytes_of(0, 24)), prop.pair(prop.string_of(prop.ascii(), 0, 12), prop.pair(
+        prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF))))
+    if let Ok(()) = prop.check(config, take sample, admits_nothing) {
+        true
+    } else {
+        false
+    }
+}

@@ -117,9 +117,12 @@ impl Program<'_> {
         let site = self.site(at, item.root);
         let id = self.fns.len() as u32;
         // `fn() -> T`: an initialiser is not `waits` (LANG-20).
-        let callable =
-            self.types
-                .intern(TyKind::Fn(vec![], ty, false, crate::types::Callable::Plain));
+        let callable = self.types.intern(TyKind::Fn(
+            vec![],
+            ty,
+            crate::types::Marks::NONE,
+            crate::types::Callable::Plain,
+        ));
         self.fns.push(FnDecl {
             visibility: hirsel_core_resolve::Visibility::Module,
             is_test: false,
@@ -138,6 +141,7 @@ impl Program<'_> {
             region_anchors: vec![],
             outlives: vec![],
             waits: false,
+            noalloc: false,
             body: Some(expr),
             drop_of: None,
             clone_of: None,

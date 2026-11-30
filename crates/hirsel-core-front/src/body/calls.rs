@@ -195,6 +195,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.admit_type(g.callable, n) {
             return (ERROR, None);
         }
+        self.calls_marked(f, n);
         if mentions_error(&self.t, g.callable) {
             // The callee's signature owns the diagnostic.
             self.inherited_refusal = true;
@@ -650,6 +651,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if g.path.0.name == "stage" && g.path.is_core("flow.stage") {
             self.flow_stage(args[6], vals[6]);
         }
+        self.clones(f, tys, undetermined, n);
         if !undetermined
             && g.path.package_is("core", "1")
             && g.path.0.modules == ["core"]
@@ -1320,7 +1322,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                                 | Callable::ScopedView
                         ))
                     && a.len() == b.len()
-                    && (!*bw || *aw) =>
+                    && bw.fits(*aw) =>
             {
                 a.iter().zip(b).all(|(&(am, at), &(bm, bt))| {
                     am == bm && self.unify_part(at, bt, s, roots, comparisons)

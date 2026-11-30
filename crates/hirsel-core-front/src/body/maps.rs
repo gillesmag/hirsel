@@ -314,7 +314,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let callable = self.t.mk(TyKind::Fn(
                     vec![(Mode::Mut, types[1])],
                     result,
-                    false,
+                    Marks::NONE,
                     Callable::Scoped,
                 ));
                 Some(self.call_lowered(callable, vals[2]?, &[Some(pointer)], n))

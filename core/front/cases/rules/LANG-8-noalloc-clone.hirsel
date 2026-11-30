@@ -1,0 +1,16 @@
+// LANG-8 (language.md): `clone` of a value that is not plain copies storage, so it is
+// refused in a `noalloc` body, at the call; `clone` of a plain value is a copy and is
+// accepted. `clone` has one signature for both, so a checker that read only that
+// signature would refuse `same` or accept `dup`. Hand-derived: same(6) = 6.
+// expect: refuse LANG-8 at 8:25
+// expect: run same(6) = 6
+fn dup(xs: List[u64]) -> u64 noalloc {
+    let ys: List[u64] = clone(xs)
+    list.len(ys)
+}
+type Pair { a: u64, b: u64 }
+fn same(x: u64) -> u64 noalloc {
+    let p = Pair(a: x, b: 1)
+    let q: Pair = clone(p)
+    q.a
+}

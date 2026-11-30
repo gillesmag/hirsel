@@ -8,6 +8,8 @@ use hirsel_core_layout::{Scalar, Vector};
 use rustc_hash::FxHashMap as HashMap;
 use std::hash::BuildHasher;
 
+pub use crate::callable::{Callable, Marks};
+
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
@@ -67,19 +69,6 @@ pub enum Root {
     },
 }
 
-/// Callable representation and the owning environment's send promise (LANG-13).
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum Callable {
-    Plain,
-    Own,
-    OwnSend,
-    Scoped,
-    /// Scoped captures are transitively views (LANG-13); representation is unchanged.
-    ScopedView,
-}
-
 #[derive(
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -103,7 +92,7 @@ pub enum TyKind {
     /// The i-th type parameter of the definition being read.
     Param(u32),
     /// A callable signature; parameter and result types are not environment fields.
-    Fn(Vec<(Mode, TyId)>, TyId, bool, Callable),
+    Fn(Vec<(Mode, TyId)>, TyId, Marks, Callable),
     /// A part of a call's expected type not fixed yet; it constrains nothing (LANG-11).
     Hole,
     /// A first-class vector (SEM-11).
@@ -834,7 +823,7 @@ mod interner_tests {
         let callable = t.intern(TyKind::Fn(
             vec![(Mode::View, nominal)],
             UNIT,
-            false,
+            Marks::NONE,
             Callable::Scoped,
         ));
         for ty in [param, generic, anchored, pair, nominal, callable] {
@@ -1112,13 +1101,13 @@ mod callable_roots_tests {
         let nested = t.intern(TyKind::Fn(
             vec![(Mode::View, nominal)],
             tuple,
-            false,
+            Marks::NONE,
             Callable::Scoped,
         ));
         let outer = t.intern(TyKind::Fn(
             vec![(Mode::Mut, nested)],
             nominal,
-            true,
+            Marks::WAITS,
             Callable::Plain,
         ));
         let mut existing = Existing(&t);
@@ -1140,8 +1129,8 @@ mod callable_roots_tests {
         let a = t.intern(TyKind::Anchored(scalar(Scalar::U64), lexical));
         let b = t.intern(TyKind::Anchored(scalar(Scalar::U64), inner));
         let pair = t.intern(TyKind::Tuple(vec![a, b]));
-        let nested = t.intern(TyKind::Fn(vec![], pair, false, Callable::Plain));
-        let outer = t.intern(TyKind::Fn(vec![], nested, false, Callable::Plain));
+        let nested = t.intern(TyKind::Fn(vec![], pair, Marks::NONE, Callable::Plain));
+        let outer = t.intern(TyKind::Fn(vec![], nested, Marks::NONE, Callable::Plain));
         let closed = bind_callable_roots(&mut t, outer);
         let TyKind::Fn(_, nested, _, _) = t.kind(closed) else {
             unreachable!()

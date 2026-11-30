@@ -368,6 +368,18 @@
           "type": "CHOICE",
           "members": [
             {
+              "type": "STRING",
+              "value": "noalloc"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
               "type": "SYMBOL",
               "name": "where_clause"
             },
@@ -732,6 +744,10 @@
         {
           "type": "STRING",
           "value": "inert"
+        },
+        {
+          "type": "STRING",
+          "value": "noalloc_drop"
         }
       ]
     },
@@ -1545,6 +1561,18 @@
           "value": ")"
         },
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "noalloc"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "FIELD",
           "name": "body",
           "content": {
@@ -1907,6 +1935,18 @@
               {
                 "type": "STRING",
                 "value": "waits"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "noalloc"
               },
               {
                 "type": "BLANK"
@@ -4080,6 +4120,18 @@
             {
               "type": "STRING",
               "value": "waits"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "noalloc"
             },
             {
               "type": "BLANK"

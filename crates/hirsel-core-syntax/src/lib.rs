@@ -198,6 +198,8 @@ pub enum NodeKind {
     BytesOf,
     /// `cold` before `fn` in a function item (LANG-8).
     Cold,
+    /// `noalloc` after a function, callable type, closure or finalizer header (LANG-8).
+    Noalloc,
 }
 /// `token` is the defining name, operator, literal or projection token, according to kind.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

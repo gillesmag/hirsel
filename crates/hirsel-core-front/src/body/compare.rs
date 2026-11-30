@@ -27,6 +27,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // All other shapes share the same published recipe helpers as rigid types.
         let derived = has_param(&self.t, t) || self.comparable(t, 0).is_err();
         if derived {
+            self.may_admit_walk(t, n);
             self.charge_derived(t, l, r, n);
         }
         if derived && matches!(op, CompareOp::Eq | CompareOp::Ne) {

@@ -448,3 +448,8 @@ fn narrow_udp_bind_and_denied_connect() {
 fn net_socket_served_by_receiving_unit() {
     run_std_contract("net:socket_served_by_receiving_unit", "300");
 }
+
+#[test]
+fn noalloc_admits_nothing() {
+    run_std_contract("noalloc:noalloc_admits_nothing", "120");
+}

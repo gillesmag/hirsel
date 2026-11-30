@@ -7761,6 +7761,14 @@
     "named": false
   },
   {
+    "type": "noalloc",
+    "named": false
+  },
+  {
+    "type": "noalloc_drop",
+    "named": false
+  },
+  {
     "type": "opaque",
     "named": false
   },

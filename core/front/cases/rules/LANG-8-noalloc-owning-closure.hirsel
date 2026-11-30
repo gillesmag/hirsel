@@ -1,0 +1,14 @@
+// LANG-8, LANG-14 (language.md): creating an owning closure admits its environment block,
+// so it is refused in a `noalloc` body, at the closure. A scoped closure is frame-local
+// and is accepted. A checker that treated every closure literal alike would refuse
+// `framed` or accept `make`. Hand-derived: framed(9) = 9.
+// expect: refuse LANG-8 at 9:5
+// expect: run framed(9) = 9
+type Thunk = own fn() -> u64
+fn make(x: u64) -> Thunk noalloc {
+    fn() -> u64 { x }
+}
+fn apply(f: scoped fn() -> u64 noalloc) -> u64 noalloc { f() }
+fn framed(x: u64) -> u64 noalloc {
+    apply(fn() -> u64 { x })
+}

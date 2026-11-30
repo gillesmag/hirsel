@@ -11,6 +11,7 @@
 hirsel_guard::install!();
 
 mod body;
+mod callable;
 pub mod codec_decls;
 mod columns_check;
 pub use columns_check::{ColumnsArgument, ColumnsCall, ColumnsChecks, columns_message};

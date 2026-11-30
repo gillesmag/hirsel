@@ -23,9 +23,10 @@ impl CheckProduct {
         mut bind: impl FnMut(&DefinitionProduct, &mut Site),
     ) -> io::Result<()> {
         let columns = self.columns_refusals(&mut bind)?;
-        let flow = self.flow_refusals(bind);
+        let flow = self.flow_refusals(&mut bind);
         self.diagnostics.extend(flow);
         self.diagnostics.extend(columns);
+        self.noalloc_reach(bind);
         Ok(())
     }
 

@@ -1,0 +1,27 @@
+// LANG-8, MEM-26 (language.md, budgets.md): growth is an admission, so a function that
+// may grow a parameter is not `noalloc`, whatever its caller reserved, and its call in a
+// `noalloc` body is refused at the call. `reserved` holds capacity for its push and is
+// refused all the same, and so is the `reserve` itself: no signature says "admits only by
+// growing". A checker with a reserved-capacity exception would accept `reserved`.
+// expect: refuse LANG-8 at 12:5
+// expect: refuse LANG-8 at 15:5
+// expect: refuse LANG-8 at 19:9
+// expect: refuse LANG-8 at 23:5
+// expect: refuse LANG-8 at 26:5
+fn pushes(mut xs: List[u64]) noalloc {
+    list.push(mut xs, 1)
+}
+fn reserves(mut xs: List[u64]) noalloc {
+    list.reserve(mut xs, 8)
+}
+fn reserved(mut xs: List[u64]) noalloc {
+    if list.capacity(xs) > list.len(xs) {
+        list.push(mut xs, 1)
+    }
+}
+fn builds(mut s: String) noalloc {
+    string.push(mut s, "tail")
+}
+fn inserts(mut m: Map[u64, u64]) noalloc {
+    map.insert(mut m, 1, 2)
+}

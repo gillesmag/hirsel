@@ -97,7 +97,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if generic && let Some(expected) = expected {
             match (self.t.kind(callable).clone(), self.t.kind(expected).clone()) {
                 (TyKind::Fn(ps, r, waits, _), TyKind::Fn(es, er, ew, _)) => {
-                    fits = ps.len() == es.len() && (!waits || ew);
+                    fits = ps.len() == es.len() && waits.fits(ew);
                     for ((mode, ty), (em, et)) in ps.into_iter().zip(es) {
                         fits &= self.unify(ty, et, &mut found) && mode == em;
                     }
@@ -160,11 +160,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else if expected.is_some_and(|expected| {
             matches!(
                 self.t.kind(expected),
-                TyKind::Fn(_, _, true, Callable::Plain)
+                TyKind::Fn(_, _, Marks { waits: true, .. }, Callable::Plain)
             )
-        }) && let TyKind::Fn(params, result, false, kind) = self.t.kind(ty).clone()
+        }) && let TyKind::Fn(params, result, marks @ Marks { waits: false, .. }, kind) =
+            self.t.kind(ty).clone()
         {
-            self.t.mk(TyKind::Fn(params, result, true, kind))
+            let marks = Marks {
+                waits: true,
+                ..marks
+            };
+            self.t.mk(TyKind::Fn(params, result, marks, kind))
         } else {
             ty
         };

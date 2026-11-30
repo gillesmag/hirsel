@@ -192,7 +192,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         matches!(self.t.kind(self.bare(from)),
             TyKind::Fn(a, ar, aw, kind)
-                if a == b && ar == br && (!aw || *bw)
+                if a == b && ar == br && aw.fits(*bw)
                     && (matches!(kind, Callable::Own | Callable::OwnSend)
                         || *kind == Callable::Scoped && *target == Callable::Scoped && self.is_view(from)
                         || *kind == Callable::ScopedView && (*target == Callable::Scoped || self.is_view(from))))
@@ -216,7 +216,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         matches!((self.t.kind(self.bare(from)), self.t.kind(to)),
             (TyKind::Fn(a, ar, aw, Callable::Plain), TyKind::Fn(b, br, bw, Callable::Own | Callable::OwnSend | Callable::Scoped | Callable::ScopedView))
-                if a == b && ar == br && (!aw || *bw))
+                if a == b && ar == br && aw.fits(*bw))
     }
 
     pub(super) fn fit_plain_callable(
@@ -390,11 +390,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ERROR, None);
         };
         let ty = entry.unwrap_or(ty);
-        let (result, waits, callable) = match self.t.kind(ty) {
-            TyKind::Fn(params, result, waits, callable) => {
+        let (result, marks, callable) = match self.t.kind(ty) {
+            TyKind::Fn(params, result, marks, callable) => {
                 scratch.params.clear();
                 scratch.params.extend_from_slice(params);
-                (*result, *waits, *callable)
+                (*result, *marks, *callable)
             }
             TyKind::Error => return (ERROR, None),
             _ => {
@@ -441,16 +441,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.mapper_mode(n, scratch.params.first().map(|q| q.0)) {
             return (ERROR, None);
         }
-        if self.pack_waits_call_refused(waits, entry, dispatch, n) {
+        if self.pack_waits_call_refused(marks.waits, entry, dispatch, n) {
             return (ERROR, None);
         }
-        if waits {
+        if marks.waits {
             self.waited = true;
             if !self.fd.waits && !self.entry {
                 let message = "invokes a waits callable but is not declared waits";
                 self.refuse_compared("LANG-8", n, "not waits", "waits", message);
             }
         }
+        self.invokes_marked(marks, n);
         let abi = self.value_call_abi(ty, result, n, scratch);
         if let Some(abi) = abi {
             for j in abi.regions.start..abi.regions.start + abi.regions.len {
@@ -786,6 +787,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         fd.body = None;
         fd.result = UNIT;
         fd.waits = false;
+        fd.noalloc = false;
         fd.anchors.clear();
         fd.region_anchors.clear();
         fd.outlives.clear();
@@ -902,6 +904,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     fd.result_site = self.p.site(self.at, child);
                 }
                 NodeKind::Waits => fd.waits = true,
+                NodeKind::Noalloc => fd.noalloc = true,
                 NodeKind::Block => fd.body = Some(child),
                 _ => {}
             }
@@ -940,7 +943,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .map(|p| (if p.bytes { Mode::Bytes } else { p.mode }, p.ty))
                 .collect(),
             callable_result,
-            fd.waits,
+            fd.marks(),
             if scoped {
                 expected_kind
                     .filter(|k| matches!(k, Callable::Scoped | Callable::ScopedView))
@@ -1045,11 +1048,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.descriptors = std::mem::take(&mut frame.outer_descriptors);
         let mut out = child.finish();
         self.out.inherit_nested_facts(&mut out);
-        self.out.flow.violations.extend(out.flow.violations);
-        self.out.flow.stages.extend(out.flow.stages);
+        self.out.flow.violations.append(&mut out.flow.violations);
+        self.out.flow.stages.append(&mut out.flow.stages);
         if out.flow.waits {
             self.flow_waits(n);
         }
+        let Some(ty) = self.closure_promise(ty, expected, &mut out, n) else {
+            return (ERROR, None);
+        };
         if let (Some(function), Some(template)) = (out.function, out.template) {
             self.nested.insert(function, template);
         }
@@ -2761,7 +2767,7 @@ mod cache_tests {
         let callable = cx.t.mk(TyKind::Fn(
             vec![(Mode::View, value)],
             value,
-            false,
+            Marks::NONE,
             Callable::Plain,
         ));
         assert!(callable.0 >= 64);

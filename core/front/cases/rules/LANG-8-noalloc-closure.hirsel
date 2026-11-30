@@ -1,0 +1,30 @@
+// LANG-8 (language.md): a closure that does not write `noalloc` is `noalloc` exactly when
+// a `noalloc` callable type is expected of it and its body admits nothing; one whose body
+// admits is refused at the closure. A closure that writes the word is checked like a
+// function, so a local one can be invoked in a `noalloc` body. A checker that took the
+// promise from the expected type without reading the closure body would accept `boxes`.
+// Hand-derived: quiet() = 5; local(4) = 4.
+// expect: refuse LANG-8 at 15:9
+// expect: compared LANG-8 at 15:9 | not noalloc | noalloc
+// expect: refuse LANG-8 at 26:27
+// expect: run quiet() = 5
+// expect: run local(4) = 4
+fn run(f: scoped fn() -> u64 noalloc) -> u64 noalloc { f() }
+fn quiet() -> u64 { run(fn() -> u64 { 5 }) }
+fn boxes() -> u64 {
+    run(fn() -> u64 {
+        let b: Box[u64] = box.new(1)
+        2
+    })
+}
+fn local(x: u64) -> u64 noalloc {
+    let f = scoped fn() -> u64 noalloc { x }
+    f()
+}
+fn written() -> u64 {
+    let f = fn() -> u64 noalloc {
+        let b: Box[u64] = box.new(1)
+        2
+    }
+    f()
+}

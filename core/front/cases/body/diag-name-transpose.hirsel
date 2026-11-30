@@ -3,5 +3,5 @@ fn length(xs: List[u64]) -> u64 {
 }
 
 // expect: refuse LANG-7 at 2:5
-// expect: first-fix LANG-7 at 2:5 maybe | list | pub fn len[T](xs: List[T]) -> u64
+// expect: first-fix LANG-7 at 2:5 maybe | list | pub fn len[T](xs: List[T]) -> u64 noalloc
 // expect: cached

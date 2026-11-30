@@ -100,6 +100,12 @@ impl<'a> DiskCheckRef<'a> {
         for (site, _) in &mut flow.stages {
             canonical(site);
         }
+        if let Some(admit) = &mut flow.admits {
+            canonical(&mut admit.at);
+        }
+        for (site, _) in &mut flow.noalloc_calls {
+            canonical(site);
+        }
         Ok(Self {
             anchors,
             key: &d.key,
@@ -157,6 +163,12 @@ pub(crate) fn visit_head_sites(
     }
     for call in &check.columns.calls {
         visit(&call.site);
+    }
+    if let Some(admit) = &check.flow.admits {
+        visit(&admit.at);
+    }
+    for (site, _) in &check.flow.noalloc_calls {
+        visit(site);
     }
 }
 

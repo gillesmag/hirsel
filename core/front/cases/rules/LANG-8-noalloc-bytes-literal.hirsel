@@ -1,0 +1,13 @@
+// LANG-8, MEM-28 (language.md, budgets.md): a byte-string literal used as an owned
+// `Bytes` materialises storage, so it is refused in a `noalloc` body, at the literal. A
+// string literal is static and is accepted. A checker that treated every literal as
+// static would accept `owned`. Hand-derived: fixed() = 3.
+// expect: refuse LANG-8 at 8:20
+// expect: run fixed() = 3
+fn owned() -> u64 noalloc {
+    let b: Bytes = b"abcdefghi"
+    list.len(b)
+}
+fn fixed() -> u64 noalloc {
+    string.byte_len("abc")
+}

@@ -494,7 +494,7 @@ pub fn next_scalar(s: String, at: u64) -> Option[(char, u64)] {
     Some((option.unwrap(char.from_u32(v)), at + w))
 }
 
-pub fn byte_len(s: String) -> u64
+pub fn byte_len(s: String) -> u64 noalloc
 
 pub fn push(mut s: String, t: String)
 

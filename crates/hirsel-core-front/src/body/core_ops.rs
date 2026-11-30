@@ -1418,7 +1418,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let callable = cx.t.mk(TyKind::Fn(
                         vec![(Mode::Mut, item)],
                         ty,
-                        false,
+                        Marks::NONE,
                         Callable::Scoped,
                     ));
                     let value = cx.call_lowered(callable, callback, &[Some(pointer)], n);

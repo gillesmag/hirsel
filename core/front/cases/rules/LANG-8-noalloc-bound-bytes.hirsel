@@ -1,0 +1,10 @@
+// LANG-8, MEM-25 (language.md, budgets.md): `bound bytes` is refused in a `noalloc` body,
+// at the scope: a limit is for code that admits. Outside one it is the ordinary scope.
+// A checker that only looked at calls would accept `limited`.
+// expect: refuse LANG-8 at 6:5
+fn limited() -> Result[u64, Capacity] noalloc {
+    bound bytes 64 { 1 }
+}
+fn ordinary() -> Result[u64, Capacity] {
+    bound bytes 64 { 1 }
+}

@@ -1,0 +1,16 @@
+// LANG-8, LANG-13 (language.md): `noalloc` is part of a callable type. Invoking a callable
+// whose type lacks it is refused in a `noalloc` body, at the invocation. A `noalloc`
+// function fits a callable type without the word and loses the promise; one without it
+// never fits a `noalloc` type. A fit check written the wrong way round would accept
+// `misfit` and refuse `fits`. Hand-derived: fits() = 7 + 7 = 14.
+// expect: refuse LANG-8 at 10:51
+// expect: refuse LANG-13 at 16:36
+// expect: compared LANG-13 at 16:36 | fn() -> u64 | scoped fn() -> u64 noalloc
+// expect: run fits() = 14
+fn invoke(f: scoped fn() -> u64) -> u64 noalloc { f() }
+fn invoke_marked(f: scoped fn() -> u64 noalloc) -> u64 noalloc { f() }
+fn loose(f: scoped fn() -> u64) -> u64 { f() }
+fn seven() -> u64 noalloc { 7 }
+fn eight() -> u64 { 8 }
+fn fits() -> u64 { loose(seven) + invoke_marked(seven) }
+fn misfit() -> u64 { invoke_marked(eight) }

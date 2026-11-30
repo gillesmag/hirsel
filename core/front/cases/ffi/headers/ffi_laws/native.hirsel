@@ -9,3 +9,6 @@ pub const VERSION: u64 = 3
 // expect: refuse FFI-2 at 4:1
 // expect: refuse FFI-2 at 5:1
 // expect: refuse FFI-2 at 6:1
+// LANG-8: a foreign signature is outside the checker, so it promises no `noalloc`.
+pub fn silent(f: Foreign[wrapper.Laws]) -> u64 noalloc
+// expect: refuse LANG-8 at 13:8

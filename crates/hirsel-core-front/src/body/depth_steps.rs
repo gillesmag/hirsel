@@ -39,7 +39,7 @@ impl Cx<'_, '_, '_> {
 }
 
 /// Whether a value of row `ty` can hold another of `ty`, through any field.
-fn reaches_itself(types: &[Row], ty: TypeId) -> bool {
+pub(super) fn reaches_itself(types: &[Row], ty: TypeId) -> bool {
     let mut seen = Vec::new();
     let mut rows = vec![ty.0];
     while let Some(id) = rows.pop() {

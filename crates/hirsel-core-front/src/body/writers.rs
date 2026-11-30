@@ -448,7 +448,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.t.mk(TyKind::Fn(
             vec![(Mode::Take, w)],
             result,
-            false,
+            Marks::NONE,
             Callable::Scoped,
         )))
     }

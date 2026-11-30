@@ -8,6 +8,21 @@ pub struct Facts {
     pub waits: bool,
     pub stages: Vec<(Site, hirsel_core_ir::RevisionRoot)>,
     pub violations: Vec<Violation>,
+    /// The first operation of a body without `noalloc` that may admit (LANG-8).
+    pub admits: Option<Admit>,
+    /// A `noalloc` body's refused calls of functions of its own package, each at its
+    /// refusal's site: the driver adds the callee's reach to that diagnostic.
+    pub noalloc_calls: Vec<(Site, DefPath)>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Admit {
+    pub at: Site,
+    /// `what` names a called function; otherwise it is the operation as a verb phrase.
+    pub call: bool,
+    pub what: String,
+    /// The called function, when its body is in the same package.
+    pub through: Option<DefPath>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

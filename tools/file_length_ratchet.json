@@ -163,12 +163,14 @@
     "reason": "launcher-pack-host-3818"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 2596,
-    "raise_revision": 8,
-    "reason": "codec-fingerprint-build-3244: SEM-10 storage descriptor emission and reference checks"
+    "lines": 1707,
+    "raise_revision": 9,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/closures.rs": {
-    "lines": 2853
+    "lines": 2790,
+    "raise_revision": 1,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/control.rs": {
     "lines": 1168
@@ -192,14 +194,14 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2881,
-    "raise_revision": 11,
-    "reason": "launcher-pack-host-3818"
+    "lines": 2874,
+    "raise_revision": 12,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 2530,
-    "raise_revision": 1,
-    "reason": "law-signature-scope-2443"
+    "lines": 2299,
+    "raise_revision": 2,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/places.rs": {
     "lines": 1853,
@@ -222,9 +224,9 @@
     "reason": "law-signature-scope-2443"
   },
   "crates/hirsel-core-front/src/decls.rs": {
-    "lines": 3528,
-    "raise_revision": 6,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 3079,
+    "raise_revision": 7,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/layout.rs": {
     "lines": 1011,

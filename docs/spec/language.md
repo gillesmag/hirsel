@@ -185,6 +185,41 @@ finalizer may call `waits` operations without being marked, and no implicit clea
 function `waits`. A flow transform's reach holds no resource, so its implicit cleanup
 runs no user code.
 
+`noalloc` after a header, after `waits` when both are written, promises that a call admits
+nothing ([MEM-21](budgets.md#mem-21-admission)) on any path, including failure and the
+cleanup of every value the call drops. It is part of the callable type (LANG-13). The promise
+is checked from signatures alone and is never inferred for a function: a bodiless core
+function's `noalloc` is as written, and a foreign function's signature is outside the checker,
+so one written `noalloc` is refused here. In a `noalloc` body each of these is refused here,
+at the operation:
+
+- a call of a function, or an invocation of a callable, whose type is not `noalloc`;
+  `isolate`, every foreign function and every growing function are such calls;
+- `bound bytes` (`bound steps` is allowed);
+- the creation of an owning closure, a resource, a task, a channel, a counted or boxed
+  value or a region, and every other operation that
+  [MEM-24](budgets.md#mem-24-allocation-sizes) charges, a byte-string literal used as an
+  owned `Bytes` included;
+- `clone` of a value that is not `plain`;
+- the drop of a value whose type is not `noalloc_drop`
+  ([OWN-4](ownership.md#own-4-bounds));
+- `==`, ordering or hashing of a recursive type, or of a type parameter that is not
+  `plain`.
+
+Growth is an admission ([MEM-26](budgets.md#mem-26-growth)), so a function that may grow a
+parameter is not `noalloc`, whatever its caller reserved; no signature states "admits only by
+growing `out`". A function has one form: it either grows and is unmarked, or is `noalloc` and
+never grows, and then reports "does not fit" as a value of its own error type, never as
+`Capacity`.
+
+A closure may write `noalloc` after its header and is then checked like a function. One
+that does not write it is `noalloc` exactly when a `noalloc` callable type is expected of it
+and its body passes that check; a body that does not is refused here, at the closure, naming
+the operation. A finalizer writes the word after its parameter, `drop(r) noalloc { .. }`
+([MEM-27](budgets.md#mem-27-finalizer-grants)). When a refused call names a function of the
+same package, the report also names the chain of calls from it to an operation that may
+allocate; the chain is diagnostic only and never changes what is accepted.
+
 A body that does not have its declared result type is refused by LANG-11, at the
 expression that has the wrong type.
 
@@ -202,6 +237,22 @@ fn twice(x: u64) -> u64 { x * 2 }
 ```
 ```hirsel
 fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: LANG-8, waits with no waiting call
+```
+```hirsel
+fn sum(xs: List[u64]) -> u64 noalloc {
+    let mut s: u64 = 0
+    for x in xs { s += x }
+    s
+}
+fn run(f: scoped fn() noalloc) noalloc { f() }
+fn quiet() { run(fn() {}) }
+```
+```hirsel
+fn bad(mut xs: List[u64]) noalloc { list.push(mut xs, 1) }   // refused: LANG-8, list.push may allocate
+```
+```hirsel
+fn run(f: scoped fn() noalloc) noalloc { f() }
+fn g() { run(fn() { let b: Box[u64] = box.new(1) }) }     // refused: LANG-8, the closure allocates
 ```
 ```hirsel
 cold fn report(x: u64) -> u64 { x + 1 }
@@ -509,7 +560,7 @@ where the closure is defined, and a closure that does not fit is refused here; t
 diagnostic points at the first `mut` entry. A `scoped[view] fn` fits a `scoped fn` of the
 same parameters and result, losing its promise; a `scoped fn` never fits a `scoped[view]
 fn`. Its result names no anchor (OWN-20). An owning closure is never `shareable`
-([OWN-4](ownership.md#own-4-bounds)). A callable type also says whether it is `waits` (LANG-8). A callable fits a callable type
+([OWN-4](ownership.md#own-4-bounds)). A callable type also says whether it is `waits` and whether it is `noalloc` (LANG-8). A callable fits a callable type
 when its parameter modes and types and its result are identical, its kind is admitted, and
 it is `waits` only if the type is; one that does not fit is refused here, at the callable.
 A result's written anchors ([OWN-20](ownership.md#own-20-scoped-results-name-their-anchor))

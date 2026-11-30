@@ -178,6 +178,7 @@ impl Program<'_> {
             let name = item.symbol(item.tree.node(node).token.unwrap());
             let site = self.fns[f].site;
             let fd = &mut self.fns[f];
+            let noalloc = fd.noalloc;
             fd.params = vec![ParamDecl {
                 bytes: false,
                 name,
@@ -188,7 +189,10 @@ impl Program<'_> {
             fd.callable = self.types.intern(TyKind::Fn(
                 vec![(Mode::Mut, ty)],
                 UNIT,
-                true,
+                Marks {
+                    waits: true,
+                    noalloc,
+                },
                 Callable::Plain,
             ));
             return;
@@ -201,6 +205,7 @@ impl Program<'_> {
         let mut anchor_nodes = vec![];
         let mut written_roots = vec![];
         let mut waits = false;
+        let mut noalloc = false;
         for &c in item.tree.children(item.root) {
             match item.tree.node(c).kind {
                 NodeKind::Parameters => {
@@ -257,6 +262,7 @@ impl Program<'_> {
                     self.fns[f].result_site = self.site(at, t);
                 }
                 NodeKind::Waits => waits = true,
+                NodeKind::Noalloc => noalloc = true,
                 NodeKind::Outlives => {
                     for pair in item.tree.children(c).as_chunks::<2>().0 {
                         let a = self.root_ty(at, pair[0], &generics);
@@ -305,7 +311,7 @@ impl Program<'_> {
                 .map(|p| (if p.bytes { Mode::Bytes } else { p.mode }, p.ty))
                 .collect(),
             callable_result,
-            waits,
+            Marks { waits, noalloc },
             Callable::Plain,
         ));
         let callable = crate::types::bind_callable_roots(&mut self.types, callable);
@@ -320,6 +326,7 @@ impl Program<'_> {
         fd.result = result;
         fd.anchors = anchors;
         fd.waits = waits;
+        fd.noalloc = noalloc;
         let edges = std::mem::take(&mut fd.outlives);
         let mut pending = vec![];
         let mut seen = vec![];

@@ -1,5 +1,5 @@
 // Module `int` (SEM-1).
-pub fn wrapping_add[T: integer](a: T, b: T) -> T
+pub fn wrapping_add[T: integer](a: T, b: T) -> T noalloc
 
 pub fn wrapping_sub[T: integer](a: T, b: T) -> T
 
@@ -11,7 +11,7 @@ pub fn abs[T: integer](a: T) -> T
 
 pub fn wrapping_shl[T: integer](a: T, n: u32) -> T
 
-pub fn checked_add[T: integer](a: T, b: T) -> Option[T]
+pub fn checked_add[T: integer](a: T, b: T) -> Option[T] noalloc
 
 pub fn checked_sub[T: integer](a: T, b: T) -> Option[T]
 
@@ -23,7 +23,7 @@ pub fn saturating_add[T: integer](a: T, b: T) -> T
 
 pub fn saturating_sub[T: integer](a: T, b: T) -> T
 
-pub fn saturating_mul[T: integer](a: T, b: T) -> T
+pub fn saturating_mul[T: integer](a: T, b: T) -> T noalloc
 
 pub fn mul_wide(a: u64, b: u64) -> (u64, u64)
 
@@ -31,7 +31,7 @@ pub fn leading_zeros[T: integer](x: T) -> u32
 
 pub fn trailing_zeros[T: integer](x: T) -> u32
 
-pub fn count_ones[T: integer](x: T) -> u32
+pub fn count_ones[T: integer](x: T) -> u32 noalloc
 
 pub fn ilog2[T: integer](x: T) -> Option[u32]
 

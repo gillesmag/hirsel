@@ -1,0 +1,10 @@
+// LANG-8, FAIL-16 (language.md, failure.md): `isolate` admits a cause cell, so its
+// signature is not `noalloc` and a call in a `noalloc` body is refused at the call.
+// Marking `isolate` would let a `noalloc` function return `Capacity` under `bound bytes 0`.
+// expect: refuse LANG-8 at 6:11
+fn guarded() -> u64 noalloc {
+    match isolate(fn() -> u64 { 1 }) {
+        Ok(Ok(x)) => x,
+        _ => 0,
+    }
+}

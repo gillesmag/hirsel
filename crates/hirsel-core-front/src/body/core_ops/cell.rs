@@ -59,7 +59,9 @@ impl Cx<'_, '_, '_> {
                 let (a, r) = (types[1], types[2]);
                 let pointer = self.pointer(payload, n);
                 let params = vec![(Mode::Mut, item), (Mode::Take, a)];
-                let callable = self.t.mk(TyKind::Fn(params, r, false, Callable::Plain));
+                let callable = self
+                    .t
+                    .mk(TyKind::Fn(params, r, Marks::NONE, Callable::Plain));
                 let entry = if self.core_callback(n) {
                     crate::body::closures::Entry::Core
                 } else {

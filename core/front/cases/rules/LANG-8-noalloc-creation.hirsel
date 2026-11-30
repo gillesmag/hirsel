@@ -1,0 +1,36 @@
+// LANG-8, MEM-24 (language.md, budgets.md): creating a box, a counted value, a channel,
+// a region, a resource or a task is a charged operation, so each is refused in a
+// `noalloc` body at the operation. The region and the resource literal are language
+// forms, not calls: a checker that only looked at call signatures would accept
+// `scoped_region` and `opened`.
+// expect: refuse LANG-8 at 15:23
+// expect: refuse LANG-8 at 18:23
+// expect: refuse LANG-8 at 21:50
+// expect: refuse LANG-8 at 24:5
+// expect: refuse LANG-8 at 29:11
+// expect: refuse LANG-8 at 35:13
+resource type Marker { id: u64 } drop(m) noalloc {}
+fn work(take x: u64) -> u64 { x }
+fn boxed() noalloc {
+    let b: Box[u64] = box.new(1)
+}
+fn counted() noalloc {
+    let a: Arc[u64] = arc.new(1)
+}
+fn piped() noalloc {
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+}
+fn scoped_region() -> u64 noalloc {
+    region r {
+        1
+    }
+}
+fn opened() -> u64 noalloc {
+    match Marker(id: 7) {
+        Ok(m) => m.id,
+        Error(_) => 0,
+    }
+}
+fn spawned(tasks: Tasks) noalloc {
+    let h = task.spawn(tasks, bytes 4096, 1u64, work)
+}

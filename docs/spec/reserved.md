@@ -142,14 +142,10 @@ SHA-256 executable digest, target and `n_place`, privately supplied by the runti
 type arguments with their dictionaries, have identity bytes; sizes never enter them; the runner is a library over v1, not a language form; the code revision
 is `code.revision` (PROG-9).
 
-**R14.** "Callable and erased-value signatures carry independent invocation-allocation and
-cleanup-allocation summaries; omission conservatively permits allocation. `noalloc_drop`
-is an explicit generic obligation. Absence of Capacity in Result proves nothing. Future
-`@noalloc` means no own/counted/region allocation or growth admission on any path,
-including cleanup; fixed local scalar storage is permitted." *v1:* every v1 callable type
-omits the invocation summary, so a call through it may allocate (MEM-21), and its cleanup
-summary is fixed: a closure's cleanup admits nothing (FAIL-13); finalizer allocation is
-declared by `grant` (MEM-27).
+**R14.** A callable signature carries an invocation-allocation promise, `noalloc`
+([LANG-8](language.md#lang-8-signatures)); omission permits allocation. Cleanup allocation is
+the computed bound `noalloc_drop` ([OWN-4](ownership.md#own-4-bounds)). Absence of
+`Capacity` in a `Result` proves nothing. *Specified in LANG-8, LANG-13, OWN-4 and MEM-21.*
 
 **R15.** "`View[T]` promises typed access and an anchor, not a contiguous aligned pointer.
 A raw-byte/FFI operation requires an explicit contiguous/alignment contract or conversion;
@@ -256,7 +252,7 @@ core function over `Cause`. *v1:* FAIL-2; LANG-17's exhaustive `match`.
 ## Not in v1
 
 User-made shared limits; mutexes and shared cells; atomics, which are not planned (R3); weak counted references; catching
-failures other than by `isolate`; deadlines and timeouts beyond the explicit `Until` operations defined by the library; task sets and selection; `@noalloc`; compile-time
+failures other than by `isolate`; deadlines and timeouts beyond the explicit `Until` operations defined by the library; task sets and selection; compile-time
 evaluation other than LANG-20's computed constants, whose limits are listed below; unsafe code; foreign functions other than FFI-2's; layout declarations other
 than `@compact`; methods, traits and implementation contracts; imports; list and map
 literals (an `Inline` array literal is not one); format strings; `forget`; static brands;
