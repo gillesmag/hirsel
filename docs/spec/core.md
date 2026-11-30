@@ -221,6 +221,11 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   `len + n`, `try_reserve` returning `Error(c)` and leaving `xs` unchanged where `reserve`
   raises; every other allocating operation grows by
   [MEM-24](budgets.md#mem-24-logical-charges). `string.from` copies a literal or a view.
+  `list.capacity` is a function of the program's calls alone: exactly `n` after
+  `list.with_capacity(n)` or `string.with_capacity(n)`, unchanged by `reserve` when it
+  already holds `len + n`, and otherwise the MEM-24 growth capacity, the same on every build
+  ([PROG-6](programs.md#prog-6-one-meaning)). Whether a non-growing sink fits is therefore
+  the same on every build too.
 - **Aligned initial backing.** `list.with_capacity_aligned(n, A)` is `list.with_capacity(n)`
   whose initial backing starts at a multiple of `A`, a constant power of two (anything else
   is refused at compile time). The alignment applies to that backing only: growth and
@@ -394,7 +399,16 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   such as `rows[i][j] = x` and `list.push(mut rows[i], x)`; `list.get` gives a view.
   Maps have no index place; use `map.update(mut m, k, f)` to mutate a value in place.
   `list.fill(mut xs, n, x)` appends `n`
-  copies of `x`, growing once to at least `len + n`. `list.sum` adds the elements from index
+  copies of `x`, growing once to at least `len + n`. The non-growing sinks
+  `list.fill_within(mut xs, n, x)` and `list.push_within(mut xs, x)` (`n = 1`) append only
+  when the spare capacity already holds all `n` elements, `capacity(xs) - len(xs) >= n`, and
+  return `true`; otherwise they return `false` with `xs` unchanged. They never grow, admit
+  nothing and are `noalloc` ([LANG-8](language.md#lang-8-signatures)). `string.push_within(mut s, t)`
+  and `string.fill_within(mut s, c, count)` are the same for `string.push` of `t` and for
+  `count` copies of `c` (`char.utf8_len(c) × count` bytes, which does not fit when the
+  product passes `u64`); a static `String` has capacity 0 and takes only an empty write. A
+  `noalloc` writer claims its whole length with one of these and then writes by index; a
+  function that may grow a parameter is not `noalloc`. `list.sum` adds the elements from index
   0, returns 0 for an empty list, and fails with `Overflow` at the first sum that does not
   fit. A `List` is cleaned element by element from index 0. `list.swap(mut xs, i, j)`
   exchanges elements `i` and `j`, does nothing when `i == j`, admits nothing, and fails with
@@ -415,6 +429,38 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   unspecified order, refunds the scratch and propagates. The number and order of calls to
   `before`, and so the steps they take, are the build's: fixed for one build and one input,
   and not the same across builds ([MEM-30](budgets.md#mem-30-step-bounds)).
+  At exact capacity a sink refuses and changes nothing:
+
+```hirsel run
+pub fn main() -> Result[(), Exit] {
+  let mut xs: List[u8] = list.with_capacity(4)
+  assert(list.fill_within(mut xs, 3, 7u8))
+  assert(list.push_within(mut xs, 9u8))
+  assert(!list.push_within(mut xs, 1u8))
+  assert(!list.fill_within(mut xs, 1, 1u8))
+  assert(list.fill_within(mut xs, 0, 1u8))
+  assert(list.len(xs) == 4 && list.capacity(xs) == 4 && xs[2] == 7 && xs[3] == 9)
+  let mut s = string.with_capacity(4)
+  assert(string.fill_within(mut s, 'é', 2))
+  assert(!string.push_within(mut s, "a"))
+  assert(!string.fill_within(mut s, 'a', 1))
+  assert(!string.fill_within(mut s, 'é', 0x8000_0000_0000_0000))
+  assert(string.byte_len(s) == 4 && list.capacity(string.as_bytes(s)) == 4 && s == "éé")
+  let mut t = "ab"
+  assert(!string.push_within(mut t, "c"))
+  assert(string.push_within(mut t, ""))
+  assert(t == "ab")
+  Ok(())
+}
+```
+
+Output:
+
+```text
+```
+
+Outcome: success.
+
 - **Columns.** A `Columns[T]` holds a `List[T]`'s rows in one block stored by column: a
   nonempty inline record `T` has one column per field, named `c.f` wherever the field is visible.
   Other rows occupy one column. Checking refuses `Columns[T]` if `T` or any field it stores,

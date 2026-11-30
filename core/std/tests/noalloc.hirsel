@@ -7,7 +7,7 @@
 // lowering admits on some input: a `pop` that gives storage back through a new block, a
 // `swap` through a temporary block, a `compare_bytes` that copies an operand.
 // A function that gains the mark gains a call in `subjects`.
-fn subjects(mut xs: List[u64], b: Bytes, s: String, i: u64, j: u64) -> u64 noalloc {
+fn subjects(mut xs: List[u64], b: Bytes, mut s: String, i: u64, j: u64) -> u64 noalloc {
     let n = list.len(xs)
     let mut acc = int.wrapping_add(n, list.capacity(xs))
     acc = int.wrapping_add(acc, string.byte_len(s))
@@ -36,6 +36,18 @@ fn subjects(mut xs: List[u64], b: Bytes, s: String, i: u64, j: u64) -> u64 noall
             acc = int.wrapping_add(acc, x)
         }
     }
+    if list.push_within(mut xs, i) {
+        acc = int.wrapping_add(acc, 8)
+    }
+    if list.fill_within(mut xs, j % 3, i) {
+        acc = int.wrapping_add(acc, 16)
+    }
+    if string.push_within(mut s, "é") {
+        acc = int.wrapping_add(acc, 32)
+    }
+    if string.fill_within(mut s, 'é', i % 3) {
+        acc = int.wrapping_add(acc, 64)
+    }
     acc
 }
 
@@ -43,8 +55,10 @@ fn admits_nothing(sample: ((List[u64], Bytes), (String, (u64, u64)))) -> Result[
     let (i, j) = sample.1.1
     let got = isolate(fn() -> Result[u64, Capacity] {
         let mut xs: List[u64] = clone(sample.0.0)
+        let mut s = string.with_capacity(j % 8)
+        let _ = string.push_within(mut s, sample.1.0)
         bound bytes 0 {
-            subjects(mut xs, sample.0.1, sample.1.0, i, j)
+            subjects(mut xs, sample.0.1, mut s, i, j)
         }
     })
     match got {

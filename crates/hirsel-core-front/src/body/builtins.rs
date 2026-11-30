@@ -51,6 +51,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("list" | "columns", "len" | "capacity" | "pop" | "clear" | "with_capacity") => (1, 1),
         ("list" | "columns", "truncate" | "push" | "reserve" | "try_reserve" | "get") => (1, 2),
         ("list" | "columns", "fill" | "set") => (1, 3),
+        ("list", "fill_within" | "fill_char_within") => (1, 3),
+        ("list", "append_within") => (1, 2),
         ("columns", "swap_remove") => (1, 2),
         ("list", "compare_bytes") => (0, 2),
         (
@@ -424,6 +426,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let builtin = match name {
                 "len" => "core@1/string/byte_len",
                 "append" => "core@1/string/push",
+                "append_within" => "core@1/string/push_within",
+                "fill_char_within" => "core@1/string/fill_within",
                 "reserve" => "core@1/string/reserve",
                 "new" => "core@1/string/new",
                 _ => name,
@@ -445,12 +449,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             "push" => return Some(self.list_push(item, vals[0]?, vals[1], n, None)),
             "fill" => {
-                self.list_fill(item, vals[0]?, vals[1]?, vals[2], n)?;
+                self.list_fill(item, vals[0]?, vals[1]?, vals[2], true, n)?;
                 return Some(None);
             }
+            "fill_within" => {
+                return Some(self.list_fill_within(item, vals[0]?, vals[1]?, vals[2], n));
+            }
             "append" => {
-                self.list_append(item, vals[0]?, vals[1]?, n)?;
+                self.list_append(item, vals[0]?, vals[1]?, true, n)?;
                 return Some(None);
+            }
+            // The string sinks (`string.push_within`, `string.fill_within`) at T = u8.
+            "append_within" => {
+                return Some(self.list_append_within(item, vals[0]?, vals[1]?, n));
+            }
+            "fill_char_within" => {
+                return Some(self.string_fill_within(vals[0]?, vals[1]?, vals[2]?, n));
             }
             "copy_from_slice" => {
                 self.list_copy_from_slice(item, vals[0]?, vals[1]?, vals[2]?, n)?;

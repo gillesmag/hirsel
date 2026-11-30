@@ -91,6 +91,15 @@ pub fn fill[T: plain](mut xs: List[T], n: u64, x: T)
 // outside dst (including an overflowing end) fails with Bounds before any write.
 pub fn fill_slice[T: plain](mut dst: List[T], at: u64, count: u64, x: T)
 
+// Append n copies of x and return true when the spare capacity holds them;
+// otherwise return false with xs unchanged. It never grows xs (core.md).
+pub fn fill_within[T: plain](mut xs: List[T], n: u64, x: T) -> bool noalloc
+
+// fill_within with n = 1.
+pub fn push_within[T: plain](mut xs: List[T], x: T) -> bool noalloc {
+    fill_within(mut xs, 1, x)
+}
+
 pub fn append[T: plain](mut xs: List[T], ys: List[T])
 
 // Overwrite src's length of existing elements starting at at. A range outside

@@ -560,6 +560,14 @@ pub fn push_fill(mut out: String, fill: char, count: u64) {
     }
 }
 
+/// Appends t and returns true when s owns spare capacity for its bytes; otherwise returns
+/// false with s unchanged. It never grows s, so a static String takes only "" (core.md).
+pub fn push_within(mut s: String, t: String) -> bool noalloc
+
+/// Appends count copies of c, as push_fill does, and returns true when s owns spare capacity
+/// for all char.utf8_len(c) × count bytes; otherwise returns false with s unchanged.
+pub fn fill_within(mut s: String, c: char, count: u64) -> bool noalloc
+
 pub fn scalar_count(s: String) -> u64 {
     let mut count: u64 = 0
     let mut at: u64 = 0

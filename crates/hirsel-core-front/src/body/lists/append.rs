@@ -1,4 +1,5 @@
-//! Append a slice, charging its bytes before copying and publishing its length.
+//! Append a slice, charging its bytes before copying and publishing its length. Without
+//! `grow` the caller has proved the spare capacity holds it (`within.rs`).
 use super::*;
 
 impl Cx<'_, '_, '_> {
@@ -7,17 +8,18 @@ impl Cx<'_, '_, '_> {
         item: TyId,
         header: ValueId,
         source: ValueId,
+        grow: bool,
         n: NodeId,
     ) -> Option<()> {
         let carrier = self.list_carrier(item, n)?;
-        let remaining = if item == scalar(Scalar::U8) {
+        let remaining = if grow && item == scalar(Scalar::U8) {
             self.reserved_append(header, source)
         } else {
             None
         };
         let old_len = self.carrier_word(header, carrier, SeqWord::Len, n);
         let count = self.carrier_word(source, carrier, SeqWord::Len, n);
-        if remaining.is_none() {
+        if grow && remaining.is_none() {
             self.list_reserve_shared(item, header, count, Ask::Bounded, n)?;
         }
         self.charge_elements(table::COPY, item, count, n)?;
