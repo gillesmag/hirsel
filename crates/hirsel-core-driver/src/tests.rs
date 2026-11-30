@@ -27,13 +27,13 @@ fn private_runner_launch_hook_is_lowered_and_evaluated() {
     let directory = tempfile::tempdir().unwrap();
     let runner = include_str!("../../../core/programs/runner/runner.hirsel");
     let source = format!(
-        "{runner}\npub fn probe(a: Args) -> u64 {{\n let d = result.unwrap(launch_digest())\n let t = launch_target(a)\n launch_env().n_place + list.len(d) + string.byte_len(t)\n}}\n"
+        "{runner}\npub fn law_launch_metadata(a: Args) -> u64 {{\n let d = result.unwrap(launch_digest())\n let t = launch_target(a)\n launch_env().n_place + list.len(d) + string.byte_len(t)\n}}\n"
     );
     let path = directory.path().join("runner.hirsel");
     std::fs::write(&path, source).unwrap();
     let product = runner_launch_fixture(directory.path(), Some(&path));
-    let identity =
-        hirsel_core_ir::Identity::plain(DefPath::from_full("runner@1/runner/probe").unwrap());
+    let path = DefPath::from_full("runner@1/runner/law_launch_metadata").unwrap();
+    let identity = hirsel_core_ir::Identity::plain(path);
     let units = product.units([identity.clone()], 65_536).unwrap();
     let modules = units.modules().unwrap();
     let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
