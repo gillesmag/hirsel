@@ -213,11 +213,6 @@ def distribution_gates(out, call, Raw, reads, slots):
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
                                        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             extra_env={"HIRSEL_JOBS": "1"}))
-    out.append("\n" + call("hirsel_script_test", name="test-package-visibility", script="tools/tests/package_visibility.py",
-                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"])'),
-                            files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-cli-bin-hirsel",
-                                       "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-                            extra_env={"HIRSEL_JOBS": "1"}))
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}
     # Check native host compilation in every shipped standalone runtime profile.

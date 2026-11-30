@@ -32,7 +32,10 @@ its NOT-BUILT row in the same commit; the walker fails until it does.
 
 Every case is checked against the one core package, `core/core/`, as every program is.
 Use `// library: std` for std fixtures or `// library: runner` to load the runner
-and its dependencies from their package manifests.
+and its dependencies from their package manifests. A refusal that a package's API owes
+its dependents is not a corpus case: it is one of that package's refusal cases
+([PROG-4](../../docs/spec/programs.md#refusal-cases)), run by `hirsel test`, and the
+runner's live in `core/programs/runner/refusals/`.
 
 The standing `hirsel-core-program-tests-unittest` / `cases::corpus` sweep checks
 through the driver, with one sealed definition product per body. It walks the
