@@ -627,6 +627,11 @@ pub unsafe fn take_many(context: *mut Context, mut count: u64, site: u64) -> boo
     if unsafe { (*context).step_bounds.is_empty() } {
         return true;
     }
+    // A charge inside the window leaves it positive, so it ends no slice.
+    if count < unsafe { window_left(&*context) } {
+        unsafe { (*context).steps -= count as i64 };
+        return true;
+    }
     while count != 0 {
         let n = count.min(unsafe { window_left(&*context) }.max(1));
         count -= n;
@@ -641,6 +646,7 @@ pub unsafe fn take_many(context: *mut Context, mut count: u64, site: u64) -> boo
 }
 
 /// Charge a work-table row before carrying out its operation.
+#[inline]
 pub unsafe fn take_work(context: *mut Context, work: Work, units: &[u64], site: u64) -> bool {
     if unsafe { (*context).step_bounds.is_empty() } {
         return true;

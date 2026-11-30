@@ -36,13 +36,21 @@ impl Work {
     }
 
     /// Steps for `units`: one per quantum or part of one, plus the weight,
-    /// saturating at `u64::MAX`.
-    pub fn steps(self, units: u64) -> u64 {
-        self.steps_sum(&[units])
+    /// saturating at `u64::MAX`. The quotient plus a part-quantum step fits in
+    /// `u64`: a zero shift has no remainder, any other halves the range.
+    #[inline]
+    pub const fn steps(self, units: u64) -> u64 {
+        let mask = (1u64 << self.shift) - 1;
+        let bulk = (units >> self.shift) + (units & mask != 0) as u64;
+        bulk.saturating_add(self.weight)
     }
 
     /// Steps for the exact sum of `units`, as [`Work::steps`].
+    #[inline]
     pub fn steps_sum(self, units: &[u64]) -> u64 {
+        if let [one] = units {
+            return self.steps(*one);
+        }
         let total: u128 = units.iter().map(|&u| u128::from(u)).sum();
         let mask = (1u128 << self.shift) - 1;
         let bulk = (total >> self.shift) + u128::from(total & mask != 0);
@@ -65,9 +73,64 @@ impl Work {
     }
 
     /// Enable the work ceiling in the corpus runners.
+    /// Every charge asks, so the answer is cached in one relaxed byte:
+    /// 0 unread, 1 off, 2 on.
+    #[inline]
     pub fn check_ceiling() -> bool {
-        static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *CHECK.get_or_init(|| std::env::var_os("HIRSEL_TEST_WORK_CEILING").is_some())
+        use std::sync::atomic::{AtomicU8, Ordering};
+        static CHECK: AtomicU8 = AtomicU8::new(0);
+        #[cold]
+        fn read() -> bool {
+            let on = std::env::var_os("HIRSEL_TEST_WORK_CEILING").is_some();
+            CHECK.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+        match CHECK.load(Ordering::Relaxed) {
+            0 => read(),
+            state => state == 2,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Work;
+
+    /// The one-unit charge is computed in `u64` while the evaluator and the
+    /// native runtime must take MEM-30's exact `ceil(units / 2^shift) + weight`,
+    /// saturating. Catches a part-quantum step lost or doubled at a quantum
+    /// edge, a zero or 63 shift, or a weight that wraps instead of saturating.
+    #[test]
+    fn one_unit_charge_is_the_exact_ceiling() {
+        let units = [
+            0,
+            1,
+            2,
+            3,
+            4095,
+            4096,
+            4097,
+            1 << 32,
+            u64::MAX >> 1,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        let weights = [0, 1, 256, u64::MAX - 1, u64::MAX];
+        for shift in 0..64u32 {
+            for &weight in &weights {
+                let work = Work { shift, weight };
+                for &n in &units {
+                    let quantum = 1u128 << shift;
+                    let exact = (u128::from(n) + quantum - 1) / quantum + u128::from(weight);
+                    let expected = u64::try_from(exact).unwrap_or(u64::MAX);
+                    assert_eq!(
+                        work.steps(n),
+                        expected,
+                        "{n} units at shift {shift}, weight {weight}"
+                    );
+                }
+            }
+        }
     }
 }
 
