@@ -791,11 +791,6 @@ fn stream_gone(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId,
     }
 }
 
-/// Whether conns[i] is still the connection c: a connection error removes it.
-fn conn_holds(w: Endpoint, c: quic.ConnectionHandle, i: u64) -> bool {
-    i < list.len(w.conns) && w.conns[i].handle == c
-}
-
 /// Read what a stream holds onto buf, up to buf's capacity; returns whether it ended.
 fn read_more(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, mut buf: Bytes) ->
     Result[bool, quic.QuicError] {
