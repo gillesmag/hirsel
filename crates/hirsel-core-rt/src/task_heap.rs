@@ -248,6 +248,12 @@ mod tests {
 
     #[test]
     fn mixed_payers_keep_their_refunds_across_foreign_return_and_slot_reuse() {
+        for bytes in [24, 1024] {
+            mixed_payers(bytes);
+        }
+    }
+
+    fn mixed_payers(bytes: usize) {
         use hirsel_rt_kernel::limit::Capacity;
 
         // The budget ledger below follows the supplied grants, charges and
@@ -297,20 +303,20 @@ mod tests {
         let a = unsafe { context.current.payer() };
         balance(root, 64, 0);
         balance(a, 64, 0);
-        let a1 = block::Block::new(&context, Some(7), 24, 8).unwrap();
+        let a1 = block::Block::new(&context, Some(7), bytes, 8).unwrap();
         balance(a, 57, 7);
 
         context.limit_enter(24).unwrap();
         let b = unsafe { context.current.payer() };
         balance(a, 33, 7);
         balance(b, 24, 0);
-        let b1 = block::Block::new(&context, Some(11), 24, 8).unwrap();
+        let b1 = block::Block::new(&context, Some(11), bytes, 8).unwrap();
         balance(a, 33, 7);
         balance(b, 13, 11);
-        let a2 = block::Block::paid(&context, a, Some(6), 24, 8, block::PLAIN).unwrap();
+        let a2 = block::Block::paid(&context, a, Some(6), bytes, 8, block::PLAIN).unwrap();
         balance(a, 27, 13);
         balance(b, 13, 11);
-        let b2 = block::Block::new(&context, Some(5), 24, 8).unwrap();
+        let b2 = block::Block::new(&context, Some(5), bytes, 8).unwrap();
         balance(a, 27, 13);
         balance(b, 8, 16);
         // SAFETY: all four blocks pin their slab descriptors.
@@ -321,6 +327,13 @@ mod tests {
             }
         }
 
+        if bytes == 1024 {
+            for pair in [&a1, &b1, &a2, &b2].windows(2) {
+                let left = pair[0].pointer().addr().get();
+                let right = pair[1].pointer().addr().get();
+                assert_eq!(left.abs_diff(right), 1088);
+            }
+        }
         foreign_return(a1);
         balance(a, 27, 13);
         balance(b, 8, 16);
@@ -369,7 +382,7 @@ mod tests {
         );
         balance(a, 49, 6);
         balance(d, 9, 0);
-        let d1 = block::Block::new(&context, Some(4), 24, 8).unwrap();
+        let d1 = block::Block::new(&context, Some(4), bytes, 8).unwrap();
         balance(a, 49, 6);
         balance(d, 5, 4);
         // Collect A's and B's already settled slots while D occupies B's

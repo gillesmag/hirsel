@@ -13,6 +13,8 @@ const _: () = assert!(
         && own_prefix(abi_layout::NATIVE_SPLIT_BYTES) + PAYER_BYTES <= i8::MAX as usize
 );
 
+// A 1 KiB guest sequence and its ownership/payer prefix share one slot.
+const KIB_PAYLOAD_SLOT: usize = 1088;
 pub const SLAB_BINS: usize = size_bin(SLAB / 2) as usize + 1;
 // The most native pages a slab spans.
 const _: () = assert!(SLAB / MIN_PAGE_BYTES <= u16::BITS as usize);
@@ -25,23 +27,35 @@ const fn size_bin(stride: usize) -> u8 {
     // power-of-two endpoint belongs to the preceding group.
     let group = (stride - 1).ilog2();
     let lane = ((stride - 1) >> (group - 2)) & 3;
-    (8 + (group as usize - 6) * 4 + lane) as u8
+    (8 + (group as usize - 6) * 4 + lane + (stride > KIB_PAYLOAD_SLOT) as usize) as u8
 }
 
 // Like Go's size_to_class8 and mimalloc's direct pages, word-aligned blocks
 // up to DIRECT_WORDS words take their stride and bin from a table.
-const DIRECT_WORDS: usize = 128;
+const DIRECT_WORDS: usize = KIB_PAYLOAD_SLOT / 8;
+
+// The 1088-byte lane is usable at alignments through 64. Above it the
+// ordinary four lanes per doubling keep each slot aligned to its payload.
+const fn class_stride(bytes: usize, align: usize) -> Option<usize> {
+    if bytes > 1024 && bytes <= KIB_PAYLOAD_SLOT && align <= 64 {
+        return Some(KIB_PAYLOAD_SLOT);
+    }
+    let rounded = if bytes <= 64 {
+        Some(64)
+    } else {
+        bytes.checked_next_power_of_two()
+    };
+    let Some(rounded) = rounded else { return None };
+    let grain = rounded / 8;
+    let unit = if grain > align { grain } else { align };
+    round_up(bytes, unit)
+}
+
 const DIRECT: [(u16, u8); DIRECT_WORDS + 1] = {
     let mut table = [(0, 0); DIRECT_WORDS + 1];
     let mut words = 1;
     while words <= DIRECT_WORDS {
-        let bytes = words * 8;
-        let unit = if bytes <= 64 {
-            64
-        } else {
-            bytes.next_power_of_two()
-        } / 8;
-        let stride = bytes.next_multiple_of(unit);
+        let stride = class_stride(words * 8, 8).unwrap();
         table[words] = (stride as u16, size_bin(stride));
         words += 1;
     }
@@ -89,8 +103,7 @@ impl Class {
         let prefix = own_prefix(kind) + if slab { PAYER_BYTES } else { 0 };
         let offset = round_up(prefix, align)?;
         let bytes = bytes.max(1).checked_add(offset)?;
-        let bin = bytes.max(64).checked_next_power_of_two()? / 8;
-        let stride = round_up(bytes, align.max(bin))?;
+        let stride = class_stride(bytes, align)?;
         Some(Self {
             stride,
             align,
@@ -139,6 +152,9 @@ impl Class {
 }
 
 #[inline(always)]
-fn round_up(bytes: usize, unit: usize) -> Option<usize> {
-    Some(bytes.checked_add(unit - 1)? & !(unit - 1))
+const fn round_up(bytes: usize, unit: usize) -> Option<usize> {
+    match bytes.checked_add(unit - 1) {
+        Some(padded) => Some(padded & !(unit - 1)),
+        None => None,
+    }
 }
