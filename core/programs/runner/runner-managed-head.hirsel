@@ -602,14 +602,23 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
     match take served {
         Ok(_) => (),
         Error(Io(Closed)) if cut => (),
-        Error(take problem) => return Error(Store(take problem))
+        Error(take problem) => {
+            let _ = close_store(take kept);
+            return Error(Store(take problem))
+        },
     }
     if stopped {
         let _ = close_store(take kept)
         return Error(PublisherStopped)
     }
     let due = match tables {
-        Some(trigger_tables) => next_trigger_due(kept, trigger_tables) ?=> Store,
+        Some(trigger_tables) => match next_trigger_due(kept, trigger_tables) {
+            Ok(found) => found,
+            Error(take problem) => {
+                let _ = close_store(take kept);
+                return Error(Store(take problem))
+            },
+        },
         None => None,
     }
     close_store(take kept)?

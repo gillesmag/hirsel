@@ -244,8 +244,15 @@ fn push_undeclared_schema(mut line: String, name: String) {
         ". Declare it in schema, or remove it during an upgrade. For a table, call store.drop_named_table in on_migrate. For an index, omit it from its table's declaration.")
 }
 
+// A poisoned Store is closed without the test-build teardown verifier: the
+// verifier fails the closing task, and a head that fails never reports
+// HeadEnded, so the place never ends.
 fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
-    match store.close(take db) {
+    let mut owned = take db
+    if let Some(_) = store.observe_teardown_poison(mut owned) {
+        store.allow_unverified_teardown(mut owned)
+    }
+    match store.close(take owned) {
         Ok(()) => Ok(()),
         Error(take problem) => Error(Store(take problem))
     }
