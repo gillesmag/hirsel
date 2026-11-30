@@ -301,7 +301,16 @@ At each prefix serve `checkpoint`, `tile/<level>/<index>[.p/<width>]` and
 `x` on each nonfinal group, 256 hashes per full tile, partial widths 1–255 and levels spaced
 eight binary heights apart. A full entry bundle has 256 framed rows. Use C2SP content
 types and serve these resources without redirects. A full tile can supply the prefix
-of a historical partial. Current heads, historical heads, tiles and version hints use [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s) with revalidation. Content-addressed evidence uses [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s). The origin checks takedown status on every frame read. Frames carry `public, max-age=0, must-revalidate, s-maxage=` [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s): shared caches may hold a frame that long, and the takedown purge bounds it; downstream caches revalidate every request. With [`host.registry.purge`](../operator-settings.md#host-registry-purge) unset, the origin omits `s-maxage`. Verified use requires the complete status suffix described below.
+of a historical partial. Release checkpoints, historical heads and version hints use
+[`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s)
+with revalidation. Status checkpoints are not cacheable. Tiles, entry bundles and
+content-addressed evidence use [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s).
+The origin checks takedown status on every frame read. Frames carry `public, max-age=0,
+must-revalidate, s-maxage=` [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s):
+shared caches may hold a frame that long, and the takedown purge bounds it; downstream caches
+revalidate every request. With [`host.registry.purge`](../operator-settings.md#host-registry-purge)
+unset, the origin omits `s-maxage`. Verified use requires the complete status suffix described
+below. Requests carrying Authorization, POST responses and errors are not cacheable.
 [Tiles](https://c2sp.org/tlog-tiles) · [Checkpoints](https://c2sp.org/tlog-checkpoint) ·
 [Witness protocol](https://c2sp.org/tlog-witness)
 

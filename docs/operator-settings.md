@@ -500,7 +500,9 @@ Registry binds this `Purge` at registry startup. Set `purge: Some(Purge(endpoint
 
 ## `host.registry.checkpoint_cache_s`
 
-Registry binds this `u64` at registry startup. Seconds. Cache lifetime for mutable heads and version hints with revalidation. Defaults to 5.
+Registry binds this `u64` at registry startup. Seconds. Cache lifetime for release checkpoints,
+historical heads and version hints with revalidation. HTTP responses cap the lifetime at 60
+seconds. Defaults to 5.
 
 <a id="host-registry-mcp-source-bytes"></a>
 
