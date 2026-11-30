@@ -104,6 +104,35 @@ class CanaryLaw(CanaryFixture):
         self.assertEqual(alerts[0]['recipients'], ['verification', 'store-runner'])
         self.assertEqual(alerts[0]['range'], [SHA1, SHA2])
 
+    def test_common_feed_keeps_qualified_rows_and_initial_acquisition_times(self):
+        from uuid import UUID
+
+        from perf_canary_feed import publish
+
+        starts = "2026-11-30T08:13:11.100001Z"
+        ends = "2026-11-30T08:13:11.100019Z"
+        found = fixture()
+        found["towers"] |= {"started_at": starts, "measured_at": ends}
+        del found["elf"]
+        found["compile"] |= {"observed": "stale"}
+        report = self.report(SHA1, found) | {
+            "contract": "e" * 64, "trigger": "hourly", "reason": None,
+            "host": {"host": "fixture-05", "cpu_model": "fixture i9", "affinity": [8, 10],
+                     "reserved": [8, 9, 10, 11], "kernel": "6.17"}}
+        ticket = {"attempt_id": str(UUID(int=1)), "suite": "canary", "shard": "main",
+                  "purpose": "ordinary", "commit": SHA1, "host_class": "kiln-i9-p",
+                  "catalog_revision": "c" * 64, "cohort": "fixture-05"}
+        events = self.root / "feed"
+        publish(report, ticket, PLAN, events, "/evidence/canary")
+        saved = {path.name: path.read_bytes() for path in events.iterdir()}
+        publish(report, ticket, PLAN, events, "/evidence/canary")
+        self.assertEqual(saved, {path.name: path.read_bytes() for path in events.iterdir()})
+        documents = {event["kind"]: event for event in map(json.loads, saved.values())}
+        sample = documents["sample"]
+        self.assertEqual((sample["row"], sample["started_at"], sample["measured_at"], sample["metrics"]),
+                         ("towers", starts, ends, {"instructions": {"value": 1_000_000, "unit": "instructions:u"}}))
+        self.assertEqual(documents["finish"]["sample_event_ids"], [sample["event_id"]])
+
     def test_threshold_equality_passes(self):
         self.seed()
         report = self.report(SHA2, fixture(1_030_000, 102_048))

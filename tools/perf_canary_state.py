@@ -166,7 +166,7 @@ def evidence_for(spec, observed):
            'reported': bool(observed), 'state': 'unavailable', 'reason': 'no result received'}
     if observed:
         for name in ('argv', 'observed', 'work', 'events', 'checksums', 'raw_path', 'state', 'reason',
-                     'last_milestone', 'elapsed_s'):
+                     'last_milestone', 'elapsed_s', 'started_at', 'measured_at'):
             if name in observed:
                 row[name] = observed[name]
     return row

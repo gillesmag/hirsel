@@ -499,3 +499,27 @@ class NativeProvenance(unittest.TestCase):
             binary.write_bytes(b"replacement image")
             with self.assertRaisesRegex(ValueError, "image_sha256 differs from the build"):
                 row("Mandelbrot")
+
+
+class PerfCompileLaw(unittest.TestCase):
+    def test_fresh_compile_requires_changed_oracle_and_executed_work(self):
+        from perf_compile import compile_metrics
+
+        counts = {"status": "ok", "instructions": 177, "cycles": 198, "seconds": "0.0015", "max_rss_kib": "6",
+                  "pmu_times_ns": {key: [[17, 17]] for key in ("instructions:u", "cycles:u")}}
+        for engine, work, answer in [
+            ("hirsel", {"compiled_parts": 1, "release_std_lowered": 0}, "CLBG::Spectralnorm checksum=1051192945 expected=1051192945 status=OK"),
+            ("rust", {"rebuilt": True, "dependency_work": []}, "CLBG::Spectralnorm: OK in 0.001s"),
+        ]:
+            with self.subTest(engine=engine):
+                result = {"returncode": 0, "stdout": answer}
+                self.assertEqual(compile_metrics(engine, "edit", counts, work, result)["instructions"], 177)
+                with self.assertRaisesRegex(ValueError, "oracle"):
+                    compile_metrics(engine, "edit", counts, work, {"returncode": 0, "stdout": "stale executable"})
+                with self.assertRaisesRegex(ValueError, "fresh"):
+                    compile_metrics(engine, "edit", counts,
+                                    work | {"compiled_parts": 0, "release_std_lowered": 1, "rebuilt": False}, result)
+
+
+if __name__ == "__main__":
+    unittest.main()

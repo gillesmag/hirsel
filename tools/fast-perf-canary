@@ -671,6 +671,13 @@ def main():
     sub.add_parser('notify')
     sub.add_parser('finalize')
     sub.add_parser('receive')
+    feed = sub.add_parser('publish-perf')
+    feed.add_argument('--ticket', type=Path, required=True)
+    feed.add_argument('--receipt', type=Path, required=True)
+    feed.add_argument('--plan', type=Path, required=True)
+    feed.add_argument('--events', type=Path, required=True)
+    feed.add_argument('--evidence', required=True)
+    feed.add_argument('--submit', nargs=argparse.REMAINDER)
     sub.add_parser('_work')
     build = sub.add_parser('_build')
     build.add_argument('--request', type=Path, required=True)
@@ -689,6 +696,12 @@ def main():
         if len(data) > MAX_DELIVERY:
             raise ValueError('delivery too large')
         receive(BRIEFS, json.loads(data))
+        return
+    if args.command == 'publish-perf':
+        from perf_canary_feed import publish
+
+        publish(read_json(args.receipt), read_json(args.ticket), load_plan(args.plan)['rows'], args.events,
+                args.evidence, submit=args.submit)
         return
     if args.command == 'ack':
         acknowledge(BRIEFS, args.recipient, args.id)

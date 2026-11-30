@@ -119,7 +119,8 @@ def python_gates(out, call, Raw):
                            data=["tools/board-environment.sh", "tools/board-freshness.py", "tools/hirsel-board.service",
                                  "tools/hirsel-alert@.service", "tools/nightly-board.sh"]))
     canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
-              "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py"]}
+              "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
+                       "tools/perf_canary_feed.py", "tools/perf_producer.py"]}
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", args=["CanaryLaw"], **canary))
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary-host", host=True,
                            args=["CanaryHostLaw"], **canary))

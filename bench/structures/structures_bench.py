@@ -14,12 +14,14 @@ measure  runs from the --out directory alone (it is what goes to a Boat VM):
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import select
 import shlex
 import statistics
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -118,7 +120,7 @@ def counter(control, ack, action):
         raise RuntimeError('perf control did not acknowledge ' + action)
 
 
-def gated(out, argv, perf, work):
+def gated(out, argv, perf, work, *, counter_times=False, launcher=()):
     """Run one child through its READY/DONE regions; counters only inside them."""
     work.mkdir(parents=True, exist_ok=True)
     fifos = [out / 'gate', work / 'control', work / 'ack']
@@ -130,7 +132,7 @@ def gated(out, argv, perf, work):
     csv = work / 'perf.csv'
     prefix = [*shlex.split(perf), 'stat', '--no-big-num', '-x,', '-e', 'instructions:u', '-D', '-1',
               f'--control=fifo:{fifos[1]},{fifos[2]}', '-o', csv, '--'] if perf else []
-    process = subprocess.Popen([str(a) for a in prefix + argv], cwd=out, stdout=subprocess.PIPE,
+    process = subprocess.Popen([str(a) for a in (*launcher, *prefix, *argv)], cwd=out, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
     lines, regions, ns = [], 0, 0
     try:
@@ -159,14 +161,20 @@ def gated(out, argv, perf, work):
     row = dict(result=last(stdout, 'RESULT'), regions=regions, op_ns=ns)
     if perf:
         # value,unit,event,running ns,active percent: the board requires a fully active counter.
-        value, _, _, running, active = [line.split(',') for line in csv.read_text().splitlines()
-                                        if line[:1].isdigit()][0][:5]
+        perf_lines = csv.read_text().splitlines()
+        if counter_times:
+            row['pmu_times_ns'] = [
+                [int(enabled), int(running)] for line in perf_lines
+                if (fields := re.fullmatch(r'instructions:u: (?:-?\d+: )?\d+ (\d+) (\d+)', line))
+                for enabled, running in [fields.groups()]
+            ]
+        value, _, _, running, active = [line.split(',') for line in perf_lines if line[:1].isdigit()][0][:5]
         row.update(instructions=int(value), counter_runtime_ns=int(running), counter_active_percent=float(active))
     return row
 
 
-def layout(out, arm, structure, n):
-    stdout = run(child(out, arm, structure, 'layout', n, FILL), cwd=out,
+def layout(out, arm, structure, n, *, launcher=()):
+    stdout = run([*launcher, *child(out, arm, structure, 'layout', n, FILL)], cwd=out,
                  capture_output=True, text=True).stdout
     held, entries = last(stdout, 'LAYOUT')
     return dict(bytes=held, entries=entries, bytes_per_entry=held / entries)
@@ -188,7 +196,25 @@ def ratio(h, r):
     return round(h / r, 3) if r else None
 
 
-def measure(out, perf, samples, cpu, only, wall=True):
+def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=None, launcher=()):
+    windows, interference = {}, {}
+
+    def acquire(arm, repeat):
+        start = time.time()
+        result = repeat() if acquire_arm is None else acquire_arm(repeat)
+        end = time.time()
+        windows[arm] = (windows.get(arm, (start, end))[0], end)
+        if acquire_arm is not None:
+            result, busy = result
+            interference.setdefault(arm, []).append(busy)
+        return result
+
+    def completed(record, **oracle):
+        print(json.dumps(record), flush=True)
+        if emit is not None:
+            emit(record | oracle | {"smt_busy_percent": interference}, windows)
+        windows.clear()
+        interference.clear()
     pin = ['taskset', '-c', str(cpu)] if cpu is not None else []
     report = dict(environment=environment(), rows=[])
     rows = report['rows']
@@ -196,8 +222,9 @@ def measure(out, perf, samples, cpu, only, wall=True):
         if only and structure not in only:
             continue
         for case in cases:
-            arms = {arm: gated(out, pin + child(out, arm, structure, case, GATED_N, 'gate'), perf,
-                               out / 'work' / f'{structure}-{case}-{arm}') for arm in ARMS}
+            arms = {arm: acquire(arm, lambda: gated(
+                out, pin + child(out, arm, structure, case, GATED_N, 'gate'), perf,
+                out / 'work' / f'{structure}-{case}-{arm}', counter_times=emit is not None, launcher=launcher)) for arm in ARMS}
             same = arms['hirsel']['result'] == arms['rust']['result']
             rows.append(dict(row=f'structures/{structure}/{case}/100k', metric='instructions:u',
                              hirsel=arms['hirsel']['instructions'], rust=arms['rust']['instructions'],
@@ -205,28 +232,33 @@ def measure(out, perf, samples, cpu, only, wall=True):
                              counters={arm: {key: arms[arm][key] for key in ('counter_runtime_ns', 'counter_active_percent')}
                                        for arm in ARMS},
                              checksum_equal=same, gated=True))
-            print(json.dumps(rows[-1]), flush=True)
+            completed(rows[-1], n=GATED_N, results={arm: [sample['result']] for arm, sample in arms.items()},
+                      pmu_times_ns={arm: sample.get('pmu_times_ns') for arm, sample in arms.items()},
+                      regions={arm: [sample['regions']] for arm, sample in arms.items()})
             if not wall:
                 continue
             walls = {arm: [] for arm in ARMS}
-            results = {}
+            results = {arm: [] for arm in ARMS}
+            regions = {arm: [] for arm in ARMS}
             for _ in range(samples):
                 for arm in ARMS:
-                    sample = gated(out, pin + child(out, arm, structure, case, full, 'gate'), None, out / 'work')
+                    sample = acquire(arm, lambda: gated(
+                        out, pin + child(out, arm, structure, case, full, 'gate'), None, out / 'work', launcher=launcher))
                     walls[arm].append(sample['op_ns'])
-                    results[arm] = sample['result']
+                    results[arm].append(sample['result'])
+                    regions[arm].append(sample['regions'])
             med = {arm: statistics.median(v) for arm, v in walls.items()}
             rows.append(dict(row=f'structures/{structure}/{case}/full', metric='op_wall_ns', n=full,
                              hirsel=med['hirsel'], rust=med['rust'], ratio=ratio(med['hirsel'], med['rust']),
-                             samples=walls, checksum_equal=results['hirsel'] == results['rust'], gated=False))
-            print(json.dumps(rows[-1]), flush=True)
-        lay = {arm: layout(out, arm, structure, full) for arm in ARMS}
+                             samples=walls, checksum_equal=results['hirsel'][-1] == results['rust'][-1], gated=False))
+            completed(rows[-1], results=results, regions=regions)
+        lay = {arm: acquire(arm, lambda: layout(out, arm, structure, full, launcher=launcher)) for arm in ARMS}
         rows.append(dict(row=f'structures/{structure}/layout', metric='bytes_per_entry', n=full,
                          hirsel=round(lay['hirsel']['bytes_per_entry'], 3),
                          rust=round(lay['rust']['bytes_per_entry'], 3),
                          ratio=ratio(lay['hirsel']['bytes_per_entry'], lay['rust']['bytes_per_entry']),
                          detail=lay, gated=False))
-        print(json.dumps(rows[-1]), flush=True)
+        completed(rows[-1])
     (out / 'structures.json').write_text(json.dumps(report, indent=1) + '\n')
     print(f"\n{report['environment']}\n\n| row | metric | Hirsel | Rust | Hirsel/Rust |\n|---|---|---|---|---|")
     for r in rows:

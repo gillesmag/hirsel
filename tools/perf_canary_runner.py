@@ -34,7 +34,7 @@ import subprocess
 import sys
 import time
 
-from perf_canary_state import RULES, TARGET, accept_row, digest, read_json, sync_dir, write_json
+from perf_canary_state import RULES, TARGET, accept_row, digest, read_json, sync_dir, utc, write_json
 
 GIB = 1024 ** 3
 EXACT = 'cpu_class_exact'
@@ -470,6 +470,7 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
     outcome, reason = 'probe-failure', 'probe did not complete'
     process = None
     start = scope_budget.clock()
+    acquisition_started = utc(time.time())
     inner = Deadline(scope_budget.clock, scope_budget.end - min(0.5, scope_budget.remaining() / 4))
     raw_path = directory / 'stdout.jsonl'
     try:
@@ -497,6 +498,10 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
                                 raise ValueError('duplicate or changed result')
                         if phases and (not remaining_phases or spec['phase'] != remaining_phases[0]):
                             raise ValueError('out-of-order dev phase')
+                        measured_at = utc(time.time())
+                        message.setdefault('started_at', previous['started_at'] if previous else acquisition_started)
+                        message.setdefault('measured_at', measured_at)
+                        acquisition_started = measured_at
                         message.setdefault('raw_path', str(raw_path))
                         observations[row] = message
                         milestone = f'result:{row}'

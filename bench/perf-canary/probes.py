@@ -2,6 +2,7 @@
 """Run a selected native canary probe and save its row receipts."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -236,7 +237,7 @@ def awfy(row, bundle, raw, env, deadline_at, expired, event):
 def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
     sys.path.insert(0, str(ROOT / "bench/awfy"))
     import awfy_measure
-    import board
+    import perf_compile
     import build
     from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
 
@@ -248,11 +249,11 @@ def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
         work.mkdir()
         runtime, = products.glob("runtime/x86_64-unknown-linux-gnu/*/libhirsel_core_rt.a")
         artifacts = {"compiler": products / "hirsel", "runtime": runtime}
-        board.prepare_hirsel_compile(work, artifacts, env, packages=products / "core-packages")
+        perf_compile.prepare_hirsel_compile(work, artifacts, env, packages=products / "core-packages")
     else:
         if not proof.is_file() or json.loads(proof.read_text()) != {"checksum": SPECTRALNORM_CHECKSUM}:
             raise RuntimeError("LangArena edit requires its verified cold-build cache")
-        board.edit_arena_hirsel(work / "clbg.hirsel")
+        perf_compile.edit_arena_hirsel(work / "clbg.hirsel")
 
     env = build.capped_env(work)
     expected = SPECTRALNORM_CHECKSUM + (mode == "edit")
@@ -261,14 +262,14 @@ def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
     fixture.update(iterations=1, warmup_iterations=0, checksum=expected)
     config = work / "fixture.json"
     config.write_text(json.dumps([fixture]) + "\n")
-    _, _, argv, _, image, _ = board.compile_commands(work, clang=bundle / "clang/bin/clang")
+    _, _, argv, _, image, _ = perf_compile.compile_commands(work, clang=bundle / "clang/bin/clang")
     if event is None:
         output = run(argv, raw / "build", env, deadline_at, expired, cwd=work)
         counts = {}
     else:
         output, counts = counted(argv, raw / "build", env, deadline_at, expired, event, cwd=work)
     report = json.loads(output)
-    board.accepted(raw / "build/stdout")
+    perf_compile.accepted(raw / "build/stdout")
     manifest = json.loads((work / "inputs.json").read_text())
     evidence = build.hirsel_build_evidence(raw / "build/stdout", False, manifest, image, work)
     rechecked = report["rechecked"]
@@ -414,6 +415,10 @@ def journal(row, bundle, raw, env, deadline_at, expired, event):
                                                         {"recovered_commits_match_done": True})}
 
 
+def observed_at():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def dev_latency(rows, bundle, out, env, cpu, *, group_end=None, emit=None):
     raw = out / "dev"
     raw.mkdir()
@@ -451,12 +456,15 @@ def dev_latency(rows, bundle, out, env, cpu, *, group_end=None, emit=None):
                     end = min(started + row["deadline_s"], group_end)
                     if record() != {"phase": phase, "status": "begin"}:
                         raise RuntimeError(f"dev did not begin {phase}")
+                    started_at = observed_at()
                     sample = record()
+                    measured_at = observed_at()
                     terminal = sample["details"]["receipt"]
                     if sample["path"] != phase:
                         raise OracleMismatch({"phase": sample["path"], "state": terminal["state"]})
                     observed = validate_oracle(row, terminal["state"])
                     receipts[phase].update(complete=True, phase_ns=sample["ns"], completed_operations=1,
+                                           started_at=started_at, measured_at=measured_at,
                                            observed_oracle=observed, validation=terminal,
                                            work=sample["details"]["work"],
                                            **sample["details"]["resources"],
@@ -535,8 +543,9 @@ def measure_rows(rows, bundle, out, env, cpu, event, *, group_end=None, emit=Non
 
         receipt = row | {"cpu": cpu, "raw": str(raw), "instructions": None, "complete": False}
         try:
+            receipt["started_at"] = observed_at()
             receipt.update(PROBES[row["probe"]](row, bundle, raw, env, start + seconds, expired, event),
-                           complete=True)
+                           complete=True, measured_at=observed_at())
         except PhaseTimeout as error:
             receipt.update(timeout_fields(error))
         except OracleMismatch as error:
@@ -643,6 +652,7 @@ def wire_result(receipt):
         state = "timeout" if timeout else "pmu-invalid" if "counter" in reason else "probe-failure"
         return response | {"state": state, "reason": reason, "observed": None, "work": None, "metrics": {}}
     return response | {"observed": receipt["observed_oracle"], "work": receipt["completed_operations"],
+                       **{key: receipt[key] for key in ("started_at", "measured_at") if key in receipt},
                        "checksums": receipt.get("validation"),
                        "metrics": {m["name"]: row_metric(m, receipt) for m in receipt["metrics"]}}
 

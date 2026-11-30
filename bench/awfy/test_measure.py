@@ -786,5 +786,125 @@ class StoreRunnerPerfContract(unittest.TestCase):
         contract_matrix(self)
 
 
+class PerfProducerLaw(unittest.TestCase):
+    def test_partial_runtime_keeps_valid_arms_and_rejects_multiplexing_and_wrong_work(self):
+        from perf_language import runtime_metrics
+
+        counters = {"instructions:u": [[2_000, 2_000]], "cycles:u": [[2_000, 2_000]]}
+        good = {"status": "ok", "verified": True, "instructions": 171, "cycles": 83,
+                "seconds": "0.000000231", "max_rss_kib": "8", "pmu_times_ns": counters}
+        self.assertEqual(runtime_metrics(good), {
+            "instructions": 171, "cycles": 83, "wall": 0.000000231, "peak_rss": 8192})
+        for bad, error in [
+            ({"pmu_times_ns": counters | {"instructions:u": [[2_000, 1_999]]}}, "inactive"),
+            ({"verified": False}, "oracle"),
+            ({"seconds": "0"}, "duration"),
+        ]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                runtime_metrics(good | bad)
+
+    def test_partial_feed_lists_locally_committed_events_after_lost_delivery(self):
+        from perf_suites import registration
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+        from perf_producer import Producer
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            commit = "a" * 40
+            host = {"class": "fixture", "id": "vm", "cpu_model": "EPYC fixture", "core_kind": "virtual",
+                    "kernel": "fixture", "cpus": {"measure": [2]}, "environment": "c" * 64}
+            assignments = {suite: {"owner": "fixture", "shards": {"main": ["fixture"]}}
+                           for suite in ("awfy", "langarena", "structures", "compile", "canary")}
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(registration({"fixture": {}}, assignments)))
+            catalog = Catalog.load(catalog_path)
+            store = Store(root / "receiver")
+            store.schedule(catalog, "awfy", "main", commit, "fixture", 1, "slot", host_id="vm")
+            ticket = store.claim(catalog, "fixture", "awfy", "main", commit)
+            lost = []
+            acknowledgements = []
+
+            def lost_first_delivery(payload):
+                if not lost:
+                    lost.append(payload)
+                    raise BrokenPipeError("guest-controller stream died after first row")
+                acknowledgements.append(store.submit("fixture", payload))
+
+            producer = Producer(ticket, catalog.shard("awfy", "main")["rows"], root / "producer",
+                                host, "attempts/fixture", notify=lost_first_delivery)
+            start, end = "2026-11-30T08:00:00Z", "2026-11-30T08:00:01Z"
+            producer.sample("awfy/Bounce", "hirsel", {"engine": commit}, start, end, "bounce",
+                            {"instructions": 101, "cycles": 17, "wall": 0.05, "peak_rss": 4096})
+            producer.sample("awfy/List", "hirsel", {"engine": commit}, start, end, "list",
+                            reason="work oracle failed")
+            with self.assertRaisesRegex(RuntimeError, "saved for replay"):
+                producer.finish(end)
+            missing = json.loads(lost[0])["event_id"]
+            self.assertEqual(acknowledgements[-1]["missing_delivery"], [missing])
+            self.assertEqual(store.submit("fixture", lost[0])["missing_delivery"], [])
+            self.assertEqual(store.submit("fixture", lost[0])["missing_delivery"], [])
+            with store.snapshot() as db:
+                values = {(record["row"], record["metric"]): json.loads(record["value"])
+                          for record in db.execute("SELECT row, metric, value FROM observation")}
+            self.assertEqual(values, {("awfy/Bounce", "instructions"): 101, ("awfy/Bounce", "cycles"): 17,
+                                      ("awfy/Bounce", "wall"): 0.05, ("awfy/Bounce", "peak_rss"): 4096})
+
+    def test_size_rejects_an_image_outside_the_selected_build(self):
+        from perf_suites import require_dispatched_size
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp)
+            (kit / "awfy").mkdir()
+            checkout = "/fixture/build-checkout"
+            path = "awfy/hirsel-harness"
+            files = {}
+            for arm in ("hirsel", "rust", "goose"):
+                name = f"awfy/{arm}-harness"
+                (kit / name).write_text(arm)
+                files[name] = build.sha256(kit / name)
+            dispatched = {name: (digest, checkout) for name, digest in files.items()}
+            locked = {"files": files, "checkout": checkout}
+            require_dispatched_size(kit, dispatched, locked)
+            for foreign in ((files[path], "/fixture/foreign-checkout"), ("a" * 64, checkout), None):
+                with self.subTest(foreign=foreign), self.assertRaisesRegex(ValueError, "selected scheduler build"):
+                    require_dispatched_size(kit, dispatched | {path: foreign}, locked)
+
+    def test_size_uses_the_canonical_strip_identity_or_emits_nothing(self):
+        from unittest.mock import Mock
+
+        from perf_language import size_suite
+
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            for version, want in (("GNU strip (GNU Binutils) 2.46", [514080, 400204, 80116]),
+                                  ("GNU strip (GNU Binutils) 2.45", [])):
+                with self.subTest(version=version):
+                    producer = Mock()
+                    producer.failed = []
+                    names = ("hirsel", "rust", "goose")
+                    values = [514080, 400204, 80116]
+                    fake = {"strip_version": version, "strip_flags": ["--strip-all", "-R", ".comment"],
+                            "verified_workloads": list(EXPECTED["AWFY original"]),
+                            "images": {arm: {"bytes": size} for arm, size in zip(names, values, strict=True)}}
+                    with (patch.object(awfy_measure, "size_board", return_value=fake),
+                          patch("perf_language.sibling_cpus", return_value=[])):
+                        size_suite(producer, out, out, lambda *args: {}, out, "a" * 64)
+                    self.assertEqual([call.args[-1]["stripped_bytes"] for call in producer.sample.call_args_list],
+                                     want)
+
+    def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
+        from perf_language import structures_metrics
+
+        results = [[17, 991, 1]] * 5
+        row = {"row": "structures/hashmap/get_hit/full", "metric": "op_wall_ns", "n": 2_000_000,
+               "samples": {"hirsel": [101, 39, 79, 31, 50], "rust": [11, 33, 22, 44, 55]},
+               "results": {"hirsel": results, "rust": results}, "regions": {"hirsel": [1] * 5, "rust": [1] * 5}}
+        self.assertEqual(structures_metrics(row, "hirsel"), {"wall": 50})
+        row["results"]["hirsel"] = [[17, 990, 1], *results[1:]]
+        with self.assertRaisesRegex(ValueError, "oracle"):
+            structures_metrics(row, "rust")
+
+
 if __name__ == "__main__":
     unittest.main()
