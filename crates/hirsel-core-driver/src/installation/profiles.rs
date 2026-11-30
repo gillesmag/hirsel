@@ -116,7 +116,16 @@ impl Installed {
             let reached = crate::instance_walk::collect_instances(
                 [root_id],
                 crate::native::DEFAULT_INSTANCE_LIMIT,
-                |id| checked.instance_step(id, &mut set, None, &mut resolver, &mut |_, _| {}),
+                |id| {
+                    checked.instance_step(
+                        id,
+                        crate::native::DEFAULT_INSTANCE_LIMIT,
+                        &mut set,
+                        None,
+                        &mut resolver,
+                        &mut |_, _| {},
+                    )
+                },
             );
             let reached = match reached {
                 Ok(ids) => ids,

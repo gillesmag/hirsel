@@ -162,42 +162,16 @@ impl SourceProgram {
         )
     }
     fn result_modules(&self) -> Vec<Module> {
-        let names: std::collections::HashSet<_> = self
-            .joined
-            .functions
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.body.is_some())
-            .map(|(i, _)| self.joined.code_identity(FuncId(i as u32)))
-            .collect();
+        use hirsel_core_ir::extent::{ViewContracts, specialize_view_unit};
+        let contracts = ViewContracts::resolve(self.joined.clone()).unwrap();
         self.modules
             .iter()
             .map(|module| {
                 let mut m = module.clone();
                 let recipes = hirsel_core_layout::compute(&m.types).unwrap();
-                let mut symbols = m.link_symbols();
-                let owners: Vec<_> = module
-                    .functions
-                    .iter()
-                    .filter(|f| f.body.is_some())
-                    .map(|f| &module.instances[f.instance.index()].definition.0)
-                    .collect();
-                hirsel_core_ir::extent::specialize_results(
-                    &mut m,
-                    &recipes,
-                    &mut symbols,
-                    |f| {
-                        let path = &module.instances[module.functions[f.index()].instance.index()]
-                            .definition
-                            .0;
-                        owners
-                            .iter()
-                            .any(|p| p.package == path.package && p.modules == path.modules)
-                            && names.contains(&module.code_identity(f))
-                    },
-                    true,
-                );
-                hirsel_core_ir::wf::specialized_module(&m).unwrap();
+                let imports = contracts.imports(&m, &m.link_symbols());
+                specialize_view_unit(&mut m, &recipes, &imports);
+                hirsel_core_ir::wf::specialized_unit(&m, &imports).unwrap();
                 m
             })
             .collect()

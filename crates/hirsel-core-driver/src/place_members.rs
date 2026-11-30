@@ -144,17 +144,22 @@ impl Members {
         identity: &Identity,
         unit: crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
         options: &NativeOptions,
+        contracts: &hirsel_core_ir::extent::ViewContracts,
     ) -> Result<(Member, Arc<binding::Bound>), NativeStop> {
         // The annex binds unit-local site ordinals. Their final locations and
         // all transitive revision words are supplied by this recipe's support.
+        let module = unit.module.module();
+        let symbols = module.link_symbols();
+        let imports = contracts.imports(module, &symbols);
         let key = super::key(
-            "hirsel.place-unit.v1",
+            "hirsel.place-unit.v2",
             &(
                 environment,
                 unit.code.body.hash,
                 unit.code.annex.hash,
                 &unit.builtins,
                 &unit.values,
+                &imports,
             ),
         )?;
         let optimized = crate::native::options::optimized(options, identity);
@@ -173,9 +178,9 @@ impl Members {
                 let mut module = unit.module.into_module();
                 let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
                 let sites = Arc::new(binding::Bound::of(&unit.annex, Some(added)));
-                let object = crate::native::emit_unit(
+                let object = crate::native::emit_bound(
                     &module,
-                    || module.link_symbols(),
+                    (module.link_symbols(), &imports),
                     options,
                     unit.code.body.hash,
                     identity,

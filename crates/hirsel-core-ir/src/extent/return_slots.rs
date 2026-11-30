@@ -39,6 +39,7 @@ impl ReturnSlots {
     /// also keeps it: an early field store could change a later operand.
     pub fn new(
         b: &Body,
+        signatures: &[Signature],
         ty: TypeId,
         bytes: u64,
         constants: &[Option<u64>],
@@ -96,7 +97,7 @@ impl ReturnSlots {
         }
         let n = b.values.len();
         let out = b.slots.len() as u32;
-        let from = provenance_with_result(b, Some(dest));
+        let from = provenance_with_result(b, signatures, Some(dest));
         let mut next = vec![None; b.blocks.len()];
         for &bi in order.iter().rev() {
             // A write may use the result place only if every continuation

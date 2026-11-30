@@ -46,10 +46,10 @@ fn need(ok: bool, msg: impl FnOnce() -> String) -> R {
     if ok { Ok(()) } else { Err(msg()) }
 }
 
-pub use metering::metering_with_budget as module_with_budget;
-pub use metering::{metering_strict_with_budget, metering_with_budget, module, specialized_module};
+pub use metering::{metering_strict_with_budget, metering_with_budget, module, specialized_unit};
+pub use metering::{metering_with_budget as module_with_budget, specialized_module};
 
-fn structural(m: &Module, budget: &Debit<'_>) -> Result<(), Error> {
+fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), Error> {
     let scratch = budget.scratch();
     scratch.check()?;
     scratch.allocation::<(&String, usize)>(m.types.len().saturating_mul(2))?;
@@ -176,7 +176,7 @@ fn structural(m: &Module, budget: &Debit<'_>) -> Result<(), Error> {
             || format!("g{i}: a never signature has results"),
         )
         .map_err(Error::Invalid)?;
-        own::anchors(s).map_err(|e| Error::Invalid(format!("g{i}: {e}")))?;
+        own::anchors(s, specialized).map_err(|e| Error::Invalid(format!("g{i}: {e}")))?;
     }
     for (i, f) in m.functions.iter().enumerate() {
         scratch.check()?;
@@ -674,7 +674,7 @@ fn body_with_layouts(
     frame::obligations(m, b, budget)?;
     written::check(m, b, budget)?;
     own_flow::check(m, sig, b, layouts, budget)?;
-    own::ended(b, budget)
+    own::ended(b, &m.signatures, budget)
 }
 
 /// Whether block `bi` opens with `rt.isolate_catch`: a handler (crate docs,

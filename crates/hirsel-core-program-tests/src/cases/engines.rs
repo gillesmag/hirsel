@@ -146,3 +146,55 @@ fn format_literal_bytes_and_admission() {
         assert_eq!(diagnostics, [(rule, bad)], "{source}");
     }
 }
+
+pub(super) fn app_functions(
+    path: &std::path::Path,
+    module: &Module,
+) -> std::collections::HashMap<String, FuncId> {
+    let functions: std::collections::HashMap<_, _> = module
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let key = &module.instances[f.instance.index()];
+            (key.definition.package_is("app", "1") && key.arguments.is_empty() && f.body.is_some())
+                .then(|| (key.definition.0.name.clone(), FuncId(i as u32)))
+        })
+        .collect();
+    if path.file_stem().is_some_and(|name| name == "list-slice") {
+        let mut test = module.clone();
+        let recipes = hirsel_core_layout::compute(&test.types).unwrap();
+        hirsel_core_ir::extent::specialize_view_results(&mut test, &recipes);
+        hirsel_core_ir::wf::specialized_module(&test).unwrap();
+        for name in [
+            "row_of",
+            "shared_row",
+            "forwarded_row",
+            "element_row",
+            "mounted",
+        ] {
+            let f = &test.functions[functions[name].index()];
+            if test.signatures[f.signature.index()].results != [hirsel_core_ir::Ty::Ptr] {
+                let printed = hirsel_core_ir::text::print(module);
+                let marker = format!("fn f{} =", functions[name].0);
+                let body = printed
+                    .split_once(&marker)
+                    .unwrap()
+                    .1
+                    .split_once("\n}")
+                    .unwrap()
+                    .0;
+                panic!("{name} copied a projected row: {body}");
+            }
+        }
+        let applied = hirsel_core_ir::returnable::apply(&mut test);
+        hirsel_core_ir::wf::specialized_module(&test).unwrap();
+        for name in ["read_published", "shared_parent", "read_page"] {
+            assert!(
+                applied.represented.contains(&functions[name]),
+                "{name} lost its returnable wait"
+            );
+        }
+    }
+    functions
+}

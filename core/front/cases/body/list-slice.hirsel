@@ -89,3 +89,120 @@ fn stored() -> u64 {
     let b: u64 = int.widen(c.input[1])
     b * 10000 + list.len(c.input) * 100 + list.capacity(c.input)
 }
+
+// A suspended task still reads the inline row of its own page after a nested join.
+// expect: run projected_after_join(1) = 42
+type Page {
+    row: Inline[u64, 512]
+}
+
+fn row_of(p: Page) -> View[Inline[u64, 512]] in p {
+    view p.row
+}
+
+fn successor(take n: u64) -> u64 {
+    n + 1u64
+}
+
+fn read_page(take input: (Tasks, u64)) -> u64 waits {
+    let (tasks, n) = take input
+    let p = Page(row: [n; 512])
+    let row = row_of(p)
+    let child = task.spawn(tasks, bytes 4096, 0u64, successor)
+    let index = result.unwrap(task.join(take child))
+    row[index] + index
+}
+
+fn projected_after_join(tasks: Tasks) -> u64 waits {
+    let reader = task.spawn(tasks, bytes 8192, (tasks, 41u64), read_page)
+    result.unwrap(task.join(take reader))
+}
+
+fn shared_row(p: Arc[Page]) -> View[Inline[u64, 512]] in p {
+    view p.row
+}
+
+fn read_shared_row(take p: Arc[Page]) -> u64 {
+    shared_row(p)[1]
+}
+
+// A parent reads a projection after its child has read the same Arc payload.
+// expect: run shared_row_after_join(1) = 82
+fn shared_row_after_join(tasks: Tasks) -> u64 waits {
+    let parent = task.spawn(tasks, bytes 32768, tasks, shared_parent)
+    result.unwrap(task.join(take parent))
+}
+
+fn shared_parent(take tasks: Tasks) -> u64 waits {
+    let p = arc.new(Page(row: [41u64; 512]))
+    let child = task.spawn(tasks, bytes 8192, arc.share(p), read_shared_row)
+    let row = shared_row(p)
+    let seen = result.unwrap(task.join(take child))
+    row[1] + seen
+}
+
+// The inline row of a published constant lives in the image across a join.
+const PUBLISHED_PAGE: Page = Page(row: [73u64; 512])
+
+fn read_published(take tasks: Tasks) -> u64 waits {
+    let row = row_of(PUBLISHED_PAGE)
+    let child = task.spawn(tasks, bytes 4096, 0u64, successor)
+    let index = result.unwrap(task.join(take child))
+    row[index] + index
+}
+
+// expect: run published_after_join(1) = 74
+fn published_after_join(tasks: Tasks) -> u64 waits {
+    let reader = task.spawn(tasks, bytes 8192, tasks, read_published)
+    result.unwrap(task.join(take reader))
+}
+
+// Both arms return a row of this page, including the recursive arm.
+fn forwarded_row(p: Page, n: u64) -> View[Inline[u64, 512]] in p {
+    if n == 0 {
+        return row_of(p)
+    }
+    forwarded_row(p, n - 1)
+}
+
+// expect: run forwarded_element() = 53
+fn forwarded_element() -> u64 {
+    let p = Page(row: [53u64; 512])
+    forwarded_row(p, 2)[511]
+}
+
+fn element_row(pages: List[Page], index: u64) -> View[Inline[u64, 512]] in pages {
+    view pages[index].row
+}
+
+// expect: run indexed_row() = 67
+fn indexed_row() -> u64 {
+    let mut pages: List[Page] = list.new()
+    list.push(mut pages, Page(row: [61u64; 512]))
+    list.push(mut pages, Page(row: [67u64; 512]))
+    element_row(pages, 1)[2]
+}
+
+// An owned payload, so a match on its holder binds the place and not a copy.
+type Volume {
+    row: Inline[u64, 512]
+    name: Bytes
+}
+
+type Mount {
+    disk: Option[Volume]
+}
+
+// A required case's payload is a place inside its holder, as in Store's disk_state.
+fn mounted(m: Mount) -> View[Volume] in m {
+    match m.disk {
+        Some(volume) => view volume,
+        None => fail("a volume is required"),
+    }
+}
+
+// expect: run mounted_row() = 59
+fn mounted_row() -> u64 {
+    let m = Mount(disk: Some(Volume(row: [59u64; 512], name: b"a")))
+    mounted(m).row[5]
+}

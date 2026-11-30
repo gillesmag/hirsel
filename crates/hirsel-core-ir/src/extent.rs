@@ -17,10 +17,16 @@ use std::collections::{HashMap, HashSet};
 mod budget;
 pub(crate) use budget::use_after_end_with_budget;
 mod input_slots;
+mod list_projection;
 pub use input_slots::forward_inputs;
 mod operands;
-mod result_places;
-pub use result_places::specialize_results;
+pub(crate) mod projections;
+mod view_results;
+pub use view_results::{
+    ViewContracts, ViewImports, ViewUses, specialize as specialize_view_results,
+    specialize_unit as specialize_view_unit,
+};
+pub(crate) use view_results::{check_view_returns, projected_summaries};
 mod return_slots;
 pub use operands::{operands, terminator_uses};
 pub(crate) use operands::{visit_operands, visit_terminator_uses};
@@ -62,68 +68,17 @@ pub(crate) struct Slots {
 
 /// The slots each value and address may point into, through `pointer`,
 /// value-based addresses and block parameters (names as in [`operands`]).
-fn provenance(b: &Body) -> Vec<Vec<u32>> {
-    provenance_with_result(b, None)
+fn provenance(b: &Body, signatures: &[Signature]) -> Vec<Vec<u32>> {
+    provenance_with_result(b, signatures, None)
 }
 
-// When requested, track the result loan as the root following the last slot.
-fn provenance_with_result(b: &Body, dest: Option<ValueId>) -> Vec<Vec<u32>> {
-    let n = b.values.len();
-    let mut from: Vec<Vec<u32>> = vec![vec![]; n + b.addresses.len()];
-    // Each name's slots flow on to the names derived from it.
-    let mut next: Vec<Vec<usize>> = vec![vec![]; from.len()];
-    let mut work = vec![];
-    for (i, info) in b.addresses.iter().enumerate() {
-        match info.base {
-            AddressBase::Slot(s) => {
-                from[n + i].push(s.0);
-                work.push(n + i);
-            }
-            AddressBase::Address(x) => next[n + x.index()].push(n + i),
-            AddressBase::Value(x) => next[x.index()].push(n + i),
-        }
-    }
-    if let Some(dest) = dest {
-        from[dest.index()].push(b.slots.len() as u32);
-        work.push(dest.index());
-    }
-    if work.is_empty() {
-        return from;
-    }
-    for inst in &b.insts {
-        if let Inst::Pointer { result, address } = *inst {
-            next[n + address.index()].push(result.index());
-        }
-    }
-    for e in &b.edges {
-        let params = b.blocks[e.target.index()]
-            .params
-            .get(&b.pools.values)
-            .unwrap_or_default();
-        let args = e.args.get(&b.pools.values).unwrap_or_default();
-        for (p, a) in params.iter().zip(args) {
-            next[a.index()].push(p.index());
-        }
-    }
-    while let Some(src) = work.pop() {
-        for &to in &next[src] {
-            if to == src {
-                continue;
-            }
-            let mut grew = false;
-            for i in 0..from[src].len() {
-                let s = from[src][i];
-                if !from[to].contains(&s) {
-                    from[to].push(s);
-                    grew = true;
-                }
-            }
-            if grew {
-                work.push(to);
-            }
-        }
-    }
-    from
+fn provenance_with_result(
+    b: &Body,
+    signatures: &[Signature],
+    formal: Option<ValueId>,
+) -> Vec<Vec<u32>> {
+    budget::provenance(b, signatures, formal, &crate::decode::Debit::unlimited())
+        .expect("unlimited budget never fails")
 }
 
 /// What a pass that moves slots needs to know of them: each slot's use points
@@ -137,7 +92,7 @@ pub(crate) struct SlotFacts {
 }
 
 pub(crate) fn slot_facts(b: &Body, signatures: &[Signature]) -> SlotFacts {
-    let from = provenance(b);
+    let from = provenance(b, signatures);
     SlotFacts {
         uses: slots_with(b, &from).uses,
         escapes: escaping(b, signatures, &from, Loans::Direct, false),
@@ -146,8 +101,8 @@ pub(crate) fn slot_facts(b: &Body, signatures: &[Signature]) -> SlotFacts {
 }
 
 /// Each slot's `StorageLive`, `StorageDead` and use points.
-pub(crate) fn slots(b: &Body) -> Slots {
-    slots_with(b, &provenance(b))
+pub(crate) fn slots(b: &Body, signatures: &[Signature]) -> Slots {
+    slots_with(b, &provenance(b, signatures))
 }
 
 /// Each slot's `StorageLive`, `StorageDead` and use points, given the body's [`provenance`].
@@ -215,8 +170,8 @@ fn predecessors(b: &Body) -> Vec<Vec<Point>> {
 
 /// The first use of a slot on a path where its last `StorageLive` or
 /// `StorageDead` is a `StorageDead`, as (use point, slot).
-pub(crate) fn use_after_end(b: &Body) -> Option<(Point, usize)> {
-    use_after_end_with_budget(b, &crate::decode::Debit::unlimited())
+pub(crate) fn use_after_end(b: &Body, signatures: &[Signature]) -> Option<(Point, usize)> {
+    use_after_end_with_budget(b, signatures, &crate::decode::Debit::unlimited())
         .expect("unlimited budget never fails")
 }
 
@@ -234,7 +189,7 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
     if !b.slots.iter().any(|t| !types.insert(*t)) {
         return;
     }
-    let from = provenance(b);
+    let from = provenance(b, signatures);
     let mut escapes = escaping(b, signatures, &from, Loans::Escape, false);
     needed::preserve_guards(b, &from, &mut escapes);
     for address in b.frame_obligations() {
@@ -452,7 +407,7 @@ pub(crate) fn result_provenance(
     signatures: &[Signature],
     dest: ValueId,
 ) -> (Vec<Vec<u32>>, Vec<bool>) {
-    let from = provenance_with_result(b, Some(dest));
+    let from = provenance_with_result(b, signatures, Some(dest));
     let escapes = escaping(b, signatures, &from, Loans::Direct, true);
     (from, escapes)
 }
@@ -495,7 +450,7 @@ pub fn scoped_slots(b: &Body, signatures: &[Signature]) -> ScopedSlots {
     {
         return ScopedSlots::none(k);
     }
-    let from = provenance(b);
+    let from = provenance(b, signatures);
     let mut out: Vec<bool> = escaping(b, signatures, &from, Loans::Scoped, false)
         .into_iter()
         .map(|e| !e)

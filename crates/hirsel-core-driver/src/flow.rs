@@ -78,7 +78,14 @@ impl CheckProduct {
                         ));
                     }
                 }
-                self.instance_step(key, &mut instances, None, &mut resolver, &mut |_, _| {})
+                self.instance_step(
+                    key,
+                    crate::native::DEFAULT_INSTANCE_LIMIT,
+                    &mut instances,
+                    None,
+                    &mut resolver,
+                    &mut |_, _| {},
+                )
             },
         );
         let reached = reached.map_err(|stop| {

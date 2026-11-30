@@ -1,0 +1,586 @@
+//! The native result of a projecting accessor is its selected place. The
+//! function's normal returns determine its convention, even when the caller
+//! ultimately needs a private copy.
+use super::*;
+use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Repr, TypeRef};
+
+#[derive(Clone, Debug)]
+struct Return {
+    block: usize,
+    publish: usize,
+    source: AddressId,
+}
+
+/// A pointer cast may name a carrier row only if that row holds exactly the
+/// projected field. A raw offset or untyped pointer load has no such proof.
+pub(crate) fn place_field(ty: PlaceTy) -> Option<FieldTy> {
+    match ty {
+        PlaceTy::Declared(t) => Some(FieldTy::Inline(TypeRef(t.0))),
+        PlaceTy::Value(Ty::Scalar(s)) => Some(FieldTy::Scalar(s)),
+        _ => None,
+    }
+}
+
+pub(crate) fn typed_projection(
+    m: &Module,
+    mut at: FieldTy,
+    info: &AddressInfo,
+    body: &Body,
+) -> Option<FieldTy> {
+    if matches!(info.base, AddressBase::Value(_)) {
+        // Both engines restart their walk at a value-rooted typed alias.
+        if info.steps.len != 0 {
+            return None;
+        }
+        let declared = place_field(info.ty)?;
+        if declared == at
+            || matches!(info.ty, PlaceTy::Declared(t) if m.types[t.index()].held.as_ref() == Some(&at))
+        {
+            return Some(declared);
+        }
+        return None;
+    }
+    for step in info.steps.get(&body.pools.steps).unwrap() {
+        at = match (step, at) {
+            (
+                Step::Deref,
+                FieldTy::Box(t) | FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t),
+            ) => FieldTy::Inline(t),
+            (Step::Element(_), FieldTy::Array(element, _)) => *element,
+            (Step::Field(f) | Step::CaseField { field: f, .. }, FieldTy::Inline(t)) => {
+                let case = match *step {
+                    Step::CaseField { case, .. } => Some(case),
+                    _ => None,
+                };
+                let Some(field) = m.types[t.index()]
+                    .fields(case)
+                    .and_then(|fs| fs.get(*f as usize))
+                else {
+                    return None;
+                };
+                field.ty.clone()
+            }
+            _ => return None,
+        };
+    }
+    (place_field(info.ty).as_ref() == Some(&at)
+        || matches!(info.ty, PlaceTy::Declared(t) if m.types[t.index()].held.as_ref() == Some(&at)))
+    .then_some(at)
+}
+
+fn returns(m: &Module, recipes: &[RecipeRow], f: &Function) -> Option<Vec<Return>> {
+    let b = f.body.as_ref()?;
+    let sig = &m.signatures[f.signature.index()];
+    let t = sig.dest?;
+    let Layout::Fixed(layout) = &recipes[t.index()].layout else {
+        return None;
+    };
+    if sig.anchors.is_empty()
+        || !sig.results.is_empty()
+        || sig.never
+        || f.pack_export
+        || layout.size <= native_layout::REGISTER_RECORD_BYTES
+        || m.types[t.index()].repr != Repr::Own
+    {
+        return None;
+    }
+    let dest = b.blocks[0].params.get(&b.pools.values)?[0];
+    let mut sizes = failure::constants(b);
+    for i in &b.insts {
+        if let Inst::LayoutConst {
+            result,
+            query: LayoutQuery::HeldSize(id),
+        } = *i
+        {
+            sizes[result.index()] = Some(LayoutQuery::HeldSize(id).native(&m.types, recipes));
+        }
+    }
+    let mut returns = Vec::new();
+    for (bi, term) in b.terminators.iter().enumerate() {
+        if !matches!(term, Terminator::Return(_)) {
+            continue;
+        }
+        let block = &b.blocks[bi];
+        let tail = block
+            .insts
+            .get(&b.insts)?
+            .iter()
+            .rposition(|i| !matches!(i, Inst::StorageDead { .. }))?;
+        let publish = block.insts.start as usize + tail;
+        let Inst::Copy { to, from, bytes } = b.insts[publish] else {
+            return None;
+        };
+        let target = &b.addresses[to.index()];
+        if target.base != AddressBase::Value(dest)
+            || target.steps.len != 0
+            || target.ty != PlaceTy::Declared(t)
+            || b.addresses[from.index()].ty != target.ty
+            || sizes[bytes.index()] != Some(layout.size)
+        {
+            return None;
+        }
+        returns.push(Return {
+            block: bi,
+            publish,
+            source: from,
+        });
+    }
+    if returns.is_empty() {
+        return None;
+    }
+    let aliases = provenance_with_result(b, &m.signatures, Some(dest));
+    let names_dest = |n: usize| aliases[n].contains(&(b.slots.len() as u32));
+    let publishes: HashSet<_> = returns.iter().map(|r| r.publish).collect();
+    for (k, i) in b.insts.iter().enumerate() {
+        if publishes.contains(&k)
+            || matches!(i, Inst::Address { address, .. } if b.addresses[address.index()].base == AddressBase::Value(dest) && b.addresses[address.index()].steps.len == 0)
+        {
+            continue;
+        }
+        if operands(b, i).0.into_iter().any(names_dest) {
+            return None;
+        }
+    }
+    if (0..b.blocks.len()).any(|bi| terminator_uses(b, bi).into_iter().any(names_dest)) {
+        return None;
+    }
+    Some(returns)
+}
+
+fn pointer(b: &mut Body) -> ValueId {
+    let v = ValueId(b.values.len() as u32);
+    b.values.push(Ty::Ptr);
+    v
+}
+
+fn lower_returns(b: &mut Body, returns: Vec<Return>) {
+    let entry = b.blocks[0].params.get(&b.pools.values).unwrap().to_vec();
+    let dest = entry[0];
+    b.blocks[0].params = PoolRange::push(&mut b.pools.values, entry[1..].iter().copied());
+    let dead: HashSet<_> = b
+        .addresses
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| (a.base == AddressBase::Value(dest)).then_some(AddressId(i as u32)))
+        .collect();
+    // The former destination SSA name can now define the first returned pointer.
+    for (i, ret) in returns.into_iter().enumerate() {
+        let out = if i == 0 { dest } else { pointer(b) };
+        b.insts[ret.publish] = Inst::Pointer {
+            result: out,
+            address: ret.source,
+        };
+        b.terminators[ret.block] = Terminator::Return(PoolRange::push(&mut b.pools.values, [out]));
+    }
+    remove_instructions(
+        b,
+        |_, inst| matches!(inst, Inst::Address {address, ..} if dead.contains(address)),
+    );
+}
+
+fn remove_instructions(b: &mut Body, omit: impl Fn(usize, &Inst) -> bool) {
+    let old = std::mem::take(&mut b.insts);
+    let anchors = std::mem::take(&mut b.inst_anchors);
+    for block in &mut b.blocks {
+        let start = b.insts.len();
+        for k in block.insts.start..block.insts.start + block.insts.len {
+            let k = k as usize;
+            if !omit(k, &old[k]) {
+                b.insts.push(old[k].clone());
+                b.inst_anchors.push(anchors[k]);
+            }
+        }
+        block.insts = PoolRange::new(start as u32, (b.insts.len() - start) as u32);
+    }
+}
+
+/// The source front takes the address of a view result in a private slot. If
+/// anyone uses the slot's storage directly, that use needs a materialization.
+fn borrowed_result(b: &Body, k: usize, dest: AddressId, next: Option<&Inst>) -> Option<ValueId> {
+    let Inst::Pointer { result, address } = *next? else {
+        return None;
+    };
+    let info = &b.addresses[dest.index()];
+    let AddressBase::Slot(slot) = info.base else {
+        return None;
+    };
+    if address != dest || info.steps.len != 0 {
+        return None;
+    }
+    if b.addresses.iter().enumerate().any(|(i, a)| {
+        (i != dest.index() && matches!(a.base, AddressBase::Slot(s) if s == slot))
+            || a.base == AddressBase::Address(dest)
+    }) {
+        return None;
+    }
+    let name = b.values.len() + dest.index();
+    for (i, inst) in b.insts.iter().enumerate() {
+        if i != k
+            && i != k + 1
+            && !matches!(inst, Inst::Address { .. })
+            && operands(b, inst).0.contains(&name)
+        {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+fn lower_calls(b: &mut Body, signatures: &[Signature], changes: &[Option<SigId>]) {
+    let mut blocks = Vec::with_capacity(b.blocks.len());
+    for block in &b.blocks {
+        let mut code = Vec::new();
+        let first = block.insts.start as usize;
+        let insts = block.insts.get(&b.insts).unwrap();
+        let mut skip = false;
+        for (j, i) in insts.iter().enumerate() {
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            let k = first + j;
+            let source = b.inst_anchors[k];
+            if let Inst::Call { call } = *i {
+                let c = &b.calls[call.index()];
+                if let Callee::Direct(f) = c.callee
+                    && let Some(sig) = changes[f.index()]
+                {
+                    let args = c.args.get(&b.pools.args).unwrap();
+                    let Arg::Address(dest) = args[0] else {
+                        unreachable!()
+                    };
+                    let ty = signatures[c.signature.index()].dest.unwrap();
+                    let borrowed = borrowed_result(b, k, dest, insts.get(j + 1));
+                    code.push((
+                        CallEdit::Call {
+                            old: c.clone(),
+                            signature: sig,
+                            dest,
+                            ty,
+                            borrowed,
+                        },
+                        source,
+                    ));
+                    skip = borrowed.is_some();
+                    continue;
+                }
+            }
+            code.push((CallEdit::Keep(i.clone()), source));
+        }
+        blocks.push(code);
+    }
+    b.insts.clear();
+    b.inst_anchors.clear();
+    for (bi, code) in blocks.into_iter().enumerate() {
+        let start = b.insts.len();
+        for (edit, anchor) in code {
+            match edit {
+                CallEdit::Keep(inst) => b.insts.push(inst),
+                CallEdit::Call {
+                    mut old,
+                    signature,
+                    dest,
+                    ty,
+                    borrowed,
+                } => {
+                    let out = borrowed.unwrap_or_else(|| pointer(b));
+                    let args = old.args.get(&b.pools.args).unwrap()[1..].to_vec();
+                    old.args = PoolRange::push(&mut b.pools.args, args);
+                    old.results = PoolRange::push(&mut b.pools.values, [out]);
+                    old.signature = signature;
+                    let call = CallId(b.calls.len() as u32);
+                    b.calls.push(old);
+                    b.insts.push(Inst::Call { call });
+                    if borrowed.is_none() {
+                        let from = AddressId(b.addresses.len() as u32);
+                        b.addresses.push(AddressInfo {
+                            base: AddressBase::Value(out),
+                            ty: PlaceTy::Declared(ty),
+                            steps: PoolRange::EMPTY,
+                        });
+                        let bytes = ValueId(b.values.len() as u32);
+                        b.values.push(Ty::Scalar(hirsel_core_layout::Scalar::U64));
+                        b.insts.extend([
+                            Inst::Address {
+                                address: from,
+                                fail: None,
+                            },
+                            Inst::LayoutConst {
+                                result: bytes,
+                                query: LayoutQuery::HeldSize(ty),
+                            },
+                            Inst::Copy {
+                                to: dest,
+                                from,
+                                bytes,
+                            },
+                        ]);
+                    }
+                }
+            }
+            b.inst_anchors.resize(b.insts.len(), anchor);
+        }
+        b.blocks[bi].insts = PoolRange::new(start as u32, (b.insts.len() - start) as u32);
+    }
+}
+
+enum CallEdit {
+    Keep(Inst),
+    Call {
+        old: CallSite,
+        signature: SigId,
+        dest: AddressId,
+        ty: TypeId,
+        borrowed: Option<ValueId>,
+    },
+}
+
+/// Select and lower each known projecting function and its direct calls.
+fn apply(m: &mut Module, plans: Vec<Option<Vec<Return>>>, imported: &ViewImports) {
+    let mut changes = vec![None; m.functions.len()];
+    for (i, (change, returns)) in changes.iter_mut().zip(plans).enumerate() {
+        let f = &m.functions[i];
+        if returns.is_none() && !imported.contains_key(&FuncId(i as u32)) {
+            continue;
+        }
+        let mut sig = m.signatures[f.signature.index()].clone();
+        sig.dest = None;
+        sig.results.push(Ty::Ptr);
+        let id = m
+            .signatures
+            .iter()
+            .position(|s| *s == sig)
+            .unwrap_or_else(|| {
+                m.signatures.push(sig);
+                m.signatures.len() - 1
+            });
+        let id = SigId(id as u32);
+        let f = &mut m.functions[i];
+        *change = Some(id);
+        f.signature = id;
+        if let Some(returns) = returns {
+            lower_returns(f.body.as_mut().unwrap(), returns);
+        }
+    }
+    for f in &mut m.functions {
+        if let Some(b) = &mut f.body
+            && b.calls
+                .iter()
+                .any(|c| matches!(c.callee, Callee::Direct(g) if changes[g.index()].is_some()))
+        {
+            lower_calls(b, &m.signatures, &changes);
+        }
+    }
+}
+
+use super::projections::{Arm, Origins, Root};
+
+/// Evaluate return equations over the call graph. Empty sets start recursive
+/// components at bottom. An unknown origin invalidates every return using it.
+pub(crate) fn projected_summaries(m: &Module) -> Vec<Option<Vec<Arm>>> {
+    infer(m, &ViewImports::new())
+}
+
+fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
+    let mut summaries: Vec<_> = m
+        .functions
+        .iter()
+        .map(|f| {
+            let sig = &m.signatures[f.signature.index()];
+            (sig.dest.is_none() && !sig.anchors.is_empty() && f.body.is_some()).then(Vec::new)
+        })
+        .collect();
+    let candidates: Vec<_> = (0..summaries.len())
+        .filter(|&i| summaries[i].is_some())
+        .collect();
+    for (&id, arms) in imported {
+        summaries[id.index()] = Some(arms.clone());
+    }
+    loop {
+        let mut changed = false;
+        for &i in &candidates {
+            if summaries[i].is_none() {
+                continue;
+            }
+            let f = &m.functions[i];
+            let b = f.body.as_ref().unwrap();
+            let sig = &m.signatures[f.signature.index()];
+            let proof = Origins::new(b, m, sig, &summaries);
+            let mut arms = Vec::new();
+            let mut valid = true;
+            for (bi, term) in b.terminators.iter().enumerate() {
+                let Terminator::Return(results) = term else {
+                    continue;
+                };
+                if b.parked_returns.contains(&BlockId(bi as u32)) {
+                    continue;
+                }
+                let [result] = results.get(&b.pools.values).unwrap() else {
+                    valid = false;
+                    break;
+                };
+                for target in proof.targets(result.index()) {
+                    let Some(target) = target else {
+                        valid = false;
+                        break;
+                    };
+                    let Root::Formal(j) = target.root else {
+                        valid = false;
+                        break;
+                    };
+                    let FieldTy::Inline(t) = target.field else {
+                        valid = false;
+                        break;
+                    };
+                    if !sig.anchors.contains(&(j as u32)) {
+                        valid = false;
+                        break;
+                    }
+                    let arm = (j, PlaceTy::Declared(TypeId(t.0)), target.indirect);
+                    if !arms.contains(&arm) {
+                        arms.push(arm);
+                    }
+                }
+            }
+            arms.sort_by_key(|&(i, ty, indirect)| {
+                let PlaceTy::Declared(t) = ty else {
+                    unreachable!()
+                };
+                (i, t.0, indirect)
+            });
+            let next = valid.then_some(arms);
+            if summaries[i] != next {
+                summaries[i] = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            let mut removed = false;
+            for &i in &candidates {
+                if summaries[i].as_ref().is_some_and(Vec::is_empty) {
+                    summaries[i] = None;
+                    removed = true;
+                }
+            }
+            if !removed {
+                break;
+            }
+        }
+    }
+    summaries
+}
+
+/// A separate caller imports the defining instance's all-return-path proof.
+/// Type ids in these arms belong to the caller's signature table.
+pub type ViewImports = std::collections::BTreeMap<FuncId, Vec<Arm>>;
+
+/// Resolve the contracts of the units that define the accessor bodies.
+/// Link symbols identify the closed type arguments of each instance.
+#[derive(Default)]
+pub struct ViewContracts(std::collections::BTreeMap<String, Vec<(usize, bool)>>);
+
+impl ViewContracts {
+    pub fn resolve(mut joined: Module) -> Result<Self, String> {
+        let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| format!("{e:?}"))?;
+        specialize(&mut joined, &recipes);
+        let summaries = projected_summaries(&joined);
+        let contracts = joined
+            .link_symbols()
+            .into_iter()
+            .zip(summaries)
+            .filter_map(|(symbol, arms)| {
+                Some((
+                    symbol,
+                    arms?
+                        .into_iter()
+                        .map(|(formal, _, indirect)| (formal, indirect))
+                        .collect(),
+                ))
+            })
+            .collect();
+        Ok(Self(contracts))
+    }
+
+    pub fn imports(&self, module: &Module, symbols: &[String]) -> ViewImports {
+        self.bind(&ViewUses::of(module, symbols))
+    }
+
+    pub fn bind(&self, uses: &ViewUses) -> ViewImports {
+        uses.0
+            .iter()
+            .filter_map(|(id, ty, symbol)| {
+                let arms = self
+                    .0
+                    .get(symbol)?
+                    .iter()
+                    .map(|&(formal, indirect)| (formal, PlaceTy::Declared(*ty), indirect))
+                    .collect();
+                Some((*id, arms))
+            })
+            .collect()
+    }
+}
+
+/// The declarations an independently cached caller must bind again after an edit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ViewUses(Vec<(FuncId, TypeId, String)>);
+
+impl ViewUses {
+    pub fn of(module: &Module, symbols: &[String]) -> Self {
+        Self(
+            module
+                .functions
+                .iter()
+                .zip(symbols)
+                .enumerate()
+                .filter_map(|(i, (f, symbol))| {
+                    let sig = &module.signatures[f.signature.index()];
+                    if f.body.is_some() || sig.anchors.is_empty() {
+                        return None;
+                    }
+                    Some((FuncId(i as u32), sig.dest?, symbol.clone()))
+                })
+                .collect(),
+        )
+    }
+}
+
+pub fn specialize(m: &mut Module, recipes: &[RecipeRow]) {
+    specialize_unit(m, recipes, &ViewImports::new());
+}
+
+pub fn specialize_unit(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImports) {
+    let mut plans: Vec<_> = m.functions.iter().map(|f| returns(m, recipes, f)).collect();
+    if imported.is_empty() && plans.iter().all(Option::is_none) {
+        return;
+    }
+    // Analyze tentative pointer results together. This lets a caller forward
+    // its callee's projection, including around a recursive component.
+    let mut trial = m.clone();
+    apply(&mut trial, plans.clone(), imported);
+    let summaries = infer(&trial, imported);
+    for (i, plan) in plans.iter_mut().enumerate() {
+        let dest = m.signatures[m.functions[i].signature.index()]
+            .dest
+            .map(PlaceTy::Declared);
+        if !summaries[i]
+            .as_ref()
+            .is_some_and(|arms| arms.iter().all(|a| Some(a.1) == dest))
+        {
+            *plan = None;
+        }
+    }
+    apply(m, plans, imported);
+}
+
+pub(crate) fn check_view_returns(m: &Module, imported: &ViewImports) -> Result<(), String> {
+    let summaries = infer(m, imported);
+    for (i, f) in m.functions.iter().enumerate() {
+        let sig = &m.signatures[f.signature.index()];
+        if sig.dest.is_none() && !sig.anchors.is_empty() && summaries[i].is_none() {
+            return Err(format!(
+                "f{i}: return is not a place projected from a result anchor"
+            ));
+        }
+    }
+    Ok(())
+}

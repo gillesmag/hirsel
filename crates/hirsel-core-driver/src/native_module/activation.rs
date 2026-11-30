@@ -188,6 +188,7 @@ pub(super) fn dependencies(
         |id| {
             product.instance_step(
                 id,
+                options.instance_limit,
                 &mut materialized,
                 records,
                 &mut resolver,

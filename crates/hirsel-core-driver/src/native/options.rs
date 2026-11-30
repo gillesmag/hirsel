@@ -326,7 +326,7 @@ pub(super) fn emit_unit(
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     emit_bound(
         module,
-        (symbols(), Vec::new()),
+        (symbols(), &Default::default()),
         options,
         object_key,
         instance,
@@ -336,7 +336,7 @@ pub(super) fn emit_unit(
 
 pub(super) fn emit_bound(
     module: &Module,
-    (mut symbols, peers): (Vec<String>, Vec<hirsel_core_ir::FuncId>),
+    (symbols, imported): (Vec<String>, &hirsel_core_ir::extent::ViewImports),
     options: &NativeOptions,
     object_key: ContentHash,
     instance: &Identity,
@@ -352,13 +352,7 @@ pub(super) fn emit_bound(
     shared.coverage = options.coverage.clone();
     shared.external_call_sites = !options.foreign_grants.is_empty();
     let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
-    hirsel_core_ir::extent::specialize_results(
-        &mut shared,
-        &recipes,
-        &mut symbols,
-        |f| peers.binary_search(&f).is_ok(),
-        true,
-    );
+    hirsel_core_ir::extent::specialize_view_unit(&mut shared, &recipes, imported);
     let Module {
         functions,
         signatures,
@@ -368,7 +362,7 @@ pub(super) fn emit_bound(
         hirsel_core_ir::extent::share_slots(body, signatures);
     }
     let module = &shared;
-    hirsel_core_ir::wf::module(module)?;
+    hirsel_core_ir::wf::specialized_unit(module, imported)?;
     match options.backend {
         Backend::Cranelift => {
             emit_cranelift(module, || symbols, options, object_key, instance, cache)

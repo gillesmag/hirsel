@@ -1,5 +1,7 @@
 //! Assemble the serving closure from a checked publication.
 use super::*;
+use crate::instances::view_results::{defines_view, recipe_contracts};
+use hirsel_core_ir::extent::{ViewImports, ViewUses};
 
 pub(super) fn launch_options(
     recipe: &Recipe,
@@ -305,6 +307,7 @@ fn object<'m>(
     key: ContentHash,
     emitter: ContentHash,
     instance: &Identity,
+    imports: &ViewImports,
     module: impl FnOnce() -> Result<Cow<'m, Module>, NativeStop>,
 ) -> Result<ObjectProduct, NativeStop> {
     let found = crate::store::remote::load_shared(store, options, key)?;
@@ -314,9 +317,9 @@ fn object<'m>(
             let module = module()?;
             let _emit = crate::meter::trace::span("emit");
             let mut glue = glue::Stored::new(store, emitter, options::optimized(options, instance));
-            let object = emit_unit(
+            let object = emit_bound(
                 &module,
-                || module.link_symbols(),
+                (module.link_symbols(), imports),
                 options,
                 key,
                 instance,
@@ -347,42 +350,9 @@ fn object<'m>(
 /// prebuilt, under the keys a program's build computes.
 pub const LIBRARY_OBJECTS: &str = "native";
 
-/// The identity of the emitter a recipe's objects are made by under
-/// `options`, linking the runtime whose identity is `runtime`.
-fn emitter(
-    options: &NativeOptions,
-    runtime: ContentHash,
-    target: &hirsel_core_layout::Target,
-) -> io::Result<ContentHash> {
-    let emission = environment(options, runtime)?;
-    key(
-        "hirsel.recipe-emitter.v1",
-        &(
-            &emission,
-            target.cpu(),
-            target.llvm_features(),
-            options.optimize
-                && matches!(options.backend, Backend::Llvm)
-                && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some(),
-        ),
-    )
-}
-
-/// The key of a bound unit's object: every input of its emission. An
-/// installation's prebuild and a program's assembly both key by it.
-fn unit_object_key(
-    emitter: ContentHash,
-    identity: &Identity,
-    module: &Module,
-    builtins: &[u32],
-) -> io::Result<ContentHash> {
-    let object = (emitter, identity, module, builtins);
-    match &module.coverage_rebound {
-        None => key("hirsel.recipe-native-object.v2", &object),
-        // An edit can move a key and keep a body and its annex.
-        Some(rebound) => key("hirsel.recipe-native-object.v2", &(object, rebound)),
-    }
-}
+#[path = "release_object_keys.rs"]
+mod object_keys;
+use object_keys::{emitter, unit_object_key};
 
 impl CheckProduct {
     /// Emit the recipe object of every plain instance in `instances` (each
@@ -424,10 +394,25 @@ impl CheckProduct {
         let emitter = emitter(options, tools.runtime, &target)?;
         let mut compiled = 0;
         for (identity, unit) in &units {
-            let key = unit_object_key(emitter, identity, unit.module(), &unit.builtins)?;
-            let object = object(store, options, key, emitter, identity, || {
-                Ok(Cow::Borrowed(unit.module()))
-            })?;
+            let views = self
+                .view_imports(unit.module(), target.into(), options.instance_limit)
+                .map_err(NativeStop::Instances)?;
+            let key = unit_object_key(
+                emitter,
+                identity,
+                unit.module(),
+                &unit.builtins,
+                &views.imports,
+            )?;
+            let object = object(
+                store,
+                options,
+                key,
+                emitter,
+                identity,
+                &views.imports,
+                || Ok(Cow::Borrowed(unit.module())),
+            )?;
             compiled += usize::from(object.compiled);
         }
         Ok(compiled)
@@ -700,6 +685,25 @@ impl Publication {
                 emitted.launch_digest_unused,
             )
         } else {
+            let mut candidates = Vec::new();
+            for (identity, (_, memo)) in &self.memos {
+                if memo.defines_view {
+                    candidates.push((
+                        identity,
+                        Cow::Owned(
+                            self.index
+                                .as_ref()
+                                .expect("a memo has a publication index")
+                                .module(identity, memo)?,
+                        ),
+                    ));
+                }
+            }
+            let contracts = recipe_contracts(
+                candidates
+                    .into_iter()
+                    .chain(self.units.iter().map(|(id, u)| (id, u.unbound()))),
+            )?;
             // Every unit in identity order, as one map of them gives it.
             let mut all = self
                 .units
@@ -735,13 +739,18 @@ impl Publication {
                                 .map_err(NativeStop::Coverage)?;
                         }
                         drop(annex);
-                        let object_key = unit_object_key(emitter, &identity, &module, &builtins)?;
+                        let defines_view = defines_view(&module);
+                        let view_uses = ViewUses::of(&module, &module.link_symbols());
+                        let imports = contracts.bind(&view_uses);
+                        let object_key =
+                            unit_object_key(emitter, &identity, &module, &builtins, &imports)?;
                         objects.push(object(
                             &layered,
                             &options,
                             object_key,
                             emitter,
                             &identity,
+                            &imports,
                             || Ok(Cow::Owned(module)),
                         )?);
                         if let (Some(memo), Some(bound)) = (memo, bound.remove(&identity)) {
@@ -753,6 +762,9 @@ impl Publication {
                                     body: object(code.body),
                                     annex: object(code.annex),
                                     builtins,
+                                    defines_view,
+                                    view_uses,
+                                    imports,
                                     points: bound.points,
                                     anchored: bound.anchored,
                                     object: (emitter, object_key),
@@ -765,11 +777,19 @@ impl Publication {
                             .index
                             .as_ref()
                             .expect("a memo's publication keeps an index");
-                        let (object_key, decoded) = if memo.object.0 == emitter {
+                        let imports = contracts.bind(&memo.view_uses);
+                        let reuse = memo.object.0 == emitter && memo.imports == imports;
+                        let (object_key, decoded) = if reuse {
                             (memo.object.1, None)
                         } else {
                             let module = index.module(&identity, &memo)?;
-                            let key = unit_object_key(emitter, &identity, &module, &memo.builtins)?;
+                            let key = unit_object_key(
+                                emitter,
+                                &identity,
+                                &module,
+                                &memo.builtins,
+                                &imports,
+                            )?;
                             (key, Some(module))
                         };
                         objects.push(object(
@@ -778,15 +798,17 @@ impl Publication {
                             object_key,
                             emitter,
                             &identity,
+                            &imports,
                             || match decoded {
                                 Some(module) => Ok(Cow::Owned(module)),
                                 None => index.module(&identity, &memo).map(Cow::Owned),
                             },
                         )?);
-                        let memo = if memo.object.0 == emitter {
+                        let memo = if reuse {
                             memo
                         } else {
                             Arc::new(Memo {
+                                imports,
                                 object: (emitter, object_key),
                                 ..(*memo).clone()
                             })
@@ -809,9 +831,15 @@ impl Publication {
         let cleanup = if let Some(module) = cleanup {
             let id = cleanup_identity(&module);
             let k = key("hirsel.recipe-entry-cleanup.v1", &(emitter, root_body))?;
-            objects.push(object(&store, &options, k, emitter, &id, || {
-                Ok(Cow::Borrowed(&module))
-            })?);
+            objects.push(object(
+                &store,
+                &options,
+                k,
+                emitter,
+                &id,
+                &ViewImports::new(),
+                || Ok(Cow::Borrowed(&module)),
+            )?);
             Some(id.symbol())
         } else {
             None

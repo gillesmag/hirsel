@@ -225,31 +225,3 @@ impl CheckProduct {
         }
     }
 }
-
-impl InstanceSet {
-    /// Only a source peer in the same module is guaranteed to bind an entry
-    /// emitted with this unit's private convention. A foreign provider owns its
-    /// entire module and implements only its public signatures.
-    pub(crate) fn result_symbols(
-        &self,
-        owner: &Identity,
-        module: &Module,
-        names: &mut Vec<Option<String>>,
-    ) -> (Vec<String>, Vec<FuncId>) {
-        let peers = self
-            .get(owner)
-            .externals
-            .iter()
-            .filter_map(|(id, identity)| {
-                (identity.definition.0.package == owner.definition.0.package
-                    && identity.definition.0.modules == owner.definition.0.modules
-                    && (self.rows.contains_key(identity)
-                        || self.hits.contains_key(identity)
-                        || self.table.contains_key(identity))
-                    && !self.foreign.contains(identity))
-                .then_some(*id)
-            })
-            .collect();
-        (self.link_symbols(owner, module, names), peers)
-    }
-}

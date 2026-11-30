@@ -179,10 +179,22 @@ impl VerifiedRelease {
         };
         let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
+        let contracts = crate::instances::view_results::recipe_contracts(
+            export
+                .units
+                .iter()
+                .map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
+        )?;
         for (identity, unit) in export.units {
             activation::collect_bindings(unit.module.module(), &mut table)?;
-            let (member, sites) =
-                members.unit(retained.as_deref(), environment, &identity, unit, &options)?;
+            let (member, sites) = members.unit(
+                retained.as_deref(),
+                environment,
+                &identity,
+                unit,
+                &options,
+                &contracts,
+            )?;
             objects.push(member);
             bound.insert(identity, sites);
         }

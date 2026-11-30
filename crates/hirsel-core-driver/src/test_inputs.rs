@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::sync::Arc;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct PassFacts {
     pub(crate) sites: Arc<RetainedSites>,
+    pub(crate) view_reads: std::collections::BTreeSet<DefPath>,
     outside: Option<String>,
 }
 
@@ -26,6 +27,7 @@ impl PassFacts {
             .map(str::to_owned);
         Self {
             sites: Arc::new(RetainedSites::read(module)),
+            view_reads: Default::default(),
             outside,
         }
     }

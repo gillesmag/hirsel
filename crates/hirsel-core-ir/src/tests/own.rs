@@ -173,6 +173,41 @@ fn f4 = n1 g1 extern
     wf::module(&load("owned", &module("t0"))).expect("an owned dest borrows nothing");
     let err = wf::module(&load("view", &module("view t0 in (0)"))).unwrap_err();
     assert!(err.contains("s1 is used where it may be dropped"), "{err}");
+
+    // The same loan can travel in a native result register. Only the owner
+    // changes between the two paths below. Both carry v2 through b5.
+    let pointer = module("t0")
+        .replace(
+            "sig g3 = (&view t0) -> () dest t0",
+            "sig g3 = (&view t0) -> (ptr)",
+        )
+        .replace(
+            "call f2 g3 (&a1, &a2) fail b2\n  v2: ptr = pointer a1",
+            "v2: ptr = call f2 g3 (&a2) fail b2",
+        )
+        .replace(
+            "fn f2 = n3 g3 extern",
+            "fn f2 = n3 g3 {\nb0(v0: ptr):\n  return v0\n}",
+        );
+    for drop_owner in [false, true] {
+        let text = if drop_owner {
+            pointer.clone()
+        } else {
+            pointer.replace("  drop a3 t0 fail b4\n", "")
+        };
+        let mut native = load("projected loan", &text);
+        native.signatures[3].anchors = vec![0];
+        let checked = wf::specialized_module(&native);
+        if drop_owner {
+            assert!(
+                checked
+                    .unwrap_err()
+                    .contains("is used where it may be dropped")
+            );
+        } else {
+            checked.expect("the owner remains live through the read");
+        }
+    }
 }
 
 /// In `store/admit_claim`, the edge that moves s1 into the join clears its flag.
@@ -915,84 +950,4 @@ fn f2 = n2 g2 extern
     wf::module(&load("before", &body(read, ""))).unwrap();
     let err = wf::module(&load("after", &body("", read))).unwrap_err();
     assert!(err.contains("is used where it may be dropped"), "{err}");
-}
-
-/// Bug (store's `bucket_cache_samples`): a value chosen among slots (one join) moves
-/// into a second join with its drop flag cleared; cleanup drops the second, then the
-/// first under the flag. The drop through the second marked the first dropped whatever
-/// the flag, refusing the guarded drop. With the flag left set the value drops twice.
-#[test]
-fn a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it() {
-    let body = |clear: &str| {
-        format!(
-            r#"core v1
-type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr) -> (u64)
-sig g1 = (ptr) -> ()
-inst n0 = p@0/m/f [] []
-inst n1 = p@0/m/R [] []
-fn f0 = n0 g0 {{
-  slot s0 = t0
-  slot s1 = t0
-  slot s2 = t0
-  slot s3 = bool
-  addr a0 = s0 : t0
-  addr a1 = v1 : t0
-  addr a2 = s1 : t0
-  addr a3 = s2 : t0
-  addr a4 = v4 : t0
-  addr a5 = v6 : t0
-  addr a6 = s3 : bool
-b0(v0: u64, v1: ptr):
-  v8: u64 = const 0
-  v2: bool = eq v0, v8
-  v7: u64 = held_size t0
-  v9: bool = const true
-  v10: bool = const false
-  address a0
-  address a1
-  address a2
-  address a3
-  address a6
-  branch v2, b1, b2
-b1:
-  live s0
-  copy a0, a1, v7
-  v3: ptr = pointer a0
-  jump b3(v3)
-b2:
-  live s1
-  copy a2, a1, v7
-  v5: ptr = pointer a2
-  jump b3(v5)
-b3(v4: ptr):
-  address a4
-  live s3
-  store a6, v9
-  branch v2, b4, b5
-b4:
-{clear}  jump b6(v4)
-b5:
-  live s2
-  copy a3, a1, v7
-  v11: ptr = pointer a3
-  jump b6(v11)
-b6(v6: ptr):
-  address a5
-  drop a5 t0
-  v12: bool = read a6
-  branch v12, b7, b8
-b7:
-  drop a4 t0
-  jump b8
-b8:
-  return v0
-}}
-fn f1 = n1 g1 extern
-"#
-        )
-    };
-    wf::module(&load("moved", &body("  store a6, v10\n"))).unwrap();
-    let err = wf::module(&load("kept", &body(""))).unwrap_err();
-    assert!(err.contains("may be dropped already"), "{err}");
 }

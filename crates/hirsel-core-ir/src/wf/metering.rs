@@ -103,13 +103,19 @@ pub fn metering_checks_with_budget(
     budget: &Debit<'_>,
     checks: Checks,
 ) -> Result<(), Error> {
-    structural(m, budget)?;
+    structural(m, budget, false)?;
     check(m, budget, checks)
 }
 
 /// Recheck a compiler-transformed body after its canonical module was verified.
 pub fn specialized_module(m: &Module) -> R {
-    structural(m, &Debit::unlimited()).map_err(|e| e.to_string())
+    specialized_unit(m, &crate::extent::ViewImports::new())
+}
+
+/// Recheck a separately emitted unit against its resolved dependency contracts.
+pub fn specialized_unit(m: &Module, imported: &crate::extent::ViewImports) -> R {
+    structural(m, &Debit::unlimited(), true).map_err(|e| e.to_string())?;
+    crate::extent::check_view_returns(m, imported)
 }
 
 fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Error> {

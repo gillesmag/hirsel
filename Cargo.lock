@@ -1522,6 +1522,7 @@ dependencies = [
  "hirsel-core-ir",
  "hirsel-core-layout",
  "hirsel-core-rt",
+ "hirsel-cranelift",
  "hirsel-guard",
  "hirsel-intern",
  "hirsel-llvm-lazy",

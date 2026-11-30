@@ -419,6 +419,7 @@ fn unit_local(take x: u64) -> u64 waits {
 "#;
 
     for backend in BACKENDS {
+        super::projected::parked_image_row(backend);
         let _ = loader_a.reclaim();
         let _ = loader_b.reclaim();
         assert_eq!(loader_a.installed(), 0, "{backend:?}: clean loader_a");

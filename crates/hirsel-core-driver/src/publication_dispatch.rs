@@ -71,6 +71,9 @@ fn prepare_publication_call(
     let mut cleanup = crate::native::glue::Transient::default();
     let mut adapter_symbol = None;
     let mut descriptor = None;
+    let contracts = crate::instances::view_results::recipe_contracts(
+        publication.units.iter().map(|(id, u)| (id, u.unbound())),
+    )?;
     for (id, unit) in &publication.units {
         let module = unit.module();
         let symbols = module.link_symbols();
@@ -82,9 +85,10 @@ fn prepare_publication_call(
                 }).then(|| module.descriptor_symbol(FuncId(0), &symbols[0]))
             });
         }
-        let object = emit_unit(
+        let imports = contracts.imports(module, &symbols);
+        let object = emit_bound(
             module,
-            || symbols,
+            (symbols, &imports),
             &options,
             publication.addresses[id],
             id,

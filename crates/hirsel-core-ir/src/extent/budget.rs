@@ -4,6 +4,7 @@ use crate::decode::{Debit, DecodeResult};
 /// Budgeted [`use_after_end`]: charges scratch allocations and checks deadline under `budget`.
 pub(crate) fn use_after_end_with_budget(
     b: &Body,
+    signatures: &[Signature],
     budget: &Debit<'_>,
 ) -> DecodeResult<Option<(Point, usize)>> {
     let scratch = budget.scratch();
@@ -15,14 +16,19 @@ pub(crate) fn use_after_end_with_budget(
     {
         return Ok(None);
     }
-    let from = provenance_budgeted(b, &scratch)?;
+    let from = provenance(b, signatures, None, &scratch)?;
     let slots = slots_with_budget(b, &from, &scratch)?;
     Ok(uses_after_end_budgeted(b, &slots, true, &scratch)?
         .into_iter()
         .next())
 }
 
-fn provenance_budgeted(b: &Body, scratch: &Debit<'_>) -> DecodeResult<Vec<Vec<u32>>> {
+pub(super) fn provenance(
+    b: &Body,
+    signatures: &[Signature],
+    formal: Option<ValueId>,
+    scratch: &Debit<'_>,
+) -> DecodeResult<Vec<Vec<u32>>> {
     let n = b.values.len();
     let total = n + b.addresses.len();
     let mut from: Vec<Vec<u32>> = Vec::new();
@@ -51,6 +57,12 @@ fn provenance_budgeted(b: &Body, scratch: &Debit<'_>) -> DecodeResult<Vec<Vec<u3
             }
         }
     }
+    if let Some(formal) = formal {
+        scratch.reserve(&mut from[formal.index()], 1)?;
+        scratch.reserve(&mut work, 1)?;
+        from[formal.index()].push(b.slots.len() as u32);
+        work.push(formal.index());
+    }
     if work.is_empty() {
         return Ok(from);
     }
@@ -58,6 +70,23 @@ fn provenance_budgeted(b: &Body, scratch: &Debit<'_>) -> DecodeResult<Vec<Vec<u3
         if let Inst::Pointer { result, address } = *inst {
             scratch.reserve(&mut next[n + address.index()], 1)?;
             next[n + address.index()].push(result.index());
+        }
+    }
+    for i in &b.insts {
+        let Inst::Call { call } = i else { continue };
+        let site = &b.calls[call.index()];
+        let sig = &signatures[site.signature.index()];
+        if sig.dest.is_some() || sig.results != [Ty::Ptr] || sig.anchors.is_empty() {
+            continue;
+        }
+        let args = site.args.get(&b.pools.args).unwrap();
+        let result = site.results.get(&b.pools.values).unwrap()[0];
+        for &i in &sig.anchors {
+            if let Arg::Address(anchor) = args[i as usize] {
+                let children = &mut next[n + anchor.index()];
+                scratch.reserve(children, 1)?;
+                children.push(result.index());
+            }
         }
     }
     for e in &b.edges {

@@ -105,7 +105,7 @@ pub(super) enum Act {
     /// A branch-used read of a drop flag is fresh right after this `Read`.
     Fresh(usize),
     /// A call has begun borrow `k`: its dest now views its anchors.
-    Lend(usize),
+    Lend(usize, bool),
     /// A copy/move into `to` from `from` of a type that needs cleanup.
     Derive(AddressId, AddressId),
 }
@@ -395,7 +395,12 @@ impl Own<'_> {
                     }
                 }
             }
-            Act::Lend(k) => {
+            Act::Lend(k, pointer) => {
+                if pointer {
+                    for &q in &self.borrows[k] {
+                        self.mark(now, q, begun, true);
+                    }
+                }
                 now[self.base + k] = 1;
                 if self.borrow_to_dest[k] && self.borrow_from_local[k] {
                     now[self.dest_escaped] = 1;
@@ -472,8 +477,8 @@ impl Own<'_> {
 }
 
 /// No use of a slot, or of a pointer to it, follows its last storage end.
-pub(super) fn ended(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
-    match crate::extent::use_after_end_with_budget(b, budget)? {
+pub(super) fn ended(b: &Body, signatures: &[Signature], budget: &Debit<'_>) -> Result<(), Error> {
+    match crate::extent::use_after_end_with_budget(b, signatures, budget)? {
         Some(((bi, _), s)) => Err(Error::Invalid(format!(
             "b{bi}: s{s} is used after its storage ends"
         ))),
@@ -511,7 +516,22 @@ pub(super) fn prepare<'a>(
         }
     }
     check_moves(b, layouts)?;
-    let (n, j, joins) = names(m, b, entry, layouts, scratch)?;
+    // A projected call's SSA result identifies a loan just as a canonical
+    // destination does. Give each call its own place in the ownership flow.
+    let mut projected = Vec::new();
+    for inst in &b.insts {
+        if let Inst::Call { call } = *inst {
+            let site = &b.calls[call.index()];
+            let signature = &m.signatures[site.signature.index()];
+            if signature.dest.is_none() && !signature.anchors.is_empty() {
+                scratch.reserve(&mut projected, 1)?;
+                projected.push(site.results.get(&b.pools.values).unwrap()[0]);
+            }
+        }
+    }
+    scratch.reserve(&mut views, projected.len())?;
+    views.resize(entry.len() + projected.len(), true);
+    let (n, j, joins) = names(m, b, entry, &projected, layouts, scratch)?;
     let mut routed = Vec::new();
     scratch.reserve(&mut routed, b.addresses.len())?;
     for a in 0..b.addresses.len() {
@@ -549,10 +569,12 @@ pub(super) fn prepare<'a>(
         if csig.anchors.is_empty() {
             continue;
         }
-        let Some(&Arg::Address(d)) = args.first() else {
-            continue;
+        let dest = if csig.dest.is_some() {
+            args[0]
+        } else {
+            Arg::Value(site.results.get(&b.pools.values).unwrap()[0])
         };
-        for p in n.addrs[d.index()].iter().chain(&j.addrs[d.index()]) {
+        for p in n.places(dest).iter().chain(j.places(dest)) {
             if !tracked.contains(p) {
                 scratch.reserve(&mut tracked, 1)?;
                 scratch.allocation::<(u8, u32, u32)>(p.steps.len())?;
@@ -560,12 +582,12 @@ pub(super) fn prepare<'a>(
             }
         }
         scratch.reserve(&mut borrows, 1)?;
-        borrows.push((call.index(), d.index()));
+        borrows.push((call.index(), dest));
     }
     // A join place stands for each place its parameter's edges carry; one that an
     // address reaches is tracked when one of those is, so a use through the join
     // after a drop of the slot itself is seen.
-    let roots = b.slots.len() + entry.len();
+    let roots = b.slots.len() + views.len();
     let expand = |tp: &Pl| -> Vec<Pl> {
         n.vals[joins[tp.root - roots]]
             .iter()
@@ -710,7 +732,7 @@ pub(super) fn prepare<'a>(
     rewrites.resize_with(b.addresses.len(), Vec::new);
     for (k, &(call, dest)) in borrows.iter().enumerate() {
         let mut to_ids = Vec::new();
-        for d in n.addrs[dest].iter().chain(&j.addrs[dest]) {
+        for d in n.places(dest).iter().chain(j.places(dest)) {
             if let Some(q) = tracked.iter().position(|t| t == d)
                 && !to_ids.contains(&q)
             {
@@ -722,12 +744,12 @@ pub(super) fn prepare<'a>(
         let sig = &m.signatures[site.signature.index()];
         let args = site.args.get(&b.pools.args).unwrap_or_default();
         let from = || {
-            sig.anchors
-                .iter()
-                .flat_map(|&k| match args[1 + k as usize] {
-                    Arg::Address(a) => n.addrs[a.index()].as_slice(),
-                    Arg::Value(_) => &[],
-                })
+            sig.anchors.iter().flat_map(|&k| {
+                let Arg::Address(a) = args[usize::from(sig.dest.is_some()) + k as usize] else {
+                    unreachable!("checked view anchor")
+                };
+                n.addrs[a.index()].iter().chain(&n.derefs[a.index()])
+            })
         };
         let mut from_local = false;
         for f in from().filter(|f| f.root < b.slots.len()) {
@@ -738,7 +760,7 @@ pub(super) fn prepare<'a>(
             }
         }
         borrow_from_local.push(from_local);
-        borrow_to_dest.push(has_dest && n.addrs[dest].iter().any(|p| p.root == b.slots.len()));
+        borrow_to_dest.push(has_dest && n.places(dest).iter().any(|p| p.root == b.slots.len()));
         for (a, places) in n.addrs.iter().enumerate() {
             scratch.check()?;
             if places.iter().any(|p| from().any(|f| overlap(f, p))) {

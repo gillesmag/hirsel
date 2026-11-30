@@ -435,3 +435,126 @@ int main(void) {
     let result = Command::new(dir.join("test")).output().unwrap();
     assert!(result.status.success(), "{result:?}");
 }
+
+/// A view of a page's nonzero-offset row used to copy the entire row.
+/// Count the actual native memcpy traffic and check the address against the
+/// caller's page. Calling the ordinary destination entry calibrates each counter.
+#[test]
+fn borrowed_page_row_copies_no_bytes() {
+    use hirsel_core_ids::ContentHash;
+    use hirsel_core_ir::{extent, text, wf};
+    let canonical = text::parse(
+        r#"core v1
+type t0 = own "Row" { first: u64, rest: array 511 u64 }
+type t1 = own "Page" { first: t0, row: t0 }
+sig g0 = (&view t1) -> () dest view t0 in (0)
+inst n0 = p@0/m/row [] []
+fn f0 = n0 g0 {
+  addr a0 = v0 : t0
+  addr a1 = v1 : t1
+  addr a2 = a1 field 1 : t0
+b0(v0: ptr, v1: ptr):
+  address a0
+  address a1
+  address a2
+  v2: u64 = held_size t0
+  copy a0, a2, v2
+  return
+}
+"#,
+    )
+    .unwrap();
+    wf::module(&canonical).unwrap();
+    let recipes = hirsel_core_layout::compute(&canonical.types).unwrap();
+    let mut borrowed = canonical.clone();
+    extent::specialize_view_results(&mut borrowed, &recipes);
+    wf::specialized_module(&borrowed).unwrap();
+
+    let prefix = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    for (module, expected) in [(&canonical, 4096), (&borrowed, 0)] {
+        let symbol = &module.link_symbols()[0];
+        let abi = if module.signatures[module.functions[0].signature.index()]
+            .dest
+            .is_some()
+        {
+            format!(
+                r#"extern unsigned char {symbol}(void*, void*, void*, uint64_t);
+                uint64_t out[512]; if ({symbol}(0, out, page, 0)) return 1;
+                if (out[0] != 11 || out[511] != 19) return 2;"#
+            )
+        } else {
+            format!(
+                r#"typedef struct {{ uint64_t *row; unsigned char status; }} Reply;
+                extern Reply {symbol}(void*, void*, uint64_t);
+                Reply r = {symbol}(0, page, 0);
+                if (r.status || r.row != page + 512 || r.row[511] != 19) return 3;"#
+            )
+        };
+        let c = format!(
+            r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static uint64_t copy_bytes;
+extern void *__real_memcpy(void*, const void*, size_t);
+void *__wrap_memcpy(void *d, const void *s, size_t n) {{
+    copy_bytes += n;
+    return __real_memcpy(d, s, n);
+}}
+int main(void) {{
+    uint64_t page[1024] = {{0}};
+    page[512] = 11; page[1023] = 19;
+    {abi}
+    printf("%llu\n", (unsigned long long)copy_bytes);
+    return 0;
+}}
+"#
+        );
+        std::fs::write(dir.join("row.c"), c).unwrap();
+        let clif = hirsel_cranelift::core::emit_object_with_layouts(
+            module,
+            &recipes,
+            &hirsel_cranelift::core::Options {
+                target: "x86_64-unknown-linux-gnu",
+                optimize: false,
+                debug_lines: false,
+            },
+            ContentHash([0; 32]),
+        )
+        .unwrap();
+        let llvm = super::emit_object(module, super::Optimization::None).unwrap();
+        for (engine, object) in [("Cranelift", clif.bytes), ("LLVM", llvm)] {
+            std::fs::write(dir.join("row.o"), object).unwrap();
+            let built = Command::new(prefix.join("bin/clang"))
+                .current_dir(dir)
+                .arg(format!("--ld-path={}", prefix.join("bin/ld.lld").display()))
+                .args([
+                    "-std=c11",
+                    "-no-pie",
+                    "-Wl,--wrap=memcpy",
+                    "row.c",
+                    "row.o",
+                    "-o",
+                    "row",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{engine}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let run = Command::new(dir.join("row")).output().unwrap();
+            assert!(run.status.success(), "{engine}: {run:?}");
+            let count = std::str::from_utf8(&run.stdout)
+                .unwrap()
+                .trim()
+                .parse::<u64>()
+                .unwrap();
+            eprintln!("{engine} copy_bytes={count}");
+            assert_eq!(count, expected, "{engine}");
+        }
+    }
+}

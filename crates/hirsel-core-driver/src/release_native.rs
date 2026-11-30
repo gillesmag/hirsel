@@ -441,14 +441,7 @@ fn emit_release_image(
             definition: entry.clone(),
             message: format!("{e:?}"),
         })?;
-        let mut symbols = joined.link_symbols();
-        hirsel_core_ir::extent::specialize_results(
-            &mut joined,
-            &recipes,
-            &mut symbols,
-            |_| false,
-            false,
-        );
+        hirsel_core_ir::extent::specialize_view_results(&mut joined, &recipes);
     }
     if closed_executable && !joined.external_call_sites && joined.coverage.is_none() {
         hirsel_core_ir::called::retain(&mut joined, vec![entry_function]);

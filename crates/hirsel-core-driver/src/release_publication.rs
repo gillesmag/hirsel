@@ -156,6 +156,9 @@ pub(super) struct Memo {
     /// Each item binding added to the unit's module: its index and its site
     /// in `points`.
     anchored: Vec<(u32, u32)>,
+    defines_view: bool,
+    view_uses: hirsel_core_ir::extent::ViewUses,
+    imports: hirsel_core_ir::extent::ViewImports,
     /// An emitter, and the key of the unit's bound object under it.
     object: (ContentHash, ContentHash),
 }
@@ -179,7 +182,7 @@ struct UnitIndex {
     schema: u32,
     units: BTreeMap<ContentHash, Arc<Memo>>,
 }
-const UNIT_INDEX_SCHEMA: u32 = 3;
+const UNIT_INDEX_SCHEMA: u32 = 4;
 
 /// Where a publication's unit memos come from and go: its index's key, the
 /// index as read, and the code store its bodies are in.

@@ -194,6 +194,15 @@ pub(super) struct Names {
     pub(super) vals: Vec<Vec<Pl>>,
 }
 
+impl Names {
+    pub(super) fn places(&self, argument: Arg) -> &[Pl] {
+        match argument {
+            Arg::Address(a) => &self.addrs[a.index()],
+            Arg::Value(v) => &self.vals[v.index()],
+        }
+    }
+}
+
 /// Spread `vals` (and, when `slots`, the slots) through `pointer`s, addresses and,
 /// along `edges` (argument, parameter), block parameters, to a fixpoint.
 fn spread(
@@ -303,6 +312,7 @@ pub(super) fn names(
     m: &Module,
     b: &Body,
     entry: &[ValueId],
+    projected: &[ValueId],
     layouts: &mut Layouts<'_, '_>,
     scratch: &Debit<'_>,
 ) -> Result<(Names, Names, Vec<usize>), Error> {
@@ -311,7 +321,7 @@ pub(super) fn names(
     let mut vals: Vec<Vec<Pl>> = Vec::new();
     scratch.reserve(&mut vals, b.values.len())?;
     vals.resize_with(b.values.len(), Vec::new);
-    for (k, v) in entry.iter().enumerate() {
+    for (k, v) in entry.iter().chain(projected).enumerate() {
         scratch.reserve(&mut vals[v.index()], 1)?;
         vals[v.index()].push(Pl {
             root: slots + k,
@@ -393,7 +403,7 @@ pub(super) fn names(
     for (k, &p) in joins.iter().enumerate() {
         scratch.reserve(&mut seed[p], 1)?;
         seed[p].push(Pl {
-            root: slots + entry.len() + k,
+            root: slots + entry.len() + projected.len() + k,
             steps: vec![],
             cut: false,
         });
@@ -661,10 +671,11 @@ pub(super) fn ptr_args(b: &Body, e: &Edge) -> Vec<(ValueId, ValueId)> {
 
 /// A dest view's anchors (OWN-20) name, ascending, address parameters of a
 /// signature with a `dest`.
-pub(super) fn anchors(s: &Signature) -> R {
-    need(s.anchors.is_empty() || s.dest.is_some(), || {
-        "anchors a result with no dest".into()
-    })?;
+pub(super) fn anchors(s: &Signature, specialized: bool) -> R {
+    need(
+        s.anchors.is_empty() || s.dest.is_some() || specialized && s.results == [Ty::Ptr],
+        || "anchors a result with no dest".into(),
+    )?;
     need(s.anchors.windows(2).all(|w| w[0] < w[1]), || {
         "anchors are not ascending".into()
     })?;

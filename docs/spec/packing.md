@@ -1223,7 +1223,17 @@ helper with another heap returns the slot to its original heap. A stackful wait
 keeps custody until the turn ends.
 
 The parked record retains the Unit's wake destination, represented task frames,
-wait links, live values, code pins and cleanup obligations. Its task context owns
+wait links, live values, code pins and cleanup obligations. While a frozen borrow
+is live, the frame or homes block containing its inline target stays at the same
+address, including across park and mount. A retained owner keeps each counted
+node, box or backing allocation on the path to a borrowed target at the same
+address through the last use. A borrow into list backing excludes growth or
+replacement of that backing for its extent. A borrow into an image constant is
+kept by the code pin of the activation that read it, so the constant stays
+mapped at that address until that activation ends, whichever generation the
+slot serves by then.
+
+The task context owns
 the payer, limits and cause state. The Unit owns its handles, port, arrivals and
 connection registrations. The Place owns the run configuration and shared grants.
 A wake preserves the scheduler's ready order, deadlines and recording position.

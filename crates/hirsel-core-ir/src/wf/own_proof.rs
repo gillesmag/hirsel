@@ -24,7 +24,8 @@ fn project(act: &own::Act) -> Projection {
             format!(".flag {f} {value}")
         }
         own::Act::Fresh(ri) => format!(".fresh {ri}"),
-        own::Act::Lend(k) => format!(".lend {k}"),
+        own::Act::Lend(k, false) => format!(".lend {k}"),
+        own::Act::Lend(_, true) => panic!("the canonical fixture has no native pointer loans"),
         own::Act::Derive(to, from) => format!(".derive {} {}", to.0, from.0),
     };
     Projection::Model(model)

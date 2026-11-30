@@ -215,7 +215,7 @@ pub(super) fn emit(
         && body.slots.contains(&PlaceTy::Declared(t))
     {
         let (size, _) = super::place::storage(input, layouts, PlaceTy::Declared(t))?;
-        c::extent::ReturnSlots::new(body, t, size, &constants, &order)
+        c::extent::ReturnSlots::new(body, &input.signatures, t, size, &constants, &order)
     } else {
         Default::default()
     };

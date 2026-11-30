@@ -82,7 +82,7 @@ impl Own<'_> {
                     }
                 }
                 if let Some(&k) = self.lends.get(&call.index()) {
-                    out.push(Act::Lend(k));
+                    out.push(Act::Lend(k, sig.dest.is_none()));
                 }
             }
             _ => {}

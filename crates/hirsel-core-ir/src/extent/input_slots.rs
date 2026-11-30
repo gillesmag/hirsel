@@ -111,9 +111,9 @@ pub(super) fn forward_body(
     candidates.retain(|_, (input, _)| {
         *frozen
             .entry(*input)
-            .or_insert_with(|| result_places::memory_only(body, *input, false))
+            .or_insert_with(|| read_only(body, &m.signatures, *input))
     });
-    let from = provenance(body);
+    let from = provenance(body, &m.signatures);
     for (block_index, block) in body.blocks.iter().enumerate() {
         for (offset, inst) in block.insts.get(&body.insts)?.iter().enumerate() {
             let at = block.insts.start as usize + offset;
@@ -217,4 +217,46 @@ pub(super) fn forward_body(
     b.insts = insts;
     b.inst_anchors = anchors;
     Some(b)
+}
+
+/// Every derived address of this formal is used only to access its bytes.
+fn read_only(b: &Body, signatures: &[Signature], formal: ValueId) -> bool {
+    let from = provenance_with_result(b, signatures, Some(formal));
+    let names_formal = |u: usize| from[u].contains(&(b.slots.len() as u32));
+    let n = b.values.len();
+    for inst in &b.insts {
+        if matches!(inst, Inst::Pointer { .. } | Inst::Address { .. }) {
+            continue;
+        }
+        let mut valid = true;
+        visit_operands(
+            b,
+            inst,
+            |u| {
+                if names_formal(u) {
+                    valid &= match *inst {
+                        Inst::Read {
+                            address,
+                            mode: ReadMode::Bits,
+                            ..
+                        }
+                        | Inst::Case { address, .. } => u == n + address.index(),
+                        Inst::Copy { from, to, .. } => u == n + from.index() && from != to,
+                        _ => false,
+                    };
+                }
+            },
+            |_| {},
+        );
+        if !valid {
+            return false;
+        }
+    }
+    b.terminators.iter().enumerate().all(|(bi, t)| {
+        // Edge arguments are followed through their parameters by provenance.
+        matches!(
+            t,
+            Terminator::Jump(_) | Terminator::Branch { .. } | Terminator::Switch { .. }
+        ) || !terminator_uses(b, bi).into_iter().any(names_formal)
+    })
 }

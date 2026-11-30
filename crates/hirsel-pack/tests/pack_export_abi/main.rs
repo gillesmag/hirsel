@@ -285,6 +285,7 @@ pub fn call_via_bind() -> Big {
 mod loader_client;
 mod mixed_place;
 mod parity_law;
+mod projected;
 mod slot_laws;
 
 #[test]

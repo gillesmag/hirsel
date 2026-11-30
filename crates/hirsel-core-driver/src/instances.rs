@@ -8,10 +8,13 @@ use hirsel_core_ir::{
 use hirsel_core_materialize::{Child, Published, Resolver};
 use std::collections::BTreeSet;
 
+mod body_stops;
 mod materialise;
 mod teardown;
+pub(crate) mod view_results;
 pub(crate) use materialise::{Bindings, Materialised, bind_values};
 use materialise::{MaterializedModule, materialise};
+use view_results::Views;
 
 /// The records-free walk's units, retained until their consumer finishes. Native
 /// compilation and evaluation materialize the same per-definition products.
@@ -120,6 +123,7 @@ pub use crate::instance_walk::collect_instances;
 /// set materialises hits: a hit keeps its record either way.
 #[derive(Default)]
 pub(crate) struct InstanceSet {
+    pub(crate) view_imports: BTreeMap<Identity, hirsel_core_ir::extent::ViewImports>,
     addresses: std::sync::OnceLock<Option<BTreeMap<Identity, ContentHash>>>,
     rows: std::collections::BTreeMap<Identity, usize>,
     bodies: Vec<InstanceBody>,
@@ -229,6 +233,15 @@ impl Expand<'_> {
             if self.changed[row] {
                 return None;
             }
+        }
+        if prior
+            .entry(entry)
+            .pass
+            .view_reads
+            .iter()
+            .any(|path| prior.row(path).is_none_or(|row| self.changed[row]))
+        {
+            return None;
         }
         Some(entry)
     }
@@ -597,80 +610,6 @@ impl InstanceSet {
     }
 }
 impl CheckProduct {
-    pub(crate) fn is_foreign(&self, path: &DefPath) -> bool {
-        self.foreign_inputs
-            .get(&path.0.package)
-            .is_some_and(|modules| modules.contains_key(&path.0.modules))
-    }
-    /// A body stopped before emission can have only a request-level refusal.
-    /// Use the current sites, since a conflicting name can move in another item
-    /// without changing this body's record.
-    pub(crate) fn body_source_stop(&self, definition: &DefPath) -> io::Result<Option<String>> {
-        let Some(header) = self.headers.get(definition) else {
-            return Ok(None);
-        };
-        let (_, source, item) = header.anchor;
-        let syntax = self
-            .files
-            .iter()
-            .find(|f| f.file == source)
-            .and_then(|f| f.syntax.items.get(item as usize))
-            .filter(|range| range.has_errors);
-        let owns = |site: &Site| {
-            site.source == Some(source)
-                && (site.item == item
-                    || site.item == u32::MAX
-                        && syntax.is_some_and(|range| {
-                            range.owned.contains(&site.span.start)
-                                || site.span.start == range.end && site.span.is_empty()
-                        }))
-        };
-        if let Some(refusal) = self.diagnostics.iter().find(|r| owns(&r.primary)) {
-            return self.render_refusal(refusal).map(Some);
-        }
-        if let Some(resource) = self.resources.iter().find(|r| owns(&r.primary)) {
-            return Ok(Some(format!(
-                "{}: resource {}",
-                self.render_site(&resource.primary)?,
-                resource.message
-            )));
-        }
-        Ok(None)
-    }
-
-    pub(crate) fn missing_body_reason(&self, definition: &DefPath) -> &'static str {
-        if self.headers.get(definition).is_some_and(|h| !h.has_body) {
-            "only a declaration is available. Supply its implementation or use an installed package that provides it"
-        } else {
-            "no checked implementation is available in the selected sources or library product"
-        }
-    }
-    /// Materialize every unit reached from `roots`, without native object records.
-    /// A program entry is one root; source corpora can select several definitions.
-    pub fn units(
-        &self,
-        roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
-    ) -> Result<Units, InstanceStop> {
-        self.units_for(roots, limit, crate::reachability::default_target())
-    }
-    pub fn units_for(
-        &self,
-        roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
-        target: hirsel_core_layout::Target,
-    ) -> Result<Units, InstanceStop> {
-        let mut instances = InstanceSet::default().for_target(Some(target));
-        let reached = self.instances_into(roots, limit, &mut instances)?;
-        Ok(Units { reached, instances })
-    }
-    pub fn instances(
-        &self,
-        roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
-    ) -> Result<Vec<Identity>, InstanceStop> {
-        self.instances_into(roots, limit, &mut InstanceSet::default())
-    }
     pub(crate) fn instances_into(
         &self,
         roots: impl IntoIterator<Item = Identity>,
@@ -707,7 +646,7 @@ impl CheckProduct {
     ) -> Result<Vec<Identity>, InstanceStop> {
         let mut resolver = Resolver::default();
         let step = |key: &Identity| {
-            self.instance_step(key, instances, records, &mut resolver, &mut observe)
+            self.instance_step(key, limit, instances, records, &mut resolver, &mut observe)
         };
         let mut reached = if store_teardown {
             self.collect_with_teardown(roots, limit, step)?
@@ -725,6 +664,7 @@ impl CheckProduct {
     pub(crate) fn instance_step(
         &self,
         key: &Identity,
+        limit: usize,
         instances: &mut InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         resolver: &mut Resolver,
@@ -859,6 +799,67 @@ impl CheckProduct {
                 .as_ref()
                 .map(|p| crate::comptime::own_with_values(p.record, &values))
                 .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
+            let make =
+                |resolver: &Resolver, observe: &mut _| -> Result<Materialised, InstanceStop> {
+                    let arguments = resolver.arguments(key).map_err(|hash| {
+                        input(format!(
+                            "no closure {} reached this instance",
+                            hirsel_core_ir::symbol(hash)
+                        ))
+                    })?;
+                    // A resident compiler retains both code and its representation.
+                    let memo_key = (own != Some(ContentHash::default()))
+                        .then(|| (key.clone(), own, target, instances.compact_recipe));
+                    crate::working_sets::MATERIALISED.get_or(memo_key, || {
+                        materialise(
+                            key,
+                            product.as_deref(),
+                            placement,
+                            &arguments,
+                            observe,
+                            instances.compact_recipe,
+                            target,
+                            &values,
+                        )
+                    })
+                };
+            // Unrelated record hits need no specialization. Only an imported
+            // scoped result can make this object's ABI depend on another body.
+            let has_imports = if records.is_some() {
+                if let Some(decl) = placement {
+                    view_results::has_imports(&decl.module)
+                } else if let Some(p) = &product {
+                    view_results::has_imports(
+                        p.transient_ir().map_err(|e| input(e.to_string()))?.as_ref(),
+                    )
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            let mut prepared = None;
+            let mut views = Views::default();
+            if has_imports {
+                let made = make(resolver, observe)?;
+                let ir = made
+                    .module
+                    .as_ref()
+                    .expect("materialized module")
+                    .ir(&made.code, &made.values);
+                views = self.view_imports(ir, target, limit)?;
+                prepared = Some(made);
+            }
+            let own = if views.reads.is_empty() {
+                own
+            } else {
+                Some(ContentHash::of_parts(
+                    "hirsel.view-instance.v1",
+                    [encode(&(own, &views.reads, &views.imports))
+                        .map_err(|e| input(e.to_string()))?
+                        .as_slice()],
+                ))
+            };
             if let Some((records, expand)) = records {
                 let location = if glue
                     || placement.is_some()
@@ -888,27 +889,6 @@ impl CheckProduct {
                     }
                 }
             }
-            let arguments = resolver.arguments(key).map_err(|hash| {
-                input(format!(
-                    "no closure {} reached this instance",
-                    hirsel_core_ir::symbol(hash)
-                ))
-            })?;
-            // A resident compiler retains both code and its representation.
-            let memo_key = (own != Some(ContentHash::default()))
-                .then(|| (key.clone(), own, target, instances.compact_recipe));
-            let made = crate::working_sets::MATERIALISED.get_or(memo_key, || {
-                materialise(
-                    key,
-                    product.as_deref(),
-                    placement,
-                    &arguments,
-                    observe,
-                    instances.compact_recipe,
-                    target,
-                    &values,
-                )
-            })?;
             let Materialised {
                 module,
                 function,
@@ -923,7 +903,20 @@ impl CheckProduct {
                 selected_target,
                 unsupported,
                 values,
-            } = made;
+            } = match prepared {
+                Some(made) => made,
+                None => make(resolver, observe)?,
+            };
+            let pass = if views.reads.is_empty() {
+                pass
+            } else {
+                let mut pass = pass;
+                Arc::make_mut(&mut pass).view_reads = views.reads;
+                pass
+            };
+            if !views.imports.is_empty() {
+                instances.view_imports.insert(key.clone(), views.imports);
+            }
             if let Some(why) = unsupported {
                 let stop = crate::unsupported_reach::Unsupported {
                     why,

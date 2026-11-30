@@ -3,6 +3,7 @@ use hirsel_core_driver::{Backend, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::run_clean;
+use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
 use std::process::Command;
 
@@ -186,7 +187,7 @@ fn list_slicing(backend: Backend) {
     let cases = include_str!("../../../../core/front/cases/body/list-slice.hirsel");
     for (check, exit) in [
         (
-            "nested()==980202u64 && empty()==0u64 && sized_elements()==110202u64 && unit()==0u64 && resources()==713u64 && stored()==990202u64",
+            "nested()==980202u64 && empty()==0u64 && sized_elements()==110202u64 && unit()==0u64 && resources()==713u64 && stored()==990202u64 && projected_after_join(tasks)==42u64 && shared_row_after_join(tasks)==82u64 && published_after_join(tasks)==74u64 && forwarded_element()==53u64 && indexed_row()==67u64 && mounted_row()==59u64",
             0,
         ),
         ("reversed()==0u64", 101),
@@ -195,7 +196,7 @@ fn list_slicing(backend: Backend) {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let source = format!(
-            "{cases}\npub fn main() -> Result[(), Exit] {{ if {check} {{ Ok(()) }} else {{ Error(Exit(status:1)) }} }}"
+            "{cases}\npub fn main(tasks: Tasks) -> Result[(), Exit] waits {{ if {check} {{ Ok(()) }} else {{ Error(Exit(status:1)) }} }}"
         );
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
@@ -203,11 +204,10 @@ fn list_slicing(backend: Backend) {
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
+        let mut options = native_options(backend, dir.path());
+        options.grant_mask = 1 << grant_kind("Tasks").unwrap();
         let built = product
-            .build(
-                &DefPath::from_full("app@1/main/main").unwrap(),
-                &native_options(backend, dir.path()),
-            )
+            .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
             .unwrap_or_else(|e| panic!("{check}: {e:?}"));
         let output = Command::new(&built.executable).output().unwrap();
         assert_eq!(output.status.code(), Some(exit), "{check}: {output:?}");
@@ -217,6 +217,34 @@ fn list_slicing(backend: Backend) {
         } else {
             assert!(output.stderr.is_empty(), "{check}: {output:?}");
         }
+    }
+    // A body-only edit switches `part` between a synthesized header and the
+    // address of the field. The unchanged caller's cached object must follow
+    // it in both directions: a stale one reads the result by the old ABI.
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let options = native_options(backend, dir.path());
+    for (body, exit) in [
+        ("list.slice(p.data, 1, 3)", 98),
+        ("view p.data", 97),
+        ("list.slice(p.data, 1, 3)", 98),
+    ] {
+        let source = format!(
+            r#"
+type Packet {{ data: Bytes }}
+fn part(p: Packet) -> View[Bytes] in p {{ {body} }}
+fn first(p: Packet) -> u8 {{ part(p)[0] }}
+pub fn main() -> Result[(), Exit] {{ Error(Exit(status: first(Packet(data: b"abc")))) }}
+"#
+        );
+        let mut request = source_request(&source, dir.path());
+        request.inputs.packages[1] =
+            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+        let product = driver.check(request, &mut Meter::new(false)).unwrap();
+        let built = product
+            .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
+            .unwrap_or_else(|e| panic!("{body}: {e:?}"));
+        run_clean(&built.executable, exit);
     }
 }
 #[test]

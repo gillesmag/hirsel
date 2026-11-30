@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 
 use crate::native::glue::Definitions;
-pub(crate) const SCHEMA: u32 = 5;
+pub(crate) const SCHEMA: u32 = 6;
 #[derive(Serialize, Deserialize)]
 struct Root {
     schema: u32,
@@ -277,7 +277,7 @@ pub(crate) struct Instance {
     /// Every closure a child's arguments name, deduplicated, by hash.
     pub closures: Vec<std::sync::Arc<hirsel_core_ir::Closure>>,
 }
-pub(crate) const INSTANCE_SCHEMA: u32 = 9;
+pub(crate) const INSTANCE_SCHEMA: u32 = 10;
 
 /// Publish an emitted instance's object, debug rows and record under its
 /// key; the object and the debug rows' blobs.

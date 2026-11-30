@@ -199,7 +199,7 @@ pub(crate) fn slot_conflicts(
     signatures: &[Signature],
     slots: &[usize],
 ) -> Vec<Vec<bool>> {
-    let from = provenance(b);
+    let from = provenance(b, signatures);
     let escapes = escaping(b, signatures, &from, Loans::Scoped, false);
     let anchored = anchored_views(b, signatures, &from);
     let ranges = needed_ranges(b, &from, slots);

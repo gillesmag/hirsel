@@ -224,6 +224,12 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
         .filter_map(|l| l.split_once('(').map(|(name, _)| name))
         .collect();
     let all_emitted = refusals.is_empty() && gaps.is_empty() && resources.is_empty();
+    if path.file_stem().is_some_and(|name| name == "list-slice") {
+        assert!(
+            all_emitted,
+            "refusals={refusals:?} gaps={gaps:?} resources={resources:?}"
+        );
+    }
     let roots: Vec<_> = product
         .definitions
         .values()
@@ -257,16 +263,7 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
         None => Module::default(),
     };
     let module = &joined;
-    let functions: HashMap<_, _> = module
-        .functions
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| {
-            let key = &module.instances[f.instance.index()];
-            (key.definition.package_is("app", "1") && key.arguments.is_empty() && f.body.is_some())
-                .then(|| (key.definition.0.name.clone(), FuncId(i as u32)))
-        })
-        .collect();
+    let functions = engines::app_functions(path, module);
     let rigid = concrete_rows_reaching_rigid(module);
     assert!(
         rigid.is_empty(),
