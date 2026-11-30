@@ -301,7 +301,7 @@ At each prefix serve `checkpoint`, `tile/<level>/<index>[.p/<width>]` and
 `x` on each nonfinal group, 256 hashes per full tile, partial widths 1–255 and levels spaced
 eight binary heights apart. A full entry bundle has 256 framed rows. Use C2SP content
 types and serve these resources without redirects. A full tile can supply the prefix
-of a historical partial. Current heads, historical heads, tiles and version hints use [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s) with revalidation. Content-addressed evidence uses [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s). Frame reads revalidate takedowns on every request. Verified use requires the complete status suffix described below.
+of a historical partial. Current heads, historical heads, tiles and version hints use [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s) with revalidation. Content-addressed evidence uses [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s). The origin checks takedown status on every frame read. Frames carry `public, max-age=0, must-revalidate, s-maxage=` [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s): shared caches may hold a frame that long, and the takedown purge bounds it; downstream caches revalidate every request. With [`host.registry.purge`](../operator-settings.md#host-registry-purge) unset, the origin omits `s-maxage`. Verified use requires the complete status suffix described below.
 [Tiles](https://c2sp.org/tlog-tiles) · [Checkpoints](https://c2sp.org/tlog-checkpoint) ·
 [Witness protocol](https://c2sp.org/tlog-witness)
 
@@ -448,14 +448,21 @@ A heartbeat races on the current checkpoint's ETag by the same rules, so cannot 
 | Two writers at one parent, one resuming a full publish late; concurrent heartbeat | No overwrite, duplicate leaf or stale acknowledgement. Both nonconflicting requests can finish. |
 | 100 contenders with distinct roots for one label; concurrent enrollment/rebind | Exactly one winning root and immutable label, one valid scope history. A removed subject cannot win at a later release parent. |
 | Terminal takedown versus delayed frame PUT; interruption before cleanup | The committed denial and deletion marker survive retries. A fresh fetch gets the logged reason. |
+| Crash after terminal status commit, before CDN purge | The edge can still hold the frame. Reconciliation withdraws it and purges its URL before the takedown completes. |
+| CDN refuses the purge or its reply is lost | Cleanup remains incomplete. Reconciliation repeats the purge until the CDN confirms removal. A fresh edge fetch then returns HTTP 410. |
+| No CDN configured | Frame responses omit `s-maxage`. Cleanup completes at the origin. |
 
-A takedown first commits its terminal status, then withdraws the public object, purges CDN
-copies and removes stored package bytes. The origin serves a logged removal reason (HTTP
-410). To prevent a delayed step-2 PUT resurrecting a deleted key, replace its frame by a
+A takedown first commits its terminal status. From that commit the origin serves the logged
+removal reason (HTTP 410) for the frame. Cleanup then withdraws the stored frame and, when
+[`host.registry.purge`](../operator-settings.md#host-registry-purge) is set, purges the frame's
+public URL `<origin>/c/<root>.zst` at the CDN. No other public URL serves the removed bytes:
+the origin refuses a frame request that carries a query, so the frame has one cache key.
+The takedown is complete only when the CDN confirms the purge. Reconciliation repeats cleanup
+from committed status after a crash or a failed or unconfirmed purge, until it completes.
+To prevent a delayed step-2 PUT resurrecting a deleted key, replace its frame by a
 permanent zero-byte deletion marker using its strong ETag (or create the marker if absent).
 The marker is private, never served as a package and never erased by an uploader. Delete
-older object versions if the bucket uses versioning. Reconciliation resumes this work from
-committed status after a crash. Static serving must enforce the denial even during cleanup.
+older object versions if the bucket uses versioning. Static serving must enforce the denial even during cleanup.
 Fresh verified fetches consult status on a miss; an already cached locked build uses its
 verified C offline. Retirement alone does not remove the frame.
 

@@ -472,6 +472,12 @@ Registry binds this `u64` at registry startup. Positive bytes. Maximum advertise
 
 Registry binds this `u64` at registry startup. Seconds. Cache lifetime for immutable content. Defaults to 31536000.
 
+<a id="host-registry-purge"></a>
+
+## `host.registry.purge`
+
+Registry binds this `Purge` at registry startup. Set `purge: Some(Purge(endpoint: "...", credential: "..."))` in `settings.hcfg`. The endpoint is an HTTPS purge-by-URL service. The credential names a bearer-token file in the registry configuration directory. A JSON POST with a `files` array of absolute URLs requires HTTP 200 with JSON `"success": true` confirming eviction of all variants. Unset means no CDN in front. Frames then omit `s-maxage`.
+
 <a id="host-registry-checkpoint-cache-s"></a>
 
 ## `host.registry.checkpoint_cache_s`
