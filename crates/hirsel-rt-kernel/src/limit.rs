@@ -106,19 +106,23 @@ impl<T> SlotPages<T> {
         }
     }
 
-    fn slices(&self) -> [&[T]; 6] {
-        [
-            self.one.as_deref().map_or(&[], |chunk| chunk.as_slice()),
-            self.two.as_deref().map_or(&[], |chunk| chunk.as_slice()),
-            self.four.as_deref().map_or(&[], |chunk| chunk.as_slice()),
-            self.eight.as_deref().map_or(&[], |chunk| chunk.as_slice()),
-            self.sixteen
+    /// The geometric chunk holding ids `1 << group ..= (2 << group) - 1`.
+    fn chunk(&self, group: usize) -> &[T] {
+        match group {
+            0 => self.one.as_deref().map_or(&[], |chunk| chunk.as_slice()),
+            1 => self.two.as_deref().map_or(&[], |chunk| chunk.as_slice()),
+            2 => self.four.as_deref().map_or(&[], |chunk| chunk.as_slice()),
+            3 => self.eight.as_deref().map_or(&[], |chunk| chunk.as_slice()),
+            4 => self
+                .sixteen
                 .as_deref()
                 .map_or(&[], |chunk| chunk.as_slice()),
-            self.thirty_two
+            5 => self
+                .thirty_two
                 .as_deref()
                 .map_or(&[], |chunk| chunk.as_slice()),
-        ]
+            _ => &[],
+        }
     }
     #[cold]
     pub fn fresh(&mut self, init: impl FnMut(usize) -> T) -> std::ptr::NonNull<T> {
@@ -155,7 +159,7 @@ impl<T> SlotPages<T> {
             return Some(&self.pages[id / PAGE_LEN - 1][id % PAGE_LEN]);
         }
         let group = id.ilog2() as usize;
-        Some(&self.slices()[group][id - (1 << group)])
+        self.chunk(group).get(id - (1 << group))
     }
 
     pub fn len(&self) -> usize {
@@ -166,9 +170,8 @@ impl<T> SlotPages<T> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &T> {
-        self.slices()
-            .into_iter()
-            .flatten()
+        (0..6)
+            .flat_map(|group| self.chunk(group))
             .chain(self.pages.iter().flat_map(|page| page.iter()))
             .take(self.length)
     }
