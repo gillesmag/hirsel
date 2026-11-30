@@ -90,6 +90,14 @@ pub enum UpdateOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VendorOption {
+    Output(String),
+    VendorArchive(String),
+    PackageStore(String),
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditOption {
     Setting(String),
     Frozen,

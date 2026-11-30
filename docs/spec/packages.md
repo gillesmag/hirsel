@@ -476,7 +476,7 @@ On each open, verify the hash against the name and decode under §1. Treat a has
 or decoding failure as damage. A fetch may replace it. A frozen request reports
 damage separately from absence.
 
-**Vendoring a locked workspace.** `hirsel vendor [DIR] --output STORE [--package-store CACHE]`
+**Vendoring a locked workspace.** `hirsel vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]`
 uses frozen resolution for the whole workspace. All effective published roots must be present
 and undamaged in the input package store, and the derived lock must match `hirsel.lock`.
 The command requires no locator to be available, even when the store holds the last copy of a
@@ -491,6 +491,45 @@ Commit the store with the workspace. With the same toolchain, a fresh checkout c
 `hirsel check DIR --frozen --package-store STORE` from the workspace root with an empty user
 cache. This reproduces the locked build offline. Current registry status requires the fresh
 verified replay specified in [registry §5](registry.md#5-client-selection-and-transport).
+
+**The closure archive.** `--archive FILE` takes the place of `--output STORE`; exactly one is
+given. The same frozen resolution writes one [CAC-1](launch.md#content-addressed-publications) bundle to `FILE`,
+atomically: the root is the package lock (kind 11, the SHA-256 of the exact `hirsel.lock`
+bytes), and the entries are one library frame for each effective published root, followed by
+the lock. It holds no registry history, no user cache entry and no other store content. The
+aggregate bounds of this section apply. On success the command prints the `vendor info` line
+for the lock it exported.
+
+`hirsel vendor info [DIR] --json` prints one JSON object and exits 0:
+
+| Field | Value |
+|---|---|
+| `schema` | 1, the version of this archive layout and key |
+| `key` | 64 lowercase hex digits, or null when `skip` is set |
+| `skip` | null, `"no-lock"` (the workspace has no `hirsel.lock`) or `"no-workspace"` (`DIR` has no manifest) |
+| `release_record_sha256` | the release record digest the launcher selected, or null for a compiler run from a path |
+| `workspace` | SHA-256 of the member ids `name@major` in ascending order, joined by line feeds; null with no workspace |
+| `lock_sha256` | SHA-256 of the exact `hirsel.lock` bytes; null with no lock |
+
+`key` is the SHA-256 of the JSON object
+`{"schema":1,"release_record_sha256":R,"workspace":W,"lock_sha256":L}` with those four values,
+in that order, with no whitespace. A job with a `skip` neither saves nor restores.
+
+`hirsel vendor import [DIR] --archive FILE --package-store STORE` restores an archive into a
+store for one job. It reads the whole archive first, under the same bounds: every library frame
+inflates, hashes to its key and decodes under §1; the lock entry hashes to the root; the
+entries are exactly the published roots the archive's lock pins, each holding the pinned
+package; and that lock is byte-equal to the workspace's `hirsel.lock`. Only then does it build
+the store beside `STORE` and rename it into place. `STORE` must be absent or an empty
+directory; import never merges into or replaces a store that holds anything. Any refusal
+leaves `STORE` as it was.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The store is installed. |
+| 66 | `FILE` does not exist. |
+| 65 | The archive failed framing, a bound, a digest, a decode, its inventory or the lock comparison. |
+| 2 | An argument or filesystem operation failed, including a nonempty `STORE` and a workspace with no lock. |
 
 ### Preparing an archive for guest compilation
 
@@ -1246,7 +1285,9 @@ manifest edit the user makes.
 |---|---|
 | `hirsel lock [DIR]` | resolves the workspace and writes the lock |
 | `hirsel fetch [DIR]` | resolves the workspace and fills the store with every published root of the closure, building nothing |
-| `hirsel vendor [DIR] --output STORE` | exports the effective published roots to a clean workspace-local package store (section 7) |
+| `hirsel vendor [DIR] (--output STORE \| --archive FILE)` | exports the effective published roots to a clean workspace-local package store or to one closure archive (section 7) |
+| `hirsel vendor info [DIR] --json` | prints the closure archive's cache key, or the reason to skip the cache (section 7) |
+| `hirsel vendor import [DIR] --archive FILE --package-store STORE` | verifies a closure archive against `hirsel.lock` and installs it as a new package store (section 7) |
 | `hirsel pack [DIR] --output FILE` | makes the checked offline archive of the member at DIR (section 6) |
 | `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` | verifies and copies the archive for guest compilation (section 7) |
 | `hirsel registry publish [--workspace]` | see [registry publication](registry.md#5-client-selection-and-transport) |
@@ -1529,6 +1570,9 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L48 | §10 | [A name outside a package's bindings never changes its image][test_run_native] |
 | L49 | §10 | [Equal image bytes for one key on Linux x86-64, Linux arm64 and macOS arm64][test_run_native] |
 | L50 | §10, [CLI](cli.md#remote-cache) | [Received images: purpose trust, contributors and withdrawal][test_run_native] |
+| L51 | §7 | [A closure archive restores a store that checks offline, under the specified key][laws_selection] |
+| L52 | §7 | [A damaged, over-bound, unpinned or foreign-lock closure archive installs nothing][laws_selection] |
+| L53 | §7 | [A workspace with no lock reports a cache skip][laws_selection] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs

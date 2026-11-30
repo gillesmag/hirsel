@@ -180,6 +180,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(crate::package_update::run(request)?))
         }
         Invocation::Audit(request) => conclude(Outcome::Exit(crate::package_audit::run(request)?)),
+        Invocation::Vendor(request) => conclude(Outcome::Exit(crate::vendor::run(request)?)),
         Invocation::Cache(request) => conclude(Outcome::Exit(crate::cache_cli::run(request)?)),
         Invocation::PrepareClosure(request) => {
             super::packages::prepare_closure(request)?;
@@ -687,7 +688,7 @@ fn run_compiler(
         hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
     let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
     let json = invocation.options.contains(&Opt::Json);
-    let result = if matches!(command, "lock" | "fetch" | "pack" | "vendor") {
+    let result = if matches!(command, "lock" | "fetch" | "pack") {
         packages::run(invocation, store?, package_mode, package_out, remote)
     } else {
         run_compiler_request(

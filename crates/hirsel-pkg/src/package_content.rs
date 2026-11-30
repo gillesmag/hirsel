@@ -14,7 +14,7 @@ const FILE_LIMIT: usize = 65_536;
 pub const PACKAGE_LIMIT: usize = 4096;
 mod archive;
 pub(crate) use archive::archive_file;
-pub use archive::{frame_encoder, frame_reader_bytes};
+pub use archive::{LockArchive, frame_encoder, frame_reader_bytes};
 pub const CHARGE: &str = "charge-v1";
 
 pub fn toolchain_major(name: &str) -> Option<u32> {

@@ -183,8 +183,12 @@ commands! {
         Cache(CacheOption), One: HELP, MaxBytes as Once;
     "cache import", "cache import FILE --max-bytes N", "Verify a bundle and publish a fresh file cache.";
         Cache(CacheOption), One: HELP, MaxBytes as Once;
-    "vendor", "vendor [DIR] --output STORE [--package-store CACHE]", "Copy the locked workspace's published libraries into a repository-local store.";
-        Compiler(CompilerOption), One: PackageStore, Output, HELP;
+    "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
+        Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, HELP;
+    "vendor info", "vendor info [DIR] --json", "Report the cache key of the locked package closure.";
+        Vendor(VendorOption), One: HELP, Json as Once;
+    "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";
+        Vendor(VendorOption), One: HELP, VendorArchive as Once, PackageStore as Once;
     "add", "add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
         [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";

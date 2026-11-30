@@ -448,3 +448,221 @@ fn l43_vendor_frozen_clone_and_exact_inventory() {
         .envs(request.get_envs().map(|(key, value)| (key, value.unwrap())));
     PackageLaw::pass(PackageLaw::output(offline));
 }
+
+const CLOSURE_RECORD: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hirsel_core_ids::hex::encode(&Sha256::digest(bytes))
+}
+
+/// One member, `fixture.test/app@1`, locked on the published library `side`.
+fn closure_workspace(law: &PackageLaw) -> (Vec<u8>, String) {
+    let side = floor_fixture(
+        "side",
+        [1, 0, 0],
+        "",
+        "pub fn value() -> u64 { 8u64 }\n",
+        None,
+    );
+    let side_root = fixture_root(&side);
+    law.write("repo/hirsel.hcfg", "pkg_v1.Workspace(members: [\"app\"])\n");
+    law.library(
+        "repo/app",
+        "fixture.test/app",
+        "1.0.0",
+        "pub fn value() -> u64 { side.value() }\n",
+        &format!("dependencies: [{}],", exact_row("side", 1, &side_root)),
+    );
+    law.write("repo/app/side.hpkg", package_bundle(&[&side]));
+    (side, side_root)
+}
+
+/// The CAC-1 bundle of launch.md rooted at a lock (kind 11), written from the spec:
+/// library entries (kind 6) in root order, then the lock. `count` overrides the header.
+fn lock_closure(lock: &[u8], libraries: &[(&str, &[u8])], count: Option<usize>) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    fn varint(mut number: usize, output: &mut Vec<u8>) {
+        while number >= 128 {
+            output.push(((number % 128) | 128) as u8);
+            number /= 128;
+        }
+        output.push(number as u8);
+    }
+    let digest = Sha256::digest(lock);
+    let mut entries: Vec<_> = libraries
+        .iter()
+        .map(|(root, bytes)| {
+            (
+                hirsel_core_ids::hex::decode(&root[7..]).unwrap(),
+                hirsel_driver_fixtures::package_frame(bytes),
+            )
+        })
+        .collect();
+    entries.sort();
+    let mut bytes = b"HIRSCLOS\x01\x0b".to_vec();
+    bytes.extend_from_slice(&digest);
+    varint(count.unwrap_or(entries.len() + 1), &mut bytes);
+    for (root, frame) in entries {
+        bytes.push(6);
+        bytes.extend_from_slice(&root);
+        varint(frame.len(), &mut bytes);
+        bytes.extend_from_slice(&frame);
+    }
+    bytes.push(11);
+    bytes.extend_from_slice(&digest);
+    varint(lock.len(), &mut bytes);
+    bytes.extend_from_slice(lock);
+    bytes
+}
+
+fn closure_import(law: &PackageLaw, archive: &str, store: &str) -> Option<i32> {
+    law.with_store(
+        &["vendor", "import", "repo/app", "--archive", archive],
+        store,
+    )
+    .0
+}
+
+// L51. Bug: a restored job store that lacks or misfiles a locked root, so the first
+// frozen command of the job reaches for the network; or a key that omits one of its
+// four inputs, so two different closures share a cache entry.
+#[test]
+fn l51_closure_archive_restores_an_offline_frozen_store() {
+    let law = PackageLaw::new();
+    closure_workspace(&law);
+    PackageLaw::pass(law.run(&["lock", "repo"]));
+    let lock = fs::read(law.path("repo/hirsel.lock")).unwrap();
+    let mut export = law.command(&["vendor", "repo/app", "--archive", "closure"], "packages");
+    export.env("HIRSEL_TOOLCHAIN", format!("record:{CLOSURE_RECORD}"));
+    let printed: serde_json::Value =
+        serde_json::from_str(&PackageLaw::pass(PackageLaw::output(export))).unwrap();
+    let workspace = sha256_hex(b"fixture.test/app@1");
+    let lock_sha256 = sha256_hex(&lock);
+    let key = sha256_hex(
+        format!(
+            "{{\"schema\":1,\"release_record_sha256\":\"{CLOSURE_RECORD}\",\"workspace\":\"{workspace}\",\"lock_sha256\":\"{lock_sha256}\"}}"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        printed,
+        serde_json::json!({
+            "schema": 1,
+            "key": key,
+            "skip": null,
+            "release_record_sha256": CLOSURE_RECORD,
+            "workspace": workspace,
+            "lock_sha256": lock_sha256,
+        })
+    );
+    // Only the archive, the lock and the manifests reach the restoring job.
+    fs::remove_file(law.path("repo/app/side.hpkg")).unwrap();
+    fs::remove_dir_all(law.path("packages")).unwrap();
+    assert_eq!(closure_import(&law, "closure", "job/packages"), Some(0));
+    let request = law.command(&["check", "repo/app", "--frozen"], "job/packages");
+    let mut offline =
+        crate::host::fixtures::offline_editor(std::path::Path::new(request.get_program()));
+    offline
+        .args(request.get_args())
+        .current_dir(law.dir.path())
+        .envs(request.get_envs().map(|(key, value)| (key, value.unwrap())));
+    PackageLaw::pass(PackageLaw::output(offline));
+    // A store that already holds something is never merged into or replaced.
+    law.write("live/keep", b"keep");
+    assert_eq!(closure_import(&law, "closure", "live"), Some(2));
+    assert_eq!(
+        fs::read_dir(law.path("live"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>(),
+        ["keep"]
+    );
+}
+
+// L52. Bug: import admits entries as it reads them, or trusts the archive's own lock,
+// so a damaged or foreign cache entry leaves content in the job store.
+#[test]
+fn l52_closure_archive_refusals_leave_no_store() {
+    let law = PackageLaw::new();
+    let (side, side_root) = closure_workspace(&law);
+    PackageLaw::pass(law.run(&["lock", "repo"]));
+    let lock = fs::read(law.path("repo/hirsel.lock")).unwrap();
+    // The control: the spec's bytes for this closure are admitted.
+    let good = lock_closure(&lock, &[(&side_root, &side)], None);
+    law.write("good", &good);
+    assert_eq!(closure_import(&law, "good", "control/packages"), Some(0));
+    assert_eq!(
+        fs::read(law.path(&package_entry("control/packages", &side_root))).unwrap(),
+        side
+    );
+
+    let mut tampered = side.clone();
+    *tampered.last_mut().unwrap() ^= 1;
+    let unpinned = floor_fixture("json", [1, 0, 0], "", super::PACKAGE_X_SOURCE, None);
+    let refused = [
+        (
+            "tampered",
+            lock_closure(&lock, &[(&side_root, &tampered)], None),
+        ),
+        ("truncated", good[..good.len() - 1].to_vec()),
+        (
+            "over-count",
+            lock_closure(&lock, &[(&side_root, &side)], Some(4098)),
+        ),
+        (
+            "unpinned",
+            lock_closure(&lock, &[(&side_root, &side), (PACKAGE_X, &unpinned)], None),
+        ),
+    ];
+    for (name, bytes) in refused {
+        law.write(name, bytes);
+        assert_eq!(
+            closure_import(&law, name, "job/packages"),
+            Some(65),
+            "{name}"
+        );
+        assert!(!law.path("job").exists(), "{name}");
+    }
+    assert_eq!(closure_import(&law, "absent", "job/packages"), Some(66));
+    assert!(!law.path("job").exists());
+    // The workspace relocks onto a second library: the saved archive names the old lock.
+    law.library(
+        "repo/app",
+        "fixture.test/app",
+        "1.0.0",
+        "pub fn value() -> u64 { side.value() + json.version() }\n",
+        &format!(
+            "dependencies: [{}, {}],",
+            exact_row("side", 1, &side_root),
+            exact_row("json", 1, PACKAGE_X)
+        ),
+    );
+    law.write("repo/app/json.hpkg", package_bundle(&[&unpinned]));
+    PackageLaw::pass(law.run(&["lock", "repo"]));
+    assert_eq!(closure_import(&law, "good", "job/packages"), Some(65));
+    assert!(!law.path("job").exists());
+}
+
+// L53. Bug: a workspace with no lock gets a key, so every unlocked job shares one
+// cache entry (or the Action fails instead of skipping).
+#[test]
+fn l53_closure_archive_key_skips_without_a_lock() {
+    let law = PackageLaw::new();
+    closure_workspace(&law);
+    let printed: serde_json::Value = serde_json::from_str(&PackageLaw::pass(
+        law.tool(&["vendor", "info", "repo/app", "--json"]),
+    ))
+    .unwrap();
+    assert_eq!(
+        printed,
+        serde_json::json!({
+            "schema": 1,
+            "key": null,
+            "skip": "no-lock",
+            "release_record_sha256": null,
+            "workspace": sha256_hex(b"fixture.test/app@1"),
+            "lock_sha256": null,
+        })
+    );
+}

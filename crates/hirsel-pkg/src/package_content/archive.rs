@@ -1,5 +1,5 @@
 use super::*;
-use crate::publication_closure::{BundleReader, Key, LIBRARY, write_header};
+use crate::publication_closure::{BundleReader, Key, LIBRARY, LOCK, write_header};
 #[cfg(test)]
 use crate::publication_closure::{MAGIC, VERSION};
 use std::io::{self, BufRead, BufReader, Read, Seek};
@@ -181,27 +181,163 @@ impl PackageArchive {
             .map_err(zstd_safe::get_error_name)?;
         for index in 0..count {
             let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY)?;
-            let claimed = Root(claimed.digest);
-            let (root, encoded) = entry(
+            let root = Root(claimed.digest);
+            let library = library_entry(
+                root,
                 payload,
-                Some(len),
+                len,
+                index,
                 &mut total,
                 canonical_limit.min(ARCHIVE_LIMIT),
                 &mut decoder,
-                |_, _, _| {},
-            )
-            .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
-            if root != claimed {
-                return Err(format!(
-                    "closure key {claimed} does not match computed {root}"
-                ));
-            }
-            let content = Content::decode_as(&encoded, toolchain && root == head)?;
-            entries.insert(root, Library { content, encoded });
+                toolchain && root == head,
+            )?;
+            entries.insert(root, library);
         }
         let offset = input.end()?;
         check_library_closure(head, &entries)?;
         Ok((Self { head, entries }, offset))
+    }
+}
+
+/// One library entry of a closure bundle: inflate within the limits, hash against its
+/// key and decode under section 1.
+#[allow(clippy::too_many_arguments)]
+fn library_entry(
+    claimed: Root,
+    payload: impl Read,
+    len: usize,
+    index: usize,
+    total: &mut usize,
+    canonical_limit: usize,
+    decoder: &mut DCtx<'_>,
+    toolchain: bool,
+) -> Result<Library, String> {
+    let (root, encoded) = entry(
+        payload,
+        Some(len),
+        total,
+        canonical_limit,
+        decoder,
+        |_, _, _| {},
+    )
+    .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
+    if root != claimed {
+        return Err(format!(
+            "closure key {claimed} does not match computed {root}"
+        ));
+    }
+    let content = Content::decode_as(&encoded, toolchain)?;
+    Ok(Library { content, encoded })
+}
+
+/// A workspace lock with the content of every published root it pins, as one closure
+/// bundle rooted at the lock (CAC-1 kind 11). Reading verifies the whole inventory.
+pub struct LockArchive {
+    pub lock: Vec<u8>,
+    pub entries: BTreeMap<Root, Library>,
+}
+
+impl LockArchive {
+    pub fn encode(lock: &[u8], entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
+        if entries.len() > PACKAGE_LIMIT {
+            return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
+        }
+        let lock_key = Key {
+            kind: LOCK,
+            digest: archive_digest(lock),
+        };
+        let mut encoder = frame_encoder()?;
+        let mut out = Writer::new(ARCHIVE_LIMIT);
+        write_header(lock_key, entries.len() + 1, |bytes| out.raw(bytes));
+        let mut compressed = Vec::new();
+        for (root, library) in entries {
+            compressed.clear();
+            compressed.reserve(zstd_safe::compress_bound(library.encoded.len()));
+            encoder
+                .compress2(&mut compressed, &library.encoded)
+                .map_err(zstd_safe::get_error_name)?;
+            key(*root).write(|bytes| out.raw(bytes));
+            out.frame(&compressed);
+        }
+        lock_key.write(|bytes| out.raw(bytes));
+        out.frame(lock);
+        out.finish()
+    }
+
+    pub fn open(path: &Path) -> io::Result<Result<Self, String>> {
+        match archive_file(path, ARCHIVE_LIMIT) {
+            Ok(file) => Ok(Self::read(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(error),
+            Err(error) if error.raw_os_error().is_none() => Ok(Err(error.to_string())),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn read(reader: impl Read) -> Result<Self, String> {
+        let mut input = BundleReader::open(BufReader::new(reader), ARCHIVE_LIMIT)?;
+        let root = input.key(|kind| kind == LOCK)?;
+        let count = input.number()?;
+        if count == 0 {
+            return Err("no entries".into());
+        }
+        if count - 1 > PACKAGE_LIMIT {
+            return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
+        }
+        let mut entries = BTreeMap::new();
+        let mut lock = None;
+        let mut total = 0;
+        let mut decoder = DCtx::try_create().ok_or("could not allocate a Zstandard decoder")?;
+        decoder
+            .set_parameter(DParameter::WindowLogMax(WINDOW_LOG))
+            .map_err(zstd_safe::get_error_name)?;
+        for index in 0..count {
+            let (claimed, len, mut payload) =
+                input.entry(|kind| kind == LIBRARY || kind == LOCK)?;
+            if claimed.kind == LIBRARY {
+                let root = Root(claimed.digest);
+                let library = library_entry(
+                    root,
+                    payload,
+                    len,
+                    index,
+                    &mut total,
+                    ARCHIVE_LIMIT,
+                    &mut decoder,
+                    false,
+                )?;
+                entries.insert(root, library);
+                continue;
+            }
+            let mut bytes = Vec::new();
+            payload.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() != len {
+                return Err(format!(
+                    "lock entry ends after {} of {len} bytes",
+                    bytes.len()
+                ));
+            }
+            if claimed != root || archive_digest(&bytes) != root.digest {
+                return Err("lock entry does not match the archive's lock digest".into());
+            }
+            lock = Some(bytes);
+        }
+        input.end()?;
+        let lock = lock.ok_or("no lock entry")?;
+        let pinned = crate::package_lock::published_roots(&lock)
+            .ok_or("lock entry is not a version 2 hirsel.lock")?;
+        for (root, id) in &pinned {
+            let library = entries
+                .get(root)
+                .ok_or_else(|| format!("archive lacks {root}, which the lock pins as {id}"))?;
+            check_identity(id, *root, &library.content.id)?;
+        }
+        if let Some(extra) = entries.keys().find(|root| !pinned.contains_key(root)) {
+            return Err(format!(
+                "archive holds {extra}, which the lock does not pin"
+            ));
+        }
+        Ok(Self { lock, entries })
     }
 }
 

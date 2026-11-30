@@ -29,6 +29,7 @@ pub mod sdk_command;
 mod tape_cli;
 mod test_output;
 mod toolchain;
+mod vendor;
 
 #[cfg(test)]
 hirsel_guard::install!();

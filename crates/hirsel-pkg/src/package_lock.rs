@@ -335,6 +335,18 @@ pub fn pinned_roots(bytes: &[u8]) -> Option<Vec<(String, Root, String)>> {
     )
 }
 
+/// The published content a lock pins, by root: every rooted row a workspace member does
+/// not supply. `None` when the bytes are no version 2 lock.
+pub fn published_roots(bytes: &[u8]) -> Option<BTreeMap<Root, Id>> {
+    Some(
+        old_rows(bytes)?
+            .into_iter()
+            .filter(|(_, row)| !row.source.starts_with("member:"))
+            .filter_map(|(id, row)| Some((row.root?, id)))
+            .collect(),
+    )
+}
+
 fn differences(old: &[u8], now: &Rows) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(old) = old_rows(old) {

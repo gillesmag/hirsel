@@ -37,6 +37,7 @@ flags! {
     AddWorkspace ["--workspace"] => "Declare the binding in the workspace root's dependencies.";
     PackagePlan ["--plan"] => "Resolve the change without writing the manifest or lock.";
     PackageStore ["--package-store"] "DIR" => "Select the verified library store.";
+    VendorArchive ["--archive"] "FILE" => "Name the single-file form of the locked package closure.";
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";

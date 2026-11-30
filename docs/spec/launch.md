@@ -877,8 +877,9 @@ typed key. The root occurs exactly once. The last payload ends at end of input.
 | 7 incident | The assembly-record digest followed by the tape digest, each 32 bytes. Hash the concatenation as one part under `hirsel.retained-incident.v1` with PROG-10 framing. |
 | 8 assembly record | The assembly record's four digests in order (R, toolchain fingerprint, image digest, resolved native link closure), followed by a byte (0 ordinary, 1 recording). Hash the payload as one part under `hirsel.assembly-record.v3`. |
 | 9 recording image, 10 tape | The exact file bytes, keyed by ordinary SHA-256 within each kind. The tape has the [recording format](../recording.md#format). |
+| 11 package lock | The exact `hirsel.lock` bytes, keyed by ordinary SHA-256. Its closure is one library entry for each published root the lock pins ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)). |
 
-Only library, recipe and incident are bundle roots. An unsupported envelope version,
+Only library, recipe, incident and package lock are bundle roots. An unsupported envelope version,
 kind or root kind refuses as `Unsupported`. The recipient checks the expected root
 kind and digest supplied by its caller. Re-encoding a library frame preserves P.
 The envelope carries no invocation grant, publisher credentials or Store hold.

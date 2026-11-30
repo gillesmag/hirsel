@@ -71,6 +71,7 @@ pub enum Invocation {
     Add(Request<AddOption>),
     Update(Request<UpdateOption>),
     Audit(Request<AuditOption>),
+    Vendor(Request<VendorOption>),
     Cache(Request<CacheOption>),
     PrepareClosure(Request<PrepareClosureOption>),
     Attach(Request<AttachOption>),

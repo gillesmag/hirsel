@@ -350,6 +350,7 @@ A wait ends on install, failure, decision, ambiguity, deadline or local interrup
 
 Build, pack, vendor, and SDK generation accept `-o` or `--output`. Use a file
 path for `build` and `pack`, and a directory for `vendor` and `sdk ts`.
+`vendor --archive FILE` writes one file in place of the directory.
 
 ## Output kinds
 
@@ -565,9 +566,11 @@ record's compilation key still decides each hit.
 | 2 | An argument, filesystem operation or other configuration failed. |
 
 Transfer package
-dependencies separately with `hirsel vendor DIR --output STORE` over the
-selected workspace lock and use that closure as the package store. Skip
-dependency caching when the workspace has no lock.
+dependencies separately as a closure archive: `hirsel vendor info --json`
+gives the key, `hirsel vendor --archive FILE` saves the locked closure and
+`hirsel vendor import --archive FILE --package-store STORE` restores it
+into a new store ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)).
+Skip dependency caching when `vendor info` reports a `skip`.
 
 Native binaries from both backends include `.eh_frame` unwind
 information. Native builds write detached DWARF alongside the executable.
@@ -894,13 +897,20 @@ entry and prints its JSON receipt.
 
 ## Vendoring a workspace
 
-`hirsel vendor [DIR] --output STORE [--package-store CACHE]` exports the locked workspace's
+`hirsel vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]` exports the locked workspace's
 effective published roots from the warm package store. `DIR` defaults to the current directory.
 `STORE` names an absent or empty directory relative to the workspace root. For example, run
 `hirsel vendor --output vendor` from that root and commit `vendor/`. In a fresh checkout,
 run `hirsel check --frozen --package-store vendor` from the same location, naming a member
 directory for a workspace with a virtual root. The snapshot preserves the build inputs.
 It does not establish current registry status. [Package store](packages.md#7-package-archives-fetching-and-the-store)
+
+`--archive FILE` writes the same closure, with the lock, as one file for a CI cache.
+`hirsel vendor info [DIR] --json` prints its key, or a `skip` reason when the workspace has
+no lock. `hirsel vendor import [DIR] --archive FILE --package-store STORE` verifies the whole
+file against `hirsel.lock` and installs it at an absent or empty `STORE`; it exits 66 for a
+missing file, 65 for an archive it refuses and 2 for other errors, and a refusal leaves
+`STORE` unchanged. Give each job its own `STORE`, and save under the key the export printed.
 
 ## Adding a dependency
 
