@@ -202,3 +202,55 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "reservation: a reservation outlived its incarnation")
     Ok(())
 }
+
+/// bug: `hirsel host show` reports free place slots that a move's reservation already holds, forgets an assignment or the incarnation that took it, or an operator enrollment replaces the NodeId the host already has.
+/// oracle: RUNNER-SPEC §14.12. With `max_places` 3: a new host answers unenrolled at incarnation 1 with nothing held. After `EnrollAsk(7)`, m's assignment at generation 2 (which consumes m's 2 reserved slots and starts m) and a 1-slot reservation for n, the ledger is node 7, 1 place, 1 reserved slot, n at (generation 1, capacity 1) and m at (incarnation 1, generation 2). `EnrollAsk(8)` is `DeniedClass`. After a restart the answer is incarnation 2 with no reservation and m's assignment still at incarnation 1.
+@test
+fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 3u64)
+    let NodeAnswer(fresh) = observe_answer(mut r, NodeAsk) else {
+        fail("node: no ledger from a new host")
+    }
+    expect(fresh.enrolled == None && fresh.incarnation == 1u64 && fresh.max_places == 3u64 &&
+        fresh.places == 0u64 && fresh.reserved == 0u64 && list.len(fresh.reservations) == 0u64 &&
+        list.len(fresh.assignments) == 0u64, "node: a new host does not read empty")
+    let NodeAnswer(named) = observe_answer(mut r, EnrollAsk(7u64)) else {
+        fail("node: enrollment refused")
+    }
+    expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
+    let other = match observe_answer(mut r, EnrollAsk(8u64)) {
+        ErrorAnswer(DeniedClass, _) => true,
+        _ => false
+    }
+    expect(other, "node: an enrolled host took a second NodeId")
+    expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2(),
+        fleet_key()))), "node: m gen 1 refused")
+    add(mut r, "m", "t")
+    let reqs = must(assign(mut r.h, Assignment(group: "m", node: 7u64, incarnation: 1u64,
+        generation: 2u64), assign_m_2(), fleet_key()), "assign m")
+    pump(mut r, take reqs)
+    let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
+        capacity: 1u64)
+    expect(accepted(reserved(reserve(mut r.h, n1, reserve_n_1_1(), fleet_key()))),
+        "node: n gen 1 refused")
+    let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
+        fail("node: no ledger")
+    }
+    expect(ledger.enrolled == Some(7u64) && ledger.incarnation == 1u64 && ledger.places == 1u64 &&
+        ledger.reserved == 1u64, "node: the ledger miscounts places or reserved slots")
+    expect(list.len(ledger.reservations) == 1u64 && ledger.reservations[0u64].group == "n" &&
+        ledger.reservations[0u64].generation == 1u64 && ledger.reservations[0u64].capacity == 1u64,
+        "node: the ledger does not list n's reservation alone")
+    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "m" &&
+        ledger.assignments[0u64].incarnation == 1u64 && ledger.assignments[0u64].generation == 2u64,
+        "node: the ledger does not list m's assignment")
+    let mut r2 = restart(take r, 3u64)
+    let NodeAnswer(reopened) = observe_answer(mut r2, NodeAsk) else {
+        fail("node: no ledger after a restart")
+    }
+    expect(reopened.enrolled == Some(7u64) && reopened.incarnation == 2u64 && reopened.reserved ==
+        0u64 && list.len(reopened.reservations) == 0u64 && list.len(reopened.assignments) == 1u64 &&
+        reopened.assignments[0u64].incarnation == 1u64,
+        "node: a restart kept a reservation or lost the assignment's incarnation")
+    Ok(())
+}

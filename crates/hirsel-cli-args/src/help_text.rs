@@ -146,6 +146,13 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ),
             ReadContract::Help => ("none", "local", "command schema read", false),
             ReadContract::Workloads => ("host", "operator_uid", "group page read", false),
+            ReadContract::Node => ("host", "operator_uid", "node ledger read", false),
+            ReadContract::NodeEnroll => (
+                "host",
+                "operator_uid",
+                "enrollment recorded or refused",
+                false,
+            ),
             ReadContract::Workload => ("host_or_dev", "operator_uid", "serving state read", false),
             ReadContract::Lifecycle => (
                 "host",
@@ -177,6 +184,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Deploy
             | ReadContract::Decision
             | ReadContract::Restore
+            | ReadContract::NodeEnroll
             | ReadContract::PackageEdit => "submit",
             ReadContract::PreviewChange
             | ReadContract::TapeExport

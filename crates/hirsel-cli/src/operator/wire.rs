@@ -1,5 +1,5 @@
 //! Value codec field types used by the generated operator bindings.
-use super::{EntryLine, LifecycleEvent, Workload};
+use super::{EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload};
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, put_roots};
 use std::io;
 
@@ -63,18 +63,26 @@ impl Wire for Vec<String> {
     }
 }
 
-impl Wire for Vec<EntryLine> {
-    fn put(&self, w: &mut Writer) {
-        w.len(self.len());
-        for entry in self {
-            entry.put(w);
-        }
-    }
+/// A list the reply's own byte bound limits: one row per reservation or assigned group.
+macro_rules! list {
+    ($element:ty) => {
+        impl Wire for Vec<$element> {
+            fn put(&self, w: &mut Writer) {
+                w.len(self.len());
+                for entry in self {
+                    entry.put(w);
+                }
+            }
 
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        (0..r.u32()?).map(|_| EntryLine::get(r)).collect()
-    }
+            fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+                (0..r.u32()?).map(|_| <$element>::get(r)).collect()
+            }
+        }
+    };
 }
+list!(EntryLine);
+list!(NodeReservation);
+list!(NodeAssignment);
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {

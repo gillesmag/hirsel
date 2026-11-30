@@ -742,6 +742,14 @@ authority. A page includes the current activation, health and observation age. T
 computes that age from its monotonic clock when it writes the answer. The `observed_at`
 field records the observation's wall-clock timestamp. Reads leave cold groups parked.
 
+`hirsel host show [--context NAME|/FILE] [--json]` reads the selected host's Fleet node
+ledger (RUNNER-SPEC §14.12): its enrolled node ID and incarnation, `max_places`, the slots
+running places hold, the slots reserved for incoming moves and the free remainder, each
+reservation, and each group's last assignment. An assignment is `current` when this
+incarnation took it. `hirsel host enroll NODE` records the node ID the Fleet enrolled
+this host as and prints the same ledger. A host that already has another node ID
+refuses.
+
 `hirsel status --group NAME[@INCARNATION] [--ready] [--json]` reads one host snapshot.
 Plain status exits 0 for a readable group. Readiness exits 0 for serving evidence whose
 monotonic age is fresh, 1 for a known unready state and 75 when evidence is missing or

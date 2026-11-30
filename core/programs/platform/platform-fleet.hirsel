@@ -67,6 +67,11 @@ pub fn enrolled(h: Host) -> Option[u64] {
 // Records the `NodeId` fleet@1 enrolled this host as. An enrollment is for the life of the
 // catalog: the same id again is a no-op, a different one is `Denied`, and id 0 is no id.
 pub fn enroll(mut h: Host, node: u64) -> Result[(), Refused] waits {
+    let done = enroll_turn(mut h, node)
+    turned_result(mut h, take done)
+}
+
+fn enroll_turn(mut h: Host, node: u64) -> Result[(), Refused] waits {
     if node == 0u64 {
         return Error(Missing("node"))
     }
@@ -90,7 +95,39 @@ pub fn enroll(mut h: Host, node: u64) -> Result[(), Refused] waits {
     if let Ok(()) = done {
         h.node = row
     }
-    turned_result(mut h, take done)
+    done
+}
+
+// This host's fleet identity and slot ledger (§14.12), read at one snapshot: the answer to
+// `NodeAsk`. It reads catalog rows only and starts nothing.
+fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
+    let snap = store.snapshot(h.db)
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let Some(c) = st(store.get(reader, snap, h.t.config, 0u64))? else {
+        return Error(Missing("config"))
+    }
+    let Some(meta) = st(store.get(reader, snap, h.t.meta, 0u64))? else {
+        return Error(Missing("meta"))
+    }
+    let mut slots = 0u64
+    let mut reservations: List[operator.NodeReservation] = list.new()
+    let from: store.Bound[String] = Unbounded
+    let mut held = st(store.scan(reader, snap, h.t.reservations, take from, Unbounded))?
+    while let Some((name, r)) = st(store.next(reader, mut held))? {
+        slots = int.saturating_add(slots, r.capacity)
+        list.push(mut reservations, operator.NodeReservation(group: string.from(name),
+            generation: r.generation, capacity: r.capacity))
+    }
+    let mut assignments: List[operator.NodeAssignment] = list.new()
+    let first: store.Bound[String] = Unbounded
+    let mut made = st(store.scan(reader, snap, h.t.assignments, take first, Unbounded))?
+    while let Some((name, a)) = st(store.next(reader, mut made))? {
+        list.push(mut assignments, operator.NodeAssignment(group: string.from(name),
+            incarnation: a.incarnation, generation: a.generation))
+    }
+    Ok(NodeAnswer(operator.Node(enrolled: h.node.enrolled, incarnation: h.node.incarnation,
+        max_places: c.max_places, places: meta.dirty, reserved: slots,
+        reservations: take reservations, assignments: take assignments)))
 }
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"

@@ -166,6 +166,9 @@ fn observe(
     if follow || ready {
         env.contract = "wait";
     }
+    if matches!(env.command, "host show" | "host enroll") {
+        return node(context.as_deref(), req.positional.as_deref(), env);
+    }
     if context.as_deref() == Some("dev") {
         if env.command != "status" || group.is_some() {
             return Err(Failure::input(
@@ -252,6 +255,51 @@ fn observe(
             }
         }
     }
+    Ok(())
+}
+
+/// `host show` and `host enroll`: this host's node identity and place-slot ledger
+/// (RUNNER-SPEC §14.12), read from its catalog.
+fn node(
+    context: Option<&str>,
+    positional: Option<&str>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let ask = if env.command == "host enroll" {
+        let id = positional
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|id| *id != 0)
+            .ok_or_else(|| Failure::input("node", "NODE is a positive integer"))?;
+        env.contract = "submit";
+        Ask::Enroll(id)
+    } else {
+        Ask::Node
+    };
+    let target = Target::resolve(context)?;
+    let authority = target.authority()?;
+    env.target = serde_json::to_value(&target).unwrap();
+    let Answer::Node(node) = answer(&target, authority, &ask, None)? else {
+        return Err(Failure::damaged("expected node ledger"));
+    };
+    env.result = json!({
+        "node":node.enrolled.map(|id| id.to_string()),
+        "incarnation":node.incarnation.to_string(),
+        "max_places":node.max_places,
+        "places":node.places,
+        "reserved":node.reserved,
+        "free":node.max_places.saturating_sub(node.places.saturating_add(node.reserved)),
+        "reservations":node.reservations.iter().map(|r| json!({
+            "group":r.group,
+            "generation":r.generation.to_string(),
+            "capacity":r.capacity
+        })).collect::<Vec<_>>(),
+        "assignments":node.assignments.iter().map(|a| json!({
+            "group":a.group,
+            "incarnation":a.incarnation.to_string(),
+            "generation":a.generation.to_string(),
+            "current":a.incarnation == node.incarnation
+        })).collect::<Vec<_>>()
+    });
     Ok(())
 }
 

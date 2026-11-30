@@ -225,6 +225,10 @@ commands! {
         [Deploy] Adopt(AdoptOption), One: HELP, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
     "host retire", "host retire --group NAME@INCARNATION [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation and keeping its workdir.";
         [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
+    "host show", "host show [--context NAME|/FILE] [--json]", "Read this host's node identity, place slots, reservations and assignments.";
+        [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
+    "host enroll", "host enroll NODE [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as.";
+        [NodeEnroll] Observe(ObserveOption), One: HELP, Context as Once, Json as Once;
     "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE]]", "Hold the groups' listeners and start their children for the platform host.";
         Launcher(LauncherOption), One: Setting as Repeatable,
             Control, HostState, OperatorListen, PlatformHost, HELP, Admission;

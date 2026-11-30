@@ -123,6 +123,17 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)
         },
+        NodeAsk => {
+            let observed = node_view(h)
+            answer_observation(mut h, conn, take observed)
+        },
+        EnrollAsk(node) => {
+            let observed = match enroll_turn(mut h, node) {
+                Ok(()) => node_view(h),
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
         RetireAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         RetireAsk(d, subject) => propose_retirement(mut h, conn, ask, d, subject),
