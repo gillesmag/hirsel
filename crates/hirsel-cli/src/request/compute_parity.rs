@@ -108,7 +108,7 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
         .collect();
     let dir = Path::new(request.positional.as_deref().unwrap_or("."));
     let installed = installed()?;
-    let (mut request, package, pending_lock) = prepare(
+    let (mut request, package, profile, pending_lock) = prepare(
         dir,
         Workspace::discover(dir)?,
         None,
@@ -143,6 +143,7 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
         &package,
         &roots,
         &kit(&installed)?,
+        profile,
         &mut meter,
     )?;
     let native = driver.compile_compute_native(

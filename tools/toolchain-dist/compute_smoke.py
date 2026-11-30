@@ -120,12 +120,12 @@ def check_dx(compiler, scratch, node, tsc):
     env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
     identity = 'app.example/compute_dx@1'
 
-    def manifest(entries):
+    def manifest(entries, profile=''):
         (package / 'hirsel.hcfg').write_text(
             'pkg_v1.Package(name: "app.example/compute_dx", version: "1.0.0", charge: ChargeV1, '
             'sources: [("ledger.hirsel", "ledger"), ("labels.hirsel", "labels"), '
             '("overlap.hirsel", "labels.apply")], '
-            f'dependencies: [{STD}], compute_exports: Some({json.dumps(entries)}))\n')
+            f'dependencies: [{STD}], compute_exports: Some({json.dumps(entries)}){profile})\n')
 
     aborts = (ROOT / 'core/front/fixtures/unwrap-abort.hirsel').read_text()
     (package / 'ledger.hirsel').write_text(LEDGER + '\n' + aborts)
@@ -188,6 +188,11 @@ def check_dx(compiler, scratch, node, tsc):
             flags = run(command, 'refused', explicit(entries))
             assert declared.returncode == flags.returncode == 2, (entries, declared, flags)
             assert declared.stderr == flags.stderr and diagnostic in declared.stderr.decode(), (entries, declared, flags)
+    # 16 pages are 1 MiB: the declared 1 MiB stack and the 1 MiB wire buffer cannot both fit.
+    manifest(selected, ', compute: Some(Compute(memory_pages: 16, stack_bytes: 1048576))')
+    for command in (build, sdk):
+        refused = run(command, 'refused')
+        assert refused.returncode == 2 and b'compute.memory_pages: 16 pages' in refused.stderr, refused
 
 
 RESERVATION_CONSUMER = '''

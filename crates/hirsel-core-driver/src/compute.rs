@@ -170,6 +170,7 @@ impl Driver {
         boundary: raw::Boundary,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
+        profile.admit(boundary)?;
         let mut request = request;
         let store = request.store.clone();
         let adapters = if matches!(boundary, raw::Boundary::Frame { .. }) {

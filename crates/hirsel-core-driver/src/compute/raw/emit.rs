@@ -37,6 +37,8 @@ struct Code<'a> {
     function: FuncId,
     body: &'a Body,
     registers: &'a Registers,
+    /// Each slot's offset in the frame's slot bytes.
+    homes: Vec<u64>,
     out: &'a mut String,
     sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
@@ -125,18 +127,30 @@ impl Code<'_> {
     fn body(&mut self) -> Result<()> {
         let n = self.function.0;
         writeln!(self.out, "typedef struct {{ Frame header;").unwrap();
-        self.registers.declare(self.out, self.body, true);
+        // Narrow fields first: addresses pack against the header's last word.
+        self.registers.fields(self.out, 0);
+        self.registers.fields(self.out, 1);
+        self.registers.fields(self.out, 2);
         for obligation in self.body.frame_obligations() {
             writeln!(self.out, "FrameCharge charge{};", obligation.0).unwrap();
         }
+        // Slots share bytes when no point needs both (`extent::place_slots`).
+        let mut placing = Vec::with_capacity(self.body.slots.len());
+        let mut widest = 1;
         for (i, &slot) in self.body.slots.iter().enumerate() {
             let (bytes, align) = self.place(slot)?;
-            writeln!(
-                self.out,
-                "_Alignas({align}) unsigned char slot{i}[{}];",
-                bytes.max(1)
-            )
-            .unwrap();
+            placing.push((i, bytes.max(1), align.max(1)));
+            widest = widest.max(align);
+        }
+        let mut bytes = 0;
+        self.homes = vec![0; placing.len()];
+        for (slot, at, end) in extent::place_slots(self.body, &self.module.signatures, 0, &placing)
+        {
+            self.homes[slot] = at;
+            bytes = bytes.max(end);
+        }
+        if bytes != 0 {
+            writeln!(self.out, "_Alignas({widest}) unsigned char slots[{bytes}];").unwrap();
         }
         writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, sizeof(Frame{n}), site);\nif (!f) return;").unwrap();
         for obligation in self.body.frame_obligations() {
@@ -163,7 +177,7 @@ impl Code<'_> {
             "}}\nstatic void step{n}(Frame *frame) {{\nFrame{n} *f = (Frame{n}*)frame;"
         )
         .unwrap();
-        self.registers.declare(self.out, self.body, false);
+        self.registers.locals(self.out);
         writeln!(self.out, "switch (frame->pc) {{ case 0: goto b0;").unwrap();
         for (i, inst) in self.body.insts.iter().enumerate() {
             match inst {
@@ -421,6 +435,7 @@ pub(super) fn program(
                 function: FuncId(i as u32),
                 body,
                 registers: &Registers::new(body),
+                homes: Vec::new(),
                 sites: sites.as_ref(),
                 out: &mut out,
             }

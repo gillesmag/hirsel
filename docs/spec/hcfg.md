@@ -227,6 +227,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 | `dependencies` | `Map[String, Dependency]` | Source alias to [dependency binding](#dependency-bindings). Use `[]` when the package declares no bindings. |
 | `program` | `Option[Program]` | [Entry, grants, and exports](#program). |
 | `compute_exports` | `Option[List[String]]` | Dotted module and function names for [Wasm32 builds and SDKs](cli.md#output-kinds) when no `--entry` is supplied. The names select public functions in this package. Their order has no effect on the artifact. This list is outside canonical library content. |
+| `compute` | `Option[Compute]` | [Wasm32 compute profile](#compute). |
 | `guest_archives` | `Option[Map[String, String]]` | Generated module identifier to dependency alias. The dependency must resolve to a scoped package. The generated module must have a free logical source path. See [guest compilation](packages.md#preparing-an-archive-for-guest-compilation). |
 | `build` | `Option[Build]` | [Build settings](#build-and-place). |
 | `place` | `Option[Place]` | [Place settings](#build-and-place). |
@@ -366,6 +367,24 @@ Build, run and dev use the selected package's `Build.root_limit` when set.
 The CLI can supply `--set build.root_limit=BYTES` when the manifest omits it.
 Supplying both is refused. A release requires an explicit root allowance.
 Assembly from `--recipe` reads the allowance from the recipe.
+
+### Compute
+
+The [`Compute` schema][pkg-schema] declares the memory profile of the selected
+package's [Wasm32 builds and SDKs](cli.md#output-kinds). Every Wasm32 build
+reads the profile from the package. The CLI has no option for it. The schema
+gives each field's default, and an omitted `compute` or an omitted field takes it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `memory_pages` | `u32` | Linear memory in 64 KiB pages, from 1 through 65536. The module's memory never grows. It holds the activation stack, the cleanup reserve, the wire buffer, static data and the heap. |
+| `stack_bytes` | `u32` | Activation stack. A call that needs more fails with [`Stack`](failure.md#fail-17-stack-exhaustion). |
+| `cleanup_bytes` | `u32` | Bytes past the activation stack that only cleanup after a failure may use. |
+
+Admission refuses a profile whose stack, cleanup reserve, wire buffer and static
+data do not fit in `memory_pages`. The diagnostic starts with
+`compute.memory_pages:` and states the bytes the pages hold. The profile is
+part of the artifact's identity and is outside canonical library content.
 
 ### Tests
 

@@ -32,6 +32,7 @@ pub use operands::{operands, terminator_uses};
 pub(crate) use operands::{visit_operands, visit_terminator_uses};
 pub use return_slots::ReturnSlots;
 mod needed;
+pub use needed::place_slots;
 pub(crate) use needed::slot_conflicts;
 use needed::{anchored_views, needed_ranges};
 

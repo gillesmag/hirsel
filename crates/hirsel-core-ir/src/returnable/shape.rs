@@ -183,7 +183,7 @@ pub(super) fn shape(
         ..Sizes::default()
     };
     let mut slot_at = vec![None; body.slots.len()];
-    // Homed slots share bytes when no point needs both (`homes::place`).
+    // Homed slots share bytes when no point needs both ([`crate::extent::place_slots`]).
     let mut placing = vec![];
     for (s, (&t, &home)) in body.slots.iter().zip(&homed).enumerate() {
         if !home {
@@ -198,7 +198,7 @@ pub(super) fn shape(
         placing.push((s, size, align));
     }
     let base = at;
-    for (s, off, end) in homes::place(body, &module.signatures, base, &placing) {
+    for (s, off, end) in crate::extent::place_slots(body, &module.signatures, base, &placing) {
         slot_at[s] = Some(off);
         at = at.max(end);
     }

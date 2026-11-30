@@ -36,6 +36,23 @@ fn optional<T>(v: &Value, f: impl Fn(&Value) -> Option<T>) -> Option<Option<T>> 
 }
 include!(concat!(env!("OUT_DIR"), "/schemas.rs"));
 
+impl pkg_v1::Compute {
+    /// The profile of a package that declares none: each field's schema default.
+    pub fn omitted() -> Self {
+        let types = <pkg_v1::Package as Config>::schema().types();
+        let hirsel_data::Body::Record(fields) =
+            &types.iter().find(|t| t.name == "Compute").unwrap().body
+        else {
+            unreachable!()
+        };
+        let defaults = fields
+            .iter()
+            .map(|f| (f.name.clone(), f.default.clone().unwrap()))
+            .collect();
+        Self::project(&Value::Object(defaults)).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

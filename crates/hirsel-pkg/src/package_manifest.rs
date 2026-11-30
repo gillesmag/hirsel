@@ -174,10 +174,16 @@ pub struct ManifestLaunch {
     pub root_limit: Option<u64>,
     pub n_place: Option<u64>,
     pub recording: Option<bool>,
+    /// The declared Wasm32 compute profile. Compute admission checks its extents.
+    pub compute: Option<cfg::Compute>,
 }
 
 impl ManifestLaunch {
-    fn read(build: Option<cfg::Build>, place: Option<cfg::Place>) -> Result<Self, String> {
+    fn read(
+        build: Option<cfg::Build>,
+        place: Option<cfg::Place>,
+        compute: Option<cfg::Compute>,
+    ) -> Result<Self, String> {
         use hirsel_config_schema::launch::{BUILD_ROOT, PLACE_BYTES};
         let root_limit = build
             .as_ref()
@@ -192,6 +198,7 @@ impl ManifestLaunch {
             root_limit,
             n_place,
             recording: build.and_then(|b| b.recording),
+            compute,
         })
     }
 }
@@ -310,7 +317,7 @@ impl Manifest {
         }
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true)?;
-        let launch = ManifestLaunch::read(package.build, package.place)?;
+        let launch = ManifestLaunch::read(package.build, package.place, package.compute)?;
         let program = package.program;
         let module = program
             .as_ref()

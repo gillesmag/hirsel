@@ -14,6 +14,7 @@ pub type Package {
     dependencies: Map[String, Dependency],
     program: Option[Program],
     compute_exports: Option[List[String]],
+    compute: Option[Compute],
     guest_archives: Option[Map[String, String]],
     build: Option[Build],
     place: Option[Place],
@@ -72,6 +73,15 @@ pub type Build {
 
 pub type Place {
     n_place: Option[u64],
+}
+
+pub type Compute: codec {
+    /// Linear memory of the Wasm32 module, in 64 KiB pages. The memory holds the activation stack, the cleanup reserve, the wire buffer and static data, and never grows.
+    memory_pages: u32 = 128,
+    /// Activation stack in bytes. A call that needs more fails with `Stack`.
+    stack_bytes: u32 = 1048576,
+    /// Bytes past the activation stack that only cleanup after a failure may use.
+    cleanup_bytes: u32 = 16384,
 }
 
 pub type Program {

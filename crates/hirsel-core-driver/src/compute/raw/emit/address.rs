@@ -87,7 +87,7 @@ impl Code<'_> {
         let steps = info.steps.get(&self.body.pools.steps).unwrap();
         let (base, mut ty) = match info.base {
             AddressBase::Slot(slot) => (
-                format!("(addr)(uintptr_t)f->slot{}", slot.0),
+                format!("(addr)(uintptr_t)(f->slots + {})", self.homes[slot.index()]),
                 self.declared(self.body.slots[slot.index()]),
             ),
             AddressBase::Address(parent) => {

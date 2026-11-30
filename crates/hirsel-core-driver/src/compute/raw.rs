@@ -214,6 +214,32 @@ pub(super) enum Boundary {
     Frame { input_bytes: u32 },
 }
 
+impl ComputeProfile {
+    /// Refuse declared extents that cannot fit the declared memory. Each message
+    /// starts with the package manifest field to change.
+    pub(super) fn admit(self, boundary: Boundary) -> io::Result<()> {
+        let pages = self.memory_pages;
+        if !(1..=65536).contains(&pages) {
+            return Err(io::Error::other(format!(
+                "compute.memory_pages: {pages} is outside 1 through 65536"
+            )));
+        }
+        let wire = match boundary {
+            Boundary::Words => 0,
+            Boundary::Frame { input_bytes } => input_bytes,
+        };
+        let (stack, cleanup) = (self.stack_bytes, self.cleanup_bytes);
+        let needed = u64::from(stack) + u64::from(cleanup) + u64::from(wire);
+        let bytes = u64::from(pages) * 65536;
+        if needed > bytes {
+            return Err(io::Error::other(format!(
+                "compute.memory_pages: {pages} pages hold {bytes} bytes, fewer than compute.stack_bytes {stack} + compute.cleanup_bytes {cleanup} + the {wire}-byte wire buffer need"
+            )));
+        }
+        Ok(())
+    }
+}
+
 fn execute(program: &Path, command: &mut Command) -> io::Result<()> {
     if !program.is_absolute() {
         return Err(io::Error::other(format!(
@@ -242,6 +268,7 @@ pub fn link_module(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
+    profile.admit(Boundary::Words)?;
     link(
         module,
         exports,
@@ -261,13 +288,6 @@ pub(super) fn link(
     revisions: &Revisions,
 ) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;
-    if !(1..=65536).contains(&profile.memory_pages)
-        || u64::from(profile.stack_bytes) + u64::from(profile.cleanup_bytes) >= bytes
-    {
-        return Err(io::Error::other(
-            "invalid wasm32 memory or activation stack extent",
-        ));
-    }
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("compute.c");
     let bitcode = dir.path().join("compute.bc");
@@ -302,7 +322,18 @@ pub(super) fn link(
             .arg(kit.input("compute-rt.a")?)
             .arg("-o")
             .arg(&binary),
-    )?;
+    )
+    // The linker places static data, so it is the one that knows the bytes needed.
+    .map_err(|error| {
+        match error.to_string().split_once("initial memory too small, ") {
+            Some((_, needed)) => io::Error::other(format!(
+                "compute.memory_pages: {} pages hold {bytes} bytes, fewer than the stack, wire buffer and static data need: {}",
+                profile.memory_pages,
+                needed.trim()
+            )),
+            None => error,
+        }
+    })?;
     let wasm = std::fs::read(binary)?;
     use hirsel_core_contained::compile::{check_compute, check_compute_abi};
     match boundary {

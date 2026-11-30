@@ -89,41 +89,6 @@ pub(super) fn homed_slots(
     homed
 }
 
-/// Places `slots` (slot, size, align) at or after `base`, so two slots share
-/// bytes only when no point needs both ([`crate::extent::slot_conflicts`]) (rustc's generator
-/// layout). First fit, largest first, ties in slot order: the same body
-/// always gives the same layout. Returns (slot, offset, end) per slot.
-pub(super) fn place(
-    b: &Body,
-    signatures: &[Signature],
-    base: u64,
-    slots: &[(usize, u64, u64)],
-) -> Vec<(usize, u64, u64)> {
-    let ids: Vec<usize> = slots.iter().map(|p| p.0).collect();
-    let conflicts = crate::extent::slot_conflicts(b, signatures, &ids);
-    let mut order: Vec<usize> = (0..slots.len()).collect();
-    order.sort_by_key(|&i| (std::cmp::Reverse(slots[i].1), i));
-    let mut placed: Vec<(usize, u64, u64)> = vec![];
-    for i in order {
-        let (_, size, align) = slots[i];
-        let mut off = round(base, align);
-        // Move past the conflicting slot that overlaps furthest, until none does.
-        while let Some(end) = placed
-            .iter()
-            .filter(|&&(j, o, e)| conflicts[i][j] && off < e && o < off + size.max(1))
-            .map(|p| p.2)
-            .max()
-        {
-            off = round(end, align);
-        }
-        placed.push((i, off, off + size));
-    }
-    placed
-        .into_iter()
-        .map(|(i, off, end)| (slots[i].0, off, end))
-        .collect()
-}
-
 #[cfg(test)]
 #[test]
 fn projected_call_result_keeps_anchor_homed_over_join() {

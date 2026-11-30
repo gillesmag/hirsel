@@ -88,7 +88,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             "compute requires at least one --entry or manifest compute_exports entry".into(),
         );
     }
-    let (mut request, package, pending_lock) =
+    let (mut request, package, profile, pending_lock) =
         prepare(dir, workspace, libraries, store, packages, mode, source)?;
     request.capture_sources()?;
     let resolved = roots
@@ -104,6 +104,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         &package,
         &resolved,
         &kit,
+        profile,
         &mut Meter::new(false),
     )?;
     if sdk {
@@ -149,7 +150,15 @@ fn prepare(
     packages: Option<PathBuf>,
     mode: Mode,
     source: bool,
-) -> Result<(CheckRequest, hirsel_core_ids::PackageId, PendingLock), Error> {
+) -> Result<
+    (
+        CheckRequest,
+        hirsel_core_ids::PackageId,
+        ComputeProfile,
+        PendingLock,
+    ),
+    Error,
+> {
     let (mut app, pending_lock) = if let Some(workspace) = workspace {
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
@@ -177,6 +186,14 @@ fn prepare(
         libraries = Some("core".into());
     }
     let package = app.package.package.clone();
+    // The package declares the profile. An omitted field takes its schema default.
+    let declared =
+        (app.launch.compute.clone()).unwrap_or_else(hirsel_config_schema::pkg_v1::Compute::omitted);
+    let profile = ComputeProfile {
+        memory_pages: declared.memory_pages,
+        stack_bytes: declared.stack_bytes,
+        cleanup_bytes: declared.cleanup_bytes,
+    };
     let store = store.unwrap_or_else(|| hirsel_core_driver::store::default_path(dir));
     let mut request = CheckRequest::from_app(app, libraries.as_deref(), &store)?;
     if !request
@@ -191,7 +208,7 @@ fn prepare(
         });
     }
     request.entry = None;
-    Ok((request, package, pending_lock))
+    Ok((request, package, profile, pending_lock))
 }
 
 fn build_wasm(
@@ -200,16 +217,13 @@ fn build_wasm(
     package: &hirsel_core_ids::PackageId,
     roots: &[DefPath],
     kit: &ComputeKit,
+    profile: ComputeProfile,
     meter: &mut Meter,
 ) -> Result<(hirsel_core_driver::compute::ComputeDescriptor, Vec<u8>), Error> {
-    let profile = ComputeProfile {
-        memory_pages: 128,
-        stack_bytes: 64 * 1024,
-        cleanup_bytes: 16 * 1024,
-    };
     Ok(driver.compile_compute_abi(request, package, roots, kit, profile, WIRE_BYTES, meter)?)
 }
 
+/// The compute ABI's limit on one encoded input.
 const WIRE_BYTES: u32 = 1024 * 1024;
 
 #[path = "compute_parity.rs"]
