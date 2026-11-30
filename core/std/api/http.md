@@ -41,6 +41,31 @@ value for each admitted connection. The supervisor calls the factory within
 `state_bytes`. Live state allocations stay charged there until they drop.
 `serve` and `serve_with_stop` share one state allocation.
 
+Choosing handler state: every handler gets a read-only view of the state.
+Read-only state (configuration, a lookup table, a template set) is a
+`shareable + send` value passed to `serve`. Handlers on every connection
+read it in place, and it needs no owning task and no channel. Only state
+that changes needs an owning task. A `Sender` to that task is a resource
+and is not `shareable`, so pass such state through `serve_with_factory`:
+the factory gives each connection `channel.sender(calls)` and shares the
+read-only part with `arc.share(table)`.
+
+```hirsel
+type Pages: shareable + send { titles: Map[String, String] }
+
+fn title(req: std.http.Request, scratch: Region, mut out: std.http.Responder, pages: Pages) ->
+    Result[std.http.Outcome, std.http.HandlerError] {
+    let Some(name) = std.http.capture(req, "name") else {
+        return std.http.empty_reply(404, false)
+    }
+    match map.get(pages.titles, name) {
+        Some(found) => Ok(Reply(std.http.response(200, std.http.copy_bytes(string.as_bytes(
+            found)), false)?)),
+        None => std.http.empty_reply(404, false),
+    }
+}
+```
+
 `serve_with_connection_plan` calls `request_done` after handling and writing a
 request. The supervisor keeps a private retirement value for each admitted
 connection. After the owner ends, the supervisor checks that value and, if

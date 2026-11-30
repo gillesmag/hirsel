@@ -97,10 +97,32 @@ bounds or policies.
 ### HTTP-1: The server, its task group and its limits
 
 `http.serve[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
-take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), ServeError] waits`
+err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), ServeError] waits`
 owns the listeners and shares S with handlers. The runner makes one call per process.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
+
+**Handler state.** Every handler receives a read-only view of S. `serve`, `serve_with_stop`
+and `serve_https` hold one S in one `Arc` ([MEM-15](memory.md#mem-15-arc)) for every
+connection, which is why S is `shareable` ([OWN-4](ownership.md#own-4-bounds)): it holds
+values and capabilities only, so concurrent handlers read it in place, with no owning
+task, channel or copy. State that changes has one owning task. A `Sender` to that task
+is a resource and never `shareable`, so such state goes through `serve_with_factory`,
+whose factory makes each connection its own sender and shares the read-only part as an
+`Arc` field.
+
+```hirsel
+type Pages: shareable + send { titles: Map[String, String] }
+// Passed to http.serve as `take state`: each handler reads `pages.titles` directly.
+
+type Site: send { pages: Arc[Pages], edits: Sender[Edit] }
+
+// The body of a serve_with_factory factory: reads stay direct, an edit is a call.
+fn site(pages: Arc[Pages], edits: Sender[Edit]) -> Site {
+    Site(pages: arc.share(pages), edits: channel.sender(edits))
+}
+```
+
 For contextual promotions, `serve_with_promotion_context` takes one `PromotionConfig`.
 Its lifecycle defaults reserve the specified state bytes, reserve zero stream-context bytes
 and require no retirement. The connection and stream factories, driver, optional retirement
