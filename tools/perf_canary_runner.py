@@ -341,16 +341,17 @@ class Host:
                 'pmu': PMU, 'scope_memory_bytes': 2 * GIB, 'scope_swap_bytes': 0,
                 'measurements_in_parallel': 2}
 
-    def scope(self, group, cpu=None):
-        return Scope(self.work, group, self.checkout, cpu)
+    def scope(self, group, cpu=None, *, shared_scratch=None):
+        return Scope(self.work, group, self.checkout, cpu, shared_scratch=shared_scratch)
 
 
 class Scope:
-    def __init__(self, work, group, checkout, cpu):
+    def __init__(self, work, group, checkout, cpu, *, shared_scratch=None):
         self.work = work
         self.group = group
         self.checkout = checkout
         self.cpu = cpu
+        self.shared_scratch = shared_scratch
         self.name = f'{SERVICE}-{work.name.rsplit("-", 1)[-1]}-{group}.service'
         self.user = cpu is None
         self.control = ['systemctl', '--user'] if self.user else ['sudo', '-n', 'systemctl']
@@ -373,10 +374,15 @@ class Scope:
         else:
             scratch = self.work / self.group
             if scratch.exists():
-                setup.extend(['-p', f'ReadWritePaths={scratch}'])
+                writable = [scratch]
+                if self.shared_scratch is not None:
+                    writable.append(self.shared_scratch)
+                setup.extend(['-p', 'ReadWritePaths=' + ' '.join(map(str, writable))])
             setup.extend(['--uid', str(os.getuid()), '--slice', MEASUREMENT_SLICE,
                           '-p', f'AllowedCPUs={self.cpu}', '-p', f'CPUAffinity={self.cpu}',
                           '-p', 'MemoryMax=2G', '-p', 'AmbientCapabilities=CAP_PERFMON'])
+            if self.group.removeprefix('qualify-') == 'runner':
+                setup.extend(['-p', 'Delegate=pids'])
         return subprocess.Popen([*self.runtime, *setup, '--', *map(str, argv)], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=stderr)
 
@@ -673,12 +679,18 @@ def measure(host, plan, build, work, deadline, clock):
             scratch.mkdir()
             request = scratch / 'request.json'
             phases = DEV_PHASES if group == 'dev' else None
+            compile_scratch = None
+            if group in ('langarena-cold', 'langarena-edit'):
+                compile_scratch = work / f'{plan["pass"]}-compile'
+                compile_scratch.mkdir(exist_ok=True)
             write_json(request, dict(cpu=cpus_for_groups[index], pmu=PMU, rows=specs, bundle=build['bundle'],
                                      checkout=str(host.checkout), scratch=str(scratch), tmpfs=str(tmp / str(index)),
                                      deadline=scope_budget.end, phase_limits=phases,
-                                     native_row_limit_s=10, fixture=plan['contract']))
+                                     native_row_limit_s=10, fixture=plan['contract'],
+                                     compile_work=str(compile_scratch / 'langarena-work') if compile_scratch else None))
             argv = [sys.executable, plan['driver'], 'measure', '--request', request]
-            received, timings[label] = run_group(host.scope(label, cpus_for_groups[index]), argv, specs,
+            scope = host.scope(label, cpus_for_groups[index], shared_scratch=compile_scratch)
+            received, timings[label] = run_group(scope, argv, specs,
                                                   scope_budget, scratch, phases)
             local.update(received)
         return local, timings

@@ -45,6 +45,13 @@ impl Dev {
         self.sequence += 1;
         let sequence = self.sequence.to_string();
         let (building, begin) = self.record();
+        let serving_generation = (expected == "Activated").then(|| {
+            let (_, serving) = self.record();
+            assert_eq!(serving["kind"], "event", "{serving}");
+            assert!(serving["operation"].is_null(), "{serving}");
+            assert_eq!(serving["payload"]["state"], "Serving", "{serving}");
+            serving["payload"]["generation"].clone()
+        });
         let (end, terminal) = self.record();
         let resources = self
             .resources
@@ -91,9 +98,11 @@ impl Dev {
         for field in ["active", "superseded", "state"] {
             assert_eq!(wait["result"][field], receipt[field], "{wait}");
         }
-        if expected == "Activated" {
+        if let Some(serving_generation) = serving_generation {
             let active = &receipt["active"];
             assert!(active["release"].is_string(), "{terminal}");
+            assert!(serving_generation.is_string(), "{terminal}");
+            assert_eq!(active["generation"], serving_generation, "{terminal}");
             assert_ne!(
                 active["generation"], self.active["generation"],
                 "{terminal}"
@@ -117,7 +126,12 @@ impl Dev {
         }
 
         if expected == "Unchanged" {
-            assert!(work.is_empty(), "{notes}");
+            assert!(
+                work.iter().all(|(name, value)| {
+                    name == "code_objects_read" && value.as_array().is_some_and(Vec::is_empty)
+                }),
+                "{notes}"
+            );
         } else {
             assert!(work.contains_key("parsed_bytes"), "{notes}");
             if expected == "Activated" {

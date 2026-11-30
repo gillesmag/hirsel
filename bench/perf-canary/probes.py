@@ -242,7 +242,7 @@ def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
     from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
 
     mode = row["mode"]
-    work = Path(env["HIRSEL_CANARY_RUN_WORK"]) / "langarena-work" if "HIRSEL_CANARY_RUN_WORK" in env else raw.parent / "work"
+    work = Path(env.get("HIRSEL_CANARY_COMPILE_WORK", raw.parent / "work"))
     proof = work / "cold-verified.json"
     products = bundle / "native-tools"
     if mode == "cold":
@@ -739,9 +739,9 @@ def serve(request):
     scratch = Path(request["scratch"]).resolve()
     bundle = Path(request["bundle"]).resolve()
     out = scratch / "rows"
-    env = probe_env() | {"HIRSEL_CANARY_RUN_WORK": str(scratch.parent),
-                         "HIRSEL_CANARY_TMPFS": request["tmpfs"],
-                         "HIRSEL_CANARY_EVENT": event}
+    compile_work = Path(request.get("compile_work") or scratch / "langarena-work")
+    env = probe_env() | {"HIRSEL_CANARY_COMPILE_WORK": str(compile_work),
+                         "HIRSEL_CANARY_TMPFS": request["tmpfs"], "HIRSEL_CANARY_EVENT": event}
     deadline = request["deadline"] - 0.5
     started = time.monotonic()
     stdin = OutputReader(sys.stdin)
@@ -769,7 +769,7 @@ def serve(request):
         # The size check requires all original invocations, and edit samples
         # share one supervisor. Only publish the controller-selected rows.
         rows = [row for row in planned if row["group"] == rows[0]["group"]]
-    if selected == {"compile/edit"} and not (scratch.parent / "langarena-work/cold-verified.json").is_file():
+    if selected == {"compile/edit"} and not compile_work.exists():
         # A standalone edit diagnostic still needs a valid cold-build cache.
         cold, = (row for row in planned if row["id"] == "compile/cold")
         setup = out / "compile/diagnostic-setup"

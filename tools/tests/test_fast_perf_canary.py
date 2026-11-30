@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perf_canary_runner import (TARGET, Deadline, Git, Refused, build_bundle, execution_properties, fingerprint, probe_home,
+from perf_canary_runner import (TARGET, Deadline, Git, Refused, Scope, build_bundle, execution_properties, fingerprint, probe_home,
                                 properties, run_group, submit_inputs)
 from perf_canary_state import (Store, build_key, compare, qualification, read_json, select_candidate,
                                store_scaling, utc, write_json)
@@ -91,6 +91,24 @@ class CanaryFixture(unittest.TestCase):
 
 
 class CanaryLaw(CanaryFixture):
+    def test_measurement_scopes_allocate_only_required_write_authority(self):
+        work = self.root / 'runs' / 'fixture'
+        shared = work / 'qualify-compile'
+        shared.mkdir(parents=True)
+        for group in ('qualify-langarena-cold', 'qualify-langarena-edit', 'qualify-runner', 'awfy'):
+            with self.subTest(group=group), patch('perf_canary_runner.subprocess.Popen') as launch:
+                scratch = work / group
+                scratch.mkdir()
+                compile_scratch = shared if 'langarena' in group else None
+                scope = Scope(work, group, self.root, 12, shared_scratch=compile_scratch)
+                scope.start(['probe'], Deadline(time.monotonic, time.monotonic() + 5), None)
+                argv = launch.call_args.args[0]
+                writable = f'{scratch} {shared}' if compile_scratch else str(scratch)
+                self.assertIn(f'ReadWritePaths={writable}', argv)
+                self.assertIn('ProtectHome=read-only', argv)
+                self.assertIn('MemoryMax=2G', argv)
+                self.assertEqual('Delegate=pids' in argv, group == 'qualify-runner')
+
     def test_kiln_dispatch_keeps_the_four_core_lease_and_returns_evidence(self):
         import hashlib
         import tarfile
