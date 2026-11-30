@@ -936,6 +936,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-check-tests"
+version = "0.2.0-pre"
+dependencies = [
+ "gimli",
+ "hirsel-compiler-id",
+ "hirsel-core-driver",
+ "hirsel-core-eval",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
+ "hirsel-core-resolve",
+ "hirsel-core-syntax",
+ "hirsel-driver-fixtures",
+ "hirsel-guard",
+ "hirsel-llvm-lazy",
+ "hirsel-native-link",
+ "hirsel-prof",
+ "hirsel-sdk",
+ "object 0.40.0",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-cli"
 version = "0.2.0-pre"
 dependencies = [
@@ -1017,32 +1043,6 @@ dependencies = [
  "hirsel-guard",
  "hirsel-mod",
  "libc",
-]
-
-[[package]]
-name = "hirsel-check-tests"
-version = "0.2.0-pre"
-dependencies = [
- "gimli",
- "hirsel-compiler-id",
- "hirsel-core-driver",
- "hirsel-core-eval",
- "hirsel-core-ids",
- "hirsel-core-ir",
- "hirsel-core-layout",
- "hirsel-core-materialize",
- "hirsel-core-resolve",
- "hirsel-core-syntax",
- "hirsel-driver-fixtures",
- "hirsel-guard",
- "hirsel-llvm-lazy",
- "hirsel-native-link",
- "hirsel-prof",
- "hirsel-sdk",
- "object 0.40.0",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
 ]
 
 [[package]]
@@ -1147,7 +1147,6 @@ dependencies = [
  "cranelift-object",
  "gimli",
  "hirsel-bundled",
- "hirsel-code",
  "hirsel-compiler",
  "hirsel-compiler-id",
  "hirsel-config-schema",
@@ -1172,10 +1171,8 @@ dependencies = [
  "hirsel-mod",
  "hirsel-native-fixtures",
  "hirsel-native-link",
- "hirsel-pack",
  "hirsel-pkg",
  "hirsel-prof",
- "hirsel-reviewed-corpus",
  "hirsel-rt-kernel",
  "hirsel-sdk",
  "hirsel-tape-format",
@@ -1183,14 +1180,12 @@ dependencies = [
  "hirsel-test-runner",
  "libc",
  "mimalloc",
- "miniz_oxide",
  "object 0.40.0",
  "ring",
  "rustc-hash",
  "rustls",
  "serde",
  "serde_json",
- "sha1-checked",
  "sha2 0.11.1",
  "tempfile",
  "toml",
@@ -1209,7 +1204,6 @@ dependencies = [
  "hirsel-data",
  "hirsel-guard",
  "hirsel-intern",
- "serde_json",
  "twox-hash",
  "zeroize",
 ]
@@ -1255,7 +1249,6 @@ dependencies = [
  "hirsel-core-layout",
  "hirsel-guard",
  "serde",
- "serde_json",
 ]
 
 [[package]]

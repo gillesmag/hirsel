@@ -12,5 +12,4 @@ hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 
 [dev-dependencies]
-serde_json = "1"
 hirsel-guard = { path = "../hirsel-guard" }

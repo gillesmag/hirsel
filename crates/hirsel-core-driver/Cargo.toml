@@ -77,13 +77,7 @@ toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
 hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
-# Git sources (packages.md GIT-9): SHA-1 with collision detection, and pack inflate.
-sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
-hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }
-hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
-hirsel-pack = { path = "../hirsel-pack" }
 hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"] }
 
 [build-dependencies]
