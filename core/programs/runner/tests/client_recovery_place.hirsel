@@ -82,7 +82,7 @@ fn recovery_ws_grants(tasks: Tasks) -> PlaceGrants[()] {
     let calls = Mint(seed: (), mint: recovery_unit_call, mint_bytes: 65536u64,
         mint_steps: DEFAULT_STEPS)
     let given: Grants[(), (), ()] = Grants(attempt: None, call: Some(CallMint(mint: take calls,
-        entries: take entries)), claim: None, bind: Some(ingress.bind_mint()))
+        entries: take entries)), claim: None, bind: Some(ingress_fixture.bind_mint()))
     grant_task(tasks, (), take given)
 }
 
@@ -126,7 +126,7 @@ type RecoveryHttp: send {
 fn recovery_http(take job: RecoveryHttp) waits {
     let (budget_log, _) = provide.stderr(bytes 0, None)
     let RecoveryHttp(listener: take listener, relay: take endpoint, clock, random, tasks) = take job
-    let binds = ingress.bind_task(tasks)
+    let binds = ingress_fixture.bind_task(tasks)
     let registered = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
     let builder: std.router.Builder[HttpConnection[(), RecoveryTables]] = std.router.builder()
     let (take routes, take plans) = result.unwrap(http_router(registered, None, take builder))

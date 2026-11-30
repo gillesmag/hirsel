@@ -18,6 +18,12 @@ pkg_v1.Package(
             authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
     ],
+    tests: Some(Tests(
+        sources: [("tests/credentials.hirsel", "main")],
+        root_limit: Some(268435456),
+        grants: [Dir("."), Clock, Random, Tasks],
+        runs: [],
+    )),
     build: Some(Build(root_limit: Some(3221225472))),
     place: Some(Place(n_place: Some(1048576))),
     program: Some(Program(

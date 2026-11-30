@@ -27,7 +27,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
             max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
             Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c,
             random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
+            ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
             idle: None)
         Ok(runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()),
             None, errors) ?=> Start)

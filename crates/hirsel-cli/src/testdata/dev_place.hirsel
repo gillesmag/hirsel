@@ -68,7 +68,15 @@ fn dev_fixture_bind(seed: (), unused_handles: DevFixtureTables, unused: ()) -> R
 
 fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BoundCaller,
     BindRefusal] {
-    ingress.caller((), supplied)
+    if list.len(supplied) != 16u64 {
+        return Error(Rejected)
+    }
+    let digest = std.sha256.hash(supplied)
+    let mut subject: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut subject, digest[i])
+    }
+    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject), expires_at_ms: None))
 }
 
 fn dev_fixture_entries() -> triggers.Entries {

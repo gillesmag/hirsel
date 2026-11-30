@@ -70,8 +70,9 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
         on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
         max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
         Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()),
-        grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None))
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+        runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
+        triggers: None, idle: None))
 }
 
 fn say(out: Stdout, take line: String) waits {
@@ -212,7 +213,7 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
         list.push(mut keys, runner.client.entry_key(counter))
     }
     let cn = result.unwrap(runner.wire_client.connect(tasks, n, option.unwrap(seen.addr), c, r,
-        keys, Some(runner.ingress.credential(r)), std.wsock.defaults(
+        keys, Some(runner_fixtures.ingress.credential(r)), std.wsock.defaults(
         std.http_origin.native_origin())))
     let observed = if release_check {
         Some((out, live_counter(cn, out) + 1u64))
@@ -356,8 +357,8 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
                 1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
                 tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-                grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(
-                runner.ingress.bind_grants()), triggers: None, idle: None)
+                grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+                runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
             let ended = runner.operate_report(take config, take stopping, result.unwrap(
                 runner.status_root()), None, errors) ?=> Start
             Ok(ended)

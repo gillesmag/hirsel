@@ -593,20 +593,6 @@ pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock
         take token, config, n_session)
 }
 
-// `pair` bound by ingress's binding. Its unit bind mint serves only this
-// connection's Hello, so it stops once the pair is welcomed or refused.
-pub fn pair_ingress[H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock, random: Random,
-    head: Sender[runner.HeadInput], post: runner.PublisherPost, place: StaticFn[fn(
-    mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]], keys: List[Bytes],
-    take token: Option[Bytes], q: u64, n_session: u64) -> Result[(Conn, Task[Result[(),
-    std.wsock.Error]]), std.wsock.Error] waits {
-    let binds = runner.ingress.bind_task(tasks)
-    let paired = pair(tasks, n, c, random, runner.ingress.bound_wire(binds), head, post, place,
-        keys, take token, q, n_session)
-    runner.stop_grants(Some(take binds))
-    paired
-}
-
 // Cover retention needs one whole initial Batch of 1,954 rows. Its fixture
 // selects the frame bound explicitly, using the same listener and owner.
 pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock,

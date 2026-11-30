@@ -118,7 +118,7 @@ fn http_op_serve(take job: HttpOpListener) waits {
     // mint (http.md K-2, RUNNER-SPEC v2.69). Without the claim mint every keyed
     // request is 401 before its key is read.
     let given: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: Some(
-        ingress.bind_mint()), bind: Some(ingress.bind_mint()))
+        ingress_fixture.bind_mint()), bind: Some(ingress_fixture.bind_mint()))
     let binds = grant_task(tasks, (), take given)
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
     let (take generated_routes, take plans) = match take retired {

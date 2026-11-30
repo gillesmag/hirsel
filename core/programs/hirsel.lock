@@ -98,6 +98,12 @@ source = "member:replay_receive_laws"
 edges = ["dtls@1", "rtp@1", "sframe@1", "srtp@1", "std@1"]
 
 [[package]]
+id = "hirsel.ai/runner_fixtures@1"
+version = "1.0.0"
+source = "member:runner/fixtures"
+edges = ["runner@1", "std@1", "store@1"]
+
+[[package]]
 id = "hirsel.ai/shadow_log@1"
 version = "1.0.0"
 source = "member:shadow_log"
@@ -125,7 +131,7 @@ edges = ["platform@1", "std@1"]
 id = "hirsel.ai/store_crash@1"
 version = "1.0.0"
 source = "member:store-crash"
-edges = ["jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/runner_fixtures@1", "jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/tlog@1"
@@ -173,7 +179,7 @@ edges = ["quic@1", "std@1", "webtransport@1"]
 id = "hirsel.ai/wire@1"
 version = "1.0.0"
 source = "member:wire"
-edges = ["platform@1", "runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/runner_fixtures@1", "platform@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/xml@1"

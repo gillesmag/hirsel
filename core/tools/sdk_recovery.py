@@ -23,6 +23,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hirsel-sdk-recovery-') as tmp:
         work = Path(tmp)
         corpus = source_manifest(ROOT, 'runner', ['runner'], tests / 'client_recovery_place.hirsel')
+        corpus['packages'][-1]['sources'].append(
+            {'file': str(tests.parent / 'fixtures/ingress.hirsel'),
+             'modules': ['ingress_fixture'], 'signatures': False})
         package = place_fixture(work / 'fixture', corpus, 'runner@1/runner/recovery_main',
                                 [('replay', 'runner', 'recovery_replay')])
         executable = work / 'place'

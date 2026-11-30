@@ -31,8 +31,8 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
-        clock: clock, random: random, stop: stop, wire: Some(ingress.binding()), grants: Some(
-        ingress.bind_grants()), triggers: None, idle: None)
+        clock: clock, random: random, stop: stop, wire: Some(ingress_fixture.binding()),
+        grants: Some(ingress_fixture.bind_grants()), triggers: None, idle: None)
 }
 
 fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],

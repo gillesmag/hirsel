@@ -85,7 +85,16 @@ fn mint_bind(_seed: PlaceSeed, _h: PlaceTables, _i: ()) -> Result[PlaceGrant, Ca
 }
 
 fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    runner.ingress.caller((), supplied)
+    if list.len(supplied) != 16u64 {
+        return Error(Rejected)
+    }
+    let digest = std.sha256.hash(supplied)
+    let mut subject: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut subject, digest[i])
+    }
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None))
 }
 
 fn call_entries() -> runner.triggers.Entries {

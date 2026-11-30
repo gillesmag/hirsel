@@ -103,7 +103,12 @@ fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRef
     if credential == b"unavailable" {
         return Error(Unavailable)
     }
-    ingress.caller((), credential)
+    if credential == b"expired" {
+        let mut expired = ingress_fixture.caller((), b"h5-law-token-123")?
+        expired.expires_at_ms = Some(1000u64)
+        return Ok(take expired)
+    }
+    ingress_fixture.caller((), credential)
 }
 
 // The law's binding with the unit bind mint `running` serves.
@@ -225,7 +230,7 @@ fn http_law_raw(req: std.http.Request, _scratch: Region, mut resp: std.http.Resp
     let mut entries: List[Bytes] = list.with_capacity(1u64)
     list.push(mut entries, clone(state.writes))
     let handler_deadline = std.http.handler_deadline(req)
-    let binds = ingress.bind_task(state.tasks)
+    let binds = ingress_fixture.bind_task(state.tasks)
     let bound_http = bind_http(http_law_bind(binds), take credential, take entries, state.random,
         state.clock, state.tasks, handler_deadline, 65536u64, HTTP_LAW_ARG_MAX)
     stop_grants(Some(take binds))
@@ -281,7 +286,7 @@ fn http_law_serve(take job: HttpLawServer) waits {
     let listener = match take intake {
         Raw(take listener) => take listener,
         Managed(take http_front) => {
-            let binds = ingress.bind_task(tasks)
+            let binds = ingress_fixture.bind_task(tasks)
             let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
             let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
                 std.router.builder()
@@ -463,16 +468,21 @@ fn http_law_drive(take d: HttpLawDrive) waits {
         random: d.random, tasks: d.tasks)
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
-    let (take socket, take wire_task) = result.unwrap(http_law_socket(d, keys,
-        http_law_credential()))
-    match d.case {
-        RawParity => http_law_parity(d, addr, socket),
-        RawRefusals => http_law_refusals(d, addr, socket, keys),
-        GeneratedParity => http_law_lexical(d, addr, socket),
-        BindCodes => http_law_binding_codes(d, addr, keys),
+    if d.case == BindCodes {
+        // Each refusal case opens and closes its own socket.
+        http_law_binding_codes(d, addr, keys)
+    } else {
+        let (take socket, take wire_task) = result.unwrap(http_law_socket(d, keys,
+            http_law_credential()))
+        match d.case {
+            RawParity => http_law_parity(d, addr, socket),
+            RawRefusals => http_law_refusals(d, addr, socket, keys),
+            GeneratedParity => http_law_lexical(d, addr, socket),
+            BindCodes => (),
+        }
+        let _ = wire_client.close(take socket)
+        let _ = std.task.cancel_join(take wire_task)
     }
-    let _ = wire_client.close(take socket)
-    let _ = std.task.cancel_join(take wire_task)
     let _ = std.task.cancel_join(take server)
     let _ = std.task.cancel_join(take relay_task)
 }
@@ -487,7 +497,7 @@ fn http_law_keys(reg: Registry[(), HttpLawHandles]) -> List[Bytes] {
 
 fn http_law_socket(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes) -> Result[(
     wire_client.Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
-    let binds = ingress.bind_task(d.tasks)
+    let binds = ingress_fixture.bind_task(d.tasks)
     let paired = wire_client.pair(d.tasks, d.net, d.clock, d.random, http_law_bind(binds), d.head,
         d.publisher_out, code.describe(http_law_place), keys, Some(take credential), 2u64,
         4194304u64)
@@ -581,6 +591,7 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
     let refusals =[
         (b"unavailable", 1013u16, 503u16, Some(5u64)),
         (b"rejected", 1008u16, 401u16, (None : Option[u64])),
+        (b"expired", 1008u16, 401u16, (None : Option[u64])),
     ]
     for (credential, close_code, status, retry_after) in refusals {
         match http_law_socket(d, keys, std.http.copy_bytes(credential)) {
@@ -771,6 +782,18 @@ fn test_l10j(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits 
     http_law_run(c, r, tasks, n, GeneratedParity)
 }
 
+fn http_anonymous_callers(c: Clock, r: Random, tasks: Tasks) -> bool waits {
+    let unbound: Option[BindGrant[()]] = None
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)
+    let a = result.unwrap(bind_http(unbound, Some(b"rejected"), list.new(), r, c, tasks, deadline,
+        65536u64, HTTP_LAW_ARG_MAX))
+    let b = result.unwrap(bind_http(unbound, Some(b"rejected"), list.new(), r, c, tasks, deadline,
+        65536u64, HTTP_LAW_ARG_MAX))
+    a.caller.issuer == 1u8 && b.caller.issuer == 1u8 && list.len(a.caller.subject) == 16u64 &&
+        list.len(b.caller.subject) == 16u64 && a.caller.subject != b.caller.subject &&
+        a.expires_at_ms == None && b.expires_at_ms == None
+}
+
 pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
     runner_calls.law_granted_copied(c, r, tasks, n) && runner_calls.law_bind_granted(c, r, tasks,
         n) && match http_law_run(c, r, tasks, n, BindCodes) {
@@ -780,11 +803,9 @@ pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
 }
 
 @test
-fn test_j2_binding(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    let (clock, take test_clock_hand) = provide.clock(0u64, 1000u64)
-    let passed = law_j2_binding(clock, r, tasks, n)
-    let _ = take test_clock_hand
-    if passed {
+fn test_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    if http_anonymous_callers(c, r, tasks) && runner_calls.law_anonymous_fresh(c, r, tasks, n) &&
+        law_j2_binding(c, r, tasks, n) {
         Ok(())
     } else {
         Error(())

@@ -20,7 +20,8 @@ PACKAGE = '''pkg_v1.Package(
     name: "local/sim_gate",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("fixture.hirsel", "main"), ("counter.hirsel", "counter")],
+    sources: [("fixture.hirsel", "main"), ("counter.hirsel", "counter"),
+              ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
@@ -67,6 +68,8 @@ def export(compiler, kit, output):
             (app / "hirsel.hcfg").write_text(PACKAGE.replace('name: "local/sim_gate"', f'name: "local/{package_name}"'))
             (app / "fixture.hirsel").write_text(source)
             shutil.copyfile(HERE / "counter.hirsel", app / "counter.hirsel")
+            shutil.copyfile(ROOT / "core/programs/runner/fixtures/ingress.hirsel",
+                            app / "ingress_fixture.hirsel")
             subprocess.run(
                 [compiler, "sdk", "swift", app, "--libraries", libraries,
                  "--store", work / "compiler-store", '--set', 'build.root_limit=1073741824',

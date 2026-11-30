@@ -305,7 +305,7 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
         clock: c), holding)
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let post = runner.post(mail)
-    let credential = ingress.credential(r)
+    let credential = ingress_fixture.credential(r)
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())))
     let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,

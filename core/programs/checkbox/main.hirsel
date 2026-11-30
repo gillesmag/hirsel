@@ -160,18 +160,43 @@ const STOP_GRACE_MS: u64 = 5000u64
 
 // runner.operate owns the place from store open to store close; a SIGINT or SIGTERM closes
 // `stop` (runner.main), which drains and closes the store.
+// This domain and issuer keep existing Checkbox caller-scoped replies reachable.
+fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+    if list.len(supplied) != 16u64 {
+        return Error(Rejected)
+    }
+    let tag = string.as_bytes("hirsel.example.credential.v1")
+    let mut hash = std.sha256.start()
+    std.sha256.add(mut hash, tag, 0u64, list.len(tag))
+    std.sha256.add(mut hash, supplied, 0u64, list.len(supplied))
+    let digest = std.sha256.finish(hash)
+    let mut subject: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut subject, digest[i])
+    }
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None))
+}
+
+fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Capacity] {
+    Ok(())
+}
+
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection, listen: Addr, take proxies: List[std.net.Prefix],
     take origin: std.http_origin.OriginPolicy) -> runner.PlaceConfig[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64, take origin)
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
+    let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
     runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: session, max_sessions: runner.WIRE_OWNER_LIMIT,
         proxies: take proxies, publisher_bytes: Some(67108864u64), listen: Tcp(listen), net: n,
         tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: STOP_GRACE_MS), wire: Some(runner.ingress.binding()), grants: Some(
-        runner.ingress.bind_grants()), triggers: None, idle: None)
+        grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(checkbox_caller), 4096u64,
+        65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
+        bind))), triggers: None, idle: None)
 }
 
 fn start(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,

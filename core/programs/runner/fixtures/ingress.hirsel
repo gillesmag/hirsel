@@ -1,4 +1,4 @@
-// Binding used explicitly by the checkbox application and the wire fixtures.
+// Fixed credential policy used by the Runner and wire test fixtures.
 // The client supplies a random 16-byte credential and keeps it across reconnects.
 pub fn caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
@@ -57,9 +57,23 @@ pub fn credential(random: Random) -> Bytes {
 }
 
 // Source for the wire fixture's non-expiring credential.
-pub fn source(random: Random) -> credential.Credential {
+pub fn source(random: Random) -> runner.credential.Credential {
     let supplied = credential(random)
     Provider(fn() -> Option[Bytes] {
         Some(clone(supplied))
     })
+}
+
+// `pair` bound by ingress's binding. Its unit bind mint serves only this
+// connection's Hello, so it stops once the pair is welcomed or refused.
+pub fn pair[H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock, random: Random,
+    head: Sender[runner.HeadInput], post: runner.PublisherPost, place: StaticFn[fn(
+    mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]], keys: List[Bytes],
+    take token: Option[Bytes], q: u64, n_session: u64) -> Result[(runner.wire_client.Conn, Task[
+    Result[(), std.wsock.Error]]), std.wsock.Error] waits {
+    let binds = bind_task(tasks)
+    let paired = runner.wire_client.pair(tasks, n, c, random, bound_wire(binds), head, post, place,
+        keys, take token, q, n_session)
+    runner.stop_grants(Some(take binds))
+    paired
 }

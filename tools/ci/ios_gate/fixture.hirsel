@@ -89,7 +89,7 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
 }
 
 fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    runner.ingress.caller((), credential)
+    ingress_fixture.caller((), credential)
 }
 
 pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,

@@ -153,9 +153,9 @@ type Server: send {
 fn bind_test(random: Random, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if list.len(credential) == 0u64 {
         return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8,
-            subject: runner.ingress.credential(random)), expires_at_ms: None))
+            subject: runner_fixtures.ingress.credential(random)), expires_at_ms: None))
     }
-    runner.ingress.caller((), credential)
+    runner_fixtures.ingress.caller((), credential)
 }
 
 // The front's bind mint (RUNNER-SPEC v2.70): each bind gets the fixture's Random.
@@ -295,7 +295,7 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
     for _ in 0u64 .. 16u64 {
         list.push(mut token, 0u8)
     }
-    let given = result.unwrap(runner.ingress.caller((), token))
+    let given = result.unwrap(runner_fixtures.ingress.caller((), token))
     let birth = match args.get(a, 1u64) {
         Some(stamp) => result.unwrap(std.int.parse_uint(stamp, 10u32)),
         None => store.keyed_time(db),

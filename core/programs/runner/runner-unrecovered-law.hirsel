@@ -36,8 +36,8 @@ fn unrecovered_client(tasks: Tasks, address: Addr, clock: Clock, random: Random,
     client.Client waits {
     let wanted = result.unwrap(client.entry_keys(code.describe(unrecovered_place)))
     result.unwrap(client.client_at(tasks, net, clock, random, wanted, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", ingress.source(random), None,
-        5000u64))
+        std.http_origin.native_origin()), address, b"127.0.0.1", ingress_fixture.source(random),
+        None, 5000u64))
 }
 
 /// bug: A client that loses an unrecovered call's reply sends the call again, or reports an ordinary close, so the effect lands twice or the caller assumes it never ran.

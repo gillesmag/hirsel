@@ -95,7 +95,6 @@ pkg_v1.Package(
         ("promise.hirsel", "park"),
         ("schedule.hirsel", "schedule"),
         ("schedule-cron.hirsel", "schedule"),
-        ("ingress.hirsel", "ingress"),
         ("client.hirsel", "client"),
         ("client-events.hirsel", "client"),
         ("fixture.hirsel", "fixture"),
@@ -111,6 +110,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [
+            ("fixtures/ingress.hirsel", "ingress_fixture"),
             ("runner-http-trigger-law.hirsel", "runner"),
             ("runner-stream-route-law.hirsel", "runner"),
             ("tests/proof-entry.hirsel", "proof_entry"),

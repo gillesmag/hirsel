@@ -92,7 +92,7 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
     socket.max_frame = runner.wire_socket_frame_floor()
     let dialer = option.unwrap(local.dialer(held))
     let client = match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted,
-        Some(runner.ingress.credential(random)), socket) {
+        Some(local_test_credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("2890: the small place refused its session"),
     }

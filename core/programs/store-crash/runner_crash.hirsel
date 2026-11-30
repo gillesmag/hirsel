@@ -142,8 +142,8 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
             3145728u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks,
             clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
-            idle: None)
+            runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
+            triggers: None, idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
@@ -169,8 +169,8 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             schema), session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
             3145728u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks,
             clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
-            idle: None)
+            runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
+            triggers: None, idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
@@ -286,8 +286,8 @@ fn secret_client(take d: SecretClient) -> String waits {
         token: take token) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let pair = runner.wire_client.pair_ingress(tasks, n, c, r, head, post, code.describe(place),
-        keys, Some(take token), 1u64, 2097152u64)
+    let pair = runner_fixtures.ingress.pair(tasks, n, c, r, head, post, code.describe(place), keys,
+        Some(take token), 1u64, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Allocation(_)) => return "L31: client allocation refused",
@@ -541,7 +541,7 @@ fn accept(take seed: Accept) -> () waits {
     // within the fixture's frame limit.
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let pool = result.unwrap(std.wsock.pending(config.socket))
-    let binds = runner.ingress.bind_task(tasks)
+    let binds = runner_fixtures.ingress.bind_task(tasks)
     let mut owners: List[Task[Result[(), std.wsock.Error]]] = list.new()
     for _ in 0u64 .. sessions {
         let mut port: Bytes = list.with_capacity(2u64)
@@ -557,7 +557,7 @@ fn accept(take seed: Accept) -> () waits {
         let up = result.unwrap(std.wsock.server(take socket, take lease, peer.ip, list.new(),
             config.socket, c, host.mono_ns(c)))
         let no_grants: Option[runner.CallGrant[()]] = None
-        let crash_wire = runner.ingress.bound_wire(binds)
+        let crash_wire = runner_fixtures.ingress.bound_wire(binds)
         let bind_term = runner.bind_owner_bytes(crash_wire)
         let service = runner.wire_target_service(random, take crash_wire, take no_grants, head, c,
             tasks, config, "crash fixture")
@@ -621,7 +621,7 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
     let mut connections: List[runner.wire_client.Conn] = list.new()
     let credential = match take principal {
         Some(take given) => take given,
-        None => runner.ingress.credential(r)
+        None => runner_fixtures.ingress.credential(r)
     }
     for _ in 0u64 .. sessions {
         let mut keys: List[Bytes] = list.new()
@@ -807,8 +807,8 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
         listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c,
         random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-        runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
-        idle: None)
+        runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
+        triggers: None, idle: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
@@ -930,8 +930,8 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
         0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
-        lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner.ingress.binding()), grants: Some(
-        runner.ingress.bind_grants()), triggers: None, idle: None)
+        lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()),
+        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
     let allowance = deadline_disk_bytes(config)
     let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
         status), watch: take watch)
@@ -946,7 +946,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     }
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let credential = runner.ingress.credential(r)
+    let credential = runner_fixtures.ingress.credential(r)
     let connection = result.unwrap(runner.wire_client.connect(tasks, n, status_address(latest.read(
         status)), c, r, keys, Some(clone(credential)), client_config))
     remember(out, credential)
@@ -996,7 +996,7 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     let mut db = result.unwrap(store.open(tasks, d, c, r, existing))
     let data = result.unwrap(open_data(db))
     let named = option.unwrap(decode_fixture_token(option.unwrap(args.get(argv, 4u64))))
-    let given = result.unwrap(runner.ingress.caller((), named))
+    let given = result.unwrap(runner_fixtures.ingress.caller((), named))
     let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(
         t: store.keyed_time(db), n: 0u64))
     want(match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),

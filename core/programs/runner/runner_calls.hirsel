@@ -351,7 +351,7 @@ fn client_keys() -> List[Bytes] {
 }
 
 fn try_conn(d: Drive, q: u64, n_session: u64) -> Option[Conn] waits {
-    match wire_client.pair_ingress(d.tasks, d.net, d.clock, d.random, d.head, d.post, code.describe(
+    match ingress_fixture.pair(d.tasks, d.net, d.clock, d.random, d.head, d.post, code.describe(
         place), client_keys(), Some(clone(d.token)), q, n_session) {
         Ok((take cn, take h)) => Some(Socket(take cn, take h, d.birth)),
         Error(_) => None,
@@ -363,7 +363,7 @@ fn conn(d: Drive, q: u64) -> Conn waits {
 }
 
 fn conn_at(d: Drive, head: Sender[runner.HeadInput], q: u64) -> Conn waits {
-    let (take cn, take h) = paired(wire_client.pair_ingress(d.tasks, d.net, d.clock, d.random, head,
+    let (take cn, take h) = paired(ingress_fixture.pair(d.tasks, d.net, d.clock, d.random, head,
         d.post, code.describe(place), client_keys(), Some(clone(d.token)), q, 2097152u64))
     Socket(take cn, take h, d.birth)
 }
@@ -481,7 +481,7 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
     }
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let credential = ingress.credential(r)
+    let credential = ingress_fixture.credential(r)
     list.append(mut token, credential)
     let mut forwarding: Option[Task[()]] = None
     let (to_head, grouped_ack) = if grouped != 0u64 {

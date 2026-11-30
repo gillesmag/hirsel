@@ -1,3 +1,30 @@
+fn directory_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BoundCaller,
+    runner.BindRefusal] {
+    if list.len(supplied) != 16u64 {
+        return Error(Rejected)
+    }
+    let digest = std.sha256.hash(supplied)
+    let mut subject: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut subject, digest[i])
+    }
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None))
+}
+
+fn directory_test_bind_mint(_seed: (), _handles: lease_directory.DirectoryHandles[u64],
+    _input: ()) -> Result[(), Capacity] {
+    Ok(())
+}
+
+fn directory_test_source(random: Random) -> runner.credential.Credential {
+    let mut supplied: Bytes = list.with_capacity(16u64)
+    host.random(random, mut supplied)
+    Provider(fn() -> Option[Bytes] {
+        Some(clone(supplied))
+    })
+}
+
 type DirectoryPlace = runner.PlaceConfig[(), lease_directory.DirectoryHandles[u64], ()]
 
 type DirectoryServer: send {
@@ -23,6 +50,8 @@ fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, t
     net: Net) -> ServingDirectory waits {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304
+    let bind = runner.Mint(seed: (), mint: directory_test_bind_mint, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576)
     if let Directory = runner.backing_kind(backing) {
@@ -35,9 +64,9 @@ fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, t
         n_place: 1048576, on_migrate: None, schema: code.describe(directory.directory_u64_schema),
         session: wire, max_sessions: 4, proxies: list.new(), publisher_bytes: Some(1048576),
         listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, stop: runner.Stop(lag_ms: 0, grace_ms: 1000), wire: Some(
-        runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
-        idle: None)
+        random: random, stop: runner.Stop(lag_ms: 0, grace_ms: 1000), wire: Some(runner.wire(
+        code.describe(directory_test_caller), 4096u64, 65536u64)), grants: Some(runner.Grants(
+        attempt: None, call: None, claim: None, bind: Some(bind))), triggers: None, idle: None)
     let (stop, stopped): (Sender[()], Receiver[()]) = channel.new(1)
     let (handoff, hand): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1)
@@ -75,7 +104,7 @@ fn directory_connect(tasks: Tasks, address: Addr, clock: Clock, random: Random, 
         directory.register_u64_directory_place)))
     result.unwrap(runner.client.client_at(tasks, net, clock, random, keys, std.wsock.defaults(
         std.http_origin.native_origin()), address, string.as_bytes("127.0.0.1"),
-        runner.ingress.source(random), None, 5000u64))
+        directory_test_source(random), None, 5000u64))
 }
 
 fn directory_claim_request(key: u64, node: u64, term: u64, clock: Clock) ->

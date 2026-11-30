@@ -76,7 +76,8 @@ fn drive_input(take head: Sender[runner.HeadInput], take post: runner.PublisherP
     random: Random, tasks: Tasks, net: Net, out: Stdout, err: Stderr, seed: u64, mix: Mix) ->
     Drive {
     let d = Drive(head: take head, post: take post, clock: clock, tasks: tasks, net: net,
-        random: random, token: ingress.credential(random), out: out, err: err, seed: seed, mix: mix)
+        random: random, token: ingress_fixture.credential(random), out: out, err: err, seed: seed,
+        mix: mix)
     take d
 }
 
@@ -93,7 +94,7 @@ fn connect(d: Drive, id: u64) -> Conn waits {
 }
 
 fn connect_in(d: Drive, id: u64, q: u64) -> Conn waits {
-    let (take wire, take session) = result.unwrap(wire_client.pair_ingress(d.tasks, d.net, d.clock,
+    let (take wire, take session) = result.unwrap(ingress_fixture.pair(d.tasks, d.net, d.clock,
         d.random, d.head, d.post, code.describe(place), keys(), Some(clone(d.token)), q,
         2097152u64))
     Conn(id: id, clock: d.clock, out: d.out, wire: take wire, task: take session)

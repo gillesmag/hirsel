@@ -30,6 +30,7 @@ pkg_v1.Workspace(
         "rtp",
         "rtp_jitter",
         "runner",
+        "runner/fixtures",
         "search",
         "sframe",
         "shadow_log",

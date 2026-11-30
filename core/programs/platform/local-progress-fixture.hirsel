@@ -15,7 +15,7 @@ fn progress_mint(p: Progress, _handles: Hd, _arg: ()) -> Result[Progress, Capaci
 
 fn progress_binding(_p: Progress, credential: Bytes) -> Result[runner.BoundCaller,
     runner.BindRefusal] {
-    runner.ingress.caller((), credential)
+    local_test_caller((), credential)
 }
 
 fn pass_token(p: Progress, _caller: runner.Caller, take _arg: u64) -> Result[u64, Capacity] waits {
@@ -89,7 +89,7 @@ fn call_progress(take job: ProgressCall) -> () waits {
         tasks: tasks, events: take events) = take job
     let dial = option.unwrap(local.dialer(lease))
     let made = runner.fixture.client_dial(tasks, dial, clock, r, keys, local_wire().socket, Some(
-        runner.ingress.credential(r)), None)
+        local_test_credential(r)), None)
     let Ok(take client) = take made else {
         let _ = conn.send(events, CallFailed("dial"))
         return

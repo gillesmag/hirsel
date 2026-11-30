@@ -252,7 +252,7 @@ fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: S
     let mut settings = room_law_settings(clock, random, tasks, net, true)
     settings.place = code.describe(room_sdk_entries)
     settings.wire = Some(wire(code.describe(sdk_bind), 4096u64, DEFAULT_STEPS))
-    settings.grants = Some(ingress.bind_grants())
+    settings.grants = Some(ingress_fixture.bind_grants())
     let running = result.unwrap(fixture.start(take settings, 5000u64))
     let mut dial = client_dial(tasks, net, clock, random, running)
     let address = dial.address

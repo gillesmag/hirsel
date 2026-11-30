@@ -16,7 +16,7 @@ fn expiring_caller(_seed: (), credential: Bytes) -> Result[runner.BoundCaller, r
 
 fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
     std.wsock.Error] waits {
-    let binds = runner.ingress.bind_task(d.tasks)
+    let binds = ingress_fixture.bind_task(d.tasks)
     let binding = runner.grant_binds_of(binds, runner.wire(code.describe(expiring_caller), 4096u64,
         65536u64))
     let mut credential: Bytes = list.new()
@@ -144,7 +144,7 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
         store.default_settings())))
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let credential = ingress.credential(r)
+    let credential = ingress_fixture.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
         random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)

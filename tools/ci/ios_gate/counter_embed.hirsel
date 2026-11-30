@@ -39,8 +39,8 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             clock: clock,
             random: random,
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            wire: Some(runner.ingress.binding()),
-            grants: Some(runner.ingress.bind_grants()),
+            wire: Some(ingress_fixture.binding()),
+            grants: Some(ingress_fixture.bind_grants()),
             triggers: None,
             idle: None,
         )

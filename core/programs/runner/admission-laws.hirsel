@@ -1039,7 +1039,7 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
 
 fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId) -> Result[(),
     ConnectRefusal] {
-    let valid = result.unwrap(ingress.caller((), http_law_credential()))
+    let valid = result.unwrap(ingress_fixture.caller((), http_law_credential()))
     if who != valid.caller {
         return Error(Denied)
     }
@@ -1073,7 +1073,7 @@ type StormFront: send {
 fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeInput])) waits {
     let (take front, take intake, take to, take inbox) = take job
     let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-    let binds = ingress.bind_task(front.tasks)
+    let binds = ingress_fixture.bind_task(front.tasks)
     let config = storm_wire_config()
     let term = intake_owner_bytes(intake) + 65536u64
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
@@ -1102,7 +1102,7 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
     let (endpoint, take relaying) = result.unwrap(start_relay(reg, front.head, front.publisher,
         front.clock, front.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
         arg_max: HTTP_LAW_ARG_MAX)))
-    let binds = ingress.bind_task(front.tasks)
+    let binds = ingress_fixture.bind_task(front.tasks)
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
     let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
     let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)

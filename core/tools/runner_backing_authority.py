@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the installed Runner's backing constructors and a Disk-only Place."""
+"""Audit the installed Runner's backing constructors, binding API and a Disk-only Place."""
 import json
 import os
 from pathlib import Path
@@ -20,6 +20,27 @@ BACKINGS = {
     'bucket_backing': BUCKET,
     'streamed_bucket_backing': BUCKET,
 }
+
+
+
+def check_binding_interface(interface):
+    leaked = set()
+    for module in interface['modules']:
+        for item in module['items']:
+            if item['name'] == 'pair_ingress' or module['path'] in [['ingress'], ['ingress_fixture']]:
+                leaked.add(item['definition'])
+            if item['kind'] != 'function':
+                continue
+            inputs, _, output = item['signature'].rpartition('->')
+            takes_policy = re.search(r'\b(Wire|BindGrant)\b', inputs) or (
+                'StaticFn' in inputs and re.search(r'\b(BoundCaller|LiveBinding|Caller)\b', inputs))
+            caller_result = re.match(
+                r'\s*(?:Result\[)?(?:[\w@./]+[./])?(?:BoundCaller|LiveBinding|Caller)\b', output)
+            binds_credential = re.search(r'\bBytes\b', inputs) and caller_result
+            builds_binding = re.search(r'\b(Wire|BindGrant)\b', output)
+            if (binds_credential or builds_binding) and not takes_policy:
+                leaked.add(item['definition'])
+    assert not leaked, f"Runner exports a fixed caller binding: {sorted(leaked)}"
 
 
 def audit(work):
@@ -55,6 +76,7 @@ def audit(work):
     subprocess.run([hirsel, 'lock', '.'], cwd=work, check=True)
     interface = json.loads(subprocess.check_output(
         [hirsel, 'inspect', 'runner', '--interface', '--json', '--frozen'], cwd=probe))
+    check_binding_interface(interface)
     constructors = {item['name'] for module in interface['modules'] for item in module['items']
                     if item['kind'] == 'function' and '->' in item['signature']
                     and re.search(r'\bBacking\b', item['signature'].rsplit('->', 1)[1])}
@@ -62,6 +84,7 @@ def audit(work):
 
     report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=work))
     cards = {p['id']: p['card']['reached'] for p in report['packages']}
+    assert cards.keys().isdisjoint({'hirsel.ai/runner_fixtures@1', 'hirsel.ai/checkbox@1'}), cards.keys()
     for package, expected in [('local/probe@1', {f'probe/{k}': v for k, v in BACKINGS.items()}),
                               ('local/place_density@1', {'main/main': DISK_PLACE})]:
         reached = cards[package]

@@ -132,12 +132,12 @@ fn unit_call(seed: (), unused_handles: Hd, _call: ()) -> Result[(), Capacity] {
 fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired: bool,
     call: bool) -> runner.PlaceConfig[(), Hd, ()] {
     let (wire, grants): (Option[runner.Wire[()]], Option[runner.Grants[(), Hd, ()]]) = if call {
-        (Some(ingress.binding()), Some(runner.Grants(attempt: None, call: Some(runner.CallMint(
-            mint: runner.Mint(seed: (), mint: unit_call, mint_bytes: 65536u64,
+        (Some(ingress_fixture.binding()), Some(runner.Grants(attempt: None, call: Some(
+            runner.CallMint(mint: runner.Mint(seed: (), mint: unit_call, mint_bytes: 65536u64,
             mint_steps: runner.DEFAULT_STEPS), entries: granted_list(code.describe(ping)))),
-            claim: None, bind: Some(ingress.bind_mint()))))
+            claim: None, bind: Some(ingress_fixture.bind_mint()))))
     } else if wired {
-        (Some(ingress.binding()), Some(ingress.bind_grants()))
+        (Some(ingress_fixture.binding()), Some(ingress_fixture.bind_grants()))
     } else {
         (None, None)
     }
@@ -161,7 +161,8 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
     let ping_entry = fixture.granted_entry(code.describe(ping))
     let with_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true,
         true), 5000u64))
-    let mut c = result.unwrap(fixture.client(with_wire, Some(ingress.credential(random)), 5000u64))
+    let mut c = result.unwrap(fixture.client(with_wire, Some(ingress_fixture.credential(random)),
+        5000u64))
     let put_reply = result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32))
     let put_durable = match put_reply.answer {
         Returned(Ok(at)) => at >= 1u64 && put_reply.version >= at,
@@ -288,7 +289,7 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
     bool waits {
     let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, true),
         5000u64))
-    let mut c = result.unwrap(fixture.client(f, Some(ingress.credential(random)), 5000u64))
+    let mut c = result.unwrap(fixture.client(f, Some(ingress_fixture.credential(random)), 5000u64))
     let put = fixture.transact_entry(code.describe(write))
     let first = committed_fixture(result.unwrap(fixture.call(mut c, put, 5u64, 2000u32)).answer)
     let computed = match result.unwrap(fixture.call(mut c, fixture.compute_entry(code.describe(
@@ -309,8 +310,8 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
     }
     let placed_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
     let mut d = result.unwrap(client.client_at(tasks, net, clock, random, placed_keys,
-        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1", ingress.source(
-        random), None, 5000u64))
+        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+        ingress_fixture.source(random), None, 5000u64))
     let stored = client.transact_entry(code.describe(write))
     let third = committed_client(result.unwrap(client.call(mut d, stored, 15u64, 2000u32)).answer)
     let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(
@@ -356,7 +357,7 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
         author: store.Caller(issuer: 0u8, subject: list.new())))
     settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: no_trigger_grant,
         mint_bytes: 0u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: Some(
-        ingress.bind_mint())))
+        ingress_fixture.bind_mint())))
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     if let Ok(Starting(Recovering)) = channel.receive(phases) {} else {
         fail("expected Recovering")
@@ -597,7 +598,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: readiness not withdrawn")
     }
     let connection = match wire_client.connect(tasks, net, address, clock, random, client_keys(),
-        Some(ingress.credential(random)), socket) {
+        Some(ingress_fixture.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
@@ -619,7 +620,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: idle place did not stop")
     }
     if let Ok(_) = wire_client.connect(tasks, net, address, clock, random, client_keys(), Some(
-        ingress.credential(random)), socket) {
+        ingress_fixture.credential(random)), socket) {
         fail("lag: accepted a connection after the drain")
     }
     let clipped = runner.Stop(lag_ms: 10000u64, grace_ms: 100u64)
@@ -641,7 +642,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     }
     host.sleep_until(clock, host.mono_ns(clock) + 100000000u64)
     if let Ok(_) = wire_client.connect(tasks, net, managed_address(latest.read(cut_status)), clock,
-        random, client_keys(), Some(ingress.credential(random)), socket) {
+        random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
         fail("lag: served a connection past the grace cut")
     }
     if let Ok(Ok(Forced(0u64))) = task.join(take cutting) {} else {
@@ -760,7 +761,7 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
         issuer: 0u8, subject: list.new())))
     settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: unit_grant,
         mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-        bind: Some(ingress.bind_mint())))
+        bind: Some(ingress_fixture.bind_mint())))
     let socket: std.wsock.Config = clone(settings.session.socket)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
@@ -778,7 +779,7 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     list.push(mut ping_keys, clone(k_schedule))
     list.push(mut ping_keys, clone(k_outcome))
     let client = match wire_client.connect(tasks, net, managed_address(latest.read(status)), clock,
-        random, ping_keys, Some(ingress.credential(random)), socket) {
+        random, ping_keys, Some(ingress_fixture.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("stop: connection refused"),
     }

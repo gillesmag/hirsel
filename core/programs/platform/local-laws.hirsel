@@ -1,3 +1,40 @@
+fn local_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BoundCaller,
+    runner.BindRefusal] {
+    if list.len(supplied) != 16u64 {
+        return Error(Rejected)
+    }
+    let digest = std.sha256.hash(supplied)
+    let mut subject: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut subject, digest[i])
+    }
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None))
+}
+
+fn local_test_bind_unit(_seed: (), _handles: Hd, _input: ()) -> Result[(), Capacity] {
+    Ok(())
+}
+
+fn local_test_wire() -> runner.Wire[()] {
+    runner.wire(code.describe(local_test_caller), 4096u64, 65536u64)
+}
+
+fn local_test_bind_mint() -> runner.Mint[(), Hd, (), ()] {
+    runner.Mint(seed: (), mint: local_test_bind_unit, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
+}
+
+fn local_test_bind_grants() -> runner.Grants[(), Hd, ()] {
+    runner.Grants(attempt: None, call: None, claim: None, bind: Some(local_test_bind_mint()))
+}
+
+fn local_test_credential(random: Random) -> Bytes {
+    let mut supplied: Bytes = list.with_capacity(16u64)
+    host.random(random, mut supplied)
+    take supplied
+}
+
 // In-process host laws (RUNNER-SPEC §14.9, ported from the directory's PD1 to PD4). Each
 // creates one session, `A`, over a disk store, so a second live child of it cannot open the
 // store: it is refused `Held`.
@@ -15,8 +52,8 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
         schema: schema_fn, session: local_wire(), max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
         net: supplied.net, tasks: supplied.tasks, clock: supplied.clock, random: supplied.random,
-        stop: stop, wire: Some(runner.ingress.binding()), grants: Some(
-        runner.ingress.bind_grants()), triggers: None, idle: None)
+        stop: stop, wire: Some(local_test_wire()), grants: Some(local_test_bind_grants()),
+        triggers: None, idle: None)
 }
 
 // A place that stops at once.
@@ -487,7 +524,7 @@ fn keeping_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(),
         issuer: 0u8, subject: list.new())))
     config.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: unit_grant,
         mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-        bind: Some(runner.ingress.bind_mint())))
+        bind: Some(local_test_bind_mint())))
     Ok(take config)
 }
 
@@ -504,7 +541,7 @@ fn connect_lease(l: local.Lease, tasks: Tasks, net: Net, clock: Clock, random: R
     Bytes]) -> runner.wire_client.Conn waits {
     let dialer = option.unwrap(local.dialer(l))
     match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted, Some(
-        runner.ingress.credential(random)), local_wire().socket) {
+        local_test_credential(random)), local_wire().socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("local: connection refused"),
     }
@@ -593,7 +630,7 @@ pub fn law_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Ta
         Error(_) => fail("local: second route refused")
     }
     let refused = match runner.wire_client.connect_dial(tasks, take stale, clock, random, wanted,
-        Some(runner.ingress.credential(random)), local_wire().socket) {
+        Some(local_test_credential(random)), local_wire().socket) {
         Ok(take reached) => {
             let _ = runner.wire_client.close(take reached)
             false

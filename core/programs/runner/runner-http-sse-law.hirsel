@@ -277,7 +277,7 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
     let SseLawServer(front: take http_front, place, publisher: take pub_to, clock, random, tasks,
         frame_limit, config: take cfg, stop: take stop) = take job
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
-    let binds = ingress.bind_task(tasks)
+    let binds = ingress_fixture.bind_task(tasks)
     let mut builder: std.router.Builder[HttpConnection[(), SseLawTables]] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/head-override", std.router.Route(
         handler: sse_law_override, body_max: None, upgrade_bytes: None, stream_bytes: Some(

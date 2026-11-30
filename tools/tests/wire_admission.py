@@ -860,7 +860,7 @@ def cli_dev_restores_subscription():
     name: "local/board",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("main.hirsel", "main")],
+    sources: [("main.hirsel", "main"), ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
@@ -888,6 +888,8 @@ def cli_dev_restores_subscription():
             (programs / package).symlink_to(work / package, target_is_directory=True)
         source = server / 'main.hirsel'
         shutil.copyfile(root / 'core/programs/wire/dev.hirsel', source)
+        shutil.copyfile(root / 'core/programs/runner/fixtures/ingress.hirsel',
+                        server / 'ingress_fixture.hirsel')
         command = [CLI['compiler'], 'dev', str(server), '--listen', '127.0.0.1:0',
                    '--libraries', str(libraries), '--source-core', '--source-std',
                    '--backend', 'cranelift', '--runtime', CLI['runtime']]

@@ -276,7 +276,7 @@ pub fn law_observe_early_then_late(out: Stdout, err: Stderr, c: Clock, tasks: Ta
     let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let d = Drive(out: out, err: err, head: take head, post: runner.post(mail), clock: c,
         tasks: tasks, net: n, random: r,
-        token: ingress.credential(r), accepted: None, birth: host.wall_ms(c))
+        token: ingress_fixture.credential(r), accepted: None, birth: host.wall_ms(c))
     let mut cn = conn(d, 1u64)
     ask(mut cn, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     ask(mut cn, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), 50000000u64)

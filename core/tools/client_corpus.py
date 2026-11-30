@@ -74,8 +74,11 @@ def generate(root, compiler, runtime, node=None, controls=()):
 def swift_bindings(root, compiler, runtime, work):
     tests = root / 'core/programs/runner/tests'
     fixture = inputs(root, package='runner', compiler=compiler)
-    fixture['packages'][-1]['sources'].append(
-        {'file': str(tests / 'client_corpus_swift_place.hirsel'), 'modules': ['runner'], 'signatures': False})
+    fixture['packages'][-1]['sources'].extend([
+        {'file': str(tests / 'client_corpus_swift_place.hirsel'), 'modules': ['runner'], 'signatures': False},
+        {'file': str(tests.parent / 'fixtures/ingress.hirsel'),
+         'modules': ['ingress_fixture'], 'signatures': False},
+    ])
     package = place_fixture(work / 'fixture', fixture, 'runner@1/runner/swift_corpus_main', [])
     executable = work / 'place'
     allowance = ['--set', 'place.n_place=1048576']
