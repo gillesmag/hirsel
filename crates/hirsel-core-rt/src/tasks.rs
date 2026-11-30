@@ -46,7 +46,7 @@ mod transfer;
 use frame::FrameRecord;
 #[cfg(test)]
 pub(crate) use frame::hirsel_core_frame_record;
-pub(crate) use frame::{finish_wait, held_network, held_send, hold_send};
+pub(crate) use frame::{NetHome, finish_wait, held_network, held_send, hold_send};
 use hirsel_rt_kernel::readiness::{
     Readies, Registered,
     quiescence::{Member, RunView},

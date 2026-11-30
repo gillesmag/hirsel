@@ -1,6 +1,6 @@
 //! Compiler-described homes and the operation that currently pins them.
 use super::{Operation, transfer::ZeroBlock, zero_block};
-use crate::{net::OwnedNet, units_lang::SendRec};
+use crate::units_lang::SendRec;
 use hirsel_rt_kernel::Context;
 use std::{marker::PhantomData, mem::MaybeUninit, ptr};
 
@@ -43,14 +43,20 @@ impl<T> Drop for Pinned<T> {
     }
 }
 
+/// The home of a parked network request. Its owner builds the request here
+/// and proves, where it defines the request, that it fits exactly and needs
+/// no drop.
+#[repr(C)]
+pub struct NetHome([u64; 39]);
+
 struct NetWait {
-    request: MaybeUninit<OwnedNet>,
+    request: MaybeUninit<NetHome>,
     operation: MaybeUninit<Operation>,
 }
 
 // The network provider owns the request between initialization and delivery.
 // Both its internal pointers and the scheduling operation borrow this allocation.
-const _: () = assert!(!std::mem::needs_drop::<OwnedNet>() && !std::mem::needs_drop::<Operation>());
+const _: () = assert!(!std::mem::needs_drop::<Operation>());
 
 enum Held {
     Send(Pinned<SendRec>),
@@ -143,7 +149,7 @@ pub(crate) unsafe fn held_send() -> *mut SendRec {
 
 /// # Safety
 /// A resumed network call owns its existing state. A fresh call has no held wait.
-pub(crate) unsafe fn held_network(context: &Context, fresh: bool) -> *mut OwnedNet {
+pub(crate) unsafe fn held_network(context: &Context, fresh: bool) -> *mut NetHome {
     unsafe {
         let frame = FrameRecord::current();
         if fresh {

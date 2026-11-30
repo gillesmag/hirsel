@@ -1,5 +1,13 @@
 //! Socket calls whose waiting state outlives the worker turn.
 use super::*;
+use crate::tasks::NetHome;
+
+// The task frame reserves exactly one owned request for a parked call.
+const _: () = assert!(
+    size_of::<OwnedNet>() == size_of::<NetHome>()
+        && align_of::<OwnedNet>() == align_of::<NetHome>()
+        && !std::mem::needs_drop::<OwnedNet>()
+);
 
 /// The returnable form of `owned_op`, for a wait the compiler proved is an
 /// owned boundary: every frame up to the task's root is represented in its
@@ -27,7 +35,7 @@ unsafe fn returnable_op(
     site: u64,
 ) -> Outcome {
     unsafe {
-        let this: *mut OwnedNet = crate::tasks::held_network(&*context, *word == 0);
+        let this: *mut OwnedNet = crate::tasks::held_network(&*context, *word == 0).cast();
         let outcome = if *word == 0 {
             if let Err(outcome) = OwnedNet::init(
                 this,
