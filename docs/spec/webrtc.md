@@ -971,6 +971,8 @@ not drain already queued work. Withdrawal of authority requires `revoke`.
 
 The sans-IO adapter translates between router calls and events and the application's
 typed `runner.room` messages. The service itself holds one `Join` membership per room.
+The application's admission view grants each client `Join` or `Spoke`. The adapter
+seats both alike.
 
 ```hirsel signatures webrtc_sfu/signal
 pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64) | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
@@ -1026,7 +1028,18 @@ A reused ID is above its fence. Signals identify peers
 by their stamped room numbers. A sender cannot select another seat. The adapter
 unicasts offer, answer, candidate, glare and layers. Only the receiving peer learns
 its ICE password. `Published`, `Unpublished`, `Speakers` and `Fenced` are room
-messages. Watch and Join members may unicast. Only Join members may send to the room.
+messages from the service. A `Join` or `Spoke` client signals the service with a
+unicast. A `Spoke` client may also send to the room, which reaches only `Join`
+members. A `Join` client's room send reaches every member, so it must unicast. A
+`Watch` member has no peer number and sends nothing. The adapter never seats it, and
+it receives the service's room messages only.
+
+A `Spoke` client is told only `Join` members. It learns another client's peer number
+from `Published`, `Speakers` and `Fenced`, and gets no Caller for it. An application
+that shows publisher identity to `Spoke` clients carries it in its own message or in
+the service's state. A room for many viewers gives the service's seats to
+`RoomBounds.peers` and the viewers' to `RoomBounds.spokes`, so a waiting viewer never
+holds the seat a reconnecting service needs.
 
 ### Joining, subscribing and replying
 
