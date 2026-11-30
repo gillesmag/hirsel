@@ -22,7 +22,10 @@ pub struct SchedulerWake {
     /// parked while the count was still one. Through the pool's seam, so the
     /// pool checker schedules that drop against the waiter's park.
     outside: crate::unit::atomics::AtomicU32,
-    queue: Mutex<Option<Box<posted::ProviderQueue>>>,
+    /// Null until a provider token, an outside job or a thread waiter opens
+    /// it. Read and replaced only under this port's Place lock (posted.rs).
+    /// Its low bits name the kind of the allocation this wake's port begins.
+    queue: std::sync::atomic::AtomicPtr<posted::ProviderQueue>,
     unit: std::sync::atomic::AtomicU64,
     /// One strong count of a scheduler's run, or null.
     run: std::sync::atomic::AtomicPtr<RunView>,
@@ -77,9 +80,23 @@ impl SchedulerWake {
         let run = run.map_or(std::ptr::null(), Arc::into_raw);
         wake.run = std::sync::atomic::AtomicPtr::new(run.cast_mut());
         if unit == crate::unit::UnitKey::NONE {
-            wake.queue = Mutex::new(Some(posted::ProviderQueue::for_thread()));
+            wake.queue = std::sync::atomic::AtomicPtr::new(Box::into_raw(
+                posted::ProviderQueue::for_thread(),
+            ));
         }
         wake
+    }
+
+    /// The allocation kind, fixed before the port is shared.
+    pub(crate) fn of_kind(mut self, kind: usize) -> Self {
+        debug_assert!(kind <= posted::KIND);
+        let queue = self.queue.get_mut();
+        *queue = queue.map_addr(|queue| queue | kind);
+        self
+    }
+
+    pub(crate) fn kind(&self) -> usize {
+        self.queue.load(Ordering::Relaxed).addr() & posted::KIND
     }
 
     pub(crate) fn unbound() -> Self {
@@ -89,7 +106,7 @@ impl SchedulerWake {
             port: crate::unit::atomics::AtomicBool::new(false),
             quiet: quiescence::Quiet::default(),
             outside: crate::unit::atomics::AtomicU32::new(0),
-            queue: Mutex::new(None),
+            queue: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             unit: std::sync::atomic::AtomicU64::new(crate::unit::UnitKey::NONE.0),
             run: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
         }
@@ -101,18 +118,16 @@ impl SchedulerWake {
                 .compare_exchange(UNBOUND, BINDING, Ordering::Acquire, Ordering::Relaxed);
         assert!(claimed.is_ok());
         if kind == SCHEDULER && unit == crate::unit::UnitKey::NONE {
-            *self.queue.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(posted::ProviderQueue::for_thread());
+            self.lock().install(posted::ProviderQueue::for_thread());
         }
         self.unit.store(unit.0, Ordering::Relaxed);
-        if self.run.load(Ordering::Relaxed).is_null() {
+        let published = self.run.load(Ordering::Relaxed);
+        if published.is_null() {
             let run = run.map_or(std::ptr::null(), Arc::into_raw);
             self.run.store(run.cast_mut(), Ordering::Relaxed);
         } else {
             // A pooled record published its view with its key.
-            debug_assert!(
-                run.is_some_and(|run| std::ptr::eq(&*run, self.run.load(Ordering::Relaxed)))
-            );
+            debug_assert!(run.is_some_and(|run| std::ptr::eq(&*run, published)));
         }
         self.bound.store(kind, Ordering::Release);
     }
@@ -312,6 +327,7 @@ impl Drop for SchedulerWake {
             // SAFETY: bind left this strong count with the wake.
             drop(unsafe { Arc::from_raw(view) });
         }
+        self.drop_queue();
     }
 }
 

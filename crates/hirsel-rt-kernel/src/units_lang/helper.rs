@@ -128,6 +128,7 @@ impl crate::unit::ledger::PooledPort<SchedulerHeader> for HelperSlot {
         > = crate::slot_pool::SlotPool::new();
         &SLOTS
     };
+    const KIND: usize = 2;
 
     fn allocated(_address: *const u8, _bytes: usize) {
         crate::backing_observation::observe!(allocate, _address, _bytes, TaskStorage);

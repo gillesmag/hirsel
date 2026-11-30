@@ -5,8 +5,48 @@ use std::{
     marker::PhantomData,
     ops::Deref,
     ptr::NonNull,
-    sync::atomic::{Ordering, fence},
+    sync::atomic::{AtomicPtr, Ordering, fence},
 };
+
+/// The record kinds whose allocation begins with a port. The wake holds the
+/// kind, so a stale pin selects its destructor without a word of its own.
+pub trait PortHeader: Send + Sync + 'static {
+    const KIND: usize;
+}
+
+impl PortHeader for () {
+    const KIND: usize = 0;
+}
+
+type Release = unsafe fn(NonNull<Port>);
+/// The destructor of each kind past the plain port, set by its allocations.
+static RELEASES: [AtomicPtr<()>; 7] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 7];
+
+fn releases(kind: usize, release: Release) {
+    RELEASES[kind - 1].store(release as *mut (), Ordering::Relaxed);
+}
+
+/// # Safety
+/// The caller held the final pin of this port's allocation.
+#[cold]
+#[inline(never)]
+unsafe fn release_last(port: NonNull<Port>) {
+    // SAFETY: the allocation is live until its destructor returns.
+    unsafe {
+        match port.as_ref().wake().kind() {
+            0 => release_boxed::<()>(port),
+            kind => {
+                let release = RELEASES[kind - 1].load(Ordering::Relaxed);
+                std::mem::transmute::<*mut (), Release>(release)(port)
+            }
+        }
+    }
+}
+
+unsafe fn release_boxed<H>(port: NonNull<Port>) {
+    // SAFETY: the constructor named this kind for its header.
+    drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });
+}
 
 #[repr(C)]
 struct Header<H> {
@@ -52,8 +92,8 @@ impl Drop for PortRef {
         if self.pins.fetch_sub(1, Ordering::Release) == 1 {
             fence(Ordering::Acquire);
             // SAFETY: this is the final pin on the allocation whose constructor
-            // installed this destructor. The allocation begins with Port.
-            unsafe { (self.release)(self.0) };
+            // named its kind. The allocation begins with Port.
+            unsafe { release_last(self.0) };
         }
     }
 }
@@ -85,19 +125,18 @@ impl<H> Clone for PortOwner<H> {
     }
 }
 
-impl<H: Send + Sync + 'static> PortOwner<H> {
+impl<H: PortHeader> PortOwner<H> {
     /// A pool job that has no language inbox.
     pub fn dormant(record: H) -> Self {
         Self::allocate(record, SchedulerWake::unbound())
     }
 
     pub(super) fn allocate(record: H, wake: SchedulerWake) -> Self {
-        unsafe fn release<H>(port: NonNull<Port>) {
-            // SAFETY: the constructor selected this destructor for its header.
-            drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });
+        if H::KIND != 0 {
+            releases(H::KIND, release_boxed::<H>);
         }
         let header = Box::new(Header {
-            port: Port::header(wake, release::<H>),
+            port: Port::header(wake.of_kind(H::KIND)),
             record,
         });
         Self {
@@ -105,7 +144,9 @@ impl<H: Send + Sync + 'static> PortOwner<H> {
             record: PhantomData,
         }
     }
+}
 
+impl<H> PortOwner<H> {
     pub fn port(&self) -> PortRef {
         self.port.clone()
     }
@@ -143,6 +184,7 @@ pub struct PortRecord<H, T> {
 /// complete slot until the last release, independently of directory ID reuse.
 pub trait PooledPort<H: 'static>: Send + Sync + Sized + 'static {
     const POOL: &'static crate::slot_pool::SlotPool<PortAllocation<H, Self>>;
+    const KIND: usize;
 
     fn allocated(_address: *const u8, _bytes: usize) {}
     fn released(_address: *const u8, _bytes: usize) {}
@@ -162,7 +204,8 @@ impl<H: Send + Sync + 'static, T: PooledPort<H>> PortRecord<H, T> {
         }
         Port::install_inbox_drop();
         let slot = T::POOL.reserve().cast::<PortAllocation<H, T>>();
-        let port = Port::header(SchedulerWake::unbound(), release::<H, T>);
+        releases(T::KIND, release::<H, T>);
+        let port = Port::header(SchedulerWake::unbound().of_kind(T::KIND));
         // SAFETY: the pool transferred this vacant slot; no pin exists yet.
         unsafe {
             slot.as_ptr().write(PortAllocation {

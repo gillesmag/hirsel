@@ -257,11 +257,10 @@ fn marker(p: *mut Arrival) -> bool {
 /// A unit's inbox: an intrusive stack of arrivals pushed with one
 /// compare-exchange each and taken whole with one swap.
 mod port_owner;
-pub use port_owner::{PooledPort, PortAllocation, PortOwner, PortRecord, PortRef};
+pub use port_owner::{PooledPort, PortAllocation, PortHeader, PortOwner, PortRecord, PortRef};
 
 pub struct Port {
     pins: std::sync::atomic::AtomicUsize,
-    release: unsafe fn(NonNull<Port>),
     head: AtomicPtr<Arrival>,
     fwd: AtomicPtr<Port>,
     /// The pool unit to wake when a publish replaces `WAITING`.
@@ -332,10 +331,9 @@ impl Port {
         PortOwner::allocate((), wake).into_port()
     }
 
-    fn header(wake: SchedulerWake, release: unsafe fn(NonNull<Port>)) -> Port {
+    fn header(wake: SchedulerWake) -> Port {
         Port {
             pins: std::sync::atomic::AtomicUsize::new(1),
-            release,
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
             wake,

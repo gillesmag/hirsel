@@ -280,6 +280,9 @@ pub fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
 // entry and exit are ordered by the state word and the queue locks.
 unsafe impl Sync for Unit {}
 unsafe impl Send for Unit {}
+impl crate::unit::ledger::PortHeader for Unit {
+    const KIND: usize = 1;
+}
 
 fn unit_ref(id: u32) -> Option<UnitPin> {
     POOL.get()?.units.get(id)
