@@ -753,7 +753,7 @@ fn unwrap_diagnostics() {
     ];
     let mut programs: Vec<_> = cases.into_iter().map(|(expr, want)| {
         (format!("{FIXTURE}\npub fn main() -> Result[(), Exit] {{\n    let _ = {expr}\n    Ok(())\n}}\n"),
-         "result.unwrap(take value)", want, false)
+         "result.unwrap(take value)", "Unwrap", want, false)
     }).collect();
     programs.push((
         r#"fn absent(take p: Served[DirOp]) waits {
@@ -772,6 +772,7 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
 "#
         .into(),
         r#"let _ = result.unwrap(std.dir.narrow(dir, "missing"))"#,
+        "Unwrap",
         "NotFound",
         true,
     ));
@@ -787,10 +788,31 @@ pub fn main() -> Result[(), Exit] {
 "#
         .into(),
         "result.unwrap(take value)",
+        "Unwrap",
         "Key([secret])",
         false,
     ));
-    for (source, raising, want, directory) in programs {
+    // FAIL-2 for core `assert`: the true assertion in `main` runs first and passes, so
+    // a dropped check succeeds, an inverted one fails at `main`'s line, and a site
+    // inside core names no line of this file.
+    programs.push((
+        r#"fn half(n: u64) -> u64 {
+    assert(n % 2 == 0)
+    n / 2
+}
+pub fn main() -> Result[(), Exit] {
+    assert(1u64 + 1 == 2)
+    let _ = half(3)
+    Ok(())
+}
+"#
+        .into(),
+        "assert(n % 2 == 0)",
+        "Fail",
+        "",
+        false,
+    ));
+    for (source, raising, cause, want, directory) in programs {
         let dir = tempfile::tempdir().unwrap();
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
@@ -817,8 +839,9 @@ pub fn main() -> Result[(), Exit] {
             hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
         let grants: &[u64] = if directory { &[0] } else { &[] };
         let report = eval::run(&module, function, grants, 1 << 20);
-        assert_eq!(report.outcome, Outcome::Failed(vec!["Unwrap".into()]));
-        assert_eq!(report.unwrap_details, [Some(want.into())]);
+        assert_eq!(report.outcome, Outcome::Failed(vec![cause.into()]));
+        let detail = (cause == "Unwrap").then(|| want.to_owned());
+        assert_eq!(report.unwrap_details, [detail]);
         let line = source
             .lines()
             .position(|line| line.trim() == raising)
@@ -834,7 +857,10 @@ pub fn main() -> Result[(), Exit] {
             let built = product.build(&entry, &options).unwrap();
             let output = Command::new(&built.executable).output().unwrap();
             assert_eq!(output.status.code(), Some(101), "{backend:?}: {output:?}");
-            let expected = format!("Unwrap at app@1/main.hirsel:{line}:{column}: {want}\n");
+            let expected = match cause {
+                "Unwrap" => format!("Unwrap at app@1/main.hirsel:{line}:{column}: {want}\n"),
+                _ => format!("Fail(\"assert\") at app@1/main.hirsel:{line}:{column}\n"),
+            };
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),
                 expected,

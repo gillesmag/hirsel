@@ -21,7 +21,7 @@ fn unknown() -> u64 { missing() }                       // refused: LANG-7, miss
 
 | module | file | rules |
 |---|---|---|
-| `core` (the prelude: every core type, `fail`, `drop`, `isolate`, `replace`, `clone`, `clone_in`, `build_in`, `build_stream_in`, `emit`, `finish`, `finish_trim`) | [core.hirsel](../../core/core/core.hirsel) | LANG-7, MEM-4, MEM-17, OWN-13, FAIL-2, FAIL-16 |
+| `core` (the prelude: every core type, `fail`, `assert`, `drop`, `isolate`, `replace`, `clone`, `clone_in`, `build_in`, `build_stream_in`, `emit`, `finish`, `finish_trim`) | [core.hirsel](../../core/core/core.hirsel) | LANG-7, MEM-4, MEM-17, OWN-13, FAIL-2, FAIL-16 |
 | `option`, `result` | [option](../../core/core/option.hirsel), [result](../../core/core/result.hirsel) | FAIL-2 |
 | `int`, `float`, `char` | [int](../../core/core/int.hirsel), [float](../../core/core/float.hirsel), [char](../../core/core/char.hirsel) | SEM-1 to SEM-3 |
 | `simd` | [simd](../../core/core/simd.hirsel) | SEM-11 |
@@ -182,6 +182,35 @@ operations it names; nothing else about them may be inferred from an implementat
 - **Unwrap.** `option.unwrap(take x)` returns the `Some` payload and fails with `Unwrap` on
   `None`. `result.unwrap(take x)` returns the `Ok` payload; on `Error(e)` it fails with
   `Unwrap`, and `e` is cleaned by the failure's cleanup as an ordinary owner.
+- **Assert.** `assert(cond: bool)` returns when `cond` is true and otherwise fails with
+  `Fail("assert")` at the call ([FAIL-2](failure.md#fail-2-causes)), whose site is the
+  assertion's own. The check is part of the program in every build
+  ([PROG-6](programs.md#prog-6-one-meaning)); the compiler may remove only a check it proves
+  true. It admits nothing and takes no step beyond the call's. The text is fixed: no message
+  and no expression text, since the site names the assertion. A computed message is
+  `fail(text)`, and a check on constants is `const _` ([LANG-20](language.md#lang-20-constants)).
+  Here `main`'s assertion holds and the one in `half` fails at its own call, not inside core:
+
+```hirsel run
+fn half(n: u64) -> u64 {
+  assert(n % 2 == 0)
+  n / 2
+}
+
+pub fn main() -> Result[(), Exit] {
+  assert(1u64 + 1 == 2)
+  let _ = half(3)
+  Ok(())
+}
+```
+
+Output:
+
+```text
+```
+
+Outcome: failure, primary cause `Fail("assert")` at 2:3.
+
 - **Allocation.** `list.new`, `string.new`, `map.new`, `list.with_capacity(0)` and an empty
   `span.builder` allocate nothing; `list.with_capacity(n)` admits exactly `n` elements and
   `span.with_capacity(r, n)` exactly `8 + n × size(T)`, rounded up to 8, its count header

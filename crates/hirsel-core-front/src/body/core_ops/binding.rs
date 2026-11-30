@@ -83,6 +83,7 @@ operations! {
     ("char", "from_u32", Lane::Numeric, "A", "core-check-index-912", false),
     ("char", "to_u32", Lane::Numeric, "A", "core-check-index-912", false),
     ("core", "fail", Lane::Language, "A", "core-check-895", false),
+    ("core", "assert", Lane::Value, "A", "tigerstyle-6219", false),
     ("core", "replace", Lane::Value, "A", "core-check-calls-910", false),
     ("core", "site_word", Lane::Value, "A", "property-corpus", false),
     ("core", "clone", Lane::Language, "A", "core-check-895", false),

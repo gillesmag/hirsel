@@ -421,6 +421,9 @@ pub type FloatError = NaN | OutOfRange
 
 pub fn fail(take msg: String) -> Never
 
+/// Returns when `cond` holds; otherwise fails with `Fail("assert")` at the call (FAIL-2).
+pub fn assert(cond: bool)
+
 /// Ends the owner here, including its implicit finalizer.
 pub fn drop[T](take x: T) {}
 

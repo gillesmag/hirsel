@@ -81,6 +81,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("rsa", "verify_pkcs1_sha256" | "verify_pss_sha256") => (0, 4),
         ("core", "replace") => (1, 2),
         ("core", "site_word") => (0, 1),
+        ("core", "assert") => (0, 1),
         ("option", "unwrap") => (1, 1),
         ("result", "unwrap") => (2, 1),
         _ => return None,
@@ -346,6 +347,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             match name {
                 "replace" => return Some(self.replace_value(types[0], vals[0], vals[1], n)),
                 "site_word" => return Some(vals[0]),
+                "assert" => return Some(self.assert_value(vals[0], n)),
                 _ => {}
             }
         }
@@ -706,5 +708,46 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             Rep::None => None,
         }
+    }
+
+    /// `assert(cond)`: a compare and a cold edge to `Fail("assert")`, raised at the
+    /// call, which FAIL-2 makes the nearest non-core caller's site.
+    fn assert_value(&mut self, cond: Option<ValueId>, n: NodeId) -> Option<ValueId> {
+        let cond = cond?;
+        if !self.live() {
+            return None;
+        }
+        let Some(string) = self.p.core_decl("String") else {
+            self.gap(n, "assert without the prelude's String is not built");
+            return None;
+        };
+        let string = self.t.mk(TyKind::Adt(string, vec![]));
+        let yes = self.new_block(&[]);
+        let no = self.new_block(&[]);
+        let ye = self.edge(yes, &[]);
+        let ne = self.edge(no, &[]);
+        self.b.edges[ne.index()].cold = true;
+        self.end(
+            Terminator::Branch {
+                condition: cond,
+                yes: ye,
+                no: ne,
+            },
+            Some(n),
+        );
+        self.start(no);
+        let id = self.place_row(string, "assert's text without a place is not built", n)?;
+        let text = self.static_string(b"assert", string, true, n)?;
+        let address = self.address(AddressBase::Value(text), &[], PlaceTy::Declared(id), n);
+        let cleanup = self.fail_to(n);
+        self.end(
+            Terminator::Raise {
+                cause: hirsel_core_ir::RaiseCause::Fail(address),
+                cleanup,
+            },
+            Some(n),
+        );
+        self.start(yes);
+        None
     }
 }
