@@ -1,8 +1,10 @@
 """L-A9 signed archive operations on three frozen Directory checkpoints.
 
 The source created a bytes table named rows, committed keys 1, 2 and 3 in
-separate transactions, and drained the archive after each checkpoint. Only
-the object bytes are supplied to the drill. There is no source Store.
+separate transactions, and drained the archive after each checkpoint.
+Capture with store.archive.hold_bytes = 65536 so each cut retains the
+preceding journal until the archiver copies its COMMIT. The drill runs
+with only the frozen objects and no source Store.
 """
 import json
 import os
@@ -17,7 +19,7 @@ from store_archive_server import ArchiveServer, KEYS
 
 
 FIXTURE = Path("tools/tests/fixtures/store-archive-format21.json")
-PARENT = "0db0f20fa5170bda447c0a0be23e6f6f"
+PARENT = "f9ed047faede2d2d253e58049ff75a3d"
 
 
 def drill(hirsel, server, work, release):
