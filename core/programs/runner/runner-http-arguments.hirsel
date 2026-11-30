@@ -193,7 +193,7 @@ fn http_query_fields(req: std.http.Request, args: Map[String, HttpArgument]) -> 
     let mut found: Map[String, List[String]] = map.new()
     while let Some((key, value, next)) = std.uri.next_pair(raw, at) {
         let mut name = string.new()
-        std.uri.decode_text(raw, key, mut name) ?=> |_| BadArgument(1u32)
+        std.uri.form_decode_text(raw, key, mut name) ?=> |_| BadArgument(1u32)
         let Some(field) = map.get(args, name) else {
             return Error(BadArgument(1u32))
         }
@@ -201,7 +201,7 @@ fn http_query_fields(req: std.http.Request, args: Map[String, HttpArgument]) -> 
             return Error(BadArgument(1u32))
         }
         let mut member = string.new()
-        std.uri.decode_text(raw, value, mut member) ?=> |_| BadArgument(1u32)
+        std.uri.form_decode_text(raw, value, mut member) ?=> |_| BadArgument(1u32)
         let mut values = match map.remove(mut found, name) {
             Some(take prior) => take prior,
             None => list.new(),

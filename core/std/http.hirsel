@@ -401,7 +401,7 @@ pub fn query_param(r: Request, name: String) -> Result[Option[String], QueryErro
     let mut found: Option[http1.Span] = None
     while let Some((key, value, next)) = uri.next_pair(raw, at) {
         string.truncate(mut decoded, 0)
-        uri.decode_text(raw, key, mut decoded) ?=> query_error
+        uri.form_decode_text(raw, key, mut decoded) ?=> query_error
         if decoded == name {
             if found != None {
                 return Error(Repeated)
@@ -414,7 +414,7 @@ pub fn query_param(r: Request, name: String) -> Result[Option[String], QueryErro
         return Ok(None)
     }
     string.truncate(mut decoded, 0)
-    uri.decode_text(raw, value, mut decoded) ?=> query_error
+    uri.form_decode_text(raw, value, mut decoded) ?=> query_error
     Ok(Some(take decoded))
 }
 

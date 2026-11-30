@@ -92,7 +92,7 @@ monotonic deadline used by the dispatcher.
 
 `query_param(request, name)` looks up a decoded name and returns an owned
 UTF-8 value. An absent name gives `Ok(None)`. A bare name or `name=` gives
-an empty string. It splits pairs before decoding, keeps `+` and `;` literal,
+an empty string. It splits pairs before decoding, decodes `+` as a space and keeps `;` literal,
 and returns `Repeated` for a second occurrence of the decoded name. It
 reports malformed escapes and invalid decoded text as `Escape` and `Utf8`.
 Values of unrelated parameters are skipped.

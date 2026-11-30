@@ -478,7 +478,7 @@ fn bad_utf8(raw: String, at: u64) -> bool {
     refused && out == "pre"
 }
 
-// U5. HTTP B-4, docs/spec/http.md, and RFC 3629 §4.
+// U5. RFC 3986 §2.1 and RFC 3629 §4.
 // Mutants: decode '+' as a space or report a bad continuation at its own offset.
 // expect: run decode_utf8() = true
 fn decode_utf8() -> bool {
@@ -537,8 +537,8 @@ fn query_row(text: String, expected: String) -> bool {
         }
         string.truncate(mut key_text, 0)
         string.truncate(mut value_text, 0)
-        result.unwrap(uri.decode_text(raw, key, mut key_text))
-        result.unwrap(uri.decode_text(raw, value, mut value_text))
+        result.unwrap(uri.form_decode_text(raw, key, mut key_text))
+        result.unwrap(uri.form_decode_text(raw, value, mut value_text))
         if key_text != want_key || value_text != want_value || next <= at {
             return false
         }
@@ -548,14 +548,13 @@ fn query_row(text: String, expected: String) -> bool {
     row == string.byte_len(expected)
 }
 
-// U6. Go src/net/url/url_test.go:1521-1604, with HTTP B-4 literal '+' and ';'.
-// Mutant: delegate to form parsing, losing literal plus signs or rejecting ';'.
+// U6. Go src/net/url/url_test.go:1521-1604, with HTTP B-4's literal ';'.
+// Mutant: skip form decoding or reject ';'.
 // expect: run go_query_pairs() = true
 fn go_query_pairs() -> bool {
     query_row("?a=1", "a|1\n") && query_row("?a=1&b=2", "a|1\nb|2\n") && query_row(
-        "?a=1&a=2&a=banana", "a|1\na|2\na|banana\n") &&
-    // B-4 keeps the raw '+' in the decoded value.
-    query_row("?ascii=%3Ckey%3A+0x90%3E", "ascii|<key:+0x90>\n") &&
+        "?a=1&a=2&a=banana", "a|1\na|2\na|banana\n") && query_row("?ascii=%3Ckey%3A+0x90%3E",
+        "ascii|<key: 0x90>\n") &&
     // A literal ';' is data in the value.
     query_row("?a=1;b=2", "a|1;b=2\n") &&
     // A literal ';' is data in the key.
@@ -592,9 +591,8 @@ fn raw_query_spans() -> bool {
     let second = uri.next_pair(raw, 11)
     first == Some((span(2, 6), span(7, 10), 11u64)) && second == Some((span(12, 16), span(16, 16),
         16u64)) && uri.next_pair(raw, 16) == None && query_row("?a=1=2", "a|1=2\n") && query_row(
-        "?&&", "") && query_row("?&&a&&b=&=x&", "a|\nb|\n|x\n") &&
-    // B-4 leaves the literal '+' in this retired form-decoding row.
-    query_row("?q=%E2%98%BA+%2B%00", "q|☺++\0\n")
+        "?&&", "") && query_row("?&&a&&b=&=x&", "a|\nb|\n|x\n") && query_row("?q=%E2%98%BA+%2B%00",
+        "q|☺ +\0\n")
 }
 
 fn ip6(text: String, expected: String) -> bool {
@@ -704,18 +702,18 @@ fn raw_query_byte_contract() -> bool {
         return false
     }
     let mut key_text = string.new()
-    result.unwrap(uri.decode_text(raw, key, mut key_text))
+    result.unwrap(uri.form_decode_text(raw, key, mut key_text))
     let mut out = string.from("pre")
-    let escaped = match uri.decode_text(raw, value, mut out) {
+    let escaped = match uri.form_decode_text(raw, value, mut out) {
         Error(NotUtf8(5)) => true,
         _ => false,
     }
     let Some((_, literal, _)) = uri.next_pair(raw, after) else {
         return false
     }
-    let invalid_literal = match uri.decode_text(raw, literal, mut out) {
+    let invalid_literal = match uri.form_decode_text(raw, literal, mut out) {
         Error(NotUtf8(11)) => true,
         _ => false,
     }
-    key_text == "a+b" && escaped && invalid_literal && out == "pre"
+    key_text == "a b" && escaped && invalid_literal && out == "pre"
 }

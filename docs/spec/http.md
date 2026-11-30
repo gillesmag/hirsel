@@ -845,7 +845,7 @@ via a validator. A gone alias can check only the encoded keys.
 | 7-9 | i8, i16, i32 | a number matching `-?(0\|[1-9][0-9]*)`, in range, with no `-0` | the same |
 | 10 | i64 | a **string** of canonical decimal | canonical decimal |
 | 11, 12 | f32, f64 | below | refused at bind |
-| 13 | String | a string. `\u` escapes decode; a lone surrogate gives 400. The output escapes `"`, `\` and U+0000-U+001F as `\u00XX`, and nothing else | percent-decoded; it must be UTF-8 |
+| 13 | String | a string. `\u` escapes decode; a lone surrogate gives 400. The output escapes `"`, `\` and U+0000-U+001F as `\u00XX`, and nothing else | path: percent-decoded; query: form-decoded (`+` is a space, then percent-decoding). Must be UTF-8 |
 | 14 | `List[u8]` (Bytes) | a string in RFC 4648 §4 base64 with padding; non-canonical padding bits give 400 | refused |
 | 14 | `List[E]` | an array, in order. An E with LEAST 0 is refused at bind | query only, below |
 | 15 | `Map[K, V]`, any K | an array of `[k, v]` pairs in insertion order. A pair is a 2-element array; a duplicate key gives 400. An entry (key plus value) with LEAST 0 is refused at bind, the codec's minimum-size rule | refused |
@@ -857,6 +857,10 @@ via a validator. A gone alias can check only the encoded keys.
 | 19 | via | the form of the type it is written as | that type's form |
 | 20 | Never | no JSON value is accepted | refused |
 
+A query is application/x-www-form-urlencoded (WHATWG URL §5): pairs split on `&` and at the
+first `=`, `+` decodes to a space, then percent escapes decode. Path segments are RFC 3986:
+`+` is literal.
+
 Nullability follows nominal and `via` definitions down to unit or Option. Refuse `Option[T]`
 at bind when T itself admits `null`.
 
@@ -867,9 +871,10 @@ digits at the target width. Emit negative zero as `-0`. Non-finite values use th
 above. `"NaN"` means the codec's canonical quiet NaN.
 
 Map insertion order is part of the value and its digest. The TypeScript client uses pair
-arrays or insertion-ordered ES Maps. Split query pairs before RFC 3986 percent-decoding. A
-plus is literal. Unknown names and repeated non-list parameters give 400. A list repeats its
-scalar parameter in order and defaults to empty. `name=` gives one empty string for String
+arrays or insertion-ordered ES Maps.
+
+Unknown names and repeated non-list parameters give 400. A list repeats its scalar parameter
+in order and defaults to empty. `name=` gives one empty string for String
 and 400 for other list element types. For an optional scalar, absence is None and presence
 is Some with that scalar's form.
 

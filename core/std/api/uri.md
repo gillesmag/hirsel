@@ -9,13 +9,13 @@ percent-encoded) until the caller decodes the one it needs. The grammar is RFC 3
 strictly. A byte the ABNF does not allow is an error at its offset, never a guess, and an
 absent component is distinct from an empty one. Query strings follow the
 [HTTP query-string lexical rules](../../../docs/spec/http.md#b-4-lexical-forms-json-path-and-query):
-percent-decoding only, with `+` a literal plus. Operations allocate nothing except the
+form decoding (`form_decode_text`), with `+` a space. Operations allocate nothing except the
 appenders, which grow a caller-owned `String` or `Bytes`.
 
 `next_pair(query, at)` scans raw `Bytes` from offset zero and returns key
 and value spans relative to those bytes. For a parsed `Uri`, pass a slice of
-the query component. `decode_text(data, span, mut out)` percent-decodes a byte
-span into UTF-8 and leaves the output unchanged on lexical errors.
+the query component. `form_decode_text(data, span, mut out)` decodes a query
+name or value into UTF-8 and leaves the output unchanged on lexical errors.
 
 The form codec uses the WHATWG form-encoding alphabet. Space is encoded as
 `+`. Alphanumerics and `* - . _` stay literal. Other bytes become uppercase
@@ -27,8 +27,8 @@ The builder starts from a validated URI reference and accepts raw path
 segments, query pairs and one fragment in that order. It also accepts base
 URLs whose paths are empty, such as `https://example.com`. Query pairs keep
 their order, including repeated keys. Existing query and fragment components
-limit which components the caller can append. RFC 3986 decoding keeps literal
-`+` in a query.
+limit which components the caller can append. `push_query` encodes a literal
+`+` as `%2B`.
 
 ## Types
 
@@ -92,8 +92,8 @@ RFC 3986 §3 and §4.1 `URI-reference`, ASCII only:
   eagerly into `Path` and keeps `RawPath` only sometimes, accepts many bytes RFC 3986
   refuses, and accepts RFC 6874 zones. Go's `ResolveReference` (`url.go:1132`) is RFC 5.2
   and its tests are an oracle. Its `ParseQuery` (`url.go:962-1020`) decodes `+` as a space
-  and refuses `;`. Here `+` stays literal and `;` is literal, as WHATWG
-  `URLSearchParams` treats it. The rest of Go's field rules are ADOPTED: split on `&`, skip
+  and refuses `;`. HTTP query decoding also treats `+` as a space and accepts a literal
+  `;`, as WHATWG `URLSearchParams` does. The rest of Go's field rules are ADOPTED: split on `&`, skip
   empty fields, and treat a missing `=` as an empty value.
 - **WHATWG URL NOT TAKEN** (rust `url` 2.5.8 implements it). It repairs input (backslashes,
   tabs, missing slashes), normalizes per scheme, and runs IDNA. That makes it a browser's
@@ -109,7 +109,7 @@ RFC 3986 §3 and §4.1 `URI-reference`, ASCII only:
   text. A scoped view would freeze its anchor and could not be stored in an owned record
   field or collection. So `Uri` holds plain spans, and `decode_text` or
   `string.slice` turns one into text. HTTP handlers still see views.
-- **Matches HTTP query decoding.** `next_pair` with `decode_text` exposes the same
+- **Matches HTTP query decoding.** `next_pair` with `form_decode_text` exposes the same
   query-string decoding rule used by HTTP routes as a standalone library. `http1` keeps
   its query raw and routing never reads it.
 

@@ -188,7 +188,7 @@ fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> R
     Ok(Reply(response(204, b"", false)?))
 }
 
-// HTTP B-4. Compare decoded keys and use URI decoding for text values.
+// HTTP B-4. Form-decode keys and values after splitting pairs.
 // expect: run http_query_param_contract() = true
 fn http_query_param_contract() -> bool {
     let duplicate = match query_lookup(b"/?a=1&a=2", "a") {
@@ -208,7 +208,11 @@ fn http_query_param_contract() -> bool {
         _ => false,
     }
     let plus = match query_lookup(b"http://a/?&&%61=a+b=c;d&&", "a") {
-        Ok(Some(text)) => text == "a+b=c;d",
+        Ok(Some(text)) => text == "a b=c;d",
+        _ => false,
+    }
+    let code = match query_lookup(b"/?code=a%2Bb+c", "code") {
+        Ok(Some(text)) => text == "a+b c",
         _ => false,
     }
     let empty = match query_lookup(b"/?a=", "a") {
@@ -219,7 +223,7 @@ fn http_query_param_contract() -> bool {
         Ok(None) => true,
         _ => false,
     }
-    duplicate && escaped_duplicate && invalid && escape && plus && empty && absent
+    duplicate && escaped_duplicate && invalid && escape && plus && code && empty && absent
 }
 
 fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: String) ->
