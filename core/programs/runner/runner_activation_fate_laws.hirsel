@@ -369,7 +369,7 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
     let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
     let before = fate_law_bytes(db, h.triggers, rows)
     let version = store.version(store.snapshot(db))
-    let (raw, take current) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let (raw, _) = result.unwrap(prepare_activation(old, n_place, list.new()))
     let mut description = result.unwrap(decode_description(raw))
     // The admitted recipe has a different revision. The live writer still runs OLD.
     description.revision = trigger_scan_law_bytes(32u64, 23u8)
@@ -377,12 +377,16 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
     if new_binding == old_binding {
         fail("staged and resident revisions must differ")
     }
-    let mut record = take current
-    record.binding = clone(new_binding)
-    let payload = result.unwrap(encode_describe(description))
+    let image = ReleaseImage(revision: clone(description.revision), digest: trigger_scan_law_bytes(
+        32u64, 24u8), target: clone(description.target))
+    let (take next, take payload, take record) = result.unwrap(stage_resident(code.describe(
+        fate_law_r1), c, code.describe(trigger_law_schema), n_place, take image))
+    if record.binding != new_binding || result.unwrap(decode_description(payload)).digest !=
+        record.digest || record.digest != trigger_scan_law_bytes(32u64, 24u8) {
+        fail("staged Describe does not name the admitted recipe's image")
+    }
     let store_id = store.identity_words(db)
     let predecessor_version = result.unwrap(activation_version(db))
-    let next = result.unwrap(placed(code.describe(fate_law_r1), n_place))
     let fates = fate.Fates(all: Some(Release), entries: list.new())
     let wrong_store = install_resident(mut db, next, h, (store_id.0, store_id.1 ^ 1u64),
         predecessor_version, old_binding, fates, payload, record)

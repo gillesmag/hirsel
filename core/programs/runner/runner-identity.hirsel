@@ -311,16 +311,30 @@ fn not_current_activation(db: store.Db, version: u64, take description: Bytes) -
 // describe mode reports; the other activations record none.
 fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
     take tables: List[store.DeclaredCollection]) -> Result[(Bytes, ReleaseRecord), RegisterError] {
+    let launch = launch_env()
+    activation_of(r, n_place, take tables, ReleaseImage(revision: launch_bytes(launch.revision),
+        digest: launch_bytes(launch.digest), target: owned_launch_target(launch.target)))
+}
+
+// The image a release names. A launched process reads its own from its launch
+// words. A resident process takes a staged candidate's from the admitted recipe.
+type ReleaseImage {
+    revision: Bytes,
+    digest: Bytes,
+    target: String
+}
+
+fn activation_of[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
+    take tables: List[store.DeclaredCollection], take image: ReleaseImage) -> Result[(Bytes,
+    ReleaseRecord), RegisterError] {
     let hooks = session_contracts(r)
     let release = contract_release(r.t.exported, r.t.bindings, hooks) ?=> |_| Bounds
-    let launch = launch_env()
-    let image = launch_bytes(launch.digest)
-    let target = owned_launch_target(launch.target)
-    let description = Describe(layout: describe_session_layout(hooks), digest: take image,
-        target: take target, n_place: n_place, revision: launch_bytes(launch.revision),
-        exported: clone(r.t.exported), tables: take tables, bindings: clone(r.t.bindings),
-        hooks: take hooks)
-    let binding: Bytes = if launch.revision.size == 0u64 {
+    let ReleaseImage(revision: take revision, digest: take pack, target: take target) = take image
+    let unbound = list.len(revision) == 0u64
+    let description = Describe(layout: describe_session_layout(hooks), digest: take pack,
+        target: take target, n_place: n_place, revision: take revision, exported: clone(
+        r.t.exported), tables: take tables, bindings: clone(r.t.bindings), hooks: take hooks)
+    let binding: Bytes = if unbound {
         list.new()
     } else {
         identity_digest(description)?

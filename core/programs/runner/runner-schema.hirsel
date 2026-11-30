@@ -145,6 +145,23 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     Ok((take reg, take h, take release))
 }
 
+// Register a candidate once under its allowance and derive its Describe and release
+// record here, from the rows it bound and the image its admitted recipe names. The
+// resident process's own launch words describe the generation it replaces.
+fn stage_resident[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
+    Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(mut store.Declare) -> Result[H,
+    store.Error]], n_place: u64, take image: ReleaseImage) -> Result[(Registry[G, H], Bytes,
+    ReleaseRecord), OpenError] {
+    if list.len(image.revision) != 32u64 {
+        return Error(IdentityUnknown)
+    }
+    let reg = placed(place, n_place) ?=> Place
+    let tables = store.describe_declarations(clock, schema) ?=> Migrate
+    let (take description, take record) = activation_of(reg, n_place, take tables,
+        take image) ?=> Place
+    Ok((take reg, take description, take record))
+}
+
 // The head serializes this call with its write turns. The predecessor identifies
 // the last activation, independent of ordinary commits since that activation.
 fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
