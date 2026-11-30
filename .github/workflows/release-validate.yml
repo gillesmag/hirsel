@@ -7,10 +7,14 @@ on:
       tag:
         type: string
         required: true
+      candidate:
+        description: Install under the candidate record of the calling Release run
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
-        description: Exact release tag (leave blank to validate the served installer default)
+        description: Exact signed release tag (leave blank to validate the served installer default)
         type: string
 permissions:
   contents: read
@@ -24,6 +28,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: qualify-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/qualify
+      - name: Prepare the product config exporter
+        if: inputs.candidate
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          {
+            echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER"
+            echo "HIRSEL_CANDIDATE=$RUNNER_TEMP/candidate"
+            echo "HIRSEL_QUALIFIER=$RUNNER_TEMP/qualify/fault-worker"
+          } >> "$GITHUB_ENV"
       - name: Install and verify the release on Linux
         id: install
         env:
@@ -63,6 +88,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate
+        with:
+          name: qualify-aarch64-apple-darwin
+          path: ${{ runner.temp }}/qualify
+      - name: Prepare the product config exporter
+        if: inputs.candidate
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          {
+            echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER"
+            echo "HIRSEL_CANDIDATE=$RUNNER_TEMP/candidate"
+            echo "HIRSEL_QUALIFIER=$RUNNER_TEMP/qualify/fault-worker"
+          } >> "$GITHUB_ENV"
       - name: Install and verify the same release on macOS
         id: install
         env:
@@ -94,7 +140,7 @@ jobs:
 
   qualified:
     needs: [linux, darwin]
-    if: inputs.tag != ''
+    if: inputs.tag != '' && inputs.candidate
     runs-on: ubuntu-24.04
     steps:
       - name: Record successful explicit-tag validation
@@ -114,11 +160,17 @@ jobs:
           rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "DARWIN_RECEIPT")]
           if (tag != os.environ["RELEASE_TAG"] or {row["tag"] for row in rows} != {tag}
                   or {row["target"] for row in rows} != expected
-                  or len({row["sums_sha256"] for row in rows}) != 1):
+                  or len({row["sums_sha256"] for row in rows}) != 1
+                  or len({row["record_sha256"] for row in rows}) != 1
+                  or rows[0].get("record") != rows[1].get("record")):
               raise SystemExit("The validation jobs observed different releases")
           evidence = dict(v=1, tag=tag, sums_sha256=rows[0]["sums_sha256"],
                           hosts={row["target"]: row["archive_sha256"] for row in rows},
-                          managed=all(row["managed"] for row in rows))
+                          managed=all(row["managed"] for row in rows),
+                          record_sha256=rows[0]["record_sha256"])
+          # Only a candidate run carries the payload the signing host must reproduce.
+          if "record" in rows[0]:
+              evidence["record"] = rows[0]["record"]
           (Path(os.environ["RUNNER_TEMP"]) / "qualified.json").write_text(json.dumps(evidence) + "\n")
           PY
       - uses: actions/upload-artifact@v4

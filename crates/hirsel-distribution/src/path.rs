@@ -65,17 +65,6 @@ fn fish_env(bin: &str) -> String {
     )
 }
 
-/// Record the v0 startup integration as preexisting without editing it.
-pub(crate) fn preserve_existing(state: &OwnedFd) -> Result<()> {
-    let ledger = Ledger {
-        v: 1,
-        policy: PathPolicy::Preserve,
-        edits: Vec::new(),
-        ci_hint: None,
-    };
-    fsx::write_record(state, LEDGER, &ledger)
-}
-
 /// Write the stable env scripts and, for a fresh managed install, attach
 /// startup edits recorded in the PATH ledger. Returns notes for the user.
 pub(crate) fn reconcile(
@@ -339,15 +328,19 @@ fn remove_legacy_env(dir: &OwnedFd, prefix: &Path) -> Result<()> {
 }
 
 /// Remove verified installer-owned startup edits and the env scripts.
+/// `keep_startup` leaves the startup files as they are.
 pub(crate) fn remove(
     dir: &OwnedFd,
     state: &OwnedFd,
     prefix: &Path,
-    policy: Option<PathPolicy>,
+    keep_startup: bool,
 ) -> Result<Vec<String>> {
     let ledger = fsx::read_record::<Ledger>(state, LEDGER)?;
+    let preserved = ledger
+        .as_ref()
+        .is_some_and(|ledger| ledger.policy == PathPolicy::Preserve);
     let mut notes = Vec::new();
-    if let Some(ledger) = ledger.filter(|_| policy.is_none()) {
+    if let Some(ledger) = ledger.filter(|_| !keep_startup && !preserved) {
         let applied: Vec<&Edit> = ledger
             .edits
             .iter()
@@ -366,7 +359,7 @@ pub(crate) fn remove(
             }
         }
     }
-    if policy == Some(PathPolicy::Preserve) {
+    if preserved {
         remove_legacy_env(dir, prefix)?;
     } else {
         for name in ["env", "env.fish"] {

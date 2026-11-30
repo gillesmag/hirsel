@@ -86,12 +86,7 @@ pub(super) fn run(
     )?;
     let plan = generations::plan(&selected);
     let retained = generations::lease(home, state.as_ref(), &selected)?;
-    let status = plan.status(
-        &channel,
-        Some((&active.tag, active.archive)),
-        &Default::default(),
-        dry,
-    )?;
+    let status = plan.status(&channel, Some((&active.tag, active.archive)), dry)?;
     let facts = UpgradeFacts {
         status,
         current: Some(active.tag.version()),

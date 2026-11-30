@@ -12,26 +12,14 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import quote
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolchain-dist/fixtures"))
-from synthetic_releases import TARGETS, VERSIONS, write_release
 
 ORIGIN = "hirsel.ai:443"
 ASSETS = "github.com:443"
-CATALOG = "/releases/v1/channels.json"
-ASSET_PREFIX = "/hirsel-lang/hirsel/releases/download/"
+CATALOG = "/releases/v2/"
 INSTALL_ID = "a" * 32
 CHECKSUM = "b" * 64
-
-
-def sums_path(tag):
-    return ASSET_PREFIX + quote("v" + tag, safe="") + "/SHA256SUMS"
-
-
-def checksum_row(tag, target, digest=CHECKSUM):
-    return f"{digest}  hirsel-v{tag}-{target}.tar.gz\n".encode()
 
 
 def write_json(path, data):
@@ -84,13 +72,6 @@ class ReleaseProxy(socketserver.ThreadingTCPServer):
 
     def response(self, host, path, body=b"", *, status=200, framing="length", location=None):
         self.routes[(host, path)] = (status, body, framing, location)
-
-    def catalog(self, stable, latest, inventory):
-        def pointer(tag):
-            return None if tag is None else dict(tag="v" + tag, sums_sha256=sha256(inventory[tag]).hexdigest())
-        self.response(ORIGIN, CATALOG, json.dumps(
-            dict(v=1, stable=pointer(stable), latest=pointer(latest))
-        ).encode())
 
     def take_requests(self, expected, connects=None):
         assert not self.failures, self.failures
@@ -202,7 +183,7 @@ def register(tree, target):
     runtimes = [dict(target=target, observation="none", record=False, embedded=False,
                      path="runtime/test-runtime-identity/libhirsel_core_rt.a")]
     write_json(tree / "hirsel-core-toolchain.json",
-               dict(version=9, prepared={}, source_targets=source_targets, products={}, runtimes=runtimes,
+               dict(version=11, prepared={}, source_targets=source_targets, products={}, runtimes=runtimes,
                     exec_helpers={}, links={}))
 
 
@@ -261,120 +242,27 @@ def parse_response(output, code, error=None, command="upgrade"):
     return envelope
 
 
-def transport_laws(run, proxy, driver, root, target, current, prefix):
-    stable, latest = VERSIONS
-    inventory = {tag: write_release(root / "synthetic" / tag, tag) for tag in VERSIONS}
-    for tag, sums in inventory.items():
-        proxy.response(ASSETS, sums_path(tag), sums)
+def signed_origin_laws(run, proxy, driver, prefix, current):
+    """An old-layout compiler upgrades only on the signed catalog's answer.
+
+    Bug: a compiler that still trusted the unsigned channels.json or SHA256SUMS
+    would move a prefix on bytes the release root never signed, and a refusal
+    after the owner record was claimed would leave it half moved.
+    """
     before = snapshot(prefix)
-
-    def result(args, code, status, selected, hits, channel="default", connects=None, **env):
-        response = parse_response(run(driver, "upgrade", *args, "--json", **env), code)
-        payload = response["result"]
-        assert payload["status"] == status and payload["selected"] == selected, response
-        assert payload["current"] == current and payload["channel"] == channel
-        assert payload["prefix"] == str(prefix) and response["target"] == target
-        assert payload["asset"] == f"hirsel-v{selected}-{target}.tar.gz"
-        assert response["contract"] == ("plan" if "--dry-run" in args else "read")
-        assert response["outcome"]["kind"] == ("Planned" if status == "planned" else "Observed")
-        proxy.take_requests(hits, connects)
-        return payload
-
-    def rejected(args, code, error, hits, **env):
-        response = parse_response(run(driver, "upgrade", *args, "--json", **env), code, error)
-        assert "proxy-secret" not in str(response) and "redirect-secret" not in str(response)
-        proxy.take_requests(hits)
-        return response
-
-    def hits(tag):
-        return [(ORIGIN, CATALOG), (ASSETS, sums_path(tag))]
-
-    proxy.catalog(None, latest, inventory)
-    result(["--check"], 1, "available", latest, hits(latest))
-    proxy.catalog(stable, latest, inventory)
-    result(["--check"], 1, "available", stable, hits(stable))
-    result(["--check", "--channel", "latest"], 1, "available", latest, hits(latest), "latest")
-
-    selected = result(["--dry-run", "--version", latest], 0, "planned", latest,
-                      [(ASSETS, sums_path(latest))], "exact")
-    human = run(driver, "upgrade", "--dry-run", "--version", latest)
-    assert not human.stderr and human.returncode == 0
-    assert human.stdout.decode() == (
-        f"Would install Hirsel {latest} (was {current}).\n"
-        f"asset {selected['asset']}\nsha256 {selected['sha256']}\nprefix {prefix}\n"
-    )
-    proxy.take_requests([(ASSETS, sums_path(latest))])
-
-    for tag, exact_status in [(current, "current"), ("0.1.0", "planned"),
-                              (current + "+fixture", "planned")]:
-        sums = checksum_row(tag, target)
-        inventory[tag] = sums
-        proxy.response(ASSETS, sums_path(tag), sums)
-        result(["--dry-run", "--version", "v" + tag], 0, exact_status, tag,
-               [(ASSETS, sums_path(tag))], "exact")
-        proxy.catalog("0.1.0" if tag == "0.1.0" else None, tag, inventory)
-        result(["--check"], 0, "current" if tag == current else "ahead", tag, hits(tag))
-
-    other_target = next(item for item in TARGETS if item != target)
-    proxy.response(ASSETS, sums_path(latest), checksum_row(latest, other_target))
-    pin = ["--check", "--version", latest]
-    exact_hits = [(ASSETS, sums_path(latest))]
-    rejected(pin, 1, "UnsupportedHost", exact_hits)
-    proxy.response(ASSETS, sums_path(latest), checksum_row(latest, target), framing="chunked")
-    result(pin, 1, "available", latest, exact_hits, "exact")
-    for body, framing in [(checksum_row(latest, target) * 2, "length"),
-                          (checksum_row(latest, target)[:-1], "length"),
-                          (checksum_row(latest, target), "truncated")]:
-        proxy.response(ASSETS, sums_path(latest), body, framing=framing)
-        rejected(pin, 1, "IntegrityFailure", exact_hits)
-    for status, exit_, code in [(404, 1, "ReleaseMissing"), (429, 75, "Unavailable")]:
-        proxy.response(ASSETS, sums_path(latest), status=status)
-        rejected(pin, exit_, code, exact_hits)
-    proxy.response(ASSETS, sums_path(latest), status=302,
-                   location="http://hirsel.ai/path?redirect-secret")
-    rejected(pin, 75, "Unavailable", exact_hits)
-    loop = sums_path(latest) + "?redirect-secret"
-    proxy.response(ASSETS, sums_path(latest), status=302, location=loop)
-    proxy.response(ASSETS, loop, status=302, location=loop)
-    rejected(pin, 75, "Unavailable", exact_hits + [(ASSETS, loop)] * 5)
-
-    proxy.response(ASSETS, sums_path(latest), status=302,
-                   location="https://hirsel.ai/sums?redirect-secret")
-    proxy.response(ORIGIN, "/sums?redirect-secret", inventory[latest])
-    result(pin, 1, "available", latest, exact_hits + [(ORIGIN, "/sums?redirect-secret")], "exact")
-
-    with serving(Direct(proxy)) as direct:
-        origin = f"localhost:{direct.server_address[1]}"
-        proxy.response(ASSETS, sums_path(latest), status=302, location=f"https://{origin}/sums")
-        proxy.response(origin, "/sums", inventory[latest])
-        result(pin, 1, "available", latest, exact_hits + [(origin, "/sums")], "exact",
-               connects=[ASSETS], NO_PROXY="localhost")
-        proxy.take_requests([])
-
-    proxy.response(ORIGIN, CATALOG, b'{"v":1,"stable":null}')
-    rejected(["--check"], 1, "IntegrityFailure", [(ORIGIN, CATALOG)])
-    proxy.catalog(stable, latest, inventory)
-    proxy.response(ASSETS, sums_path(stable), checksum_row(stable, target))
-    rejected(["--check"], 1, "IntegrityFailure", hits(stable))
-
-    proxy.response(ASSETS, sums_path(current), checksum_row(current, target, "c" * 64))
-    rejected(["--check", "--version", current], 1, "IntegrityFailure", [(ASSETS, sums_path(current))])
-    assert snapshot(prefix) == before
-
-    history_path = prefix / ".install/history.json"
-    write_json(history_path, dict(v=1, install_id=INSTALL_ID, previous=None, tags={"v" + stable: "d" * 64},
-                                  inventory_sha256={"v" + stable: "e" * 64}))
-    retained_before = snapshot(prefix)
-    rejected(["--check", "--version", stable], 1, "IntegrityFailure", [(ASSETS, sums_path(stable))])
-    assert snapshot(prefix) == retained_before
-    history_path.unlink()
-
-    untrusted = run(driver, "upgrade", *pin, "--json", SSL_CERT_FILE=str(root / "invalid-ca"))
-    parse_response(untrusted, 75, "Unavailable")
-    proxy.take_requests([], connects=[ASSETS])
+    keys = (ORIGIN, CATALOG + "keys.json")
+    unsigned = json.dumps(dict(v=1, stable=None, latest=dict(tag="v9.9.9", sums_sha256="c" * 64))).encode()
+    for mode in ((), ("--check",), ("--dry-run",)):
+        for answer, code, error in ((dict(status=503), 75, "Unavailable"),
+                                    (dict(body=unsigned), 1, "IntegrityFailure")):
+            proxy.response(*keys, **answer)
+            response = parse_response(run(driver, "upgrade", *mode, "--version", current, "--json"), code, error)
+            assert "proxy-secret" not in str(response), response
+            proxy.take_requests([keys])
+            assert snapshot(prefix) == before, mode
 
 
-def ownership_laws(run, proxy, driver, root, source, target, current, prefix, tree, receipt):
+def ownership_laws(run, driver, root, source, target, current, prefix, tree, receipt):
     def observed(executable, method, **env):
         result = parse_response(run(executable, "version", "--json", **env), 0, command="version")["result"]
         assert result["install_method"] == method, result
@@ -443,9 +331,6 @@ def ownership_laws(run, proxy, driver, root, source, target, current, prefix, tr
     alias.unlink()
     alias.symlink_to("../current/hirsel")
 
-    prefix.chmod(0o500)
-    refused(driver, 75, "Filesystem")
-    prefix.chmod(0o755)
     (prefix / "unrelated-file").write_text("owned by the user")
 
     legacy_prefix = root / "legacy prefix"
@@ -453,9 +338,16 @@ def ownership_laws(run, proxy, driver, root, source, target, current, prefix, tr
     shutil.rmtree(legacy_prefix / ".install")
     (legacy_tree / "install-receipt.json").unlink()
     legacy_bin = legacy_prefix / "bin/hirsel"
-    observed(legacy_bin, "legacy-standalone")
-    refused(legacy_bin, 1, "UnownedPrefix",
-            f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR='{legacy_prefix}' sh")
+    # A prefix without installer records cannot move onto the launcher layout.
+    # Bug: adopting it would let the launcher own files no record accounts for.
+    before = snapshot(legacy_prefix)
+    observed(legacy_bin, "unknown")
+    for mode in ((), ("--check",), ("--dry-run",)):
+        response = parse_response(run(legacy_bin, "upgrade", *mode, "--json"), 1, "UnownedPrefix")
+        assert response["next"] == [
+            f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR='{legacy_prefix}-hirsel' sh"
+        ], response
+    assert snapshot(legacy_prefix) == before
 
     loose = root / "copied-hirsel"
     link_binary(driver, loose)
@@ -490,13 +382,7 @@ def ownership_laws(run, proxy, driver, root, source, target, current, prefix, tr
     assert not log.exists()
     refused(loose, 1, "UnownedPrefix", **env, SYNC_PACKAGE="yes")
     observed(tree / "hirsel", "standalone", **env)
-    proxy.response(ASSETS, sums_path(current), checksum_row(current, target))
-    response = parse_response(
-        run(tree / "hirsel", "upgrade", "--version", current, "--check", "--json", **env), 0
-    )
-    assert response["result"]["status"] == "current", response
     assert not log.exists(), "a non-pacman installation started pacman"
-    proxy.take_requests([(ASSETS, sums_path(current))])
 
 
 def zero_network_laws(run, proxy, driver, source):
@@ -556,8 +442,9 @@ def main():
             tree, receipt = make_install(source, prefix, current, target)
             driver = prefix / "bin/hirsel"
             zero_network_laws(run, proxy, driver, source)
-            ownership_laws(run, proxy, driver, root, initial["compiler"], target, current, prefix, tree, receipt)
-            transport_laws(run, proxy, driver, root, target, current, prefix)
+            ownership_laws(run, driver, root, initial["compiler"], target, current, prefix, tree, receipt)
+            proxy.take_requests([])
+            signed_origin_laws(run, proxy, driver, prefix, current)
     print("upgrade read laws passed")
 
 

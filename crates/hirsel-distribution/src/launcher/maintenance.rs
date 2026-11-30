@@ -2,14 +2,21 @@
 //! the public name and deleting inventoried members. Leave unknown files.
 use super::{generations, ownership};
 use crate::{
-    Code, Failure, Locked, Owner, Removed, Result, fsx,
+    Code, Failure, Locked, Owner, Result, fsx,
     install::{RECEIPT, valid_hex},
     inventory, tree,
 };
 use rustix::fs::Mode;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn remove_managed(locked: &Locked) -> Result<Option<Removed>> {
+pub(crate) struct Removed {
+    /// Entries left in place because the installer did not put them there.
+    pub kept: Vec<PathBuf>,
+    pub notes: Vec<String>,
+}
+
+/// `keep_startup` leaves the shell startup files as they are.
+pub(crate) fn remove_managed(locked: &Locked, keep_startup: bool) -> Result<Option<Removed>> {
     let state = locked.state();
     if fsx::read_record::<Owner>(state, "owner.json")?.is_none_or(|o| o.v != 2) {
         return Ok(None);
@@ -36,6 +43,7 @@ pub(crate) fn remove_managed(locked: &Locked) -> Result<Option<Removed>> {
         fsx::sync(&bin).map_err(fsx::fs("withdraw public launcher"))?;
     }
     fsx::remove_dir(&dir, "bin").map_err(fsx::fs("remove launcher bin"))?;
+    super::adopt::remove_versions(locked)?;
     for g in &generations {
         let Some(parent) = generations::parent(home, &g.tag, false)? else {
             continue;
@@ -50,13 +58,7 @@ pub(crate) fn remove_managed(locked: &Locked) -> Result<Option<Removed>> {
             continue;
         }
         let members = inventory::read(state, g.archive, g.inventory)?;
-        tree::remove_inventory(
-            &tree,
-            &base,
-            &members,
-            tree::InventoryMode::Managed,
-            &mut kept,
-        )?;
+        tree::remove_inventory(&tree, &base, &members, &mut kept)?;
         fsx::remove(&tree, RECEIPT)?;
         fsx::remove_dir(&parent, &name).map_err(fsx::fs("remove toolchain generation"))?;
         fsx::sync(&parent).map_err(fsx::fs("sync removed generation"))?;
@@ -83,15 +85,13 @@ pub(crate) fn remove_managed(locked: &Locked) -> Result<Option<Removed>> {
         )?;
     }
     fsx::sync(state).map_err(fsx::fs("retire generation history"))?;
+    let notes = crate::path::remove(&dir, state, home, keep_startup)?;
     clean_records(state, home, &mut kept)?;
     fsx::remove(state, "owner.json")?;
     fsx::sync(state)
         .and_then(|()| fsx::sync(&dir))
         .map_err(fsx::fs("sync removed installation"))?;
-    Ok(Some(Removed {
-        kept,
-        notes: Vec::new(),
-    }))
+    Ok(Some(Removed { kept, notes }))
 }
 
 fn clean_records(state: &rustix::fd::OwnedFd, home: &Path, kept: &mut Vec<PathBuf>) -> Result<()> {

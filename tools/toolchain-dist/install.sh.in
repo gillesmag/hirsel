@@ -106,19 +106,28 @@ cleanup() {
 }
 
 main() {
-    mode=prepare
+    mode=install
     intent=
-    prerelease=
+    channel=
+    pending=
     no_modify=
     quiesced=
     seen=' '
     for arg do
+        if [ -n "$pending" ]; then
+            case "$arg" in
+                latest|canary|nightly) channel=$arg ;;
+                *) invalid '--channel expects latest, canary or nightly' ;;
+            esac
+            pending=
+            continue
+        fi
         case "$seen" in *" $arg "*) invalid "repeated option $arg" ;; esac
         seen="$seen$arg "
         case "$arg" in
             --no-modify-path) no_modify=$arg ;;
             --uninstall|--prune)
-                [ "$mode" = prepare ] || invalid '--uninstall and --prune are mutually exclusive'
+                [ "$mode" = install ] || invalid '--uninstall and --prune are mutually exclusive'
                 mode=${arg#--}
                 ;;
             --quiesced) quiesced=$arg ;;
@@ -126,10 +135,10 @@ main() {
                 [ -z "$intent" ] || invalid '--check and --dry-run are mutually exclusive'
                 intent=$arg
                 ;;
-            --prerelease) prerelease=$arg ;;
+            --channel) pending=$arg ;;
             -h|--help)
                 printf '%s\n' \
-                    'Usage: install.sh [--check | --dry-run] [--prerelease] [--no-modify-path]' \
+                    'Usage: install.sh [--check | --dry-run] [--channel latest|canary|nightly] [--no-modify-path]' \
                     '       install.sh --uninstall --quiesced [--no-modify-path]' \
                     '       install.sh --prune --quiesced' \
                     'Set HIRSEL_VERSION for an exact pin and HIRSEL_INSTALL_DIR to choose the prefix.' \
@@ -140,19 +149,20 @@ main() {
             *) invalid "unknown option $arg" ;;
         esac
     done
+    [ -z "$pending" ] || invalid '--channel requires latest, canary or nightly'
 
     pin=${HIRSEL_VERSION-}
     base=${HIRSEL_DOWNLOAD_BASE-}
     if [ "${HIRSEL_VERSION+x}" = x ]; then
         check_version "$pin" || invalid 'HIRSEL_VERSION must be an exact SemVer version'
     fi
-    if [ "$mode" = prepare ]; then
+    if [ "$mode" = install ]; then
         [ -z "$quiesced" ] || invalid '--quiesced requires --uninstall or --prune'
-        [ -z "$pin" ] || [ -z "$prerelease" ] || invalid 'HIRSEL_VERSION conflicts with --prerelease'
+        [ -z "$pin" ] || [ -z "$channel" ] || invalid 'HIRSEL_VERSION conflicts with --channel'
         [ -z "$base" ] || [ -n "$pin" ] || invalid 'HIRSEL_DOWNLOAD_BASE requires an exact version'
     else
         [ -n "$quiesced" ] || invalid 'maintenance requires --quiesced'
-        [ -z "$intent$prerelease$pin" ] || invalid 'maintenance conflicts with version, channel, check or dry-run'
+        [ -z "$intent$channel$pin" ] || invalid 'maintenance conflicts with version, channel, check or dry-run'
         [ "$mode" != prune ] || [ -z "$no_modify" ] || invalid '--no-modify-path is for install or uninstall'
     fi
 
@@ -209,32 +219,20 @@ main() {
     [ "$actual" = "$worker_sha256" ] || fail 'worker checksum mismatch'
     chmod 700 "$worker" || fail 'cannot make pinned bootstrap worker executable'
 
-    if [ "$mode" = prepare ]; then
-        set -- prepare --dir "$private"
+    # The worker installs the signed launcher at bin/hirsel. The launcher
+    # selects, verifies and activates the compiler.
+    if [ "$mode" = install ]; then
+        set -- install
     else
         set -- "$mode" --quiesced
     fi
     if [ -n "${HIRSEL_INSTALL_DIR-}" ]; then set -- "$@" --prefix "$HIRSEL_INSTALL_DIR"; fi
     if [ -n "$no_modify" ]; then set -- "$@" "$no_modify"; fi
-    if [ "$mode" != prepare ]; then
-        run_worker "$@"
-        return
-    fi
     if [ -n "$pin" ]; then set -- "$@" --version "$pin"; fi
     if [ -n "$base" ]; then set -- "$@" --asset-base "$base"; fi
-    if [ -n "$prerelease" ]; then set -- "$@" "$prerelease"; fi
+    if [ -n "$channel" ]; then set -- "$@" --channel "$channel"; fi
     if [ -n "$intent" ]; then set -- "$@" "$intent"; fi
-    run_worker "$@" || return "$?"
-    [ -z "$intent" ] && [ -f "$private/ready" ] || return 0
-
-    archive=$private/archive.tar.gz
-    if [ ! -f "$archive" ] || [ -L "$archive" ]; then
-        fail 'prepared archive is not a regular file'
-    fi
-    IFS= read -r expected < "$private/expected-sha256" || fail 'cannot read prepared digest'
-    actual=$(hash_file "$archive") || fail 'cannot hash prepared archive'
-    [ "$actual" = "$expected" ] || fail 'archive checksum mismatch'
-    run_worker apply --dir "$private"
+    run_worker "$@"
 }
 
 {

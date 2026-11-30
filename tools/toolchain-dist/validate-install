@@ -49,43 +49,53 @@ if [ -z "$requested_tag" ]; then
     cmp "$private/install.sh" "$private/served-installer" >&2 ||
         fail "served installer differs from $bootstrap"
 fi
-unset GH_TOKEN GITHUB_TOKEN HIRSEL_VERSION HIRSEL_DOWNLOAD_BASE
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    *) fail 'expected a native release host' ;;
+esac
+installer=$private/install.sh
+launcher=$prefix/bin/hirsel
+if [ -n "${HIRSEL_CANDIDATE-}" ]; then
+    # The release is published and still unsigned. Install the published
+    # bytes under the candidate record this run qualified.
+    [ -n "$requested_tag" ] || fail 'a candidate needs an exact tag'
+    gh release download "$requested_tag" --repo hirsel-lang/hirsel --dir "$private" \
+        -p "hirsel-$requested_tag-$target.tar.gz" -p "hirsel-launcher-$target"
+    python3 "$(dirname "$0")/candidate" stage "$target" "$private" "$HIRSEL_QUALIFIER" \
+        "$HIRSEL_CANDIDATE" > "$private/candidate-receipt"
+    installer=$HIRSEL_CANDIDATE/release/install.sh
+    launcher=$HIRSEL_CANDIDATE/bin/hirsel
+    export HIRSEL_DOWNLOAD_BASE="file://$HIRSEL_CANDIDATE/release"
+else
+    unset HIRSEL_DOWNLOAD_BASE
+fi
+unset GH_TOKEN GITHUB_TOKEN HIRSEL_VERSION
 export HIRSEL_INSTALL_DIR="$prefix"
 if [ -n "$requested_tag" ]; then
-    HIRSEL_VERSION=$requested_tag sh "$private/install.sh" --no-modify-path >&2
+    HIRSEL_VERSION=$requested_tag sh "$installer" --no-modify-path >&2
 else
-    sh "$private/install.sh" --no-modify-path >&2
+    sh "$installer" --no-modify-path >&2
 fi
-current=$(readlink "$prefix/current") || fail 'installation has no current version link'
-case "$current" in
-    versions/*) tag=v${current#versions/} ;;
-    *) fail "unexpected current version link: $current" ;;
-esac
+[ -f "$prefix/bin/hirsel" ] && [ ! -L "$prefix/bin/hirsel" ] || fail 'the public command is not the launcher'
+reported=$("$launcher" --version) || fail 'cannot read the installed Hirsel version'
+version_line=$(printf '%s\n' "$reported" | sed -n '1p')
+tag=v${version_line#hirsel }
 if [ -n "$requested_tag" ] && [ "$tag" != "$requested_tag" ]; then
     fail "requested $requested_tag but installed $tag"
 fi
-reported=$("$prefix/bin/hirsel" --version) || fail "cannot read the installed Hirsel version for $tag"
-version_line=$(printf '%s\n' "$reported" | sed -n '1p')
-[ "$version_line" = "hirsel ${tag#v}" ] || fail "expected hirsel ${tag#v}, got $version_line"
-if grep -q '^# bootstrap_tag=' "$private/install.sh"; then
-    [ "$(readlink "$prefix/bin/hirsel")" = ../current/hirsel ] || fail 'unexpected public link'
-    [ -f "$prefix/current/install-receipt.json" ] || fail 'managed current tree has no receipt'
-    cat "$prefix/current/install-receipt.json" >&2
-fi
+generation=$(echo "$prefix/toolchains/$tag/$target"/*)
+[ -d "$generation" ] || fail "no verified generation for $tag: $generation"
 if [ -n "$requested_tag" ] && [ -n "${HIRSEL_VALIDATION_RECEIPT-}" ]; then
-    python3 - "$private/SHA256SUMS" "$prefix/current" "$tag" "$HIRSEL_VALIDATION_RECEIPT" <<'PYQUALIFY'
+    python3 - "$private/SHA256SUMS" "$generation" "$tag" "$target" "$prefix/.install/default.json" \
+        "$private/candidate-receipt" "$HIRSEL_VALIDATION_RECEIPT" <<'PYQUALIFY'
 import hashlib
 import json
 from pathlib import Path
-import platform
 import re
 import sys
 
-sums_path, current, tag, destination = sys.argv[1:]
-target = {
-    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
-    ("Darwin", "arm64"): "aarch64-apple-darwin",
-}[platform.system(), platform.machine()]
+sums_path, generation, tag, target, default, candidate, destination = sys.argv[1:]
 sums = Path(sums_path).read_bytes()
 asset = f"hirsel-{tag}-{target}.tar.gz".encode()
 rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
@@ -93,15 +103,18 @@ row = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if le
 if not row:
     sys.exit("release validation: unexpected checksum inventory for the installed host")
 archive_sha256 = row[1].decode().lower()
-path = Path(current) / "install-receipt.json"
-managed = path.is_file()
-if managed:
-    receipt = json.loads(path.read_text())
-    if (receipt["version"], receipt["target"], receipt["archive_sha256"]) != (tag[1:], target, archive_sha256):
-        sys.exit("release validation: installed receipt differs from the published manifest")
-Path(destination).write_text(json.dumps(dict(tag=tag, target=target, archive_sha256=archive_sha256,
-                                             sums_sha256=hashlib.sha256(sums).hexdigest(), managed=managed),
-                                        separators=(",", ":")) + "\n")
+# The launcher names a generation by the archive digest it verified.
+if Path(generation).name != archive_sha256:
+    sys.exit("release validation: installed generation differs from the published manifest")
+receipt = dict(tag=tag, target=target, archive_sha256=archive_sha256,
+               sums_sha256=hashlib.sha256(sums).hexdigest(), managed=True,
+               record_sha256=json.loads(Path(default).read_text())["record"])
+if Path(candidate).is_file():
+    staged = json.loads(Path(candidate).read_text())
+    if staged["record_sha256"] != receipt["record_sha256"]:
+        sys.exit("release validation: the installation selected a different record")
+    receipt["record"] = staged["record"]
+Path(destination).write_text(json.dumps(receipt, separators=(",", ":")) + "\n")
 PYQUALIFY
 fi
 printf '%s\n' "$tag"

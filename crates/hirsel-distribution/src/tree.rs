@@ -150,48 +150,31 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InventoryMode {
-    Managed,
-    Legacy,
-}
-
-impl InventoryMode {
-    fn matches(self, found: &MemberKind, expected: &MemberKind) -> bool {
-        match (found, expected) {
-            (MemberKind::Directory { .. }, MemberKind::Directory { .. }) => true,
-            (
-                MemberKind::File {
-                    executable: found_exec,
-                    sha256: found_hash,
-                    ..
-                },
-                MemberKind::File {
-                    executable: expected_exec,
-                    sha256: expected_hash,
-                    ..
-                },
-            ) => {
-                let exec_mask = match self {
-                    Self::Managed => 0o111,
-                    Self::Legacy => 0o100,
-                };
-                found_hash == expected_hash && (found_exec ^ expected_exec) & exec_mask == 0
-            }
-            _ => found == expected,
-        }
+/// Whether a walked member is the inventoried one. Directories match by
+/// kind, files by content and executable bits.
+fn matches(found: &MemberKind, expected: &MemberKind) -> bool {
+    match (found, expected) {
+        (MemberKind::Directory { .. }, MemberKind::Directory { .. }) => true,
+        (
+            MemberKind::File {
+                executable: found_exec,
+                sha256: found_hash,
+                ..
+            },
+            MemberKind::File {
+                executable: expected_exec,
+                sha256: expected_hash,
+                ..
+            },
+        ) => found_hash == expected_hash && (found_exec ^ expected_exec) & 0o111 == 0,
+        _ => found == expected,
     }
 }
 
 type InventoryIndex<'a> = BTreeMap<&'a Path, &'a MemberKind>;
 
 /// Walk the tree without following links or crossing filesystems.
-fn walk(
-    dir: &OwnedFd,
-    base: &Path,
-    archive_modes: Option<&InventoryIndex<'_>>,
-    out: &mut Vec<(PathBuf, Option<MemberKind>)>,
-) -> Result<()> {
+fn walk(dir: &OwnedFd, base: &Path, out: &mut Vec<(PathBuf, Option<MemberKind>)>) -> Result<()> {
     let device = fstat(dir)
         .map_err(fs("inspect generation directory"))?
         .st_dev;
@@ -208,23 +191,10 @@ fn walk(
         let stat = statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW)
             .map_err(fs("inspect generation member"))?;
         let kind = FileType::from_raw_mode(stat.st_mode);
-        let allowed_write = match (
-            kind,
-            archive_modes.and_then(|members| members.get(path.as_path())),
-        ) {
-            (FileType::Directory, Some(MemberKind::Directory { group_other_write }))
-            | (
-                FileType::RegularFile,
-                Some(MemberKind::File {
-                    group_other_write, ..
-                }),
-            ) => *group_other_write,
-            _ => 0,
-        };
         let group_other_write = stat.st_mode as u32 & 0o022;
         let protected = stat.st_dev == device
             && stat.st_uid == uid
-            && (kind == FileType::Symlink || group_other_write & !allowed_write == 0);
+            && (kind == FileType::Symlink || group_other_write == 0);
         let member = match (kind, protected) {
             (FileType::Directory, true) => {
                 let child = fsx::open_dir(dir, &name).map_err(fs("open generation"))?;
@@ -239,7 +209,7 @@ fn walk(
                     path.clone(),
                     Some(MemberKind::Directory { group_other_write }),
                 ));
-                walk(&child, &path, archive_modes, out)?;
+                walk(&child, &path, out)?;
                 continue;
             }
             (FileType::RegularFile, true)
@@ -281,7 +251,6 @@ fn walk(
 pub(crate) fn inventory_differences(
     tree: &OwnedFd,
     inventory: &[Member],
-    mode: InventoryMode,
     has_receipt: bool,
 ) -> Result<Vec<PathBuf>> {
     let mut expected: InventoryIndex<'_> = inventory
@@ -292,12 +261,7 @@ pub(crate) fn inventory_differences(
         return Err(Failure::integrity("invalid generation inventory"));
     }
     let mut seen = Vec::new();
-    walk(
-        tree,
-        Path::new(""),
-        (mode == InventoryMode::Legacy).then_some(&expected),
-        &mut seen,
-    )?;
+    walk(tree, Path::new(""), &mut seen)?;
     let mut differences = Vec::new();
     for (path, kind) in seen {
         if has_receipt && path == Path::new(RECEIPT) && kind.is_some() {
@@ -307,7 +271,7 @@ pub(crate) fn inventory_differences(
         if !kind
             .as_ref()
             .zip(expected)
-            .is_some_and(|(found, expected)| mode.matches(found, expected))
+            .is_some_and(|(found, expected)| matches(found, expected))
         {
             differences.push(path);
         }
@@ -340,7 +304,6 @@ pub(crate) fn remove_inventory(
     tree: &OwnedFd,
     base: &Path,
     inventory: &[Member],
-    mode: InventoryMode,
     kept: &mut Vec<PathBuf>,
 ) -> Result<()> {
     let known: InventoryIndex<'_> = inventory
@@ -348,12 +311,7 @@ pub(crate) fn remove_inventory(
         .map(|member| (member.path.as_path(), &member.kind))
         .collect();
     let mut seen = Vec::new();
-    walk(
-        tree,
-        Path::new(""),
-        (mode == InventoryMode::Legacy).then_some(&known),
-        &mut seen,
-    )?;
+    walk(tree, Path::new(""), &mut seen)?;
     // Children before parents.
     for (path, kind) in seen.iter().rev() {
         if path == Path::new(RECEIPT) {
@@ -373,9 +331,7 @@ pub(crate) fn remove_inventory(
                     kept.push(base.join(path));
                 }
             }
-            (Some(kind), Some(expected)) if mode.matches(kind, expected) => {
-                fsx::remove(&parent, name)?
-            }
+            (Some(kind), Some(expected)) if matches(kind, expected) => fsx::remove(&parent, name)?,
             _ => kept.push(base.join(path)),
         }
     }

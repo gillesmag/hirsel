@@ -26,13 +26,21 @@ export XDG_CACHE_HOME="$scratch/cache"
 unset HIRSEL_INSTALL_DIR SDKROOT DEVELOPER_DIR
 cd "$scratch"
 if [[ -n "$release" ]]; then
+    # An unsigned release installs from its staged candidate (HIRSEL_CANDIDATE).
     export HOME="$scratch/home"
     mkdir "$HOME"
-    HIRSEL_VERSION=$tag HIRSEL_DOWNLOAD_BASE="file://$release" /bin/sh "$release/install.sh" --no-modify-path
-    worker="$release/hirsel-install-aarch64-apple-darwin"
-    codesign -v --strict "$worker"
+    staged="$HIRSEL_CANDIDATE/release"
+    HIRSEL_VERSION=$tag HIRSEL_DOWNLOAD_BASE="file://$staged" /bin/sh "$staged/install.sh" --no-modify-path
+    codesign -v --strict "$release/hirsel-install-aarch64-apple-darwin" \
+        "$release/hirsel-launcher-aarch64-apple-darwin"
+    cmp "$release/hirsel-launcher-aarch64-apple-darwin" "$HOME/.hirsel/bin/hirsel"
 fi
-prefix="$HOME/.hirsel/current"
+generations=("$HOME/.hirsel/toolchains/$tag"/*/*)
+if (( ${#generations[@]} != 1 )) || [[ ! -d "${generations[0]}" ]]; then
+    echo "Expected one installed generation of $tag: ${generations[*]}" >&2
+    exit 1
+fi
+prefix=${generations[0]}
 if [[ -n "$archives" ]]; then
     target=$(python3 "$tools/product.py" target)
     python3 "$tools/product.py" compare-runtimes "$target" "$prefix" "$archives"

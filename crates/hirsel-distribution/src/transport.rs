@@ -1,5 +1,4 @@
-use crate::release::{Catalog, Pointer, checksum};
-use crate::{ArchiveLimits, Channel, Code, Digest, Failure, Plan, Result, Tag, statements::Class};
+use crate::{ArchiveLimits, Code, Digest, Failure, Plan, Result, Tag, statements::Class};
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -8,14 +7,10 @@ use std::{
     path::Path,
     time::Duration,
 };
-use tempfile::NamedTempFile;
 use ureq::{Agent, config::RedirectAuthHeaders, http::Uri};
 
-const CATALOG: &str = "https://hirsel.ai/releases/v1/channels.json";
 const TAGGED_ASSETS: &str = "https://github.com/hirsel-lang/hirsel/releases/download";
 const ROLLING_ASSETS: &str = "https://dl.hirsel.ai/assets";
-const CATALOG_LIMIT: u64 = 16 * 1024;
-const SUMS_LIMIT: u64 = 1024 * 1024;
 
 enum Assets {
     Published,
@@ -23,19 +18,18 @@ enum Assets {
     Directory(File),
 }
 
-/// Release discovery and download authority. Production discovery always uses
-/// the published catalog. Alternative asset sources require an exact pin.
+/// Where release assets are downloaded from. Signed records always come from
+/// the published catalog, whichever asset source is in use.
 pub struct ReleaseSource {
     assets: Assets,
     agent: std::sync::OnceLock<Agent>,
-    catalog: Option<&'static str>,
     #[cfg(test)]
     loopback_http: bool,
 }
 
 impl ReleaseSource {
     pub fn published() -> Self {
-        Self::new(Assets::Published, Some(CATALOG))
+        Self::new(Assets::Published)
     }
 
     pub fn pinned_https(base: &str) -> Result<Self> {
@@ -49,10 +43,7 @@ impl ReleaseSource {
         {
             return Err(invalid_base());
         }
-        Ok(Self::new(
-            Assets::Https(base.trim_end_matches('/').into()),
-            None,
-        ))
+        Ok(Self::new(Assets::Https(base.trim_end_matches('/').into())))
     }
 
     pub fn pinned_directory(directory: &Path) -> Result<Self> {
@@ -68,98 +59,20 @@ impl ReleaseSource {
             Mode::empty(),
         )
         .map_err(|error| Failure::filesystem("open local release directory", error.into()))?;
-        Ok(Self::new(Assets::Directory(fd.into()), None))
+        Ok(Self::new(Assets::Directory(fd.into())))
     }
 
-    fn new(assets: Assets, catalog: Option<&'static str>) -> Self {
+    fn new(assets: Assets) -> Self {
         Self {
             assets,
-            catalog,
             agent: Default::default(),
             #[cfg(test)]
             loopback_http: false,
         }
     }
 
-    pub fn resolve(&self, channel: &Channel, target: &str) -> Result<Plan> {
-        supported_host(target)?;
-        let mut catalog = None;
-        let (selected, sums_digest) = channel
-            .resolve(
-                |tag| Ok((tag.clone(), None)),
-                |name| {
-                    if !matches!(name, "stable" | "latest") {
-                        return Err(rolling_requires_signature());
-                    }
-                    if catalog.is_none() {
-                        let url = self.catalog.ok_or_else(|| {
-                            Failure::input(
-                                "version",
-                                "an alternative asset base requires an exact version",
-                            )
-                        })?;
-                        let (body, length) = self.get(url, "release channels")?;
-                        let bytes = metadata(body, length, CATALOG_LIMIT, "release channels")?;
-                        catalog = Some(Catalog::decode(&bytes)?);
-                    }
-                    Ok(catalog
-                        .as_mut()
-                        .unwrap()
-                        .take(name)
-                        .map(|Pointer { tag, sums_sha256 }| (tag, Some(sums_sha256))))
-                },
-            )?
-            .ok_or_else(|| Failure::new(Code::ReleaseMissing, "the release channel is empty"))?;
-        if matches!(self.assets, Assets::Published) && Class::of_tag(&selected).is_rolling() {
-            return Err(rolling_requires_signature());
-        }
-        let asset = selected.asset(target);
-        let (body, length) = self.asset(&selected, "SHA256SUMS")?;
-        let sums = metadata(body, length, SUMS_LIMIT, "SHA256SUMS")?;
-        if sums_digest.is_some_and(|digest| digest != Digest::of(&sums)) {
-            return Err(Failure::integrity(format!(
-                "SHA256SUMS checksum changed for {}",
-                selected.canonical()
-            )));
-        }
-        let sha256 = checksum(&sums, &asset, &selected, target)?;
-        Ok(Plan {
-            selected,
-            target: target.into(),
-            sha256,
-            asset,
-            sums,
-        })
-    }
-
-    /// Stream one asset into the caller's private scratch directory. The
-    /// returned file is positioned at EOF and has passed the compressed digest
-    /// check. Admission rechecks the descriptor before parsing.
-    pub fn download(
-        &self,
-        plan: &Plan,
-        private: &Path,
-        limits: ArchiveLimits,
-    ) -> Result<NamedTempFile> {
-        let scratch = private
-            .symlink_metadata()
-            .map_err(|error| Failure::filesystem("inspect download directory", error))?;
-        use std::os::unix::fs::MetadataExt;
-        if !scratch.is_dir()
-            || scratch.mode() & 0o077 != 0
-            || scratch.uid() != rustix::process::geteuid().as_raw()
-        {
-            return Err(Failure::new(
-                Code::UnownedPrefix,
-                "download directory must be private and owned",
-            ));
-        }
-        let mut file = NamedTempFile::new_in(private)
-            .map_err(|error| Failure::filesystem("create archive download", error))?;
-        self.download_to(plan, limits, &mut file)?;
-        Ok(file)
-    }
-
+    /// Stream the release archive into `file` and check its compressed
+    /// digest. Admission rechecks the descriptor before parsing.
     pub(crate) fn download_to(
         &self,
         plan: &Plan,
@@ -276,13 +189,6 @@ impl ReleaseSource {
         let length = response.body().content_length();
         Ok((Box::new(response.into_body().into_reader()), length))
     }
-}
-
-fn rolling_requires_signature() -> Failure {
-    Failure::input(
-        "version",
-        "rolling releases require the signed release catalog",
-    )
 }
 
 fn invalid_base() -> Failure {

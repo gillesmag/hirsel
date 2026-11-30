@@ -1,5 +1,5 @@
 // Test-only entry to the same launcher using the harness's release authority.
-use super::Hooks;
+use super::{Hooks, io};
 use hirsel_distribution::{
     Code, Failure, ReleaseSource, Result,
     launcher::{Authority, Mirror, Provenance, run_at, run_with},
@@ -112,15 +112,10 @@ impl Fixture {
             hooks,
             provenance: &provenance,
         };
-        if let [command, prefix, tag] = self.argv.as_slice()
-            && command == "install-signed"
+        if let [flag, argv @ ..] = self.argv.as_slice()
+            && flag == "--as-worker"
         {
-            let tag = tag
-                .to_str()
-                .ok_or_else(|| Failure::input("version", "expected a release tag"))?
-                .parse()?;
-            return hirsel_distribution::launcher::bootstrap(Path::new(prefix), tag, &authority)
-                .map(|()| 0);
+            return hirsel_distribution::worker::run(argv.to_vec(), &authority);
         }
         // Exercise an installed image's ownership checks while keeping the
         // candidate root and this harness outside its installation.
@@ -131,4 +126,68 @@ impl Fixture {
         }
         run_with(&authority, self.argv.clone())
     }
+}
+
+/// `candidate DIR TAG PAYLOAD` signs `PAYLOAD` as the record for `TAG` under
+/// a root generated here and never written, and lays out the catalog a
+/// `qualify` run reads. It prints the payload digest.
+pub(super) fn candidate(args: &[std::ffi::OsString]) -> hirsel_distribution::Result<i32> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use hirsel_distribution::{
+        Code, Digest, Failure, Tag,
+        statements::{self, Trust},
+    };
+    use ring::{
+        rand::SystemRandom,
+        signature::{Ed25519KeyPair, KeyPair as _},
+    };
+    let [directory, tag, payload] = args else {
+        return Err(Failure::input("candidate", "expected DIR TAG PAYLOAD"));
+    };
+    let fs = |e: io::Error| Failure::new(Code::Filesystem, e.to_string());
+    let key = || {
+        Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+            .ok()
+            .and_then(|document| Ed25519KeyPair::from_pkcs8(document.as_ref()).ok())
+            .ok_or_else(|| Failure::new(Code::IntegrityFailure, "cannot generate a candidate key"))
+    };
+    let (root, signer) = (key()?, key()?);
+    let grants = serde_json::json!({"schema": 2, "sequence": 1, "keys": [{
+        "role": "record", "scope": "*", "public_key": STANDARD.encode(signer.public_key()),
+    }]});
+    let grants = statements::authorize(&root, grants.to_string().as_bytes())?;
+    let public: [u8; 32] = root
+        .public_key()
+        .as_ref()
+        .try_into()
+        .expect("Ed25519 public keys are 32 bytes");
+    let tag = tag
+        .to_str()
+        .ok_or_else(|| Failure::input("candidate", "TAG must be UTF-8"))?;
+    let tag = Tag::try_from(tag.to_owned())?;
+    let payload = std::fs::read(payload).map_err(fs)?;
+    let record = statements::sign_record(
+        &Trust::update(&public, &grants, 0)?,
+        &signer,
+        &payload,
+        &tag,
+    )?;
+    let digest = Digest::of(&payload);
+    let directory = std::path::Path::new(directory);
+    let catalog = directory.join("catalog");
+    for part in ["tags", "records"] {
+        std::fs::create_dir_all(catalog.join(part)).map_err(fs)?;
+    }
+    let tagged = format!("tags/{}.json", tag.canonical());
+    for (path, bytes) in [
+        (directory.join("root.pub"), &public[..]),
+        (directory.join("grants.json"), &grants[..]),
+        (catalog.join("keys.json"), &grants[..]),
+        (catalog.join(tagged), &record[..]),
+        (catalog.join(format!("records/{digest}.json")), &record[..]),
+    ] {
+        std::fs::write(path, bytes).map_err(fs)?;
+    }
+    println!("{digest}");
+    Ok(0)
 }

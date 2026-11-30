@@ -1,5 +1,5 @@
-//! Release planning, admission of verified toolchain archives and the
-//! prefix transaction shared by `hirsel upgrade` and the install worker.
+//! Signed release selection, admission of verified toolchain archives and
+//! the launcher-owned prefix shared by `hirsel upgrade` and the install worker.
 mod archive;
 mod fsx;
 mod host;
@@ -17,11 +17,10 @@ pub mod worker;
 
 pub use archive::{ArchiveLimits, Member, MemberKind, extract, verify_archive};
 pub use install::{
-    Active, History, Identity, Install, Method, Owner, PathPolicy, PathStatus, Receipt,
-    ReceiptPath, TagHistory, display_path,
+    Identity, Install, Method, Owner, PathPolicy, PathStatus, Receipt, ReceiptPath, display_path,
 };
 pub use release::{Channel, Digest, Plan, Status, Tag, UpgradeFacts, VersionFacts};
-pub use transaction::{Applied, Barrier, Change, Hooks, Locked, Pruned, Removed, Request};
+pub use transaction::{Barrier, Hooks, Locked};
 pub use transport::ReleaseSource;
 
 /// Standalone command documented in docs/building.md under "The installation".

@@ -2,10 +2,12 @@
 
 `product.hcfg` declares the published hosts and their LLVM library paths, the
 supported runtime targets and feature variants, and the installed helper
-entries and socket names. Stage the two `hirsel-install-<target>` workers in the
-release directory, then run `python3 tools/toolchain-dist/product.py installer
+entries and socket names. Stage each host's `hirsel-install-<target>` worker and
+`hirsel-launcher-<target>` launcher in the release directory, then run `python3 tools/toolchain-dist/product.py installer
 "$RELEASE_TAG" "$RELEASE_DIR" > "$RELEASE_DIR/install.sh"`. The generated script
-pins the bootstrap tag and both worker digests. This reads the checkout's config
+pins the bootstrap tag and both worker digests. The worker installs the launcher
+the signed record names at `bin/hirsel`. `candidate build` and `candidate stage`
+qualify the same assets before a record is signed. This reads the checkout's config
 projections. For an explicitly local release
 build, set `HIRSEL_CONFIG_EXPORTER` to the path printed by
 `python3 tools/buck2/bootstrap_config_exporter.py` before running the release

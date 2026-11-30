@@ -2,26 +2,19 @@ use crate::operator_cli::finite::{Envelope, Failure as CliFailure};
 use hirsel_cli_args::{ParseError, Request, UpgradeOption, VersionOption};
 use hirsel_core_driver::installation::{self, Installed};
 use hirsel_distribution::{
-    Change, Channel, Code, Effect, Failure, Install, ReleaseSource, Status, UpgradeFacts,
-    VersionFacts, display_path, worker,
+    Channel, Code, Effect, Failure, Install, PathPolicy, Status, UpgradeFacts, VersionFacts,
+    display_path,
+    launcher::{self, Bootstrap, Bootstrapped},
 };
 use serde_json::json;
-use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Check,
-    DryRun,
-    Apply,
-}
+use launcher::Extent as Mode;
 
-impl Mode {
-    fn contract(self) -> &'static str {
-        match self {
-            Self::Check => "read",
-            Self::DryRun => "plan",
-            Self::Apply => "submit",
-        }
+fn contract(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Check => "read",
+        Mode::DryRun => "plan",
+        Mode::Apply => "submit",
     }
 }
 
@@ -112,7 +105,7 @@ pub(crate) fn invalid_parse(
 ) -> i32 {
     let mut envelope = Envelope::read(command);
     if command == "upgrade" {
-        envelope.contract = mode(args.iter().map(String::as_str)).contract();
+        envelope.contract = contract(mode(args.iter().map(String::as_str)));
     }
     let field = match error {
         ParseError::Duplicate { option, .. } => option.trim_start_matches('-'),
@@ -137,6 +130,8 @@ fn mode<'a>(flags: impl Iterator<Item = &'a str>) -> Mode {
     selected
 }
 
+/// `hirsel upgrade` in a compiler that runs without the launcher: move its
+/// `current`-link prefix onto the launcher layout in one step.
 pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
     let options = &request.options;
     let machine = options.contains(&UpgradeOption::Json);
@@ -147,8 +142,8 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
     }));
     let target = hirsel_core_driver::host::HOST_TARGET.triple();
     let mut envelope = Envelope::read("upgrade");
-    envelope.contract = mode.contract();
-    let (channel, active, plan, status, source) = match read(options, mode, target) {
+    envelope.contract = contract(mode);
+    let (channel, done) = match read(options, mode) {
         Ok(values) => values,
         Err(failure) => {
             if failure.code != Code::InvalidInput {
@@ -157,87 +152,72 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
             return fail(envelope, failure, machine);
         }
     };
+    let current = done.moved_from.as_ref().map(|tag| tag.version());
     let facts = UpgradeFacts {
-        status,
-        current: Some(active.tag.version()),
-        selected: plan.selected.version(),
+        status: done.status,
+        current,
+        selected: done.selected.version(),
         channel: channel.name(),
-        prefix: Some(active.prefix.clone()),
-        asset: &plan.asset,
-        sha256: plan.sha256,
+        prefix: Some(done.prefix.clone()),
+        asset: &done.asset,
+        sha256: done.sha256,
     };
+    let shown = display_path(&done.prefix);
+    let selected = facts.selected;
+    let was = current.map_or_else(|| "none".into(), ToString::to_string);
     envelope.target = json!(target);
-    if mode == Mode::Apply && status == Status::Available {
-        let applied = match worker::install(
-            &source,
-            &plan,
-            &active.prefix,
-            Some(&active.receipt),
-            active.receipt.path.policy,
-            "hirsel upgrade",
-            &(),
-        ) {
-            Ok(applied) => applied,
-            Err(failure) => return fail(envelope, failure, machine),
-        };
-        envelope.outcome = json!({"kind":"Installed","effect":"committed"});
-        let mut result = json!(facts);
-        result["status"] = json!(match &applied.change {
-            Change::Current => "recovered",
-            Change::Upgraded(_) => "upgraded",
-            Change::Downgraded(_) => "downgraded",
-            Change::Installed => "installed",
-        });
-        result["notes"] = json!(applied.notes);
-        envelope.result = result;
-        if machine {
-            return envelope.render(true);
+    envelope.result = json!(facts);
+    match (done.status, mode) {
+        (Status::Available, Mode::Apply) => {
+            envelope.outcome = json!({"kind":"Installed","effect":"committed"});
+            let change = match done
+                .moved_from
+                .as_ref()
+                .map(|tag| done.selected.cmp_precedence(tag))
+            {
+                Some(std::cmp::Ordering::Greater) => "upgraded",
+                Some(std::cmp::Ordering::Less) => "downgraded",
+                _ => "moved",
+            };
+            envelope.result["status"] = json!(change);
+            envelope.result["notes"] = json!(done.notes);
+            if !machine {
+                println!("Moved {shown} onto the launcher with Hirsel {selected} (was {was}).");
+                for note in &done.notes {
+                    println!("{note}");
+                }
+            }
         }
-        worker::report(&applied, &plan.selected, &active.prefix);
-        return 0;
-    }
-    if status == Status::Available {
-        envelope.exit = 1;
-    } else if status == Status::Planned {
-        envelope.outcome["kind"] = json!("Planned");
+        (Status::Available, _) => {
+            envelope.exit = 1;
+            if !machine {
+                println!("Hirsel {was} in {shown} can move onto the launcher with {selected}.");
+            }
+        }
+        (Status::Planned, _) => {
+            envelope.outcome["kind"] = json!("Planned");
+            if !machine {
+                println!(
+                    "Would move {shown} onto the launcher with Hirsel {selected} (was {was})."
+                );
+                println!("asset {}", facts.asset);
+                println!("sha256 {}", facts.sha256);
+                println!("prefix {shown}");
+            }
+        }
+        (Status::Current | Status::Ahead, _) => {
+            if !machine {
+                println!("Hirsel {selected} is up to date.");
+            }
+        }
     }
     if machine {
-        envelope.result = json!(facts);
         return envelope.render(true);
-    }
-    let current = active.tag.version();
-    let selected = facts.selected;
-    match status {
-        Status::Current => println!("Hirsel {current} is up to date."),
-        Status::Ahead => println!("Keeping Hirsel {current} (selected {selected})."),
-        Status::Available => println!("Hirsel {current} → {selected} is available."),
-        Status::Planned => {
-            println!("Would install Hirsel {selected} (was {current}).");
-            println!("asset {}", facts.asset);
-            println!("sha256 {}", facts.sha256);
-            println!(
-                "prefix {}",
-                display_path(facts.prefix.as_deref().unwrap_or(Path::new("")))
-            );
-        }
     }
     envelope.exit
 }
 
-fn read(
-    options: &[UpgradeOption],
-    mode: Mode,
-    target: &str,
-) -> Result<
-    (
-        Channel,
-        hirsel_distribution::Active,
-        hirsel_distribution::Plan,
-        Status,
-        ReleaseSource,
-    ),
-    Failure,
-> {
+fn read(options: &[UpgradeOption], mode: Mode) -> Result<(Channel, Bootstrapped), Failure> {
     use UpgradeOption as Opt;
     if options.contains(&Opt::UpgradeCheck) && options.contains(&Opt::UpgradeDryRun) {
         return Err(Failure::input(
@@ -254,17 +234,20 @@ fn read(
         _ => None,
     });
     let channel = Channel::select(pin, named)?;
-    let active = resolve_install(true)?.into_active()?;
-    let source = ReleaseSource::published();
-    let plan = source.resolve(&channel, target)?;
-    let status = plan.status(
-        &channel,
-        Some((&active.tag, active.receipt.archive_sha256)),
-        &active.history,
-        mode == Mode::DryRun,
-    )?;
-    active.check_retained(&plan)?;
-    Ok((channel, active, plan, status, source))
+    let install = resolve_install(true)?;
+    let path = install
+        .receipt
+        .as_ref()
+        .map_or(PathPolicy::Preserve, |(_, receipt)| receipt.path.policy);
+    let prefix = install.into_prefix()?;
+    let done = launcher::install(&Bootstrap {
+        prefix: &prefix,
+        channel: &channel,
+        path,
+        mode,
+        check_path: false,
+    })?;
+    Ok((channel, done))
 }
 
 fn fail(mut envelope: Envelope<'_>, mut failure: Failure, machine: bool) -> i32 {

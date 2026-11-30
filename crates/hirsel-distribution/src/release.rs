@@ -1,4 +1,4 @@
-use crate::{Code, Failure, Method, Result, TagHistory};
+use crate::{Failure, Method, Result};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -179,67 +179,6 @@ impl Channel {
     }
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Pointer {
-    pub tag: Tag,
-    pub sums_sha256: Digest,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Catalog {
-    v: u8,
-    #[serde(deserialize_with = "nullable_pointer")]
-    stable: Option<Pointer>,
-    #[serde(deserialize_with = "nullable_pointer")]
-    latest: Option<Pointer>,
-}
-
-// The keys are required even when explicitly set to null.
-fn nullable_pointer<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<Pointer>, D::Error> {
-    Option::deserialize(deserializer)
-}
-
-impl Catalog {
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
-        let catalog: Self = serde_json::from_slice(bytes)
-            .map_err(|_| Failure::integrity("malformed release channels JSON"))?;
-        if catalog.v != 1 {
-            return Err(Failure::integrity("unsupported release channels format"));
-        }
-        let consistent = match (&catalog.stable, &catalog.latest) {
-            (None, None) => true,
-            (None, Some(latest)) => !latest.tag.0.pre.is_empty(),
-            (Some(stable), Some(latest)) => {
-                stable.tag.0.pre.is_empty()
-                    && if latest.tag.0.pre.is_empty() {
-                        stable == latest
-                    } else {
-                        stable.tag.cmp_catalog(&latest.tag).is_lt()
-                    }
-            }
-            (Some(_), None) => false,
-        };
-        if !consistent {
-            return Err(Failure::integrity(
-                "inconsistent stable and latest release channels",
-            ));
-        }
-        Ok(catalog)
-    }
-
-    pub(crate) fn take(&mut self, channel: &str) -> Option<Pointer> {
-        match channel {
-            "stable" => self.stable.take(),
-            "latest" => self.latest.take(),
-            _ => unreachable!(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
@@ -255,7 +194,6 @@ pub struct Plan {
     pub target: String,
     pub sha256: Digest,
     pub asset: String,
-    pub sums: Vec<u8>,
 }
 
 impl Plan {
@@ -263,22 +201,16 @@ impl Plan {
         &self,
         channel: &Channel,
         current: Option<(&Tag, Digest)>,
-        history: &TagHistory,
         dry_run: bool,
     ) -> Result<Status> {
         let observed = current
             .filter(|(tag, _)| *tag == &self.selected)
             .map(|(_, digest)| digest);
-        for digest in [observed, history.get(&self.selected.canonical()).copied()]
-            .into_iter()
-            .flatten()
-        {
-            if digest != self.sha256 {
-                return Err(Failure::integrity(format!(
-                    "archive checksum changed for {}",
-                    self.selected.canonical()
-                )));
-            }
+        if observed.is_some_and(|digest| digest != self.sha256) {
+            return Err(Failure::integrity(format!(
+                "archive checksum changed for {}",
+                self.selected.canonical()
+            )));
         }
         if observed.is_some() {
             return Ok(Status::Current);
@@ -329,43 +261,4 @@ fn utf8_path<S: serde::Serializer>(
     path.as_deref()
         .and_then(std::path::Path::to_str)
         .serialize(serializer)
-}
-
-pub(crate) fn checksum(bytes: &[u8], asset: &str, tag: &Tag, target: &str) -> Result<Digest> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| Failure::integrity("SHA256SUMS is not UTF-8"))?;
-    if !text.ends_with('\n') {
-        return Err(Failure::integrity(
-            "SHA256SUMS has an incomplete final line",
-        ));
-    }
-    let mut digest = None;
-    for line in text.lines() {
-        if !line
-            .split_ascii_whitespace()
-            .last()
-            .is_some_and(|name| name.strip_prefix('*').unwrap_or(name) == asset)
-        {
-            continue;
-        }
-        let (raw, file) = line
-            .split_at_checked(64)
-            .ok_or_else(|| Failure::integrity("malformed toolchain checksum row"))?;
-        if !file
-            .strip_prefix("  ")
-            .or_else(|| file.strip_prefix(" *"))
-            .is_some_and(|file| file == asset)
-        {
-            return Err(Failure::integrity("malformed toolchain checksum row"));
-        }
-        if digest.replace(raw.parse()?).is_some() {
-            return Err(Failure::integrity("duplicate toolchain checksum rows"));
-        }
-    }
-    digest.ok_or_else(|| {
-        Failure::new(
-            Code::UnsupportedHost,
-            format!("{} has no toolchain for {target}", tag.canonical()),
-        )
-    })
 }

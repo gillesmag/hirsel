@@ -4,7 +4,6 @@ import argparse
 from datetime import datetime
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import re
@@ -15,30 +14,15 @@ import tempfile
 from urllib.parse import quote
 from zipfile import BadZipFile, ZipFile
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_record import TAG, check, checksums, decode, encode, hosts, payload, prerelease, sha
+
 REPO = "hirsel-lang/hirsel"
 HOSTNAME = "github.com"
 WORKFLOW = ".github/workflows/release.yml"
 TRUST = Path(__file__).resolve().parent / "release-trust"
 HOST_JOBS = {"aarch64-apple-darwin": "validate / darwin", "x86_64-unknown-linux-gnu": "validate / linux"}
-HEX = r"[0-9a-f]{64}"
-TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
-
-
-def check(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def unique(fields):
-    result = {}
-    for key, value in fields:
-        check(key not in result, f"duplicate field {key}")
-        result[key] = value
-    return result
-
-
-def decode(data):
-    return json.loads(data, object_pairs_hook=unique)
 
 
 def api(path):
@@ -47,31 +31,6 @@ def api(path):
 
 def api_bytes(path):
     return subprocess.check_output(["gh", "api", "--hostname", HOSTNAME, f"repos/{REPO}/{path}"])
-
-
-def sha(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def targets(archive, commit):
-    files = set()
-    docs = {}
-    with tarfile.open(archive, "r|gz") as bundle:
-        for entry in bundle:
-            name = entry.name.removeprefix("./")
-            if entry.isfile():
-                check(name not in files, f"duplicate archive member {name}")
-                files.add(name)
-                if name in ("hirsel-core-toolchain.json", "hirsel-build.json"):
-                    check(entry.size <= 4 << 20, f"oversized {name}")
-                    docs[name] = decode(bundle.extractfile(entry).read())
-    build = docs["hirsel-build.json"]
-    check(build["commit"] == commit and build["patch_sha256"] == hashlib.sha256(b"").hexdigest(),
-          "archive was built from a different source")
-    runtimes = docs["hirsel-core-toolchain.json"]["runtimes"]
-    check(all(row["path"] in files for row in runtimes), "registered runtime absent from archive")
-    return sorted({row["target"] for row in runtimes})
 
 
 def evidence(tag, commit, run_id):
@@ -98,7 +57,7 @@ def evidence(tag, commit, run_id):
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
                   and job["head_sha"] == commit]
         check(len(passed) == 1, f"{host} qualification job missing")
-    return data["sums_sha256"], data["hosts"]
+    return data["sums_sha256"], data["hosts"], data["record"]
 
 
 def inventory(directory, release, expected_sums):
@@ -115,13 +74,8 @@ def inventory(directory, release, expected_sums):
         assets[name] = digest
     check({path.name for path in directory.iterdir()} == assets.keys(), "downloaded assets differ from release")
     check(assets["SHA256SUMS"] == expected_sums, "qualified checksum inventory differs from release")
-    body = (directory / "SHA256SUMS").read_bytes()
-    check(len(body) <= 1 << 20 and body.endswith(b"\n"), "invalid checksum inventory")
-    sums = {}
-    for line in body.decode("ascii").splitlines():
-        match = re.fullmatch(rf"({HEX}) [ *]([A-Za-z0-9.+_-]+)", line)
-        check(match and match[2] not in sums and assets.get(match[2]) == match[1], "invalid checksum row")
-        sums[match[2]] = match[1]
+    sums = checksums((directory / "SHA256SUMS").read_bytes())
+    check(all(assets.get(name) == digest for name, digest in sums.items()), "invalid checksum row")
     for name in assets.keys() - sums.keys() - {"SHA256SUMS"}:
         check(re.fullmatch(rf"{assets[name]}\.(profdata|fdata)", name), f"unchecked asset {name}")
     return sums
@@ -134,25 +88,9 @@ def qualified_hosts(tag, commit, release, directory, sums_digest, receipts):
                         "--repo", REPO, "--signer-workflow", f"{REPO}/{WORKFLOW}",
                         "--source-ref", f"refs/tags/{tag}", "--source-digest", commit],
                        check=True, stdout=sys.stderr)
-    hosts = []
-    used = {"install.sh"}
-    for host, qualified in receipts.items():
-        name = f"hirsel-{tag}-{host}.tar.gz"
-        check(sums[name] == qualified, f"{host} qualification digest differs from archive")
-        archive = directory / name
-        assets = []
-        used.update([name, f"hirsel-fixtures-{tag}-{host}.tar.gz"])
-        for role, prefix in (("worker", "hirsel-install"), ("launcher", "hirsel-launcher")):
-            helper = f"{prefix}-{host}"
-            if helper in sums:
-                assets.append(dict(role=role, host=host, name=helper, sha256=sums[helper]))
-                used.add(helper)
-            elif role == "worker":
-                raise ValueError(f"missing qualified worker {helper}")
-        hosts.append(dict(host=host, name=name, size=archive.stat().st_size, sha256=qualified,
-                          targets=targets(archive, commit), assets=assets))
-    check(used == sums.keys(), "unrecognized or absent checksummed assets")
-    return sorted(hosts, key=lambda h: h["host"])
+    entries, used = hosts(tag, commit, directory, sums, receipts)
+    check(used | {"install.sh"} == sums.keys(), "unrecognized or absent checksummed assets")
+    return entries
 
 
 def produce(args):
@@ -162,16 +100,18 @@ def produce(args):
     check(release["tag_name"] == tag and not release["draft"] and release["published_at"], "unpublished release")
     ref = quote(f"refs/tags/{tag}", safe="")
     commit = api(f"commits/{ref}")["sha"]
-    sums_digest, receipts = evidence(tag, commit, args.run)
+    check(release["prerelease"] == prerelease(tag), "release class differs from its tag")
+    sums_digest, receipts, candidate = evidence(tag, commit, args.run)
     with tempfile.TemporaryDirectory(prefix="hirsel-release-") as scratch:
         subprocess.run(["gh", "release", "download", "--repo", f"{HOSTNAME}/{REPO}",
                         "--dir", scratch, "--pattern", "*", "--", tag], check=True)
-        hosts = qualified_hosts(tag, commit, release, Path(scratch), sums_digest, receipts)
-    payload = dict(schema=2, tag=tag, commit=commit, published_at=int(datetime.fromisoformat(
-        release["published_at"].replace("Z", "+00:00")).timestamp()), sums_sha256=sums_digest,
-        hosts=hosts)
-    payload["class"] = "pre" if release["prerelease"] else "stable"
-    data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        entries = qualified_hosts(tag, commit, release, Path(scratch), sums_digest, receipts)
+    record = payload(tag, commit, int(datetime.fromisoformat(
+        release["published_at"].replace("Z", "+00:00")).timestamp()), sums_digest, entries)
+    # The hosts installed and ran the candidate. Sign nothing else.
+    check(dict(record, published_at=candidate["published_at"]) == candidate,
+          "record differs from the qualified candidate")
+    data = encode(record)
     with tempfile.NamedTemporaryFile() as temp:
         temp.write(data)
         temp.flush()

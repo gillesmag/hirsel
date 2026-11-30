@@ -72,6 +72,7 @@ different release.
 Each helper asset has exactly `role`, `name`, `host` and `sha256`. Its host equals the enclosing
 host. A host can have at most one `worker` named `hirsel-install-<host>` and one `launcher`
 named `hirsel-launcher-<host>`. An empty array describes a historical archive without helpers.
+The installer and `hirsel upgrade` refuse a record that has no launcher for the host.
 Check a helper's SHA-256 against its role and host before execution, including on a cache hit.
 
 Construct asset URLs from the fixed HTTPS base of the record's class, the canonical tag, and
@@ -169,7 +170,7 @@ the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
 ## Qualification
 
-For every release cut starting with `v0.4.3-pre`, run `tools/toolchain-dist/sign-release` on
+For every release cut starting with `v0.4.4-pre`, run `tools/toolchain-dist/sign-release` on
 the signing host after GitHub publishes and qualifies the tag and before promoting the catalog.
 Use the run ID from the tag's Release workflow and the path to the built `hirsel-release` binary.
 
@@ -179,8 +180,15 @@ tools/toolchain-dist/sign-release --tag "$tag" --run "$release_run_id" \
   --output "$tag.json"
 ```
 
+Before anything is published, the Release workflow writes the record payload for the sealed
+assets with `published_at` 1, signs it under a root made for that run, and each host installs
+through the rendered `install.sh` and the launcher under that root
+(`tools/toolchain-dist/candidate`). The qualification artifact carries that payload. The
+production root never accepts it.
+
 The command requires the exact-tag qualification artifact from the workflow attempt and both
-successful host jobs. It downloads the published assets, checks them against GitHub's metadata
+successful host jobs. It refuses unless the payload it is about to sign equals the qualified
+payload in every field except `published_at`, and unless every host has a worker and a launcher. It downloads the published assets, checks them against GitHub's metadata
 and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
 repository, release workflow, tag ref and source commit. It checks each archive's source identity
 and bundled runtime inventory. Only then does it use the host-held signer to write the envelope
@@ -234,7 +242,7 @@ and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of
 string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next`, `pointer`,
 `other`, `limited` or `rolling`.
 
-## Promote `v0.4.3-pre` and later releases
+## Promote `v0.4.4-pre` and later releases
 
 1. Run the Release workflow for the exact tag. Wait for the host validation jobs and for
    GitHub Releases to publish the complete asset inventory and its attestations.
@@ -246,14 +254,17 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    Commit the staged envelope and push it to site main. Wait for the deploy to pass its
    HTTPS verification. The stage publishes the exact tag and digest URLs before the
    floating channels can reference them.
-4. From current site main, run
+4. Dispatch `release-validate.yml` with the tag and wait for both hosts. This installs the
+   release under the production root through the published `install.sh` and launcher. Do not
+   promote a tag whose run failed.
+5. From current site main, run
    `python3 tools/release_channels.py --tool "$hirsel_release_binary" promote "$tag" --sign-release "$hirsel_repo/tools/toolchain-dist/sign-release" --key "$HOME/.config/hirsel/hirsel-release-signer.der"`.
    The pointer mode of `sign-release` uses the same verifier to sign the new snapshot. The producer checks the
    published host inventory and both exact URLs before writing the snapshot. Commit it,
    push it to site main and wait for the deploy to verify the response bytes and headers.
    After a conflicting promotion, start again from current site main. Apply fixes forward
    after publication so a deployment cannot restore a retired sequence.
-5. Renew the snapshot before its signed expiry with the same command and
+6. Renew the snapshot before its signed expiry with the same command and
    `promote --renew` in place of `promote "$tag"`. Renewals retain the selected releases and increase the
    sequence. The site producer documents the current expiry interval.
 

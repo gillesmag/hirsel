@@ -4,7 +4,6 @@ use crate::{Code, Digest, Failure, Result, Tag};
 use rustix::fs::{Access, AtFlags, CWD, Mode, OFlags, accessat, open};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeMap,
     env,
     ffi::OsStr,
     fs::{self, File, Metadata},
@@ -21,7 +20,6 @@ const RECORD_LIMIT: u64 = 1024 * 1024;
 #[serde(rename_all = "kebab-case")]
 pub enum Method {
     Standalone,
-    LegacyStandalone,
     Homebrew,
     Pacman,
     Nix,
@@ -33,7 +31,6 @@ impl Method {
     pub fn name(self) -> &'static str {
         match self {
             Self::Standalone => "standalone",
-            Self::LegacyStandalone => "legacy-standalone",
             Self::Homebrew => "homebrew",
             Self::Pacman => "pacman",
             Self::Nix => "nix",
@@ -97,55 +94,12 @@ pub enum PathStatus {
     Pending,
 }
 
-pub type TagHistory = BTreeMap<String, Digest>;
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct History {
-    pub v: u8,
-    pub install_id: String,
-    pub previous: Option<String>,
-    pub tags: TagHistory,
-    pub inventory_sha256: TagHistory,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enrolled: Option<Tag>,
-}
-
-impl History {
-    pub(crate) fn enrollment_is_bound(&self) -> bool {
-        self.enrolled
-            .as_ref()
-            .is_none_or(|tag| self.tags.contains_key(&tag.canonical()))
-    }
-
-    pub(crate) fn inventory_mode(&self, version: &str) -> crate::tree::InventoryMode {
-        if self
-            .enrolled
-            .as_ref()
-            .is_some_and(|tag| tag.version().to_string() == version)
-        {
-            crate::tree::InventoryMode::Legacy
-        } else {
-            crate::tree::InventoryMode::Managed
-        }
-    }
-}
-
 pub struct Install {
     pub method: Method,
     pub prefix: Option<PathBuf>,
     pub commit: Option<String>,
     pub receipt: Option<(PathBuf, Receipt)>,
     refusal: Option<Failure>,
-}
-
-/// Validated source of an explicit CLI upgrade. Revalidate under the writer
-/// lock before using these facts to publish anything.
-pub struct Active {
-    pub prefix: PathBuf,
-    pub receipt: Receipt,
-    pub tag: Tag,
-    pub history: TagHistory,
 }
 
 impl Install {
@@ -190,99 +144,14 @@ impl Install {
         managers::classify(executable, true).and_then(|install| install.refusal)
     }
 
-    pub fn into_active(self) -> Result<Active> {
-        if let Some(refusal) = self.refusal {
-            return Err(refusal);
+    /// The old-layout prefix `hirsel upgrade` moves onto the launcher layout,
+    /// or the reason this installation is upgraded some other way.
+    pub fn into_prefix(self) -> Result<PathBuf> {
+        match (self.refusal, self.prefix) {
+            (Some(refusal), _) => Err(refusal),
+            (None, Some(prefix)) => Ok(prefix),
+            (None, None) => unreachable!("an accepted installation names its prefix"),
         }
-        let prefix = self.prefix.expect("managed install has a prefix");
-        let (_, receipt) = self.receipt.expect("managed install has a receipt");
-        let state = prefix.join(STATE);
-        for dir in [
-            &prefix,
-            &state,
-            &prefix.join("versions"),
-            &prefix.join("bin"),
-        ] {
-            let meta = owned(dir, true).map_err(|reason| unknown(&prefix, reason))?;
-            if meta.mode() & 0o300 != 0o300 {
-                return Err(Failure::new(
-                    Code::Filesystem,
-                    format!("{} is not writable", display_path(dir)),
-                ));
-            }
-        }
-        let history = read_optional_owned::<History>(&state.join("history.json"))
-            .map_err(|reason| unknown(&prefix, reason))?
-            .map(|history| {
-                if history.v != 1
-                    || history.install_id != receipt.install_id
-                    || history.tags.keys().ne(history.inventory_sha256.keys())
-                    || !history.enrollment_is_bound()
-                    || history
-                        .previous
-                        .as_deref()
-                        .is_some_and(|tag| tag.parse::<Tag>().is_err())
-                    || history
-                        .tags
-                        .keys()
-                        .any(|key| Tag::try_from(key.clone()).is_err())
-                {
-                    return Err(Failure::integrity("invalid install tag history"));
-                }
-                Ok(history.tags)
-            })
-            .transpose()?
-            .unwrap_or_default();
-        let tag: Tag = receipt.version.parse()?;
-        if history
-            .get(&tag.canonical())
-            .is_some_and(|seen| *seen != receipt.archive_sha256)
-        {
-            return Err(Failure::integrity(
-                "active receipt disagrees with install tag history",
-            ));
-        }
-        Ok(Active {
-            prefix,
-            receipt,
-            tag,
-            history,
-        })
-    }
-}
-
-impl Active {
-    pub fn check_retained(&self, plan: &crate::Plan) -> Result<()> {
-        if self.tag == plan.selected {
-            return Ok(());
-        }
-        let tree = self
-            .prefix
-            .join("versions")
-            .join(plan.selected.version().to_string());
-        match tree.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(Failure::filesystem("inspect selected generation", error)),
-            Ok(_) => {}
-        }
-        owned(&tree, true).map_err(|error| unknown(&tree, error))?;
-        let receipt =
-            read_owned::<Receipt>(&tree.join(RECEIPT)).map_err(|error| unknown(&tree, error))?;
-        validate_receipt(
-            &receipt,
-            &self.receipt.install_id,
-            &self.prefix,
-            &plan.selected.version().to_string(),
-            &plan.target,
-        )
-        .map_err(|error| unknown(&tree, error))?;
-        if receipt.archive_sha256 != plan.sha256 {
-            return Err(Failure::integrity(format!(
-                "archive checksum changed for {}",
-                plan.selected.canonical()
-            )));
-        }
-        Ok(())
     }
 }
 
@@ -427,19 +296,22 @@ fn standalone(
         {
             return Err("missing installer receipt".into());
         }
-        return Ok(refused(
-            Method::LegacyStandalone,
-            Some(prefix.to_owned()),
-            Failure::new(
-                Code::UnownedPrefix,
-                "legacy standalone installation requires enrollment by install.sh",
-            ),
-            vec![install_command(prefix)],
-        ));
+        return Ok(Install {
+            method: Method::Unknown,
+            prefix: Some(prefix.to_owned()),
+            commit: None,
+            receipt: None,
+            refusal: Some(crate::transaction::unusable(
+                prefix,
+                "predates installer records and cannot move onto the launcher layout",
+            )),
+        });
     };
     owned(&manager_dir, true)?;
     let owner: Owner = read_owned(&manager_dir.join("owner.json"))?;
-    if owner.v != 1 || !valid_hex(&owner.install_id, 32) {
+    // An interrupted move has already claimed the owner record for the
+    // launcher while the public link still routes through `current`.
+    if !matches!(owner.v, 1 | 2) || !valid_hex(&owner.install_id, 32) {
         return Err("invalid installer owner record".into());
     }
     validate_receipt(&receipt, &owner.install_id, prefix, version, target)?;

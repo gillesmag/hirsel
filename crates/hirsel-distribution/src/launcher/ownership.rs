@@ -106,7 +106,7 @@ pub(crate) fn publish(locked: &Locked, bytes: &[u8], digest: Digest, replace: bo
     fsx::sync(&bin).map_err(fsx::fs("sync public launcher"))
 }
 
-fn asset(release: &Release) -> Result<&(String, Digest)> {
+pub(super) fn asset(release: &Release) -> Result<&(String, Digest)> {
     release.launcher_asset.as_ref().ok_or_else(|| {
         Failure::new(
             Code::ReleaseMissing,
@@ -156,6 +156,7 @@ pub(super) fn update(
 
 /// Install the signed launcher last, after its default can be reopened. A
 /// retry after either private publication can finish creating the public link.
+/// The only public name it replaces is the retired link through `current`.
 pub(super) fn bootstrap(
     home: &Path,
     release: &Release,
@@ -186,5 +187,6 @@ pub(super) fn bootstrap(
     {
         return Ok(());
     }
-    publish(&locked, &bytes, *digest, false)
+    let retired = super::adopt::routes_through_current(&public_dir(home, true)?)?;
+    publish(&locked, &bytes, *digest, retired)
 }

@@ -18,6 +18,7 @@ APPLE_TARGETS = PRODUCT.parents[1] / 'native-toolchain/apple-targets.json'
 ASSET = 'hirsel-{tag}-{target}.tar.gz'
 FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
 WORKER_ASSET = 'hirsel-install-{target}'
+LAUNCHER_ASSET = 'hirsel-launcher-{target}'
 
 
 def load():
@@ -145,6 +146,7 @@ def main():
                 print(ASSET.format(tag=args.tag, target=target))
                 print(FIXTURE_ASSET.format(tag=args.tag, target=target))
                 print(WORKER_ASSET.format(target=target))
+                print(LAUNCHER_ASSET.format(target=target))
         case 'asset' | 'fixture-asset':
             pattern = ASSET if args.command == 'asset' else FIXTURE_ASSET
             print(pattern.format(tag=args.tag, target=args.target or host_target(hosts)))

@@ -1,9 +1,11 @@
-//! TEST ONLY. The installer worker with a fault at one named barrier, chosen
-//! by `HIRSEL_FAULT=<kill-before|kill-after|fail>:<barrier>[:<errno>]`.
+//! TEST ONLY. `fault-worker candidate DIR TAG PAYLOAD` signs a candidate
+//! record under a throwaway root. `fault-worker qualify ROOT GRANTS CATALOG
+//! ASSETS -- ARGV`, or `HIRSEL_QUALIFICATION_DIR` with the launcher's own
+//! arguments, runs the launcher, or the installer worker after `--as-worker`,
+//! under the harness's release authority. `HIRSEL_FAULT=<kill-before|
+//! kill-after|fail>:<barrier>[:<errno>]` adds a fault at one named barrier:
 //! `kill-*` SIGKILLs this process; `fail` makes that step fail with `errno`
 //! (`ENOSPC`, `EXDEV`, `EIO` or `EACCES`).
-//! `qualify ROOT GRANTS CATALOG ASSETS -- ARGV`, or `HIRSEL_QUALIFICATION_DIR`
-//! with the launcher's own arguments, runs the launcher on a harness authority.
 use hirsel_distribution::{Barrier, Hooks};
 use rustix::io::Errno;
 use std::io;
@@ -46,18 +48,20 @@ use qualification::Fixture;
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|verb| verb == "candidate") {
+        return finish(qualification::candidate(&args[1..]));
+    }
     let fixture = if args.first().is_some_and(|v| v == "qualify") {
-        Some(Fixture::explicit(&args[1..]))
+        Fixture::explicit(&args[1..])
     } else {
-        std::env::var_os("HIRSEL_QUALIFICATION_DIR").map(|directory| {
-            Ok(Fixture::directory(
-                std::path::Path::new(&directory),
-                args.clone(),
-            ))
-        })
+        let directory = std::env::var_os("HIRSEL_QUALIFICATION_DIR")
+            .expect("usage: fault-worker qualify ROOT GRANTS CATALOG ASSETS -- ARGV | candidate DIR TAG PAYLOAD");
+        Ok(Fixture::directory(
+            std::path::Path::new(&directory),
+            args.clone(),
+        ))
     };
     let Ok(spec) = std::env::var("HIRSEL_FAULT") else {
-        let fixture = fixture.expect("HIRSEL_FAULT names the fault");
         return finish(fixture.and_then(|fixture| fixture.run(&())));
     };
     let mut parts = spec.split(':');
@@ -78,10 +82,7 @@ fn main() {
         barrier,
         errno,
     };
-    if let Some(fixture) = fixture {
-        return finish(fixture.and_then(|fixture| fixture.run(&fault)));
-    }
-    std::process::exit(hirsel_distribution::worker::main(args, &fault));
+    finish(fixture.and_then(|fixture| fixture.run(&fault)));
 }
 
 fn finish(result: hirsel_distribution::Result<i32>) {
@@ -90,6 +91,9 @@ fn finish(result: hirsel_distribution::Result<i32>) {
     }
     if let Err(error) = result {
         eprintln!("hirsel: {}: {}", error.code.name(), error);
+        for next in &error.next {
+            eprintln!("next {next}");
+        }
         std::process::exit(error.code.exit());
     }
 }

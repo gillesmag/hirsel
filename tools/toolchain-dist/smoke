@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run in an empty working directory with the installation's HOME.
+# Run in an empty working directory with the installation's HOME. Set
+# HIRSEL_CANDIDATE to the staged candidate directory for an unsigned release.
 set -eu
 version=${1#v}
 mode=${2:-native}
@@ -11,6 +12,11 @@ trap 'cat "$stderr" >&3' EXIT
 # shellcheck source=/dev/null
 . "$HOME/.hirsel/env"
 test "$(command -v hirsel)" = "$HOME/.hirsel/bin/hirsel"
+if [ -n "${HIRSEL_CANDIDATE-}" ]; then
+    # The production root refuses an unsigned candidate, so the installed
+    # launcher runs under the candidate's authority.
+    PATH="$HIRSEL_CANDIDATE/bin:$PATH"
+fi
 case "$(command -v ld.lld || :)" in
     "$HOME/.hirsel/"*) exit 1 ;;
 esac

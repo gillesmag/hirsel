@@ -1,4 +1,5 @@
 //! Process entry point for the standalone toolchain manager.
+mod adopt;
 mod bindings;
 mod catalog;
 pub use catalog::Mirror;
@@ -70,7 +71,7 @@ fn owns(home: &Path, state: Option<&OwnedFd>) -> Result<bool> {
             }
             return Err(Failure::new(
                 Code::UnownedPrefix,
-                "standalone prefix requires explicit bootstrap enrollment",
+                "prefix uses the retired installer layout; rerun the installer to move it",
             ));
         }
         if fsx::entries(state)?.iter().any(|(name, _)| name != "lock") {
@@ -97,7 +98,7 @@ fn owns(home: &Path, state: Option<&OwnedFd>) -> Result<bool> {
 
 fn lock(home: &Path, create: bool) -> Result<Option<crate::Locked>> {
     owns(home, state(home)?.as_ref())?;
-    let Some(locked) = crate::Locked::open(home, HOST, create)? else {
+    let Some(locked) = crate::Locked::open(home, create)? else {
         return Ok(None);
     };
     if !owns(home, Some(locked.state()))? {
@@ -129,7 +130,7 @@ pub struct Authority<'a> {
 }
 
 impl<'a> Authority<'a> {
-    fn production(source: &'a crate::ReleaseSource) -> Self {
+    pub(crate) fn production(source: &'a crate::ReleaseSource) -> Self {
         Self {
             root: catalog::ROOT,
             grants: catalog::KEYS,
@@ -145,41 +146,126 @@ pub(crate) fn prune_managed(locked: &crate::Locked) -> Result<bool> {
     if fsx::read_record::<crate::Owner>(locked.state(), "owner.json")?.is_some_and(|o| o.v == 2) {
         generations::owned_id(locked.state())?;
         generations::collect(locked, false, true)?;
+        adopt::remove_versions(locked)?;
         return Ok(true);
     }
     Ok(false)
 }
 
-pub(crate) fn install_signed(home: &Path, tag: crate::Tag) -> Result<()> {
-    let source = crate::ReleaseSource::published();
-    bootstrap(home, tag, &Authority::production(&source))
+/// How far a bootstrap may go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    Check,
+    DryRun,
+    Apply,
 }
 
-pub fn bootstrap(home: &Path, tag: crate::Tag, authority: &Authority<'_>) -> Result<()> {
-    if !home.is_absolute() || crate::install::forbidden_prefix(home) {
-        return Err(Failure::input(
-            "prefix",
-            "expected a permitted absolute standalone prefix",
-        ));
-    }
-    let state = state(home)?;
-    owns(home, state.as_ref())?;
+pub struct Bootstrap<'a> {
+    pub prefix: &'a Path,
+    pub channel: &'a crate::Channel,
+    /// PATH policy of a fresh prefix. An existing prefix keeps its ledger.
+    pub path: crate::PathPolicy,
+    pub mode: Extent,
+    /// Refuse a fresh prefix that another Hirsel on PATH would shadow.
+    pub check_path: bool,
+}
+
+pub struct Bootstrapped {
+    pub status: crate::Status,
+    /// Active version of the old-layout prefix this bootstrap moves.
+    pub moved_from: Option<crate::Tag>,
+    pub selected: crate::Tag,
+    pub asset: String,
+    pub sha256: crate::Digest,
+    pub prefix: PathBuf,
+    pub notes: Vec<String>,
+}
+
+/// Bootstrap from the published catalog with the embedded release root.
+pub fn install(request: &Bootstrap<'_>) -> Result<Bootstrapped> {
+    let source = crate::ReleaseSource::published();
+    bootstrap(request, &Authority::production(&source))
+}
+
+/// Put the signed launcher at `bin/hirsel` and make the selected release its
+/// default. A prefix of the retired `current`-link layout moves in the same
+/// step. `Status::Available` after `Extent::Apply` means the prefix changed.
+pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<Bootstrapped> {
+    let (prefix, _) = crate::transaction::physical(request.prefix)?;
+    let home = prefix.as_path();
     let offline = env::var_os("HIRSEL_OFFLINE").as_deref() == Some(OsStr::new("1"));
-    let channel = crate::Channel::Exact(tag);
-    let selection = catalog::Selection::Bootstrap(&channel);
-    let Resolution::Release(release) = catalog::resolve(
-        home,
-        home,
-        selection,
-        authority,
-        offline,
-        state.as_ref(),
-        &[],
-    )?
-    else {
-        unreachable!()
+    let moved_from = adopt::active(home)?;
+    let state = if moved_from.is_some() {
+        None
+    } else {
+        let state = state(home)?;
+        owns(home, state.as_ref())?;
+        state
     };
-    ownership::bootstrap(home, &release, authority, offline)
+    let prior = default_release(state.as_ref())?.map(|d| d.record);
+    if request.check_path && moved_from.is_none() && prior.is_none() {
+        crate::install::check_fresh_path(home, HOST)?;
+    }
+    let resolve = |selection: catalog::Selection<'_>,
+                   state: Option<&OwnedFd>|
+     -> Result<selection::Release> {
+        match catalog::resolve(home, home, selection, authority, offline, state, &[])? {
+            Resolution::Release(release) => Ok(release),
+            Resolution::Local(_) => unreachable!("a channel resolves to a release"),
+        }
+    };
+    let mut channel = request.channel;
+    let mut selected = resolve(catalog::Selection::Inspect(channel), state.as_ref())?;
+    // A moving channel never takes an old prefix back to an earlier release.
+    let keep;
+    if let Some(current) = &moved_from
+        && !matches!(channel, crate::Channel::Exact(_))
+        && selected.tag.cmp_precedence(current).is_lt()
+    {
+        keep = crate::Channel::Exact(current.clone());
+        channel = &keep;
+        selected = resolve(catalog::Selection::Inspect(channel), None)?;
+    }
+    ownership::asset(&selected)?;
+    let status = match prior {
+        Some(record) if record == selected.record => crate::Status::Current,
+        Some(_) => {
+            let public = crate::display_path(&home.join("bin/hirsel"));
+            return Err(Failure {
+                next: vec![format!("{} upgrade", crate::install::shell_quote(&public))],
+                ..Failure::new(Code::StaleInstall, "prefix already has another default")
+            });
+        }
+        None if request.mode == Extent::DryRun => crate::Status::Planned,
+        None => crate::Status::Available,
+    };
+    let mut notes = Vec::new();
+    if request.mode == Extent::Apply {
+        if moved_from.is_some() {
+            adopt::claim(home)?;
+        }
+        let state = self::state(home)?;
+        selected = resolve(catalog::Selection::Bootstrap(channel), state.as_ref())?;
+        ownership::bootstrap(home, &selected, authority, offline)?;
+        let locked = lock(home, false)?
+            .ok_or_else(|| Failure::new(Code::StaleInstall, "manager home disappeared"))?;
+        adopt::unlink_current(&locked)?;
+        notes = crate::path::reconcile(
+            locked.dir(),
+            locked.state(),
+            locked.prefix(),
+            Some(request.path),
+        )?;
+    }
+    Ok(Bootstrapped {
+        status,
+        moved_from,
+        asset: generations::plan(&selected).asset,
+        sha256: selected.archive,
+        selected: selected.tag,
+        prefix,
+        notes,
+    })
 }
 
 pub fn run() -> Result<i32> {

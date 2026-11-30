@@ -18,4 +18,4 @@ export_file(name = "product.hcfg", mode = "reference", visibility = ["PUBLIC"])
 
 # The distribution gates read these at their repository paths.
 [export_file(name = path, src = path, mode = "reference", visibility = ["PUBLIC"])
- for path in ["release-trust/root.pub", "release-trust/keys.json", "build", "check-installer", "compute_smoke.py", "darwin_host.py", "fixture_dist.py", "install.sh.in", "product.py", "hcfg.py", "notice-sources.json", "validate-install", "fixtures/synthetic_releases.py"] + glob(["licenses/**"])]
+ for path in ["release-trust/root.pub", "release-trust/keys.json", "build", "check-installer", "compute_smoke.py", "darwin_host.py", "fixture_dist.py", "install.sh.in", "product.py", "release_record.py", "candidate", "hcfg.py", "notice-sources.json", "validate-install", "fixtures/synthetic_releases.py"] + glob(["licenses/**"])]

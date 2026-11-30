@@ -65,20 +65,29 @@ and switches to it atomically. Programs and language servers already running
 keep the release they started from. An interrupted upgrade is completed or
 rolled back by the next installer or upgrade in that prefix.
 
-The standalone prefix holds `bin/hirsel`, a `current` link to
-`versions/<version>/`, one directory per installed release, the `env` and
-`env.fish` scripts, and installer state in `.install/`. On a fresh install the
-installer adds one line sourcing `env` to your shell startup file (fish,
-zsh, bash or `.profile`), records the edit, and removes exactly that line on
-uninstall. In GitHub Actions it appends `bin` to `GITHUB_PATH` instead.
-`hirsel-install prepare --no-modify-path` leaves startup files alone.
+The standalone prefix holds the launcher at `bin/hirsel`, one compiler per
+installed release under `toolchains/<tag>/<host>/<archive-sha256>/`, the `env`
+and `env.fish` scripts, and installer state in `.install/`. The launcher
+selects a compiler, verifies it against the signed release record and runs it.
+On a fresh install the installer adds one line sourcing `env` to your shell
+startup file (fish, zsh, bash or `.profile`), records the edit, and removes
+exactly that line on uninstall. In GitHub Actions it appends `bin` to
+`GITHUB_PATH` instead. `hirsel-install install --no-modify-path` leaves startup files alone.
 
-The installer's private worker is `hirsel-install` (`buck2 build
-//:hirsel-distribution-bin-hirsel-install` on Linux x86_64; `cargo build -p
-hirsel-distribution --bin hirsel-install` on macOS arm64). `hirsel-install
-prepare` resolves and downloads a release into a private directory, and
-`hirsel-install apply --dir DIR` installs it with the same transaction as
-`hirsel upgrade`. `hirsel-install uninstall` removes an installation it owns.
+A prefix written by `v0.4.3-pre` moves to this layout the first time
+`hirsel upgrade` or the installer selects a release that ships a launcher. The
+old compiler stays usable until the launcher is in place, and `install.sh
+--prune --quiesced` then removes it. A prefix without installer records is
+refused with the command that installs Hirsel into a new prefix.
+
+The installer's private worker is `hirsel-install` and the public command is
+`hirsel-launcher` (`buck2 build //:hirsel-distribution-bin-hirsel-install
+//:hirsel-distribution-bin-hirsel-launcher` on Linux x86_64; `cargo build -p
+hirsel-distribution --bin hirsel-install --bin hirsel-launcher` on macOS
+arm64). `hirsel-install install` verifies the signed record, installs the
+launcher and activates the selected compiler in one transaction, the same one
+`hirsel upgrade` runs. `hirsel-install uninstall --quiesced` removes an
+installation it owns.
 See the [CLI contract](spec/cli.md#toolchain-version-and-upgrade) for exits and
 release selection.
 

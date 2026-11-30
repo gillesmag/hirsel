@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Qualify an unsigned release through the launcher path.
+
+`build` writes the candidate record for a sealed asset directory and signs it
+under a root that exists only for that command. `stage` lays out one host's
+assets beside it. Installer and launcher then run with HIRSEL_CANDIDATE naming
+the staged directory. The production root never accepts a candidate.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product
+from release_record import CANDIDATE_PUBLISHED_AT, TAG, check, checksums, encode, hosts, payload, sha
+
+AUTHORITY = ('"$HIRSEL_CANDIDATE/qualifier" qualify "$HIRSEL_CANDIDATE/root.pub" '
+             '"$HIRSEL_CANDIDATE/grants.json" "$HIRSEL_CANDIDATE/catalog" "$HIRSEL_CANDIDATE/release" --')
+WORKER = f'#!/bin/sh\nexec {AUTHORITY} --as-worker "$@"\n'
+LAUNCHER = f'#!/bin/sh\nexec {AUTHORITY} --as-launcher "${{HIRSEL_HOME:-$HOME/.hirsel}}/bin/hirsel" "$@"\n'
+
+
+def build(args):
+    check(re.fullmatch(TAG, args.tag) and re.fullmatch("[0-9a-f]{40}", args.commit),
+          "expected an exact release tag and commit")
+    release, out = args.release.resolve(), args.out
+    body = (release / "SHA256SUMS").read_bytes()
+    sums = checksums(body)
+    for name, digest in sums.items():
+        check(sha(release / name) == digest, f"{name} differs from SHA256SUMS")
+    targets = product.load()["hosts"]
+    qualified = {host: sums[product.ASSET.format(tag=args.tag, target=host)] for host in targets}
+    entries, _ = hosts(args.tag, args.commit, release, sums, qualified)
+    record = payload(args.tag, args.commit, CANDIDATE_PUBLISHED_AT, sha(release / "SHA256SUMS"), entries)
+    out.mkdir(parents=True)
+    (out / "candidate.json").write_bytes(encode(record))
+    digest = subprocess.check_output([args.qualifier.resolve(), "candidate", out, args.tag,
+                                      out / "candidate.json"], text=True).strip()
+    (out / "workers").mkdir()
+    for host in targets:
+        (out / "workers" / product.WORKER_ASSET.format(target=host)).write_text(WORKER)
+    (out / "install.sh").write_text(product.installer(targets, args.tag, out / "workers"))
+    (out / "bin").mkdir()
+    (out / "bin/hirsel").write_text(LAUNCHER)
+    print(digest)
+
+
+def stage(args):
+    out, release, target = args.out.resolve(), args.release.resolve(), args.target
+    record = json.loads((out / "candidate.json").read_bytes())
+    host = next(entry for entry in record["hosts"] if entry["host"] == target)
+    staged = out / "release"
+    staged.mkdir()
+    launcher = next(asset for asset in host["assets"] if asset["role"] == "launcher")
+    for name, digest in ((host["name"], host["sha256"]), (launcher["name"], launcher["sha256"])):
+        check(sha(release / name) == digest, f"{name} differs from the candidate record")
+        try:
+            os.link(release / name, staged / name)
+        except OSError:
+            shutil.copyfile(release / name, staged / name)
+    worker = product.WORKER_ASSET.format(target=target)
+    shutil.copyfile(out / "workers" / worker, staged / worker)
+    shutil.copyfile(out / "install.sh", staged / "install.sh")
+    shutil.copyfile(args.qualifier, out / "qualifier")
+    for path in (out / "qualifier", out / "bin/hirsel"):
+        path.chmod(0o755)
+    print(json.dumps(dict(record_sha256=hashlib.sha256(encode(record)).hexdigest(),
+                          record=record), sort_keys=True, separators=(",", ":")))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    built = commands.add_parser("build", help="sign the candidate record for a sealed asset directory")
+    built.add_argument("tag")
+    built.add_argument("commit")
+    staged = commands.add_parser("stage", help="lay out one host's assets and the qualification executable")
+    staged.add_argument("target")
+    for command in (built, staged):
+        command.add_argument("release", type=Path, help="directory holding the release assets")
+        command.add_argument("qualifier", type=Path, help="the fault-worker example built for this host")
+        command.add_argument("out", type=Path, help="the candidate directory")
+    args = parser.parse_args()
+    try:
+        (build if args.command == "build" else stage)(args)
+    except (KeyError, OSError, StopIteration, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"candidate: {error!r}")
+
+
+if __name__ == "__main__":
+    main()

@@ -252,7 +252,6 @@ pub(super) fn plan(release: &Release) -> Plan {
         target: HOST.into(),
         asset: release.tag.asset(HOST),
         sha256: release.archive,
-        sums: Vec::new(),
     }
 }
 
@@ -577,9 +576,7 @@ pub(super) fn verify_retained(locked: &Locked, release: &Release) -> Result<()> 
         release.archive,
     )?;
     let members = inventory::read(state, generation.archive, generation.inventory)?;
-    if let Some(path) =
-        tree::inventory_differences(&dir, &members, tree::InventoryMode::Managed, true)?.first()
-    {
+    if let Some(path) = tree::inventory_differences(&dir, &members, true)?.first() {
         return Err(Failure::integrity(format!(
             "retained {} differs from the signed archive at {}",
             release.tag.canonical(),
@@ -704,10 +701,7 @@ pub(super) fn collect(locked: &Locked, dry: bool, quiesced: bool) -> Result<()> 
             generation.archive,
         )?;
         let members = inventory::read(state, generation.archive, generation.inventory)?;
-        if let Some(changed) =
-            tree::inventory_differences(&tree, &members, tree::InventoryMode::Managed, true)?
-                .first()
-        {
+        if let Some(changed) = tree::inventory_differences(&tree, &members, true)?.first() {
             return Err(Failure::integrity(format!(
                 "{} differs from its inventory at {}",
                 path.display(),
