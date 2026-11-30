@@ -1,5 +1,8 @@
 # Budgets
 
+A program allocates against limits. This chapter says what is charged, to which limit,
+and what happens when a limit refuses an allocation.
+
 ### MEM-19: Limits
 
 A **limit** is a number of bytes with a running total of bytes used. The run's root limit

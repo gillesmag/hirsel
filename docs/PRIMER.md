@@ -322,8 +322,8 @@ Files, directories, network, clocks, randomness, standard streams, environment v
 secrets, credentials, foreign interfaces, child processes (`Exec`), and tasks are reached
 only through capability parameters (full list in [capabilities](https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/capabilities.md)).
 A function holds exactly the authority it is passed, and no constant holds any. `main`'s
-parameters are granted at launch with `--grant` and `--dir`, or declared in
-[`hirsel.hcfg`](spec/hcfg.md#program) with a field such as
+parameters are granted at launch with `--grant` and `--dir`, or listed in
+[`Program.grants`](spec/hcfg.md#program) in `hirsel.hcfg`, for example
 `program: Some(Program(grants: Some([Clock])))`.
 `Args` comes from arguments after `--` and needs no grant flag.
 

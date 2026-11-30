@@ -1,5 +1,8 @@
 # Net sockets
 
+This chapter defines sockets, addresses and deadlines, and the `Net` grant that limits
+where a program may connect and listen.
+
 `Socket`, `ReadHalf`, `WriteHalf` and `Listener` are mechanical resources of
 logical size 8. They are `send`, move-only and never `shareable`.
 `Ip = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)`

@@ -1150,8 +1150,9 @@ releases their pins.
 The installed image is the serving realization of a release recipe: it is emitted from the
 `Serve` export's closure only and holds no `Replay` factory, no object reached only from
 one, no per-Place replay state and no replay directory commitment
-([launch](launch.md#release-recipe-and-host-assembly), "Serving image"). Offline
-`hirsel replay --candidate`<!-- doc-ref: planned --> materializes a package's `Replay` export separately, on demand.
+([launch](launch.md#release-recipe-and-host-assembly), "Serving image"). The planned offline
+command `hirsel replay --candidate`<!-- doc-ref: planned --> materializes a package's
+`Replay` export separately, on demand.
 Publication, transfer and retention carry the objects reached only from `Replay` exports
 and the export directory; nothing of replay is paid by a serving image or a dormant Place.
 

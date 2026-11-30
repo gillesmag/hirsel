@@ -422,7 +422,7 @@ implement is `Unsupported`. There are three roles:
 | Role | Exports | Required signature | Grants | Invoked by |
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
-| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
+| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> (planned) on a package the local principal names (below, "Replay of a served call") |
 | `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5](#restore-and-invoke) |
 
 Roles are compared exactly, also between exports of equal signature. A `Replay` export is
@@ -717,7 +717,8 @@ entry declares (RUNNER-SPEC §7, STORE AP1a). To replay a serving start, the ope
 supplies the tape captured from that start’s entry. For a platform start, the host resolves its
 recording ID to the pinned assembly and reads its verified image as described above.
 
-- **Materialize.** For `hirsel replay --candidate`<!-- doc-ref: planned -->, the offline driver lowers the closure of the selected `Replay` export,
+- **Materialize.** For the planned `hirsel replay --candidate`<!-- doc-ref: planned --> command,
+  the offline driver lowers the closure of the selected `Replay` export,
   verifying each final CoreIR module as assembly does, and links it with the replay runtime.
   The replay runtime's provider table holds the projected witness Store and nothing else: no
   live provider, grant constructor, foreign entry point or process launch. Any other provider
@@ -727,8 +728,10 @@ recording ID to the pinned assembly and reads its verified image as described ab
   the projected witness state, and no migration runs. An upload read whose body is not present locally and digest-verified is
   `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
   code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
-- **Commands.** `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
-  runs the package at DIR against a witness: it builds DIR's recipe locally and selects
+- **Commands.** The planned witness command
+  `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned --> is separate
+  from `hirsel tape replay`, which takes a run tape. The witness command would run the
+  package at DIR against a witness: it builds DIR's recipe locally and selects
   its only `Replay` export, or the one `--entry` names when DIR declares several; a package
   with none, or several and no `--entry`, is refused before anything runs. `Outside` and
   `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store
@@ -1053,8 +1056,8 @@ for each serving Place in its package manifest.
 `SERVER` is a package directory with a server entry and defaults to the current directory.
 The loop also accepts `--set build.root_limit=BYTES` and the build options `--grant`, `--dir`, `--backend`,
 `--libraries`, `--runtime`, `--source-core` and `--source-std`, and passes arguments after `--`
-to the place. If the package declares [program grants](hcfg.md#grants), dev passes those
-grants through the build with the usual command-line rules. Otherwise dev puts the
+to the place. With `program: Some(Program(…))`, dev uses the usual build rules for
+[`Program.grants`](hcfg.md#program) and command-line grants. Otherwise dev puts the
 store's `--dir` first, followed by the user's `--dir` and `--grant`, and adds `Clock`,
 `Random`, `Tasks`, `Process` and `Stderr`. It also adds `Net=Listen 127.0.0.1/32 0-65535`
 unless the user gives a `Net` grant. See [`build.root_limit`](../launch-settings.md#build-root-limit)
@@ -1887,11 +1890,12 @@ nothing but the tree's manifest, runs before the publish, so a denied tree compi
 nothing:
 
 1. **The authority check, before any test runs.** Gate tests run as the launcher's OS user.
-   The gate first reads every test's run configuration from the tree's
-   [test configuration](hcfg.md#tests). A test may be granted only `Clock`, `Random`, `Stdout`, `Stderr`, `Tasks`,
-   and `Dir` with a relative path that has no `..` component, which resolves inside the
-   test's own fresh working directory (PROG-4). The gate stops with `Denied`, naming the test
-   and the grant, and runs no test, when any of these holds:
+   The gate first reads the suite grants and per-test overrides from the tree's
+   [`tests: Some(Tests(…))`](hcfg.md#tests) entry. A test may be granted only `Clock`,
+   `Random`, `Stdout`, `Stderr`, `Tasks`, `Dir` and `ReadOnlyDir`. A directory grant must
+   use a relative path with no `..` component that resolves inside the test's own fresh
+   working directory (PROG-4). The gate stops with `Denied`, naming the test and the grant,
+   and runs no test, when any of these holds:
    - the tree grants any test anything else (`Net`, `Env`, `Exec`, `Process`, `Secret`,
      `Cred`, `Foreign`, an absolute `Dir`);
    - a test's reach holds a foreign function, as `hirsel test` reports it;
@@ -2185,8 +2189,9 @@ What the host does where the rules above leave a choice, and why:
   another H fails `Invalid`. Bug: the tests checked other code than the code that cut over.
 - `gate_red_never_cuts_over`. A tree with one failing test fails `Red` naming it, no
   `Assemble` is sent, and OLD serves unchanged. Bug: a red gate is skipped or ignored.
-- `gate_test_authority_closed` (launcher). A tree whose [test configuration](hcfg.md#tests) grants a test `Net`,
-  `Exec` or an absolute `Dir` fails `Denied`, and no test child starts. Bug: agent-written
+- `gate_test_authority_closed` (launcher). A tree whose [`Tests` configuration](hcfg.md#tests)
+  grants a test `Net`, `Exec` or an absolute `Dir` fails `Denied`, and no test child starts.
+  Bug: agent-written
   test code runs with the launcher user's ambient reach.
 - `settler_holds_each_fact`. Five editor trees each change one fact: a grant, a Foreign
   approval, an added table, a rebuilt index, and a held run. Each ends in AwaitDecision

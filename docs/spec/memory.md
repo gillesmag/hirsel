@@ -1,5 +1,8 @@
 # Memory
 
+This chapter describes how owned data, region data and reference-counted payloads are laid
+out and when their storage is freed.
+
 ## Memory model
 
 [OWN-3](ownership.md#own-3-kinds) defines ownership kinds.

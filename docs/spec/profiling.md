@@ -1,5 +1,8 @@
 # CPU profiling
 
+Use `hirsel prof` to sample a running Hirsel program and attribute samples to definitions.
+This chapter specifies the sampler, the profile file and the queries it supports.
+
 ## Native unwind information
 
 LLVM emits asynchronous `.eh_frame` unwind information for defined Hirsel

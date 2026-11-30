@@ -217,10 +217,9 @@ interface. Everything after `--` is passed to the program as `Args`.
 See [program grants in HCFG](spec/hcfg.md#grants) for manifest grants and
 their command-line rules. If any `main` parameter lacks a grant, `hirsel build`
 exits with status 2 before writing the executable and names each missing
-parameter in declaration order. Declare grants in the package's `hirsel.hcfg`
-program configuration, or pass `--dir` and `--grant` if the package declares
-no program grants. When assembling with `--recipe`, use a recipe that binds
-each required grant.
+parameter in declaration order. Supply grants through `Program.grants` in
+`hirsel.hcfg`, or pass `--dir` and `--grant` when no manifest grants are set.
+When assembling with `--recipe`, use a recipe that binds each required grant.
 `hirsel run` exits 0 on guest success and 1 on guest failure. A `main` that
 returns `Error(e)` writes `e` as Hirsel source after `error: `, with every `Secret` shown as `[secret]`; an
 `Exit` writes nothing ([program entry](spec/programs.md#prog-3-entry)). For every nonzero
@@ -287,10 +286,10 @@ hirsel test app
 
 `hirsel test` discovers each `@test` function ([test functions](spec/programs.md#prog-4-tests))
 in the package and runs each execution in its own process. A package whose
-`hirsel.hcfg` declares [test configuration](spec/hcfg.md#tests), as the scaffold from
-`hirsel new` does, runs under that configuration. It refuses an explicit test setting,
-`--dir` or `--grant` on the CLI.
-Without the manifest section, `--set tests.root_limit=BYTES` is required and `--dir`
+`hirsel.hcfg` has a [`tests: Some(Tests(…))`](spec/hcfg.md#tests) entry, as the scaffold
+from `hirsel new` does, runs under that configuration. It refuses a test root limit,
+`--dir` or competing `--grant` values on the command line.
+Without that entry, `--set tests.root_limit=BYTES` is required and `--dir`
 and `--grant` configure capabilities as for `run`. Each test receives only the grants its
 parameters take.
 

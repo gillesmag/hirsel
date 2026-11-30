@@ -1,6 +1,6 @@
 # Hirsel
 
-Hirsel is a systems-level, general-purpose language whose primary user is a coding agent.
+Hirsel is a systems-level, general-purpose language.
 It is procedural with value semantics: loops and local mutation, no raw pointers, no
 methods. Every type declares once how its values are represented: own, region data, a
 resource, or plain data. Code reads values through lexical views and allocates against
@@ -40,11 +40,11 @@ These goals decide between designs. A rule that would break one of them is wrong
    authority, and a recording of such a run is only as intact as that user's files
    ([EXEC-1](exec.md#exec-1-an-exec-grant-confers-what-its-programs-can-do-and-hirsel-does-not-confine-them)).
 5. **Deterministic.** Given the same outside inputs and limits, every run that no run
-   stop ends, and that reaches no foreign code, behaves identically on every run of one
-   build, including its steps and where it runs out of memory, and the same on every engine
-   and build under the conditions in [SEM-8](semantics.md#sem-8-determinism). Step counts,
-   exact charges and stack refusal sites may vary by build. A
-   program that fits its logical charges fits on every engine
+   stop ends and whose program reaches no native foreign function behaves identically on
+   every run of one build, including its steps and where it runs out of memory. Behaviour
+   agrees across engines and builds under the conditions in [SEM-8](semantics.md#sem-8-determinism).
+   Step counts, exact charges and stack refusal sites may vary by build. A program that
+   fits its logical charges fits on every engine
    ([MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)).
 6. **One meaning.** No flag, build mode, optimiser or engine changes what is accepted or
    what a program means ([PROG-6](programs.md#prog-6-one-meaning)).
@@ -123,9 +123,9 @@ including keyed operations.
 The [WebRTC specification](webrtc.md) defines the `webrtc_sfu` package (built; `webrtc_sfu@1`, RTC-1 to RTC-9; RTC-10 pooled rooms specified, not built):
 JSEP SDP, the sans-IO PeerSession, the room router with dynacast, active speakers,
 the revocation fence, `media_record`, and one service serving many rooms from one unit pool.
-The [QUIC specification](quic.md) defines the sans-IO QUIC v1 endpoint written in Hirsel: RFC 9000, 9001, 9002 and 9221, a QUIC-only TLS 1.3 handshake with pinned peers, and NET-16 steered connection IDs (specified, not built).
+The [QUIC specification](quic.md) defines the sans-IO QUIC v1 endpoint written in Hirsel: RFC 9000, 9001, 9002 and 9221, a QUIC-only TLS 1.3 handshake with pinned peers, and NET-16 steered connection IDs (built; `quic@1`).
 The [WebTransport specification](webtransport.md) defines WebTransport over HTTP/3 (draft-ietf-webtrans-http3-17) with static-only QPACK and browser certificate hashes.
-The [MoQ specification](moq.md) defines the Media over QUIC endpoint and relay on draft-ietf-moq-transport-23 (specified, not built).
+The [MoQ specification](moq.md) defines the Media over QUIC endpoint and relay on draft-ietf-moq-transport-23 (built; `moq@1`).
 The [SFU cascade specification](sfu_cascade.md) defines rooms that span SFU nodes over QUIC links, with a cross-node revocation fence that fails closed under partition (specified, not built; its room directory is a contract with an in-memory fake, and the Store adapter comes later).
 The [Fleet specification](fleet.md) defines single-binary multi-machine orchestration over `objects@1`: the three workload archetypes, `ClaimAuth` + `ORIGIN` move fencing, controller takeover and scoped barriers, dedicated `Directory[K]` Places, proof-ready kernel rules K1–K13, and verification tiers T0–T3.
 The [Embedding specification](embed.md) defines static libraries, the embedded C ABI, Swift bindings, Apple target records and iOS target availability.

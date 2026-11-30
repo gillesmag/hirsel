@@ -1,5 +1,8 @@
 # Core cryptography
 
+This chapter specifies the core hash and signature verification operations, the Argon2id
+password hash and which key state Hirsel erases.
+
 ## SHA-512
 
 The [core blocks rule](core.md#contracts-the-signatures-do-not-state) defines the
