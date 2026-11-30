@@ -165,18 +165,23 @@ void name_from_content(Module &m) {
     for (GlobalObject &g : m.global_objects())
         if (program_named(g)) { index[g.getName()] = named.size(); named.push_back(&g); }
     if (named.empty()) return;
-    // Print the module once and take each definition's text from it: a
-    // GlobalValue::print builds an AssemblyWriter, which walks every global
-    // object, so one print per definition is quadratic in the module.
     std::vector<Text> texts;
     texts.reserve(named.size());
     std::string printed;
     {
+        // A single print keeps the AssemblyWriter's module-wide work linear.
+        // The identity of an instance symbol already names its body, so the
+        // print needs only its declaration for references to that symbol.
+        ValueToValueMapTy copies;
+        auto projection = CloneModule(m, copies, [](const GlobalValue *value) {
+            const auto *function = dyn_cast<Function>(value);
+            return !function || program_named(*function);
+        });
         raw_string_ostream os(printed);
         Spans spans;
-        m.print(os, &spans);
+        projection->print(os, &spans);
         for (GlobalObject *g : named) {
-            auto at = spans.at.find(g);
+            auto at = spans.at.find(copies.lookup(g));
             if (at == spans.at.end()) report_fatal_error("a definition's printed span is missing");
             auto [start, end] = at->second;
             if (isa<Function>(g)) {
