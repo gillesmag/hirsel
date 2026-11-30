@@ -2,36 +2,77 @@ fn close_input(take input: WriteHalf) {}
 
 fn close_child(take child: Proc) {}
 
+fn launch(take program: String, mode: String) -> Launch {
+    let mut args: List[Bytes] = list.new()
+    if mode != "" {
+        list.push(mut args, string.into_bytes(string.from(mode)))
+    }
+    Launch(program: take program, args: take args, env: list.new(), dir: "work", path: "",
+        stdin: Piped, stdout: Piped, stderr: Discard)
+}
+
 pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
     let narrowed = result.unwrap(exec.narrow(e, Form(program: "cat", form: list.new())))
-    let launch = Launch(program: "cat", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Piped, stdout: Piped, stderr: Discard)
-    let Spawned(proc, stdin, stdout, _) = result.unwrap(exec.spawn(narrowed, launch))
+    let copy_launch = launch("cat", "")
+    let Spawned(proc, stdin, stdout, _) = result.unwrap(std.process.spawn(narrowed, copy_launch))
     let mut input = option.unwrap(take stdin)
     let mut output = option.unwrap(take stdout)
     let mut child = take proc
-
-    let offer = string.into_bytes("abc")
+    let mut offer = string.into_bytes("abc")
+    offer[1] = 0u8
+    offer[2] = 255u8
     if result.unwrap(host.send_pair(mut input, offer, string.into_bytes(""), Never)) != 3 {
         return Error(Exit(status: 1))
     }
     close_input(take input)
     let mut response: Bytes = list.with_capacity(8)
     while result.unwrap(host.recv_bounded(mut output, mut response, 8, Never)) != 0 {}
-    if list.len(response) != 3 || response[0] != b'a' || response[1] != b'b' || response[2] != b'c' {
+    if list.len(response) != 3 || response[0] != b'a' || response[1] != 0 || response[2] != 255 {
         return Error(Exit(status: 2))
     }
-    match result.unwrap(exec.wait(mut child, Never)) {
-        Exited(0) => {},
+    match result.unwrap(std.process.wait(mut child, Never)) {
+        Exited(37) => {},
         _ => return Error(Exit(status: 3)),
     }
     close_child(take child)
-
+    match std.process.spawn(narrowed, launch("missing", "")) {
+        Error(GrantDenied(name)) => {
+            if name != "missing" {
+                return Error(Exit(status: 5))
+            }
+        },
+        _ => return Error(Exit(status: 6)),
+    }
+    let Spawned(take signal_child, take keep_open, _, _) = result.unwrap(std.process.spawn(e,
+        copy_launch))
+    let mut victim = take signal_child
+    result.unwrap(std.process.kill(mut victim))
+    match result.unwrap(std.process.wait(mut victim, Never)) {
+        Signalled(9) => {},
+        _ => return Error(Exit(status: 7)),
+    }
+    close_input(option.unwrap(take keep_open))
+    let Spawned(take held, _, take ready, _) = result.unwrap(std.process.spawn(e, launch("cat",
+        "hold")))
+    let mut pipe = option.unwrap(take ready)
+    let mut marker: Bytes = list.with_capacity(1)
+    if result.unwrap(host.recv_bounded(mut pipe, mut marker, 1, Never)) != 1 || marker[0] != b'!' {
+        return Error(Exit(status: 8))
+    }
+    close_child(take held)
+    let Spawned(take probe, _, _, _) = result.unwrap(std.process.spawn(e, launch("cat", "reaped")))
+    let mut observer = take probe
+    match result.unwrap(std.process.wait(mut observer, Never)) {
+        Exited(0) => {},
+        _ => return Error(Exit(status: 9)),
+    }
     let mut receive = result.unwrap(host.bind_datagram(n, "work", "packet"))
     let mut send = result.unwrap(host.open_datagram(n))
     result.unwrap(host.send_to(mut send, "work", "packet", offer, Never))
     let mut packet: Bytes = list.with_capacity(2)
-    let Received(len: length, truncated: truncated) = result.unwrap(host.recv_datagram(mut receive, mut packet, Never))
-    if length != 3 || !truncated || list.len(packet) != 2 || packet[0] != b'a' || packet[1] != b'b' {
+    let Received(len: length, truncated: truncated) = result.unwrap(host.recv_datagram(mut receive,
+        mut packet, Never))
+    if length != 3 || !truncated || list.len(packet) != 2 || packet[0] != b'a' || packet[1] != 0 {
         return Error(Exit(status: 4))
     }
     Ok(())

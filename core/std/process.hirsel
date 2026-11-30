@@ -1,0 +1,22 @@
+// CLI child operations over the core Exec provider.
+pub type SpawnError: send = GrantDenied(String) | Failed(ExecError)
+
+/// Launches the profile with the supplied arguments, environment, cwd and stdio.
+/// A denial copies the requested profile name. Success transfers the Proc and pipe halves.
+pub fn spawn(e: Exec, launch: Launch) -> Result[Spawned, SpawnError] waits {
+    match exec.spawn(e, launch) {
+        Ok(take child) => Ok(take child),
+        Error(Denied) => Error(GrantDenied(string.from(launch.program))),
+        Error(error) => Error(Failed(error)),
+    }
+}
+
+/// Returns the reaped exit code or signal. A timeout leaves the child owned by the caller.
+pub fn wait(mut child: Proc, until: Until) -> Result[Termination, ExecError] waits {
+    exec.wait(mut child, until)
+}
+
+/// Requests SIGKILL. Wait on the handle to observe termination.
+pub fn kill(mut child: Proc) -> Result[(), ExecError] waits {
+    exec.signal(mut child, SigKill)
+}

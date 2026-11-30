@@ -69,6 +69,11 @@ for a general program has, through that program, the authority of its OS user. A
 environment rules and cwd labels bound what reaches the image. They do not bound what the
 image does with it.
 
+A native CLI entry may take an `Exec` parameter. A native entry that reaches
+the toolchain Runner is a Place and cannot take an `Exec` parameter, including
+when assembled from a release recipe. A virtual provider constructed within a
+run models child operations under EXEC-8.
+
 **The operator.** An `Exec` grant is explicit at launch. It is given on the command that
 starts the run: `--grant 'Exec=FILE NAME[,NAME]'` for `hirsel run`, `hirsel test` and
 `hirsel deploy`. It is never given only by a package's configuration or a recipe. `FILE` is
@@ -270,6 +275,11 @@ pub type ExecError = Denied | TimedOut | Aborted | Other(u32)
 pub fn spawn(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits
 ```
 
+The standard library exposes this operation as `std.process.spawn(e, launch)`.
+A denial returns `GrantDenied(program)` with the requested profile name. Other
+provider errors return `Failed(error)`. The result uses the same owning
+`Spawned` value and pipe halves. [Process API](../../core/std/api/process.md).
+
 **Before issue.** `exec.spawn` first makes the checks that the logical grant and the
 caller's data decide on their own. Each that fails gives `Denied` with no host effect:
 
@@ -431,6 +441,9 @@ pub type Signal = SigInt | SigTerm | SigKill
 pub fn wait(mut p: Proc, until: Until) -> Result[Termination, ExecError] waits
 pub fn signal(mut p: Proc, s: Signal) -> Result[(), ExecError] waits
 ```
+
+`std.process.wait(mut p, until)` uses this wait, and `std.process.kill(mut p)`
+requests `SigKill` through this signal operation. Both borrow the owning handle.
 
 A `Proc` holds the pidfd its child was created with. The run never reaps by process ID or by
 wildcard, and never leaves SIGCHLD ignored, so no child of the run is reaped behind a

@@ -5,12 +5,30 @@ fn build_copy_filter(image: &Path) {
     std::fs::write(
         &source,
         r#"#include <stdio.h>
-int main(void) {
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "hold") == 0) {
+        FILE *pid = fopen("held.pid", "w");
+        if (!pid || fprintf(pid, "%ld", (long)getpid()) < 0 || fclose(pid)) return 2;
+        if (write(1, "!", 1) != 1) return 3;
+        for (;;) pause();
+    }
+    if (argc == 2 && strcmp(argv[1], "reaped") == 0) {
+        FILE *file = fopen("held.pid", "r");
+        long pid;
+        if (!file || fscanf(file, "%ld", &pid) != 1 || fclose(file)) return 4;
+        // getpgid can still find a zombie. Only ESRCH proves the child was reaped.
+        while (getpgid((pid_t)pid) >= 0) usleep(1000);
+        return errno == ESRCH ? 0 : 5;
+    }
     int c;
     while ((c = getchar()) != EOF) {
         if (putchar(c) == EOF) return 1;
     }
-    return ferror(stdin) || fflush(stdout);
+    return ferror(stdin) || fflush(stdout) ? 1 : 37;
 }
 "#,
     )
@@ -47,7 +65,7 @@ fn exec_unix_recording_replays_without_host_resources() {
     std::fs::write(
         &policy,
         format!(
-            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})]))])",
+            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"hold\")], [Lit(\"reaped\")], [Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})]))])",
             image.to_str().unwrap(),
             work.to_str().unwrap(),
         ),
@@ -62,6 +80,11 @@ fn exec_unix_recording_replays_without_host_resources() {
     let mut inputs = source_request(&source, dir.path());
     inputs.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    inputs.inputs.packages[0].dependencies.push(package("std"));
+    inputs
+        .inputs
+        .packages
+        .push(CheckRequest::source_std(&root.join("core/std")).unwrap());
     let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(inputs, &mut Meter::new(false))
         .unwrap();

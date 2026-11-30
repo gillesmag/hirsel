@@ -219,6 +219,60 @@ fn dry_run_refuses_a_plain_program_without_running_it() {
     );
 }
 
+fn runner_request(
+    source: &str,
+    dir: &Path,
+    root: &Path,
+    runner: &Path,
+    toolchain: bool,
+) -> CheckRequest {
+    let mut request = source_request(source, dir);
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    request.inputs.packages[0]
+        .dependencies
+        .push(package("runner"));
+    request.inputs.packages.push(PackageManifest {
+        namespace: None,
+        package: package("runner"),
+        sources: vec![hirsel_core_resolve::ModuleSource {
+            foreign: None,
+            captured: None,
+            file: runner.to_owned(),
+            modules: vec!["runner".into()],
+            signatures: false,
+        }],
+        dependencies: vec![package("core")],
+        toolchain,
+    });
+    request
+}
+
+#[test]
+fn served_place_refuses_exec_entry_authority() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let runner = dir.path().join("runner.hirsel");
+    std::fs::write(&runner, "pub fn enter() -> Result[(), Exit] { Ok(()) }").unwrap();
+    let request = runner_request(
+        "pub fn main(tool: Exec) -> Result[(), Exit] { runner.enter() }",
+        dir.path(),
+        &root,
+        &runner,
+        true,
+    );
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let options = native_options(Backend::Cranelift, dir.path());
+    let Err(NativeStop::Entry(reason)) = product.build(&entry, &options) else {
+        panic!("expected a Place entry refusal");
+    };
+    assert_eq!(reason, "served Place cannot take Exec parameter `tool`");
+}
+
 /// Bug: the place word was set for any program reaching a package named
 /// `runner@1`, so a user's own `runner` package made a plain program a place
 /// and `hirsel dry-run` ran it. launch.md, "Private prefix": only the
@@ -253,25 +307,7 @@ fn a_user_package_named_runner_is_not_a_place() {
     let code = crate::code_store::CodeStore::new(dir.path().join("recipe-code"));
     // The package from a user and, as the control, from the toolchain.
     for toolchain in [false, true] {
-        let mut request = source_request(source, dir.path());
-        request.inputs.packages[1] =
-            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        request.inputs.packages[0]
-            .dependencies
-            .push(package("runner"));
-        request.inputs.packages.push(PackageManifest {
-            namespace: None,
-            package: package("runner"),
-            sources: vec![hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: runner.clone(),
-                modules: vec!["runner".into()],
-                signatures: false,
-            }],
-            dependencies: vec![package("core")],
-            toolchain,
-        });
+        let request = runner_request(source, dir.path(), &root, &runner, toolchain);
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
