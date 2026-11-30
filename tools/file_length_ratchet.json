@@ -50,9 +50,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/page.hirsel": {
-    "lines": 4380,
-    "raise_revision": 26,
-    "reason": "store-r1-dev-cost-3-3835"
+    "lines": 4399,
+    "raise_revision": 27,
+    "reason": "S4 throughput rank-aware leaf traversal"
   },
   "core/std/regex.hirsel": {
     "lines": 14424,

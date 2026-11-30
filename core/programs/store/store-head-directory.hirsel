@@ -307,30 +307,6 @@ fn build_measured(root: Arc[std.page.Page], shape: Shape, hash_key: fn(u32, Byte
     Some(NarrowBank(build_columns(root, mut stack, capacity, leaves, hash_key, narrow_index)?))
 }
 
-// Resolve an ordinal through the resident subtree counts. A structural edit
-// may have shifted it within its leaf. The caller checks the leaf stamp.
-fn ranked_leaf(root: Arc[std.page.Page], first: u64) -> Option[View[Arc[std.page.Page]]] in root {
-    let image = std.page.image_of(root)
-    if std.page.level(image) == 0 {
-        if first < std.page.count(image) {
-            return Some(view root)
-        }
-        return None
-    }
-    let mut rank = first
-    for slot in 0u64 .. std.page.count(image) {
-        let Some(HotPage(child)) = std.page.child_slot(root, slot) else {
-            return None
-        }
-        let (rows, _) = std.page.totals(child)
-        if rank < rows {
-            return ranked_leaf(child, rank)
-        }
-        rank -= rows
-    }
-    None
-}
-
 pub type Location: key {
     path: std.page_inline.RowPath,
     walked: bool
@@ -391,7 +367,7 @@ fn narrow_value(bank: BankColumns[u32], root: Arc[std.page.Page], collection: u3
             let (first, stamp) = bank.bindings[n]
             let slot: u64 = int.widen(bank.row_slots[index])
             let expected = if route == 0 {
-                match ranked_leaf(root, first) {
+                match std.page.leaf_at_rank(root, first) {
                     Some(leaf) if std.page.stamp(std.page.image_of(leaf)) == stamp => stamp,
                     _ => 0u64,
                 }
