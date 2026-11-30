@@ -163,13 +163,13 @@ type Kind: codec + send = Compute | Transact | Query | Granted
 type Described: codec + send { kind: Kind, identity: Bytes, args: Bytes, result: Bytes }
 type Exported: codec + send { described: Described, args_fp: u64, result_fp: u64, revision: Bytes }
 type Describe: codec + send { digest: Bytes, target: String, n_place: u64, revision: Bytes, exported: List[Exported] }
-type ReleaseIdentity: codec + send { revision: Bytes, n_place: u64, exported: List[Exported] }
+type ReleaseIdentity: codec + send { revision: Bytes, n_place: u64, exported: List[Exported], bindings: List[HttpDescribe] }
 type ReleaseManifest: codec + send { describe: Describe, release: Bytes, grants: List[String], root_limit: u64, recipe: Bytes }
 ```
 
 `revision` is the launch's entry revision, empty when it is unavailable. A `Describe`'s
 **identity digest** is SHA-256 over `u8 18 ‖ "hirsel.identity.v1" ‖` the value codec's bytes of
-`ReleaseIdentity { revision, n_place, exported, bindings, slots }` followed by the
+`ReleaseIdentity { revision, n_place, exported, bindings }` followed by the
 value codec's bytes of the session hook list, including an empty list (RUNNER-SPEC §6 "One identity").
 Entries are in registration order. `Described` has the fields `kind`, `identity`,
 `args` and `result`, in that order, with no separate error field. Its `result`
