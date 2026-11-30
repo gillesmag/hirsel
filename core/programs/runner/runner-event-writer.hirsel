@@ -124,7 +124,10 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     mut r: Registry[G, H], definition: StaticFn[F], run: fn(mut EventTx, H, Caller, u64, Bytes,
     take A, StaticFn[F]) -> Result[R, E], limits: EventLimits, recovery: Recovery, n: u64,
     s: u64) -> Result[(), RegisterError] {
-    if !event_limits_valid(limits, n) || s == 0u64 {
+    if let Some(range) = event_limits_range(limits, n) {
+        return Error(EventLimit(range))
+    }
+    if s == 0u64 {
         return Error(Bounds)
     }
     check_call_reserve(n, s, r.reply_max)?

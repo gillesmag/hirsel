@@ -271,6 +271,7 @@ fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, plac
                 AlreadyRegistered(take key) => AlreadyRegistered(take key),
                 InvalidBinding(take problem) => BadHttpBinding(take problem),
                 Bounds => Bounds,
+                EventLimit(_) => Bounds,
                 RoomBounds => Bounds,
                 Diverged(_) => Bounds,
             }

@@ -23,9 +23,38 @@ const EVENT_BYTES_MAX: u64 = 65536
 
 const EVENT_TOPIC_MAX: u64 = 1024
 
-fn event_limits_valid(limits: EventLimits, n: u64) -> bool {
-    limits.count > 0u32 && limits.count <= EVENT_COUNT_MAX && limits.byte_count > 0u64 &&
-        limits.byte_count <= EVENT_BYTES_MAX && limits.byte_count <= n
+/// The `EventLimits` field a registration refused.
+pub type EventLimitField: shareable + cross = EventCount | EventBytes
+
+/// A registration-time `EventLimits` refusal: the field, its value and the allowed
+/// range `1..=max`. `max` for `byte_count` is the lesser of 65,536 and the entry
+/// allowance n.
+pub type EventLimitRange: shareable + cross {
+    field: EventLimitField,
+    value: u64,
+    max: u64,
+}
+
+fn event_limits_range(limits: EventLimits, n: u64) -> Option[EventLimitRange] {
+    let count: u64 = int.widen(limits.count)
+    let count_max: u64 = int.widen(EVENT_COUNT_MAX)
+    if count == 0u64 || count > count_max {
+        return Some(EventLimitRange(field: EventCount, value: count, max: count_max))
+    }
+    let bytes_max = order.min(EVENT_BYTES_MAX, n)
+    if limits.byte_count == 0u64 || limits.byte_count > bytes_max {
+        return Some(EventLimitRange(field: EventBytes, value: limits.byte_count, max: bytes_max))
+    }
+    None
+}
+
+/// Writes the refusal as check writes it for a manifest constant.
+fn push_event_limit(mut line: String, r: EventLimitRange) {
+    let name = match r.field {
+        EventCount => "count",
+        EventBytes => "byte_count",
+    }
+    string.push(mut line, "EventLimits.\(name) is \(r.value), allowed range is 1..=\(r.max)")
 }
 
 type EventDeclaration: shareable + send {

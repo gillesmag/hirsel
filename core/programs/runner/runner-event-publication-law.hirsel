@@ -590,3 +590,37 @@ pub fn runner_event_witness(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits
     result.unwrap(stdout.write_bytes(out, bytes_out))
     Ok(())
 }
+
+// RUNNER-SPEC §4 "Commit-bound events": registration refuses limits it computes at run time
+// with the field, its value and the allowed range, as check does for a manifest
+// constant. The byte range ends at the lesser of 65,536 and the entry allowance n.
+@test
+fn event_limits_refusal_names_range() -> Result[(), String] {
+    let cases =[(EventLimits(count: 0u32, byte_count: 8192u64), 131072u64,
+        "place: Place registration: EventLimits.count is 0, allowed range is 1..=64"), (EventLimits(
+        count: 65u32, byte_count: 8192u64), 131072u64,
+        "place: Place registration: EventLimits.count is 65, allowed range is 1..=64"), (
+        EventLimits(count: 4u32, byte_count: 0u64), 131072u64,
+        "place: Place registration: EventLimits.byte_count is 0, allowed range is 1..=65536"), (
+        EventLimits(count: 4u32, byte_count: 65537u64), 131072u64,
+        "place: Place registration: EventLimits.byte_count is 65537, allowed range is 1..=65536"), (
+        EventLimits(count: 4u32, byte_count: 8192u64), 4096u64,
+        "place: Place registration: EventLimits.byte_count is 8192, allowed range is 1..=4096")]
+    for case in cases {
+        let mut r: Registry[(), Qh] = registry()
+        let refused = transact_emitting_unrecovered(mut r, code.describe(board_toggle), case.0,
+            case.1, 2000000u64)
+        let Error(take problem) = take refused else {
+            return Error(string.from("event limits: an out-of-range entry registered"))
+        }
+        if start_text(Open(Place(take problem))) != case.2 {
+            return Error(string.from(
+                "event limits: the refusal does not name field, value and range"))
+        }
+    }
+    let mut r: Registry[(), Qh] = registry()
+    transact_emitting_unrecovered(mut r, code.describe(board_toggle), EventLimits(count: 64u32,
+        byte_count: 65536u64), 131072u64,
+        2000000u64) ?=> |_| "event limits: an in-range entry was refused"
+    Ok(())
+}

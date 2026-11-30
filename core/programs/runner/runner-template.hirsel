@@ -1,5 +1,6 @@
 pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
-    | AlreadyRegistered(Bytes) | Bounds | RoomBounds | InvalidBinding(BindError) | Diverged(u64)
+    | AlreadyRegistered(Bytes) | Bounds | EventLimit(EventLimitRange) | RoomBounds | InvalidBinding(
+    BindError) | Diverged(u64)
 
 // A place's registration (RUNNER-SPEC §3 "One Registry"): the shared Template it derives
 // once, the per-task Registry that replays against it, and the Placing that carries both.
@@ -156,6 +157,7 @@ fn refusal_code(e: RegisterError) -> u64 {
         GrantFull(_) => 1u64,
         AlreadyRegistered(_) => 2u64,
         Bounds => 3u64,
+        EventLimit(_) => 3u64,
         RoomBounds => 4u64,
         InvalidBinding(_) => 5u64,
         Diverged(_) => 6u64,

@@ -120,7 +120,7 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Declared(_) => string.push(mut line,
             "the durability level differs from the store declaration"),
         NotCurrent(version) => {
-            string.push(mut line, "the store is at activation ");
+            string.push(mut line, "the store is at activation version ");
             string.push_u64(mut line, version)
         },
         Endpoint(reason) => string.push(mut line, store.endpoint_refusal_text(reason)),
@@ -248,6 +248,10 @@ pub fn start_text(problem: StartError) -> String {
             push_capacity(mut line, cap)
             string.push(mut line, "; raise place.n_place or PlaceConfig.n_place")
         },
+        Open(Place(EventLimit(range))) => {
+            string.push(mut line, "Place registration: ")
+            push_event_limit(mut line, range)
+        },
         Open(Place(_)) => string.push(mut line, "place registration failed"),
         Open(Migrate(e)) => {
             string.push(mut line, "migration failed: ");
@@ -256,7 +260,7 @@ pub fn start_text(problem: StartError) -> String {
         Open(NotCurrent(Empty)) => string.push(mut line,
             "the store is empty, but --hirsel-activation named a version; start without --hirsel-activation for genesis"),
         Open(NotCurrent(Active(version, description, _))) => {
-            string.push(mut line, "the store is at activation \(version)")
+            string.push(mut line, "the store is at activation version \(version)")
             match decode_description(description) {
                 Ok(take stored) => {
                     string.push(mut line, " of image ")

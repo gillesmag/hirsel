@@ -1136,7 +1136,7 @@ Fields 10 through
 in that order. Any other field or row is a
 language failure. `key(table, row, at)` returns up to eight key bytes from `at`,
 little-endian. `release(table)` takes the table and runs every capture's cleanup.
-Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` (3),
+Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` and `EventLimit` (3),
 `RoomBounds` (4), `InvalidBinding` (5) and `Diverged` (6). A refused table has no
 rows and is released like any other. A refusal, a language failure of the
 activation and a stopped execution stay distinct outcomes.
