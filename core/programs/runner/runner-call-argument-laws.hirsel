@@ -1,0 +1,450 @@
+// The session and keyed route in this fixture admit 8193 encoded bytes.
+const ARG_LAW_LIMIT: u64 = 8193
+
+fn argument_law_bytes(n: u64) -> Bytes {
+    let mut raw: Bytes = list.with_capacity(n)
+    if n != 0 {
+        std.codec.put_u32(int.narrow(n - 4), mut raw)
+        list.fill(mut raw, n - 4, 0xa5u8)
+        if n > 4 {
+            raw[n - 1] = 0x17u8
+        }
+    }
+    raw
+}
+
+type ArgumentLawInput: codec {
+    body: Bytes
+}
+
+fn argument_size(mut tx: store.Tx, h: W3cHandles, author: Caller, take input: ArgumentLawInput) ->
+    Result[u64, u32] {
+    w3c_put(mut tx, h, author, int.narrow(list.len(input.body)))
+}
+
+fn empty_argument(mut tx: store.Tx, h: W3cHandles, author: Caller, take unused: ()) -> Result[u64,
+    u32] {
+    w3c_put(mut tx, h, author, 0)
+}
+
+fn argument_law_slots[A: codec](mut rig: W3cRig, f: StaticFn[fn(mut store.Tx, W3cHandles, Caller,
+    take A) -> Result[u64, u32]]) -> Bytes {
+    result.unwrap(transact_recovered(mut rig.head.r, f, 65536, DEFAULT_STEPS))
+    result.unwrap(transact_unrecovered(mut rig.head.r, f, 65536, DEFAULT_STEPS))
+    let count = list.len(rig.head.r.t.exported)
+    let key = http_law_key(rig.head.r.t.exported[count - 2])
+    wire_know(mut rig.owner, rig.head.r, clone(key))
+    wire_know(mut rig.owner, rig.head.r, http_law_key(rig.head.r.t.exported[count - 1]))
+    key
+}
+
+fn argument_law_slot(n: u64) -> u32 {
+    if n == 0 {
+        4u32
+    } else {
+        6u32
+    }
+}
+
+fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame waits {
+    let item = LocalItem(id: 7, slot: wire_slot, deadline_ms: 10000, arg: take raw)
+    let plan = result.unwrap(wire_plan_local(rig.owner, rig.head.r, take item, host.mono_ns(
+        rig.owner.clock)))
+    result.unwrap(wire_apply_plan(mut rig.owner, mut rig.work, take plan))
+    if let Some(take refusal) = transport_receive(mut rig.owner, mut rig.work) {
+        return take refusal
+    }
+    if !wire_post(mut rig.work) {
+        fail("local call lost its head")
+    }
+    let RunRequests(take requests) = result.unwrap(channel.try_receive(rig.requests)) else {
+        fail("local call was not posted")
+    }
+    let mut batch = take requests
+    if list.len(batch) != 1 {
+        fail("one local call must post one request")
+    }
+    w3c_deliver(mut rig, list.remove(mut batch, 0))
+}
+
+// A frame-limited session and an item-credit-limited session grant the same
+// largest item. The request's header counts against that item on both routes.
+fn argument_law_credit(raw: Bytes, local: bool) {
+    let header = if local {
+        LOCAL_ITEM_HEADER_BYTES
+    } else {
+        CALL_ITEM_HEADER_BYTES
+    }
+    let max_item = ARG_LAW_LIMIT + header
+    let max_frame = max_item + CALL_FRAME_HEADER_BYTES
+    let mut locals: List[LocalItem] = list.new()
+    let frame: Frame = if local {
+        list.push(mut locals, LocalItem(id: 0, slot: 0, deadline_ms: 10, arg: clone(raw)))
+        Call(list.new(), take locals)
+    } else {
+        single_call(store.StreamId(t: 0, n: 1), 0, 0, 10, clone(raw))
+    }
+    let mut packet: Bytes = list.new()
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), frame, mut packet))
+    let amount = list.len(packet) - CALL_FRAME_HEADER_BYTES
+    if amount != header + list.len(raw) {
+        fail("wrong Call item charge")
+    }
+    for maximum in[wire_window_item(max_frame, max_item + 1), wire_window_item(max_frame + 1,
+        max_item)] {
+        let want = WindowWant(calls: 1, byte_count: amount, head_bytes: int.narrow(amount))
+        let (_, refused) = bounded_window_want(want, maximum)
+        let decoded = wire_decode(packet, CreditAmount(calls: 1, byte_count: maximum))
+        if list.len(raw) <= ARG_LAW_LIMIT {
+            if let Ok((_, Some(charged))) = decoded {
+                if charged.byte_count != amount || charged.calls != 1 || !none(refused) {
+                    fail("in-bound Call used the wrong credit")
+                }
+            } else {
+                fail("in-bound Call failed wire admission")
+            }
+        } else {
+            let expected: Option[(u32, u32)] = Some((int.narrow(amount), int.narrow(max_item)))
+            if refused != expected {
+                fail("window refusal must name the item size and available item credit")
+            }
+            if let Error(1008u16) = decoded {} else {
+                fail("over-credit frame admitted")
+            }
+        }
+    }
+}
+
+fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+    let mut rig = w3c_rig(tasks, clock, random)
+    let empty = argument_law_slots(mut rig, code.describe(empty_argument))
+    let sized = argument_law_slots(mut rig, code.describe(argument_size))
+    rig.owner.config.budget = ARG_LAW_LIMIT
+    for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
+        let raw = argument_law_bytes(n)
+        argument_law_credit(raw, false)
+        argument_law_credit(raw, true)
+        let wire_slot = argument_law_slot(n)
+        let key: Bytes = if n == 0 {
+            clone(empty)
+        } else {
+            clone(sized)
+        }
+        let mut keys: List[Bytes] = list.new()
+        list.push(mut keys, clone(key))
+        // The HTTP stream handler validates the assembled argument. Leave room for codec
+        // validation and make the session budget the binding input-size limit.
+        let context = admitted(law_caller(1), None, take keys, 0, 0, ARG_LAW_LIMIT, 65536)
+        let http = validate_call(rig.head.r, context, key, raw, 10000)
+        let before = store.version(store.snapshot(rig.head.db))
+        let stream: u32 = int.narrow(n)
+        let recovered = w3c_send(mut rig, stream, 0, wire_slot, clone(raw))
+        let local = argument_law_local(mut rig, wire_slot + 1u32, clone(raw))
+        let Batch(at, _, _, locals) = view local else {
+            fail("missing local batch")
+        }
+        if list.len(locals) != 1 || locals[0].id != 7 {
+            fail("missing local answer")
+        }
+        if n <= ARG_LAW_LIMIT {
+            if let Error(_) = http {
+                fail("HTTP stream refused an in-bound argument")
+            }
+            if !w3c_answer(recovered, before + 1, w3c_stream(rig, stream), 0, w3c_ok(before + 1)) {
+                fail("recovered call did not commit once")
+            }
+            let Returned(value) = view locals[0].outcome else {
+                fail("unrecovered call refused")
+            }
+            let cr: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+            if let Ok(Ok(v)) = std.codec.decode(cr, value) {
+                if v != before + 2 || at != v {
+                    fail("unrecovered call did not commit once")
+                }
+            } else {
+                fail("unrecovered call failed")
+            }
+            let expected: u32 = if n == 0 {
+                0u32
+            } else {
+                int.narrow(n - 4)
+            }
+            let reader = result.unwrap(store.reader(rig.head.db, 0))
+            if result.unwrap(store.get(reader, store.snapshot(rig.head.db), rig.head.h.data, 0)) !=
+                Some(expected) {
+                fail("the transaction stored the wrong argument length")
+            }
+            let retry = w3c_send(mut rig, stream, 0, wire_slot, clone(raw))
+            if !w3c_answer(retry, before + 2, w3c_stream(rig, stream), 0, w3c_ok(before + 1)) {
+                fail("duplicate stream request lost its committed reply")
+            }
+        } else {
+            let shortfall = Room(requested: n, available: ARG_LAW_LIMIT)
+            if let Error(Budget(got)) = http {
+                if got.requested != n || got.available != ARG_LAW_LIMIT {
+                    fail("HTTP stream refused the wrong size")
+                }
+            } else {
+                fail("HTTP stream admitted an oversized argument")
+            }
+            if !w3c_answer(recovered, before, w3c_stream(rig, stream), 0, Refused(Budget(
+                shortfall))) {
+                fail("wrong recovered size refusal")
+            }
+            if let Refused(Budget(got)) = locals[0].outcome {
+                if got.requested != n || got.available != ARG_LAW_LIMIT {
+                    fail("wrong local size refusal")
+                }
+            } else {
+                fail("local call admitted an oversized argument")
+            }
+            if store.version(store.snapshot(rig.head.db)) != before {
+                fail("refusal wrote a row")
+            }
+        }
+    }
+    w3c_close(take rig)
+    true
+}
+
+@test
+fn call_argument_bounds(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
+    if law_call_argument_bounds(tasks, clock, random) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+fn argument_claim_key(n: u64) -> store.ClaimKey {
+    let mut token = string.from("case-")
+    string.push_u64(mut token, n)
+    store.ClaimKey(op: if n == 0 {
+        b"empty"
+    } else {
+        b"sized"
+    }, caller: law_caller(1), key: clone(string.as_bytes(token)))
+}
+
+fn argument_law_binding(mut r: Registry[(), W3cHandles], entry: Bytes, empty: bool) {
+    let mut fields: List[FieldSource] = list.new()
+    if !empty {
+        list.push(mut fields, FieldSource(field: "body", source: Body))
+    }
+    let binding = HttpBinding(op: if empty {
+        "empty"
+    } else {
+        "sized"
+    }, method: Post, path: if empty {
+        "/empty"
+    } else {
+        "/sized"
+    }, entry: clone(entry), fields: take fields, mode: Keyed, ok_status: 200, error_status: 422,
+        body_max: 65536, arg_max: ARG_LAW_LIMIT, deadline_ms: 1000, steps: DEFAULT_STEPS)
+    result.unwrap(bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(),
+        retention_ms: 60000, keys_max: 4, principal_keys_max: 4)))
+}
+
+fn argument_disk_entries(mut rig: W3cRig) -> (Bytes, Bytes) {
+    // Reconnect the same principal. Only call outcomes are subscribed on this session.
+    if let Open(caller: mut caller, ..) = rig.owner.handshake {
+        caller = law_caller(1)
+    }
+    rig.head.publish_images = false
+    let empty = argument_law_slots(mut rig, code.describe(empty_argument))
+    let sized = argument_law_slots(mut rig, code.describe(argument_size))
+    argument_law_binding(mut rig.head.r, empty, true)
+    argument_law_binding(mut rig.head.r, sized, false)
+    (take empty, take sized)
+}
+
+fn argument_schedule[A: codec + inert](mut db: store.Db, tables: triggers.Tables, f: StaticFn[fn(
+    mut store.Tx, W3cHandles, Caller, take A) -> Result[u64, u32]], raw: Bytes) -> Result[
+    triggers.Id, store.Error] waits {
+    let target = result.unwrap(triggers.transact(f))
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, target))
+    let input: A = result.unwrap(std.codec.decode((std.codec.of() : std.codec.Codec[A]), raw))
+    let ran = store.run(mut db, None, (store.copy_env(tables), store.copy_env(target),
+        store.copy_env(allowed), store.copy_env(input)), fn(mut tx, env) -> Result[triggers.Id,
+        triggers.Error] {
+        triggers.write(mut tx, env.0, env.2, env.1, env.3, AfterCommit)
+    })
+    let written = trigger_commit(take ran)?
+    store.durable(mut db, written.ticket)?
+    Ok(written.value)
+}
+
+fn argument_schema(mut d: store.Declare) -> Result[(store.Table[u64, u32], triggers.Tables),
+    store.Error] {
+    let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
+    let data = store.finish(mut d, take declared)?
+    Ok((data, triggers.declare_tables(mut d)?))
+}
+
+fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+    let (dir, server) = fate_crash_mount(tasks, clock, std.sim.fs.new(), std.sim.world.plan(3868))
+    let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
+    options.settings.resident_limit = Some(100663296)
+    let mut limits = store.default_limits()
+    limits.value = 16384
+    options.settings.limits = Some(limits)
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
+    let (data, tables) = result.unwrap(store.bind_declaration(mut db, Migrate, argument_schema))
+    let mut rig = w3c_rig_with_data(take db, take data, tasks, clock, random)
+    let (empty, sized) = argument_disk_entries(mut rig)
+    for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
+        let claim = argument_claim_key(n)
+        let raw = argument_law_bytes(n)
+        let key: Bytes = if n == 0 {
+            clone(empty)
+        } else {
+            clone(sized)
+        }
+        let policy = option.unwrap(map.get(rig.head.r.t.keyed, claim.op))
+        let admitted_claim = admit_runner_claim(mut rig.head.db, claim, store.request_digest(key,
+            raw), raw, clone(policy.policy))
+        if n > ARG_LAW_LIMIT {
+            if let Error(Limit(Value)) = admitted_claim {} else {
+                fail("keyed argument limit")
+            }
+        } else if let Ok(Accepted(_)) = admitted_claim {} else {
+            fail("keyed argument refused")
+        }
+    }
+    let birth = rig.t
+    let mut sent: List[(u64, u64)] = list.new()
+    for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT] {
+        let version = store.version(store.snapshot(rig.head.db)) + 1
+        let stream: u32 = int.narrow(n)
+        let reply = w3c_send(mut rig, stream, 0, argument_law_slot(n), argument_law_bytes(n))
+        if !w3c_answer(reply, version, w3c_stream(rig, stream), 0, w3c_ok(version)) {
+            fail("disk stream did not commit the original call")
+        }
+        list.push(mut sent, (n, version))
+    }
+    let probe = result.unwrap(argument_schedule(mut rig.head.db, tables, code.describe(
+        argument_size), argument_law_bytes(4)))
+    let reader = result.unwrap(store.reader(rig.head.db, 0))
+    let row = option.unwrap(result.unwrap(triggers.pending_at(reader, store.snapshot(rig.head.db),
+        tables, probe)))
+    // Store prefixes a typed table value with its two-byte schema number.
+    let overhead = 2 + list.len(result.unwrap(triggers.row_value(row))) - 4
+    let limit = limits.value - overhead
+    let mut runs: List[(triggers.Id, u64)] = list.new()
+    for n in[0u64, limit - 1, limit, limit + 1] {
+        let raw = argument_law_bytes(n)
+        let scheduled = if n == 0 {
+            argument_schedule(mut rig.head.db, tables, code.describe(empty_argument), raw)
+        } else {
+            argument_schedule(mut rig.head.db, tables, code.describe(argument_size), raw)
+        }
+        match take scheduled {
+            Ok(id) if n <= limit => list.push(mut runs, (id, n)),
+            Error(Limit(Value)) if n == limit + 1 => (),
+            _ => fail("trigger argument bound must account for the complete stored row"),
+        }
+    }
+    drop(take reader)
+    drop(take rig)
+    let (take image, _) = fate_crash_unmount(take dir, take server)
+    let mut cut = take image
+    let mut plan = std.sim.world.plan(3869)
+    std.sim.fs.crash(mut cut, mut plan)
+    let (reopened, next_server) = fate_crash_mount(tasks, clock, take cut, std.sim.world.plan(3870))
+    options.settings.create = Some(false)
+    let mut next = result.unwrap(store.open(tasks, reopened, clock, random, options))
+    let (opened_data, opened_tables) = result.unwrap(store.bind_declaration(mut next, Open,
+        argument_schema))
+    let mut after = w3c_rig_with_data(take next, take opened_data, tasks, clock, random)
+    let (empty_again, sized_again) = argument_disk_entries(mut after)
+    after.t = birth
+    let reopened_version = store.version(store.snapshot(after.head.db))
+    for (n, committed_version) in sent {
+        let stream: u32 = int.narrow(n)
+        let retry = w3c_send(mut after, stream, 0, argument_law_slot(n), argument_law_bytes(n))
+        if !w3c_answer(retry, reopened_version, w3c_stream(after, stream), 0, w3c_ok(
+            committed_version)) {
+            fail("stream retry after crash lost the committed reply")
+        }
+        if n != 0 {
+            let mut changed = argument_law_bytes(n)
+            changed[n - 1] = 0u8
+            let mismatch = w3c_send(mut after, stream, 0, argument_law_slot(n), take changed)
+            if !w3c_answer(mismatch, reopened_version, w3c_stream(after, stream), 0, Refused(
+                RequestMismatch)) {
+                fail("stream retry accepted a changed argument")
+            }
+        }
+    }
+    if store.version(store.snapshot(after.head.db)) != reopened_version {
+        fail("stream retry committed again")
+    }
+    let recovery = result.unwrap(startup_claims(mut after.head.db, after.head.r,
+        operator.defaults()))
+    after.head.recovery = take recovery
+    for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT] {
+        let claim = law_claim_key(after.head.db, argument_claim_key(n))
+        let address = result.unwrap(store.claim_key_bytes(claim))
+        let work = option.unwrap(result.unwrap(store.recover_claim(after.head.db, address)))
+        if work.arguments != argument_law_bytes(n) {
+            fail("crash changed keyed argument bytes")
+        }
+    }
+    for _ in 0u64 .. 3u64 {
+        result.unwrap(advance_recovery(mut after.head))
+    }
+    for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT] {
+        let raw = argument_law_bytes(n)
+        let key: Bytes = if n == 0 {
+            clone(empty_again)
+        } else {
+            clone(sized_again)
+        }
+        let Duplicate(reply) = result.unwrap(admit_runner_claim(mut after.head.db,
+            argument_claim_key(n), store.request_digest(key, raw), raw, None)) else {
+            fail("recovered claim did not settle")
+        }
+        let codec: std.codec.Codec[Outcome] = std.codec.of()
+        let Returned(result_bytes) = result.unwrap(std.codec.decode(codec, reply)) else {
+            fail("recovered call failed")
+        }
+        let cr: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+        if let Ok(Ok(_)) = std.codec.decode(cr, result_bytes) {} else {
+            fail("keyed body aborted")
+        }
+    }
+    for (id, n) in runs {
+        let key: Bytes = if n == 0 {
+            clone(empty_again)
+        } else {
+            clone(sized_again)
+        }
+        let reading = result.unwrap(store.reader(after.head.db, 0))
+        let pending = option.unwrap(result.unwrap(triggers.pending_at(reading, store.snapshot(
+            after.head.db), opened_tables, id)))
+        if triggers.argument(pending) != argument_law_bytes(n) {
+            fail("crash changed trigger bytes")
+        }
+        let Some(Transact(_, _, _, go)) = registered_adapter(after.head.r, key) else {
+            fail("missing trigger entry")
+        }
+        if let Ok(Committed(_)) = (go.trigger)(mut after.head.db, after.head.h, law_caller(1),
+            opened_tables, pending) {} else {
+            fail("reopened trigger did not commit")
+        }
+    }
+    w3c_close(take after)
+    let _ = fate_crash_unmount(take reopened, take next_server)
+    true
+}
+
+@test
+fn call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    if law_call_argument_crash_recovery(tasks, clock, random) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

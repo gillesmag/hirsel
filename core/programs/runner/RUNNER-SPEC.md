@@ -133,6 +133,8 @@ The recording column describes recovered transact calls. H5 governs unrecovered 
 
 `Refused(StreamFuture(at))` records nothing. A caller can use `at` to correct the timestamp of an unused stream before retrying.
 
+**Call argument bytes.** A wire call carries its complete encoded argument in one item. Its item header and argument must fit the credit and frame limits in §3.1, and the argument must fit the session byte budget. HTTP argument assembly and codec validation also need room within the binding's argument allowance. The assembled argument must fit the session budget. Keyed HTTP calls, including webhooks, also require the complete argument to fit the operation's persisted `arg_max`. A scheduled trigger's argument must fit in its pending Store row with the entry identity and scheduling fields. Section 7 describes where retries obtain those bytes.
+
 **The reply bound (F12).** A `Returned(b)` row is encoded as `Done{stream, p, outcome}`: 32 B (stream time 8, stream nonce 8, position 8, Outcome tag 4, Bytes count 4) plus |b|. A reply with |b| > `DONE_MAX − 32` is never sent. It is answered `Failed(OutOfBytes(Room{requested: |b|, available: DONE_MAX − 32}))` instead:
 - **transact:** the check is inside the entry's transaction, before commit. The transaction aborts with no effect, and the head commits the `Failed` reply-only, as for any `Failed` (H2). On the reply-kept-alone path (`Error(E)`), the over-bound `Error` reply is replaced by the same `Failed`, which is kept alone.
 - **compute and granted:** the owner (compute) or the entry's task (granted) checks the encoded reply; nothing is recorded.

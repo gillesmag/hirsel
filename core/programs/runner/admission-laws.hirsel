@@ -421,6 +421,12 @@ fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random
         let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
         store.finish(mut d, take declared)
     }))
+    w3c_rig_with_data(take db, take data, tasks, clock, random)
+}
+
+fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], tasks: Tasks,
+    clock: Clock, random: Random) -> W3cRig waits {
+    let mut db = take backing
     let caller = option.unwrap(anonymous_caller(random))
     let t = store.keyed_time(db)
     let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: t, n: 77u64))
@@ -474,6 +480,10 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     let RunRequest(take q) = result.unwrap(channel.try_receive(rig.requests)) else {
         fail("W3c: expected request")
     }
+    w3c_deliver(mut rig, take q)
+}
+
+fn w3c_deliver(mut rig: W3cRig, take q: Req) -> Frame waits {
     result.unwrap(head_arrival(mut rig.head, take q, false, false))
     if list.len(rig.head.group) != 0u64 {
         result.unwrap(gate(mut rig.head))

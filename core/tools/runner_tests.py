@@ -943,6 +943,7 @@ def session_laws(args, root, work, engines, row):
             row(engine='evaluator', law=name, passed=holds, result=report)
 
 
+ARGUMENT_LAWS = ('call_argument_bounds', 'call_argument_crash_recovery')
 SETTLEMENT_LAWS = ('after_publication',)
 # L28's owner half: a dropped unit's Outcome rows ride in a Reset that never closes 1008,
 # and an owner removal reaches the publisher only while the writer holds no content unit.
@@ -953,21 +954,11 @@ REPAIR_LAWS = ('repair_coalesced', 'repair_one_unsent', 'join_waits')
 
 
 def admission_laws(args, root, work, engines, row):
-    text = (root / 'core/programs/runner/runner.hirsel').read_text()
-    laws = (root / 'core/programs/runner/admission-laws.hirsel').read_text()
-    adapted = work / 'admission-runner.hirsel'
-    adapted.write_text(text + '\n' + laws)
-    selected = manifest(root, work, 'admission-laws', adapted)
-    selection = json.loads(selected.read_text())
-    store = next(source for source in selection['packages'][-1]['sources'] if source['modules'] == ['store'])
-    store_source = Path(store['file'])
-    with_faults = work / 'admission-store.hirsel'
-    with_faults.write_text(store_source.read_text() + '\n' + store_source.with_name('assembly_laws.hirsel').read_text())
-    store['file'] = str(with_faults)
-    selected.write_text(json.dumps(selection))
+    # runner_inputs includes both packages' declared test sources.
+    selected = manifest(root, work, 'admission-laws')
     durable = ('gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max')
     state = ('unread_client', 'hello_and_slots', 'join_cleanup', 'full_head_waits')
-    names = args.admission_law or (*state, *durable, 'wire_replacement_generation', *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS)
+    names = args.admission_law or (*state, *durable, 'wire_replacement_generation', *ARGUMENT_LAWS, *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS)
     if 'evaluator' in engines:
         for name in names:
             value, report = evaluate(args.evaluator.resolve(), selected, 'runner@1/runner/law_' + name)
@@ -1121,7 +1112,7 @@ def main():
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     p.add_argument('--session-law', action='append', choices=SESSION_LAWS)
     p.add_argument('--admission-law', action='append', choices=['wire_replacement_generation', 'unread_client', 'hello_and_slots', 'join_cleanup',
-                   'full_head_waits', 'gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max', *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS])
+                   'full_head_waits', 'gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max', *ARGUMENT_LAWS, *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS])
     p.add_argument('--part', choices=['r0', 'r1', 'wire', 'session', 'admission', 'socket', 'calls', 'deadline', 'activation', 'l61-crash', 'rc1', 'host', 'idle-stop', 'shared-views'])
     args = p.parse_args()
     if args.part == 'host':

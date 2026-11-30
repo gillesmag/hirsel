@@ -152,6 +152,7 @@ pkg_v1.Package(
             ("runner-wire-protocol-law.hirsel", "runner"),
             ("site-laws.hirsel", "site_laws"),
             ("admission-laws.hirsel", "runner"),
+            ("runner-call-argument-laws.hirsel", "runner"),
             ("admission-board-laws.hirsel", "runner"),
             ("runner-http-laws.hirsel", "runner"),
             ("runner-http-json-laws.hirsel", "runner"),
