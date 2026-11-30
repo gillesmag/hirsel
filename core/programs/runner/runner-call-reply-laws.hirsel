@@ -6,7 +6,9 @@ type ReplyLawInput: codec {
 fn reply_law_write(mut tx: store.Tx, h: W3cHandles, caller: Caller, take input: ReplyLawInput) ->
     Result[Bytes, u32] {
     let _ = w3c_put(mut tx, h, caller, input.body)?
-    Ok(w3c_bytes(input.body) ?=> |_| 1u32)
+    // A page fills its declared room, or crosses it by the requested extra byte.
+    let body: u32 = int.narrow(reply_room(tx) - 8)
+    Ok(w3c_bytes(body + (input.body - 280u32)) ?=> |_| 1u32)
 }
 
 fn reply_law_register(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
@@ -14,12 +16,16 @@ fn reply_law_register(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterE
     transact_unrecovered(mut reg, code.describe(reply_law_write), 65536, DEFAULT_STEPS)
 }
 
+fn reply_law_place(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
+    with_reply_max(mut reg, 320, reply_law_register)
+}
+
 fn reply_law_install(mut rig: W3cRig) {
     if let Open(caller: mut caller, ..) = rig.owner.handshake {
         caller = law_caller(1)
     }
     rig.head.publish_images = false
-    result.unwrap(with_reply_max(mut rig.head.r, 320, reply_law_register))
+    result.unwrap(reply_law_place(mut rig.head.r))
     for i in 3u64 .. 5u64 {
         let key = http_law_key(rig.head.r.t.exported[i])
         wire_know(mut rig.owner, rig.head.r, take key)
@@ -119,7 +125,8 @@ fn reply_law_emit_part(mut tx: EventTx, h: W3cHandles, caller: Caller, boot: u64
 fn reply_law_fenced(mut tx: store.Tx, h: W3cHandles, attempt: triggers.Attempt, take count: u32,
     unused: ()) -> Result[Bytes, store.Error] {
     store.put(mut tx, h.data, 0, count)?
-    Ok(w3c_bytes(count) ?=> |c| Full(Allocation(c)))
+    let body: u32 = int.narrow(reply_room(tx) - 4)
+    Ok(w3c_bytes(body + (count - 284u32)) ?=> |c| Full(Allocation(c)))
 }
 
 fn reply_law_forms(mut r: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
@@ -274,6 +281,50 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
             reply_law_outcome(result.unwrap(std.codec.decode(codec, answer)), count == 280)
         }
     }
+}
+
+fn reply_law_http(mut rig: W3cRig, net: Net, clock: Clock, random: Random, tasks: Tasks) waits {
+    let (to, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let cfg = RelayConfig(http_max: 1, sends_max: 1, positions_max: 1, arg_max: HTTP_LAW_ARG_MAX)
+    let (take endpoint, take relaying) = result.unwrap(start_relay(rig.head.r, to, rig.head.out,
+        clock, tasks, cfg))
+    let Command(RelayJoined(take reserved)) = result.unwrap(channel.receive(plain_messages(
+        rig.releases))) else {
+        fail("reply law relay did not join")
+    }
+    let mut tells = take reserved
+    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
+        port: 0), 8u16))
+    let serving = task.spawn(tasks, bytes 4194304u64, (take listener, take endpoint, clock, random,
+        tasks), fn(take args: (Listener, Relay, Clock, Random, Tasks)) waits {
+        let (take incoming, take relay, time, rng, jobs) = take args
+        http_law_serve_raw(take incoming, time, rng, jobs, relay, code.describe(reply_law_place))
+    })
+    for count in[280u32, 281u32] {
+        let stream = w3c_stream(rig, 20000u32 + count)
+        let client = task.spawn(tasks, bytes 1048576u64, (net, clock, address, stream, count), fn(
+            take request: (Net, Clock, Addr, store.StreamId, u32)) -> Outcome waits {
+            let reply = http_law_post(request.0, request.1, request.2, "/run",
+                http_law_credential(), request.3, 0, w3c_arg(request.4), 10000u32)
+            let HttpLawReply(outcome: take answer, ..) = take reply
+            option.unwrap(take answer)
+        })
+        let RunRequest(take q) = l15_head_request(requests) else {
+            fail("HTTP reply law expected a forwarded request")
+        }
+        result.unwrap(head_arrival(mut rig.head, take q, false, false))
+        result.unwrap(gate(mut rig.head))
+        let Command(Released(Release(answers: take answers, ..))) = result.unwrap(channel.receive(
+            plain_messages(rig.releases))) else {
+            fail("HTTP reply law expected a release")
+        }
+        let mut waiting: List[Replies] = list.new()
+        collect_answers(mut waiting, mut tells, take answers)
+        tell_relay(mut tells)
+        reply_law_outcome(result.unwrap(task.join(take client)), count == 280)
+    }
+    let _ = std.task.cancel_join(take serving)
+    let _ = std.task.cancel_join(take relaying)
 }
 
 fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) waits {
@@ -471,7 +522,7 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     }
 }
 
-fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net) -> bool waits {
     let (dir, server) = fate_crash_mount(tasks, clock, std.sim.fs.new(), std.sim.world.plan(3876))
     let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
     options.settings.resident_limit = Some(100663296)
@@ -507,14 +558,15 @@ fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool wai
         argument_schema))
     let mut matrix_rig = w3c_rig_with_data(take matrix_db, take matrix_data, tasks, clock, random)
     reply_law_install(mut matrix_rig)
+    reply_law_http(mut matrix_rig, net, clock, random, tasks)
     reply_law_matrix(mut matrix_rig, matrix_tables, tasks)
     w3c_close(take matrix_rig)
     true
 }
 
 @test
-fn call_reply_bounds(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
-    if law_call_reply_bounds(tasks, clock, random) {
+fn call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net) -> Result[(), ()] waits {
+    if law_call_reply_bounds(tasks, clock, random, net) {
         Ok(())
     } else {
         Error(())

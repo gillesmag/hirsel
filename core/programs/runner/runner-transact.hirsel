@@ -40,7 +40,7 @@ type TransactEntry[H, Env: inert + send, A, R, E]: send {
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R],
     error: std.codec.Codec[E],
-    reply_max: u64,
+    room: u64,
 }
 
 type TransactBody[H, Env: inert + send, A, R, E] {
@@ -55,15 +55,16 @@ fn transact_body[H: shareable + inert + send, Env: inert + send, A, R, E](mut tx
     env: TransactBody[H, Env, A, R, E]) -> Ran {
     match std.codec.decode(env.entry.args, env.raw) {
         Ok(take a) => {
+            store.bind_reply_room(mut tx, env.entry.room)
             let res = (env.entry.run)(mut tx, env.handles, env.caller, take a, env.entry.env)
-            ran_result(res, env.entry.reply, env.entry.error, env.entry.reply_max)
+            ran_result(res, env.entry.reply, env.entry.error, env.entry.room)
         },
         Error(e) => Refuse(Malformed(bad(e))),
     }
 }
 
 fn ran_result[R, E](res: Result[R, E], reply: std.codec.Codec[R], error: std.codec.Codec[E],
-    reply_max: u64) -> Ran {
+    available: u64) -> Ran {
     let kept = match res {
         Ok(_) => true,
         Error(_) => false
@@ -72,8 +73,8 @@ fn ran_result[R, E](res: Result[R, E], reply: std.codec.Codec[R], error: std.cod
     match std.codec.put_result(res, reply, error, mut out) {
         Ok(()) => {
             let length = list.len(out)
-            if length > returned_room(reply_max) {
-                Exhausted(Capacity(requested: length, available: returned_room(reply_max)))
+            if length > available {
+                Exhausted(Capacity(requested: length, available: available))
             } else if kept {
                 Commit(take out)
             } else {
@@ -270,7 +271,7 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
         check_arg(ca, arg, n)
     }
     let entry = TransactEntry(run: run, env: store.copy_env(descriptor), args: ca, reply: cr,
-        error: ce, reply_max: r.reply_max)
+        error: ce, room: returned_room(r.reply_max))
     let local = if recovery == Unrecovered {
         let local_entry = store.copy_env(entry)
         let local_run: own[send] fn(mut store.Db, H, Caller, take Bytes) -> Result[store.Outcome[
@@ -379,7 +380,7 @@ type FencedEntry[H, Env: inert + send, A, R]: send {
     env: Env,
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R],
-    reply_max: u64,
+    room: u64,
 }
 
 fn run_fenced_entry[H: shareable + inert + send, Env: inert + send, A, R](mut tx: store.Tx, env: (
@@ -392,11 +393,12 @@ fn run_fenced_entry[H: shareable + inert + send, Env: inert + send, A, R](mut tx
             Ok(take value) => take value,
             Error(_) => return Error(Refusal(Store(Missing("attempt argument")))),
         }
+        store.bind_reply_room(mut tx, entry.room)
         let answer = (entry.body)(mut tx, env.5, env.2, take decoded,
             entry.env) ?=> |problem| Refusal(Store(take problem))
         let mut raw: Bytes = list.new()
         std.codec.encode(entry.reply, answer, mut raw) ?=> |_| Refusal(Store(Limit(Value)))
-        match limited_reply(take raw, entry.reply_max) {
+        match limited_reply(take raw, entry.room) {
             Returned(take bounded) => Ok(Returned(take bounded)),
             take problem => Error(BodyOutcome(take problem)),
         }
@@ -429,7 +431,7 @@ pub fn register_attempt[G: send, H: shareable + inert + send, F, Env: inert + se
         attempt_key(definition, ca, cr) ?=> |_| Bounds
     }
     let entry = FencedEntry(body: run, env: store.copy_env(env), args: ca, reply: cr,
-        reply_max: registered.reply_max)
+        room: returned_room(registered.reply_max))
     let kept = store.copy_env(entry)
     let adapter = fn(mut db: store.Db, h: H, tables: triggers.Tables, active: triggers.Attempt,
         arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {

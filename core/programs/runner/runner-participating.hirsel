@@ -16,7 +16,7 @@ type StampedEntry[H, S, Env: inert + send, A, R, E]: send {
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R],
     error: std.codec.Codec[E],
-    reply_max: u64,
+    room: u64,
 }
 
 type StampedBody[H, S, Env: inert + send, A, R, E] {
@@ -36,9 +36,10 @@ fn stamped_body[H: shareable + inert + send, S, Env: inert + send, A, R, E](mut 
     }
     match std.codec.decode(env.entry.args, env.raw) {
         Ok(take a) => {
+            store.bind_reply_room(mut tx, env.entry.room)
             let res = (env.entry.run)(mut tx, env.handles, env.caller, env.boot_ns, session, take a,
                 env.entry.env)
-            ran_result(res, env.entry.reply, env.entry.error, env.entry.reply_max)
+            ran_result(res, env.entry.reply, env.entry.error, env.entry.room)
         },
         Error(e) => Refuse(Malformed(bad(e))),
     }
@@ -88,7 +89,7 @@ pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec
             ca, carried) ?=> |_| Bounds)
     })?
     let entry = StampedEntry(run: run, env: store.copy_env(descriptor), session: cs, args: ca,
-        reply: cr, error: ce, reply_max: r.reply_max)
+        reply: cr, error: ce, room: returned_room(r.reply_max))
     let go: own[send] fn(mut store.Db, H, Caller, u64, Bytes, take Bytes) -> Result[store.Outcome[
         Outcome, Outcome], store.Error] waits = fn(mut db: store.Db, h: H, author: Caller,
         boot_ns: u64, session: Bytes, take raw: Bytes) -> Result[store.Outcome[Outcome, Outcome],

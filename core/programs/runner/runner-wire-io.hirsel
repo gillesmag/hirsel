@@ -76,6 +76,11 @@ pub fn returned_room(reply_max: u64) -> u64 {
     reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
 }
 
+/// Encoded result bytes available to the running transaction handler.
+pub fn reply_room(tx: store.Tx) -> u64 {
+    option.unwrap(store.bound_reply_room(tx))
+}
+
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
 pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], PublisherPost) | WClient(Frame, u64)

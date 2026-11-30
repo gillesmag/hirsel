@@ -171,18 +171,20 @@ const HTTP_LAW_PLACE_BYTES: u64 = 1048576u64
 
 const HTTP_LAW_ARG_MAX: u64 = 1024u64
 
-type HttpLawRoute: send {
+type HttpLawRoute[H: shareable + inert + send]: send {
     clock: Clock,
     random: Random,
     tasks: Tasks,
     relay: Relay,
     writes: Bytes,
     reads: Bytes,
-    reg: Registry[(), HttpLawHandles]
+    reg: Registry[(), H]
 }
 
-fn http_law_route(clock: Clock, random: Random, tasks: Tasks, relay: Relay) -> HttpLawRoute {
-    let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
+fn http_law_route[H: shareable + inert + send](clock: Clock, random: Random, tasks: Tasks,
+    relay: Relay, definition: StaticFn[fn(mut Registry[(), H]) -> Result[(), RegisterError]]) ->
+    HttpLawRoute[H] {
+    let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     HttpLawRoute(clock: clock, random: random, tasks: tasks, relay: relay_endpoint(relay),
         writes: http_law_key(reg.t.exported[0u64]), reads: http_law_key(reg.t.exported[1u64]),
         reg: take reg)
@@ -249,8 +251,9 @@ fn http_law_reply(status: u16, take body: Bytes, replayed: bool) -> Result[std.h
 
 // The H5 raw arm forwards the original codec bytes. The route does not
 // decode a typed argument, make a Req, or build a digest.
-fn http_law_raw(req: std.http.Request, _scratch: Region, mut resp: std.http.Responder,
-    state: HttpLawRoute) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn http_law_raw[H: shareable + inert + send](req: std.http.Request, _scratch: Region,
+    mut resp: std.http.Responder, state: HttpLawRoute[H]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     let id = match std.http.field(req, b"idempotency-key") {
         Some(value) => http_identity(value),
         None => None,
@@ -361,13 +364,19 @@ fn http_law_serve(take job: HttpLawServer) waits {
             return
         },
     }
+    http_law_serve_raw(take listener, clock, random, tasks, endpoint, definition)
+}
+
+fn http_law_serve_raw[H: shareable + inert + send](take listener: Listener, clock: Clock,
+    random: Random, tasks: Tasks, endpoint: Relay, definition: StaticFn[fn(mut Registry[(), H]) ->
+    Result[(), RegisterError]]) waits {
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
-    let mut routes: std.router.Builder[HttpLawRoute] = std.router.builder()
+    let mut routes: std.router.Builder[HttpLawRoute[H]] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "POST", "/run", std.router.raw(http_law_raw)))
     result.unwrap(std.router.add(mut routes, "POST", "/denied", std.router.raw(http_law_raw)))
-    let make: scoped[view] fn() -> HttpLawRoute = fn() -> HttpLawRoute {
-        http_law_route(clock, random, tasks, endpoint)
+    let make: scoped[view] fn() -> HttpLawRoute[H] = fn() -> HttpLawRoute[H] {
+        http_law_route(clock, random, tasks, endpoint, definition)
     }
     result.unwrap(std.http.serve_with_factory(take listeners, clock, tasks, http_law_log(),
         http_law_config(), result.unwrap(std.router.build(take routes)), 2097152u64, make, None))

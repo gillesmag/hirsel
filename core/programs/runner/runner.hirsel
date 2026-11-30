@@ -881,7 +881,7 @@ type DecodeFail {
 fn encoded[R](cr: std.codec.Codec[R], r: R, reply_max: u64) -> Outcome {
     let mut out: Bytes = list.new()
     match std.codec.encode(cr, r, mut out) {
-        Ok(()) => limited_reply(take out, reply_max),
+        Ok(()) => limited_reply(take out, returned_room(reply_max)),
         Error(_) => fail("runner: unrepresentable reply count"),
     }
 }

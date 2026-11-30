@@ -3,12 +3,12 @@ auth@1/auth/browser_stream_get src=82fdf88a6a41aa64 sig=b920903f24f4d18e run=5ff
 auth@1/auth/cookie_origin_policy src=2e876c7bbcd96cf5 sig=64478513b639bd7b run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
 auth@1/laws/idle_revocation_with_clock_rollback src=b6b50c7ad1564981 sig=e58edf0756dcb3ae run=b9acc5aaec8cf9a9 bug=- oracle=- rows=pending
 auth@1/laws/oidc_exchange_and_consume src=a9a67775915b4de8 sig=b3b1ffa80f52df5a run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
-auth@1/laws/passkey_ed25519 src=b0e4c9097887748b sig=cb6bcd699c73f61c run=7338608ae6c89dee bug=- oracle=- rows=pending
-auth@1/laws/passkey_es256 src=76146f0fa753e38f sig=cb6bcd699c73f61c run=7338608ae6c89dee bug=- oracle=- rows=pending
+auth@1/laws/passkey_ed25519 src=b0e4c9097887748b sig=7de506fa941b76f9 run=7338608ae6c89dee bug=- oracle=- rows=pending
+auth@1/laws/passkey_es256 src=76146f0fa753e38f sig=7de506fa941b76f9 run=7338608ae6c89dee bug=- oracle=- rows=pending
 auth@1/laws/restored_cookie src=6759a1ef79fdf1a9 sig=8eb5160a36a252a5 run=ba799caff9b50348 bug=- oracle=- rows=pending
 auth@1/laws/revoke_open_response src=764f52ce1223c8a3 sig=43a129c54d627bd7 run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
 auth@1/laws/scoped_credential_binding src=554cd02efbc850d6 sig=2510976bc7772d7e run=b068454df6ce3cee bug=9cc14bd5c1c8e525 oracle=435ff0f9286a2619 rows=pending
 auth@1/laws/scoped_invalidation src=f5df15cdd4f4071d sig=e2ac22b4d0891927 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 auth@1/laws/scoped_token_limits src=8fe705c9828ed7dd sig=b7c2757c9dea3ffd run=2c429cb51b7fff22 bug=- oracle=- rows=pending
 auth@1/laws/session_lifecycle src=a4bac12043935941 sig=3eb209afab7b407e run=7338608ae6c89dee bug=- oracle=- rows=pending
-auth@1/laws/transact_authority src=a21134aa275152af sig=a8b9d9641acaad4d run=2f2681ca48ebe043 bug=- oracle=- rows=pending
+auth@1/laws/transact_authority src=a21134aa275152af sig=bb095efea6b70d37 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
