@@ -1,13 +1,11 @@
 //! A root run held between dispatcher turns (PACK-18).
 use super::*;
 
-/// A root run between dispatcher turns: its scheduler, its root task and the
-/// storage they point into, all at fixed addresses, so nothing of the run
-/// needs the stack a turn ran on once that turn has ended `Parked`.
+/// The root owns its storage and wait identity across worker turns.
 pub(crate) struct RootRun {
     run: Box<Scheduler>,
-    root: Box<Task>,
-    registered: hirsel_rt_kernel::readiness::Registered,
+    root: Option<RootPhase>,
+    _registered: hirsel_rt_kernel::readiness::Registered,
     input_storage: Storage,
     result_storage: Storage,
     _root_member: Option<Member>,
@@ -15,6 +13,26 @@ pub(crate) struct RootRun {
     destination: *mut u8,
     result_bytes: usize,
     resume: Resume,
+}
+
+enum RootPhase {
+    Start(Body, Stack),
+    Waiting(RootContinuation),
+    Finished(Result<u8, hirsel_rt_kernel::run_stop::EndReason>),
+}
+
+/// Only these fields of a root descriptor survive a stack-free park. Local
+/// children keep their own storage and resolve the root through its slot.
+struct RootContinuation {
+    running: hirsel_rt_kernel::tasks::running::RunningTask,
+    #[cfg(feature = "record")]
+    channel_tape: ChannelTape,
+    state: State,
+    operation: *mut Operation,
+    frame: Option<FrameRecord>,
+    moved: Moved,
+    body: Body,
+    code_pins: Vec<(u64, hirsel_rt_kernel::code::CodePin)>,
 }
 
 impl RootRun {
@@ -94,88 +112,15 @@ impl RootRun {
             *run.readies.net.lock().unwrap() = Some(poller);
         }
         let registered = Registered::new(run.readies.clone());
-        let descriptor = ValueLayout {
-            bytes: input_bytes,
-            align: 16,
-            logical: 0,
-            clean: None,
-        };
         let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
         let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
         let root_stack = run.stacks.try_take().map_err(EndReason::RunStop)?;
-        let mut root = Box::new(Task {
-            run: &raw mut *run,
-            key: TaskKey::ROOT,
-            operation: ptr::null_mut(),
-            warm_next: ptr::null_mut(),
-            warm_previous: ptr::null_mut(),
-            warm: false,
-            #[cfg(feature = "record")]
-            channel_tape: ChannelTape::None,
-            state: State::Ready,
-            running: hirsel_rt_kernel::tasks::running::RunningTask {
-                context,
-                ..hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN)
-            },
-            stack: Some(root_stack),
-            sp: ptr::null_mut(),
-            body,
-            input: input_storage.as_ptr(),
-            result: result_storage.as_ptr(),
-            storage_layout: Layout::new::<Task>(),
-            layout: TaskLayout {
-                input: descriptor,
-                result: ValueLayout {
-                    bytes: result_bytes,
-                    ..descriptor
-                },
-            },
-            failed: 0,
-            record: None,
-            frame: None,
-            stackless: false,
-            moved: Moved::Spawned,
-            transfer: None,
-            holder: std::mem::MaybeUninit::uninit(),
-            cursor: 0,
-            code_pins: Vec::new(),
-            _recipe_pins: Box::default(),
-            sanitizer: hirsel_stack::sanitizer::FiberState::new(),
-        });
-        #[cfg(feature = "record")]
-        group.inspect(|&g| tape_tasks::join(&mut root, g));
-        #[cfg(not(feature = "record"))]
-        let () = group;
-        crate::backing_observation::observe!(
-            allocate,
-            (&*root as *const Task).cast(),
-            size_of::<Task>(),
-            TaskStorage,
-        );
-        // SAFETY: root's stable allocation and both stacks stay live through the loop.
-        unsafe {
-            ptr::copy_nonoverlapping(argument, root.input, input_bytes);
-            let root_pointer: *mut Task = &mut *root;
-            if !run.lang.is_null() {
-                (*run.lang).root = root_pointer;
-            }
-            (*context).events = root_pointer.expose_provenance();
-            root.sp =
-                root.stack
-                    .as_ref()
-                    .unwrap()
-                    .prepare(start, root_pointer.cast(), ptr::null_mut());
-            root.sanitizer.reset();
-            #[cfg(feature = "prof")]
-            prof_created(root_pointer, ptr::null_mut());
-            run.tasks.mount_root(root_pointer);
-            root.running.arc_hooks = run.arc_hooks(&root);
-            run.ready(root_pointer);
-        }
-        Ok(Box::new(Self {
+        // SAFETY: the input is pinned by the caller through this copy.
+        unsafe { ptr::copy_nonoverlapping(argument, input_storage.as_ptr(), input_bytes) };
+        let owner = Box::new(Self {
             run,
-            root,
-            registered,
+            root: Some(RootPhase::Start(body, root_stack)),
+            _registered: registered,
             input_storage,
             result_storage,
             _root_member: root_member,
@@ -183,7 +128,14 @@ impl RootRun {
             destination,
             result_bytes,
             resume: Resume::Fresh,
-        }))
+        });
+        crate::backing_observation::observe!(
+            allocate,
+            (&*owner as *const Self).cast(),
+            size_of::<Self>(),
+            TaskStorage,
+        );
+        Ok(owner)
     }
 
     /// Switch allocation custody while every task in this helper is off CPU.
@@ -196,83 +148,178 @@ impl RootRun {
     ) {
         // SAFETY: the dispatcher keeps all listed tasks and contexts pinned.
         unsafe {
+            self.bind_context(self.context, heap);
             let mut task = self.run.tasks.first_task();
             while !task.is_null() {
-                let context = &mut *(*task).running.context;
-                if let Some(heap) = heap {
-                    context.share_heap(Arc::clone(heap));
-                } else {
-                    context.detach_shared_heap();
-                }
+                self.bind_context((*task).running.context, heap);
                 task = Task::older_task(task);
             }
         }
     }
 
-    /// Run the dispatcher until the root ends or, with `vacate`, until the
-    /// run waits with every task's stack given back.
-    /// # Safety
-    /// The caller is the run's only dispatcher.
-    pub(crate) unsafe fn turn(&mut self, vacate: bool) -> Turn {
-        let root: *mut Task = &raw mut *self.root;
-        self.run.vacates = vacate;
-        let resume = vacate.then_some(&mut self.resume);
-        // SAFETY: by the contract; the run and its root are boxed.
-        unsafe { RunPtr(&raw mut *self.run).dispatch_serial(root, resume) }
+    unsafe fn bind_context(
+        &self,
+        context: *mut Context,
+        heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
+    ) {
+        // SAFETY: the helper has exclusive custody of its contexts between turns.
+        unsafe {
+            if let Some(heap) = heap {
+                (*context).share_heap(Arc::clone(heap));
+            } else {
+                (*context).detach_shared_heap();
+            }
+        }
     }
 
-    /// Take the root's result and tear the run down.
+    /// The worker pins the root descriptor in this call until all guest
+    /// stacks have returned or the run ends. A stackful park suspends this
+    /// call with its storage intact.
     /// # Safety
-    /// The last turn ended `Done`.
-    pub(crate) unsafe fn finish(
-        self: Box<Self>,
-    ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-        let Self {
-            mut run,
-            mut root,
-            registered,
-            input_storage,
-            result_storage,
-            _root_member,
-            context,
-            destination,
-            result_bytes,
-            resume: _,
-        } = *self;
-        let root_pointer: *mut Task = &raw mut *root;
-        // SAFETY: the dispatcher has left the run; the operands are pinned.
+    /// The caller holds this run's sole scheduling turn.
+    pub(crate) unsafe fn turn(&mut self, vacate: bool) -> Turn {
+        let (continuation, stack) = match self.root.take().expect("root turn") {
+            RootPhase::Waiting(waiting) => (waiting, None),
+            RootPhase::Start(body, stack) => (
+                RootContinuation {
+                    running: hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN),
+                    #[cfg(feature = "record")]
+                    channel_tape: ChannelTape::None,
+                    state: State::Ready,
+                    operation: ptr::null_mut(),
+                    frame: None,
+                    moved: Moved::Spawned,
+                    body,
+                    code_pins: Vec::new(),
+                },
+                Some(stack),
+            ),
+            RootPhase::Finished(_) => unreachable!("finished root"),
+        };
+        let first = stack.is_some();
+        let descriptor = ValueLayout {
+            bytes: self.input_storage.layout.size(),
+            align: 16,
+            logical: 0,
+            clean: None,
+        };
+        let run = &mut *self.run;
+        let mut root = Task {
+            running: continuation.running,
+            run,
+            key: TaskKey::ROOT,
+            operation: continuation.operation,
+            warm_next: ptr::null_mut(),
+            warm_previous: ptr::null_mut(),
+            warm: false,
+            #[cfg(feature = "record")]
+            channel_tape: continuation.channel_tape,
+            state: continuation.state,
+            stack,
+            sp: ptr::null_mut(),
+            body: continuation.body,
+            input: self.input_storage.as_ptr(),
+            result: self.result_storage.as_ptr(),
+            storage_layout: Layout::new::<Task>(),
+            layout: TaskLayout {
+                input: descriptor,
+                result: ValueLayout {
+                    bytes: self.result_bytes,
+                    ..descriptor
+                },
+            },
+            failed: 0,
+            record: None,
+            frame: continuation.frame,
+            stackless: false,
+            moved: continuation.moved,
+            transfer: None,
+            holder: std::mem::MaybeUninit::uninit(),
+            cursor: 0,
+            code_pins: continuation.code_pins,
+            _recipe_pins: Box::default(),
+            sanitizer: hirsel_stack::sanitizer::FiberState::new(),
+        };
+        let pointer = &raw mut root;
+        root.running.context = self.context;
+        run.tasks.mount_root(pointer);
+        run.vacates = vacate;
+        // SAFETY: the Unit's claim pins this descriptor throughout dispatch.
+        // The directory, host events and Unit forget it before this call returns.
         unsafe {
-            if hirsel_rt_kernel::run_stop::is_ended() {
-                let end = stop::teardown_ended(&mut run, root_pointer);
-                (*context).events = 0;
-                if run.lang_owned {
-                    crate::units_lang::LangUnit::end_root(run.lang);
+            if !run.lang.is_null() {
+                (*run.lang).root = pointer;
+            }
+            (*self.context).events = pointer.expose_provenance();
+            if first {
+                #[cfg(feature = "record")]
+                run.tape
+                    .inspect(|&group| tape_tasks::join(&mut root, group));
+                root.sp =
+                    root.stack
+                        .as_ref()
+                        .unwrap()
+                        .prepare(start, pointer.cast(), ptr::null_mut());
+                root.sanitizer.reset();
+                #[cfg(feature = "prof")]
+                prof_created(pointer, ptr::null_mut());
+                root.running.arc_hooks = run.arc_hooks(&root);
+                run.ready(pointer);
+            }
+            let turn = RunPtr(run).dispatch_serial(pointer, vacate.then_some(&mut self.resume));
+            self.root = Some(match turn {
+                Turn::Parked(_) => {
+                    debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
+                    RootPhase::Waiting(RootContinuation {
+                        running: root.running,
+                        #[cfg(feature = "record")]
+                        channel_tape: root.channel_tape,
+                        state: root.state,
+                        operation: root.operation,
+                        frame: root.frame.take(),
+                        moved: root.moved,
+                        body: root.body,
+                        code_pins: root.code_pins,
+                    })
                 }
-                drop(registered);
-                crate::backing_observation::observe!(free, root_pointer.cast(), size_of::<Task>());
-                drop(root);
-                drop(input_storage);
-                drop(result_storage);
-                drop(run);
-                drop(_root_member);
-                return Err(end);
+                Turn::Done => {
+                    let result = if hirsel_rt_kernel::run_stop::is_ended() {
+                        Err(stop::teardown_ended(run, pointer))
+                    } else {
+                        if root.failed == 0 {
+                            ptr::copy_nonoverlapping(
+                                root.result,
+                                self.destination,
+                                self.result_bytes,
+                            );
+                        }
+                        Ok(root.failed)
+                    };
+                    RootPhase::Finished(result)
+                }
+            });
+            run.tasks.mount_root(ptr::null_mut());
+            (*self.context).events = 0;
+            if !run.lang.is_null() {
+                (*run.lang).root = ptr::null_mut();
+                if matches!(turn, Turn::Done) && run.lang_owned {
+                    crate::units_lang::LangUnit::end_root(run.lang);
+                    run.lang = ptr::null_mut();
+                }
             }
-            if root.failed == 0 {
-                ptr::copy_nonoverlapping(root.result, destination, result_bytes);
-            }
-            (*context).events = 0;
-            if run.lang_owned {
-                crate::units_lang::LangUnit::end_root(run.lang);
-            }
-            drop(registered);
-            let failed = root.failed;
-            crate::backing_observation::observe!(free, root_pointer.cast(), size_of::<Task>());
-            drop(root);
-            drop(input_storage);
-            drop(result_storage);
-            drop(run);
-            drop(_root_member);
-            Ok(failed)
+            turn
+        }
+    }
+
+    pub(crate) fn finish(mut self: Box<Self>) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
+        crate::backing_observation::observe!(
+            free,
+            (&*self as *const Self).cast(),
+            size_of::<Self>()
+        );
+        match self.root.take() {
+            Some(RootPhase::Finished(outcome)) => outcome,
+            _ => unreachable!("unfinished root run"),
         }
     }
 }
@@ -398,5 +445,37 @@ impl crate::HostPool {
                 });
             }),
         )
+    }
+}
+
+#[test]
+fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
+    unsafe extern "C" fn body(context: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
+        // SAFETY: the dispatcher mounted the context and pins the word until return.
+        unsafe { out.cast::<usize>().write((*context).events) };
+        assert_eq!(unsafe { (*context).events }, super::current_task().addr());
+        0
+    }
+    let mut context = crate::context::new(4096);
+    let mut entered = 0usize;
+    // SAFETY: the context and result stay live through the final turn.
+    unsafe {
+        let mut run = RootRun::begin(
+            &raw mut context,
+            body,
+            ptr::dangling_mut(),
+            (&raw mut entered).cast(),
+            0,
+            size_of::<usize>(),
+            SchedulerProvider::default(),
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
+        assert!(matches!(run.turn(false), Turn::Done));
+        assert_eq!(context.events, 0, "worker released its descriptor");
+        assert_eq!(run.finish(), Ok(0));
+        assert_ne!(entered, 0);
     }
 }
