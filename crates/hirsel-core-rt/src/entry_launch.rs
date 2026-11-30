@@ -30,7 +30,8 @@ impl ServingStartup {
         ))
     }
 
-    pub(super) fn from_slots(
+    /// Reached from a launch only through the directory operations table.
+    pub(crate) fn from_slots(
         (control, front): (OwnedFd, OwnedFd),
         scratch: u64,
         metadata: &Metadata,

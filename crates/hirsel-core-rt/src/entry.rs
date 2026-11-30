@@ -157,6 +157,7 @@ pub struct OsProcess {
 }
 
 pub use launch_options::ServingStartup;
+pub(crate) type ServingSlots = fn((OwnedFd, OwnedFd), u64, &Metadata) -> ServingStartup;
 
 /// The callback and its state are installed together by the OS launcher.
 pub(crate) unsafe fn launch_host<'a>(
@@ -391,7 +392,8 @@ impl OsProcess {
             };
             drop(inherited_store);
             let host_scratch = if host_control.is_some() {
-                Some((directory_ops.ok_or_else(denied)?.host_scratch)(&mut os)?)
+                let ops = directory_ops.ok_or_else(denied)?;
+                Some(((ops.host_scratch)(&mut os)?, ops.serving_startup))
             } else {
                 None
             };
@@ -559,19 +561,17 @@ impl OsProcess {
                 handle: 0,
                 terminal: false,
             });
-            let host = host_control.zip(host_scratch).map(|(streams, handle)| {
-                metadata.push(Grant {
-                    kind: DIR,
-                    provider: provider_pointer,
-                    handle,
-                    terminal: false,
+            let host = host_control
+                .zip(host_scratch)
+                .map(|(streams, (handle, startup))| {
+                    metadata.push(Grant {
+                        kind: DIR,
+                        provider: provider_pointer,
+                        handle,
+                        terminal: false,
+                    });
+                    std::sync::Arc::new(startup(streams, metadata.len() as u64, &launch))
                 });
-                std::sync::Arc::new(ServingStartup::from_slots(
-                    streams,
-                    metadata.len() as u64,
-                    &launch,
-                ))
-            });
             let metadata = metadata.into_boxed_slice();
             let config = Config {
                 root_limit: input.root_limit,
