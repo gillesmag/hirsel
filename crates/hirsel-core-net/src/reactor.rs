@@ -314,7 +314,7 @@ enum Backend {
     Epoll {
         epoll: OwnedFd,
         wake: OwnedFd,
-        sends: Mutex<socket_send::ReadySends>,
+        sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
     },
     /// Dropped by `PollOperations::release`.
     #[cfg(target_os = "linux")]
@@ -323,7 +323,7 @@ enum Backend {
     #[cfg(target_vendor = "apple")]
     Kqueue {
         kq: OwnedFd,
-        sends: Mutex<socket_send::ReadySends>,
+        sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
     },
 }
 

@@ -272,7 +272,7 @@ impl Poller {
         Ok(Arc::new(Self {
             backend: Backend::Kqueue {
                 kq,
-                sends: Mutex::default(),
+                sends: ManuallyDrop::new(Mutex::default()),
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
@@ -288,7 +288,7 @@ impl Poller {
                 wake: Self::wake_kqueue,
                 add: Self::add_kqueue,
                 remove: Self::remove_kqueue,
-                release: Self::release_udp,
+                release: Self::release_readiness,
             },
         }))
     }

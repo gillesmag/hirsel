@@ -6,6 +6,7 @@ use crate::ready::{Event, Ready};
 use std::{
     collections::{HashMap, VecDeque},
     io,
+    mem::ManuallyDrop,
     os::fd::{AsRawFd, OwnedFd},
     sync::{
         Arc, Mutex,
@@ -239,6 +240,20 @@ impl Sockets {
 }
 
 impl Poller {
+    pub(super) fn release_readiness(&mut self) {
+        self.release_udp();
+        let sends = match &mut self.backend {
+            #[cfg(target_os = "linux")]
+            Backend::Epoll { sends, .. } => sends,
+            #[cfg(target_vendor = "apple")]
+            Backend::Kqueue { sends, .. } => sends,
+            #[cfg(target_os = "linux")]
+            Backend::Uring(_) => unreachable!(),
+        };
+        // SAFETY: only the readiness poller's Drop calls this, once.
+        unsafe { ManuallyDrop::drop(sends) };
+    }
+
     fn ready_sends(&self) -> &Mutex<ReadySends> {
         match &self.backend {
             #[cfg(target_os = "linux")]

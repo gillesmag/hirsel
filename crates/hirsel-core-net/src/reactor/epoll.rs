@@ -167,7 +167,7 @@ impl Poller {
             backend: Backend::Epoll {
                 epoll: selector()?,
                 wake: eventfd()?,
-                sends: Mutex::default(),
+                sends: ManuallyDrop::new(Mutex::default()),
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
@@ -183,7 +183,7 @@ impl Poller {
                 wake: Self::wake_eventfd,
                 add: Self::add_epoll,
                 remove: Self::remove_epoll,
-                release: Self::release_udp,
+                release: Self::release_readiness,
             },
         });
         poller.epoll_ctl(
