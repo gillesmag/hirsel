@@ -10,6 +10,10 @@ fn stored(law: &PackageLaw, store: &str) -> BTreeSet<String> {
         let shard = shard.unwrap();
         let prefix = shard.file_name();
         let prefix = prefix.to_str().unwrap();
+        // The commit records of git sources (packages.md section 7).
+        if prefix == "git" {
+            continue;
+        }
         assert_eq!(prefix.len(), 2);
         for entry in fs::read_dir(shard.path()).unwrap() {
             let suffix = entry.unwrap().file_name();

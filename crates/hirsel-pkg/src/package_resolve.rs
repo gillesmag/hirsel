@@ -344,7 +344,15 @@ fn acquire(
                 let entry = match cached.remove(&root) {
                     Some(library) => Entry::Present(library),
                     None => match entries.remove(&root) {
-                        Some(entry) => entry?,
+                        Some(entry) => {
+                            let source = declared.get(&root).map(|(_, source)| source);
+                            match entry? {
+                                Entry::Present(_) if !store.supplies(source, root)? => {
+                                    Entry::Missing
+                                }
+                                entry => entry,
+                            }
+                        }
                         None => continue,
                     },
                 };

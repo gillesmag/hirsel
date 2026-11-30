@@ -289,7 +289,9 @@ refusal stops it:
    record is never acquired, and the bindings of its `C` are never walked, so obligations that
    only a displaced root carried are dropped. A **pending** root is one reached and not yet decoded, and pending roots are taken
    in order of the `name@major` their edges expect, and then of root. In each round:
-   1. each pending root whose store entry is present and undamaged is opened from the store;
+   1. each pending root whose store entry is present and undamaged is opened from the store.
+      For a root whose declared source is a `git` source, the store must also hold that
+      source's commit record naming the root (section 7); without it the root stays pending;
    2. each pending root left that has a declared source, a `url`, `archive`, `registry` or `git` in a
       declaration that binds it, is fetched from its lock source (section 8), the first such
       declaration in identity order of the declaring packages. Only that source is tried, and
@@ -476,11 +478,20 @@ On each open, verify the hash against the name and decode under §1. Treat a has
 or decoding failure as damage. A fetch may replace it. A frozen request reports
 damage separately from absence.
 
+**Commit records.** The store answers a root that a `git` source declares only for
+that source. When a Git bundle passes verification and is admitted, write
+`git/<64 hex>`, named by the SHA-256 of the source spelling `git:<git>#<rev>[/<dir>]`
+and holding the head root's 32 bytes. A root whose declared `git` source has no
+record naming it is absent, whatever entries the store holds, so it is fetched from
+that source and refused there if the commit packs to another root. A root with any
+other declared source, or none, needs no record.
+
 **Vendoring a locked workspace.** `hirsel vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]`
 uses frozen resolution for the whole workspace. All effective published roots must be present
 and undamaged in the input package store, and the derived lock must match `hirsel.lock`.
 The command requires no locator to be available, even when the store holds the last copy of a
-pin. It copies the verified `C` of each effective published root under its ordinary store name.
+pin. It copies the verified `C` of each effective published root under its ordinary store name,
+and the commit record of each `git` source the lock names.
 Member and toolchain rows, displaced tested roots and unrelated cache entries contribute no files.
 
 `STORE` is relative to the workspace root. Its parent must exist inside the workspace.
@@ -520,7 +531,8 @@ store for one job. It reads the whole archive first, under the same bounds: ever
 inflates, hashes to its key and decodes under §1; the lock entry hashes to the root; the
 entries are exactly the published roots the archive's lock pins, each holding the pinned
 package; and that lock is byte-equal to the workspace's `hirsel.lock`. Only then does it build
-the store beside `STORE` and rename it into place. `STORE` must be absent or an empty
+the store beside `STORE`, with the commit record of each `git` source the lock names, and
+rename it into place. `STORE` must be absent or an empty
 directory; import never merges into or replaces a store that holds anything. Any refusal
 leaves `STORE` as it was.
 
@@ -676,7 +688,8 @@ inherited as section 4 says:
 2. a `path` binding names a reached member, packed by GIT-2 step 5;
 3. a published binding `{ major, root, … }` is acquired as the whole of resolution step 3
    acquires one, carriers included, with the snapshot's declarations as the declarations:
-   from the store when it holds the root undamaged, then from the source the snapshot
+   from the store when it holds the root undamaged (and, for a declared `git` source, its
+   commit record), then from the source the snapshot
    declares for it, then from the declared source of its nearest carrier in the snapshot, so a
    store entry whose own child was lost is refilled from its binder's source. A declared
    source is an `archive` resolved lexically against the snapshot's workspace root and read
@@ -784,18 +797,22 @@ An annotated tag is peeled to the object it names, and the resolved object must 
 the pinned commit. An update of a bound reference resolves it again. For a
 change, print both commits and roots. A tag `moved` and a branch `now names another
 commit`. The shallow fetch cannot establish the direction of a branch change.
-Commit-only rows have no reference to follow.
+A commit-only row has no reference to follow: an update reads it again at its `rev`
+and binds that commit's root.
 
 Adding the same source and reference refuses movement before admission and names
 `hirsel update <alias>`. Adding a different reference or explicit commit for that
 source replaces the binding and prints both commits and roots. The same commit
 and root give `unchanged`. Section 5 governs version uniqueness after rebinding.
 
-**GIT-12. Offline and locked.** Apply §8 to Git as to other sources. A cold
-locked fetch must reproduce the pinned root. A warm store hit proves the root
-without checking the locator. To verify that a changed locator supplies the
-root, use `hirsel fetch --locked` with an empty package store. The store retains
-verified `C` only. Another command needing the commit for a different `dir`
+**GIT-12. Offline and locked.** Apply §8 to Git as to other sources. A binding's
+root is a function of its locator: a warm store and an empty one give the same
+root or the same refusal. A store entry answers a Git binding only with the
+commit record of its `git`, `rev` and `dir` (section 7). After an edit of `rev` or
+`dir` that leaves `root` as it was, every command fetches the new commit and
+refuses as `fetch mismatch` unless it packs to the pinned root, `--frozen`
+refuses as `frozen, absent`, and `hirsel update <alias>` binds the new commit's
+root. Beyond commit records the store retains verified `C` only. Another command needing the commit for a different `dir`
 must fetch it again if its required content is missing.
 
 **Optional discovery index.** No command consults a discovery index or uses it
@@ -940,7 +957,8 @@ may still fetch pinned content that the store lacks, because a fetch only fills 
 verified bytes the manifests already pin.
 
 **`--frozen`.** This is `--locked`, and it also refuses to fetch. Every published root of the
-closure must already be in the store, undamaged. The refusal comes in resolution step 3,
+closure must already be in the store, undamaged, with the commit record of its declared `git`
+source if it has one. The refusal comes in resolution step 3,
 before any source is touched, so a `--frozen` command never opens a URL, an archive path or a
 git repository.
 
@@ -1470,7 +1488,8 @@ Only `update` writes selections. Use the same workspace transaction as `add`.
 
 1. **Re-read the named rows.** With no argument, every published row of the workspace; with
    an alias, that row of the nearest member (or of the workspace table); with an identity,
-   every row that binds it. A git row re-resolves its `ref` (GIT-11) and a URL or archive row
+   every row that binds it. A git row re-resolves its `ref` (GIT-11), or with no `ref` is read at its
+   `rev` unless the store holds that commit's record for the bound root, and a URL or archive row
    reads its bytes again. A registry row obtains witnessed candidates and complete status
    under the [registry selection rules](registry.md#5-client-selection-and-transport). A row whose source now yields another root is rebound to it and its
    `rev` with it. A row with `root` alone has nothing to re-read. Each new bundle is captured
@@ -1573,6 +1592,7 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L51 | §7 | [A closure archive restores a store that checks offline, under the specified key][laws_selection] |
 | L52 | §7 | [A damaged, over-bound, unpinned or foreign-lock closure archive installs nothing][laws_selection] |
 | L53 | §7 | [A workspace with no lock reports a cache skip][laws_selection] |
+| L54 | §7, GIT-12 | [Warm and cold stores agree after a rev change][laws_git_locked] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs

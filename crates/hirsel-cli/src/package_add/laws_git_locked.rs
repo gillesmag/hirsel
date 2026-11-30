@@ -1,4 +1,4 @@
-// Git source laws L33 and L34 (packages.md section 12) over the fixture of laws_git.rs,
+// Git source laws L33, L34 and L54 (packages.md section 12) over the fixture of laws_git.rs,
 // included after it.
 
 /// Every hook name githooks(5) of Git 2.43.0 lists.
@@ -233,4 +233,72 @@ fn l34_locked_builds_use_the_commit() {
             "fixture.test/wrap@1: fetching {source} failed: redirected to http://beta.test/r1/info/refs?service=git-upload-pack, which is not https"
         ),
     );
+}
+
+/// L54. bug: a binding whose `rev` was edited and whose `root` was not, answered from a store
+/// that holds the old root, so `lock`, `lock --locked` and `check` pass and build the old
+/// commit where an empty store refuses; and an update that cannot take the new commit's root.
+/// oracle: C1 and C2 from Git 2.43.0, W and W2 from section 6; the refusals are section 9's
+/// `fetch mismatch` and `frozen, absent` rows written by hand.
+#[test]
+fn l54_warm_and_cold_stores_agree() {
+    let law = PackageLaw::new();
+    let server = GitServer::start(&law);
+    server.serve("alpha.test/r1", Repo::r1());
+    app_at(&law, "app");
+    PackageLaw::pass(server.add(
+        &law,
+        "app",
+        &[&format!("git+https://alpha.test/r1?dir=wrap#{C1}")],
+    ));
+    let bound = wrap_binding("https://alpha.test/r1", C1, PACKAGE_W, None);
+    assert!(
+        manifest_text(&law, "app").contains(&bound),
+        "{}",
+        manifest_text(&law, "app")
+    );
+
+    // The rev is edited to C2 and the root is left at W. `packages` holds W, `cold` nothing.
+    let edited = manifest_text(&law, "app").replace(C1, C2);
+    law.write("app/hirsel.hcfg", &edited);
+    let lock = fs::read(law.path("app/hirsel.lock")).unwrap();
+    let source = format!("git:https://alpha.test/r1#{C2}/wrap");
+    for store in ["packages", "cold"] {
+        if store == "cold" {
+            empty(&law, store);
+        }
+        for arguments in [
+            &["lock", "app"][..],
+            &["lock", "app", "--locked"],
+            &["check", "app"],
+        ] {
+            PackageLaw::refuse(
+                server.run(&law, arguments, store),
+                &format!(
+                    "fixture.test/wrap@1: {source} holds {PACKAGE_W2}, but the binding pins {PACKAGE_W}"
+                ),
+            );
+        }
+        PackageLaw::refuse(
+            server.run(&law, &["check", "app", "--frozen"], store),
+            &format!(
+                "fixture.test/wrap@1 {PACKAGE_W} is not in the package store, and --frozen does not fetch (source {source})"
+            ),
+        );
+    }
+    assert_eq!(manifest_text(&law, "app"), edited);
+    assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
+
+    // `hirsel update wrap` reads the commit-only row at its rev and takes that commit's root.
+    let mut command = invocation_command(&law, "app", "update", &["wrap"]);
+    server.route(&mut command);
+    PackageLaw::pass(result(command.output().unwrap()));
+    let rebound = wrap_binding("https://alpha.test/r1", C2, PACKAGE_W2, None);
+    assert!(
+        manifest_text(&law, "app").contains(&rebound),
+        "{}",
+        manifest_text(&law, "app")
+    );
+    PackageLaw::pass(server.run(&law, &["check", "app", "--frozen"], "packages"));
+    PackageLaw::pass(server.run(&law, &["check", "app", "--locked"], "cold"));
 }

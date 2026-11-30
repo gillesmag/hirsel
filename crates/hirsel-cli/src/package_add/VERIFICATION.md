@@ -835,6 +835,24 @@ binding the next by `git` and `rev`, makes `hirsel add` of the first refuse with
 store empty. The law catches a client that reads a hostile pack to its end before applying a
 bound, a delta whose result is built before its size is checked, and nesting with no bound.
 
+**L54. A warm store and a cold store give the same answer.** `hirsel add
+git+https://alpha.test/r1?dir=wrap#daf4441842dbd47464a183be86f1128a41b2bf26` binds
+`rev` C1 and root W with no `ref`, and leaves W in the store. Edit the binding's `rev` to C2
+(`a9bad28634316d4b90052da470a735871d764838`) and leave `root` at W. C2's `wrap` packs to W2
+(section 6), so over the warm store and over an empty one alike:
+
+- `hirsel lock app`, `hirsel lock app --locked` and `hirsel check app` exit 2 with exactly
+  `hirsel: fixture.test/wrap@1: git:https://alpha.test/r1#a9bad28634316d4b90052da470a735871d764838/wrap holds sha256:f9ce1f7be3bb0142c589e371080224a62b625a483bba4347f9e3df47483146c5, but the binding pins sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5`;
+- `hirsel check app --frozen` exits 2 with exactly
+  `hirsel: fixture.test/wrap@1 sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5 is not in the package store, and --frozen does not fetch (source git:https://alpha.test/r1#a9bad28634316d4b90052da470a735871d764838/wrap)`;
+- the manifest and the lock are left as they were.
+
+`hirsel update wrap` then writes root W2 beside `rev` C2, still with no `ref`. After it,
+`check app --frozen` passes over the warm store and `check app --locked` passes over the empty
+one. The law catches a store hit decided by root alone, which let the first three commands
+pass and build C1's code while an empty store refused, and an update that skipped a
+commit-only row and so could not take the new commit's root.
+
 **Laws for Phase 0 identity, selection and authority.** L38 to L42 are the gate laws of the
 packages blueprint: L38 is G7, L39 is G8, L40 is G10, L41 is G9 and L42 is G1. Their
 fixtures' roots are computed by the reference encoder of this document's known roots from the

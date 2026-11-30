@@ -2,7 +2,7 @@
 //! archive a job saves, restores into a new store and rechecks against the lock.
 
 use hirsel_cli_args::{Request, VendorOption};
-use hirsel_pkg::package_content::{LockArchive, archive_digest};
+use hirsel_pkg::package_content::{LockArchive, Root, archive_digest};
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::{Libraries, PackageStore};
@@ -165,21 +165,35 @@ fn directory_store(resolution: &Resolution, out: &Path) -> Result<(), Failure> {
             )
         })?;
     let parent = hirsel_host_tools::fd_path(&parent)?;
+    let records: Vec<_> = resolution
+        .libraries
+        .keys()
+        .map(|root| (resolution.source(*root), *root))
+        .collect();
     Ok(
-        materialize(&resolution.libraries, &parent, &parent.join(name))
+        materialize(&resolution.libraries, &records, &parent, &parent.join(name))
             .map_err(|error| format!("--output {}: {error}", out.display()))?,
     )
 }
 
 /// Builds the store beside its final name and renames it into place, so the target is
-/// either absent or empty before and whole after.
-fn materialize(libraries: &Libraries, parent: &Path, target: &Path) -> Result<(), String> {
+/// either absent or empty before and whole after. `records` are the (source, root) pairs of
+/// the lock; each git source among them gets its commit record (packages.md section 7).
+fn materialize(
+    libraries: &Libraries,
+    records: &[(String, Root)],
+    parent: &Path,
+    target: &Path,
+) -> Result<(), String> {
     let io = |error: std::io::Error| error.to_string();
     let stage = tempfile::tempdir_in(parent).map_err(io)?;
     let store =
         PackageStore::with_transport(Some(stage.path().to_owned()), Mode::Frozen.transport())?;
     for (root, library) in libraries {
         store.install_entry(*root, &library.encoded).map_err(io)?;
+    }
+    for (source, root) in records {
+        store.record(source, *root).map_err(io)?;
     }
     std::fs::rename(stage.path(), target)
         .map_err(|error| format!("requires an absent or empty directory: {error}"))?;
@@ -221,7 +235,12 @@ fn import(directory: &Path, archive: &Path, store: &Path) -> Result<i32, Failure
         .parent()
         .ok_or("--package-store needs a directory name")?;
     std::fs::create_dir_all(parent)?;
-    materialize(&opened.entries, parent, &target)
+    let records: Vec<_> = hirsel_pkg::package_lock::pinned_roots(&lock.bytes)
+        .ok_or("hirsel.lock is not a version 2 lock")?
+        .into_iter()
+        .map(|(_, root, source)| (source, root))
+        .collect();
+    materialize(&opened.entries, &records, parent, &target)
         .map_err(|error| format!("--package-store {}: {error}", store.display()))?;
     Ok(0)
 }

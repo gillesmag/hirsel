@@ -124,6 +124,31 @@ impl PackageStore {
         Ok(true)
     }
 
+    /// Whether a store entry answers a binding of `root` that declares `source`. A git source
+    /// is answered only by the commit record its verified fetch wrote (GIT-12): an entry some
+    /// other locator supplied is not a hit for it.
+    pub fn supplies(&self, source: Option<&SourceLocation>, root: Root) -> io::Result<bool> {
+        let Some(source @ SourceLocation::Git(_)) = source else {
+            return Ok(true);
+        };
+        match fs::read(self.path.join(commit_path(&source.to_string()))) {
+            Ok(bytes) => Ok(bytes == root.0),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Records that the git source spelled `spelling` packs to `root`, once that root's
+    /// verified bundle is admitted. Other sources keep no record.
+    pub fn record(&self, spelling: &str, root: Root) -> io::Result<()> {
+        if !spelling.starts_with("git:") {
+            return Ok(());
+        }
+        let path = self.path.join(commit_path(spelling));
+        fs::create_dir_all(path.parent().unwrap())?;
+        crate::fs::atomic_write(&path, &root.0)
+    }
+
     pub fn output_alias(
         &self,
         parent: FileId,
@@ -454,6 +479,12 @@ fn entry_path(root: Root) -> PathBuf {
     Path::new(&hex[..2]).join(&hex[2..])
 }
 
+/// The commit record of a git source: `git/<64 hex>`, the SHA-256 of its source spelling.
+fn commit_path(spelling: &str) -> PathBuf {
+    let digest = crate::package_content::archive_digest(spelling.as_bytes());
+    Path::new("git").join(hirsel_core_ids::hex::encode(&digest))
+}
+
 fn hex_name(name: &std::ffi::OsStr, len: usize) -> bool {
     name.as_encoded_bytes().len() == len
         && name
@@ -683,6 +714,7 @@ impl PackageStore {
             }
         };
         self.install(&archive)
+            .and_then(|()| self.record(&spelling, pin))
             .map_err(|error| format!("{id}: admitting {source}: {error}\n  cache: partial"))?;
         fetched.insert(spelling);
         Ok((archive, identity))

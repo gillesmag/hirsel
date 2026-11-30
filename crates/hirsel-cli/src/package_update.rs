@@ -118,19 +118,22 @@ impl Refresh<'_> {
         &mut self,
         source: &SourceLocation,
         id: &Id,
+        before: Root,
     ) -> Result<Option<(Root, SourceLocation)>, Failure> {
         let requested = match source {
             SourceLocation::Archive(path) => Source::Archive(path.clone()),
             SourceLocation::Url(url) => Source::Url(url.clone()),
             SourceLocation::Registry(_) => unreachable!(),
             SourceLocation::Git(git) => {
-                let Some(reference) = &git.reference else {
+                // A commit-only row follows nothing: it is read again at its `rev` unless the
+                // store holds that commit's record for the bound root.
+                if git.reference.is_none() && self.store.supplies(Some(source), before)? {
                     return Ok(None);
-                };
+                }
                 Source::Git(git::Request {
                     url: git.url.clone(),
                     dir: git.dir.clone(),
-                    reference: Some(reference.clone()),
+                    reference: Some(git.reference.clone().unwrap_or_else(|| git.rev.clone())),
                 })
             }
         };
@@ -146,6 +149,7 @@ impl Refresh<'_> {
             hirsel_pkg::package_content::check_identity(id, bundle.head, actual)?;
             let fresh = fresh.ok_or("a refreshed bundle must have a source")?;
             self.store.install(&bundle)?;
+            self.store.record(&fresh.to_string(), bundle.head)?;
             self.fetched.insert(fresh.to_string());
             self.captured
                 .insert(source.clone(), (actual.clone(), bundle.head, fresh));
@@ -206,7 +210,7 @@ impl Refresh<'_> {
                 self.libraries.insert(choice.root, choice.library);
                 (choice.root, source.clone())
             } else {
-                let Some(refresh) = self.capture(&source, id)? else {
+                let Some(refresh) = self.capture(&source, id, *before)? else {
                     continue;
                 };
                 refresh

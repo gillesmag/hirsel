@@ -857,6 +857,10 @@ fn add(
         });
         entries.insert(entry_root, library);
     }
+    if let (Some(source), Some(root)) = (&locator, root) {
+        let recorded = options.store.record(&source.to_string(), root);
+        recorded.map_err(|error| format!("package store: {error}\n  cache: partial"))?;
+    }
     let edits: Vec<(&File, &Captured)> = writes
         .iter()
         .filter(|write| write.changes())
