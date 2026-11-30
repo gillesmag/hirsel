@@ -90,14 +90,14 @@ pub(crate) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
                 return;
             };
             // SAFETY: a registered inbox is pinned while registered.
-            let inbox = unsafe { &(*h).inbox };
-            let Some(t) = unsafe { inbox.0.taken_newest_first() }.next() else {
+            let inbox = unsafe { &*h };
+            let Some(t) = unsafe { inbox.taken_newest_first() }.next() else {
                 return;
             };
             let (flat, content) = (inbox.flat_ptr(t), t.value().cross_parts().1);
             let sockets = t.value().item_sockets();
             // SAFETY: the inbox belongs to this unit, whose thread this is.
-            let files = unsafe { (*h).files.open() };
+            let files = unsafe { inbox.guest_files().open() };
             Arrival::Item {
                 conn: id,
                 flat,

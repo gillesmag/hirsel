@@ -47,6 +47,7 @@ mod value;
 use crate::funding::{Funding, Payer};
 use crate::unit::atomics::AtomicPtr;
 use crate::unit::atomics::AtomicU64;
+pub mod charge;
 mod reached;
 mod registrations;
 use conn::{ConnCore, Taken};
@@ -65,7 +66,7 @@ pub struct Cap {
 }
 
 /// Who pays for a charge: a limit record, or a connection's room. One
-/// tagged word; a room is tagged in its low bit (`ConnCore` is 64-aligned).
+/// tagged word; a room is tagged in its low bit (`ConnCore` is word-aligned).
 /// A zero-byte charge pins nothing, so its account is never read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Account(NonNull<u8>);

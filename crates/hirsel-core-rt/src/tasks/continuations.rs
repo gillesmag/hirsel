@@ -19,18 +19,8 @@ impl Task {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct TaskKey {
-    slot: u32,
-    generation: NonZeroU32,
-}
-
-impl TaskKey {
-    pub(super) const ROOT: Self = Self {
-        slot: 0,
-        generation: NonZeroU32::MIN,
-    };
-}
+pub(super) use hirsel_rt_kernel::tasks::wait_queue::TaskKey;
+use hirsel_rt_kernel::tasks::wait_queue::WaitQueue;
 
 /// The register and its wait queues have fixed addresses across worker turns.
 #[derive(Default)]
@@ -375,30 +365,32 @@ impl Task {
 /// A circular FIFO. The last waiter's successor is the oldest waiter.
 /// The condition and its dispatcher stay live until the last waiter unlinks.
 #[derive(Default)]
-pub(crate) struct Waiters {
-    directory: *const Continuations,
-    last: Option<TaskKey>,
-}
+#[repr(transparent)]
+pub(crate) struct Waiters(WaitQueue);
 
 impl Waiters {
+    pub(crate) fn inbox(core: &hirsel_rt_kernel::unit::ledger::conn::ConnCore) -> *mut Self {
+        core.receive_waiters().cast()
+    }
+
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.last.is_none()
+        self.0.last.is_none()
     }
 
     unsafe fn at(&self, key: TaskKey) -> *mut Continuation {
         // SAFETY: the occupied wait queue pins its owning directory.
-        unsafe { (*self.directory).record(key) }
+        unsafe { (*self.0.directory.cast::<Continuations>()).record(key) }
     }
 
     pub(super) unsafe fn push(queue: *mut Self, task: *mut Task) {
         // SAFETY: the active task owns the queue. An occupied queue belongs to this run.
         unsafe {
             let key = (*task).key;
-            (*queue).directory = (*(*task).run).tasks.0.as_ptr();
+            (*queue).0.directory = (*(*task).run).tasks.0.as_ptr().cast();
             let record = Task::continuation(task);
             (*record).waiting_on = queue;
-            let last = (*queue).last.replace(key).unwrap_or(key);
+            let last = (*queue).0.last.replace(key).unwrap_or(key);
             let tail = (*queue).at(last);
             let first = (*tail).next.unwrap_or(key);
             (*record).previous = Some(last);
@@ -418,13 +410,13 @@ impl Waiters {
             let next = (*record).next.take().unwrap();
             let previous = (*record).previous.take().unwrap();
             if next == key {
-                queue.last = None;
-                queue.directory = ptr::null();
+                queue.0.last = None;
+                queue.0.directory = ptr::null();
             } else {
                 (*queue.at(previous)).next = Some(next);
                 (*queue.at(next)).previous = Some(previous);
-                if queue.last == Some(key) {
-                    queue.last = Some(previous);
+                if queue.0.last == Some(key) {
+                    queue.0.last = Some(previous);
                 }
             }
             (*record).waiting_on = ptr::null_mut();
@@ -440,9 +432,12 @@ impl Waiters {
         let mut count = 0;
         // SAFETY: unlinking the head advances the FIFO before its task becomes runnable.
         unsafe {
-            while let Some(last) = (*queue).last {
+            while let Some(last) = (*queue).0.last {
                 let first = (*(*queue).at(last)).next.unwrap();
-                let task = (*(*queue).directory).resolve(first).unwrap().as_ptr();
+                let task = (*(*queue).0.directory.cast::<Continuations>())
+                    .resolve(first)
+                    .unwrap()
+                    .as_ptr();
                 #[cfg(feature = "prof")]
                 super::prof_wake(task, source.0, source.1, source.2);
                 Self::remove(task);

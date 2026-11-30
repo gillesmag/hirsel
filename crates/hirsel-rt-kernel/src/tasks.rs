@@ -32,6 +32,7 @@ pub mod layout;
 pub mod running;
 pub mod shared_receives;
 pub mod timers;
+pub mod wait_queue;
 
 pub mod clock;
 pub mod queue;

@@ -101,7 +101,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             // packed item has its connection's layout, and `flat` stays
             // put until the item is published.
             let admitted = unsafe {
-                let c = &(*ih).inbox.0;
+                let c = &*ih;
                 let live = hirsel_rt_kernel::unit::packing::unpack_in_place(
                     &mut flat,
                     c.stride,

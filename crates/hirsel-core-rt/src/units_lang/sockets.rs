@@ -64,19 +64,19 @@ unsafe fn attach_crossing(
 #[inline(always)]
 pub(super) unsafe fn take_sockets(u: &mut LangUnit, h: &InboxH) {
     // Only an item type with socket fields carries sockets.
-    if !h.inbox.0.socket_offsets().is_empty() {
+    if !h.socket_offsets().is_empty() {
         // SAFETY: forwarded.
         unsafe { take_crossing(u, h) }
     }
 }
 #[inline(never)]
 unsafe fn take_crossing(u: &mut LangUnit, h: &InboxH) {
-    if let Some(sockets) = unsafe { h.inbox.0.taken_newest_first() }
+    if let Some(sockets) = unsafe { h.taken_newest_first() }
         .next()
         .and_then(|item| item.value().item_sockets())
     {
         // SAFETY: the inbox belongs to this unit, which owns its host files.
-        let files = unsafe { h.files.open() };
+        let files = unsafe { h.guest_files().open() };
         unsafe { sockets.take(files) };
         if unsafe { (*files).active_poller().is_some() } {
             u.socket_registry = files;

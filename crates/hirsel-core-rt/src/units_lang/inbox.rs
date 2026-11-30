@@ -9,12 +9,14 @@ use super::*;
 pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *mut InboxH) -> u8 {
     // SAFETY: the caller transfers the handle; it stays pinned while it waits.
     unsafe {
-        let h = &mut *inbox;
+        // The guest transfers the counted reference published at conn.new.
+        let owned = Inbox(Arc::from_raw(inbox));
+        let h = &*owned.0;
         (*context).cancel_shield += 1;
         let u = unit();
         #[cfg(feature = "record")]
-        takes::inbox_drop(u, Arc::as_ptr(&h.inbox.0) as usize);
-        u.ctx.seal(&h.inbox);
+        takes::inbox_drop(u, inbox.addr());
+        u.ctx.seal(&owned);
         u.waits += 1;
         let mut spun = false;
         loop {
@@ -22,7 +24,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
                 u.reach();
             }
             pump(u);
-            if unsafe { h.inbox.0.owner_side() }.seal_taken {
+            if unsafe { h.owner_side() }.seal_taken {
                 break;
             }
             if tasks::park_unit_alone(tasks::current_task(), false, || false) {
@@ -30,34 +32,32 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
                 continue;
             }
             tasks::park(
-                &raw mut h.waiters,
+                Waiters::inbox(h),
                 #[cfg(feature = "prof")]
                 (crate::prof::Reason::Join, 0),
             );
         }
         u.waits -= 1;
         (*context).cancel_shield -= 1;
-        for v in unsafe { h.inbox.0.taken_newest_first() } {
+        for v in unsafe { h.taken_newest_first() } {
             drop_packed_owners(
                 context,
                 u,
-                h.inbox.flat_ptr(v),
-                h.inbox.0.rows(),
+                h.flat_ptr(v),
+                h.rows(),
                 v.value().item_sockets(),
             );
         }
-        let key = Arc::as_ptr(&h.inbox.0) as usize;
-        u.ctx.set_inbox_handle(key, None);
-        let mut h = Box::from_raw(inbox);
-        if let Some(held) = h.charge.take() {
+        let key = inbox.addr();
+        if let Some(held) = h.take_guest_charge() {
             u.charges().retained.insert(key, held);
         }
         // With no client left the cleaning is the owner's own release: it
         // takes through the notice, which refunds the retained charge.
-        let (_, took) = u.ctx.clean(&h.inbox);
+        let (_, took) = u.ctx.clean(&owned);
         #[cfg(feature = "record")]
-        hirsel_rt_kernel::recording::units::retained(key, h.inbox.0.retained());
-        drop(h);
+        hirsel_rt_kernel::recording::units::retained(key, h.retained());
+        drop(owned);
         #[cfg(feature = "record")]
         if u.ctx.parking {
             let _ = u.released_own();
@@ -213,8 +213,7 @@ unsafe fn conn_receive<const REC: bool>(
     };
     // SAFETY: the inbox borrow pins the handle and its connection.
     unsafe {
-        let input = &(*inbox).inbox;
-        let c = &input.0;
+        let c = &*inbox;
         let task = tasks::current_task();
         let waited_before = REC && resumed;
         let unit = tasks::lang_unit_for(task);
@@ -244,7 +243,7 @@ unsafe fn conn_receive<const REC: bool>(
                     crate::host_input::pump_unit(u, waited);
                 }
             }
-            let received = input.receive_cross(|bytes, flat, content, sockets| {
+            let received = c.receive_cross(|bytes, flat, content, sockets| {
                 let live = c.live(flat);
                 let seqs = live.as_deref().unwrap_or(c.seqs());
                 if c.seqs().is_empty() {
@@ -298,12 +297,11 @@ unsafe fn conn_receive<const REC: bool>(
                 u.waits += 1;
             }
             if let Some(deadline) = &mut deadline {
-                let status =
-                    match deadline.park(context, &raw mut (*inbox).waiters, event_object, site) {
-                        Ok(true) => continue,
-                        Ok(false) => 0,
-                        Err(status) => status,
-                    };
+                let status = match deadline.park(context, Waiters::inbox(c), event_object, site) {
+                    Ok(true) => continue,
+                    Ok(false) => 0,
+                    Err(status) => status,
+                };
                 (*unit).waits -= 1;
                 if status != 0 {
                     return out(u64::from(status) << 8, 0, 0);
@@ -318,7 +316,7 @@ unsafe fn conn_receive<const REC: bool>(
             if REC {
                 tasks::park_returning(
                     task,
-                    &raw mut (*inbox).waiters,
+                    Waiters::inbox(c),
                     #[cfg(feature = "prof")]
                     (crate::prof::Reason::None, 0),
                 );
@@ -326,7 +324,7 @@ unsafe fn conn_receive<const REC: bool>(
             }
             tasks::park_for(
                 task,
-                &raw mut (*inbox).waiters,
+                Waiters::inbox(c),
                 #[cfg(feature = "prof")]
                 (crate::prof::Reason::None, 0),
             );

@@ -229,7 +229,7 @@ pub(crate) unsafe fn on_take(
                     }
                     if wake_inboxes {
                         Waiters::wake_all(
-                            &raw mut (*h).waiters,
+                            Waiters::inbox(&*h),
                             #[cfg(feature = "prof")]
                             (crate::prof::WakeSource::Unknown, ptr::null_mut(), 0),
                         );
@@ -283,12 +283,8 @@ unsafe fn unit() -> &'static mut LangUnit {
 // Connections
 // ---------------------------------------------------------------------------
 
-pub struct InboxH {
-    files: hirsel_rt_kernel::unit::files::HostFiles,
-    inbox: Inbox,
-    waiters: Waiters,
-    charge: Option<Held>,
-}
+/// A guest inbox owns a counted reference to its channel slot.
+pub type InboxH = ConnCore;
 
 mod client;
 pub use client::ClientH;
@@ -349,13 +345,8 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
         #[cfg(not(feature = "standalone"))]
         hirsel_rt_kernel::unit::ledger::conn::opened(&client);
         let key = Arc::as_ptr(&inbox.0) as usize;
-        let ih = Box::into_raw(Box::new(InboxH {
-            files: (*context).host_files,
-            inbox,
-            waiters: Waiters::default(),
-            charge: Some(held),
-        }));
-        u.ctx.set_inbox_handle(key, ptr::NonNull::new(ih.cast()));
+        inbox.0.bind_guest((*context).host_files, held);
+        let ih = Arc::into_raw(inbox.0).cast_mut();
         let client = ClientH::publish(client);
         #[cfg(feature = "record")]
         takes::conn_new(u, key, client, &*item, (cap, b, logical));

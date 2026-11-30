@@ -6,7 +6,6 @@ use std::{collections::HashMap, ptr::NonNull, sync::Arc};
 /// inbox waiting on those slots. Both use the same owner-local entry.
 struct Registration {
     core: Arc<ConnCore>,
-    handle: Option<NonNull<()>>,
 }
 
 impl Registration {
@@ -23,7 +22,7 @@ pub(super) struct Connections {
 
 impl Connections {
     pub(super) fn insert(&mut self, core: Arc<ConnCore>) {
-        let entry = Registration { core, handle: None };
+        let entry = Registration { core };
         if self.first.is_none() {
             self.first = Some(entry);
         } else {
@@ -47,22 +46,17 @@ impl Connections {
 
 impl UnitCtx {
     pub fn inbox_handle(&self, key: usize) -> Option<NonNull<()>> {
-        self.connections
+        let entry = self
+            .connections
             .first
             .as_ref()
             .filter(|entry| entry.key() == key)
-            .or_else(|| self.connections.others.as_ref()?.get(&key))?
-            .handle
-    }
-
-    pub fn set_inbox_handle(&mut self, key: usize, handle: Option<NonNull<()>>) {
-        let entries = &mut self.connections;
-        let entry = entries
-            .first
-            .as_mut()
-            .filter(|entry| entry.key() == key)
-            .or_else(|| entries.others.as_mut()?.get_mut(&key))
-            .expect("inbox belongs to this Unit");
-        entry.handle = handle;
+            .or_else(|| self.connections.others.as_ref()?.get(&key))?;
+        // Only a language connection has a guest handle. Cleaning takes the
+        // charge before retiring the registration and pumping the release.
+        entry
+            .core
+            .has_guest_inbox()
+            .then(|| NonNull::from(&*entry.core).cast())
     }
 }

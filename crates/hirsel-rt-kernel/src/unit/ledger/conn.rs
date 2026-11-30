@@ -63,6 +63,7 @@ struct Slow {
 /// The owner's side, touched only by the owner.
 pub struct Side {
     pub taken: TakenQueue,
+    guest_files: crate::unit::files::HostFiles,
     /// Reached reservations that have not yet been released; bounded by capacity.
     pub(crate) occupied: u32,
     #[cfg(feature = "unit-check")]
@@ -110,6 +111,8 @@ struct ExtraSlots {
 }
 
 pub struct ConnCore {
+    guest_charge: UnsafeCell<Option<super::charge::Held>>,
+    receive_waiters: UnsafeCell<crate::tasks::wait_queue::WaitQueue>,
     hot: Hot,
     extra: Option<Box<ExtraSlots>>,
     pub stride: usize,
@@ -135,6 +138,40 @@ unsafe impl Send for ConnCore {}
 unsafe impl Sync for ConnCore {}
 
 impl ConnCore {
+    /// Bind guest custody before publishing the two endpoints.
+    /// # Safety
+    /// Only the receiving Unit may initialize these fields.
+    pub unsafe fn bind_guest(
+        &self,
+        files: crate::unit::files::HostFiles,
+        charge: super::charge::Held,
+    ) {
+        let side = self.side();
+        side.guest_files = files;
+        unsafe { *self.guest_charge.get() = Some(charge) };
+    }
+
+    /// # Safety
+    /// The owning Unit is cleaning this inbox and will retain its charge.
+    pub unsafe fn take_guest_charge(&self) -> Option<super::charge::Held> {
+        unsafe { (*self.guest_charge.get()).take() }
+    }
+
+    /// # Safety
+    /// The receiving Unit pins its file binding through the take.
+    pub unsafe fn guest_files(&self) -> crate::unit::files::HostFiles {
+        unsafe { (*self.side.get()).guest_files }
+    }
+
+    pub(super) fn has_guest_inbox(&self) -> bool {
+        // SAFETY: the owner looks up its own active connection under the dispatcher claim.
+        unsafe { (*self.guest_charge.get()).is_some() }
+    }
+
+    pub fn receive_waiters(&self) -> *mut crate::tasks::wait_queue::WaitQueue {
+        self.receive_waiters.get()
+    }
+
     /// The room `b`: an item whose charge exceeds it fails `Bounds`, which
     /// writes no frame, so a replay recomputes it.
     pub fn room(&self) -> u64 {
@@ -187,7 +224,7 @@ impl ConnCore {
         }
     }
 
-    fn flat_ptr(&self, i: u32) -> *mut u8 {
+    fn flat_slot(&self, i: u32) -> *mut u8 {
         if let Some(extra) = &self.extra {
             extra
                 .flat
@@ -272,15 +309,22 @@ impl ConnCore {
 /// The owner's handle: receive, seal, clean.
 pub struct Inbox(pub Arc<ConnCore>);
 
-impl Inbox {
+impl std::ops::Deref for Inbox {
+    type Target = ConnCore;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl ConnCore {
     /// The caller owns the inbox and holds this item's reservation.
     pub fn flat_ptr(&self, t: &Taken) -> *const u8 {
-        self.0.flat_ptr(t.slot)
+        self.flat_slot(t.slot)
     }
 
     #[cfg(feature = "unit-check")]
     pub fn front_tag(&self) -> Option<u64> {
-        self.0.side().taken.front(&self.0).map(|t| t.value.tag)
+        self.side().taken.front(self).map(|t| t.value.tag)
     }
 
     /// Admit and copy the oldest taken item before making its slot reusable.
@@ -294,10 +338,10 @@ impl Inbox {
             Option<&crate::unit::sockets::CrossingSockets>,
         ) -> Result<(), E>,
     ) -> Option<Result<(), E>> {
-        let c = &*self.0;
+        let c = self;
         let side = c.side();
         let front = side.taken.front(c)?;
-        let ptr = c.flat_ptr(front.slot);
+        let ptr = c.flat_slot(front.slot);
         #[cfg(feature = "unit-check")]
         crate::unit::checked_lock::read_arrival(ptr);
         let (bytes, content) = front.value.cross_parts();
@@ -443,6 +487,8 @@ impl UnitCtx {
         let _ = k;
         let owner = self.port.clone();
         let c = Arc::new(ConnCore {
+            guest_charge: UnsafeCell::new(None),
+            receive_waiters: Default::default(),
             hot: Hot {
                 word: AtomicU64::new(0),
                 first: UnsafeCell::new(MaybeUninit::uninit()),
@@ -496,6 +542,7 @@ impl UnitCtx {
             }),
             side: UnsafeCell::new(Side {
                 taken: TakenQueue::default(),
+                guest_files: crate::unit::files::HostFiles::Installed(std::ptr::null_mut()),
                 occupied: 0,
                 #[cfg(feature = "unit-check")]
                 intaken: 0,
@@ -539,7 +586,7 @@ impl UnitCtx {
                 } else {
                     &mut empty
                 };
-                let room = source.copy_into(c.flat_ptr(index), c, bytes, spare);
+                let room = source.copy_into(c.flat_slot(index), c, bytes, spare);
                 let v = Value::cross(room, source.sockets);
                 #[cfg(feature = "unit-check")]
                 let v = Value { tag, ..v };
