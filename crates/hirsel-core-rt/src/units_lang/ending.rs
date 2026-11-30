@@ -81,7 +81,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
 }
 
 /// `task.cancel` on a helper's handle: its `UNIT_CANCEL`, then the request.
-pub(crate) unsafe fn cancel(task: *mut tasks::Task) {
+pub(crate) unsafe fn cancel(task: *mut tasks::TaskHandle) {
     #[cfg(feature = "record")]
     // SAFETY: the owner's handle pins the helper.
     unsafe {
@@ -97,7 +97,7 @@ pub(crate) unsafe fn cancel(task: *mut tasks::Task) {
 }
 
 /// Ask a helper to cancel: an arrival at its port, taken in its own order.
-unsafe fn request_cancel(task: *mut tasks::Task) {
+unsafe fn request_cancel(task: *mut tasks::TaskHandle) {
     let h = helper_of(task);
     // SAFETY: the owner's handle pins the helper's port.
     unsafe {
@@ -155,7 +155,7 @@ pub(super) unsafe fn wait_end<const REC: bool>(
 }
 
 /// Drop a helper's handle: cancel, wait for its end (shielded), drop the result.
-pub(crate) unsafe fn abandon(context: *mut Context, task: *mut tasks::Task) -> u8 {
+pub(crate) unsafe fn abandon(context: *mut Context, task: *mut tasks::TaskHandle) -> u8 {
     // SAFETY: the caller transfers the handle.
     unsafe {
         request_cancel(task);

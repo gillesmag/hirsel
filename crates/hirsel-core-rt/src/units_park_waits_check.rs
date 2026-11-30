@@ -137,8 +137,8 @@ struct Area {
     child: u64,
     inbox: *mut InboxH,
     to_helper: *mut ClientH,
-    helper: *mut Task,
-    kid: *mut Task,
+    helper: *mut TaskHandle,
+    kid: *mut TaskHandle,
     item: Item,
     out: u64,
     /// The client handed to the helper as its input (taken by the spawn).
@@ -287,7 +287,7 @@ unsafe extern "C" fn client(context: *mut Context, _: *mut u8, input: *mut u8) -
             };
             (o.outcome, o.status)
         };
-        let join = |a: *mut Area, t: *mut Task| {
+        let join = |a: *mut Area, t: *mut TaskHandle| {
             entering(job, a);
             let o = if job.returnable {
                 hirsel_core_join_rec(c, &raw mut (*a).child, t, (&raw mut (*a).out).cast(), 1)
@@ -394,7 +394,7 @@ unsafe extern "C" fn scribbler(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     scribble();
     0
 }
-unsafe fn join_plain(context: *mut Context, task: *mut Task) {
+unsafe fn join_plain(context: *mut Context, task: *mut TaskHandle) {
     let mut unit = 0u8;
     // SAFETY: the parent owns the handle.
     unsafe {

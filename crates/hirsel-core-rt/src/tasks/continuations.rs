@@ -30,18 +30,36 @@ pub(super) struct Continuation {
     pub(super) timer: WaitTimer,
 }
 
+/// A guest handle owns its slot until join or abandonment. Only the serial
+/// dispatcher reads the mounted descriptor, after any call that can suspend.
+/// Helper handles use the low bit of the same pointer-sized ABI word.
+#[repr(transparent)]
+#[derive(Default)]
+pub struct TaskHandle(*mut Task);
+
+impl TaskHandle {
+    /// # Safety
+    /// The caller holds a live local handle on its serial dispatcher.
+    pub(super) unsafe fn mounted(handle: *const Self) -> *mut Task {
+        unsafe { (*handle).0 }
+    }
+}
+
 #[derive(Default)]
 struct Slot {
-    task: *mut Task,
+    task: TaskHandle,
     generation: Option<NonZeroU32>,
     next_free: Option<NonZeroU32>,
     record: Continuation,
+    older: Option<TaskKey>,
+    newer: Option<TaskKey>,
 }
 
 #[derive(Default)]
 struct Children {
     slots: SlotPages<UnsafeCell<Slot>>,
     free: Option<NonZeroU32>,
+    newest: Option<TaskKey>,
 }
 
 #[derive(Default)]
@@ -52,11 +70,12 @@ pub(super) struct Continuations {
 
 impl Continuations {
     pub(super) fn mount_root(&mut self, task: *mut Task) {
-        self.root.get_mut().task = task;
+        self.root.get_mut().task.0 = task;
         self.root.get_mut().generation = Some(TaskKey::ROOT.generation);
     }
 
     pub(super) fn insert(&mut self, task: *mut Task) -> TaskKey {
+        let older = self.newest();
         let children = self.children.get_or_insert_with(Box::default);
         let (index, slot) = match children.free {
             Some(index) => {
@@ -83,11 +102,19 @@ impl Continuations {
             .generation
             .map_or(NonZeroU32::MIN, |old| old.checked_add(1).unwrap());
         entry.generation = Some(generation);
-        entry.task = task;
-        TaskKey {
+        entry.task.0 = task;
+        let key = TaskKey {
             slot: index.get(),
             generation,
+        };
+        entry.older = older;
+        entry.newer = None;
+        children.newest = Some(key);
+        if let Some(old) = older {
+            // SAFETY: the serial dispatcher publishes a new youngest task.
+            unsafe { (*self.slot(old).unwrap().as_ptr()).newer = Some(key) };
         }
+        key
     }
 
     fn slot(&self, key: TaskKey) -> Option<ptr::NonNull<Slot>> {
@@ -102,14 +129,41 @@ impl Continuations {
         // slot's queue while resolving a link into another continuation.
         unsafe {
             ((*slot.as_ptr()).generation == Some(key.generation)
-                && !(*slot.as_ptr()).task.is_null())
+                && !(*slot.as_ptr()).task.0.is_null())
             .then_some(slot)
         }
     }
 
+    fn newest(&self) -> Option<TaskKey> {
+        self.children
+            .as_ref()
+            .and_then(|children| children.newest)
+            .or_else(|| self.slot(TaskKey::ROOT).map(|_| TaskKey::ROOT))
+    }
+
+    pub(super) fn first_task(&self) -> *mut Task {
+        self.newest()
+            .and_then(|key| self.resolve(key))
+            .map_or(ptr::null_mut(), ptr::NonNull::as_ptr)
+    }
+
+    fn older(&self, key: TaskKey) -> *mut Task {
+        let slot = self.slot(key).expect("live task in creation order");
+        // SAFETY: only the serial dispatcher can unlink an older task.
+        unsafe { (*slot.as_ptr()).older }
+            .and_then(|older| self.resolve(older))
+            .map_or(ptr::null_mut(), ptr::NonNull::as_ptr)
+    }
+
+    pub(super) fn handle(&self, key: TaskKey) -> *mut TaskHandle {
+        let slot = self.slot(key).expect("live child handle");
+        // SAFETY: the guest owns this pinned slot until its handle is consumed.
+        unsafe { &raw mut (*slot.as_ptr()).task }
+    }
+
     pub(super) fn resolve(&self, key: TaskKey) -> Option<ptr::NonNull<Task>> {
         // SAFETY: a live slot holds the dispatcher's task until retirement.
-        unsafe { ptr::NonNull::new((*self.slot(key)?.as_ptr()).task) }
+        unsafe { ptr::NonNull::new((*self.slot(key)?.as_ptr()).task.0) }
     }
 
     pub(super) fn record(&self, key: TaskKey) -> *mut Continuation {
@@ -129,16 +183,28 @@ impl Continuations {
             return None;
         }
         timer.arm = 0;
-        ptr::NonNull::new(slot.task)
+        ptr::NonNull::new(slot.task.0)
     }
 
     pub(super) fn retire(&mut self, key: TaskKey) {
         let index = NonZeroU32::new(key.slot).expect("child task");
         let slot = self.slot(key).expect("live child").as_ptr();
+        // SAFETY: the dispatcher unlinks the consumed handle before slot reuse.
+        unsafe {
+            let (newer, older) = ((*slot).newer, (*slot).older);
+            if let Some(newer) = newer {
+                (*self.slot(newer).unwrap().as_ptr()).older = older;
+            } else {
+                self.children.as_mut().unwrap().newest = older.filter(|&k| k != TaskKey::ROOT);
+            }
+            if let Some(older) = older {
+                (*self.slot(older).unwrap().as_ptr()).newer = newer;
+            }
+        }
         let children = self.children.as_mut().unwrap();
         // SAFETY: the dispatcher has drained the child's wait and consumed its handle.
         unsafe {
-            (*slot).task = ptr::null_mut();
+            (*slot).task.0 = ptr::null_mut();
             (*slot).record = Continuation::default();
             if key.generation.get() < u32::MAX {
                 (*slot).next_free = children.free.replace(index);
@@ -159,6 +225,11 @@ impl hirsel_rt_kernel::tasks::queue::ReadyLinks<TaskKey> for Continuations {
 }
 
 impl Task {
+    /// # Safety
+    /// The dispatcher holds this live task throughout the lookup.
+    pub(super) unsafe fn older_task(task: *mut Self) -> *mut Self {
+        unsafe { (*(*task).run).tasks.older((*task).key) }
+    }
     // SAFETY: the caller owns the live task's scheduling turn.
     pub(super) unsafe fn continuation(task: *mut Self) -> *mut Continuation {
         unsafe { (*(*task).run).tasks.record((*task).key) }
@@ -245,4 +316,21 @@ impl Waiters {
         }
         count
     }
+}
+
+#[cfg(test)]
+pub(crate) unsafe fn task_stack(handle: *const TaskHandle) -> Option<usize> {
+    // SAFETY: the test owns the live task handle and the task is off-CPU.
+    unsafe {
+        (*TaskHandle::mounted(handle))
+            .stack
+            .as_ref()
+            .map(|stack| stack.bounds().0)
+    }
+}
+
+#[cfg(test)]
+pub(crate) unsafe fn task_waits_for_provider(handle: *const TaskHandle) -> bool {
+    // SAFETY: the fixture owns this live handle throughout the check.
+    unsafe { (*TaskHandle::mounted(handle)).state == super::State::Provider }
 }

@@ -38,14 +38,14 @@ pub(super) unsafe fn live_index(
     unsafe {
         // The list is newest first. Each tape starts at its opener and assigns
         // child ordinals in creation order, so only older tasks can rank lower.
-        let mut at = (*task).all;
+        let mut at = Task::older_task(task);
         while !at.is_null() {
             if (*at).state != State::Ended
                 && (*at).running.group.is_some_and(|g| g.task < group.task)
             {
                 index += 1;
             }
-            at = (*at).all;
+            at = Task::older_task(at);
         }
     }
     index
@@ -197,7 +197,7 @@ pub(crate) fn detach_tape(group: Group) {
 impl Scheduler {
     pub(super) unsafe fn live_recorded_tasks(&self) -> Vec<(u64, *mut Task)> {
         let mut live = Vec::new();
-        let mut task = self.all;
+        let mut task = self.tasks.first_task();
         // SAFETY: the dispatcher owns the creation list.
         unsafe {
             while !task.is_null() {
@@ -206,7 +206,7 @@ impl Scheduler {
                 {
                     live.push((member.task, task));
                 }
-                task = (*task).all;
+                task = Task::older_task(task);
             }
         }
         live.sort_unstable_by_key(|&(id, _)| id);
@@ -214,14 +214,14 @@ impl Scheduler {
     }
 
     pub(super) unsafe fn recorded_task(&self, id: u64) -> *mut Task {
-        let mut task = self.all;
+        let mut task = self.tasks.first_task();
         // SAFETY: scheduler owns the creation list; retired tasks are unlinked.
         unsafe {
             while !task.is_null() {
                 if (*task).running.group.is_some_and(|g| g.task == id) {
                     return task;
                 }
-                task = (*task).all;
+                task = Task::older_task(task);
             }
         }
         ptr::null_mut()

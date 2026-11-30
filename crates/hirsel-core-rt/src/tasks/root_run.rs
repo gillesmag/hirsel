@@ -49,7 +49,6 @@ impl RootRun {
             vacates: false,
 
             timers: TimerHeap::default(),
-            all: ptr::null_mut(),
             next: 1,
             warm: ptr::null_mut(),
             test_chooser: if unit.is_none() {
@@ -108,8 +107,6 @@ impl RootRun {
             run: &raw mut *run,
             key: TaskKey::ROOT,
             operation: ptr::null_mut(),
-            all: ptr::null_mut(),
-            all_previous: ptr::null_mut(),
             warm_next: ptr::null_mut(),
             warm_previous: ptr::null_mut(),
             warm: false,
@@ -172,7 +169,6 @@ impl RootRun {
             #[cfg(feature = "prof")]
             prof_created(root_pointer, ptr::null_mut());
             run.tasks.mount_root(root_pointer);
-            run.all = root_pointer;
             root.running.arc_hooks = run.arc_hooks(&root);
             run.ready(root_pointer);
         }
@@ -200,7 +196,7 @@ impl RootRun {
     ) {
         // SAFETY: the dispatcher keeps all listed tasks and contexts pinned.
         unsafe {
-            let mut task = self.run.all;
+            let mut task = self.run.tasks.first_task();
             while !task.is_null() {
                 let context = &mut *(*task).running.context;
                 if let Some(heap) = heap {
@@ -208,7 +204,7 @@ impl RootRun {
                 } else {
                     context.detach_shared_heap();
                 }
-                task = (*task).all;
+                task = Task::older_task(task);
             }
         }
     }

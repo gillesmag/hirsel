@@ -295,7 +295,7 @@ fn job_layout() -> TaskLayout {
         result: value(0),
     }
 }
-unsafe fn spawn(context: *mut Context, rec: *mut Rec, site: u64, operation: u8) -> *mut Task {
+unsafe fn spawn(context: *mut Context, rec: *mut Rec, site: u64, operation: u8) -> *mut TaskHandle {
     let mut input = Job {
         rec,
         site,
@@ -318,7 +318,7 @@ unsafe fn spawn(context: *mut Context, rec: *mut Rec, site: u64, operation: u8) 
     task
 }
 /// Join a job; true when it failed. A failed job's causes are released.
-unsafe fn join(context: *mut Context, task: *mut Task) -> bool {
+unsafe fn join(context: *mut Context, task: *mut TaskHandle) -> bool {
     // SAFETY: the parent owns the handle.
     unsafe {
         let mut unit = 0u8;
@@ -1642,7 +1642,7 @@ unsafe extern "C" fn shielded_job(context: *mut Context, _: *mut u8, input: *mut
 thread_local! {
     static SHIELD_CASE: std::cell::Cell<(Shield, u64, When)> =
         const { std::cell::Cell::new((Shield::Region, 1, When::Parked)) };
-    static SHIELD_TARGET: std::cell::Cell<*mut Task> = const { std::cell::Cell::new(ptr::null_mut()) };
+    static SHIELD_TARGET: std::cell::Cell<*mut TaskHandle> = const { std::cell::Cell::new(ptr::null_mut()) };
 }
 /// The peer of When::Delivering: its operation is readied just before the
 /// shielded one, so it runs at the turn that took both readies, after the
@@ -1952,7 +1952,7 @@ unsafe extern "C" fn os_job(context: *mut Context, _: *mut u8, input: *mut u8) -
         u8::from(failed)
     }
 }
-unsafe fn spawn_os(context: *mut Context, site: u64, steps: &'static [OsStep]) -> *mut Task {
+unsafe fn spawn_os(context: *mut Context, site: u64, steps: &'static [OsStep]) -> *mut TaskHandle {
     let mut input = OsJob { site, steps };
     let value = |bytes| ValueLayout {
         bytes,

@@ -26,6 +26,7 @@ use std::{
 };
 
 mod continuations;
+pub use continuations::TaskHandle;
 pub(crate) use continuations::Waiters;
 use continuations::{Continuations, TaskKey};
 pub(crate) mod frame;
@@ -127,10 +128,6 @@ pub struct Task {
     run: *mut Scheduler,
     key: TaskKey,
     operation: *mut Operation,
-    /// The scheduler's creation list, newest first, linked both ways so a
-    /// retire unlinks in O(1) however many tasks are live.
-    all: *mut Task,
-    all_previous: *mut Task,
     /// The scheduler's warm list: tasks a serial run dispatched since network
     /// idle last released the stack pages below their parked frames.
     warm_next: *mut Task,
@@ -237,7 +234,6 @@ struct Scheduler {
     /// A pooled run whose turns leave the dispatcher on a park (PACK-18).
     vacates: bool,
     timers: TimerHeap<TaskKey>,
-    all: *mut Task,
     next: u64,
     /// Tasks dispatched since the last network idle, whose parked stacks may
     /// hold pages below their live frames.
@@ -271,16 +267,7 @@ const _: () =
 const _: () = assert!(std::mem::offset_of!(Task, running.arc_hooks) == abi_layout::TASK_ARC_HOOKS);
 
 #[cfg(test)]
-pub(crate) unsafe fn task_stack(task: *const Task) -> Option<usize> {
-    // SAFETY: the test owns the live task handle and the task is off-CPU.
-    unsafe { (*task).stack.as_ref().map(|stack| stack.bounds().0) }
-}
-
-#[cfg(test)]
-pub(crate) unsafe fn task_waits_for_provider(task: *const Task) -> bool {
-    // SAFETY: the fixture owns this live handle throughout the check.
-    unsafe { (*task).state == State::Provider }
-}
+pub(crate) use continuations::{task_stack, task_waits_for_provider};
 
 #[cfg(feature = "testing")]
 #[repr(C)]
@@ -306,7 +293,7 @@ pub extern "C" fn hirsel_core_test_ready_wait_backing() -> ReadyWaitBacking {
             stacks: 0,
             frames: 0,
         };
-        let mut task = run.all;
+        let mut task = run.tasks.first_task();
         while let Some(reader) = task.as_ref() {
             if reader.state == State::Provider
                 && (*(*reader.operation).request).operation == hirsel_core_ids::host_op::RECV_READY
@@ -315,7 +302,7 @@ pub extern "C" fn hirsel_core_test_ready_wait_backing() -> ReadyWaitBacking {
                 backing.stacks += usize::from(reader.stack.is_some());
                 backing.frames += usize::from(reader.frame.is_some());
             }
-            task = reader.all;
+            task = Task::older_task(task);
         }
         backing
     }
@@ -2500,6 +2487,7 @@ unsafe fn mount(task: *mut Task, stack: Stack) {
 unsafe fn unmount(task: *mut Task) -> Stack {
     // SAFETY: by the contract, nothing on the stack is live.
     unsafe {
+        (*(*task).run).unmark_warm(task);
         (*task).stackless = false;
         let stack = (*task).stack.take().unwrap();
         (*(*task).run).mounted -= 1;
@@ -2823,7 +2811,7 @@ impl RunPtr {
 
 #[repr(C)]
 struct Spawned {
-    task: *mut Task,
+    task: *mut TaskHandle,
     available: u64,
 }
 /// # Safety
@@ -2865,8 +2853,6 @@ unsafe fn spawn_in(
             run,
             key: (*run).tasks.insert(task),
             operation: ptr::null_mut(),
-            all: (*run).all,
-            all_previous: ptr::null_mut(),
             warm_next: ptr::null_mut(),
             warm_previous: ptr::null_mut(),
             warm: false,
@@ -2924,20 +2910,20 @@ unsafe fn spawn_in(
             .prepare(start, task.cast(), ptr::null_mut());
         (*task).sanitizer.reset();
         (*run).mounted += 1;
-        if !(*task).all.is_null() {
-            (*(*task).all).all_previous = task;
-        }
-        (*run).all = task;
         #[cfg(feature = "prof")]
         prof_created(task, crate::tasks::current_task());
         (*run).ready(task);
+        let handle = (*run).tasks.handle((*task).key);
         event(SPAWN, (*task).running.id, bytes);
-        Spawned { task, available: 0 }
+        Spawned {
+            task: handle,
+            available: 0,
+        }
     }
 }
 #[repr(C)]
 pub struct Spawn {
-    pub task: *mut Task,
+    pub task: *mut TaskHandle,
     pub available: u64,
     pub status: u8,
 }
@@ -3006,14 +2992,31 @@ unsafe fn spawn_committed(
 /// # Safety
 /// Live unjoined handle owned by this task.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_cancel(_: *mut Context, task: *mut Task) {
-    if crate::units_lang::is_helper(task) {
+pub unsafe extern "C" fn hirsel_core_cancel(_: *mut Context, handle: *mut TaskHandle) {
+    if crate::units_lang::is_helper(handle) {
         // SAFETY: the owner's handle pins the helper.
-        return unsafe { crate::units_lang::cancel(task) };
+        return unsafe { crate::units_lang::cancel(handle) };
     }
-    // SAFETY: parent owns the child's handle and requests without touching its stack.
+    // SAFETY: the parent retains this local handle across the commit.
     unsafe {
         before_commit();
+        cancel_mounted(TaskHandle::mounted(handle));
+    }
+}
+
+/// Cancel the currently mounted root while processing its Unit's arrival.
+/// # Safety
+/// The dispatcher holds this task through the current take.
+pub(crate) unsafe fn cancel_root(task: *mut Task) {
+    unsafe {
+        before_commit();
+        cancel_mounted(task);
+    }
+}
+
+unsafe fn cancel_mounted(task: *mut Task) {
+    // SAFETY: parent owns the child's handle and requests without touching its stack.
+    unsafe {
         #[cfg(feature = "record")]
         if let Some(group) = (*task).running.group
             && !hirsel_rt_kernel::tasks::running::current_group()
@@ -3045,16 +3048,6 @@ unsafe fn retire(task: *mut Task) {
         let run = (*task).run;
         (*run).unmark_warm(task);
         (*run).tasks.retire((*task).key);
-        let (previous, next) = ((*task).all_previous, (*task).all);
-        if previous.is_null() {
-            debug_assert!((*run).all == task);
-            (*run).all = next;
-        } else {
-            (*previous).all = next;
-        }
-        if !next.is_null() {
-            (*next).all_previous = previous;
-        }
         let backing = Storage {
             pointer: NonNull::new_unchecked(task.cast()),
             layout: (*task).storage_layout,
@@ -3077,7 +3070,7 @@ pub struct Join {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_join(
     context: *mut Context,
-    task: *mut Task,
+    task: *mut TaskHandle,
     result: *mut u8,
     site: u64,
 ) -> Join {
@@ -3093,7 +3086,7 @@ pub unsafe extern "C" fn hirsel_core_join(
 pub unsafe extern "C" fn hirsel_core_join_rec(
     context: *mut Context,
     word: *mut u64,
-    task: *mut Task,
+    task: *mut TaskHandle,
     result: *mut u8,
     site: u64,
 ) -> Join {
@@ -3113,18 +3106,18 @@ pub unsafe extern "C" fn hirsel_core_join_rec(
 #[inline(always)]
 unsafe fn join<const REC: bool>(
     context: *mut Context,
-    task: *mut Task,
+    handle: *mut TaskHandle,
     result: *mut u8,
     site: u64,
     resumed: bool,
 ) -> Option<Join> {
-    if crate::units_lang::is_helper(task) {
+    if crate::units_lang::is_helper(handle) {
         // SAFETY: as below, for a helper's handle.
-        return unsafe { crate::units_lang::join::<REC>(context, task, result, site, resumed) };
+        return unsafe { crate::units_lang::join::<REC>(context, handle, result, site, resumed) };
     }
     // SAFETY: parent owns task throughout waits, no references survive switches.
     unsafe {
-        loop {
+        let task = loop {
             before_commit();
             if check_cancel(context, site) != 0 {
                 return Some(Join {
@@ -3133,8 +3126,9 @@ unsafe fn join<const REC: bool>(
                     status: 1,
                 });
             }
+            let task = TaskHandle::mounted(handle);
             if (*task).state == State::Ended {
-                break;
+                break task;
             }
             if REC {
                 park_returning(
@@ -3150,7 +3144,7 @@ unsafe fn join<const REC: bool>(
                 #[cfg(feature = "prof")]
                 (Reason::Join, (*task).running.id),
             );
-        }
+        };
         let failed = (*task).failed != 0;
         let causes = std::mem::take(&mut (*(*task).running.context).causes);
         let cancelled = causes
@@ -3161,7 +3155,7 @@ unsafe fn join<const REC: bool>(
             ptr::copy_nonoverlapping((*task).result, result, (*task).layout.result.bytes);
         }
         event(JOIN, (*task).running.id, u64::from(failed));
-        retire(task);
+        retire(TaskHandle::mounted(handle));
         Some(Join {
             kind: if cancelled { 2 } else { u8::from(failed) },
             causes: causes.into_raw(),
@@ -3173,24 +3167,26 @@ unsafe fn join<const REC: bool>(
 /// succeeded) is then this cleanup's alone.
 unsafe fn abandon_begin(
     context: *mut Context,
-    task: *mut Task,
+    handle: *mut TaskHandle,
 ) -> *mut hirsel_rt_kernel::counted::Holder {
     // SAFETY: the parent retains task while blocked; cancellation shielding is lexical.
     unsafe {
         (*context).cancel_shield += 1;
-        hirsel_core_cancel(context, task);
-        loop {
+        hirsel_core_cancel(context, handle);
+        let task = loop {
             before_commit();
+            let task = TaskHandle::mounted(handle);
             if (*task).state == State::Ended {
-                break;
+                break task;
             }
             park(
                 &raw mut (*Task::continuation(task)).waiters,
                 #[cfg(feature = "prof")]
                 (Reason::Join, (*task).running.id),
             );
-        }
+        };
         event(JOIN, (*task).running.id, 2);
+        let task = TaskHandle::mounted(handle);
         (*task).cursor = 0;
         (*task).holder.as_mut_ptr()
     }
@@ -3223,7 +3219,7 @@ unsafe fn abandon_step(
 /// # Safety
 /// Transfer the sole live handle. This cleanup shields cancellation, cancels and
 /// waits, then cleans any result or drops its complete cause chain, without admission.
-pub unsafe fn abandon(context: *mut Context, task: *mut Task) -> u8 {
+pub unsafe fn abandon(context: *mut Context, task: *mut TaskHandle) -> u8 {
     if crate::units_lang::is_helper(task) {
         // SAFETY: the caller transfers the helper's handle.
         return unsafe { crate::units_lang::abandon(context, task) };
@@ -3242,7 +3238,7 @@ pub unsafe fn abandon(context: *mut Context, task: *mut Task) -> u8 {
 /// # Safety
 /// Same ownership contract as abandon.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_task_drop(context: *mut Context, task: *mut Task) -> u8 {
+pub unsafe extern "C" fn hirsel_core_task_drop(context: *mut Context, task: *mut TaskHandle) -> u8 {
     // SAFETY: emitter transfers one unjoined handle for structured cleanup.
     unsafe { abandon(context, task) }
 }
@@ -3253,7 +3249,7 @@ pub unsafe extern "C" fn hirsel_core_task_drop(context: *mut Context, task: *mut
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_task_release(
     context: *mut Context,
-    task: *mut Task,
+    task: *mut TaskHandle,
     list: *mut hirsel_rt_kernel::counted::Worklist,
     point: u64,
 ) -> bool {

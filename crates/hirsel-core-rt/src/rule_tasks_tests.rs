@@ -190,7 +190,7 @@ fn conc8_aligned_result_survives_another_spawn_during_cleanup() {
         0
     }
 
-    fn spawn(context: *mut Context, mut input: Input) -> *mut Task {
+    fn spawn(context: *mut Context, mut input: Input) -> *mut TaskHandle {
         let layout = TaskLayout {
             input: value::<Input>(0),
             result: ValueLayout {

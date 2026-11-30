@@ -83,7 +83,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
         Some(Due::Cancel) => {
             if !u.root.is_null() {
                 // SAFETY: the unit's root task is live while the unit runs.
-                unsafe { tasks::hirsel_core_cancel(ptr::null_mut(), u.root) };
+                unsafe { tasks::cancel_root(u.root) };
             }
             return true;
         }

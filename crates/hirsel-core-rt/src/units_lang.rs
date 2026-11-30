@@ -258,7 +258,7 @@ pub(crate) unsafe fn on_take(
             Took::SharedRelease => crate::shared::clean(u, tasks::current_context(), id as *mut u8),
             Took::Cancel => {
                 if !u.root.is_null() {
-                    tasks::hirsel_core_cancel(ptr::null_mut(), u.root);
+                    tasks::cancel_root(u.root);
                 }
             }
         }
@@ -683,17 +683,17 @@ struct Ended {
 }
 
 /// A tagged task handle names a helper.
-pub(crate) fn is_helper(task: *mut tasks::Task) -> bool {
+pub(crate) fn is_helper(task: *mut tasks::TaskHandle) -> bool {
     task as usize & 1 != 0
 }
-fn helper_of(task: *mut tasks::Task) -> *mut HelperH {
+fn helper_of(task: *mut tasks::TaskHandle) -> *mut HelperH {
     (task as usize & !1) as *mut HelperH
 }
 
 #[repr(C)]
 pub struct SpawnUnit {
     /// Null when refused: `Capacity { requested, available }`, x still the caller's.
-    pub task: *mut tasks::Task,
+    pub task: *mut tasks::TaskHandle,
     pub requested: u64,
     pub available: u64,
     pub status: u8,
@@ -775,7 +775,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             files: (*context).host_files,
         }));
         u.helpers.insert(k, h);
-        let task = (h as usize | 1) as *mut tasks::Task;
+        let task = (h as usize | 1) as *mut tasks::TaskHandle;
         #[cfg(feature = "record")]
         if let Some(args) = replayed {
             u.waits += 1;
@@ -904,7 +904,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
 #[inline(always)]
 pub(crate) unsafe fn join<const REC: bool>(
     context: *mut Context,
-    task: *mut tasks::Task,
+    task: *mut tasks::TaskHandle,
     result: *mut u8,
     site: u64,
     resumed: bool,

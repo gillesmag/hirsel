@@ -409,7 +409,7 @@ fn layout(bytes: usize) -> TaskLayout {
         result: value(0),
     }
 }
-unsafe fn join(context: *mut Context, task: *mut Task, logged: bool) {
+unsafe fn join(context: *mut Context, task: *mut TaskHandle, logged: bool) {
     let mut unit = 0u8;
     // SAFETY: the parent owns the handle; a failed task's causes are released.
     unsafe {

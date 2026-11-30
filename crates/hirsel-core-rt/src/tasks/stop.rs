@@ -251,18 +251,18 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
     }
     // SAFETY: exclusive ownership after dispatch_serial exited.
     unsafe {
-        let mut waiting = run.all;
+        let mut waiting = run.tasks.first_task();
         while !waiting.is_null() {
             if (*Task::continuation(waiting)).waiting_on.is_null() {
                 run.disarm(waiting);
             } else {
                 super::Waiters::remove(waiting);
             }
-            waiting = (*waiting).all;
+            waiting = Task::older_task(waiting);
         }
-        let mut task = run.all;
+        let mut task = run.tasks.first_task();
         while !task.is_null() {
-            let next = (*task).all;
+            let next = Task::older_task(task);
             // Drop each task's stack whole (munmap) without trimming/recycling.
             drop((*task).stack.take());
             if task != root {
@@ -279,7 +279,6 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
             }
             task = next;
         }
-        run.all = std::ptr::null_mut();
     }
     run.stacks.clear_all();
     crate::run_stop::current_execution()
@@ -348,6 +347,7 @@ pub(super) unsafe fn recycle_ended(run: *mut Scheduler, task: *mut Task) {
     // SAFETY: task has exited its stack and returned to the idle dispatcher.
     unsafe {
         (*task).sanitizer.clear();
+        (*run).unmark_warm(task);
         (*run).mounted -= 1;
         (*run).stacks.recycle((*task).stack.take().unwrap());
     }

@@ -228,7 +228,7 @@ unsafe extern "C" fn consume(context: *mut Context, _: *mut u8, input: *mut u8) 
 }
 unsafe fn cleanup(
     context: *mut Context,
-    handles: &mut [Option<*mut Task>; 3],
+    handles: &mut [Option<*mut TaskHandle>; 3],
     senders: &mut [Option<*mut Channel>; 2],
     receivers: &mut [Option<*mut Channel>; 2],
 ) -> u8 {

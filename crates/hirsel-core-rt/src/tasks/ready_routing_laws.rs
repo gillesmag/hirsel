@@ -69,7 +69,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             idle: ptr::null_mut(),
 
             timers: TimerHeap::default(),
-            all: ptr::null_mut(),
             next: 1,
             warm: ptr::null_mut(),
             provider: SchedulerProvider::default(),
@@ -115,8 +114,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                     run: &mut run,
                     key: TaskKey::ROOT,
                     operation: &mut operations[i],
-                    all: ptr::null_mut(),
-                    all_previous: ptr::null_mut(),
                     warm_next: ptr::null_mut(),
                     warm_previous: ptr::null_mut(),
                     warm: false,
@@ -154,10 +151,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 })
             })
             .collect();
-        for i in 0..n - 1 {
-            tasks[i].all = &mut *tasks[i + 1];
-        }
-        run.all = &mut *tasks[0];
         let mut sockets = hirsel_core_net::Sockets::default();
         let mut keys = Vec::new();
         let mut tags = Vec::new();
