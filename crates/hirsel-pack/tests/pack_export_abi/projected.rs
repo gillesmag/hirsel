@@ -1,7 +1,7 @@
 //! A slot is the last external owner of A. Replace it after the task has
 //! parked, then reclaim before the projected row is read again.
 use super::*;
-use hirsel_core_rt::code;
+use hirsel_rt_kernel::code;
 use hirsel_rt_kernel::provider::{
     ABORT_DEADLINE, Outcome, Provider, Request, STEP_PENDING, Step, Wait,
 };
