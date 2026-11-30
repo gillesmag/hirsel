@@ -100,10 +100,10 @@ directory invalidates the binding. `HIRSEL_TOOLCHAIN=record:<64-lowercase-hex>`
 selects an authenticated exact decision by payload digest.
 
 The release record binds the canonical tag, full source commit and a table
-of compiler hosts. Sam holds the offline release root. Its first grant
-authorizes the signer for `v0.4.2-pre`. A second grant is planned for a
-host-held signer whose private key stays outside CI. The manager verifies
-records against its accepted [release grants](release-statements.md#release-authority).
+of compiler hosts. Sam holds the offline release root. Authorization sequence
+2 retains the grant for `v0.4.2-pre` and delegates signing to a host-held
+key that stays outside CI. The manager verifies records against its accepted
+[release grants](release-statements.md#release-authority).
 A signed pointer binds a floating selector to an
 exact tag and payload digest. The selected host row binds the archive size,
 filename, SHA-256 and available compilation targets. Missing hosts and targets
