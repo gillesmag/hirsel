@@ -45,23 +45,67 @@ fn trust(root: &str, keys: &str) -> Result<Trust> {
     Ok(Trust::update(&public, &read(keys, ENVELOPE_LIMIT)?, 0)?)
 }
 
+const USAGE: &str = concat!(
+    "usage: hirsel-release authorize ROOT_DER PAYLOAD",
+    " | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD",
+    " | inspect-record ROOT_PUB KEYS TAG RECORD",
+    " | verify-record ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD",
+    " | verify-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER RECORD",
+);
+
+fn load_record(
+    root: &str,
+    keys: &str,
+    tag: &str,
+    expected: Option<&str>,
+    path: &str,
+) -> Result<(statements::Record, hirsel_distribution::Digest)> {
+    let tag = Tag::try_from(tag.to_owned())?;
+    let expected = expected.map(str::parse).transpose()?;
+    Ok(trust(root, keys)?.record(&read(path, ENVELOPE_LIMIT)?, &tag, expected)?)
+}
+
 fn run(args: &[String]) -> Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let output = match args.as_slice() {
-        ["authorize", key, payload] => statements::authorize(&private(key)?, &read(payload,ENVELOPE_LIMIT)?)?,
+        ["authorize", key, payload] => {
+            statements::authorize(&private(key)?, &read(payload, ENVELOPE_LIMIT)?)?
+        }
         ["sign-record", root, keys, key, tag, payload] => statements::sign_record(
-            &trust(root,keys)?, &private(key)?, &read(payload,ENVELOPE_LIMIT)?, &Tag::try_from(tag.to_string())?)?,
-        ["verify-record",root,keys,tag,digest,record] => {
-            let (verified,_) = trust(root,keys)?.record(&read(record,ENVELOPE_LIMIT)?,&Tag::try_from(tag.to_string())?,Some(digest.parse()?))?;
+            &trust(root, keys)?,
+            &private(key)?,
+            &read(payload, ENVELOPE_LIMIT)?,
+            &Tag::try_from(tag.to_string())?,
+        )?,
+        ["inspect-record", root, keys, tag, record] => {
+            let (record, digest) = load_record(root, keys, tag, None, record)?;
+            serde_json::to_vec(&serde_json::json!({"record": record, "record_sha256": digest}))?
+        }
+        ["verify-record", root, keys, tag, digest, record] => {
+            let (verified, _) = load_record(root, keys, tag, Some(digest), record)?;
             serde_json::to_vec(&verified)?
         }
-        ["verify-pointer",root,keys,selector,now,previous,pointer,record] => {
-            let trust = trust(root,keys)?;
-            let p = trust.pointer(&read(pointer,ENVELOPE_LIMIT)?,selector,now.parse()?,previous.parse()?)?;
-            p.record(&trust,&read(record,ENVELOPE_LIMIT)?)?;
-            serde_json::to_vec(&p)?
+        [
+            "verify-pointer",
+            root,
+            keys,
+            selector,
+            now,
+            previous,
+            pointer,
+            record,
+        ] => {
+            let trust = trust(root, keys)?;
+            let pointer = trust.pointer(
+                &read(pointer, ENVELOPE_LIMIT)?,
+                selector,
+                now.parse()?,
+                previous.parse()?,
+            )?;
+            pointer.record(&trust, &read(record, ENVELOPE_LIMIT)?)?;
+            serde_json::to_vec(&pointer)?
         }
-        _ => return Err("usage: hirsel-release authorize ROOT_DER PAYLOAD | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD | verify-record ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD | verify-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER RECORD".into()),
+        _ => return Err(USAGE.into()),
     };
     io::stdout().lock().write_all(&output)?;
     Ok(())

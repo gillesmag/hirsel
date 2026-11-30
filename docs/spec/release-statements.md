@@ -106,8 +106,9 @@ An offline reader applies its last known authorization until it obtains an authe
 A publisher retaining grants across updates preserves the validity of historical records.
 
 The shared decoder, signer and verifier are in `hirsel-distribution::statements`. The site
-producer can invoke `hirsel-release` with its trusted authorization file and an expected record
-digest or pointer checkpoint. Callers applying downloaded key updates use `Trust::update` and
+producer invokes `hirsel-release inspect-record ROOT_PUB KEYS TAG RECORD` to obtain the
+verified record and its original payload digest. Use `verify-record` with an expected digest
+for a pinned lookup and `verify-pointer` with the caller's pointer checkpoint. Callers applying downloaded key updates use `Trust::update` and
 persist the verified checkpoint. This keeps the bootstrap and release tooling independent of
 the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
