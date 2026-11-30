@@ -264,6 +264,8 @@ pub struct Port {
     last_waker: AtomicU64,
 }
 
+static DROP_INBOX: std::sync::OnceLock<fn(&mut Port)> = std::sync::OnceLock::new();
+
 enum PortWake {
     Unit(crate::unit::UnitKey),
     Scheduler(crate::readiness::SchedulerWake),
@@ -285,12 +287,21 @@ impl Port {
     }
 
     pub fn new() -> Arc<Port> {
+        Self::install_inbox_drop();
+        Self::readiness_only()
+    }
+
+    pub(crate) fn readiness_only() -> Arc<Port> {
         Arc::new(Port {
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
             wake: std::sync::OnceLock::new(),
             last_waker: AtomicU64::new(crate::unit::UnitKey::NONE.0),
         })
+    }
+
+    pub(crate) fn install_inbox_drop() {
+        DROP_INBOX.get_or_init(|| Self::drop_inbox);
     }
 
     pub(crate) fn install_scheduler(&self, wake: crate::readiness::SchedulerWake) {
@@ -501,16 +512,24 @@ impl Port {
             )
             .is_ok()
     }
-}
 
-impl Drop for Port {
-    fn drop(&mut self) {
+    fn drop_inbox(&mut self) {
         let mut rest = VecDeque::new();
         self.close_with(DEAD, &mut rest);
         let f = self.fwd.load(Ordering::Acquire);
         if !f.is_null() {
             // SAFETY: stored from Arc::into_raw in `forward_to`.
             drop(unsafe { Arc::from_raw(f) });
+        }
+    }
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        // A scheduler without a language Unit only uses this port for readiness.
+        // Unit construction installs cleanup before the port can own arrivals.
+        if let Some(drop_inbox) = DROP_INBOX.get() {
+            drop_inbox(self);
         }
     }
 }

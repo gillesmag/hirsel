@@ -49,7 +49,8 @@ impl UnitCtx {
         UnitCtx::blank(String::new(), Port::new())
     }
 
-    pub fn on_port(port: Arc<Port>) -> Self {
+    pub(crate) fn on_port(port: Arc<Port>) -> Self {
+        Port::install_inbox_drop();
         Self::blank(String::new(), port)
     }
 

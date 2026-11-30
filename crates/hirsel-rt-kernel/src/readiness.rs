@@ -29,7 +29,11 @@ pub struct Readies(Arc<crate::unit::ledger::Port>);
 
 impl Readies {
     pub fn for_unit(unit: crate::unit::UnitKey) -> Self {
-        Self::bind(crate::unit::ledger::Port::new(), unit, None)
+        Self::standalone(unit, None)
+    }
+
+    pub fn standalone(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
+        Self::bind(crate::unit::ledger::Port::readiness_only(), unit, run)
     }
 
     pub fn bind(
@@ -49,8 +53,8 @@ impl Readies {
         Self(port)
     }
 
-    pub fn port(&self) -> &Arc<crate::unit::ledger::Port> {
-        &self.0
+    pub fn make_language_unit(&self) -> crate::unit::ledger::UnitCtx {
+        crate::unit::ledger::UnitCtx::on_port(self.0.clone())
     }
 }
 
@@ -148,7 +152,7 @@ pub fn unregister(waiter: &Readies) {
     WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|r| !Arc::ptr_eq(r.waiter.port(), waiter.port()));
+        .retain(|r| !Arc::ptr_eq(&r.waiter.0, &waiter.0));
 }
 impl SchedulerWake {
     /// After a ready is published: a quiet member is active again.

@@ -294,6 +294,12 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             );
         }
     }
+
+    let readies = Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
+    let unit = readies.make_language_unit();
+    assert!(unit.port.arm());
+    unit.port.request_cancel();
+    assert!(readies.has_pending());
 }
 
 // The three tasks' bodies are paused. The first callback rearms a peer and

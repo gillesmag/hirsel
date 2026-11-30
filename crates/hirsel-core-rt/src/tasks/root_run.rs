@@ -56,6 +56,12 @@ impl RootRun {
         use hirsel_rt_kernel::run_stop::EndReason;
         let view = unit.as_ref().and_then(|u| u.run_view());
         let root_member = view.is_none().then(|| Member::of(RunView::new()));
+        let view = view.or_else(|| root_member.as_ref().map(Member::view));
+        let key = hirsel_rt_kernel::unit::current_key();
+        let readies = match unit.as_ref() {
+            Some(unit) => Readies::bind(unit.ctx.port.clone(), key, view),
+            None => Readies::standalone(key, view),
+        };
         let mut operations = RunOperations {
             test_chooser: if unit.is_none() {
                 #[cfg(feature = "record")]
@@ -77,14 +83,7 @@ impl RootRun {
             timers: TimerHeap::default(),
             next: 1,
             operations: None,
-            readies: Readies::bind(
-                unit.as_ref()
-                    .map_or_else(hirsel_rt_kernel::unit::ledger::Port::new, |unit| {
-                        unit.ctx.port.clone()
-                    }),
-                hirsel_rt_kernel::unit::current_key(),
-                view.or_else(|| root_member.as_ref().map(Member::view)),
-            ),
+            readies,
             probes_left: LIVE_PROBE_INTERVAL,
             // SAFETY: the caller owns the pinned directory until this run ends.
             tasks: unsafe { MountedDirectory::bind(directory) },

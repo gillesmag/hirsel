@@ -183,10 +183,7 @@ impl LangUnit {
 
 /// A root unit, made at the first unit operation of a run that is not a helper.
 pub(crate) fn root_unit(readies: &Readies) -> *mut LangUnit {
-    let unit = Box::new(LangUnit::new(
-        UnitCtx::on_port(readies.port().clone()),
-        None,
-    ));
+    let unit = Box::new(LangUnit::new(readies.make_language_unit(), None));
     unit.ctx.port.arm();
     Box::into_raw(unit)
 }
