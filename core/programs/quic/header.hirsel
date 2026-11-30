@@ -223,8 +223,8 @@ fn write_long(first: u8, version: u32, destination: Bytes, source: Bytes, mut ou
 }
 
 /// Writes through the packet number. payload_len includes the AEAD tag that will follow.
-pub fn write_long_header(kind: PacketKind, destination: Bytes, source: Bytes, token: Bytes,
-    n: Number, payload_len: u64, mut out: Bytes) -> Result[(), CodecError] {
+pub fn write_long_header(mut out: Bytes, kind: PacketKind, destination: Bytes, source: Bytes,
+    token: Bytes, n: Number, payload_len: u64) -> Result[(), CodecError] {
     let bits = match kind {
         Initial => 0xc0u8,
         ZeroRtt => 0xd0u8,
@@ -251,16 +251,16 @@ pub fn write_long_header(kind: PacketKind, destination: Bytes, source: Bytes, to
         payload_len + len) + len)?
     write_long(bits | (n.size - 1), 1, destination, source, mut out)
     if kind == Initial {
-        write_varint(token_len, mut out)?
+        write_varint(mut out, token_len)?
         list.append(mut out, token)
     }
-    write_varint(payload_len + len, mut out)?
+    write_varint(mut out, payload_len + len)?
     put_uint(mut out, n.truncated, len)
     Ok(())
 }
 
-pub fn write_short_header(destination: Bytes, spin: bool, key_phase: bool, n: Number,
-    mut out: Bytes) -> Result[(), CodecError] {
+pub fn write_short_header(mut out: Bytes, destination: Bytes, spin: bool, key_phase: bool,
+    n: Number) -> Result[(), CodecError] {
     if list.len(destination) > 20 {
         return Error(ConnectionIdLength)
     }
@@ -283,7 +283,7 @@ pub fn write_short_header(destination: Bytes, spin: bool, key_phase: bool, n: Nu
 }
 
 /// Writes the Retry packet before the integrity tag. The caller supplies the tag (RFC 9001 §5.8).
-pub fn write_retry_prefix(destination: Bytes, source: Bytes, token: Bytes, mut out: Bytes) ->
+pub fn write_retry_prefix(mut out: Bytes, destination: Bytes, source: Bytes, token: Bytes) ->
     Result[(), CodecError] {
     if list.len(destination) > 20 || list.len(source) > 20 {
         return Error(ConnectionIdLength)
@@ -297,7 +297,7 @@ pub fn write_retry_prefix(destination: Bytes, source: Bytes, token: Bytes, mut o
     Ok(())
 }
 
-pub fn write_negotiation(destination: Bytes, source: Bytes, versions: List[u32], mut out: Bytes) ->
+pub fn write_negotiation(mut out: Bytes, destination: Bytes, source: Bytes, versions: List[u32]) ->
     Result[(), CodecError] {
     if list.len(destination) > 255 || list.len(source) > 255 {
         return Error(ConnectionIdLength)

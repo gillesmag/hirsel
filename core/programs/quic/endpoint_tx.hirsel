@@ -251,7 +251,7 @@ fn abandon(mut e: Endpoint, from: u64) {
     }
 }
 
-pub fn poll(mut e: Endpoint, now: u64, mut out: Bytes, mut tx: List[Output]) -> Option[u64] {
+pub fn poll(mut e: Endpoint, mut out: Bytes, mut tx: List[Output], now: u64) -> Option[u64] {
     abandon(mut e, 0)
     list.truncate(mut e.staged, 0)
     list.truncate(mut e.staged_frames, 0)

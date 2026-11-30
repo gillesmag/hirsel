@@ -12,7 +12,7 @@ fn small_windows() -> Profile {
 fn lost_datagram(mut client: Side, now: u64) {
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut client.q, now, mut wire, mut packets)
+    let _ = quic.poll(mut client.q, mut wire, mut packets, now)
     let mut sent = 0u64
     for event in packets {
         if let Transmit(..) = event {

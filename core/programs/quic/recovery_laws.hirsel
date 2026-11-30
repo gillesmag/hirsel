@@ -30,11 +30,18 @@ fn numbers(take what: String, got: List[u64], first: u64, count: u64) {
     }
 }
 
-fn ack(mut r: recovery.Recovery, now: u64, smallest: u64, largest: u64, delay: u64) ->
-    recovery.AckResult {
+type Acked {
+    acked: List[u64],
+    lost: List[u64]
+}
+
+fn ack(mut r: recovery.Recovery, now: u64, smallest: u64, largest: u64, delay: u64) -> Acked {
     let mut ranges: List[codec.AckRange] = list.new()
     list.push(mut ranges, codec.AckRange(smallest: smallest, largest: largest))
-    recovery.on_ack(mut r, now, recovery.APPLICATION, ranges, delay, None)
+    let mut acked: List[u64] = list.new()
+    let mut lost: List[u64] = list.new()
+    recovery.on_ack(mut r, mut acked, mut lost, now, recovery.APPLICATION, ranges, delay, None)
+    Acked(acked: take acked, lost: take lost)
 }
 
 fn send(mut r: recovery.Recovery, now: u64, number: u64, size: u64) {
@@ -103,7 +110,8 @@ fn loss_recovery_matches_rfc9002(tasks: Tasks) -> Result[(), ()] waits {
     some("loss timer", recovery.timer(r), 535 * MS)
     // The loss timer fires (A.9): packet 5 is lost. Sent at 400 ms, after the 320 ms
     // recovery start, so a new congestion event: ssthresh = cwnd = 6818 / 2 = 3409.
-    if let Lost(space: s, numbers: lost) = recovery.on_timeout(mut r, 535 * MS) {
+    let mut lost: List[u64] = list.new()
+    if let TimeoutLost(s) = recovery.on_timeout(mut r, mut lost, 535 * MS) {
         eq("loss space", s, recovery.APPLICATION)
         numbers("time threshold lost", lost, 5, 1)
     } else {
@@ -123,7 +131,7 @@ fn loss_recovery_matches_rfc9002(tasks: Tasks) -> Result[(), ()] waits {
     let probes =[867343750u64, 1402031250u64, 2471406250u64]
     let next =[1402031250u64, 2471406250u64, 4610156250u64]
     for i in 0u64 .. 3 {
-        if let Probe(space: s) = recovery.on_timeout(mut r, probes[i]) {
+        if let TimeoutProbe(s) = recovery.on_timeout(mut r, mut lost, probes[i]) {
             eq("probe space", s, recovery.APPLICATION)
         } else {
             fail("PTO did not ask for a probe")
@@ -322,12 +330,12 @@ fn sim_end(take plan: SimEnd) -> SimTrace waits {
         if now >= SIM_END {
             break
         }
-        quic.timeout(mut e, now, mut events)
+        quic.timeout(mut e, mut events, now)
         let mut wake = SIM_END
         for _ in 0u64 .. 64 {
             let mut out: Bytes = list.with_capacity(16 * 1500)
             let mut outputs: List[quic.Output] = list.with_capacity(16)
-            let next = quic.poll(mut e, now, mut out, mut outputs)
+            let next = quic.poll(mut e, mut out, mut outputs, now)
             wake = match next {
                 Some(t) => order.min(t, SIM_END),
                 None => SIM_END,
@@ -372,7 +380,7 @@ fn sim_end(take plan: SimEnd) -> SimTrace waits {
         for p in packets {
             let UdpPacket(peer, at: start, len, truncated, ecn) = p
             if !truncated {
-                quic.receive_datagram(mut e, at, peer, ecn, mut data, start, len, mut events)
+                quic.receive_datagram(mut e, mut events, at, peer, ecn, mut data, start, len)
             }
         }
     }
@@ -465,7 +473,7 @@ fn send_all(mut e: quic.Endpoint, now: u64, server: bool, drop_done: bool, mut d
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        wake = match quic.poll(mut e, now, mut out, mut outputs) {
+        wake = match quic.poll(mut e, mut out, mut outputs, now) {
             Some(t) => t,
             None => SIM_NONE,
         }
@@ -534,19 +542,19 @@ fn handshake_done_is_retransmitted() -> Result[(), ()] {
                 let mut wire: Bytes = clone(d.data)
                 let len = list.len(wire)
                 if d.to_server {
-                    quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, 0, len,
-                        mut at_server)
+                    quic.receive_datagram(mut server, mut at_server, now, CLIENT_ADDR, 0, mut wire,
+                        0, len)
                 } else {
-                    quic.receive_datagram(mut client, now, SERVER_ADDR, 0, mut wire, 0, len,
-                        mut at_client)
+                    quic.receive_datagram(mut client, mut at_client, now, SERVER_ADDR, 0, mut wire,
+                        0, len)
                 }
             } else {
                 list.push(mut later, clone(d))
             }
         }
         path = take later
-        quic.timeout(mut client, now, mut at_client)
-        quic.timeout(mut server, now, mut at_server)
+        quic.timeout(mut client, mut at_client, now)
+        quic.timeout(mut server, mut at_server, now)
     }
     if !dropped || !connected(at_client) || !connected(at_server) || list.len(at_client) != 1 ||
         list.len(at_server) != 1 {
@@ -637,7 +645,7 @@ fn q9_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64, case: u64, mu
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        wake = match quic.poll(mut e, now, mut out, mut outputs) {
+        wake = match quic.poll(mut e, mut out, mut outputs, now) {
             Some(t) => order.min(t, Q9_END),
             None => Q9_END,
         }
@@ -695,7 +703,7 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
         if now >= Q9_END {
             break
         }
-        quic.timeout(mut e, now, mut events)
+        quic.timeout(mut e, mut events, now)
         for event in events {
             if let Connected(c: h, ..) = event {
                 stream = Some((h, result.unwrap(quic.open(mut e, h, true))))
@@ -750,7 +758,7 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
         for p in packets {
             let UdpPacket(peer, at: start, len, truncated, ecn) = p
             if !truncated {
-                quic.receive_datagram(mut e, at, peer, ecn, mut data, start, len, mut events)
+                quic.receive_datagram(mut e, mut events, at, peer, ecn, mut data, start, len)
             }
         }
     }
@@ -767,7 +775,7 @@ fn q9_server(take plan: Q9Plan) -> u64 waits {
     let mut opened = 0u64
     let mut events: List[quic.Event] = list.new()
     while host.mono_ns(clock) < Q9_END {
-        result.unwrap(quic.drive(mut e, clock, mut socket, Q9_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, Q9_END))
         for event in events {
             if let Opened(..) = event {
                 opened += 1

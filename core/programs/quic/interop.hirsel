@@ -144,7 +144,8 @@ fn step_transfer(mut e: quic.Endpoint, mut t: Transfer, client: bool, mut buf: B
     }
     while !t.received {
         list.clear(mut buf)
-        let (n, fin) = result.unwrap(quic.read(mut e, c, s, mut buf))
+        let fin = result.unwrap(quic.read(mut e, c, s, mut buf))
+        let n = list.len(buf)
         std.sha256.add(mut t.hash, buf, 0, n)
         t.count += n
         if fin {
@@ -258,7 +259,7 @@ fn flush(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock) -> Option[u6
         let now = host.mono_ns(clock)
         let mut out: Bytes = list.with_capacity(16 * 1500)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        next = quic.poll(mut e, now, mut out, mut outputs)
+        next = quic.poll(mut e, mut out, mut outputs, now)
         let mut tx: List[UdpTx] = list.with_capacity(16)
         for o in outputs {
             if let Transmit(to: to, at: at, len: len, ecn: ecn, ..) = o {
@@ -360,10 +361,10 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         for p in packets {
             let UdpPacket(peer, at: start, len, truncated, ecn) = p
             if !truncated {
-                quic.receive_datagram(mut e, at, peer, ecn, mut data, start, len, mut events)
+                quic.receive_datagram(mut e, mut events, at, peer, ecn, mut data, start, len)
             }
         }
-        quic.timeout(mut e, host.mono_ns(clock), mut events)
+        quic.timeout(mut e, mut events, host.mono_ns(clock))
         for event in events {
             if transfer {
                 match event {

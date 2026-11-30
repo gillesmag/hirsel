@@ -455,8 +455,8 @@ fn k9_raw_task(take cfg: K9RawPlan) -> u64 waits {
     let mut closed = false
     while !closed && host.mono_ns(clock) < K9B_END {
         let now = host.mono_ns(clock)
-        result.unwrap(quic.drive(mut ep, clock, mut sock, order.min(now + 20 * MS, K9B_END),
-            mut events))
+        result.unwrap(quic.drive(mut ep, clock, mut sock, mut events, order.min(now + 20 * MS,
+            K9B_END)))
         for take ev in take events {
             match take ev {
                 Connected(..) => {

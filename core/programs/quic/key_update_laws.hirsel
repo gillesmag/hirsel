@@ -63,8 +63,8 @@ fn carry(mut client: quic.Endpoint, mut server: quic.Endpoint, c: quic.Connectio
 
 fn run_at(mut client: quic.Endpoint, mut server: quic.Endpoint, t: u64, mut at_server: List[
     quic.Event], mut at_client: List[quic.Event]) {
-    quic.timeout(mut client, t, mut at_client)
-    quic.timeout(mut server, t, mut at_server)
+    quic.timeout(mut client, mut at_client, t)
+    quic.timeout(mut server, mut at_server, t)
     settle(mut client, mut server, t, mut at_server, mut at_client)
 }
 
@@ -118,7 +118,7 @@ fn updates_both_ways() {
 fn capture(mut sender: quic.Endpoint, now: u64) -> List[Bytes] {
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut sender, now, mut wire, mut packets)
+    let _ = quic.poll(mut sender, mut wire, mut packets, now)
     let mut out: List[Bytes] = list.new()
     for output in packets {
         if let Transmit(at: at, len: len, ..) = output {
@@ -132,7 +132,7 @@ fn capture(mut sender: quic.Endpoint, now: u64) -> List[Bytes] {
 fn hand(mut to: quic.Endpoint, now: u64, from: Addr, d: Bytes, mut events: List[quic.Event]) {
     let mut buf: Bytes = clone(d)
     let n = list.len(buf)
-    quic.receive_datagram(mut to, now, from, 0, mut buf, 0, n, mut events)
+    quic.receive_datagram(mut to, mut events, now, from, 0, mut buf, 0, n)
 }
 
 /// §6.5: two datagrams sealed under the old key are held while the client updates and the
@@ -208,9 +208,9 @@ fn forged_phase_changes_nothing() {
     }
     hand(mut server, 2, CLIENT_ADDR, genuine[0], mut events)
     let mut into: Bytes = list.with_capacity(100)
-    let (n, _) = result.unwrap(quic.read(mut server, s, id, mut into))
-    if n != 100 || into != sent || quic.drop_count(server, PacketProtection) != 1 || closes(
-        events) {
+    let _ = result.unwrap(quic.read(mut server, s, id, mut into))
+    if list.len(into) != 100 || into != sent || quic.drop_count(server, PacketProtection) != 1 ||
+        closes(events) {
         fail("the genuine packet did not open after a forged phase flip")
     }
 }
@@ -232,7 +232,7 @@ fn aead_limits() {
         t = carry(mut client, mut server, c, s, id, true, round, t, mut at_server, mut at_client) +
             MS
     }
-    quic.timeout(mut client, t, mut at_client)
+    quic.timeout(mut client, mut at_client, t)
     let (ci, _) = quic.key_updates(client, c)
     if ci < 3 || closes(at_server) || closes(at_client) {
         fail("a sender under the scaled limit did not update its key before it")
@@ -254,7 +254,7 @@ fn aead_limit_blocked() {
         run_at(mut client, mut server, t, mut at_server, mut at_client)
         t += MS
     }
-    quic.timeout(mut client, t, mut at_client)
+    quic.timeout(mut client, mut at_client, t)
     if quic.key_updates(client, c) != (0, 0) {
         fail("a sender with updates blocked updated its key")
     }

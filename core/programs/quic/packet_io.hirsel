@@ -109,15 +109,17 @@ fn payload_room(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes
     limit - order.min(limit, overhead)
 }
 
-fn begin_packet(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, phase: bool,
-    number: u64, body_len: u64, mut out: Bytes) -> Result[u64, codec.CodecError] {
+/// Appends the packet header through the packet number; the body starts at the new length
+/// of out.
+fn begin_packet(mut out: Bytes, kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes,
+    phase: bool, number: u64, body_len: u64) -> Result[(), codec.CodecError] {
     let n = codec.Number(truncated: number & 0xffffffff, size: 4)
     if kind == OneRtt {
-        codec.write_short_header(dest, false, phase, n, mut out)?
+        codec.write_short_header(mut out, dest, false, phase, n)?
     } else {
-        codec.write_long_header(kind, dest, source, token, n, body_len + 16, mut out)?
+        codec.write_long_header(mut out, kind, dest, source, token, n, body_len + 16)?
     }
-    Ok(list.len(out))
+    Ok(())
 }
 
 fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes, payload: Bytes,
@@ -128,30 +130,31 @@ fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes,
     if let Some(mut keys) = s.send {
         let start = list.len(out)
         let number = s.next
-        let Ok(body0) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(
-            payload), mut out) else {
+        let Ok(()) = begin_packet(mut out, kind, dest, source, s.token, s.key_phase, number,
+            list.len(payload)) else {
             return None
         }
-        let mut body = body0
+        let mut body = list.len(out)
         let mut zeros = 0u64
         if body - start + list.len(payload) + 16 < min_size {
             // Rewriting Length can add one byte when a short payload is padded to 1200.
             zeros = min_size - (body - start + list.len(payload) + 16)
             list.truncate(mut out, start)
-            let Ok(at) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(
-                payload) + zeros, mut out) else {
+            let Ok(()) = begin_packet(mut out, kind, dest, source, s.token, s.key_phase, number,
+                list.len(payload) + zeros) else {
                 return None
             }
+            let at = list.len(out)
             let growth = at - body
             body = at
             if growth != 0 {
                 zeros -= growth
                 list.truncate(mut out, start)
-                let Ok(rewritten) = begin_packet(kind, dest, source, s.token, s.key_phase, number,
-                    list.len(payload) + zeros, mut out) else {
+                let Ok(()) = begin_packet(mut out, kind, dest, source, s.token, s.key_phase, number,
+                    list.len(payload) + zeros) else {
                     return None
                 }
-                body = rewritten
+                body = list.len(out)
             }
         }
         if list.capacity(out) - body < list.len(payload) + zeros + 16 {

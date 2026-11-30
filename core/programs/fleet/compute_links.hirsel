@@ -341,7 +341,8 @@ pub fn compute_read(mut h: HostLinks, node: u64, s: quic.StreamId, mut into: Byt
     if link.read_left == 0 && spare > 0 {
         return Ok((0, false))
     }
-    let (n, fin) = if spare <= link.read_left {
+    let before = list.len(into)
+    let fin = if spare <= link.read_left {
         quic.read(mut h.ep, link.handle, s, mut into) ?=> |e| Transport(e)
     } else {
         let mut part: Bytes = list.with_capacity(link.read_left)
@@ -349,6 +350,7 @@ pub fn compute_read(mut h: HostLinks, node: u64, s: quic.StreamId, mut into: Byt
         list.append(mut into, part)
         got
     }
+    let n = list.len(into) - before
     let slot = fleet_kernel.advisory.roster_slot(node)
     if let Some(mut live) = h.compute.links[slot] {
         live.read_left -= n
@@ -597,7 +599,7 @@ fn flush(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -> Res
     list.clear(mut out)
     list.clear(mut tx)
     list.clear(mut udp)
-    let deadline = quic.poll(mut h.ep, now, mut out, mut tx)
+    let deadline = quic.poll(mut h.ep, mut out, mut tx, now)
     let mut wait = now
     for o in tx {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: send_at) = o {
@@ -741,7 +743,7 @@ fn receive_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, wake: u6
     for p in packets {
         let UdpPacket(peer, at: start, len, truncated, ecn) = p
         if !truncated {
-            quic.receive_datagram(mut h.ep, at, peer, ecn, mut buf, start, len, mut events)
+            quic.receive_datagram(mut h.ep, mut events, at, peer, ecn, mut buf, start, len)
         }
     }
     h.compute.rx = take buf

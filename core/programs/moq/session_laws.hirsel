@@ -123,7 +123,7 @@ fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wir
     mut packets: List[quic.Output]) -> u64 {
     list.clear(mut wire)
     list.clear(mut packets)
-    let _ = quic.poll(mut from.io.driver.q, now, mut wire, mut packets)
+    let _ = quic.poll(mut from.io.driver.q, mut wire, mut packets, now)
     let mut count = 0u64
     for output in packets {
         if let Transmit(..) = output {
@@ -134,8 +134,8 @@ fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wir
     let mut qevents: List[quic.Event] = list.new()
     for output in packets {
         if let Transmit(at: at, len: len, ..) = output {
-            quic.receive_datagram(mut to.io.driver.q, now, from_addr, 0, mut wire, at, len,
-                mut qevents)
+            quic.receive_datagram(mut to.io.driver.q, mut qevents, now, from_addr, 0, mut wire, at,
+                len)
         }
     }
     let has_wt = match to.io.driver.w {
@@ -299,7 +299,7 @@ fn queued_deadline_row(row: u64) -> Result[(), String] {
     let sibling_st: quic.StreamId = StreamId(11)
     let next_st: quic.StreamId = StreamId(15)
     let mut prefix: Bytes = list.with_capacity(64)
-    if let Ok((_, false)) = quic.read(mut client.io.driver.q, c, st, mut prefix) {
+    if let Ok(false) = quic.read(mut client.io.driver.q, c, st, mut prefix) {
         // moqt-23 §11.3.1: Type Flags 0x10 with PROPERTIES and FIRST_OBJECT, alias 0, group 1,
         // priority 10.
         if prefix != b"\x51\x00\x01\x0a" {
@@ -1385,9 +1385,9 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     for step in 0u64 .. 40 {
         let t = 14 + step * 10 * MS_NS
         let mut qev_c: List[quic.Event] = list.new()
-        quic.timeout(mut cc.io.driver.q, t, mut qev_c)
+        quic.timeout(mut cc.io.driver.q, mut qev_c, t)
         let mut qev_s: List[quic.Event] = list.new()
-        quic.timeout(mut sc.io.driver.q, t, mut qev_s)
+        quic.timeout(mut sc.io.driver.q, mut qev_s, t)
         settle_pair(mut cc, mut sc, t)
         if list.len(received_objects(cc.events)) >= 1 {
             break

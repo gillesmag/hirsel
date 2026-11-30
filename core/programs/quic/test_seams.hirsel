@@ -34,7 +34,8 @@ pub fn ack_history_refuses_short_limit(take ranges: u64) -> bool {
 pub fn received_streams_blocked(e: Endpoint) -> Option[(bool, u64)] {
     let mut frames = result.unwrap(codec.frames(e.plain, codec.Span(at: 0, len: list.len(e.plain)),
         OneRtt, 0))
-    while let Some(frame) = result.unwrap(codec.next_frame(e.plain, mut frames)) {
+    let mut ranges: List[codec.AckRange] = list.new()
+    while let Some(frame) = result.unwrap(codec.next_frame(mut frames, mut ranges, e.plain)) {
         if let StreamsBlocked(bidi: bidi, limit: limit) = frame {
             return Some((bidi, limit))
         }
@@ -190,7 +191,8 @@ pub fn received_frames(e: Endpoint) -> (bool, bool, bool) {
     let mut max_data = false
     let mut frames = result.unwrap(codec.frames(e.plain, codec.Span(at: 0, len: list.len(e.plain)),
         OneRtt, 0))
-    while let Some(frame) = result.unwrap(codec.next_frame(e.plain, mut frames)) {
+    let mut ranges: List[codec.AckRange] = list.new()
+    while let Some(frame) = result.unwrap(codec.next_frame(mut frames, mut ranges, e.plain)) {
         match frame {
             Stream(..) => {
                 stream = true

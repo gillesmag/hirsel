@@ -37,8 +37,8 @@ fn open_initial(mut wire: Bytes, receiver: schedule.Side, number: u64) -> (codec
 }
 
 fn crypto_message(wire: Bytes, mut frames: codec.FrameReader, expected: u64) -> handshake.Message {
-    let Some(Crypto(offset: offset, data: range)) = result.unwrap(codec.next_frame(wire,
-        mut frames)) else {
+    let Some(Crypto(offset: offset, data: range)) = result.unwrap(read_frame(mut frames,
+        wire)) else {
         fail("expected a CRYPTO frame")
     }
     if offset != 0 || range.len != expected {
@@ -61,8 +61,8 @@ fn client_vector() {
     if message.kind != handshake.CLIENT_HELLO || body.len != 1162 || h.source.len != 0 {
         fail("RFC 9001 A.2 ClientHello envelope")
     }
-    if result.unwrap(codec.next_frame(wire, mut frames)) != Some(Padding(917)) || result.unwrap(
-        codec.next_frame(wire, mut frames)) != None {
+    if result.unwrap(read_frame(mut frames, wire)) != Some(Padding(917)) || result.unwrap(
+        read_frame(mut frames, wire)) != None {
         fail("RFC 9001 A.2 padding")
     }
     let offer = result.unwrap(handshake.read_client_hello(message.body))
@@ -108,7 +108,7 @@ fn server_vector() {
         fail("RFC 9001 A.3 SCID")
     }
     let mut frames = result.unwrap(codec.frames(wire, body, Initial, 0))
-    let Some(Ack(a)) = result.unwrap(codec.next_frame(wire, mut frames)) else {
+    let Some(Ack(a)) = result.unwrap(read_frame(mut frames, wire)) else {
         fail("RFC 9001 A.3 ACK")
     }
     if a.delay != 0 || list.len(a.ranges) != 1 || a.ranges[0].smallest != 0 ||
@@ -120,7 +120,7 @@ fn server_vector() {
     let public = option.unwrap(std.hex.decode(
         b"9d3c940d89690b84d08a60993c144eca684d1081287c834d5311bcf32bb9da1a"))
     if message.kind != handshake.SERVER_HELLO || hello.retry || hello.public != public ||
-        result.unwrap(codec.next_frame(wire, mut frames)) != None {
+        result.unwrap(read_frame(mut frames, wire)) != None {
         fail("RFC 9001 A.3 ServerHello")
     }
     match (hello.suite, hello.group) {

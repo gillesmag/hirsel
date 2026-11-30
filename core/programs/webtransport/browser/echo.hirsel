@@ -150,7 +150,7 @@ pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Res
     let mut echoes: List[Echo] = list.new()
     loop {
         let now = host.mono_ns(clock)
-        result.unwrap(quic.drive(mut q, clock, mut socket, now + 5000000, mut raw))
+        result.unwrap(quic.drive(mut q, clock, mut socket, mut raw, now + 5000000))
         report_quic(raw, out)
         webtransport.receive(mut wt, mut q, host.mono_ns(clock), raw, mut events)
         let _ = webtransport.poll(mut wt, mut q, host.mono_ns(clock), mut events)

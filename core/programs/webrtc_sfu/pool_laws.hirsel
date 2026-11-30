@@ -499,17 +499,17 @@ fn m12_step_sub(mut r: M12Rig) waits {
             let mut pkt: Bytes = list.with_capacity(len)
             list.append(mut pkt, list.slice(rx, at, at + len))
             let mut qev: List[quic.Event] = list.new()
-            quic.receive_datagram(mut r.sub_io.driver.q, now, from, ecn, mut pkt, 0, len, mut qev)
+            quic.receive_datagram(mut r.sub_io.driver.q, mut qev, now, from, ecn, mut pkt, 0, len)
             m12_sub_events(mut r, now, qev)
         }
     }
     let mut timers: List[quic.Event] = list.new()
-    quic.timeout(mut r.sub_io.driver.q, now, mut timers)
+    quic.timeout(mut r.sub_io.driver.q, mut timers, now)
     m12_sub_events(mut r, now, timers)
     let _ = moq.poll(mut r.sub_sess, mut r.sub_io, now)
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut out: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut r.sub_io.driver.q, now, mut wire, mut out)
+    let _ = quic.poll(mut r.sub_io.driver.q, mut wire, mut out, now)
     let mut sent = 0u64
     for o in out {
         if let Transmit(to: to, at: at, len: len, ..) = o {

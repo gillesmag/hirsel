@@ -78,8 +78,10 @@ pub fn read(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qui
     if !w.conns[i].sessions[k].streams[j].recv || w.conns[i].sessions[k].streams[j].discarded {
         return Error(State)
     }
+    let before = list.len(into)
     match quic.read(mut e, w.conns[i].handle, stream, mut into) {
-        Ok((n, fin)) => {
+        Ok(fin) => {
+            let n = list.len(into) - before
             consume_bytes(mut w, mut e, i, k, j, n)
             if fin {
                 finish_recv(mut w, mut e, i, k, j, stream)

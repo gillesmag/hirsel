@@ -78,20 +78,11 @@ fn packet_permission(kind: PacketKind) -> u8 {
 }
 
 /// Read one frame with absolute offsets into input. A refusal leaves the reader at the
-/// offending frame. Discard the packet on error.
-pub fn next_frame(input: Bytes, mut reader: FrameReader) -> Result[Option[Frame], CodecError] {
-    let mut ranges: List[AckRange] = list.new()
-    match next_frame_into(input, mut reader, mut ranges)? {
-        Some(Ack(a)) => Ok(Some(Ack(AckFields(delay: a.delay, ranges: take ranges, ecn: a.ecn)))),
-        other => Ok(other),
-    }
-}
-
-/// Like next_frame, reusing `ack_ranges` for ACK frames instead of allocating a list per
-/// frame. For Ack frames, the returned AckFields carries an empty ranges list and the
-/// decoded ranges live in `ack_ranges`.
-pub fn next_frame_into(input: Bytes, mut reader: FrameReader, mut ack_ranges: List[AckRange]) ->
-    Result[Option[Frame], CodecError] {
+/// offending frame and `ack_ranges` at its entry length. Discard the packet on error.
+/// For an Ack frame, the returned AckFields carries an empty ranges list and the decoded
+/// ranges, largest first, are appended to `ack_ranges`.
+pub fn next_frame(mut reader: FrameReader, mut ack_ranges: List[AckRange], input: Bytes) -> Result[
+    Option[Frame], CodecError] {
     if reader.next == reader.end {
         return Ok(None)
     }
@@ -111,6 +102,7 @@ pub fn next_frame_into(input: Bytes, mut reader: FrameReader, mut ack_ranges: Li
     if (t == 0x30 || t == 0x31) && reader.max_datagram_frame == 0 {
         return Error(ProtocolViolation(t))
     }
+    let mark = list.len(ack_ranges)
     match frame_body(input, mut c, t, mut ack_ranges) {
         Ok(frame) => {
             if (t == 0x30 || t == 0x31) && c.at - start > reader.max_datagram_frame {
@@ -119,8 +111,13 @@ pub fn next_frame_into(input: Bytes, mut reader: FrameReader, mut ack_ranges: Li
             reader.next = c.at
             Ok(Some(take frame))
         },
-        Error(NoCapacity(e)) => Error(NoCapacity(e)),
-        Error(_) => Error(FrameEncodingError(t)),
+        Error(e) => {
+            list.truncate(mut ack_ranges, mark)
+            match e {
+                NoCapacity(n) => Error(NoCapacity(n)),
+                _ => Error(FrameEncodingError(t)),
+            }
+        },
     }
 }
 
@@ -270,7 +267,6 @@ fn read_ack_into(input: Bytes, mut c: Cursor, has_ecn: bool, mut ranges: List[Ac
     if first > largest || count > (c.end - c.at) / 2 {
         return Error(InvalidValue)
     }
-    list.clear(mut ranges)
     if let Error(e) = list.try_reserve(mut ranges, count + 1) {
         return Error(NoCapacity(e))
     }

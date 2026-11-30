@@ -160,7 +160,7 @@ pub fn read_varint(input: Bytes, mut at: u64, end: u64) -> Option[u64] {
 
 /// RFC 9000 §16, minimal width. n must be below 2^62.
 pub fn write_varint(n: u64, mut out: Bytes) {
-    quic.codec.append_varint(n, mut out)
+    quic.codec.append_varint(mut out, n)
 }
 
 pub fn varint_len(n: u64) -> u64 {

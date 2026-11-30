@@ -238,7 +238,7 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
     sync_rows(mut h, now)
     refill_reads(mut h)
     let mut events: List[quic.Event] = list.new()
-    quic.timeout(mut h.ep, now, mut events)
+    quic.timeout(mut h.ep, mut events, now)
     let next = send_round(mut h, clock, mut socket, now) ?=> |e| Network(e)
     let wake = order.min(next, order.min(until, int.saturating_add(now, 10000000)))
     receive_round(mut h, clock, mut socket, wake, mut events) ?=> |e| Network(e)

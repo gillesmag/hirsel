@@ -208,7 +208,7 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
         fail("cache admitted or refunded an incorrect retained object charge")
     }
     let mut qev: List[quic.Event] = list.new()
-    quic.timeout(mut rig.io.driver.q, 40 * MS_NS, mut qev)
+    quic.timeout(mut rig.io.driver.q, mut qev, 40 * MS_NS)
     rig_settle(mut rig, 40 * MS_NS, true)
     assert_pooled_acked(mut rig.peers[wi])
     let rejected = rig_connect_wt(mut rig, wi, 601 * MS_NS, "https://server/refused")

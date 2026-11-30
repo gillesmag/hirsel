@@ -59,10 +59,11 @@ fn next_headers(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64) -> Result
         if w.conns[i].sessions[k].skip > 0 {
             let mut discarded: Bytes = list.with_capacity(order.min(w.conns[i].sessions[k].skip,
                 list.capacity(w.conns[i].sessions[k].buf)))
-            let (n, fin) = match quic.read(mut e, c, id, mut discarded) {
-                Ok(r) => r,
+            let fin = match quic.read(mut e, c, id, mut discarded) {
+                Ok(fin) => fin,
                 Error(_) => return Error(incomplete),
             }
+            let n = list.len(discarded)
             w.conns[i].sessions[k].skip -= n
             if fin {
                 return Error(incomplete)

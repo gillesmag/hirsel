@@ -279,7 +279,7 @@ fn ring(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doo
 
 pub fn receive(mut b: Bridge, now: u64, from: Addr, ecn: u8, mut data: Bytes, at: u64, len: u64) {
     let mut qev: List[quic.Event] = list.new()
-    quic.receive_datagram(mut b.io.driver.q, now, from, ecn, mut data, at, len, mut qev)
+    quic.receive_datagram(mut b.io.driver.q, mut qev, now, from, ecn, mut data, at, len)
     socket_events(mut b, now, qev)
 }
 
@@ -378,7 +378,7 @@ pub fn stage(mut b: Bridge, now: u64) -> Option[u64] {
         return Some(now)
     }
     let mut qev: List[quic.Event] = list.new()
-    quic.timeout(mut b.io.driver.q, now, mut qev)
+    quic.timeout(mut b.io.driver.q, mut qev, now)
     socket_events(mut b, now, qev)
     admit(mut b)
     let mut web: List[webtransport.Event] = list.new()
@@ -390,7 +390,7 @@ pub fn stage(mut b: Bridge, now: u64) -> Option[u64] {
     web_events(mut b, now, web)
     let mq = moq.publisher_poll(mut b.publisher, mut b.io, now)
     list.clear(mut b.send.outputs)
-    let q = quic.poll(mut b.io.driver.q, now, mut b.send.wire, mut b.send.outputs)
+    let q = quic.poll(mut b.io.driver.q, mut b.send.wire, mut b.send.outputs, now)
     for o in b.send.outputs {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: _) = o {
             list.push(mut b.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn))

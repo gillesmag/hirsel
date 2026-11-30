@@ -159,7 +159,8 @@ fn discard_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u6
     let mut scratch: Bytes = list.with_capacity(4096)
     loop {
         match quic.read(mut e, c, id, mut scratch) {
-            Ok((n, fin)) => {
+            Ok(fin) => {
+                let n = list.len(scratch)
                 consume_bytes(mut w, mut e, i, k, j, n)
                 if fin {
                     break

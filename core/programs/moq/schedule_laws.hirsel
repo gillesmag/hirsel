@@ -50,7 +50,7 @@ fn drain_in_order(mut server: Peer, mut client: Peer, mut now: u64) -> Bytes {
     for _ in 0u64 .. 500 {
         list.clear(mut wire)
         list.clear(mut packets)
-        let _ = quic.poll(mut server.io.driver.q, now, mut wire, mut packets)
+        let _ = quic.poll(mut server.io.driver.q, mut wire, mut packets, now)
         let mut sent = 0u64
         for output in packets {
             if let Transmit(..) = output {
@@ -61,8 +61,8 @@ fn drain_in_order(mut server: Peer, mut client: Peer, mut now: u64) -> Bytes {
         for output in packets {
             if let Transmit(at: at, len: len, ..) = output {
                 let mut qev: List[quic.Event] = list.new()
-                quic.receive_datagram(mut client.io.driver.q, now, MOQ_SERVER_ADDR, 0, mut wire, at,
-                    len, mut qev)
+                quic.receive_datagram(mut client.io.driver.q, mut qev, now, MOQ_SERVER_ADDR, 0,
+                    mut wire, at, len)
                 if let Some(mut cs) = client.sess {
                     let mut tevs: List[moq.AddressedEvent] = list.new()
                     moq.native_events(mut client.io.driver, qev, mut tevs)
@@ -85,7 +85,7 @@ fn drain_in_order(mut server: Peer, mut client: Peer, mut now: u64) -> Bytes {
             now += 10 * MS_NS
             list.clear(mut wire)
             list.clear(mut packets)
-            let _ = quic.poll(mut server.io.driver.q, now, mut wire, mut packets)
+            let _ = quic.poll(mut server.io.driver.q, mut wire, mut packets, now)
             let mut more = false
             for output in packets {
                 if let Transmit(..) = output {
@@ -452,7 +452,7 @@ fn subscribed_with_send_budget(send_bytes: u64, lim: moq.Limits) -> (Peer, Peer,
     accept_all_subscribes(mut server)
     settle_pair(mut client, mut server, 12)
     let mut ack: List[quic.Event] = list.new()
-    quic.timeout(mut client.io.driver.q, 30 * MS_NS, mut ack)
+    quic.timeout(mut client.io.driver.q, mut ack, 30 * MS_NS)
     settle_pair(mut client, mut server, 30 * MS_NS)
     (take client, take server, take tr)
 }

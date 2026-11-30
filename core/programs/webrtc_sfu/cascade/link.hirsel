@@ -589,11 +589,11 @@ pub fn stage_links(mut hub: LinkHub, now: u64, mut out: List[LinkEvent]) -> Opti
     }
     let mut raw = replace(mut hub.quic_events, list.new())
     list.clear(mut raw)
-    quic.timeout(mut hub.ep, now, mut raw)
+    quic.timeout(mut hub.ep, mut raw, now)
     process_events(mut hub, take raw, mut out)
     list.clear(mut hub.send.outputs)
     list.clear(mut hub.send.wire)
-    let wake = quic.poll(mut hub.ep, now, mut hub.send.wire, mut hub.send.outputs)
+    let wake = quic.poll(mut hub.ep, mut hub.send.wire, mut hub.send.outputs, now)
     for o in hub.send.outputs {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: _) = o {
             list.push(mut hub.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn))
@@ -649,7 +649,7 @@ pub fn receive_datagram(mut hub: LinkHub, now: u64, from: Addr, ecn: u8, mut dat
     len: u64, mut out: List[LinkEvent]) {
     let mut raw = replace(mut hub.quic_events, list.new())
     list.clear(mut raw)
-    quic.receive_datagram(mut hub.ep, now, from, ecn, mut data, at, len, mut raw)
+    quic.receive_datagram(mut hub.ep, mut raw, now, from, ecn, mut data, at, len)
     process_events(mut hub, take raw, mut out)
 }
 
@@ -661,7 +661,7 @@ pub fn drive_links(mut hub: LinkHub, clock: Clock, mut sock: UdpSocket, until: u
     }
     let mut raw = replace(mut hub.quic_events, list.new())
     list.clear(mut raw)
-    let res = quic.drive(mut hub.ep, clock, mut sock, until, mut raw)
+    let res = quic.drive(mut hub.ep, clock, mut sock, mut raw, until)
     process_events(mut hub, take raw, mut out)
     res
 }

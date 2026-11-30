@@ -121,7 +121,7 @@ fn deliver(mut from: Side, mut to: Side, from_addr: Addr, to_addr: Addr, now: u6
     mut packets: List[quic.Output]) -> u64 {
     list.clear(mut wire)
     list.clear(mut packets)
-    let _ = quic.poll(mut from.q, now, mut wire, mut packets)
+    let _ = quic.poll(mut from.q, mut wire, mut packets, now)
     let mut count = 0u64
     for output in packets {
         if let Transmit(..) = output {
@@ -133,7 +133,7 @@ fn deliver(mut from: Side, mut to: Side, from_addr: Addr, to_addr: Addr, now: u6
     for output in packets {
         if let Transmit(to: dest, at: at, len: len, ..) = output {
             if dest == to_addr {
-                quic.receive_datagram(mut to.q, now, from_addr, 0, mut wire, at, len, mut events)
+                quic.receive_datagram(mut to.q, mut events, now, from_addr, 0, mut wire, at, len)
             }
         }
     }

@@ -384,6 +384,6 @@ pub fn shutdown(mut h: HostLinks, mut socket: UdpSocket, clock: Clock) -> Result
         forget(mut h, i)
     }
     let mut events: List[quic.Event] = list.new()
-    quic.drive(mut h.ep, clock, mut socket, host.mono_ns(clock), mut events) ?=> |e| Network(e)
+    quic.drive(mut h.ep, clock, mut socket, mut events, host.mono_ns(clock)) ?=> |e| Network(e)
     Ok(())
 }

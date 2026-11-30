@@ -822,14 +822,14 @@ fn cascade_push_v(mut src: std.prop.Source, rem: u64, mut out: Bytes) {
         0 => list.push(mut out, 0u8),
         1 => list.append(mut out, b"\xff\xff\xff\xff\xff\xff\xff\xff"),
         2 => {
-            let _ = quic.codec.write_varint(order.min(rem + 1, quic.codec.MAX_VARINT), mut out)
+            let _ = quic.codec.write_varint(mut out, order.min(rem + 1, quic.codec.MAX_VARINT))
         },
         3 => {
-            let _ = quic.codec.write_varint(order.min(rem, quic.codec.MAX_VARINT), mut out)
+            let _ = quic.codec.write_varint(mut out, order.min(rem, quic.codec.MAX_VARINT))
         },
         4 => list.append(mut out, b"\x40\x01"),
         _ => {
-            let _ = quic.codec.write_varint(std.prop.below(mut src, 64), mut out)
+            let _ = quic.codec.write_varint(mut out, std.prop.below(mut src, 64))
         },
     }
 }
@@ -850,7 +850,7 @@ fn cascade_wire_gen() -> std.prop.Gen[Bytes] {
             }
             let extra = std.prop.draw(mut src, std.prop.bytes_of(0, 24))
             list.append(mut body, extra)
-            let _ = quic.codec.write_varint(tag, mut out)
+            let _ = quic.codec.write_varint(mut out, tag)
             let blen = list.len(body)
             let wire_len = match std.prop.below(mut src, 5) {
                 0 => blen + 1,
@@ -858,7 +858,7 @@ fn cascade_wire_gen() -> std.prop.Gen[Bytes] {
                 2 => cascade.MAX_FRAME_LEN + 1,
                 _ => blen,
             }
-            let _ = quic.codec.write_varint(wire_len, mut out)
+            let _ = quic.codec.write_varint(mut out, wire_len)
             list.append(mut out, body)
         }
         take out

@@ -86,21 +86,21 @@ fn datagram_path_settings() -> Result[(), ()] {
     let mut out: Bytes = list.with_capacity(1200)
     let mut tx: List[quic.Output] = list.with_capacity(4)
     let at = 100000000u64
-    let _ = quic.poll(mut client, at, mut out, mut tx)
+    let _ = quic.poll(mut client, mut out, mut tx, at)
     if out == b"" {
         fail("the first poll should stage the new datagram")
     }
     quic.committed(mut client, at, 0)
     list.clear(mut out)
     list.clear(mut tx)
-    let _ = quic.poll(mut client, at + 5000000, mut out, mut tx)
+    let _ = quic.poll(mut client, mut out, mut tx, at + 5000000)
     if out == b"" || quic.connection_datagrams_late(client, id) != 0 {
         fail("the original deadline still permits sending through five milliseconds")
     }
     quic.committed(mut client, at + 5000000, 0)
     list.clear(mut out)
     list.clear(mut tx)
-    let _ = quic.poll(mut client, at + 5000001, mut out, mut tx)
+    let _ = quic.poll(mut client, mut out, mut tx, at + 5000001)
     if out != b"" || quic.connection_datagrams_late(client, id) != 1 {
         fail("the uncommitted datagram must expire one nanosecond past its deadline")
     }
@@ -154,7 +154,7 @@ fn datagram_client(take plan: DatagramEnd) -> DatagramSender waits {
                 quic.close(mut e, c, 0, b"")
             }
         }
-        result.unwrap(quic.drive(mut e, clock, mut socket, DATAGRAM_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, DATAGRAM_END))
         if let Some(c) = conn {
             let (_, _, flight, window) = quic.datagram_counts(e, c)
             trace.peak_flight = order.max(trace.peak_flight, flight)
@@ -194,7 +194,7 @@ fn datagram_server(take plan: DatagramEnd) -> DatagramReceiver waits {
     let mut events: List[quic.Event] = list.new()
     let mut done = false
     while !done && host.mono_ns(clock) < DATAGRAM_END {
-        result.unwrap(quic.drive(mut e, clock, mut socket, DATAGRAM_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, DATAGRAM_END))
         for event in events {
             match event {
                 Datagram(_, data) => {
@@ -332,8 +332,8 @@ fn mtu_client(take plan: DatagramEnd) -> MtuSender waits {
                 }
             }
         }
-        result.unwrap(quic.drive(mut e, clock, mut socket, order.min(host.mono_ns(clock) + 50 * MS,
-            MTU_END), mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, order.min(host.mono_ns(
+            clock) + 50 * MS, MTU_END)))
         for event in events {
             if let Connected(c: h, ..) = event {
                 conn = Some(h)
@@ -353,7 +353,7 @@ fn mtu_server(take plan: DatagramEnd) -> u64 waits {
     let mut whole = 0u64
     let mut events: List[quic.Event] = list.new()
     while host.mono_ns(clock) < MTU_END {
-        result.unwrap(quic.drive(mut e, clock, mut socket, MTU_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, MTU_END))
         for event in events {
             if let Datagram(_, data) = event {
                 if quic.payload_len(data) == MTU_PAYLOAD {
@@ -436,7 +436,7 @@ fn raise_send(mut e: quic.Endpoint, now: u64, to_server: bool, path_mtu: u64, mu
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * RAISE_MTU_CEILING)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        wake = quic.poll(mut e, now, mut out, mut outputs)
+        wake = quic.poll(mut e, mut out, mut outputs, now)
         let mut count = 0u64
         for o in outputs {
             if let Transmit(at: at, len: len, ..) = o {
@@ -488,19 +488,19 @@ fn raise_run(mut client: quic.Endpoint, mut server: quic.Endpoint, mut now: u64,
                 let mut wire: Bytes = clone(d.data)
                 let len = list.len(wire)
                 if d.to_server {
-                    quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, 0, len,
-                        mut at_server)
+                    quic.receive_datagram(mut server, mut at_server, now, CLIENT_ADDR, 0, mut wire,
+                        0, len)
                 } else {
-                    quic.receive_datagram(mut client, now, SERVER_ADDR, 0, mut wire, 0, len,
-                        mut at_client)
+                    quic.receive_datagram(mut client, mut at_client, now, SERVER_ADDR, 0, mut wire,
+                        0, len)
                 }
             } else {
                 list.push(mut later, clone(d))
             }
         }
         path = take later
-        quic.timeout(mut client, now, mut at_client)
-        quic.timeout(mut server, now, mut at_server)
+        quic.timeout(mut client, mut at_client, now)
+        quic.timeout(mut server, mut at_server, now)
         for event in at_server {
             match event {
                 Datagram(_, data) => {
@@ -771,7 +771,7 @@ fn poll_commit(mut e: quic.Endpoint, now: u64, commit: u64, mut wire: Bytes, mut
     quic.Output]) -> u64 {
     list.clear(mut wire)
     list.clear(mut packets)
-    let _ = quic.poll(mut e, now, mut wire, mut packets)
+    let _ = quic.poll(mut e, mut wire, mut packets, now)
     let mut count = 0u64
     for output in packets {
         if let Transmit(..) = output {
@@ -846,8 +846,8 @@ fn datagram_bytes_exact_through_commit_abandon_drop_and_retry() -> Result[(), ()
     for output in packets {
         if let Transmit(at: at, len: len, ..) = output {
             if delivered < 2 {
-                quic.receive_datagram(mut server, 2, CLIENT_ADDR, 0, mut wire, at, len,
-                    mut at_server)
+                quic.receive_datagram(mut server, mut at_server, 2, CLIENT_ADDR, 0, mut wire, at,
+                    len)
                 delivered += 1
             }
         }
@@ -857,7 +857,7 @@ fn datagram_bytes_exact_through_commit_abandon_drop_and_retry() -> Result[(), ()
     // one smoothed RTT is dropped as late (QUIC-7).
     settle(mut client, mut server, 2, mut at_server, mut at_client)
     let mut got: Bytes = list.with_capacity(4096)
-    let (_, fin) = result.unwrap(quic.read(mut server, s, id, mut got))
+    let fin = result.unwrap(quic.read(mut server, s, id, mut got))
     if got != body || !fin {
         fail("the higher-priority stream did not arrive whole")
     }

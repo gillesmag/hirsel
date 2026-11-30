@@ -96,7 +96,7 @@ fn put_uint(mut out: Bytes, n: u64, size: u64) {
     }
 }
 
-pub fn write_varint(n: u64, mut out: Bytes) -> Result[(), CodecError] {
+pub fn write_varint(mut out: Bytes, n: u64) -> Result[(), CodecError] {
     if n > MAX_VARINT {
         return Error(VarintOverflow)
     }
@@ -107,7 +107,7 @@ pub fn write_varint(n: u64, mut out: Bytes) -> Result[(), CodecError] {
 }
 
 /// Append a minimal varint, raising on overflow or allocation failure.
-pub fn append_varint(n: u64, mut out: Bytes) {
+pub fn append_varint(mut out: Bytes, n: u64) {
     if n > MAX_VARINT {
         fail("varint above 2^62 - 1")
     }

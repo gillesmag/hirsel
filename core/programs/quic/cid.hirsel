@@ -97,7 +97,7 @@ fn top_up_cids(mut e: Endpoint, slot: u64, require_confirmed: bool) {
         let id = next_local_id(e.issuer, e.config.member)
         let token = reset_token(e.config.reset_key, id)
         let mut encoded: Bytes = list.with_capacity(47)
-        if let Error(_) = codec.write_new_cid(seq, 0, id, token, mut encoded) {
+        if let Error(_) = codec.write_new_cid(mut encoded, seq, 0, id, token) {
             return
         }
         let mut frame: Inline[u8, 47] =[0; 47]

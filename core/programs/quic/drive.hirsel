@@ -13,10 +13,10 @@ const DRIVE_SLOT: u64 = 1280
 /// endpoint's next deadline or `until`, the batch to receive_batch. A truncated
 /// UdpPacket is dropped and counted. Polling first means data written between calls
 /// leaves on the next call, not after a receive wait.
-pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut events: List[
-    Event]) -> Result[(), NetError] waits {
+pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, mut events: List[Event],
+    until: u64) -> Result[(), NetError] waits {
     let now = host.mono_ns(clock)
-    timeout(mut e, now, mut events)
+    timeout(mut e, mut events, now)
     let mut out = replace(mut e.drive_out, b"")
     let send_room = DRIVE_BATCH * int.widen(e.config.max_mtu)
     if list.capacity(out) < send_room {
@@ -33,7 +33,7 @@ pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut
         udp = list.with_capacity(DRIVE_BATCH)
     }
     list.clear(mut udp)
-    let _ = poll(mut e, now, mut out, mut tx)
+    let _ = poll(mut e, mut out, mut tx, now)
     let mut wait = now
     for o in tx {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: send_at) = o {

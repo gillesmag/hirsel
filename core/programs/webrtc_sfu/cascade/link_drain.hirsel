@@ -11,8 +11,8 @@ fn fill_rx(mut ep: quic.Endpoint, h: quic.ConnectionHandle, s: quic.StreamId, mu
         }
         list.clear(mut tmp)
         match quic.read(mut ep, h, s, mut tmp) {
-            Ok((n, _)) => {
-                if n == 0 {
+            Ok(_) => {
+                if list.len(tmp) == 0 {
                     return false
                 }
                 list.append(mut dst, tmp)

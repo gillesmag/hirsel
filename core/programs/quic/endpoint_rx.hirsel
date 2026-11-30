@@ -32,7 +32,7 @@ fn negotiation(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byt
             let mut response: Bytes = list.with_capacity(7 + list.len(dest) + list.len(source) + 4)
             let mut versions: List[u32] = list.with_capacity(1)
             list.push(mut versions, 1)
-            if let Ok(()) = codec.write_negotiation(dest, source, versions, mut response) {
+            if let Ok(()) = codec.write_negotiation(mut response, dest, source, versions) {
                 list.push(mut e.stateless, Stateless(peer: from, wire: take response))
             }
         } else {
@@ -335,8 +335,8 @@ fn dispatch(mut e: Endpoint, now: u64, from: Addr, ecn: u8, datagram_len: u64, m
 
 /// The caller lends a receive buffer. Header protection is removed only in the
 /// addressed packet, and AEAD reads exactly that packet even in a coalesced datagram.
-pub fn receive_datagram(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at: u64,
-    len: u64, mut events: List[Event]) {
+pub fn receive_datagram(mut e: Endpoint, mut events: List[Event], now: u64, from: Addr, ecn: u8,
+    mut buf: Bytes, at: u64, len: u64) {
     e.datagram_room = datagram_room(e, events)
     receive_in(mut e, now, from, ecn, mut buf, at, len, mut events)
 }

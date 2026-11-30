@@ -8,8 +8,9 @@ fn native_open(mut q: quic.Endpoint, c: quic.ConnectionHandle, bidi: bool) -> Re
 
 fn native_read(mut q: quic.Endpoint, c: quic.ConnectionHandle, stream: LinkStream,
     mut into: Bytes) -> Result[(u64, bool), LinkReadError] {
+    let before = list.len(into)
     match quic.read(mut q, c, transport_stream(stream), mut into) {
-        Ok(v) => Ok(v),
+        Ok(fin) => Ok((list.len(into) - before, fin)),
         Error(StreamReset(code)) => Error(StreamReset(code)),
         Error(e) => Error(Refused(Quic(e))),
     }

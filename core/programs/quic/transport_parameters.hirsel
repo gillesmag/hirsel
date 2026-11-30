@@ -197,7 +197,7 @@ pub fn read_parameters(data: Bytes, of: schedule.Side, ids: PeerConnectionIds) -
 }
 
 fn put_parameter_varint(mut out: Bytes, n: u64) -> Result[(), Error] {
-    match codec.write_varint(n, mut out) {
+    match codec.write_varint(mut out, n) {
         Ok(()) => Ok(()),
         Error(_) => Error(LocalFailure),
     }

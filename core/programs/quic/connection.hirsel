@@ -464,8 +464,9 @@ fn recovery_due(mut c: Connection, now: u64, mut events: List[Event]) -> bool {
         return false
     }
     let mut lost = replace(mut c.ack_lost, list.new())
+    list.clear(mut lost)
     let mut queued = false
-    match recovery.on_timeout_into(mut c.recovery, now, mut lost) {
+    match recovery.on_timeout(mut c.recovery, mut lost, now) {
         TimeoutLost(index) => {
             let empty: List[u64] = list.new()
             settle(mut c, now, index, empty, lost, mut events)

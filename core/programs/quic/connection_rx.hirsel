@@ -106,8 +106,10 @@ fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Fra
             if let Application = level {
                 note_phase_ack(mut c.keys, ack_ranges)
             }
-            recovery.on_ack_into(mut c.recovery, now, index, ack_ranges, ack_delay_ns(c, a.delay),
-                a.ecn, mut acked, mut lost)
+            list.clear(mut acked)
+            list.clear(mut lost)
+            recovery.on_ack(mut c.recovery, mut acked, mut lost, now, index, ack_ranges,
+                ack_delay_ns(c, a.delay), a.ecn)
             settle(mut c, now, index, acked, lost, mut events)
             if let Application = level {
                 if let Client = c.side {
@@ -207,7 +209,8 @@ fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input:
     let initial_at = c.initial.crypto_in.at
     c.probing_only = true
     while true {
-        let f = match codec.next_frame_into(input, mut r, mut ack_ranges) {
+        list.clear(mut ack_ranges)
+        let f = match codec.next_frame(mut r, mut ack_ranges, input) {
             Ok(Some(f)) => f,
             Ok(None) => break,
             Error(e) => return Error(codec_failure(e)),

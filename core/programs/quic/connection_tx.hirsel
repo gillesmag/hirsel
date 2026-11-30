@@ -58,11 +58,12 @@ fn tx_space(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, serve
         if s.next > MAX_NUMBER || list.capacity(out) - start < limit {
             return None
         }
-        let Ok(body) = begin_packet(kind, dest, source, s.token, s.key_phase, s.next, 0,
-            mut out) else {
+        let Ok(()) = begin_packet(mut out, kind, dest, source, s.token, s.key_phase, s.next,
+            0) else {
             list.truncate(mut out, start)
             return None
         }
+        let body = list.len(out)
         let room = gate_room(st, now)
         filled = fill_packet(mut s, mut st, fill, room != 0, is_confirmed, server, kind, done,
             closing, limit, now, send, probe, cap, body, mut out, mut staged_frames)
@@ -166,7 +167,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
         } else {
             TransportClose(code: f.code, frame_type: f.frame, reason: reason)
         }
-        if let Error(_) = codec.write_frame(frame, f.reason, mut buf) {
+        if let Error(_) = codec.write_frame(mut buf, frame, f.reason) {
             return None
         }
         closed = true
@@ -192,8 +193,8 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
             }
             let mut count = list.len(s.received)
             while count > 0 {
-                if let Ok(()) = codec.write_ack_ranges(delay, list.slice(s.received, 0, count), ecn,
-                    end - list.len(buf), mut buf) {
+                if let Ok(()) = codec.write_ack_ranges(mut buf, delay, list.slice(s.received, 0,
+                    count), ecn, end - list.len(buf)) {
                     ack = true
                     break
                 }
@@ -207,7 +208,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
         }
         if (send || probe) && can_elicit {
             if done && list.len(buf) < end {
-                if let Ok(()) = codec.write_frame(HandshakeDone, b"", mut buf) {
+                if let Ok(()) = codec.write_frame(mut buf, HandshakeDone, b"") {
                     done_sent = true
                     eliciting = true
                 }
@@ -217,7 +218,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
                 let r = s.resend[0]
                 let len = order.min(r.end - r.at, room)
                 let frame: codec.Frame = Crypto(offset: r.at, data: codec.Span(at: r.at, len: len))
-                if let Ok(()) = codec.write_frame(frame, s.crypto_out, mut buf) {
+                if let Ok(()) = codec.write_frame(mut buf, frame, s.crypto_out) {
                     crypto_at = r.at
                     crypto_end = r.at + len
                     resent = true
@@ -227,7 +228,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
                 let len = order.min(list.len(s.crypto_out) - s.crypto_committed, room)
                 let frame: codec.Frame = Crypto(offset: s.crypto_committed, data: codec.Span(
                     at: s.crypto_committed, len: len))
-                if let Ok(()) = codec.write_frame(frame, s.crypto_out, mut buf) {
+                if let Ok(()) = codec.write_frame(mut buf, frame, s.crypto_out) {
                     crypto_end += len
                     eliciting = true
                 }
@@ -241,7 +242,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirm
                 eliciting = eliciting || list.len(staged_frames) > frame_start
             }
             if probe && !eliciting && list.len(buf) < end {
-                if let Ok(()) = codec.write_frame(Ping, b"", mut buf) {
+                if let Ok(()) = codec.write_frame(mut buf, Ping, b"") {
                     eliciting = true
                 }
             }

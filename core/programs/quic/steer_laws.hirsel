@@ -84,7 +84,7 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
                 let _ = result.unwrap(quic.write(mut e, c, id, b"", true))
                 fin_sent = true
             }
-            let (_, fin) = result.unwrap(quic.read(mut e, c, id, mut echo))
+            let fin = result.unwrap(quic.read(mut e, c, id, mut echo))
             if !rotated && list.len(echo) >= STEER_BYTES / 2 {
                 rotated = true
                 trace.before = quic.peer_cid(e, c)
@@ -98,7 +98,7 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
                 quic.close(mut e, c, 0, b"")
             }
         }
-        result.unwrap(quic.drive(mut e, clock, mut socket, STEER_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, STEER_END))
         if trace.done {
             break
         }
@@ -136,9 +136,9 @@ fn steer_server(take plan: SteerEnd) -> SteerServer waits {
             let c = echoes[i].c
             let s = echoes[i].s
             let mut buf: Bytes = list.with_capacity(64 * KIB)
-            let (_, fin) = match quic.read(mut e, c, s, mut buf) {
+            let fin = match quic.read(mut e, c, s, mut buf) {
                 Ok(got) => got,
-                Error(_) => (0, false),
+                Error(_) => false,
             }
             if !echoes[i].named && list.len(buf) > 0 {
                 echoes[i].named = true
@@ -158,7 +158,7 @@ fn steer_server(take plan: SteerEnd) -> SteerServer waits {
                 }
             }
         }
-        result.unwrap(quic.drive(mut e, clock, mut socket, STEER_END, mut events))
+        result.unwrap(quic.drive(mut e, clock, mut socket, mut events, STEER_END))
         for i in 0u64 .. list.len(echoes) {
             if let Some((at, _, _, _, _)) = quic.path_state(e, echoes[i].c) {
                 match echoes[i].peer {

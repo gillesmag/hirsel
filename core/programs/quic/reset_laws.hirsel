@@ -2,7 +2,7 @@
 fn drain(mut e: quic.Endpoint, now: u64) -> List[Bytes] {
     let mut out: Bytes = list.with_capacity(16 * 1500)
     let mut outputs: List[quic.Output] = list.with_capacity(16)
-    let _ = quic.poll(mut e, now, mut out, mut outputs)
+    let _ = quic.poll(mut e, mut out, mut outputs, now)
     let mut sent: List[Bytes] = list.new()
     for o in outputs {
         if let Transmit(at: at, len: len, ..) = o {
@@ -16,7 +16,7 @@ fn drain(mut e: quic.Endpoint, now: u64) -> List[Bytes] {
 fn deliver(mut e: quic.Endpoint, now: u64, from: Addr, d: Bytes, mut events: List[quic.Event]) {
     let mut wire: Bytes = clone(d)
     let len = list.len(wire)
-    quic.receive_datagram(mut e, now, from, 0, mut wire, 0, len, mut events)
+    quic.receive_datagram(mut e, mut events, now, from, 0, mut wire, 0, len)
 }
 
 /// RFC 9000 §10.3.2: the first 16 bytes of HMAC-SHA256(reset_key, cid), with the key

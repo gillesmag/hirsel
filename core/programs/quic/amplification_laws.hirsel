@@ -46,12 +46,12 @@ fn amp_end(take plan: AmpEnd) -> AmpTrace waits {
         if now >= SIM_END {
             break
         }
-        quic.timeout(mut e, now, mut events)
+        quic.timeout(mut e, mut events, now)
         let mut wake = SIM_END
         for _ in 0u64 .. 64 {
             let mut out: Bytes = list.with_capacity(16 * 1500)
             let mut outputs: List[quic.Output] = list.with_capacity(16)
-            wake = match quic.poll(mut e, now, mut out, mut outputs) {
+            wake = match quic.poll(mut e, mut out, mut outputs, now) {
                 Some(t) => order.min(t, SIM_END),
                 None => SIM_END,
             }
@@ -87,7 +87,7 @@ fn amp_end(take plan: AmpEnd) -> AmpTrace waits {
             let UdpPacket(peer, at: start, len, truncated, ecn) = p
             if !client && !truncated {
                 list.push(mut trace.steps, len)
-                quic.receive_datagram(mut e, at, peer, ecn, mut data, start, len, mut events)
+                quic.receive_datagram(mut e, mut events, at, peer, ecn, mut data, start, len)
             }
         }
     }
@@ -162,7 +162,7 @@ fn udp_padded_initial_ping(dcid: Bytes, scid: Bytes, number: u64) -> Bytes {
     let mask = result.unwrap(schedule.header_mask(keys, Initial, true))
     let mut wire: Bytes = list.with_capacity(1200)
     let n = codec.Number(truncated: number & 0xffffffff, size: 4)
-    result.unwrap(codec.write_long_header(Initial, dcid, scid, b"", n, 1 + 16, mut wire))
+    result.unwrap(codec.write_long_header(mut wire, Initial, dcid, scid, b"", n, 1 + 16))
     let body = list.len(wire)
     list.push(mut wire, 0x01)
     result.unwrap(packet.seal(mut sealer, number, mut wire, 0, body, b""))
@@ -184,7 +184,7 @@ fn drain_sizes(mut e: quic.Endpoint, now: u64) -> List[u64] {
     for _ in 0u64 .. 32 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        let _ = quic.poll(mut e, now, mut out, mut outputs)
+        let _ = quic.poll(mut e, mut out, mut outputs, now)
         let mut count = 0u64
         for o in outputs {
             if let Transmit(len: len, ..) = o {
@@ -215,7 +215,7 @@ fn padded_initial_datagram_credits_full_udp_length() -> Result[(), ()] {
         None, long_idle()))
     let mut out: Bytes = list.with_capacity(4096)
     let mut outputs: List[quic.Output] = list.with_capacity(8)
-    let _ = quic.poll(mut client, 0, mut out, mut outputs)
+    let _ = quic.poll(mut client, mut out, mut outputs, 0)
     let mut initial: Bytes = list.new()
     for o in outputs {
         if let Transmit(at: at, len: len, ..) = o {
@@ -231,7 +231,7 @@ fn padded_initial_datagram_credits_full_udp_length() -> Result[(), ()] {
     let scid: Bytes = clone(list.slice(initial, h.source.at, h.source.at + h.source.len))
     let mut events: List[quic.Event] = list.new()
     let len0 = list.len(initial)
-    quic.receive_datagram(mut server, 10 * MS, CLIENT_ADDR, 0, mut initial, 0, len0, mut events)
+    quic.receive_datagram(mut server, mut events, 10 * MS, CLIENT_ADDR, 0, mut initial, 0, len0)
     let first_sizes = drain_sizes(mut server, 10 * MS)
     let mut first_total = 0u64
     for s in first_sizes {
@@ -246,7 +246,7 @@ fn padded_initial_datagram_credits_full_udp_length() -> Result[(), ()] {
     // Initial (< 1,200 bytes).
     let mut padded = udp_padded_initial_ping(dcid, scid, 1)
     let len1 = list.len(padded)
-    quic.receive_datagram(mut server, 20 * MS, CLIENT_ADDR, 0, mut padded, 0, len1, mut events)
+    quic.receive_datagram(mut server, mut events, 20 * MS, CLIENT_ADDR, 0, mut padded, 0, len1)
     if quic.drop_count(server, MalformedHeader) != 0 {
         fail("trailing zero bytes after an Initial packet were counted as MalformedHeader")
     }

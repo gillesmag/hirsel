@@ -197,7 +197,7 @@ fn send_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byte
         return
     }
     let mut out: Bytes = list.with_capacity(7 + 40 + list.len(token) + 16)
-    if let Error(_) = codec.write_retry_prefix(span(wire, h.source), scid, token, mut out) {
+    if let Error(_) = codec.write_retry_prefix(mut out, span(wire, h.source), scid, token) {
         return
     }
     let mut tag: Bytes = list.with_capacity(16)

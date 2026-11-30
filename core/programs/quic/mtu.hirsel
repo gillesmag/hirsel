@@ -221,7 +221,7 @@ fn stage_mtu_probe(mut staged: List[Staged], mut c: Connection, now: u64, slot: 
         return true
     }
     list.clear(mut c.tx_payload)
-    if let Error(_) = codec.write_frame(Ping, b"", mut c.tx_payload) {
+    if let Error(_) = codec.write_frame(mut c.tx_payload, Ping, b"") {
         return false
     }
     let at = c.application.crypto_committed

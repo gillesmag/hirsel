@@ -191,9 +191,9 @@ pub fn write_shared(mut e: Endpoint, c: ConnectionHandle, s: StreamId, take data
     out
 }
 
-/// Copy contiguous bytes into into's spare capacity. After a reset, bytes below the
-/// reliable size still arrive and then the read reports StreamReset.
-fn read_in(mut st: Streams, id: u64, mut into: Bytes) -> Result[(u64, bool), QuicError] {
+/// Append contiguous bytes to out, up to its spare capacity. After a reset, bytes below the
+/// reliable size still arrive and then the read reports StreamReset with out untouched.
+fn read_in(mut st: Streams, id: u64, mut out: Bytes) -> Result[bool, QuicError] {
     let Some(i) = find(st, id) else {
         return Error(UnknownStream)
     }
@@ -206,14 +206,14 @@ fn read_in(mut st: Streams, id: u64, mut into: Bytes) -> Result[(u64, bool), Qui
         if let Some(x) = r.reset {
             end = order.min(end, order.max(x.reliable, r.read))
         }
-        n = order.min(end - r.read, list.capacity(into) - list.len(into))
+        n = order.min(end - r.read, list.capacity(out) - list.len(out))
         let mut at = r.read
         while at < r.read + n {
             let p = (at - r.base) / PAGE
             let within = (at - r.base) % PAGE
             let k = order.min(PAGE - within, r.read + n - at)
             let page: u64 = int.widen(r.pages[p])
-            list.append(mut into, list.slice(st.pool.data, page * PAGE + within, page * PAGE +
+            list.append(mut out, list.slice(st.pool.data, page * PAGE + within, page * PAGE +
                 within + k))
             at += k
         }
@@ -241,18 +241,21 @@ fn read_in(mut st: Streams, id: u64, mut into: Bytes) -> Result[(u64, bool), Qui
     if let Some(code) = reset_code {
         return Error(StreamReset(code))
     }
-    Ok((n, fin))
+    Ok(fin)
 }
 
-pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut into: Bytes) -> Result[(u64,
-    bool), QuicError] {
+/// Appends the stream's contiguous received bytes to out, up to its spare capacity, and
+/// returns whether the stream's final byte has been read. The count read is the growth of
+/// out.
+pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut out: Bytes) -> Result[bool,
+    QuicError] {
     let i = stream_slot(mut e, c)?
     let StreamId(id) = s
-    let mut out: Result[(u64, bool), QuicError] = Error(UnknownConnection)
+    let mut result: Result[bool, QuicError] = Error(UnknownConnection)
     let mut wake = false
     if let Some(mut conn) = e.connections[i] {
-        out = read_in(mut conn.streams, id, mut into)
-        if let Ok(_) = out {
+        result = read_in(mut conn.streams, id, mut out)
+        if let Ok(_) = result {
             wake = conn.streams.max_data_pending || conn.streams.bidi_limit_pending ||
                 conn.streams.uni_limit_pending
             if !wake {
@@ -267,7 +270,7 @@ pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut into: Bytes) 
     if wake {
         enqueue_ready(mut e, i)
     }
-    out
+    result
 }
 
 /// The largest offset received on a stream, read or not (WT-5).

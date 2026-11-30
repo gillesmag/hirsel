@@ -26,12 +26,12 @@ fn pull_varint(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId
             }
         }
         let mut more: Bytes = list.with_capacity(need - have)
-        let (n, fin) = match quic.read(mut e, c, id, mut more) {
-            Ok(r) => r,
+        let fin = match quic.read(mut e, c, id, mut more) {
+            Ok(fin) => fin,
             Error(_) => return Ended,
         }
         list.append(mut buf, more)
-        if n == 0 {
+        if list.len(more) == 0 {
             if fin {
                 return Ended
             }

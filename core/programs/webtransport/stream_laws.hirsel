@@ -283,7 +283,7 @@ fn session_close_resets_its_streams_only() -> Result[(), ()] {
         fail("session b's client stream completes")
     }
     let mut back: Bytes = list.with_capacity(64)
-    let (_, done) = result.unwrap(quic.read(mut client.q, c, sb, mut back))
+    let done = result.unwrap(quic.read(mut client.q, c, sb, mut back))
     // draft-17 §4.3: the signal 0x41 (the varint 40 41), session id 4, then the body.
     let mut want = hex_text("4041 04")
     list.append(mut want, b"done")
@@ -337,7 +337,7 @@ fn send_on(mut side: Side, s: webtransport.SessionHandle, body: Bytes, tag: u64)
 fn stage(mut side: Side, now: u64) {
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut side.q, now, mut wire, mut packets)
+    let _ = quic.poll(mut side.q, mut wire, mut packets, now)
 }
 
 fn only(got: List[Bytes], want: Bytes, take what: String) {
@@ -403,7 +403,7 @@ fn pooled_datagrams_stay_with_their_session() -> Result[(), ()] {
     send_on(mut server, ah, b"late", 0)
     let mut held: Bytes = list.with_capacity(64 * 1200)
     let mut held_packets: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut server.q, 9, mut held, mut held_packets)
+    let _ = quic.poll(mut server.q, mut held, mut held_packets, 9)
     let mut n = 0u64
     for output in held_packets {
         if let Transmit(..) = output {
@@ -435,8 +435,8 @@ fn pooled_datagrams_stay_with_their_session() -> Result[(), ()] {
     for output in held_packets {
         if let Transmit(to: dest, at: at, len: len, ..) = output {
             if dest == CLIENT_ADDR {
-                quic.receive_datagram(mut client.q, 13, SERVER_ADDR, 0, mut held, at, len,
-                    mut events)
+                quic.receive_datagram(mut client.q, mut events, 13, SERVER_ADDR, 0, mut held, at,
+                    len)
             }
         }
     }

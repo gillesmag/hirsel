@@ -19,7 +19,7 @@ const HELD_ROUNDS: u64 = 8
 fn capture_to(mut sender: quic.Endpoint, now: u64) -> List[(Addr, Bytes)] {
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
-    let _ = quic.poll(mut sender, now, mut wire, mut packets)
+    let _ = quic.poll(mut sender, mut wire, mut packets, now)
     let mut out: List[(Addr, Bytes)] = list.new()
     for output in packets {
         if let Transmit(to: to, at: at, len: len, ..) = output {
@@ -70,8 +70,8 @@ fn address_change() {
     let mut held: List[Bytes] = list.new()
     let mut held_rounds = 0u64
     for _ in 0u64 .. 2000 {
-        quic.timeout(mut client, t, mut at_client)
-        quic.timeout(mut server, t, mut at_server)
+        quic.timeout(mut client, mut at_client, t)
+        quic.timeout(mut server, mut at_server, t)
         for (_, d) in capture_to(mut client, t) {
             arrived += list.len(d)
             hand(mut server, t, MOVED_CLIENT, d, mut at_server)
@@ -174,7 +174,7 @@ fn sim_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64) -> u64 waits
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
         let mut outputs: List[quic.Output] = list.with_capacity(16)
-        wake = match quic.poll(mut e, now, mut out, mut outputs) {
+        wake = match quic.poll(mut e, mut out, mut outputs, now) {
             Some(t) => order.min(t, SIM_END),
             None => SIM_END,
         }
@@ -208,7 +208,7 @@ fn sim_receive(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, now: u
     for p in packets {
         let UdpPacket(peer, at: start, len, truncated, ecn) = p
         if !truncated {
-            quic.receive_datagram(mut e, at, peer, ecn, mut data, start, len, mut events)
+            quic.receive_datagram(mut e, mut events, at, peer, ecn, mut data, start, len)
         }
     }
 }
@@ -235,7 +235,7 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
         if now >= SIM_END {
             break
         }
-        quic.timeout(mut e, now, mut events)
+        quic.timeout(mut e, mut events, now)
         if let Some((c, id)) = stream {
             if written < REBIND_BYTES {
                 written += result.unwrap(quic.write(mut e, c, id, list.slice(data, written,
@@ -244,7 +244,7 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
                 let _ = result.unwrap(quic.write(mut e, c, id, b"", true))
                 fin_sent = true
             }
-            let (_, fin) = result.unwrap(quic.read(mut e, c, id, mut echo))
+            let fin = result.unwrap(quic.read(mut e, c, id, mut echo))
             if fin && !done {
                 done = true
                 quic.close(mut e, c, 0, b"")
@@ -292,13 +292,13 @@ fn rebind_server(take plan: RebindEnd) -> RebindServer waits {
         if now >= SIM_END || trace.closed {
             break
         }
-        quic.timeout(mut e, now, mut events)
+        quic.timeout(mut e, mut events, now)
         if closes(events) {
             break
         }
         if let (Some(c), Some(id)) = (conn, stream) {
             let mut buf: Bytes = list.with_capacity(64 * KIB)
-            let (_, fin) = result.unwrap(quic.read(mut e, c, id, mut buf))
+            let fin = result.unwrap(quic.read(mut e, c, id, mut buf))
             list.append(mut pending, buf)
             got_fin = got_fin || fin
             if list.len(pending) > 0 {

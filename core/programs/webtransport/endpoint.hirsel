@@ -798,11 +798,12 @@ fn read_more(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, 
         if list.len(buf) >= list.capacity(buf) {
             return Ok(false)
         }
-        let (n, fin) = quic.read(mut e, c, id, mut buf)?
+        let before = list.len(buf)
+        let fin = quic.read(mut e, c, id, mut buf)?
         if fin {
             return Ok(true)
         }
-        if n == 0 {
+        if list.len(buf) == before {
             return Ok(false)
         }
     }

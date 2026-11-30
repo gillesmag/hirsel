@@ -188,12 +188,12 @@ fn write_frame_from(mut s: Send, id: u64, room: u64, available: u64, turn: u64, 
     if fin {
         t = t | 0x01
     }
-    let _ = codec.write_varint(t, mut payload)
-    let _ = codec.write_varint(id, mut payload)
+    let _ = codec.write_varint(mut payload, t)
+    let _ = codec.write_varint(mut payload, id)
     if offset != 0 {
-        let _ = codec.write_varint(offset, mut payload)
+        let _ = codec.write_varint(mut payload, offset)
     }
-    let _ = codec.write_varint(len, mut payload)
+    let _ = codec.write_varint(mut payload, len)
     copy_stream(s, offset, len, mut payload)
     if retransmit {
         s.resend[0].start += len
@@ -219,7 +219,7 @@ fn control(f: codec.Frame, record: SentFrame, cap: u64, mut payload: Bytes, mut 
     if cap - list.len(payload) < CONTROL_MAX {
         return false
     }
-    if let Error(_) = codec.write_frame(f, b"", mut payload) {
+    if let Error(_) = codec.write_frame(mut payload, f, b"") {
         return false
     }
     list.push(mut frames, record)

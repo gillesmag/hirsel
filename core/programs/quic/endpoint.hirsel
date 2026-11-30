@@ -613,7 +613,7 @@ fn release_connection(mut e: Endpoint, slot: u64, take c: Connection) {
     e.live -= 1
 }
 
-pub fn timeout(mut e: Endpoint, now: u64, mut events: List[Event]) {
+pub fn timeout(mut e: Endpoint, mut events: List[Event], now: u64) {
     if list.len(e.limit_hit_slots) > 0 {
         let mut hits = replace(mut e.limit_hit_slots, list.new())
         for slot in hits {

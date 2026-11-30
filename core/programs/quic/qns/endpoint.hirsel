@@ -141,12 +141,12 @@ fn read_all(mut e: quic.Endpoint, c: quic.ConnectionHandle, s: quic.StreamId, mu
     mut into: Bytes) -> Result[bool, quic.QuicError] {
     while true {
         list.clear(mut buf)
-        let (n, fin) = quic.read(mut e, c, s, mut buf)?
+        let fin = quic.read(mut e, c, s, mut buf)?
         list.append(mut into, buf)
         if fin {
             return Ok(true)
         }
-        if n == 0 {
+        if list.len(buf) == 0 {
             return Ok(false)
         }
     }
@@ -222,8 +222,8 @@ fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testca
     let mut events: List[quic.Event] = list.new()
     let mut buf: Bytes = list.with_capacity(CHUNK)
     while true {
-        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND,
-            mut events) {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
             say(out, "udp error")
         }
         for event in events {
@@ -304,8 +304,8 @@ fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout,
     let mut events: List[quic.Event] = list.new()
     let mut buf: Bytes = list.with_capacity(CHUNK)
     while left > 0 {
-        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND,
-            mut events) {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
             say(out, "udp error")
         }
         for event in events {
@@ -362,7 +362,7 @@ fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout,
     }
     quic.close(mut e, c, 0, b"")
     // Send the CONNECTION_CLOSE before the next connection or the exit.
-    let _ = quic.drive(mut e, clock, mut socket, host.mono_ns(clock), mut events)
+    let _ = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock))
     Ok(())
 }
 

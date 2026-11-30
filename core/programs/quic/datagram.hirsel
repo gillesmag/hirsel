@@ -50,8 +50,8 @@ fn write_datagram(mut st: Streams, k: u64, cap: u64, mut payload: Bytes, mut fra
     if !datagram_payload_fits(cap - list.len(payload), len) {
         return false
     }
-    let _ = codec.write_varint(0x31, mut payload)
-    let _ = codec.write_varint(len, mut payload)
+    let _ = codec.write_varint(mut payload, 0x31)
+    let _ = codec.write_varint(mut payload, len)
     st.payload_copied += framed_append(st.datagrams[k].data, mut payload)
     list.push(mut frames, DatagramSent(st.datagrams[k].seq))
     move_datagram(mut st.datagrams, k, mut st.staged_datagrams)

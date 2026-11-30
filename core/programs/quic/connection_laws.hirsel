@@ -40,7 +40,7 @@ fn pipe(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now:
     mut events: List[quic.Event]) {
     let mut wire: Bytes = list.with_capacity(4096)
     let mut packets: List[quic.Output] = list.with_capacity(4)
-    let _ = quic.poll(mut sender, now, mut wire, mut packets)
+    let _ = quic.poll(mut sender, mut wire, mut packets, now)
     let mut count = 0u64
     for output in packets {
         if let Transmit(..) = output {
@@ -50,7 +50,7 @@ fn pipe(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now:
     quic.committed(mut sender, now, count)
     for output in packets {
         if let Transmit(at: at, len: len, ..) = output {
-            quic.receive_datagram(mut receiver, now, from, 0, mut wire, at, len, mut events)
+            quic.receive_datagram(mut receiver, mut events, now, from, 0, mut wire, at, len)
         }
     }
 }
@@ -94,11 +94,11 @@ fn client_pin_case(take required: List[handshake.Pin], with_identity: bool, expe
             1200 || params.active_cid_limit != 8 {
             fail("pin or peer transport parameters")
         }
-        quic.timeout(mut server, 5000000001, mut at_server)
+        quic.timeout(mut server, mut at_server, 5000000001)
         if list.len(at_server) != 1 {
             fail("idle expired before the negotiated deadline")
         }
-        quic.timeout(mut server, 5000000010, mut at_server)
+        quic.timeout(mut server, mut at_server, 5000000010)
         if list.len(at_server) != 2 {
             fail("idle timeout did not retire the connection")
         }
@@ -279,8 +279,8 @@ fn fixture_initial(dcid: Bytes, scid: Bytes, number: u64, frame: Bytes, total: u
     let mask = result.unwrap(schedule.header_mask(keys, Initial, true))
     let mut wire: Bytes = list.with_capacity(total)
     let fixed = 14 + list.len(dcid) + list.len(scid)
-    result.unwrap(codec.write_long_header(Initial, dcid, scid, b"", codec.Number(truncated: number,
-        size: 4), total - fixed, mut wire))
+    result.unwrap(codec.write_long_header(mut wire, Initial, dcid, scid, b"", codec.Number(
+        truncated: number, size: 4), total - fixed))
     let at = list.len(wire)
     list.append(mut wire, frame)
     list.fill(mut wire, total - 16 - list.len(wire), 0)
@@ -297,7 +297,7 @@ fn stateful_initial_refusal(frame_bytes: Bytes, expected: u64, triggering: u64) 
     let mut server = qs3_server(None)
     let mut wire = fixture_initial(b"12345678", b"abcdefgh", 0, frame_bytes, 1200, Client)
     let mut events: List[quic.Event] = list.new()
-    quic.receive_datagram(mut server, 0, CLIENT_ADDR, 0, mut wire, 0, 1200, mut events)
+    quic.receive_datagram(mut server, mut events, 0, CLIENT_ADDR, 0, mut wire, 0, 1200)
     if list.len(events) == 1 {
         if let Closed(_, Transport(code: code, frame: frame)) = events[0] {
             if code == expected && frame == triggering {
@@ -312,16 +312,16 @@ fn check_silent_drops() {
     let mut server = qs3_server(None)
     let mut events: List[quic.Event] = list.new()
     let mut short = fixture_initial(b"12345678", b"abcdefgh", 0, b"\x01", 1199, Client)
-    quic.receive_datagram(mut server, 0, CLIENT_ADDR, 0, mut short, 0, 1199, mut events)
+    quic.receive_datagram(mut server, mut events, 0, CLIENT_ADDR, 0, mut short, 0, 1199)
     short[4] = 2
-    quic.receive_datagram(mut server, 0, CLIENT_ADDR, 0, mut short, 0, 1199, mut events)
-    quic.receive_datagram(mut server, 0, CLIENT_ADDR, 0, mut short, 0, 20, mut events)
+    quic.receive_datagram(mut server, mut events, 0, CLIENT_ADDR, 0, mut short, 0, 1199)
+    quic.receive_datagram(mut server, mut events, 0, CLIENT_ADDR, 0, mut short, 0, 20)
     let mut forged = fixture_initial(b"12345678", b"abcdefgh", 0, b"\x01", 1200, Client)
     forged[1199] = forged[1199] ^ 1
-    quic.receive_datagram(mut server, 0, CLIENT_ADDR, 0, mut forged, 0, 1200, mut events)
+    quic.receive_datagram(mut server, mut events, 0, CLIENT_ADDR, 0, mut forged, 0, 1200)
     let mut out: Bytes = list.with_capacity(2400)
     let mut tx: List[quic.Output] = list.with_capacity(4)
-    if quic.poll(mut server, 0, mut out, mut tx) != None || list.len(tx) != 0 || list.len(events) !=
+    if quic.poll(mut server, mut out, mut tx, 0) != None || list.len(tx) != 0 || list.len(events) !=
         0 {
         fail("silent drop replied or retained connection state")
     }
@@ -338,10 +338,10 @@ fn check_uncommitted_ack() {
         None, transport_config(None)))
     let mut first: Bytes = list.with_capacity(1200)
     let mut flight: List[quic.Output] = list.with_capacity(2)
-    let _ = quic.poll(mut client, 0, mut first, mut flight)
+    let _ = quic.poll(mut client, mut first, mut flight, 0)
     list.truncate(mut flight, 0)
     let mut second: Bytes = list.with_capacity(1200)
-    let _ = quic.poll(mut client, 0, mut second, mut flight)
+    let _ = quic.poll(mut client, mut second, mut flight, 0)
     quic.committed(mut client, 0, 1)
     let mut at = 0u64
     let header = result.unwrap(codec.read_header(first, mut at, 1200, 0))
@@ -352,8 +352,8 @@ fn check_uncommitted_ack() {
     let mut sealer = result.unwrap(schedule.sealer(mut keys, Initial, 0, 0))
     let mask = result.unwrap(schedule.header_mask(keys, Initial, true))
     let mut reply: Bytes = list.with_capacity(80)
-    result.unwrap(codec.write_long_header(Initial, local, b"peer-cid", b"", codec.Number(
-        truncated: 0, size: 4), 21, mut reply))
+    result.unwrap(codec.write_long_header(mut reply, Initial, local, b"peer-cid", b"", codec.Number(
+        truncated: 0, size: 4), 21))
     let body = list.len(reply)
     // ACK of packet zero alone (RFC 9000 §19.3). Only PN 1 was committed.
     list.append(mut reply, b"\x02\x00\x00\x00\x00")
@@ -365,7 +365,7 @@ fn check_uncommitted_ack() {
     }
     let n = list.len(reply)
     let mut events: List[quic.Event] = list.new()
-    quic.receive_datagram(mut client, 0, SERVER_ADDR, 0, mut reply, 0, n, mut events)
+    quic.receive_datagram(mut client, mut events, 0, SERVER_ADDR, 0, mut reply, 0, n)
     if list.len(events) == 1 {
         if let Closed(_, Transport(code: 0x0a, frame: 2)) = events[0] {
             return
@@ -414,7 +414,7 @@ fn sched_step(mut from: quic.Endpoint, mut to: quic.Endpoint, src: Addr, now: u6
     commit_cap: u64, mut events: List[quic.Event]) -> u64 {
     let mut wire: Bytes = list.with_capacity(batch * 1200)
     let mut tx: List[quic.Output] = list.with_capacity(batch)
-    let _ = quic.poll(mut from, now, mut wire, mut tx)
+    let _ = quic.poll(mut from, mut wire, mut tx, now)
     let mut staged = 0u64
     for o in tx {
         if let Transmit(..) = o {
@@ -429,7 +429,7 @@ fn sched_step(mut from: quic.Endpoint, mut to: quic.Endpoint, src: Addr, now: u6
             break
         }
         if let Transmit(at: at, len: len, ..) = o {
-            quic.receive_datagram(mut to, now, src, 0, mut wire, at, len, mut events)
+            quic.receive_datagram(mut to, mut events, now, src, 0, mut wire, at, len)
             sent += 1
         }
     }
@@ -554,7 +554,7 @@ fn scheduler_fairness_partial_batch_and_slot_reuse() -> Result[(), ()] {
     let _ = sched_step(mut client, mut server, CLIENT_ADDR, now, 8, 8, mut at_server)
     list.clear(mut at_server)
     let v0 = quic.slot_visits(server)
-    quic.timeout(mut server, now, mut at_server)
+    quic.timeout(mut server, mut at_server, now)
     let _ = sched_step(mut server, mut client, SERVER_ADDR, now, 8, 8, mut at_client)
     list.clear(mut at_client)
     let v1 = quic.slot_visits(server)
@@ -573,7 +573,7 @@ fn scheduler_fairness_partial_batch_and_slot_reuse() -> Result[(), ()] {
     let _ = sched_step(mut server, mut client, SERVER_ADDR, keepalive_at, 8, 8, mut at_client)
     list.clear(mut at_client)
     let expire_at = now + 5100000000
-    quic.timeout(mut server, expire_at, mut at_server)
+    quic.timeout(mut server, mut at_server, expire_at)
     let mut idle_closed = 0u64
     for ev in at_server {
         if let Closed(_, Idle) = ev {
@@ -621,7 +621,7 @@ fn scheduler_fairness_partial_batch_and_slot_reuse() -> Result[(), ()] {
         quic.DatagramTag(owner: 0, tag: 0)))
     let mut drop_wire: Bytes = list.with_capacity(2400)
     let mut drop_tx: List[quic.Output] = list.with_capacity(4)
-    let pto_wake = quic.poll(mut server, t_new, mut drop_wire, mut drop_tx)
+    let pto_wake = quic.poll(mut server, mut drop_wire, mut drop_tx, t_new)
     let mut staged = 0u64
     for o in drop_tx {
         if let Transmit(..) = o {
@@ -634,7 +634,7 @@ fn scheduler_fairness_partial_batch_and_slot_reuse() -> Result[(), ()] {
     }
     let _ = pto_wake
     let pto_at = t_new + 2000000000
-    quic.timeout(mut server, pto_at, mut at_server)
+    quic.timeout(mut server, mut at_server, pto_at)
     let probes = sched_step(mut server, mut new_client, SERVER_ADDR, pto_at, 8, 8, mut at_client)
     if probes == 0 {
         fail("indexed PTO timer did not fire for reused-slot connection")

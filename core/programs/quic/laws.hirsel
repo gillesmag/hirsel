@@ -5,7 +5,7 @@ fn varint_vector(wire: Bytes, canonical: Bytes, expected: u64) {
         fail("RFC 9000 varint decode")
     }
     let mut out: Bytes = list.new()
-    result.unwrap(codec.write_varint(expected, mut out))
+    result.unwrap(codec.write_varint(mut out, expected))
     if out != canonical {
         fail("RFC 9000 varint encode")
     }
@@ -40,7 +40,7 @@ fn varint_and_packet_number_vectors() -> Result[(), ()] {
         fail("truncated varint advanced the cursor")
     }
     let mut out = b"a"
-    if let Error(VarintOverflow) = codec.write_varint(0x4000000000000000, mut out) {} else {
+    if let Error(VarintOverflow) = codec.write_varint(mut out, 0x4000000000000000) {} else {
         fail("varint accepted 2^62")
     }
     if out != b"a" {
@@ -120,26 +120,26 @@ fn check_headers() {
         fail("short header consumes the datagram tail")
     }
     let mut out: Bytes = list.new()
-    result.unwrap(codec.write_long_header(Initial, b"\xaa", b"\xbb\xcc", b"\xde\xad", codec.Number(
-        truncated: 0x1234, size: 2), 18, mut out))
+    result.unwrap(codec.write_long_header(mut out, Initial, b"\xaa", b"\xbb\xcc", b"\xde\xad",
+        codec.Number(truncated: 0x1234, size: 2), 18))
     if out != initial {
         fail("Initial encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_long_header(Handshake, b"\xaa", b"", b"", codec.Number(truncated: 7,
-        size: 1), 19, mut out))
+    result.unwrap(codec.write_long_header(mut out, Handshake, b"\xaa", b"", b"", codec.Number(
+        truncated: 7, size: 1), 19))
     if out != handshake {
         fail("Handshake encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_long_header(ZeroRtt, b"", b"", b"", codec.Number(
-        truncated: 0x01020304, size: 4), 16, mut out))
+    result.unwrap(codec.write_long_header(mut out, ZeroRtt, b"", b"", b"", codec.Number(
+        truncated: 0x01020304, size: 4), 16))
     if out != b"\xd3\x00\x00\x00\x01\x00\x00\x14\x01\x02\x03\x04" {
         fail("0-RTT encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_short_header(b"\xaa", true, true, codec.Number(truncated: 0xdead,
-        size: 2), mut out))
+    result.unwrap(codec.write_short_header(mut out, b"\xaa", true, true, codec.Number(
+        truncated: 0xdead, size: 2)))
     if out != short {
         fail("short header encoding")
     }
@@ -165,7 +165,7 @@ fn check_unnumbered() {
         fail("Retry token and integrity tag")
     }
     let mut out: Bytes = list.new()
-    result.unwrap(codec.write_retry_prefix(b"\xaa", b"\xbb", b"tt", mut out))
+    result.unwrap(codec.write_retry_prefix(mut out, b"\xaa", b"\xbb", b"tt"))
     if out != b"\xf0\x00\x00\x00\x01\x01\xaa\x01\xbbtt" {
         fail("Retry prefix encoding")
     }
@@ -179,22 +179,33 @@ fn check_unnumbered() {
     let mut versions: List[u32] = list.new()
     list.push(mut versions, 1)
     list.push(mut versions, 0x6b3343cf)
-    result.unwrap(codec.write_negotiation(b"\xbb", b"\xaa", versions, mut out))
+    result.unwrap(codec.write_negotiation(mut out, b"\xbb", b"\xaa", versions))
     if out != b"\xc0\x00\x00\x00\x00\x01\xbb\x01\xaa\x00\x00\x00\x01\x6b\x33\x43\xcf" {
         fail("Version Negotiation encoding")
     }
 }
 
+/// next_frame with the ACK ranges moved into the returned frame, for whole-frame comparison.
+fn read_frame(mut r: codec.FrameReader, input: Bytes) -> Result[Option[codec.Frame],
+    codec.CodecError] {
+    let mut ranges: List[codec.AckRange] = list.new()
+    match codec.next_frame(mut r, mut ranges, input)? {
+        Some(Ack(a)) => Ok(Some(Ack(codec.AckFields(delay: a.delay, ranges: take ranges,
+            ecn: a.ecn)))),
+        other => Ok(other),
+    }
+}
+
 fn expect_frame(wire: Bytes, expected: codec.Frame) {
     let mut r = result.unwrap(codec.frames(wire, span(0, list.len(wire)), OneRtt, 1200))
-    let Some(take found) = result.unwrap(codec.next_frame(wire, mut r)) else {
+    let Some(take found) = result.unwrap(read_frame(mut r, wire)) else {
         fail("missing frame")
     }
-    if found != expected || result.unwrap(codec.next_frame(wire, mut r)) != None {
+    if found != expected || result.unwrap(read_frame(mut r, wire)) != None {
         fail("decoded frame fields or length")
     }
     let mut out: Bytes = list.new()
-    result.unwrap(codec.write_frame(expected, wire, mut out))
+    result.unwrap(codec.write_frame(mut out, expected, wire))
     if out != wire {
         fail("frame encoding differs from hand-derived bytes")
     }
@@ -255,17 +266,16 @@ fn check_frames() {
     // prefix and trailer of the backing buffer, and explicit LEN leaves a following Ping.
     let group = b"\xff\x10\x40\x25\x31\x00\x01\xff"
     let mut r = result.unwrap(codec.frames(group, span(1, 6), OneRtt, 2))
-    if result.unwrap(codec.next_frame(group, mut r)) != Some(MaxData(37)) || result.unwrap(
-        codec.next_frame(group, mut r)) != Some(Datagram(explicit_len: true, data: span(6, 0))) ||
-        result.unwrap(codec.next_frame(group, mut r)) != Some(Ping) || result.unwrap(
-        codec.next_frame(group, mut r)) != None {
+    if result.unwrap(read_frame(mut r, group)) != Some(MaxData(37)) || result.unwrap(read_frame(
+        mut r, group)) != Some(Datagram(explicit_len: true, data: span(6, 0))) || result.unwrap(
+        read_frame(mut r, group)) != Some(Ping) || result.unwrap(read_frame(mut r, group)) != None {
         fail("legal non-minimal field or coalesced frame boundary")
     }
 }
 
 fn wrong_level(wire: Bytes, kind: codec.PacketKind, t: u64, max_datagram_frame: u64) {
     let mut r = result.unwrap(codec.frames(wire, span(0, list.len(wire)), kind, max_datagram_frame))
-    if let Error(ProtocolViolation(found)) = codec.next_frame(wire, mut r) {
+    if let Error(ProtocolViolation(found)) = read_frame(mut r, wire) {
         if found == t {
             return
         }
@@ -275,7 +285,7 @@ fn wrong_level(wire: Bytes, kind: codec.PacketKind, t: u64, max_datagram_frame: 
 
 fn bad_frame(wire: Bytes, t: u64) {
     let mut r = result.unwrap(codec.frames(wire, span(0, list.len(wire)), OneRtt, 1200))
-    if let Error(FrameEncodingError(found)) = codec.next_frame(wire, mut r) {
+    if let Error(FrameEncodingError(found)) = read_frame(mut r, wire) {
         if found == t {
             return
         }
@@ -353,8 +363,8 @@ fn frame_refusals() -> Result[(), ()] {
         fail("empty authenticated packet")
     }
     let mut out = b"x"
-    if let Error(VarintOverflow) = codec.write_frame(MaxData(0x4000000000000000), b"",
-        mut out) {} else {
+    if let Error(VarintOverflow) = codec.write_frame(mut out, MaxData(0x4000000000000000),
+        b"") {} else {
         fail("unrepresentable frame scalar accepted")
     }
     if out != b"x" {
@@ -370,16 +380,16 @@ fn quic_push_boundary_varint(mut src: std.prop.Source, rem: u64, mut out: Bytes)
         1 => list.append(mut out, b"\xff\xff\xff\xff\xff\xff\xff\xff"),
         2 => {
             let v = order.min(rem + 1, codec.MAX_VARINT)
-            let _ = codec.write_varint(v, mut out)
+            let _ = codec.write_varint(mut out, v)
         },
         3 => {
             let v = order.min(rem, codec.MAX_VARINT)
-            let _ = codec.write_varint(v, mut out)
+            let _ = codec.write_varint(mut out, v)
         },
         4 => list.append(mut out, b"\x40\x00"),
         5 => list.append(mut out, b"\x80\x00\x00\x01"),
         _ => {
-            let _ = codec.write_varint(std.prop.below(mut src, 64), mut out)
+            let _ = codec.write_varint(mut out, std.prop.below(mut src, 64))
         },
     }
 }
@@ -402,7 +412,7 @@ fn quic_wire_gen() -> std.prop.Gen[Bytes] {
             8 => 0x30u64 + std.prop.below(mut src, 2),
             _ => std.prop.below(mut src, 64),
         }
-        let _ = codec.write_varint(ftype, mut out)
+        let _ = codec.write_varint(mut out, ftype)
         let body_tail = std.prop.draw(mut src, std.prop.bytes_of(0, 48))
         let n_fields = std.prop.below(mut src, 4)
         for _ in 0u64 .. n_fields {
@@ -467,7 +477,7 @@ fn quic_check_frame_reencode(wire: Bytes, start: u64, end: u64, kind: codec.Pack
     f: codec.Frame) -> Result[(), String] {
     let consumed = list.slice(wire, start, end)
     let mut re: Bytes = list.with_capacity(list.len(consumed) + 16)
-    if let Error(_) = codec.write_frame(f, wire, mut re) {
+    if let Error(_) = codec.write_frame(mut re, f, wire) {
         return Error(string.from("write_frame refused decoded frame"))
     }
     if re == consumed {
@@ -482,14 +492,14 @@ fn quic_check_frame_reencode(wire: Bytes, start: u64, end: u64, kind: codec.Pack
         Ok(fr) => fr,
         Error(_) => return Error(string.from("re-encoded frame refused by frames()")),
     }
-    let Ok(Some(f2)) = codec.next_frame(re, mut r2) else {
+    let Ok(Some(f2)) = read_frame(mut r2, re) else {
         return Error(string.from("re-encoded frame did not re-decode"))
     }
-    if let Ok(None) = codec.next_frame(re, mut r2) {} else {
+    if let Ok(None) = read_frame(mut r2, re) {} else {
         return Error(string.from("re-encoded frame left trailing bytes"))
     }
     let mut re2: Bytes = list.with_capacity(list.len(re))
-    if let Error(_) = codec.write_frame(f2, re, mut re2) {
+    if let Error(_) = codec.write_frame(mut re2, f2, re) {
         return Error(string.from("second write_frame failed"))
     }
     if re2 != re {
@@ -504,7 +514,7 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
     let mut vat = 0u64
     if let Ok(v) = codec.read_varint(pkt, mut vat, len) {
         let mut vre: Bytes = list.with_capacity(8)
-        let Ok(()) = codec.write_varint(v, mut vre) else {
+        let Ok(()) = codec.write_varint(mut vre, v) else {
             return Error(string.from("write_varint failed on decoded varint"))
         }
         if vat == codec.varint_len(v) && vre != list.slice(pkt, 0, vat) {
@@ -536,8 +546,8 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                 let mut re: Bytes = list.with_capacity(at + 16)
                 let payload = list.slice(pkt, oh.payload.at, oh.payload.at + oh.payload.len)
                 if h.kind == Initial || h.kind == ZeroRtt || h.kind == Handshake {
-                    let Ok(()) = codec.write_long_header(h.kind, dst, src_id, tok, oh.number,
-                        oh.payload.len, mut re) else {
+                    let Ok(()) = codec.write_long_header(mut re, h.kind, dst, src_id, tok,
+                        oh.number, oh.payload.len) else {
                         return Error(string.from("write_long_header failed on decoded header"))
                     }
                     list.append(mut re, payload)
@@ -546,8 +556,8 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                             "long header did not re-encode to consumed prefix"))
                     }
                 } else if h.kind == OneRtt {
-                    let Ok(()) = codec.write_short_header(dst, oh.spin, oh.key_phase, oh.number,
-                        mut re) else {
+                    let Ok(()) = codec.write_short_header(mut re, dst, oh.spin, oh.key_phase,
+                        oh.number) else {
                         return Error(string.from("write_short_header failed on decoded header"))
                     }
                     list.append(mut re, payload)
@@ -558,7 +568,7 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                 }
             } else if h.kind == Retry {
                 let mut re: Bytes = list.with_capacity(at)
-                let Ok(()) = codec.write_retry_prefix(dst, src_id, tok, mut re) else {
+                let Ok(()) = codec.write_retry_prefix(mut re, dst, src_id, tok) else {
                     return Error(string.from("write_retry_prefix failed on decoded Retry"))
                 }
                 list.append(mut re, list.slice(pkt, h.body.at, h.body.at + h.body.len))
@@ -574,12 +584,12 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
         let mut opened = codec.frames(pkt, span(0, len), kind, 1200)
         if let Ok(mut r) = opened {
             for _ in 0u64 .. 64 {
-                match codec.next_frame(pkt, mut r) {
+                match read_frame(mut r, pkt) {
                     Ok(None) => break,
                     Ok(Some(f)) => {
                         // A decoded frame re-encodes to a canonical frame that decodes back and is stable.
                         let mut re: Bytes = list.with_capacity(len + 16)
-                        if let Error(_) = codec.write_frame(f, pkt, mut re) {
+                        if let Error(_) = codec.write_frame(mut re, f, pkt) {
                             return Error(string.from("write_frame refused decoded frame"))
                         }
                         let mut r2 = match codec.frames(re, span(0, list.len(re)), kind, 1200) {
@@ -587,14 +597,14 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                             Error(_) => return Error(string.from(
                                 "re-encoded frame refused by frames()")),
                         }
-                        let Ok(Some(f2)) = codec.next_frame(re, mut r2) else {
+                        let Ok(Some(f2)) = read_frame(mut r2, re) else {
                             return Error(string.from("re-encoded frame did not re-decode"))
                         }
-                        if let Ok(None) = codec.next_frame(re, mut r2) {} else {
+                        if let Ok(None) = read_frame(mut r2, re) {} else {
                             return Error(string.from("re-encoded frame left trailing bytes"))
                         }
                         let mut re2: Bytes = list.with_capacity(list.len(re))
-                        if let Error(_) = codec.write_frame(f2, re, mut re2) {
+                        if let Error(_) = codec.write_frame(mut re2, f2, re) {
                             return Error(string.from("second write_frame failed"))
                         }
                         if re2 != re {
@@ -611,8 +621,8 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
     // verify re-encode against pkt[0..len].
     let mut opened0 = codec.frames(pkt, span(0, len), OneRtt, 1200)
     if let Ok(mut r0) = opened0 {
-        if let Ok(Some(f0)) = codec.next_frame(pkt, mut r0) {
-            if let Ok(None) = codec.next_frame(pkt, mut r0) {
+        if let Ok(Some(f0)) = read_frame(mut r0, pkt) {
+            if let Ok(None) = read_frame(mut r0, pkt) {
                 quic_check_frame_reencode(pkt, 0, len, OneRtt, 1200, f0)?
             }
         }
@@ -803,7 +813,7 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
     }
     // Once h0 idles out (live drops to 3), another post-wrap Initial is admitted cleanly.
     let mut at_server: List[quic.Event] = list.new()
-    quic.timeout(mut server, 5040000000, mut at_server)
+    quic.timeout(mut server, mut at_server, 5040000000)
     if quic.live_connections(server) != 3 {
         fail("idle connection did not release its slot")
     }

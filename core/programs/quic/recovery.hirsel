@@ -35,17 +35,9 @@ pub type Algorithm = Reno | CubicHystart
 /// ECN validation (RFC 9000 §13.4.2). Testing and Capable mark ECT(0).
 pub type Ecn = Testing | Capable | Failed
 
-/// What a loss detection timeout asks of the sender (A.9).
-pub type Expiry = Idle | Lost(space: u64, numbers: List[u64]) | Probe(space: u64)
-
-/// Zero-allocation timeout outcome: when TimeoutLost(space), lost numbers were written
-/// into the caller's reusable buffer.
+/// What a loss detection timeout asks of the sender (A.9). On TimeoutLost(space) the
+/// lost packet numbers were appended to the caller's buffer.
 pub type TimeoutOutcome = TimeoutIdle | TimeoutLost(u64) | TimeoutProbe(u64)
-
-pub type AckResult {
-    acked: List[u64],
-    lost: List[u64]
-}
 
 type Sent {
     number: u64,
@@ -350,21 +342,11 @@ fn forget(mut r: Recovery, space: u64, p: Sent) {
 }
 
 /// A.7. `delay` is the decoded ACK Delay in nanoseconds; `ranges` were validated
-/// against the packet numbers sent.
-pub fn on_ack(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64,
-    ecn: Option[codec.EcnCounts]) -> AckResult {
-    let mut acked: List[u64] = list.new()
-    let mut lost: List[u64] = list.new()
-    on_ack_into(mut r, now, space, ranges, delay, ecn, mut acked, mut lost)
-    AckResult(acked: take acked, lost: take lost)
-}
-
-/// Like on_ack, reusing caller-provided `acked_out` and `lost_out` lists and per-Recovery
-/// scratch buffers so steady-state ACKs perform zero allocations.
-pub fn on_ack_into(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64,
-    ecn: Option[codec.EcnCounts], mut acked_out: List[u64], mut lost_out: List[u64]) {
-    list.clear(mut acked_out)
-    list.clear(mut lost_out)
+/// against the packet numbers sent. Appends the newly acknowledged packet numbers to `acked`
+/// and the packets this ACK declares lost to `lost`, using per-Recovery scratch so
+/// steady-state ACKs allocate nothing.
+pub fn on_ack(mut r: Recovery, mut acked: List[u64], mut lost: List[u64], now: u64, space: u64,
+    ranges: List[codec.AckRange], delay: u64, ecn: Option[codec.EcnCounts]) {
     if list.len(ranges) == 0 {
         return
     }
@@ -412,7 +394,7 @@ pub fn on_ack_into(mut r: Recovery, now: u64, space: u64, ranges: List[codec.Ack
         on_lost(mut r, now)
     }
     for p in r.lost_buf {
-        list.push(mut lost_out, p.number)
+        list.push(mut lost, p.number)
     }
     on_acked(mut r, now, sampled)
     if peer_validated(r) {
@@ -420,7 +402,7 @@ pub fn on_ack_into(mut r: Recovery, now: u64, space: u64, ranges: List[codec.Ack
     }
     set_timer(mut r, now)
     for p in r.newly_buf {
-        list.push(mut acked_out, p.number)
+        list.push(mut acked, p.number)
     }
 }
 
@@ -914,25 +896,15 @@ fn set_timer(mut r: Recovery, now: u64) {
     }
 }
 
-/// A.9. The caller sends the probe a Probe asks for.
-pub fn on_timeout(mut r: Recovery, now: u64) -> Expiry {
-    let mut numbers: List[u64] = list.new()
-    match on_timeout_into(mut r, now, mut numbers) {
-        TimeoutLost(space) => Lost(space: space, numbers: take numbers),
-        TimeoutProbe(space) => Probe(space: space),
-        TimeoutIdle => Idle,
-    }
-}
-
-/// Like on_timeout, writing lost packet numbers into the caller's reusable `lost_out`.
-pub fn on_timeout_into(mut r: Recovery, now: u64, mut lost_out: List[u64]) -> TimeoutOutcome {
-    list.clear(mut lost_out)
+/// A.9. On TimeoutLost the lost packet numbers are appended to `lost`. The caller sends
+/// the probe a TimeoutProbe asks for.
+pub fn on_timeout(mut r: Recovery, mut lost: List[u64], now: u64) -> TimeoutOutcome {
     if let Some((_, space)) = loss_time_space(r) {
         detect_lost(mut r, now, space)
         on_lost(mut r, now)
         set_timer(mut r, now)
         for p in r.lost_buf {
-            list.push(mut lost_out, p.number)
+            list.push(mut lost, p.number)
         }
         return TimeoutLost(space)
     }
