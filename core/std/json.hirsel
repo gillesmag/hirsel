@@ -1526,24 +1526,28 @@ pub fn from_string_in_scope[T](format: Format[T], input: String) -> Result[T, Ty
 }
 
 fn decode_profile[T](format: Format[T], s: String, mode: ReadMode) -> Result[T, TypedError] {
-    let (take out, take d, start) = read_wire(format.plan, s, mode)?
+    let mut out: Bytes = list.new()
+    let (take d, start) = read_wire(mut out, format.plan, s, mode)?
     Ok(codec.decode(format.binary, out) ?=> |e| codec_input_error(s, d, start, e))
 }
 
-/// Transcodes B-4 JSON into codec bytes without invoking the entry decoder.
-pub fn wire_bytes(plan: JsonPlan, input: String) -> Result[Bytes, TypedError] {
-    let (take out, _, _) = read_wire(plan, input, EncodeWire)?
-    Ok(take out)
+/// Appends B-4 JSON's codec bytes without the entry decoder. Errors leave `out` unchanged.
+pub fn wire_bytes(mut out: Bytes, plan: JsonPlan, input: String) -> Result[(), TypedError] {
+    let from = list.len(out)
+    if let Error(e) = read_wire(mut out, plan, input, EncodeWire) {
+        list.truncate(mut out, from)
+        return Error(e)
+    }
+    Ok(())
 }
 
-fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedLocations, u64),
-    TypedError] {
+fn read_wire(mut out: Bytes, plan: JsonPlan, s: String, mode: ReadMode) -> Result[(
+    TypedLocations, u64), TypedError] {
     let mut d = ReadTyped(pos: 0, path: list.new(), declarations: list.new(),
         mark_tokens: list.new(), marks: list.new(), mode, parts: list.new(),
         seen_fields: bitset.new(0), reordered: list.new())
     skip(s, mut d.pos)
     let start = d.pos
-    let mut out: Bytes = list.new()
     read_shape(plan, plan.root, s, 0, mut d, mut out)?
     skip(s, mut d.pos)
     if d.pos != string.byte_len(s) {
@@ -1551,7 +1555,7 @@ fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedL
     }
     let ReadTyped(declarations: take declarations, mark_tokens: take mark_tokens, marks: take marks,
         ..) = take d
-    Ok((take out, TypedLocations(declarations: take declarations, mark_tokens: take mark_tokens,
+    Ok((TypedLocations(declarations: take declarations, mark_tokens: take mark_tokens,
         marks: take marks), start))
 }
 
@@ -2379,12 +2383,15 @@ pub fn push_typed[T](format: Format[T], value: T, mut out: Bytes, mut scratch: B
     }, WriteMeasured)
 }
 
-/// Encodes one value for the measured wire writer and shares its prepared plan.
-pub fn encode_wire[T](format: Format[T], value: T) -> Result[(Bytes, Arc[JsonPlan]),
+/// Appends a value's codec bytes for the wire writer. Errors leave `out` unchanged.
+pub fn encode_wire[T](mut out: Bytes, format: Format[T], value: T) -> Result[Arc[JsonPlan],
     TypedWriteError] {
-    let mut binary: Bytes = list.new()
-    encode_binary(format, value, mut binary)?
-    Ok((take binary, arc.share(format.plan)))
+    let from = list.len(out)
+    if let Error(e) = encode_binary(format, value, mut out) {
+        list.truncate(mut out, from)
+        return Error(e)
+    }
+    Ok(arc.share(format.plan))
 }
 
 fn encode_binary[T](format: Format[T], value: T, mut binary: Bytes) -> Result[(), TypedWriteError] {

@@ -70,13 +70,22 @@ fn read_token(text: Bytes, mut at: u64) -> Result[Bytes, Error] {
     Ok(clone(list.slice(text, start, at)))
 }
 
-/// Parses the semicolon-delimited parameter suffix shared by media types and
+/// Appends the semicolon-delimited parameter suffix shared by media types and
 /// Content-Disposition, allowing OWS around separators. Keeps the original
 /// name spelling and order. The caller decides how to handle repeated names.
-pub fn parse_parameters(text: Bytes) -> Result[List[(Bytes, Bytes)], Error] {
+/// An error leaves `out` at its entry length.
+pub fn parse_parameters(mut out: List[(Bytes, Bytes)], text: Bytes) -> Result[(), Error] {
+    let from = list.len(out)
+    let result = read_parameters(mut out, text)
+    if let Error(_) = result {
+        list.truncate(mut out, from)
+    }
+    result
+}
+
+fn read_parameters(mut out: List[(Bytes, Bytes)], text: Bytes) -> Result[(), Error] {
     let n = list.len(text)
     let mut at: u64 = 0
-    let mut out: List[(Bytes, Bytes)] = list.new()
     skip_ows(text, mut at)
     while at < n {
         if text[at] != b';' {
@@ -102,7 +111,7 @@ pub fn parse_parameters(text: Bytes) -> Result[List[(Bytes, Bytes)], Error] {
         list.push(mut out, (take key, take v))
         skip_ows(text, mut at)
     }
-    Ok(take out)
+    Ok(())
 }
 
 fn lower(mut text: Bytes) {
@@ -123,7 +132,8 @@ pub fn parse(text: Bytes) -> Result[MediaType, Error] {
     }
     at += 1
     let mut sub = read_token(text, mut at)?
-    let mut parameters = parse_parameters(list.slice(text, at, n))?
+    let mut parameters: List[(Bytes, Bytes)] = list.new()
+    parse_parameters(mut parameters, list.slice(text, at, n))?
     let mut names: Map[Bytes, ()] = map.new()
     for i in 0u64 .. list.len(parameters) {
         lower(mut parameters[i].0)

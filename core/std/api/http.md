@@ -115,9 +115,10 @@ decoded segments. `copy_bytes` makes an owned
 copy charged to the current request. `handler_deadline` gives the absolute
 monotonic deadline used by the dispatcher.
 
-`query_param(request, name)` looks up a decoded name and returns an owned
-UTF-8 value. An absent name gives `Ok(None)`. A bare name or `name=` gives
-an empty string. It splits pairs before decoding, decodes `+` as a space and keeps `;` literal,
+`query_param(request, mut out, name)` looks up a decoded name, appends its
+UTF-8 value to `out` and returns `Ok(true)`. An absent name gives `Ok(false)`.
+A bare name or `name=` appends nothing. An error leaves `out` at its entry
+length. It splits pairs before decoding, decodes `+` as a space and keeps `;` literal,
 and returns `Repeated` for a second occurrence of the decoded name. It
 reports malformed escapes and invalid decoded text as `Escape` and `Utf8`.
 Values of unrelated parameters are skipped.
@@ -127,11 +128,11 @@ zero-based index in receipt order. Repeated fields retain their own positions.
 
 ```
 pub fn http.peer_ip(r: Request) -> Ip
-pub fn http.relay_fields(r: Request) -> List[(Bytes, Bytes)]
+pub fn http.relay_fields(r: Request, mut out: List[(Bytes, Bytes)])
 ```
 
 `peer_ip` returns the transport peer's address before trusted ingress
-applies any forwarded field. `relay_fields` copies end-to-end request fields
+applies any forwarded field. `relay_fields` appends end-to-end request fields
 in receipt order and preserves repetitions. It removes hop-by-hop fields,
 names nominated by any `Connection` field and fields owned by the upstream
 request writer, including `Host`, `Content-Length` and `Expect`.
@@ -142,8 +143,9 @@ scheme or invalid credentials. Scheme matching is ASCII case-insensitive.
 `origin_matches(request, expected)` requires exactly one Origin field whose
 value equals the serialized origin byte for byte.
 
-`read_body(mut body)` returns all remaining decoded bytes through EOF and
-honors the selected route’s `body_max`. Its allocations count toward
+`read_body(mut body, mut out)` appends all remaining decoded bytes through EOF
+and honors the selected route’s `body_max`. An error leaves `out` at its entry
+length. Its allocations count toward
 `handler_bytes`. It preserves framing errors and the first-read 100 response.
 
 `inline_body` borrows a short fixed-length body already in the read buffer.

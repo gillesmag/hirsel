@@ -33,7 +33,8 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
     if !http1.equal_ascii(media, b"multipart/form-data") {
         return Error(InvalidMultipartType)
     }
-    let parameters = media_type.parse_parameters(list.slice(media_header, at, list.len(
+    let mut parameters: List[(Bytes, Bytes)] = list.new()
+    media_type.parse_parameters(mut parameters, list.slice(media_header, at, list.len(
         media_header))) ?=> |_| InvalidBoundary
     let mut boundary: Option[Bytes] = None
     for take (key, take value) in take parameters {
@@ -316,7 +317,8 @@ fn form_disposition(value: Bytes) -> Result[(Bytes, Option[Bytes]), MultipartErr
     }
     let mut name: Option[Bytes] = None
     let mut filename: Option[Bytes] = None
-    let parameters = media_type.parse_parameters(list.slice(value, at, list.len(
+    let mut parameters: List[(Bytes, Bytes)] = list.new()
+    media_type.parse_parameters(mut parameters, list.slice(value, at, list.len(
         value))) ?=> |_| InvalidPartHeaders
     for take (key, take item) in take parameters {
         if http1.equal_ascii(key, b"name") {
@@ -353,12 +355,10 @@ pub fn writer(boundary: Bytes) -> Result[Writer, MultipartError] {
     Ok(Writer(boundary: clone(boundary), phase: BeforePart))
 }
 
-/// The Content-Type value, including the writer's boundary.
-pub fn content_type(w: Writer) -> Bytes {
-    let mut out: Bytes = list.new()
+/// Appends the Content-Type value, including the writer's boundary.
+pub fn content_type(w: Writer, mut out: Bytes) {
     list.append(mut out, b"multipart/form-data")
     result.unwrap(media_type.write_parameter(mut out, b"boundary", w.boundary, false))
-    take out
 }
 
 fn write_boundary(w: Writer, mut out: Bytes) {

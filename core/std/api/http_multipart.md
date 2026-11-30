@@ -5,8 +5,8 @@ part against the limits supplied by the HTTP handler.
 
 `http_multipart.writer(boundary)` validates the boundary under RFC 2046.
 Choose a boundary that cannot appear as a delimiter in a part body.
-`content_type(writer)` returns the header value to use when starting the
-HTTP upload.
+`content_type(writer, mut out)` appends the header value to use when
+starting the HTTP upload.
 
 `write_part` emits a boundary, Content-Disposition with a name and
 optional filename, and an optional Content-Type. It rejects invalid

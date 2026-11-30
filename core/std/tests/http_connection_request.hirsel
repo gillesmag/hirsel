@@ -155,7 +155,8 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 
 fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) ->
     Result[http.Outcome, http.HandlerError] {
-    let fields = http.relay_fields(req)
+    let mut fields: List[(Bytes, Bytes)] = list.new()
+    http.relay_fields(req, mut fields)
     let mut expected: List[(Bytes, Bytes)] = list.with_capacity(4)
     list.push(mut expected, (b"X-Repeat", b"one"))
     list.push(mut expected, (b"X-Forwarded-For", b"192.0.2.1"))
@@ -505,9 +506,18 @@ fn inspect_request(req: http.Request, _scratch: Region, mut body: http.Responder
     if token != b"ab+/==" {
         return http.empty_reply(401, true)
     }
-    let data = match http.read_body(mut body) {
-        Ok(take data) => take data,
-        Error(e) => return http.empty_reply(e.status, e.close),
+    // A sink that already holds "pre" keeps it in front of the body and
+    // alone after a refused body; 500 reports any other contents. The
+    // connection answers 413 itself, so the malformed second chunk is the
+    // case that reaches this reply after "ab" was read.
+    let mut data = http.copy_bytes(b"pre")
+    if let Error(e) = http.read_body(mut body, mut data) {
+        let status = if data == b"pre" {
+            e.status
+        } else {
+            500
+        }
+        return http.empty_reply(status, e.close)
     }
     Ok(Reply(http.response(200, take data, false)?))
 }
@@ -527,7 +537,9 @@ fn http_request_helpers(tasks: Tasks) -> bool waits {
             "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
             "3\r\nabc\r\n0\r\n\r\n", 200u16), (
             "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
-            "4\r\nabcd\r\n0\r\n\r\n", 413u16), ("Authorization: Bearer ab+/==", "", 403u16), (
+            "4\r\nabcd\r\n0\r\n\r\n", 413u16), (
+            "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
+            "2\r\nab\r\nzz\r\n", 400u16), ("Authorization: Bearer ab+/==", "", 403u16), (
             "Origin: https://a\r\nOrigin: https://a", "", 403u16), ("Origin: https://a", "",
             401u16), (
             "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nAuthorization: Bearer ab+/==", "",
@@ -538,7 +550,7 @@ fn http_request_helpers(tasks: Tasks) -> bool waits {
             let received = exchange(n, c, addr, string.as_bytes(request), string.as_bytes(body))
             let mut head = http1.head()
             if http1.response(received, mut head) != Complete || head.status != status || status ==
-                200 && list.slice(received, head.end, list.len(received)) != b"abc" {
+                200 && list.slice(received, head.end, list.len(received)) != b"preabc" {
                 return false
             }
         }

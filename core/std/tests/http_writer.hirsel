@@ -118,7 +118,8 @@ fn http_request_policy_refusals() -> bool {
 }
 
 fn bad_path(s: String) -> bool {
-    match router.request_segments(string.as_bytes(s)) {
+    let mut decoded: List[String] = list.new()
+    match router.request_segments(mut decoded, string.as_bytes(s)) {
         Error(BadTarget) => true,
         _ => false,
     }
@@ -128,7 +129,8 @@ fn bad_path(s: String) -> bool {
 // and invalid UTF-8 are not. A decoded slash does not create another segment.
 // expect: run http_segment_boundaries() = true
 fn http_segment_boundaries() -> bool {
-    let decoded = result.unwrap(router.request_segments(string.as_bytes("/a%2fb/%C3%A9/")))
+    let mut decoded: List[String] = list.new()
+    result.unwrap(router.request_segments(mut decoded, string.as_bytes("/a%2fb/%C3%A9/")))
     list.len(decoded) == 3 && decoded[0] == "a/b" && decoded[1] == "é" && decoded[2] == "" &&
         bad_path("//") && bad_path("/./") && bad_path("/.%2e/") && bad_path("/%c0%80") && bad_path(
         "/%2")
@@ -163,7 +165,8 @@ fn http_cached_date_capacity() -> bool {
     false
 }
 
-fn query_lookup(raw_target: Bytes, key: String) -> Result[Option[String], QueryError] {
+// Looks up `key` into a sink that already holds "pre".
+fn query_lookup(raw_target: Bytes, key: String) -> (Result[bool, QueryError], String) {
     let mut input = b"GET "
     list.append(mut input, raw_target)
     list.append(mut input, b" HTTP/1.1\r\nHost: a\r\n\r\n")
@@ -182,7 +185,9 @@ fn query_lookup(raw_target: Bytes, key: String) -> Result[Option[String], QueryE
     let req = Request(input: view input, head: view h, meta, segments: list.new(),
         route: view entry.pattern, route_tag: 0, peer: net.LOCALHOST_V4, inline_body: None,
         deadline: 0, stop: None, state_max: 0, out_cap: 0)
-    query_param(req, key)
+    let mut out = string.from("pre")
+    let found = query_param(req, mut out, key)
+    (found, take out)
 }
 
 fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[Outcome,
@@ -193,36 +198,37 @@ fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> R
 // HTTP B-4. Form-decode keys and values after splitting pairs.
 // expect: run http_query_param_contract() = true
 fn http_query_param_contract() -> bool {
+    // The sink's "pre" stays in front of a value and alone after an error.
     let duplicate = match query_lookup(b"/?a=1&a=2", "a") {
-        Error(Repeated) => true,
+        (Error(Repeated), text) => text == "pre",
         _ => false,
     }
     let escaped_duplicate = match query_lookup(b"/?a=1&%61=2", "a") {
-        Error(Repeated) => true,
+        (Error(Repeated), text) => text == "pre",
         _ => false,
     }
-    let invalid = match query_lookup(b"/?a=%ed%a0%80", "a") {
-        Error(Utf8) => true,
+    let invalid = match query_lookup(b"/?a=x%ed%a0%80", "a") {
+        (Error(Utf8), text) => text == "pre",
         _ => false,
     }
-    let escape = match query_lookup(b"/?a=%2x", "a") {
-        Error(Escape) => true,
+    let escape = match query_lookup(b"/?a=x%2x", "a") {
+        (Error(Escape), text) => text == "pre",
         _ => false,
     }
     let plus = match query_lookup(b"http://a/?&&%61=a+b=c;d&&", "a") {
-        Ok(Some(text)) => text == "a b=c;d",
+        (Ok(true), text) => text == "prea b=c;d",
         _ => false,
     }
     let code = match query_lookup(b"/?code=a%2Bb+c", "code") {
-        Ok(Some(text)) => text == "a+b c",
+        (Ok(true), text) => text == "prea+b c",
         _ => false,
     }
     let empty = match query_lookup(b"/?a=", "a") {
-        Ok(Some(text)) => text == "",
+        (Ok(true), text) => text == "pre",
         _ => false,
     }
     let absent = match query_lookup(b"/?b=1", "a") {
-        Ok(None) => true,
+        (Ok(false), text) => text == "pre",
         _ => false,
     }
     duplicate && escaped_duplicate && invalid && escape && plus && code && empty && absent

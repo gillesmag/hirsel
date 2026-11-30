@@ -62,8 +62,9 @@ reserves room before appending JSON to Bytes. It returns the appended byte
 count. A refused measurement or reservation leaves the output bytes intact.
 `to_string(format, value)` returns a new String containing the same JSON.
 
-`encode_wire(format, value)` returns owned codec bytes and a shared
-reference to the prepared plan for the measured wire writer.
+`encode_wire(mut out, format, value)` appends the value's codec bytes to
+`out` and returns a shared reference to the prepared plan for the measured
+wire writer. An error leaves `out` at its entry length.
 `wire_value_length(plan, root, bytes, mut offset)` measures the JSON for a
 single codec value and advances the offset past it. Use it for a value embedded
 in a larger encoding.

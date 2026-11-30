@@ -112,7 +112,7 @@ For an event-stream response, feed the decoded body bytes to the
 To relay a response from a server handler, read its head, then pass the
 connection and the fields to send to [`stream.spec_relay`](stream.md). `fresh_response(connection)`
 is true while the head has been read and no body byte has.
-`relay_fields(connection)` copies the head's end-to-end fields in order,
+`relay_fields(connection, mut out)` appends the head's end-to-end fields in order,
 dropping RFC 9110 §7.6.1's hop-by-hop fields, every field `Connection` names,
 `Content-Length`, `Date`, and any field the server writer would refuse.
 `gateway_status(error)` is the status a gateway answers for an upstream

@@ -12,7 +12,10 @@ reservation on the route. `raw(handler)` creates an ordinary response route.
 Set `steps` to bound the handler's source steps. Exhaustion closes that
 connection and releases the request region and responder.
 
-`request_segments` splits a raw request path at slashes, then percent-decodes each segment.
+`request_segments(mut out, raw_path)` splits a raw request path at slashes,
+percent-decodes each segment and appends the segments to `out`. An error
+leaves `out` at its entry length. `allow(router, mut out, path, all)` appends
+the Allow value for `path`, or for every route when `all` is set.
 Patterns match decoded path segments. A literal can contain percent escapes.
 `{name}` captures a single nonempty segment. Final `{name...}` captures
 the remaining segments after the preceding slash. Use `http.capture` and

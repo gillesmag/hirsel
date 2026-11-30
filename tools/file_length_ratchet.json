@@ -30,14 +30,14 @@
     "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
   "core/std/http.hirsel": {
-    "lines": 3529,
-    "raise_revision": 9,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 3417,
+    "raise_revision": 10,
+    "reason": "std-sink-cutover-4132"
   },
   "core/std/json.hirsel": {
-    "lines": 3699,
-    "raise_revision": 5,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 3677,
+    "raise_revision": 6,
+    "reason": "std-sink-cutover-4132"
   },
   "core/std/markdown.hirsel": {
     "lines": 3015,
@@ -65,9 +65,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 2077,
-    "raise_revision": 4,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 2076,
+    "raise_revision": 5,
+    "reason": "std-sink-cutover-4132"
   },
   "core/tools/runner_tests.py": {
     "lines": 1445,

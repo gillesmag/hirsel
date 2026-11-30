@@ -154,7 +154,8 @@ fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] {
 
 // The same route table that selects network upgrades selects bounded local dials.
 fn dial_front_head(index: std.router.RouteIndex, accepted: u64) -> Option[FrontHead] {
-    let Ok(take path) = std.router.request_segments(b"/hirsel") else {
+    let mut path: List[String] = list.new()
+    let Ok(()) = std.router.request_segments(mut path, b"/hirsel") else {
         return None
     }
     let key = std.router.route_key(index, b"GET", path)?

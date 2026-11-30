@@ -387,7 +387,8 @@ fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Se
     let empty = string.as_bytes("")
     if encoded.secrets != 0 {
         // One message: the head, any sealed body, and every secret (TLS-5).
-        let secrets = http_request.secret_list(headers, body, encoded.secrets)
+        let mut secrets: List[Secret] = list.new()
+        http_request.secret_list(mut secrets, headers, body, encoded.secrets)
         // send_secret does not return a committed count on failure.
         c.head_committed = true
         write_result(tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock,
@@ -858,23 +859,22 @@ pub fn gateway_status(e: Error) -> u16 {
     }
 }
 
-/// Copies the response head's end-to-end fields, in order, for a relayed
+/// Appends the response head's end-to-end fields, in order, for a relayed
 /// response. It drops hop-by-hop fields (RFC 9110 §7.6.1) and those that
 /// Connection names, the framing and Date fields the server's writer owns,
 /// and any field the writer would refuse (HTTP-4 rule 11).
-pub fn relay_fields(c: Connection) -> List[(Bytes, Bytes)] {
+pub fn relay_fields(c: Connection, mut out: List[(Bytes, Bytes)]) {
     let h = response_head(c.wire)
-    let mut fields: List[(Bytes, Bytes)] = list.with_capacity(field_count(h))
+    list.reserve(mut out, field_count(h))
     for i in 0u64 .. field_count(h) {
         let (name, value) = option.unwrap(field_at(h, i))
         if hop_by_hop(name) || connection_names(h, name) {
             continue
         }
         if let Ok(()) = http.check_response_field(name, value) {
-            list.push(mut fields, (http.copy_bytes(name), http.copy_bytes(value)))
+            list.push(mut out, (http.copy_bytes(name), http.copy_bytes(value)))
         }
     }
-    take fields
 }
 
 fn hop_by_hop(name: Bytes) -> bool {

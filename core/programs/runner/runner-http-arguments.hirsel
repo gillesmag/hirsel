@@ -72,7 +72,9 @@ fn http_request_body(req: std.http.Request, mut resp: std.http.Responder, has_bo
 fn http_request_body_bytes(mut resp: std.http.Responder, allow_body: bool) -> Result[Bytes,
     HttpAssemblyError] waits {
     if allow_body {
-        return Ok(std.http.read_body(mut resp) ?=> RequestBody)
+        let mut body: Bytes = list.new()
+        std.http.read_body(mut resp, mut body) ?=> RequestBody
+        return Ok(take body)
     }
     let mut probe: Bytes = list.with_capacity(1)
     let n = std.http.read(mut resp, mut probe) ?=> RequestBody
@@ -154,7 +156,9 @@ fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map
         }
         string.push(mut object, "}")
     }
-    Ok(std.json.wire_bytes(plan, object) ?=> http_lexical_failure)
+    let mut binary: Bytes = list.new()
+    std.json.wire_bytes(mut binary, plan, object) ?=> http_lexical_failure
+    Ok(take binary)
 }
 
 fn http_body_fields(body: String, args: Map[String, HttpArgument]) -> Result[Map[String, String],

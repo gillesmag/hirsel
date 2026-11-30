@@ -89,23 +89,22 @@ pub fn body_segments(mut out: Bytes, mut marks: List[u64], segments: List[http_c
     Ok(next)
 }
 
-/// The secrets `marks` places, in its order: protected fields, then the body.
-pub fn secret_list(headers: List[http_client.Header], body: Option[View[List[http_client.Segment]]],
-    count: u64) -> List[Secret] {
-    let mut secrets: List[Secret] = list.with_capacity(count)
+/// Appends the secrets `marks` places, in its order: protected fields, then the body.
+pub fn secret_list(mut out: List[Secret], headers: List[http_client.Header], body: Option[View[List[
+    http_client.Segment]]], count: u64) {
+    list.reserve(mut out, count)
     for f in headers {
         if let Protected(_, credential) = f.value {
-            list.push(mut secrets, secret.share(credential))
+            list.push(mut out, secret.share(credential))
         }
     }
     if let Some(segments) = body {
         for segment in segments {
             if let Sealed(credential, _) = segment {
-                list.push(mut secrets, secret.share(credential))
+                list.push(mut out, secret.share(credential))
             }
         }
     }
-    secrets
 }
 
 /// Writes the head into `out`, and a body that holds a secret after it.

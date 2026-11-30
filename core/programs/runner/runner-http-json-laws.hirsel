@@ -32,7 +32,8 @@ fn http_law_json_plan[T: codec](ca: std.codec.Codec[T]) -> std.json.JsonPlan {
 
 fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary: Bytes,
     canonical: Bytes) waits {
-    let from_input = result.unwrap(std.json.wire_bytes(plan, input))
+    let mut from_input: Bytes = list.new()
+    result.unwrap(std.json.wire_bytes(mut from_input, plan, input))
     if from_input != binary {
         fail("L12 decoded bytes differ from the hand-derived bytes")
     }
@@ -41,7 +42,9 @@ fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary:
         fail("L12 output differs from the canonical spelling")
     }
     let canonical_text = result.unwrap(string.from_utf8(std.http.copy_bytes(canonical)))
-    if result.unwrap(std.json.wire_bytes(plan, canonical_text)) != binary {
+    let mut canonical_wire: Bytes = list.new()
+    result.unwrap(std.json.wire_bytes(mut canonical_wire, plan, canonical_text))
+    if canonical_wire != binary {
         fail("L12 canonical JSON does not round-trip")
     }
 }
@@ -74,7 +77,8 @@ fn test_l12(c: Clock) -> Result[(), ()] waits {
     // The decimal is just above the f32 midpoint. Rounding to f64 first
     // loses the excess and then rounds f32 down to the even word.
     let midpoint_input = "1.00000005960464477539062500000000001"
-    let bits = result.unwrap(std.json.wire_bytes(f32_plan, midpoint_input))
+    let mut bits: Bytes = list.new()
+    result.unwrap(std.json.wire_bytes(mut bits, f32_plan, midpoint_input))
     if bits != b"\x01\x00\x80\x3f" || http_law_emit(c, f32_plan, bits).payload != b"1.0000001" {
         fail("L12 f32 did not round once at its own width")
     }
@@ -83,14 +87,16 @@ fn test_l12(c: Clock) -> Result[(), ()] waits {
     http_law_round_trip(c, f32_plan, "\"-Infinity\"", b"\x00\x00\x80\xff", b"\"-Infinity\"")
     http_law_round_trip(c, f32_plan, "\"NaN\"", b"\x00\x00\xc0\x7f", b"\"NaN\"")
     for text in["NaN", "Infinity", "-Infinity", "1e39", "-1e39"] {
-        if let Ok(_) = std.json.wire_bytes(f32_plan, text) {
+        let mut refused: Bytes = list.new()
+        if let Ok(()) = std.json.wire_bytes(mut refused, f32_plan, text) {
             fail("L12 wrote invalid float JSON")
         }
     }
     let double_codec: std.codec.Codec[f64] = std.codec.of()
     let double_plan = http_law_json_plan(double_codec)
     http_law_round_trip(c, double_plan, "5e-324", b"\x01\x00\x00\x00\x00\x00\x00\x00", b"5e-324")
-    if let Ok(_) = std.json.wire_bytes(double_plan, "1e309") {
+    let mut refused: Bytes = list.new()
+    if let Ok(()) = std.json.wire_bytes(mut refused, double_plan, "1e309") {
         fail("L12 accepted an exponent beyond f64")
     }
     Ok(())

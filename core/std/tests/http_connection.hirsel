@@ -1711,13 +1711,24 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
     http1.response(received, mut h2) == Complete && h2.status == 200 && h2.end == list.len(received)
 }
 
-// HTTP-1/MEM-24. The tight budget admits one active bodyless socket and sends
-// 503 for the next. The larger budget admits both, including their completion slots.
+// HTTP-15 reservation for this server: shared state, no retirement, one listener.
+fn echo_supervisor_bytes(cfg: http.Config) -> u64 {
+    option.unwrap(http.supervisor_bytes(cfg, bytes[router.Router[EchoState]], bytes[Option[()]],
+        1, 0, bytes[Arc[EchoState]], 0, 0, None, None))
+}
+
+// HTTP-1/HTTP-15/MEM-24. Budgets come from the HTTP-15 reservation, not a pinned count.
+// The reservation for one connection admits one active bodyless socket and sends 503 for
+// the next. The reservation for two admits both, including their completion slots.
 // expect: run http_bodyless_connection_admission_budget(network) = true
 fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut single = test_config()
+    single.http_max = 1
+    let tight = echo_supervisor_bytes(single)
+    let room = echo_supervisor_bytes(test_config())
     let until = after_ms(host.mono_ns(c), 90)
     let req = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
-    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), 105775)
+    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), tight)
     let (r1, w1) = net.split(result.unwrap(host.connect(n, tight_addr, Never)))
     let mut in1 = take r1
     let mut out1 = take w1
@@ -1734,7 +1745,7 @@ fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> 
     if http1.response(received, mut h) != Complete || h.status != 503 {
         return false
     }
-    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), 105776)
+    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), room)
     let (r3, w3) = net.split(result.unwrap(host.connect(n, room_addr, Never)))
     let mut in3 = take r3
     let mut out3 = take w3

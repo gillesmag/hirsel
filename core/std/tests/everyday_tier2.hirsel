@@ -115,7 +115,9 @@ fn pem_public_blocks_are_bounded() -> bool {
 // expect: run multipart_writer_frames_chunks_and_refuses_bad_state() = true
 fn multipart_writer_frames_chunks_and_refuses_bad_state() -> bool waits {
     let mut w = result.unwrap(http_multipart.writer(b"a:b"))
-    if http_multipart.content_type(w) != b"multipart/form-data; boundary=\"a:b\"" {
+    let mut form_type: Bytes = list.new()
+    http_multipart.content_type(w, mut form_type)
+    if form_type != b"multipart/form-data; boundary=\"a:b\"" {
         return false
     }
     let mut out: Bytes = list.new()

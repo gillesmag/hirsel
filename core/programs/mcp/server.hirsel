@@ -778,14 +778,18 @@ fn has_request_version(params: rpc.Fields) -> bool {
 }
 
 fn credential(req: std.http.Request) -> Result[Option[String], ()] {
-    let query = std.http.query_param(req, "token") ?=> |_| ()
+    let mut query = string.new()
+    let present = std.http.query_param(req, mut query, "token") ?=> |_| ()
     let Some(token) = std.http.bearer_token(req)? else {
-        if query == Some("") {
+        if !present {
+            return Ok(None)
+        }
+        if query == "" {
             return Error(())
         }
-        return Ok(take query)
+        return Ok(Some(take query))
     }
-    if query != None {
+    if present {
         return Error(())
     }
     Ok(Some(string.from_utf8(std.http.copy_bytes(token)) ?=> |_| ()))
@@ -819,9 +823,9 @@ pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
     if !media_accepted(req, "application/json") || !media_accepted(req, "text/event-stream") {
         return std.http.empty_reply(406, false)
     }
-    let data = match std.http.read_body(mut responder) {
-        Ok(take body) => take body,
-        Error(e) => return std.http.empty_reply(e.status, false),
+    let mut data: Bytes = list.new()
+    if let Error(e) = std.http.read_body(mut responder, mut data) {
+        return std.http.empty_reply(e.status, false)
     }
     let Ok(take payload) = string.from_utf8(take data) else {
         return response(400, rpc.encode_fault(rpc.fault(None, -32700, "Invalid UTF-8")))

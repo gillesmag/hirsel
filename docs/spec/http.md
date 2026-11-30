@@ -275,9 +275,9 @@ The scoped `Request in buf` anchors `method`, `target`, `path`, `segments`, `que
 bytes by copying with `http.copy_bytes`, charged to its scope. The checker rejects a request view
 in a sendable outcome, stream or upgrade spec, or producer state (OWN-19–22).
 
-`query_param` returns an owned optional UTF-8 value. It follows B-4 for separators and
-escapes. Absence yields `None`, a bare name or `name=` an empty string, and a repeated
-decoded name `Repeated`. Malformed escapes or invalid UTF-8 in a name or the selected value
+`query_param` appends the UTF-8 value to the caller's `out` and returns whether the name was
+present. It follows B-4 for separators and escapes. Absence yields `false`, a bare name or
+`name=` an empty value, and a repeated decoded name `Repeated`. Malformed escapes or invalid UTF-8 in a name or the selected value
 give `Escape` or `Utf8`.
 
 The request's `scratch: Region` is inside `handler_bytes`. Every handler exit refunds the
@@ -286,8 +286,8 @@ requests may the connection compact the pipelined tail.
 
 `bearer_token` borrows one RFC 6750 bearer credential. An absent Authorization field
 returns `Ok(None)`. Duplicate fields, other schemes and malformed tokens return `Error(())`.
-`origin_matches` requires exactly one byte-equal serialized Origin. `read_body` reads the
-remaining decoded bytes through EOF under the selected route's body limit and the handler's
+`origin_matches` requires exactly one byte-equal serialized Origin. `read_body` appends the
+remaining decoded bytes through EOF to the caller's `out` under the selected route's body limit and the handler's
 allocation budget. It uses the same framing, deadlines and 100-continue behavior as `read`.
 
 An arrived body within `body_inline` can be viewed in the request. Otherwise

@@ -42,7 +42,10 @@ fn relay_route(req: http.Request, scratch: Region, mut out: http.Responder, s: R
     }
     let status = http_client.status(http_client.head(up))
     let room = stream.Bounds(event_max: 64, producer_bytes: 4096, producer_steps: 1000000)
-    let fields = http_client.relay_fields(up)
+    // The proxy's own field goes first; relay_fields appends after it.
+    let mut fields: List[(Bytes, Bytes)] = list.new()
+    list.push(mut fields, (http.copy_bytes(b"Via"), http.copy_bytes(b"1.1 relay")))
+    http_client.relay_fields(up, mut fields)
     Ok(Stream(stream.spec_relay(req, status, room, take fields, take up, 1000)?))
 }
 
@@ -304,7 +307,8 @@ fn http_relay_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let fields_ok = one_value(wire, head, b"Content-Type", b"application/json") && one_value(wire,
         head, b"Retry-After", b"7") && one_value(wire, head, b"Transfer-Encoding", b"chunked") &&
-        one_value(wire, head, b"Connection", b"close") && absent(wire, head, b"X-Hop") && absent(
+        one_value(wire, head, b"Connection", b"close") && one_value(wire, head, b"Via",
+        b"1.1 relay") && absent(wire, head, b"X-Hop") && absent(
         wire, head, b"Keep-Alive") && absent(wire, head, b"Content-Length")
     let dates = field_values(wire, head, b"Date")
     if !fields_ok || list.len(dates) != 1 || dates[0] == b"Tue, 01 Jan 2030 00:00:00 GMT" {

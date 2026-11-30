@@ -426,15 +426,14 @@ fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u6
     Some(routes.parameters[i].0)
 }
 
-fn has_method(methods: String, method: String) -> bool {
-    let raw_bytes = string.as_bytes(methods)
-    let mut start: u64 = 0
-    while start < list.len(raw_bytes) {
+fn has_method(methods: Bytes, from: u64, method: String) -> bool {
+    let mut start = from
+    while start < list.len(methods) {
         let mut end = start
-        while end < list.len(raw_bytes) && raw_bytes[end] != b',' {
+        while end < list.len(methods) && methods[end] != b',' {
             end += 1
         }
-        if list.slice(raw_bytes, start, end) == string.as_bytes(method) {
+        if list.slice(methods, start, end) == string.as_bytes(method) {
             return true
         }
         start = end + 2
@@ -442,27 +441,27 @@ fn has_method(methods: String, method: String) -> bool {
     false
 }
 
-fn add_method(mut methods: String, method: String) {
-    if has_method(methods, method) {
+fn add_method(mut methods: Bytes, from: u64, method: String) {
+    if has_method(methods, from, method) {
         return
     }
-    if string.byte_len(methods) != 0 {
-        string.push(mut methods, ", ")
+    if list.len(methods) != from {
+        list.append(mut methods, b", ")
     }
-    string.push(mut methods, method)
+    list.append(mut methods, string.as_bytes(method))
 }
 
-pub fn allow[S: send](r: Router[S], path: List[String], all: bool) -> String {
-    let mut methods = string.new()
+/// Appends the Allow value for `path`, or for every route when `all` is set.
+pub fn allow[S: send](r: Router[S], mut out: Bytes, path: List[String], all: bool) {
+    let from = list.len(out)
     for entry in r.entries {
         if all || matches(entry.pattern, path) {
-            add_method(mut methods, entry.method)
+            add_method(mut out, from, entry.method)
             if entry.method == "GET" {
-                add_method(mut methods, "HEAD")
+                add_method(mut out, from, "HEAD")
             }
         }
     }
-    take methods
 }
 
 pub type TargetError: key = BadTarget | TargetCapacity(u64, u64)
@@ -494,11 +493,19 @@ fn segment(b: Bytes) -> Result[String, TargetError] {
 
 // Split before decoding; a decoded slash is data in a single segment.
 // Root and an empty absolute-form path both have zero segments.
-pub fn request_segments(raw_path: Bytes) -> Result[List[String], TargetError] {
-    let mut decoded_segments: List[String] = list.new()
+pub fn request_segments(mut out: List[String], raw_path: Bytes) -> Result[(), TargetError] {
+    let from = list.len(out)
+    let result = split_segments(mut out, raw_path)
+    if let Error(_) = result {
+        list.truncate(mut out, from)
+    }
+    result
+}
+
+fn split_segments(mut out: List[String], raw_path: Bytes) -> Result[(), TargetError] {
     let n = list.len(raw_path)
     if n <= 1 {
-        return Ok(take decoded_segments)
+        return Ok(())
     }
     let mut start: u64 = 1
     while start <= n {
@@ -510,16 +517,16 @@ pub fn request_segments(raw_path: Bytes) -> Result[List[String], TargetError] {
             return Error(BadTarget)
         }
         let s = segment(list.slice(raw_path, start, end))?
-        if let Error(c) = list.try_reserve(mut decoded_segments, 1) {
+        if let Error(c) = list.try_reserve(mut out, 1) {
             return Error(TargetCapacity(c.requested, c.available))
         }
-        list.push(mut decoded_segments, take s)
+        list.push(mut out, take s)
         if end == n {
-            return Ok(take decoded_segments)
+            return Ok(())
         }
         start = end + 1
     }
-    Ok(take decoded_segments)
+    Ok(())
 }
 
 /// The named scalar captures in a route pattern. A tail has a list value.

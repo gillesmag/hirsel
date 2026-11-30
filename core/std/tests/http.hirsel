@@ -563,7 +563,8 @@ fn http_server_defaults_contract() -> bool {
 }
 
 fn route_tag_at(routing: router.Router[()], verb: Bytes, raw_path: Bytes) -> Option[u64] {
-    let decoded = result.unwrap(router.request_segments(raw_path))
+    let mut decoded: List[String] = list.new()
+    result.unwrap(router.request_segments(mut decoded, raw_path))
     match router.select(routing, verb, decoded) {
         Some(entry) => Some(entry.tag),
         None => None,

@@ -13,6 +13,8 @@ a validated media type, quoting empty or non-token values and escaping
 quotes and backslashes. Invalid input or Capacity leaves the output
 unchanged.
 
-`parse_parameters` and `write_parameter` share the parameter grammar
-with Content-Disposition. The parser preserves name spelling and leaves
-repeated-name policy to its caller. The writer can force quoting.
+`parse_parameters(mut out, text)` and `write_parameter` share the parameter
+grammar with Content-Disposition. The parser appends each name and value
+pair to `out`, preserves name spelling and leaves repeated-name policy to its
+caller; an error leaves `out` at its entry length. The writer can force
+quoting.

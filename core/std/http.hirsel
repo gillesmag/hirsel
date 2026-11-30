@@ -76,7 +76,8 @@ pub fn response_json(status: u16, take body: Bytes, offset: u64, take plan: Arc[
 /// Encodes a codec value once and sends JSON using a prepared format.
 pub fn response_typed[T](status: u16, format: json.Format[T], value: T) -> Result[Response,
     JsonResponseError] {
-    let (take binary, take plan) = json.encode_wire(format, value) ?=> JsonEncoding
+    let mut binary: Bytes = list.new()
+    let plan = json.encode_wire(mut binary, format, value) ?=> JsonEncoding
     let root = plan.root
     let mut reply = response_json(status, take binary, 0, take plan, root)?
     content_type(mut reply, ApplicationJson) ?=> JsonResponse
@@ -388,16 +389,20 @@ fn query_error(take e: uri.Error) -> QueryError {
     }
 }
 
-/// Looks up one decoded query name. A bare name has an empty value.
-pub fn query_param(r: Request, name: String) -> Result[Option[String], QueryError] {
+/// Appends the decoded value of one query name and reports whether it was
+/// present. A bare name has an empty value. An error leaves `out` unchanged.
+pub fn query_param(r: Request, mut out: String, name: String) -> Result[bool, QueryError] {
+    // Each key decodes after `from` and is cut back. Decoding is atomic on error.
     let raw = query(r)
+    let from = string.byte_len(out)
     let mut at: u64 = 0
-    let mut decoded = string.new()
     let mut found: Option[http1.Span] = None
     while let Some((key, value, next)) = uri.next_pair(raw, at) {
-        string.truncate(mut decoded, 0)
-        uri.form_decode_text(raw, key, mut decoded) ?=> query_error
-        if decoded == name {
+        uri.form_decode_text(raw, key, mut out) ?=> query_error
+        let matched = list.slice(string.as_bytes(out), from, string.byte_len(out)) ==
+            string.as_bytes(name)
+        string.truncate(mut out, from)
+        if matched {
             if found != None {
                 return Error(Repeated)
             }
@@ -406,11 +411,10 @@ pub fn query_param(r: Request, name: String) -> Result[Option[String], QueryErro
         at = next
     }
     let Some(value) = found else {
-        return Ok(None)
+        return Ok(false)
     }
-    string.truncate(mut decoded, 0)
-    uri.form_decode_text(raw, value, mut decoded) ?=> query_error
-    Ok(Some(take decoded))
+    uri.form_decode_text(raw, value, mut out) ?=> query_error
+    Ok(true)
 }
 
 pub fn field(r: Request, name: Bytes) -> Option[View[Bytes]] in r {
@@ -463,10 +467,10 @@ pub fn header_at(r: Request, index: u64) -> Option[(View[Bytes], View[Bytes])] i
     Some((part(r.input, received.name), part(r.input, received.value)))
 }
 
-/// Copies end-to-end request fields in receipt order, omitting hop-by-hop and
+/// Appends end-to-end request fields in receipt order, omitting hop-by-hop and
 /// Connection-nominated fields and fields owned by the upstream request writer.
-pub fn relay_fields(r: Request) -> List[(Bytes, Bytes)] {
-    http_connection_fields.relay_fields(r.input, r.head)
+pub fn relay_fields(r: Request, mut out: List[(Bytes, Bytes)]) {
+    http_connection_fields.relay_fields(mut out, r.input, r.head)
 }
 
 pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r {
@@ -921,23 +925,28 @@ fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
     }
 }
 
-/// Collects the unread body under the route's effective body_max.
-pub fn read_body(mut b: Body) -> Result[Bytes, BodyError] waits {
-    let mut data: Bytes = list.new()
+/// Appends the unread body under the route's effective body_max. An error
+/// leaves `out` at its entry length.
+pub fn read_body(mut b: Body, mut out: Bytes) -> Result[(), BodyError] waits {
+    let from = list.len(out)
+    let piece = order.min(8192, int.saturating_add(b.body_max, 1))
     if let Some(count) = b.remaining {
-        list.reserve(mut data, count)
-        while b.remaining != Some(0u64) {
-            let _ = read(mut b, mut data)?
+        list.reserve(mut out, count)
+    }
+    while b.remaining != Some(0u64) {
+        if b.remaining == None {
+            list.reserve(mut out, piece)
         }
-    } else {
-        let mut block: Bytes = list.with_capacity(order.min(8192, int.saturating_add(b.body_max,
-            1)))
-        while read(mut b, mut block)? != 0 {
-            list.append(mut data, block);
-            list.clear(mut block)
+        match read(mut b, mut out) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {},
+            Error(e) => {
+                list.truncate(mut out, from)
+                return Error(e)
+            },
         }
     }
-    Ok(take data)
+    Ok(())
 }
 
 fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
@@ -1105,10 +1114,11 @@ pub fn write_stream_response(mut writer: WriteHalf, mut out: Bytes, reply: Respo
 
 fn route_response[S: send](routes: router.Router[S], decoded: List[String], options_star: bool) ->
     Result[Response, HandlerError] {
-    let methods = router.allow(routes, decoded, options_star)
+    let mut allow: Bytes = list.new()
+    router.allow(routes, mut allow, decoded, options_star)
     let status: u16 = if options_star {
         204
-    } else if string.byte_len(methods) == 0 {
+    } else if list.len(allow) == 0 {
         404
     } else {
         405
@@ -1116,7 +1126,6 @@ fn route_response[S: send](routes: router.Router[S], decoded: List[String], opti
     let mut reply = response(status, list.new(), false)?
     if status != 404 {
         let name = b"Allow"
-        let allow = copy_bytes(string.as_bytes(methods))
         header(mut reply, take name, take allow)?
     }
     Ok(take reply)
@@ -1317,11 +1326,12 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     Config], routes: Arc[router.Router[S]], mut state: Option[E], mut cache: http_writer.DateCache,
     tasks: Tasks, invoke: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S), E), mut note: Option[http_diagnostics.Note]) -> Step waits {
+    let mut normalized: List[String] = list.new()
     let decoded = bound bytes cfg.handler_bytes {
-        router.request_segments(part(b.input, meta.path))
+        router.request_segments(mut normalized, part(b.input, meta.path))
     }
-    let normalized = match take decoded {
-        Ok(Ok(take normalized)) => take normalized,
+    match decoded {
+        Ok(Ok(())) => {},
         Ok(Error(BadTarget)) => return reject(mut b, 400),
         Ok(Error(TargetCapacity(requested, available))) => return BudgetRefused(TargetBytes(
             Capacity(requested, available))),
@@ -2154,7 +2164,8 @@ pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, bo
     let (meta, fields) = http_connection_fields.request_policy(data, view head)?
     let wire = http_connection_fields.frame_fields(data, view head, fields,
         body_max) ?=> |problem| problem.status
-    let decoded_path = router.request_segments(part(data, meta.path)) ?=> |problem| match problem {
+    let mut decoded_path: List[String] = list.new()
+    router.request_segments(mut decoded_path, part(data, meta.path)) ?=> |problem| match problem {
         BadTarget => 400u16,
         TargetCapacity(_, _) => 503u16,
     }

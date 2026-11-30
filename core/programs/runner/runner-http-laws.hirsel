@@ -268,9 +268,9 @@ fn http_law_raw[H: shareable + inert + send](req: std.http.Request, _scratch: Re
         },
         None => 1000u32,
     }
-    let input = match std.http.read_body(mut resp) {
-        Ok(take data) => take data,
-        Error(_) => return http_law_reply(400u16, list.new(), false),
+    let mut input: Bytes = list.new()
+    if let Error(_) = std.http.read_body(mut resp, mut input) {
+        return http_law_reply(400u16, list.new(), false)
     }
     let credential = match std.http.field(req, b"authorization") {
         Some(value) => Some(std.http.copy_bytes(value)),
