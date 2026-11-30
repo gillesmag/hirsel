@@ -106,7 +106,8 @@ module.exports = (name, entry, data = false) => grammar({
       $.constant_definition, $.clone_definition,
     ),
     visibility: _ => choice('pub', 'pkg'),
-    attribute: _ => seq('@', choice('test', 'codec_value', seq('compact', '(', choice('u16', 'u32', 'u64'), ')'))),
+    attribute: $ => seq('@', choice('test', 'codec_value', seq('compact', '(', choice('u16', 'u32', 'u64'), ')'),
+      seq('validate', '(', field('hook', $.identifier), ')'))),
     function_definition: $ => seq(
       repeat($.attribute), optional($.visibility), optional('cold'), 'fn', field('name', $.identifier),
       $._function_header, field('body', $.block),

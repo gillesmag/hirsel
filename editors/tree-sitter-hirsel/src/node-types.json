@@ -885,7 +885,18 @@
   {
     "type": "attribute",
     "named": true,
-    "fields": {}
+    "fields": {
+      "hook": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "binary_expression",
@@ -7867,6 +7878,10 @@
   },
   {
     "type": "u64",
+    "named": false
+  },
+  {
+    "type": "validate",
     "named": false
   },
   {
