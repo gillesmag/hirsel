@@ -545,7 +545,12 @@ def build_bundle(checkout, root, work, deadline, row=None):
     bundle = work / 'bundle'
     bundle.mkdir()
     for entry in built.iterdir():
-        (bundle / entry.name).symlink_to(entry.resolve())
+        if entry.name == 'place-recipe.tar.gz':
+            recipe = bundle / 'place-recipe'
+            recipe.mkdir()
+            command(['tar', '-xf', entry, '-C', recipe], deadline)
+        else:
+            (bundle / entry.name).symlink_to(entry.resolve())
     provenance = {}
     for name, tree in (('installed', probe_home(root).parents[1]), ('candidate', checkout)):
         home = tree / 'bench/perf-canary'

@@ -11,13 +11,14 @@ import signal
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perf_canary_runner import (TARGET, Deadline, Git, Refused, execution_properties, fingerprint, probe_home,
+from perf_canary_runner import (TARGET, Deadline, Git, Refused, build_bundle, execution_properties, fingerprint, probe_home,
                                 properties, run_group, submit_inputs)
 from perf_canary_state import (Store, build_key, compare, qualification, read_json, select_candidate,
                                store_scaling, utc, write_json)
@@ -522,6 +523,28 @@ class CanaryLaw(CanaryFixture):
                 self.assertEqual(build["status"], status, build["reason"])
                 selection = select_candidate(SHA3, [SHA2, SHA3], self.store.state(), "hourly")
                 self.assertEqual(selection["sha"], SHA2 if status == "deferred" else SHA3)
+
+    def test_materialized_place_recipe_preserves_the_probe_inputs(self):
+        checkout, work = self.root / 'main', self.root / 'run'
+        built, prepared = checkout / 'built', self.root / 'prepared'
+        built.mkdir(parents=True)
+        work.mkdir()
+        (prepared / 'cas').mkdir(parents=True)
+        (prepared / 'cas/object').write_bytes(b'assembly object')
+        (prepared / 'recipe').write_text('expected recipe\n')
+        (prepared / 'code').symlink_to('cas', target_is_directory=True)
+        with tarfile.open(built / 'place-recipe.tar.gz', 'w:gz') as tar:
+            tar.add(prepared, arcname='.')
+
+        def inspect(_driver, bundle, _scratch, _deadline, _checkout):
+            self.assertEqual((bundle / 'place-recipe/recipe').read_text(), 'expected recipe\n')
+            self.assertEqual((bundle / 'place-recipe/code/object').read_bytes(), b'assembly object')
+            return {}
+
+        with (patch('perf_canary_runner.submit_inputs', return_value={'outputs': {TARGET: 'built'}}),
+              patch('perf_canary_runner.load_plan'),
+              patch('perf_canary_runner.stage', side_effect=inspect)):
+            build_bundle(checkout, self.root, work, Deadline(time.monotonic, time.monotonic() + 10))
 
     def test_stale_readiness_age_alerts_coverage_on_scheduled_runs(self):
         for age, trigger, alerts in ((900, 'hourly', 0), (901, 'hourly', 1), (901, 'manual', 0)):

@@ -1,4 +1,4 @@
-load("//tools/buck2:defs.bzl", "INSTALLED_SH")
+load("//tools/buck2:defs.bzl", "INSTALLED_SH", "TAR_SH")
 load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
 load("//tools/buck2:platforms.bzl", "budget_constraint", "pool_budget_name")
 
@@ -131,9 +131,10 @@ genrule(
         """ + INSTALLED_SH + """
         export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
         python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \\
-            --hirsel "$root/hirsel" "$OUT"
-    """.format(PLACE_RECIPE_REQUEST[0]),
-    out = "place-recipe",
+            --hirsel "$root/hirsel" "$work/prepared"
+        """.format(PLACE_RECIPE_REQUEST[0]) + TAR_SH + """-I 'gzip -1 -n' -cf "$OUT" -C "$work/prepared" .
+    """,
+    out = "place-recipe.tar.gz",
     exec_compatible_with = [budget_constraint(pool_budget_name(*PLACE_RECIPE_REQUEST))],
     remote = True,
 )
@@ -271,7 +272,7 @@ BUNDLE_SOURCES = {
         "node": "//tools/buck2:sdk-node[bin/node]",
         "omap-bench": ":omap-image",
         "packed-sdk": ":packed-sdk",
-        "place-recipe": ":place-recipe",
+        "place-recipe.tar.gz": ":place-recipe",
         "place-toolchain": "//:hirsel-toolchain",
         "probes.py": "probes.py",
         "rows.json": "rows.json",
@@ -310,8 +311,8 @@ filegroup(
         ("omap", ["omap-bench"]),
         ("sdk", ["packed-sdk", "node"]),
         ("runner", ["runner-inputs", "node"]),
-        ("place-density", ["place-recipe", "place-toolchain"]),
-        ("place-churn", ["place-recipe", "place-toolchain"]),
+        ("place-density", ["place-recipe.tar.gz", "place-toolchain"]),
+        ("place-churn", ["place-recipe.tar.gz", "place-toolchain"]),
         ("structures", ["structures-bench"]),
         ("vector", ["vector-bench"]),
     ]
