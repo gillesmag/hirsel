@@ -3,7 +3,11 @@
 // and each selector form reaches a place: a field, a field through an option, a
 // list element by ordinal, a case payload slot, a tuple slot and the value itself.
 // expect: accept
-type Limits { low: u64, high: u64 }
+type Limits {
+    low: u64,
+    high: u64
+}
+
 type Shape = Round(u64) | Square(u64, u64)
 
 @validate(check_pool)
@@ -15,7 +19,9 @@ type Pool {
     pair: (u64, bool),
 }
 
-fn ordered(l: Limits) -> bool { l.low <= l.high }
+fn ordered(l: Limits) -> bool {
+    l.low <= l.high
+}
 
 fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {
     let mut lows: List[u64] = list.new()
