@@ -5,9 +5,7 @@ use hirsel_rt_kernel::tasks::running::RunningTask;
 
 pub(super) struct ParkedRoot {
     frame: Option<frame::FrameHomes>,
-    body: Body,
-    code: u64,
-    consumed: bool,
+    pub(super) resume: Resume,
     state: State,
     polls_left: u32,
     arc_runtime: bool,
@@ -25,6 +23,7 @@ pub(super) struct ParkedRoot {
 
 #[derive(Default)]
 pub(super) struct Extensions {
+    target: Option<ResumeTarget>,
     operation: *mut Operation,
     pending_frame: Option<FrameRecord>,
     input: Option<(ZeroBlock, Option<Body>)>,
@@ -33,24 +32,41 @@ pub(super) struct Extensions {
 }
 
 impl ParkedRoot {
-    pub(super) fn park(root: RootContinuation, spare: Option<Box<Extensions>>) -> Self {
+    pub(super) fn park(
+        root: RootContinuation,
+        resume: Resume,
+        layout: &impl HomeLayout,
+        spare: Option<Box<Extensions>>,
+    ) -> Self {
         let (frame, pending_frame) = match root.frame.map(FrameRecord::into_idle_homes) {
             Some(Ok(homes)) => (Some(homes), None),
             Some(Err(frame)) => (None, Some(frame)),
             None => (None, None),
         };
-        let (input, code, consumed) = match root.moved {
-            Moved::Spawned => (None, 0, false),
-            Moved::Consumed { code } => (None, code, true),
-            Moved::Block { block, resume } => (Some((block, resume)), 0, false),
+        let (input, code) = match root.moved {
+            Moved::Spawned => (None, None),
+            Moved::Consumed { code } => (None, Some(code)),
+            Moved::Block { block, resume } => (Some((block, resume)), None),
         };
-        let active = !root.operation.is_null()
+        let target = ResumeTarget {
+            body: root.body,
+            code,
+        };
+        // Siblings commonly enter the same guest glue. A later transfer to
+        // another entry keeps its own target until the next park.
+        let target = (!layout
+            .resume_target()
+            .is_some_and(|shared| shared.get_or_init(|| target).matches(target)))
+        .then_some(target);
+        let active = target.is_some()
+            || !root.operation.is_null()
             || pending_frame.is_some()
             || input.is_some()
             || !root.code_pins.is_empty();
         let extensions = active.then(|| {
             let mut slot = spare.unwrap_or_default();
             *slot = Extensions {
+                target,
                 operation: root.operation,
                 pending_frame,
                 input,
@@ -62,9 +78,7 @@ impl ParkedRoot {
         debug_assert_eq!(running.id, 0);
         Self {
             frame,
-            body: root.body,
-            code,
-            consumed,
+            resume,
             state: root.state,
             polls_left: running.polls_left,
             arc_runtime: running.arc_runtime,
@@ -81,16 +95,25 @@ impl ParkedRoot {
         }
     }
 
-    pub(super) fn mount(mut self) -> (RootContinuation, Option<Box<Extensions>>) {
+    pub(super) fn mount(
+        mut self,
+        layout: &impl HomeLayout,
+    ) -> (RootContinuation, Option<Box<Extensions>>) {
         let live = self
             .extensions
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
+        let target = live
+            .target
+            .or_else(|| layout.resume_target()?.get().copied())
+            .expect("parked guest entry");
         let moved = match live.input {
             Some((block, resume)) => Moved::Block { block, resume },
-            None if self.consumed => Moved::Consumed { code: self.code },
-            None => Moved::Spawned,
+            None => match target.code {
+                Some(code) => Moved::Consumed { code },
+                None => Moved::Spawned,
+            },
         };
         let running = RunningTask {
             id: 0,
@@ -115,11 +138,59 @@ impl ParkedRoot {
                 frame: live
                     .pending_frame
                     .or_else(|| self.frame.map(FrameRecord::from_idle_homes)),
-                body: self.body,
+                body: target.body,
                 moved,
                 code_pins: live.pins,
             },
             self.extensions,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn siblings_resume_their_own_glue_and_transferred_code() {
+        struct Layout(RootShape, std::sync::OnceLock<ResumeTarget>);
+        // SAFETY: both the guest layout and the shared entry stay in place.
+        unsafe impl HomeLayout for Layout {
+            fn shape(&self) -> &RootShape {
+                &self.0
+            }
+            fn resume_target(&self) -> Option<&std::sync::OnceLock<ResumeTarget>> {
+                Some(&self.1)
+            }
+        }
+        unsafe extern "C" fn a(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
+            1
+        }
+        unsafe extern "C" fn b(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
+            2
+        }
+        let layout = Layout(RootShape::new(0, 0, 0, 0), Default::default());
+        let targets = [
+            (a as Body, Some(17)),
+            (a, None),
+            (a, Some(29)),
+            (b, Some(17)),
+            (a, Some(17)),
+        ];
+        let parked = targets.map(|(body, code)| {
+            let mut root = RootContinuation::start(body);
+            root.moved = code.map_or(Moved::Spawned, |code| Moved::Consumed { code });
+            ParkedRoot::park(root, Resume::Port, &layout, None)
+        });
+        for ((body, code), parked) in targets.into_iter().zip(parked).rev() {
+            let (root, _) = parked.mount(&layout);
+            assert!(std::ptr::fn_addr_eq(root.body, body));
+            let restored = match root.moved {
+                Moved::Spawned => None,
+                Moved::Consumed { code } => Some(code),
+                Moved::Block { .. } => panic!("remounted an unexpected transfer block"),
+            };
+            assert_eq!(restored, code);
+        }
     }
 }

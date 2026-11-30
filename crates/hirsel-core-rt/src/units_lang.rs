@@ -110,7 +110,6 @@ pub(crate) struct LangUnit {
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
     pub(crate) waits: usize,
-    member: Option<Member>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
     tape: Option<hirsel_rt_kernel::recording::group::Group>,
@@ -162,10 +161,6 @@ impl LangUnit {
         (scheduler_hooks().bind_readies)(self, key, run)
     }
 
-    pub(crate) fn run_view(&self) -> Option<Arc<RunView>> {
-        self.member.as_ref().map(Member::view)
-    }
-
     /// # Safety
     /// The scheduler owns the unit for this commit.
     pub(crate) unsafe fn pump_ready(&mut self, directory: Option<&tasks::Continuations>) {
@@ -182,7 +177,7 @@ impl LangUnit {
         unsafe { (scheduler_hooks().drop_root)(unit) }
     }
 
-    fn new(ctx: UnitCtx, member: Option<Member>) -> Self {
+    fn new(ctx: UnitCtx) -> Self {
         SCHEDULER_HOOKS.get_or_init(|| SchedulerHooks {
             bind_readies: |unit, key, run| Readies::bind(unit.ctx.port.clone(), key, run),
             pump: |unit, directory| unsafe { crate::host_input::pump_unit(unit, false, directory) },
@@ -192,7 +187,6 @@ impl LangUnit {
             ctx,
             operations: None,
             waits: 0,
-            member,
             #[cfg(feature = "record")]
             tape: None,
             #[cfg(feature = "record")]
@@ -209,7 +203,7 @@ impl LangUnit {
 
 /// A root unit, made at the first unit operation of a run that is not a helper.
 pub(crate) fn root_unit(readies: &Readies) -> *mut LangUnit {
-    let unit = Box::new(LangUnit::new(readies.make_language_unit(), None));
+    let unit = Box::new(LangUnit::new(readies.make_language_unit()));
     unit.ctx.port.arm();
     Box::into_raw(unit)
 }

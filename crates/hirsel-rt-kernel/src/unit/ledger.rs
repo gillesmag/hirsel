@@ -906,6 +906,7 @@ struct UnitRetention {
 
 /// One unit's runtime state, touched only by the thread running the unit.
 pub struct UnitCtx {
+    pub(crate) owns_registration: bool,
     pub port: PortRef,
     #[cfg(feature = "unit-check")]
     books: Vec<(String, Book)>,

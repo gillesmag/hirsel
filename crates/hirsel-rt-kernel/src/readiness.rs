@@ -161,7 +161,39 @@ impl Registered {
         register(&waiter);
         Self(waiter)
     }
+
+    /// The helper ledger already pins the same inbox. It takes responsibility
+    /// for removing the route on END or abandonment.
+    pub fn hand_over(self, unit: &mut crate::unit::ledger::UnitCtx, member: quiescence::Member) {
+        debug_assert!(std::ptr::eq(&*self.0.0, &*unit.port));
+        if let Some(view) = &self.0.run {
+            member.hand_over(view);
+        }
+        unit.owns_registration = true;
+        let registered = std::mem::ManuallyDrop::new(self);
+        // SAFETY: the suppressed destructor is the only other reader. This
+        // releases the pin and leaves the route with the ledger.
+        drop(unsafe { std::ptr::read(&registered.0) });
+    }
 }
+
+impl crate::unit::ledger::UnitCtx {
+    pub fn scheduler_waiter(&self) -> Readies {
+        debug_assert!(self.owns_registration);
+        Readies(self.port.clone())
+    }
+
+    /// The returning guard keeps the helper active through END publication.
+    pub fn retire_scheduler(&mut self) -> Option<quiescence::Member> {
+        if !std::mem::take(&mut self.owns_registration) {
+            return None;
+        }
+        unregister_port(&self.port);
+        let view = self.port.scheduler().run.clone();
+        view.map(quiescence::Member::from_helper)
+    }
+}
+
 impl Drop for Registered {
     fn drop(&mut self) {
         unregister(&self.0);
@@ -177,10 +209,14 @@ pub fn register(waiter: &Readies) {
         });
 }
 pub fn unregister(waiter: &Readies) {
+    unregister_port(&waiter.0);
+}
+
+fn unregister_port(port: &crate::unit::ledger::Port) {
     WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|r| !std::ptr::eq(&*r.waiter.0, &*waiter.0));
+        .retain(|r| !std::ptr::eq(&*r.waiter.0, port));
 }
 impl SchedulerWake {
     /// After a ready is published: a quiet member is active again.

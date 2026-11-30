@@ -10,9 +10,7 @@ use state::RunOperations;
 /// The root owns its storage and wait identity across worker turns.
 pub(crate) struct RootRun {
     operations: Option<Box<RunOperations>>,
-    root: Option<RootPhase>,
-    registered: Registered,
-    resume: Resume,
+    root: Option<ParkedRoot>,
 }
 
 /// Mount-only references. A standalone root keeps its membership and any
@@ -21,7 +19,7 @@ pub(crate) struct RootBindings<'a> {
     directory: std::pin::Pin<&'a Continuations>,
     unit: Option<&'a mut crate::units_lang::LangUnit>,
     owned: *mut crate::units_lang::LangUnit,
-    member: Option<Member>,
+    pub(crate) member: Option<Member>,
 }
 
 impl<'a> RootBindings<'a> {
@@ -116,9 +114,10 @@ pub(crate) unsafe fn cancel_root(directory: Option<&Continuations>) {
     }
 }
 
-enum RootPhase {
-    Start(Body, Stack),
-    Waiting(ParkedRoot),
+/// The admitting worker passes this straight into the first guest turn.
+pub(crate) struct FirstTurn {
+    body: Body,
+    stack: Stack,
 }
 
 /// Only these fields of a root descriptor survive a stack-free park. Local
@@ -144,9 +143,10 @@ unsafe fn open_root(
 ) -> Result<(RunOperations, Registered, Stack), hirsel_rt_kernel::run_stop::EndReason> {
     use hirsel_rt_kernel::run_stop::EndReason;
     let unit = &mut bindings.unit;
-    let view = unit.as_ref().and_then(|u| u.run_view());
-    bindings.member = view.is_none().then(|| Member::of(RunView::new()));
-    let view = view.or_else(|| bindings.member.as_ref().map(Member::view));
+    let member = bindings
+        .member
+        .get_or_insert_with(|| Member::of(RunView::new()));
+    let view = Some(member.view());
     let key = hirsel_rt_kernel::unit::current_key();
     let readies = match unit.as_ref() {
         Some(unit) => unit.bind_readies(key, view),
@@ -204,11 +204,6 @@ impl RootContinuation {
 }
 
 impl RootRun {
-    #[cfg(test)]
-    pub(crate) fn posted_between_turns(&self) -> &hirsel_rt_kernel::readiness::SchedulerWake {
-        self.registered.waiter()
-    }
-
     /// Make the run and ready its root.
     /// # Safety
     /// As for [`run_root`]. The caller owns the pinned directory, host registry and code through
@@ -220,15 +215,20 @@ impl RootRun {
         body: Body,
         provider: SchedulerProvider,
         group: UnitGroup,
-    ) -> Result<Self, hirsel_rt_kernel::run_stop::EndReason> {
+    ) -> Result<(Self, Registered, FirstTurn), hirsel_rt_kernel::run_stop::EndReason> {
         let (operations, registered, root_stack) =
             unsafe { open_root(bindings, context, provider, group)? };
-        Ok(Self {
-            operations: operations.store(None),
-            root: Some(RootPhase::Start(body, root_stack)),
+        Ok((
+            Self {
+                operations: operations.store(None),
+                root: None,
+            },
             registered,
-            resume: Resume::Fresh,
-        })
+            FirstTurn {
+                body,
+                stack: root_stack,
+            },
+        ))
     }
 
     /// The worker pins the root descriptor in this call until all guest
@@ -241,14 +241,22 @@ impl RootRun {
         context: *mut Context,
         homes: &RootHomes<impl HomeLayout>,
         bindings: &mut RootBindings<'_>,
+        first: Option<FirstTurn>,
+        readies: Readies,
     ) -> Turn<Result<u8, hirsel_rt_kernel::run_stop::EndReason>> {
-        let (continuation, stack, extensions) = match self.root.take().expect("root turn") {
-            RootPhase::Waiting(waiting) if VACATE => {
-                let (root, extensions) = waiting.mount();
-                (root, None, extensions)
+        let (continuation, stack, extensions, resume) = match first {
+            Some(start) => (
+                RootContinuation::start(start.body),
+                Some(start.stack),
+                None,
+                Resume::Fresh,
+            ),
+            None => {
+                let waiting = self.root.take().expect("parked root");
+                let resume = waiting.resume;
+                let (root, extensions) = waiting.mount(homes.owner());
+                (root, None, extensions, resume)
             }
-            RootPhase::Waiting(_) => unreachable!("resumed a run that cannot vacate"),
-            RootPhase::Start(body, stack) => (RootContinuation::start(body), Some(stack), None),
         };
         let first = stack.is_some();
         let mut operation_storage = self.operations.take();
@@ -256,7 +264,7 @@ impl RootRun {
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        let worker = operations.mount(bindings, self.registered.waiter().clone(), first, VACATE);
+        let worker = operations.mount(bindings, readies, first, VACATE);
         unsafe {
             dispatch_root::<VACATE>(
                 context,
@@ -266,6 +274,7 @@ impl RootRun {
                 continuation,
                 stack,
                 Some(self),
+                resume,
                 operation_storage,
                 extensions,
             )
@@ -284,6 +293,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
     continuation: RootContinuation,
     stack: Option<Stack>,
     mut parked: Option<&mut RootRun>,
+    mut resume: Resume,
     operation_storage: Option<Box<RunOperations>>,
     extensions: Option<Box<parked::Extensions>>,
 ) -> Turn<Result<u8, hirsel_rt_kernel::run_stop::EndReason>> {
@@ -295,14 +305,11 @@ unsafe fn dispatch_root<const VACATE: bool>(
         clean: None,
     };
     let run = &mut worker;
-    if VACATE
-        && let Some(state) = parked.as_deref_mut()
-        && state.resume == Resume::Port
-    {
+    if VACATE && resume == Resume::Port {
         // Restore the route before guest entry: a provider may publish its
         // token inside issue, before the operation has installed its arm.
         hirsel_rt_kernel::readiness::register(&run.readies);
-        state.resume = Resume::Idle;
+        resume = Resume::Idle;
     }
     let dispatcher = &raw mut *run;
     // SAFETY: these children are off CPU and the Unit owns their descriptors.
@@ -366,14 +373,8 @@ unsafe fn dispatch_root<const VACATE: bool>(
             root.running.arc_hooks = run.arc_hooks(&root);
             run.ready(pointer);
         }
-        let turn = RunPtr(run).dispatch_serial(
-            pointer,
-            if VACATE {
-                parked.as_deref_mut().map(|state| &mut state.resume)
-            } else {
-                None
-            },
-        );
+        let turn =
+            RunPtr(run).dispatch_serial(pointer, if VACATE { Some(&mut resume) } else { None });
         let outcome = match turn {
             Turn::Parked(deadline) if VACATE => {
                 // A sole language waiter with no operation token receives its
@@ -393,11 +394,11 @@ unsafe fn dispatch_root<const VACATE: bool>(
                 {
                     hirsel_rt_kernel::readiness::unregister(&run.readies);
                     run.readies.release_empty();
-                    state.resume = Resume::Port;
+                    resume = Resume::Port;
                 }
                 root.running.context = ptr::null_mut();
                 debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
-                state.root = Some(RootPhase::Waiting(ParkedRoot::park(
+                state.root = Some(ParkedRoot::park(
                     RootContinuation {
                         running: root.running,
                         #[cfg(feature = "record")]
@@ -409,8 +410,10 @@ unsafe fn dispatch_root<const VACATE: bool>(
                         body: root.body,
                         code_pins: root.code_pins,
                     },
+                    resume,
+                    homes.owner(),
                     extensions,
-                )));
+                ));
                 Turn::Parked(deadline)
             }
             Turn::Parked(_) => unreachable!("parked a run that cannot vacate"),
@@ -515,6 +518,7 @@ pub(super) unsafe fn run_root_scheduler(
             RootContinuation::start(body),
             Some(stack),
             None,
+            Resume::Fresh,
             None,
             None,
         ) else {
@@ -669,7 +673,7 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         let directory = std::pin::pin!(Continuations::default());
         let homes = RootHomes::new(0, size_of::<usize>()).unwrap();
         let mut bindings = RootBindings::new(directory.as_ref(), None);
-        let mut run = RootRun::begin(
+        let (mut run, registration, first) = RootRun::begin(
             &mut bindings,
             &raw mut context,
             body,
@@ -679,7 +683,13 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         .unwrap();
         assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
         assert!(matches!(
-            run.turn::<false>(&raw mut context, &homes, &mut bindings),
+            run.turn::<false>(
+                &raw mut context,
+                &homes,
+                &mut bindings,
+                Some(first),
+                registration.waiter().clone()
+            ),
             Turn::Done(Ok(0))
         ));
         assert_eq!(context.events, 0, "worker released its descriptor");

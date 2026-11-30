@@ -69,11 +69,28 @@ impl RootShape {
     }
 }
 
+/// The guest glue and optional code word it reads after a represented transfer.
+/// Every parked run retains its entry pins while it uses this target.
+#[derive(Copy, Clone)]
+pub(crate) struct ResumeTarget {
+    pub(super) body: Body,
+    pub(super) code: Option<u64>,
+}
+
+impl ResumeTarget {
+    pub(super) fn matches(self, other: Self) -> bool {
+        std::ptr::fn_addr_eq(self.body, other.body) && self.code == other.code
+    }
+}
+
 /// # Safety
 /// Every call must return the same layout for the owner's lifetime. The root
 /// allocates and deallocates its guest buffers using this layout.
 pub(crate) unsafe trait HomeLayout {
     fn shape(&self) -> &RootShape;
+    fn resume_target(&self) -> Option<&std::sync::OnceLock<ResumeTarget>> {
+        None
+    }
 }
 
 // SAFETY: the stored layout is immutable.

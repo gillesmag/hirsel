@@ -68,7 +68,7 @@ pub(crate) fn issue_after_port_wait() -> u8 {
             client: ptr::null_mut(),
         });
         let mut bindings = crate::tasks::RootBindings::new(directory.as_ref(), None);
-        let mut run = RootRun::begin(
+        let (mut run, registration, first) = RootRun::begin(
             &mut bindings,
             &mut context,
             guest,
@@ -77,17 +77,29 @@ pub(crate) fn issue_after_port_wait() -> u8 {
         )
         .unwrap();
         assert!(matches!(
-            run.turn::<true>(&mut context, &homes, &mut bindings),
+            run.turn::<true>(
+                &mut context,
+                &homes,
+                &mut bindings,
+                Some(first),
+                registration.waiter().clone()
+            ),
             Turn::Parked(None)
         ));
         let unknown = u64::MAX - 1;
         hirsel_core_ready(unknown);
         assert!(
-            !run.posted_between_turns().take(unknown),
+            !registration.waiter().take(unknown),
             "port-only waiter received a provider broadcast"
         );
         UnitCtx::unfunded().drop_client(ClientH::take((*input).client));
-        let Turn::Done(result) = run.turn::<true>(&mut context, &homes, &mut bindings) else {
+        let Turn::Done(result) = run.turn::<true>(
+            &mut context,
+            &homes,
+            &mut bindings,
+            None,
+            registration.waiter().clone(),
+        ) else {
             panic!("provider did not deliver on the resumed turn")
         };
         result.unwrap()

@@ -3,6 +3,7 @@ use super::*;
 impl UnitCtx {
     pub(super) fn blank(#[allow(unused)] label: String, port: PortRef) -> UnitCtx {
         UnitCtx {
+            owns_registration: false,
             port,
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
@@ -679,6 +680,7 @@ impl UnitCtx {
 
 impl Drop for UnitCtx {
     fn drop(&mut self) {
+        let _member = self.retire_scheduler();
         self.discard_arrivals();
     }
 }

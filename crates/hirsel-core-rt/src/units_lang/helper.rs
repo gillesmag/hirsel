@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct SpawnLayout {
     bindings: Arc<hirsel_rt_kernel::HelperBindings>,
     homes: tasks::RootShape,
+    resume: std::sync::OnceLock<tasks::ResumeTarget>,
     pub(super) bytes: u64,
     pub(super) logical: u64,
     pub(super) owners: Vec<[u64; 4]>,
@@ -46,6 +47,7 @@ impl SpawnLayout {
         let shape = Arc::new(Self {
             bindings,
             logical,
+            resume: Default::default(),
             homes,
             bytes: entry.r.bytes,
             owners: entry.r.owned(),
@@ -253,26 +255,42 @@ impl HelperJob {
         self,
         heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
     ) -> Option<(Self, Option<u64>)> {
-        let (mut record, mut context) = match self {
+        let (mut record, mut context, first) = match self {
             Self::Launch(launch) => helper_begin(*launch, heap)?,
             Self::Running(record) => {
                 // SAFETY: the previous worker released the Unit after detaching its heap.
                 let mut context = record.0.abi.mount().expect("claimed helper");
                 unsafe { record.0.directory.bind_helper_heap(&mut context, heap) };
-                (record, context)
+                (record, context, None)
             }
+        };
+        // SAFETY: the claimed helper keeps its bound language inbox through END.
+        let readies = unsafe {
+            (*record.0.language.get())
+                .as_ref()
+                .unwrap()
+                .ctx
+                .scheduler_waiter()
         };
         let (helper, mut bindings) = record.mount();
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
         let turn = unsafe {
             if heap.is_some() {
-                helper
-                    .run
-                    .turn::<true>(&raw mut context, &helper.homes, &mut bindings)
+                helper.run.turn::<true>(
+                    &raw mut context,
+                    &helper.homes,
+                    &mut bindings,
+                    first,
+                    readies,
+                )
             } else {
-                helper
-                    .run
-                    .turn::<false>(&raw mut context, &helper.homes, &mut bindings)
+                helper.run.turn::<false>(
+                    &raw mut context,
+                    &helper.homes,
+                    &mut bindings,
+                    first,
+                    readies,
+                )
             }
         };
         drop(bindings);
@@ -295,7 +313,7 @@ impl HelperJob {
 fn helper_begin(
     launch: Launch,
     heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
-) -> Option<(HelperRecord, Context)> {
+) -> Option<(HelperRecord, Context, Option<tasks::FirstTurn>)> {
     let Launch {
         pool,
         hctx,
@@ -327,7 +345,7 @@ fn helper_begin(
         context.run = run;
         context.foreign = bindings.foreign;
         let mut record = record;
-        let lu = (*record.0.language.get()).insert(LangUnit::new(hctx, Some(member)));
+        let lu = (*record.0.language.get()).insert(LangUnit::new(hctx));
         let files = hirsel_rt_kernel::unit::files::HostFiles::Helper(&record.0.abi.files);
         #[cfg(feature = "record")]
         tape.iter().for_each(|tape| tape.bind_files(files.open()));
@@ -378,7 +396,8 @@ fn helper_begin(
         // until every wait and the run have finished.
         let directory = std::pin::Pin::new_unchecked(&record.0.directory);
         let mut bindings = tasks::RootBindings::new(directory, Some(lu));
-        let run = match tasks::RootRun::begin(
+        bindings.member = Some(member);
+        let (run, registration, first) = match tasks::RootRun::begin(
             &mut bindings,
             &raw mut context,
             body,
@@ -394,9 +413,11 @@ fn helper_begin(
                 return None;
             }
         };
+        let member = bindings.member.take().expect("launched helper member");
         drop(bindings);
+        registration.hand_over(&mut lu.ctx, member);
         *record.state() = Some(Helper { run, homes, tape });
-        Some((record, context))
+        Some((record, context, Some(first)))
     }
 }
 
@@ -411,6 +432,8 @@ fn helper_end(
         // FAIL-17: the root task's stack is gone; code the run's teardown runs
         // on this context, on another stack, is refused nothing.
         drop(run);
+        let lu = (*record.0.language.get()).as_mut().unwrap();
+        let _active_until_publication = lu.ctx.retire_scheduler();
         let terms = homes.owner();
         context.stack_limit = 0;
         context.stack_floor = 0;
@@ -426,7 +449,6 @@ fn helper_end(
         };
         // The owner carries the surviving connection and Shared node charges
         // until their last release.
-        let lu = (*record.0.language.get()).as_mut().unwrap();
         let mut kept = lu
             .operations
             .as_mut()
@@ -532,5 +554,9 @@ fn helper_end(
 unsafe impl tasks::HomeLayout for JoinTerms {
     fn shape(&self) -> &tasks::RootShape {
         &self.layout.homes
+    }
+
+    fn resume_target(&self) -> Option<&std::sync::OnceLock<tasks::ResumeTarget>> {
+        Some(&self.layout.resume)
     }
 }

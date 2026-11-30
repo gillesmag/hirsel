@@ -77,6 +77,19 @@ impl Member {
     pub fn view(&self) -> Arc<RunView> {
         self.0.clone()
     }
+
+    /// Transfer the active count to a helper ledger that pins this same view.
+    pub(super) fn hand_over(self, view: &Arc<RunView>) {
+        debug_assert!(Arc::ptr_eq(&self.0, view));
+        let member = std::mem::ManuallyDrop::new(self);
+        // SAFETY: the suppressed destructor is the only other reader. This
+        // releases the pin and leaves the active count with the ledger.
+        drop(unsafe { std::ptr::read(&member.0) });
+    }
+
+    pub(super) fn from_helper(view: Arc<RunView>) -> Self {
+        Self(view)
+    }
 }
 impl Drop for Member {
     fn drop(&mut self) {

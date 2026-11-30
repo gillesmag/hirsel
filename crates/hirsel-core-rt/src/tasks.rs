@@ -53,7 +53,7 @@ use hirsel_rt_kernel::readiness::{
 };
 pub(crate) use quiet::{current_member, current_run_view, run_tag};
 use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
-pub(crate) use storage::{HomeLayout, RootHomes, RootShape, Storage};
+pub(crate) use storage::{HomeLayout, ResumeTarget, RootHomes, RootShape, Storage};
 pub use transfer::hirsel_core_transfer;
 use transfer::{Moved, ZeroBlock};
 
@@ -2527,7 +2527,7 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
 mod root_run;
 use root_run::Resume;
 pub(crate) use root_run::{
-    OwnThread, RootBindings, RootRun, Turn, cancel_root, lang_unit, lang_unit_for,
+    FirstTurn, OwnThread, RootBindings, RootRun, Turn, cancel_root, lang_unit, lang_unit_for,
 };
 
 use root_run::run_root_scheduler;
