@@ -5,42 +5,42 @@ version = 2
 id = "hirsel.ai/dtls@1"
 version = "1.0.0"
 root = "sha256:20a07809c27d847a0018e74832f7d64ee864dcd3e250e34286e7bfacf3bec7d8"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/dtls"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/dtls"
 edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/media_bits@1"
 version = "1.0.0"
 root = "sha256:2b7351f5509d5e425b1f7fd392e3293afed4b04d75a9d4e8252c85045f5b5ff8"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/media_bits"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/media_bits"
 edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/media_container@1"
 version = "1.0.0"
 root = "sha256:22460c3289da2538d3a144c13f28b77fe3384350dc7f14d00719c57eb11d8ee8"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/media_container"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/media_container"
 edges = ["hirsel.ai/media_bits@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/media_record@1"
 version = "1.0.0"
-root = "sha256:51de1d4d00cfe1733002ac292c8c7061285a76388cc1f718c8543696b4902084"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/media_record"
+root = "sha256:5274f9ea95d51c021343ce4763f64fe6304f34a946d3abdde50c646b9e6cf249"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/media_record"
 edges = ["hirsel.ai/media_bits@1", "hirsel.ai/media_container@1", "hirsel.ai/rtp@1", "hirsel.ai/rtp_jitter@1", "hirsel.ai/webrtc_sfu@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/moq@1"
 version = "1.0.0"
 root = "sha256:227c6d40cbf449476e07710282e5d01c0ce27fed0d5240e2c10de4e35151427c"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/moq"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/moq"
 edges = ["hirsel.ai/quic@1", "hirsel.ai/sframe@1", "hirsel.ai/webtransport@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/quic@1"
 version = "1.0.0"
 root = "sha256:05abd204af91f9a61a2d2c58a89af600d4d11a5fb5830d31ae3cd44ac374a5f3"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/quic"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/quic"
 edges = ["std@1"]
 
 [[package]]
@@ -53,56 +53,56 @@ edges = ["hirsel.ai/dtls@1", "hirsel.ai/media_bits@1", "hirsel.ai/media_containe
 id = "hirsel.ai/rtp@1"
 version = "1.0.0"
 root = "sha256:cb2fa49cd46cf2ca30b8eb41c6faba82ac1be64c0e6daf7384775dbcad16ddc4"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/rtp"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/rtp"
 edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/rtp_jitter@1"
 version = "1.0.0"
 root = "sha256:e51c747deee60800ee55eacacff6e38969eda9c866aea70f53554a430d685803"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/rtp_jitter"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/rtp_jitter"
 edges = ["hirsel.ai/media_bits@1", "hirsel.ai/rtp@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/sframe@1"
 version = "1.0.0"
 root = "sha256:b2b8ce23a91e388b7f8bd2bbf40d520fad7e8c0f0eb21789e407592ed8da7d04"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/sframe"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/sframe"
 edges = ["hirsel.ai/media_bits@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/srtp@1"
 version = "1.0.0"
 root = "sha256:41f96a6c0d9e038cbfad29199f799d3ac8080e623f8af2a0cffa9a8a787a2cb8"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/srtp"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/srtp"
 edges = ["hirsel.ai/rtp@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/stun_ice@1"
 version = "1.0.0"
 root = "sha256:15cb6b8c7fdc37b80f2317e0c227eecb6000e7bc6f192e9c0bd89c875776e22f"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/stun_ice"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/stun_ice"
 edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/turn@1"
 version = "1.0.0"
-root = "sha256:668ddc55d5e8f7d86ca079001816c5264756264584f4ef2065b548099c61fd95"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/turn"
+root = "sha256:731bf9bc51711626f4b33edc7e795e1d43a397da81c5c5a2b560fa2930d10e7a"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/turn"
 edges = ["hirsel.ai/stun_ice@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/webrtc_sfu@1"
 version = "1.0.0"
-root = "sha256:d033608d722d959dff1f036092670a35e3a49cc6857662018cd9569b7a0b91be"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/webrtc_sfu"
+root = "sha256:2a50250a28f28f5bd49ecd24d4a98647c94a175c089c8450d2145e85ae61a7ca"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/webrtc_sfu"
 edges = ["hirsel.ai/dtls@1", "hirsel.ai/media_bits@1", "hirsel.ai/moq@1", "hirsel.ai/quic@1", "hirsel.ai/rtp@1", "hirsel.ai/rtp_jitter@1", "hirsel.ai/srtp@1", "hirsel.ai/stun_ice@1", "hirsel.ai/turn@1", "hirsel.ai/webtransport@1", "lease_directory@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/webtransport@1"
 version = "1.0.0"
 root = "sha256:3bce4219dd5825e4fcc412a7ec5efb0ee89ee2b07431239c79c4d4eba895eb3b"
-source = "git:https://github.com/hirsel-lang/realtime#fffb87f91d6d5f8a8680a8ab3c2fc7034453ff0b/webtransport"
+source = "git:https://github.com/hirsel-lang/realtime#d542c109f343403ff1fab2541b65c4393a4b2411/webtransport"
 edges = ["hirsel.ai/quic@1", "std@1"]
 
 [[package]]
