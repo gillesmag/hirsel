@@ -29,10 +29,15 @@ EXTERNAL = {'third_party_rust_library', 'third_party_rust_binary', 'third_party_
 CROSS_ONLY_PLATFORMS = {'macos-arm64', 'ios-arm64', 'ios-sim-arm64'}
 
 EXTRA_NATIVE_DEPS = {
-    'hirsel-llvm': '//crates/hirsel-llvm/bridge:bridge',
-    'hirsel-core-layout': '//:hirsel-abort-renderer',
+    'hirsel-llvm': ('//crates/hirsel-llvm/bridge:bridge', None),
+    'hirsel-core-layout': ('//:hirsel-abort-renderer', 'abort-renderer'),
 }
 CARGO_ONLY_BUILD_SCRIPTS = {*EXTRA_NATIVE_DEPS, 'hirsel-llvm-lazy'}
+
+
+def native_deps(package, features):
+    dep, feature = EXTRA_NATIVE_DEPS.get(package, (None, None))
+    return [dep] if dep and (feature is None or feature in features) else []
 
 
 class PlatformValue:
@@ -460,15 +465,13 @@ class Resolution:
                     if call.func.id == 'hirsel_build_script':
                         compiled = self.units[unit['edges'][0][1]]
                         deps = [self.label(dep) for _, dep in compiled['edges'] if dep in self.names]
-                    native_dep = EXTRA_NATIVE_DEPS.get(self.packages[unit['pkg_id']]['name'])
-                    extra = [native_dep] if native_dep else []
-                    deps += extra
+                    package = self.packages[unit['pkg_id']]['name']
                     fields = dict(name=name, features=self.values(key, lambda u: u['features']),
                                   deps=self.values(key, lambda u: sorted(
                                       [self.label(dep) for _, dep in u['edges'] if dep in self.names
                                        and self.units[dep]['target']['kind'] != ['custom-build']]
-                                      + extra))
-                                  if 'variants' in unit else sorted(deps))
+                                      + native_deps(package, u['features'])))
+                                  if 'variants' in unit else sorted(deps + native_deps(package, unit['features'])))
                     if call.func.id == 'hirsel_build_script':
                         fields['compile_features'] = compiled['features']
                     if call.func.id != 'hirsel_build_script':
@@ -504,9 +507,9 @@ class Resolution:
                 if configured(attrs['features'], platform) != variant['features']:
                     raise ValueError(f'{self.names[key]}: features differ from package-local Cargo unit')
                 if unit['mode'] != 'run-custom-build':
-                    expected = sorted(self.deps(key, platform))
-                    actual = sorted(dep for dep in configured(attrs['deps'], platform)
-                                    if dep not in EXTRA_NATIVE_DEPS.values())
+                    package = self.packages[variant['pkg_id']]['name']
+                    expected = sorted(self.deps(key, platform) + native_deps(package, variant['features']))
+                    actual = configured(attrs['deps'], platform)
                     if actual != expected:
                         raise ValueError(f'{self.names[key]}: dependencies differ from package-local Cargo unit')
 

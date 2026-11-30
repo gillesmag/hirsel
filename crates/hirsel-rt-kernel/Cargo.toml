@@ -23,7 +23,7 @@ hirsel-core-ids = { path = "../hirsel-core-ids" }
 foldhash = { version = "0.2.0", default-features = false }
 hirsel-stack = { path = "../hirsel-stack" }
 hirsel-tape-format = { path = "../hirsel-tape-format", optional = true }
-hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-core-layout = { path = "../hirsel-core-layout", features = ["abort-renderer"] }
 libc = { version = "0.2", default-features = false }
 
 hirsel-core-net = { path = "../hirsel-core-net" }

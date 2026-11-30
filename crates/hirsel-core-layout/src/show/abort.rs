@@ -1,5 +1,8 @@
-use super::{Memory, Node, Part, Show};
+#[cfg(feature = "abort-renderer")]
+use super::Memory;
+use super::{Node, Part, Show};
 use crate::{Encoding, PhysicalLayout, Scalar};
+#[cfg(feature = "abort-renderer")]
 use std::ffi::c_void;
 
 /// Read-only renderer compiled into the freestanding compute runtime.
@@ -30,6 +33,7 @@ impl AbortDetail {
     }
 }
 
+#[cfg(feature = "abort-renderer")]
 unsafe extern "C" {
     fn hirsel_abort_render(
         bytes: *mut u8,
@@ -46,6 +50,7 @@ unsafe extern "C" {
 /// `program` must be the program for the live, valid value at `value`. All
 /// addresses implied by the program and the value's carriers must be readable
 /// through `memory`.
+#[cfg(feature = "abort-renderer")]
 pub unsafe fn render_abort<M: Memory>(
     detail: &mut AbortDetail,
     program: &[u8],

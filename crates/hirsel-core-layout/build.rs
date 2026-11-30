@@ -4,7 +4,7 @@ fn main() {
     let source = "src/show/abort.c";
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-env-changed=HIRSEL_METADATA_CHECK");
-    if env::var_os("HIRSEL_METADATA_CHECK").is_some() {
+    if !cfg!(feature = "abort-renderer") || env::var_os("HIRSEL_METADATA_CHECK").is_some() {
         return;
     }
     let target = env::var("TARGET").expect("Cargo target triple");

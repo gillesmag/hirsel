@@ -55,7 +55,7 @@ from generated import write
 import prepare
 import rust_environment
 import supply_chain
-from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, EXTRA_NATIVE_DEPS, PlatformValue, Resolution, configured, relocate
+from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, native_deps, relocate
 from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
@@ -515,8 +515,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                 features=features,
                 **common,
             ))
-        if name in EXTRA_NATIVE_DEPS:
-            deps["normal"].add(EXTRA_NATIVE_DEPS[name])
+        deps["normal"].update(native_deps(name, features))
         normal = sorted(deps["normal"])
         test_deps = sorted(deps["normal"] | deps["dev"])
         if lib:

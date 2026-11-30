@@ -18,7 +18,7 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-intern = { path = "../hirsel-intern", optional = true }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
-hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-core-layout = { path = "../hirsel-core-layout", features = ["abort-renderer"] }
 hirsel-core-net = { path = "../hirsel-core-net" }
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 zeroize = "=1.9.2"
