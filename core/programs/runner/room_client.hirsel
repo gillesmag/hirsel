@@ -14,7 +14,7 @@ pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | Pa
 pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
 pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
-    std.codec.DecodeError) | Disorder(u64, u64) | Closed
+    std.codec.DecodeError) | Disorder(u64, u64) | Closed | Unbound | CallerChanged
 
 pub type Peer[S]: send {
     id: u32,
@@ -50,7 +50,7 @@ pub type Dial: send {
     clock: Clock,
     random: Random,
     keys: List[Bytes],
-    token: Option[Bytes],
+    credential: credential.Credential,
     socket: std.wsock.Config,
     entry: u32,
     arg: Bytes,
@@ -73,6 +73,8 @@ pub type Room[M] = Membership[Bytes, M]
 pub opaque type Membership[S, M] {
     conn: Option[wire_client.Conn],
     dial: Dial,
+    auth: credential.Session,
+    caller: Option[store.Caller],
     message: std.codec.Codec[M],
     state: std.codec.Codec[S],
     member: Member[S],
@@ -247,9 +249,19 @@ pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S]
     Ok(())
 }
 
-fn connect(d: Dial) -> Result[wire_client.Conn, RoomError] waits {
-    let conn = wire_client.connect_for(d.tasks, d.net, d.address, d.clock, d.random, d.keys, clone(
-        d.token), d.socket, d.within_ms, d.idle_ms) ?=> |e| Connect(e)
+fn connect(d: Dial, mut auth: credential.Session, expired: bool) -> Result[wire_client.Conn,
+    RoomError] waits {
+    let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1"),
+        clock: d.clock, random: d.random, socket: clone(d.socket), within_ms: d.within_ms,
+        idle_ms: d.idle_ms)
+    let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
+    let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
+        d.within_ms, mut inbox) {
+        Ok(take c) => take c,
+        Error(Unbound) => return Error(Unbound),
+        Error(Fenced) => return Error(CallerChanged),
+        Error(Transport(e)) => return Error(Connect(e)),
+    }
     if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg),
         None))) {
         let _ = wire_client.close(take conn)
@@ -260,19 +272,39 @@ fn connect(d: Dial) -> Result[wire_client.Conn, RoomError] waits {
 
 // Opens a session and asks to join the room. The admission arrives as the first Part.
 pub fn join[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] waits {
-    let conn = connect(dial)?
-    Ok(Membership(conn: Some(take conn), dial: take dial, message: std.codec.of(),
-        state: std.codec.of(), member: new_member(), stored: None, pending: None))
+    let mut room: Membership[S, M] = membership(take dial)
+    rejoin(mut room)?
+    Ok(take room)
+}
+
+// Keeps the source across initial transport failures. A service can retry
+// rejoin on this same membership before it has ever reached Welcome.
+pub fn membership[S: codec, M: codec](take dial: Dial) -> Membership[S, M] {
+    let mut d = take dial
+    let auth = credential.session(d.tasks, replace(mut d.credential, Anonymous))
+    Membership(conn: None, dial: take d, auth: take auth, caller: None, message: std.codec.of(),
+        state: std.codec.of(), member: new_member(), stored: None, pending: None)
 }
 
 // A new session starts without a roster. The stored local state survives the reconnect.
 pub fn rejoin[S: codec, M: codec](mut room: Membership[S, M]) -> Result[(), RoomError] waits {
+    reopen(mut room, false)
+}
+
+fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Result[(),
+    RoomError] waits {
     if let Some(old) = replace(mut room.conn, None) {
         let _ = wire_client.close(take old)
     }
     room.member = new_member()
     room.pending = None
-    let conn = connect(room.dial)?
+    let conn = connect(room.dial, mut room.auth, expired)?
+    if let Some(previous) = room.caller {
+        if previous != conn.caller {
+            room.stored = None
+        }
+    }
+    room.caller = Some(clone(conn.caller))
     room.conn = Some(take conn)
     Ok(())
 }
@@ -400,9 +432,14 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
         },
         Ok(_) => return Ok(true),
         Error(_) => {
+            let expired = match view room.conn {
+                Some(conn) => wire_client.shut_code(conn) == Some(4401u16),
+                None => false,
+            }
             room.member.roster = empty_roster()
             ended(mut room, mut into)
-            return Ok(false)
+            reopen(mut room, expired)?
+            return Ok(true)
         },
     }
     for part in parts {

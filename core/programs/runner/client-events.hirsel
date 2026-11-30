@@ -44,6 +44,7 @@ pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Res
 
 fn event_gap(mut c: Client, visit: EventVisitor) {
     let subs = replace(mut c.subs, map.new())
+    c.handles = map.new()
     c.event_mode = false
     for (id, sub) in subs {
         if sub.event && sub.value != None {
@@ -56,7 +57,9 @@ fn stage_events(c: Client, groups: List[runner.Group]) -> Result[List[EventOccur
     let mut events: List[EventOccurrence] = list.new()
     let mut completed: List[u32] = list.new()
     for group in groups {
-        let sub = runner.group_sub(group)
+        let Some(sub) = map.get(c.handles, runner.group_sub(group)) else {
+            continue
+        }
         let Some(s) = map.get(c.subs, sub) else {
             continue
         }

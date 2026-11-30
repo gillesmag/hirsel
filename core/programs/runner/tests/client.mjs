@@ -682,15 +682,15 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(c.asks.length,1);
   };
   // RUNNER-SPEC §15.6: Close 1013 before Welcome is a binding that cannot decide now. The
-  // client keeps its credential, never calls the source, and reconnects with the same bytes
-  // after jittered backoff, as after a transport failure.
+  // client reconnects after jittered backoff. The next Hello may present the same bytes.
   tests.binding_unavailable_before_welcome_backs_off=async()=>{
     const c=source();let refuse=true;
     const h=await setup(new Memory(),{credential:c.fn,prepare:server=>{server.onHello=s=>{if(refuse)server.close(s,1013);};}});
     await c.give(0,credential);await settle();
     assert.equal(h.client.state,'Backoff');assert.equal(c.asks.length,1);
-    refuse=false;h.server.onHello=undefined;await h.time.advance(120000);await ready(h);
-    assert.equal(h.client.state,'Ready');assert.equal(c.asks.length,1);
+    refuse=false;h.server.onHello=undefined;await h.time.advance(120000);
+    assert.equal(c.asks.length,2);await c.give(1,credential);await ready(h);
+    assert.equal(h.client.state,'Ready');
     assert.deepEqual(helloCredential(h,1),helloCredential(h,0));
   };
   if (http) {
@@ -920,12 +920,33 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const answer=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.close(h.server.sockets[0],1001);await settle();
     h.server.onHello=(s,f)=>{if(equalBytes(f.values[0].value,credential))h.server.close(s,1008);};
-    await h.time.advance(50);
+    await h.time.advance(50);await c.give(1,credential);
     assert.equal(h.client.state,'CredentialNeeded');assert.equal(h.server.calls.length,1);
-    await c.give(1,fresh);await settle();
+    await c.give(2,fresh);await settle();
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets.at(-1),savedStream(h.storage.raw).id,0n,returned(7));await settle();
     assert.deepEqual(await answer,returned(7));h.server.check();
+  };
+  tests.http_refusal_tracks_hello_bytes=async()=>{
+    for(const delayed of [false,true]) {
+      const c=source();
+      const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
+      const held=await h.client.httpSubscribeCredential(new AbortController().signal);
+      h.server.close(h.server.sockets[0],1001);await settle();await h.time.advance(50);
+      assert.equal(c.asks.length,2);
+      if(delayed) {
+        await c.give(1,bytes(...Array(16).fill(3)));await ready(h);
+        assert.equal(held.signal.aborted,true);
+        await held.refused('old HTTP 401',false);await settle();
+        assert.equal(h.client.state,'Ready');
+      } else {
+        await held.refused('HTTP 401 during acquisition',false);await settle();
+        assert.equal(h.client.state,'CredentialNeeded');
+        await c.give(1,credential);
+        assert.equal(h.client.state,'Unbound');
+      }
+      assert.equal(c.asks.length,2);
+    }
   };
   // One refresh per recovery attempt: an error, the refused bytes again, or a second refusal is Unbound.
   tests.one_refresh_then_unbound=async()=>{

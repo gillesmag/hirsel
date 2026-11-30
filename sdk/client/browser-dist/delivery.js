@@ -62,6 +62,7 @@ export class HttpAuthority {
     reject;
     schedule;
     authority = new AbortController();
+    issued;
     waiters = new Set();
     constructor(state, bytes, hasCredential, reject, schedule) {
         this.state = state;
@@ -71,10 +72,16 @@ export class HttpAuthority {
         this.schedule = schedule;
     }
     stateChanged(state) {
-        if (!credentialUsable(state))
+        const bytes = this.bytes();
+        const previous = this.issued;
+        const changed = bytes && previous && (bytes.length !== previous.length ||
+            bytes.some((byte, index) => byte !== previous[index]));
+        if (changed || !credentialUsable(state))
             this.authority.abort(new ClientError(state));
-        else if (this.authority.signal.aborted)
+        if (credentialUsable(state) && this.authority.signal.aborted)
             this.authority = new AbortController();
+        if (bytes || !credentialUsable(state))
+            this.issued = bytes;
         for (const wake of this.waiters)
             wake();
     }

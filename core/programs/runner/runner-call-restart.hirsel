@@ -214,15 +214,18 @@ pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: N
     want(host.wall_ms(clock) > store.STREAM_RETENTION_MS,
         "client_live_stream: the wall clock is not live")
     let put_entry = client.transact_entry(code.describe(write))
-    let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, false),
-        5000u64))
+    let mut settings = fixture_settings(clock, random, tasks, net, false, false)
+    settings.session.socket.idle_ms = 200u64
+    let socket: std.wsock.Config = clone(settings.session.socket)
+    let f = result.unwrap(fixture.start(take settings, 5000u64))
     let Some(address) = fixture.status(f).addr else {
         fail("client_live_stream: the place has no address")
     }
     let live_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut c = result.unwrap(client.client_at(net, clock, random, live_keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", Some(ingress.credential(random)),
-        None, 5000u64))
+    let mut c = result.unwrap(client.client_at(tasks, net, clock, random, live_keys, socket,
+        address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let caller = client.bound_caller(c)
+    std.clock.sleep_ns(clock, 800000000u64)
     let first = match result.unwrap(client.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(at)) => at >= 1u64,
         Refused(HistoryUnavailable) => fail(
@@ -233,6 +236,7 @@ pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: N
         Returned(Ok(_)) => true,
         _ => false
     }
+    want(client.bound_caller(c) == caller, "the idle anonymous session was replaced")
     client.close(take c)
     let stopped = match fixture.end(take f, 5000u64) {
         Ok(_) => true,
@@ -304,9 +308,9 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
         fail("positions_stored: the place has no address")
     }
     let placed_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut d = result.unwrap(client.client_at(net, clock, random, placed_keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", Some(ingress.credential(random)),
-        None, 5000u64))
+    let mut d = result.unwrap(client.client_at(tasks, net, clock, random, placed_keys,
+        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1", ingress.source(
+        random), None, 5000u64))
     let stored = client.transact_entry(code.describe(write))
     let third = committed_client(result.unwrap(client.call(mut d, stored, 15u64, 2000u32)).answer)
     let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(

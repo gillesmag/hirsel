@@ -2,7 +2,7 @@ import type {Frame} from './protocol/frame.js';
 
 type Welcome = Extract<Frame, {tag: 'Welcome'}>;
 type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>;
-type Credential = {bytes: Uint8Array; source: 'initial' | 'refreshed'};
+type Credential = {bytes: Uint8Array; refused?: Uint8Array};
 
 interface Epoch { readonly epoch: number }
 interface Dormant extends Epoch { backoff: number; credential?: Credential }
@@ -23,7 +23,7 @@ export type Phase =
   | Reconnectable
   | (Dormant & {tag: 'Starting'})
   | (Epoch & {tag: 'Initial'; backoff: number})
-  | (Epoch & {tag: 'Acquiring'; backoff: number; request: {tag: 'Initial'} | {tag: 'Refresh'; refused?: Uint8Array}})
+  | (Dormant & {tag: 'Acquiring'; backoff: number; request: {tag: 'Initial'} | {tag: 'Refresh'; refused?: Uint8Array}})
   | (Dormant & {tag: 'Losing'; loss: Loss})
   | (Epoch & {tag: Stopped});
 
@@ -85,8 +85,10 @@ const teardown: readonly Action[] = [{tag: 'CancelTimers'}, {tag: 'CloseSocket'}
 
 function begin(phase: Dormant, {hasCredentialSource}: StepContext): Transition {
   const epoch = phase.epoch + 1;
-  if (hasCredentialSource && !phase.credential) {
-    return change({tag: 'Acquiring', epoch, backoff: phase.backoff, request: {tag: 'Initial'}},
+  if (hasCredentialSource) {
+    const refused = phase.credential?.refused;
+    return change({tag: 'Acquiring', epoch, backoff: phase.backoff, credential: phase.credential,
+      request: refused ? {tag: 'Refresh', refused} : {tag: 'Initial'}},
       {tag: 'State', state: 'Connecting'}, {tag: 'RefreshCredential'});
   }
   return change({tag: 'Opening', epoch, backoff: phase.backoff, credential: phase.credential},
@@ -123,7 +125,7 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
         {tag: 'RejectReady', code: code === 1009 ? 'ReplyTooLarge' : 'Incompatible'});
     }
     case 'CredentialLost':
-      if (!ctx.hasCredentialSource || credential?.source === 'refreshed') return unbound(phase, loss.cause, ctx);
+      if (!ctx.hasCredentialSource || credential?.refused) return unbound(phase, loss.cause, ctx);
       return change({tag: 'Acquiring', epoch, backoff, request: {tag: 'Refresh', refused: credential?.bytes}},
         ...teardown, {tag: 'State', state: 'CredentialNeeded'},
         {tag: 'Diagnostic', message: `CredentialNeeded: the place refused the session credential (${loss.cause}); refreshing once`},
@@ -176,9 +178,8 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
       break;
     case 'Reconnect':
       if (canReconnect(phase)) {
-        const bytes = credential(phase);
         return change({tag: 'Starting', epoch: phase.epoch + 1, backoff: phase.backoff,
-          credential: bytes && {bytes, source: 'initial'}},
+          credential: 'credential' in phase ? phase.credential : undefined},
           {tag: 'CancelTimers'}, {tag: 'ResetReady'}, {tag: 'State', state: 'Connecting'}, {tag: 'Begin'});
       }
       break;
@@ -192,12 +193,12 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
       if (phase.tag === 'Acquiring') {
         const refused = phase.request.tag === 'Refresh' ? phase.request.refused : undefined;
         const {bytes} = event;
-        if (!bytes) return unbound(phase, 'the credential source gave none', ctx);
+        if (!bytes?.length) return unbound(phase, 'the credential source gave none', ctx);
         if (refused && refused.length === bytes.length && refused.every((byte, i) => byte === bytes[i]))
           return unbound(phase, 'the refresh returned the refused credential', ctx);
-        const next = begin({...phase, credential: {bytes: bytes.slice(),
-          source: phase.request.tag === 'Refresh' ? 'refreshed' : 'initial'}}, ctx);
-        return change(next.phase, {tag: 'State', state: 'Connecting'}, ...next.actions);
+        return change({tag: 'Opening', epoch: phase.epoch + 1, backoff: phase.backoff,
+          credential: {bytes: bytes.slice(), refused}}, {tag: 'State', state: 'Connecting'},
+          {tag: 'ClearSubscriptions'}, {tag: 'OpenSocket'});
       }
       break;
     case 'SocketLost':
@@ -226,6 +227,11 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
       break;
     case 'CredentialLost':
     case 'Unbound':
+      if (phase.tag === 'Acquiring' && phase.credential) {
+        if (event.tag === 'Unbound' || phase.credential.refused) return unbound(phase, event.cause, ctx);
+        return change({...phase, credential: undefined, request: {tag: 'Refresh', refused: phase.credential.bytes}},
+          ...teardown, {tag: 'State', state: 'CredentialNeeded'});
+      }
       if (connected(phase) || phase.tag === 'Backoff')
         return event.tag === 'Unbound' ? unbound(phase, event.cause, ctx) : lose(phase, event, ctx);
       break;
@@ -261,7 +267,7 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
     }
     case 'WelcomeBound':
       if (phase.tag === 'Binding') {
-        const accepted = {...phase, credential: phase.credential && {bytes: phase.credential.bytes, source: 'initial' as const}};
+        const accepted = {...phase, credential: phase.credential && {bytes: phase.credential.bytes}};
         return ctx.wants === 0 ? ready(accepted, event.at)
           : change({...accepted, tag: 'Placing', remaining: ctx.wants, welcomedAt: event.at});
       }

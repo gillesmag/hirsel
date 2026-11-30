@@ -173,8 +173,8 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     list.push(mut keys, event_entry_key(second))
     list.push(mut keys, entry_key(request))
     list.push(mut keys, entry_key(query))
-    let mut connected = result.unwrap(client_dial(dialer, clock, random, keys, std.wsock.defaults(
-        std.http_origin.native_origin()), None, None))
+    let mut connected = result.unwrap(client_dial(tasks, dialer, clock, random, keys,
+        std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
     let a = result.unwrap(subscribe_event(mut connected, first, (), 2000u64))
     let b = result.unwrap(subscribe_event(mut connected, second, (), 2000u64))
     if option.unwrap(result.unwrap(current(connected, a, 1u64))).value != () || option.unwrap(
@@ -210,5 +210,190 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     }
     close(take connected)
     result.unwrap(task.join(take peer))
+    Ok(())
+}
+
+// Probe a quiet TCP socket, or cut it before credit or after the peer took the Call.
+// The second socket checks the original identity and argument before replying.
+type CutPoint: send = Quiet | BeforeDemand | BeforeCredit | AfterDispatch | ChangedCaller
+
+type CutPeer: send {
+    listener: Listener,
+    ready: Sender[()],
+    clock: Clock,
+    point: CutPoint,
+    once: bool,
+}
+
+fn cut_peer(take job: CutPeer) waits {
+    let mut server = take job
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let pool = result.unwrap(std.wsock.pending(config))
+    let mut previous: Option[(store.StreamId, u64)] = None
+    for connection_no in 0u64 .. 2u64 {
+        let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+        let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
+        let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
+            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, list.new(), config,
+            server.clock, host.mono_ns(server.clock)))
+        let mut r = take input
+        let mut w = take writer
+        let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
+        let Hello(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock,
+            Never)) else {
+            fail("expected Hello on both connections")
+        }
+        std.wsock.hello_accepted(take opening)
+        let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
+            share_bytes: 0u64)
+        let changed = match server.point {
+            ChangedCaller => connection_no == 1u64,
+            _ => false
+        }
+        let subject = if changed {
+            b"other"
+        } else {
+            b"cut"
+        }
+        event_client_send(mut w, mut out, server.clock, Welcome(store.Caller(issuer: 2u8,
+            subject: take subject), connection_no + 1u64, credit, 65536u32, 65536u64, b"", "cut",
+            1048576u64, 1u64, 10000u64))
+        event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
+        if changed {
+            if let Ok(_) = wire_client.receive(mut r, mut w, mut out, server.clock, Never) {
+                fail("pending work crossed to a different bound caller")
+            }
+            return
+        }
+        let quiet = match server.point {
+            Quiet => true,
+            _ => false
+        }
+        if quiet {
+            // No server Ping and no application frames. Three probes span more
+            // than the client's entire idle interval on this one connection.
+            for _ in 0u64 .. 3u64 {
+                let ping_until = At(server.clock, std.clock.deadline_after_ms(host.mono_ns(
+                    server.clock), 5000u64))
+                let Ping(payload) = result.unwrap(std.wsock.read(mut r, ping_until)) else {
+                    fail("client did not initiate the idle probe")
+                }
+                let mut pong: Bytes = list.new()
+                std.websocket.control(payload, mut pong)
+                result.unwrap(wire_client.send(mut w, mut out, 10u8, pong, server.clock))
+            }
+            result.unwrap(channel.send(server.ready, ()))
+        }
+        if connection_no == 0u64 {
+            if let BeforeDemand = server.point {
+                continue
+            }
+        }
+        let Window(epoch, demand, _, _) = result.unwrap(wire_client.receive(mut r, mut w, mut out,
+            server.clock, Never)) else {
+            fail("expected demand before dispatch")
+        }
+        if connection_no == 0u64 {
+            if let BeforeCredit = server.point {
+                continue
+            }
+        }
+        let grant = runner.CallCredit(calls: 1u64, byte_count: demand.byte_count, share_calls: 1u32,
+            share_bytes: demand.byte_count)
+        event_client_send(mut w, mut out, server.clock, Credit(epoch, grant))
+        let Window(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock,
+            Never)) else {
+            fail("expected demand withdrawal")
+        }
+        let Call(items, locals) = result.unwrap(wire_client.receive(mut r, mut w, mut out,
+            server.clock, Never)) else {
+            fail("expected Call")
+        }
+        let mut done: List[runner.Done] = list.new()
+        let mut local: List[runner.LocalDone] = list.new()
+        if list.len(items) == 1u64 {
+            let item = view items[0u64]
+            if item.arg != b"\x07" || item.slot != 0u32 {
+                fail("changed call on resume")
+            }
+            if let Some(old) = previous {
+                if old != (item.stream, item.p) {
+                    fail("changed position on resume")
+                }
+            }
+            previous = Some((item.stream, item.p))
+            list.push(mut done, runner.Done(stream: item.stream, p: item.p, outcome: Returned(
+                b"\x09")))
+        } else {
+            if list.len(locals) != 1u64 || locals[0u64].arg != b"\x07" {
+                fail("expected local item")
+            }
+            list.push(mut local, runner.LocalDone(id: locals[0u64].id, outcome: Returned(b"\x09")))
+        }
+        if connection_no == 0u64 && !quiet {
+            if server.once {
+                return
+            }
+            continue
+        }
+        event_client_send(mut w, mut out, server.clock, Batch(1u64, list.new(), take done,
+            take local))
+        return
+    }
+}
+
+/// bug: a connection cut while a client waits for credit or a reply loses a durable identity or repeats an outside effect.
+/// oracle: both pre-dispatch cuts resume every kind. After dispatch only recovered and pure calls repeat with the original identity.
+@test
+fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+    let kinds: Inline[(runner.Kind, bool), 5] =[(Compute, false), (Granted, false), (Transact,
+        false), (Transact, true), (Query, false)]
+    for (kind, local) in kinds {
+        let cuts: Inline[CutPoint, 5] =[Quiet, BeforeDemand, BeforeCredit, AfterDispatch,
+            ChangedCaller]
+        for point in cuts {
+            if let ChangedCaller = point {
+                if local || kind == Granted {
+                    continue
+                }
+            }
+            let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(
+                0x7f000001u32), port: 0u16), 2u16))
+            let (ready, heard): (Sender[()], Receiver[()]) = channel.new(1u64)
+            let once = local || kind == Granted
+            let peer = task.spawn(tasks, bytes 1048576u64, CutPeer(listener: take listener,
+                ready: take ready, clock, point, once), cut_peer)
+            let base = compute_entry(code.describe(event_client_unrelated))
+            let key = entry_key(base)
+            let mut keys: List[Bytes] = list.new()
+            list.push(mut keys, clone(key))
+            let entry: Callee[u8, u8] = Callee(key: take key, kind, local, args: std.codec.of_u8(),
+                reply: std.codec.of_u8())
+            let mut socket = std.wsock.defaults(std.http_origin.native_origin())
+            socket.idle_ms = 200u64
+            let mut c = result.unwrap(client_at(tasks, net, clock, random, keys, socket, address,
+                b"127.0.0.1", Anonymous, None, 5000u64))
+            if let Quiet = point {
+                result.unwrap(channel.receive(heard))
+            }
+            let unknown = match point {
+                AfterDispatch => once,
+                ChangedCaller => true,
+                _ => false
+            }
+            match call(mut c, entry, 7u8, 5000u32) {
+                Ok(Replied(answer: Returned(9u8), ..)) if !unknown => (),
+                Error(LocallyUnknown) if unknown => (),
+                _ => fail("wrong call outcome at socket cut"),
+            }
+            if let ChangedCaller = point {
+                if let Error(CallerChanged) = call(mut c, entry, 8u8, 5000u32) {} else {
+                    fail("fenced client accepted a call")
+                }
+            }
+            close(take c)
+            result.unwrap(task.join(take peer))
+        }
+    }
     Ok(())
 }

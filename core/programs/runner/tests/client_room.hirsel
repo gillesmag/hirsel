@@ -99,10 +99,11 @@ fn room_status_parts(out: Stdout) waits {
 
 pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
     out: Stdout) -> Result[(), Exit] waits {
-    launch_server(args, clock, code.describe(room_law_large_entries), code.describe(empty_schema),
+    launch_server(args, clock, code.describe(room_sdk_entries), code.describe(empty_schema),
         scoped fn() -> Result[(), Exit] waits {
-        let running = result.unwrap(fixture.start(room_law_settings(clock, random, tasks, net,
-            true), 5000u64))
+        let mut initial = room_law_settings(clock, random, tasks, net, true)
+        initial.place = code.describe(room_sdk_entries)
+        let running = result.unwrap(fixture.start(take initial, 5000u64))
         let dial = client_dial(tasks, net, clock, random, running)
         let mut port = string.with_capacity(8u64)
         string.push_u64(mut port, int.widen(dial.address.port))
@@ -118,6 +119,194 @@ pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net
         room_exchange(clock, mut membership)
         let _ = room_client.leave(take membership)
         let _ = result.unwrap(fixture.end(take running, 5000u64))
+        room_sdk_renew(clock, random, tasks, net, input, out)
         Ok(())
     })
+}
+
+fn room_sdk_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
+    room_law_large_entries(mut reg)?
+    compute(mut reg, code.describe(room_law_barrier), 4096u64, DEFAULT_STEPS)
+}
+
+// The test binding reads an exclusive Unix-ms expiry. All valid renewals bind
+// the same Caller, so both the pending state and the call stream must continue.
+fn sdk_bind(_g: (), raw: Bytes) -> Result[BoundCaller, BindRefusal] {
+    if raw == b"device" {
+        return Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"device"),
+            expires_at_ms: None))
+    }
+    if list.len(raw) != 8u64 {
+        return Error(Rejected)
+    }
+    let expires = list.word_le(raw, 0u64)
+    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"renew"), expires_at_ms: Some(
+        expires)))
+}
+
+type RenewSeed: send {
+    clock: Clock,
+    start: u64,
+    asks: Sender[()],
+}
+
+fn sdk_fetch(seed: RenewSeed) -> Option[Bytes] waits {
+    result.unwrap(channel.send(seed.asks, ()))
+    let mut raw: Bytes = list.new()
+    let age = int.saturating_sub(host.wall_ms(seed.clock), seed.start)
+    std.codec.put_u64(seed.start + (age / 1000u64 + 1u64) * 1000u64, mut raw)
+    Some(take raw)
+}
+
+fn sdk_device(asks: Sender[()]) -> Option[Bytes] waits {
+    result.unwrap(channel.send(asks, ()))
+    Some(b"device")
+}
+
+fn sdk_stable(tasks: Tasks, take dial: room_client.Dial) waits {
+    let (asks, observed): (Sender[()], Receiver[()]) = channel.new(8u64)
+    let (take handle, take owner) = credential.source(tasks, take asks, sdk_device)
+    let mut d = take dial
+    d.credential = credential.shared(handle)
+    let mut m: room_client.Membership[List[Bytes], Bytes] = room_client.membership(take d)
+    for _ in 0u64 .. 4u64 {
+        result.unwrap(room_client.rejoin(mut m))
+        while room_client.member(m).you == None {
+            let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+            if !result.unwrap(room_client.next(mut m, mut events)) {
+                fail("device credential did not rejoin")
+            }
+        }
+        result.unwrap(channel.try_receive(observed))
+        if let Ok(()) = channel.try_receive(observed) {
+            fail("device source ran more than once per Hello")
+        }
+    }
+    let _ = room_client.leave(take m)
+    let _ = task.cancel_join(take owner)
+}
+
+type RejectSource: send {
+    replies: Receiver[u8],
+    asks: Sender[()],
+}
+
+fn sdk_rejected(seed: RejectSource) -> Option[Bytes] waits {
+    result.unwrap(channel.send(seed.asks, ()))
+    match result.unwrap(channel.receive(seed.replies)) {
+        0u8 => Some(b"x"),
+        1u8 => fail("credential source failed"),
+        2u8 => None,
+        3u8 => Some(b""),
+        _ => Some(b"y"),
+    }
+}
+
+fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: List[Bytes],
+    address: Addr) waits {
+    for ending in[1u8, 2u8, 3u8, 0u8, 4u8] {
+        let (to, replies): (Sender[u8], Receiver[u8]) = channel.new(2u64)
+        let (asks, observed): (Sender[()], Receiver[()]) = channel.new(3u64)
+        result.unwrap(channel.try_send(to, 0u8))
+        result.unwrap(channel.try_send(to, ending))
+        let (take handle, take refresh_task) = credential.source(tasks, RejectSource(
+            replies: take replies, asks: take asks), sdk_rejected)
+        if let Error(Unbound) = client.client_at(tasks, net, clock, random, keys,
+            std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+            credential.shared(handle), None, 5000u64) {} else {
+            fail("credential refusal did not end in Unbound")
+        }
+        result.unwrap(channel.try_receive(observed))
+        result.unwrap(channel.try_receive(observed))
+        if let Ok(()) = channel.try_receive(observed) {
+            fail("refused source ran a third time")
+        }
+        let _ = task.join(take refresh_task)
+    }
+}
+
+fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
+    out: Stdout) waits {
+    let mut settings = room_law_settings(clock, random, tasks, net, true)
+    settings.place = code.describe(room_sdk_entries)
+    settings.wire = Some(wire(code.describe(sdk_bind), 4096u64, DEFAULT_STEPS))
+    settings.grants = Some(ingress.bind_grants())
+    let running = result.unwrap(fixture.start(take settings, 5000u64))
+    let mut dial = client_dial(tasks, net, clock, random, running)
+    let address = dial.address
+    let keys = result.unwrap(client.entry_keys(code.describe(room_sdk_entries)))
+    let mut port = string.with_capacity(8u64)
+    string.push_u64(mut port, int.widen(address.port))
+    string.push(mut port, "\n")
+    result.unwrap(stdout.write(out, port))
+    sdk_stable(tasks, client_dial(tasks, net, clock, random, running))
+    let (asks, observed): (Sender[()], Receiver[()]) = channel.new(32u64)
+    let (take handle, take refresh_task) = credential.source(tasks, RenewSeed(clock,
+        start: host.wall_ms(clock), asks: take asks), sdk_fetch)
+    dial.credential = credential.shared(handle)
+    let mut membership: room_client.Membership[List[Bytes], Bytes] = result.unwrap(room_client.join(
+        take dial))
+    let mut c = result.unwrap(client.client_at(tasks, net, clock, random, keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", credential.shared(handle), None,
+        5000u64))
+    let barrier = client.compute_entry(code.describe(room_law_barrier))
+    result.unwrap(room_client.set(mut membership, Some(room_sample(33u8))))
+    for generation in 0u32 .. 4u32 {
+        let mut confirmed = false
+        while !confirmed {
+            let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+            if !result.unwrap(room_client.next(mut membership, mut events)) {
+                fail("expired membership ended")
+            }
+            let image = room_client.member(membership)
+            if let Some(me) = image.you {
+                for peer in image.roster.peers {
+                    if peer.id == me && peer.state == Some(room_sample(33u8)) {
+                        confirmed = true
+                    }
+                }
+            }
+        }
+        if let Ok(client.Replied(answer: Returned(value), ..)) = client.call(mut c, barrier,
+            generation, 5000u32) {
+            if value != generation {
+                fail("wrong call after credential renewal")
+            }
+        } else {
+            fail("call did not survive credential renewal")
+        }
+        result.unwrap(channel.try_receive(observed))
+        if generation == 0u32 {
+            result.unwrap(channel.try_receive(observed))
+        }
+        if let Ok(()) = channel.try_receive(observed) {
+            fail("sockets refreshed the same credential twice")
+        }
+        if generation < 3u32 {
+            loop {
+                let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+                if !result.unwrap(room_client.next(mut membership, mut events)) {
+                    fail("credential expired")
+                }
+                if list.any(events, scoped fn(e: room_client.RoomIn[List[Bytes], Bytes]) -> bool {
+                    match e {
+                        Lost => true,
+                        _ => false
+                    }
+                }) {
+                    break
+                }
+            }
+        }
+    }
+    let _ = room_client.leave(take membership)
+    client.close(take c)
+    let _ = task.cancel_join(take refresh_task)
+    sdk_source_ends(tasks, net, clock, random, keys, address)
+    result.unwrap(stdout.write(out, "renewed\n"))
+    let mut ready: Bytes = list.with_capacity(1u64)
+    if result.unwrap(stdin.read(input, mut ready, Never)) != 1u64 {
+        fail("missing SDK result")
+    }
+    let _ = result.unwrap(fixture.end(take running, 5000u64))
 }

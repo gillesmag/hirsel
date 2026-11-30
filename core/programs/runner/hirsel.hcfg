@@ -99,6 +99,8 @@ pkg_v1.Package(
         ("client.hirsel", "client"),
         ("client-events.hirsel", "client"),
         ("fixture.hirsel", "fixture"),
+        ("client-credential.hirsel", "credential"),
+        ("client-socket.hirsel", "wire_client"),
         ("wire_client.hirsel", "wire_client"),
         ("room_client.hirsel", "room_client"),
         ("grant_mint_model.hirsel", "grant_mint_model"),

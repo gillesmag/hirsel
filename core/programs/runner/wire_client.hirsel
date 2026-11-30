@@ -24,6 +24,7 @@ pub type Conn {
     writing: Task[()],
     shut: Receiver[u16],
     window: Cell[ClientWindow],
+    eager: bool,
     read_pending: Cell[bool],
     deferred: Cell[Deque[Incoming]]
 }
@@ -35,6 +36,7 @@ type Read: send {
     credits: Receiver[()],
     clock: Clock,
     idle_ms: u64,
+    eager: bool,
     shut: Sender[u16]
 }
 
@@ -68,6 +70,13 @@ pub fn send(mut w: std.wsock.Writer, mut out: std.wsock.Outbound, opcode: u8, pa
 
 pub fn receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wsock.Outbound,
     c: Clock, until: Until) -> Result[runner.Frame, std.wsock.Error] waits {
+    let mut close_code: Option[u16] = None
+    read_frame(mut r, mut w, mut out, c, until, mut close_code)
+}
+
+fn read_frame(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wsock.Outbound,
+    c: Clock, until: Until, mut close_code: Option[u16]) -> Result[runner.Frame,
+    std.wsock.Error] waits {
     loop {
         match std.wsock.read(mut r, until)? {
             Message(take b) => {
@@ -87,7 +96,9 @@ pub fn receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.ws
             Closed(p) if p.len >= 2u64 => {
                 let high: u16 = int.widen(p.data[0u64])
                 let low: u16 = int.widen(p.data[1u64])
-                return Error(Protocol((high << 8u16) | low))
+                let code = (high << 8u16) | low
+                close_code = Some(code)
+                return Error(Protocol(code))
             },
             _ => return Error(Protocol(1008u16)),
         }
@@ -102,19 +113,29 @@ fn read(take seed: Read) -> () waits {
 
 fn read_frames(take seed: Read) -> () waits {
     let Read(reader: take input, to: take to, control: take control, credits: take credits,
-        clock: c, idle_ms: idle_ms, shut: take shut) = take seed
+        clock: c, idle_ms: idle_ms, eager, shut: take shut) = take seed
     let mut r = take input
-    // A read that waits `idle_ms` with nothing sends a ping, and a second such read ends the
-    // session, as the server's reader does (RFC 6455 section 5.5.2). Waiting for the server's
-    // own ping instead would tie the client's window to the server's `idle_ms`.
+    // The SDK leaves half its idle window for the peer's Pong. A fixture
+    // supplies the interval between its two probes directly.
+    let interval_ns = int.saturating_mul(idle_ms, if eager {
+        500000u64
+    } else {
+        1000000u64
+    })
     let mut probing = false
     loop {
-        if let Error(_) = channel.receive(credits) {
-            return
+        if !eager {
+            if let Error(_) = channel.receive(credits) {
+                return
+            }
         }
         let mut pending = true
         while pending {
-            match std.wsock.read(mut r, within(c, idle_ms)) {
+            match std.wsock.read(mut r, if idle_ms == NO_IDLE_MS {
+                Never
+            } else {
+                At(c, int.saturating_add(host.mono_ns(c), interval_ns))
+            }) {
                 Ok(Message(take b)) => {
                     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
                     let f = match std.codec.decode(codec, b) {
@@ -271,6 +292,7 @@ pub fn report_window(mut w: ClientWindow, want: runner.WindowWant, keep: runner.
 }
 
 pub type Resume: send {
+    caller: store.Caller,
     stream: store.StreamId,
     next: u64
 }
@@ -292,41 +314,57 @@ pub fn mint_stream(random: Random, keyed_ms: u64) -> store.StreamId {
     store.StreamId(t: keyed_ms, n: list.word_le(raw, 0))
 }
 
-pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[(
-    std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound, runner.Caller, store.StreamId,
-    ClientWindow), std.wsock.Error] waits {
-    let until = within(c, within_ms)
-    let socket = match host.connect(n, address, until) {
-        Ok(take s) => take s,
-        Error(e) => return Error(Network(e))
+type Opened = (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound, runner.Caller,
+    store.StreamId, ClientWindow)
+
+type Greeting {
+    welcomed: bool,
+    close_code: Option[u16]
+}
+
+fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], within_ms: u64,
+    mut greeting: Greeting) -> Result[Opened, std.wsock.Error] waits {
+    let (take connected, until) = match d.route {
+        Tcp(n, address, authority) => {
+            let until = within(d.clock, within_ms)
+            let socket = host.connect(n, address, until) ?=> Network
+            let mut config: std.wsock.Config = clone(d.socket)
+            config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
+            (std.wsock.client(take socket, authority, config, d.clock, d.random)?, until)
+        },
+        InProcess(dialer) => (std.wsock.local_client(dialer, d.socket, d.clock, d.random)?, Never),
     }
-    open_socket(take socket, authority, c, random, keys, take token, config, until)
+    greet(take connected, d.clock, d.random, keys, take token, until, mut greeting)
+}
+
+pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
+    take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[Opened,
+    std.wsock.Error] waits {
+    let dest = Destination(route: Tcp(n, address, clone(authority)), clock: c, random,
+        socket: clone(config), within_ms, idle_ms: config.idle_ms)
+    let mut greeting = Greeting(welcomed: false, close_code: None)
+    handshake(dest, keys, take token, within_ms, mut greeting)
 }
 
 fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[(std.wsock.Reader,
-    std.wsock.Writer, std.wsock.Outbound, runner.Caller, store.StreamId, ClientWindow),
+    take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
     std.wsock.Error] waits {
     let connected = std.wsock.client(take socket, authority, config, c, random)?
-    greet(take connected, c, random, keys, take token, until)
+    let mut greeting = Greeting(welcomed: false, close_code: None)
+    greet(take connected, c, random, keys, take token, until, mut greeting)
 }
 
-/// `open` on an in-process place (RUNNER-SPEC §14.11): the dial replaces connect and
-/// the HTTP upgrade, and the Hello, Welcome and Placed exchange is the same. It takes no
-/// deadline: an in-process read has none (CONC-17), and the place's Hello alarm answers
-/// or closes the session. A caller that wants a bound cancels the task that opens.
 pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config) -> Result[(std.wsock.Reader,
-    std.wsock.Writer, std.wsock.Outbound, runner.Caller, store.StreamId, ClientWindow),
-    std.wsock.Error] waits {
-    let connected = std.wsock.local_client(dialer, config, c, random)?
-    greet(take connected, c, random, keys, take token, Never)
+    take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, std.wsock.Error] waits {
+    let dest = Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock: c, random,
+        socket: clone(config), within_ms: config.hello_ms, idle_ms: NO_IDLE_MS)
+    let mut greeting = Greeting(welcomed: false, close_code: None)
+    handshake(dest, keys, take token, config.hello_ms, mut greeting)
 }
 
 fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], until: Until) -> Result[(std.wsock.Reader, std.wsock.Writer,
-    std.wsock.Outbound, runner.Caller, store.StreamId, ClientWindow), std.wsock.Error] waits {
+    take token: Option[Bytes], until: Until, mut greeting: Greeting) -> Result[Opened,
+    std.wsock.Error] waits {
     let std.wsock.Connected(reader: take input, writer: take output, outgoing: take outgoing,
         timers: _) = take connected
     let mut r = take input
@@ -337,14 +375,15 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, hello, mut b))
     send(mut w, mut out, 2u8, b, c)?
-    let (take who, keyed_ms, wire_epoch, initial_grant, maximum) = match receive(mut r, mut w,
-        mut out, c, until)? {
+    let (take who, keyed_ms, wire_epoch, initial_grant, maximum) = match read_frame(mut r, mut w,
+        mut out, c, until, mut greeting.close_code)? {
         Welcome(take p, epoch, credit, frame_bound, _, _, _, _, now_ms, _) => (take p, now_ms,
             epoch, credit, frame_bound),
         _ => return Error(Protocol(1008u16))
     }
+    greeting.welcomed = true
     for _ in keys {
-        match receive(mut r, mut w, mut out, c, until)? {
+        match read_frame(mut r, mut w, mut out, c, until, mut greeting.close_code)? {
             Placed(_) => (),
             _ => return Error(Protocol(1008u16))
         }
@@ -370,7 +409,8 @@ pub fn connect_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Rando
     Result[Conn, std.wsock.Error] waits {
     let made = open_socket(take socket, string.as_bytes("127.0.0.1"), c, random, keys, take token,
         config, until)?
-    conn_over(tasks, take made, c, idle_ms)
+    let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
+    conn_over(tasks, take made, c, idle_ms, false, mut mailbox)
 }
 
 /// `connect_socket` on an in-process place, through its dial client. Its reads have no
@@ -379,29 +419,36 @@ pub fn connect_dial(tasks: Tasks, dialer: std.wsock.Dialer, c: Clock, random: Ra
     Bytes], take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn,
     std.wsock.Error] waits {
     let made = open_dial(dialer, c, random, keys, take token, config)?
-    conn_over(tasks, take made, c, NO_IDLE_MS)
+    let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
+    conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox)
 }
 
 // The idle bound of an in-process connection's reads: none, as CONC-17 has no timed receive.
 const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 
 fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound,
-    runner.Caller, store.StreamId, ClientWindow), c: Clock, idle_ms: u64) -> Result[Conn,
-    std.wsock.Error] {
+    runner.Caller, store.StreamId, ClientWindow), c: Clock, idle_ms: u64, eager: bool,
+    mut mailbox: Option[Mailbox]) -> Result[Conn, std.wsock.Error] {
     let (take r, take w, take out, take who, minted, window) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
-    let (frames, from): (Sender[Incoming], Receiver[Incoming]) = channel.new(64u64)
-    let wake = channel.sender(frames)
+    let frames = match view mailbox {
+        Some(endpoints) => channel.sender(endpoints.0),
+        None => return Error(Eof),
+    }
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (shut_to, shut): (Sender[u16], Receiver[u16]) = channel.new(1u64)
     let read_seed = Read(reader: take r, to: take frames, control: channel.sender(to),
-        credits: take credits, clock: c, idle_ms: idle_ms, shut: take shut_to)
-    let reading = task.spawn(tasks, bytes 1048576u64, take read_seed, read)
+        credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to)
+    let reading = task.try_spawn(tasks, bytes 1048576u64, take read_seed, read) ?=> |(cap,
+        _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
-    let writing = task.spawn(tasks, bytes 1048576u64, take write_seed, write)
+    let writing = task.try_spawn(tasks, bytes 1048576u64, take write_seed, write) ?=> |(cap,
+        _)| Allocation(cap)
+    let (take wake, take from) = option.unwrap(replace(mut mailbox, None))
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
         stream: minted, reading: take reading, writing: take writing, shut: take shut,
-        window: cell.new(window), read_pending: cell.new(false), deferred: cell.new(deque.new())))
+        window: cell.new(window), eager, read_pending: cell.new(false), deferred: cell.new(
+        deque.new())))
 }
 
 // The code of the peer's Close, once the reader has seen it.
@@ -615,7 +662,7 @@ pub fn stream(caller: runner.Caller, t: u64, s: u32) -> Bytes {
 // A wake can arrive while a socket read is outstanding. Keep that read across
 // waits and polls until the reader delivers its frame.
 fn try_wire(c: Conn) -> Result[Incoming, ReceiveError] {
-    if !cell.get(c.read_pending) {
+    if !c.eager && !cell.get(c.read_pending) {
         if let Error(Closed(_)) = channel.try_send(c.credit, ()) {
             return match channel.try_receive(c.from) {
                 Ok(take event) => Ok(take event),

@@ -219,7 +219,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
         std.codec.put_u32(i, mut arg)
         let name = webrtc_sfu.signal.room_name(arg)
         let dial = runner.room_client.Dial(tasks, net: n, address: c.listen, clock: clock, random,
-            keys: clone(keys), token: None, socket: std.wsock.defaults(
+            keys: clone(keys), credential: Anonymous, socket: std.wsock.defaults(
             std.http_origin.native_origin()), entry: 0u32, arg: take arg, within_ms: 5000u64,
             idle_ms: 10000u64)
         let embed = webrtc_sfu.signal.Embed(wrap: fn(take m: webrtc_sfu.signal.Signal) ->

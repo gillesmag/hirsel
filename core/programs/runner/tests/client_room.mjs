@@ -5,10 +5,11 @@ import {pathToFileURL} from 'node:url';
 
 const [executable, directory] = process.argv.slice(2);
 const sdk = pathToFileURL(directory + '/');
-const {RoomMember} = await import(new URL('client/room.js', sdk));
-const {Client} = await import(new URL('client/live.js', sdk));
-const {MemoryStorage} = await import(new URL('client/memory.js', sdk));
-const {Frame} = await import(new URL('client/protocol/frame.js', sdk));
+const {RoomMember} = await import(new URL('../client/room.js', sdk));
+const {Client} = await import(new URL('../client/live.js', sdk));
+const {openPlace} = await import(new URL('place.js', sdk));
+const {MemoryStorage} = await import(new URL('../client/memory.js', sdk));
+const {Frame} = await import(new URL('../client/protocol/frame.js', sdk));
 const {bind, want, kind, identity} = await import(new URL('entries.js', sdk));
 const child = spawn(executable, {stdio: ['pipe', 'pipe', 'inherit']});
 const exited = new Promise((resolve, reject) => {
@@ -104,6 +105,90 @@ async function exchange() {
   await sawLeft.promise;
   finishing = true;
   early.send(text.encode('finish'), publisher);
+  const renewalPort = (await output.next()).value;
+  assert.match(renewalPort, /^[1-9]\d*$/);
+  const options = () => ({url: `ws://127.0.0.1:${renewalPort}/hirsel`, frame: Frame,
+    wants: want, kinds: kind, identity, storage: new MemoryStorage()});
+  // Exercise the generated browser entry point with the gate's loopback
+  // transport and session-memory storage. Leave its credential option intact.
+  const open = Client.open;
+  let transport;
+  let readyAgain = Promise.withResolvers();
+  let deviceAsks = 0;
+  const device = async () => { deviceAsks++; return text.encode('device'); };
+  globalThis.location = new URL('https://device.test');
+  Client.open = opts => open.call(Client, {...opts, crashDurable: false, storage: new MemoryStorage(),
+    socket(_url, protocol) { return transport = new WebSocket(options().url, protocol); }});
+  let stable;
+  try {
+    stable = await openPlace('/hirsel', {credential: device, onState(state) {
+      if (state === 'Ready') readyAgain.resolve();
+      if (state === 'Unbound') readyAgain.reject(new Error('stable credential became Unbound'));
+    }});
+    clients.push(stable);
+  } finally {
+    Client.open = open;
+  }
+  for (let hello = 1; hello <= 4; hello++) {
+    await readyAgain.promise;
+    assert.equal(deviceAsks, hello);
+    assert.deepEqual(await stable.call.runner.room_law_barrier(hello), {tag: 'Returned', value: hello});
+    if (hello < 4) {
+      readyAgain = Promise.withResolvers();
+      transport.close(1000);
+    }
+  }
+  await stable.close();
+  let asks = 0;
+  let withheld = 0;
+  const renewed = Promise.withResolvers();
+  const recovering = await Client.open({...options(), credential() {
+    asks++;
+    const raw = new Uint8Array(8);
+    new DataView(raw.buffer).setBigUint64(0, BigInt(Date.now() + 1000), true);
+    return raw;
+  }, socket(url, protocol) {
+    const socket = new WebSocket(url, protocol);
+    socket.addEventListener('message', event => {
+      const frame = Frame.decode(new Uint8Array(event.data));
+      if (asks <= 3 && frame.tag === 'Batch' && frame.values[2].length) {
+        withheld++;
+        event.stopImmediatePropagation();
+      }
+    });
+    return socket;
+  }, onState(state) {
+    if (state === 'Unbound') renewed.reject(new Error('renewable source became Unbound'));
+  }});
+  clients.push(recovering);
+  await recovering.whenReady();
+  const api = bind(recovering);
+  const pendingBarrier = api.call.runner.room_law_barrier(37);
+  let admissions = 0;
+  api.room.runner.room_law_admit(undefined, {
+    onSeat(id) { if (id !== undefined && ++admissions === 4) renewed.resolve(); }
+  });
+  await renewed.promise;
+  assert.equal(asks, 4);
+  assert.equal(withheld, 3, 'the same pending call lost its reply in each expired session');
+  assert.deepEqual(await pendingBarrier, {tag: 'Returned', value: 37});
+  await recovering.close();
+  for (const fresh of [() => { throw Error('source failed'); }, () => undefined,
+    () => new Uint8Array(), () => text.encode('x'), () => text.encode('y')]) {
+    let requests = 0;
+    const refused = await Client.open({...options(), credential() {
+      return ++requests === 1 ? text.encode('x') : fresh();
+    }});
+    try {
+      await assert.rejects(refused.whenReady(), {code: 'Unbound'});
+      assert.equal(requests, 2);
+    } finally {
+      await refused.close();
+    }
+  }
+  assert.equal((await output.next()).value, 'renewed');
+  child.stdin.write('1');
+
 }
 try {
   await Promise.race([exchange(), disconnected.promise, exited.then(() => { throw new Error('publisher ended before finish'); })]);

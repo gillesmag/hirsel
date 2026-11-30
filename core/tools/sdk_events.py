@@ -126,7 +126,7 @@ try {{
       const [a, b] = await Promise.all([first.call.main.toggle(123), second.call.main.toggle(124)]);
       return {{
         a, b,
-        production: await refusal('/hirsel', {{refreshToken: async () => ({{}})}}),
+        production: await refusal('/hirsel', {{credential: options.credential}}),
         crossOrigin: await refusal('http://localhost:{listen.rsplit(':', 1)[1]}/hirsel', options),
         privateFile: (await fetch('/sdk/other/private.js')).status,
         liveModules: performance.getEntriesByType('resource')

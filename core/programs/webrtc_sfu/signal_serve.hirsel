@@ -275,7 +275,8 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
 fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
     let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready,
         outs: take outs, clock: clock, timing: timing, until: until) = take s
-    let mut joined: Option[runner.room_client.Membership[List[Bytes], M]] = None
+    let mut c: runner.room_client.Membership[List[Bytes], M] = runner.room_client.membership(
+        take dial)
     let mut down = true
     let mut retry_at = 0u64
     let mut retry_ns = timing.rejoin_initial_ns
@@ -284,26 +285,13 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
         let now = host.mono_ns(clock)
         let mut moved = false
         if down && now >= retry_at {
-            if let Some(take r) = replace(mut joined, None) {
-                let mut c = take r
-                match runner.room_client.rejoin(mut c) {
-                    Ok(_) => {
-                        down = false
-                    },
-                    Error(_) => (),
-                }
-                joined = Some(take c)
-            } else {
-                let first: runner.room_client.Dial = clone(dial)
-                let entry: Result[runner.room_client.Membership[List[Bytes], M],
-                    runner.room_client.RoomError] = runner.room_client.join(take first)
-                match take entry {
-                    Ok(take r) => {
-                        joined = Some(take r)
-                        down = false
-                    },
-                    Error(_) => (),
-                }
+            match runner.room_client.rejoin(mut c) {
+                Ok(()) => {
+                    down = false
+                },
+                Error(Unbound) => return,
+                Error(CallerChanged) => return,
+                Error(_) => (),
             }
             if down {
                 retry_at = int.saturating_add(host.mono_ns(clock), retry_ns)
@@ -312,35 +300,32 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
                 retry_ns = timing.rejoin_initial_ns
             }
         }
-        if let Some(take r) = replace(mut joined, None) {
-            let mut c = take r
-            let mut into: List[runner.room_client.RoomIn[List[Bytes], M]] = list.new()
-            if !down {
-                match runner.room_client.try_next(mut c, mut into) {
-                    Ok(true) => (),
-                    _ => {
-                        down = true
-                        retry_at = int.saturating_add(now, retry_ns)
-                        retry_ns = order.min(int.saturating_mul(retry_ns, 2u64),
-                            timing.rejoin_max_ns)
-                    },
-                }
+        let mut into: List[runner.room_client.RoomIn[List[Bytes], M]] = list.new()
+        if !down {
+            match runner.room_client.try_next(mut c, mut into) {
+                Ok(true) => (),
+                Error(Unbound) => return,
+                Error(CallerChanged) => return,
+                _ => {
+                    down = true
+                    retry_at = int.saturating_add(now, retry_ns)
+                    retry_ns = order.min(int.saturating_mul(retry_ns, 2u64), timing.rejoin_max_ns)
+                },
             }
-            let me = runner.room_client.member(c).you
-            if me != was {
-                was = me
-                if let Error(_) = channel.send(entries, You(me)) {
-                    return
-                }
-                moved = true
+        }
+        let me = runner.room_client.member(c).you
+        if me != was {
+            was = me
+            if let Error(_) = channel.send(entries, You(me)) {
+                return
             }
-            for take e in into {
-                if let Error(_) = channel.send(entries, In(take e)) {
-                    return
-                }
-                moved = true
+            moved = true
+        }
+        for take e in into {
+            if let Error(_) = channel.send(entries, In(take e)) {
+                return
             }
-            joined = Some(take c)
+            moved = true
         }
         if moved {
             if let Error(_) = channel.send(ready, room) {
@@ -351,16 +336,10 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
             moved = true
             match take o {
                 Say(take m) => {
-                    if let Some(take r) = replace(mut joined, None) {
-                        let mut c = take r
-                        let _ = runner.room_client.send(mut c, take m)
-                        joined = Some(take c)
-                    }
+                    let _ = runner.room_client.send(mut c, take m)
                 },
                 Quit => {
-                    if let Some(take r) = replace(mut joined, None) {
-                        let _ = runner.room_client.leave(take r)
-                    }
+                    let _ = runner.room_client.leave(take c)
                     return
                 },
             }
@@ -369,9 +348,7 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
             host.sleep_until(clock, wait_until(None, now, timing.active_tick_ns, until))
         }
     }
-    if let Some(take r) = replace(mut joined, None) {
-        let _ = runner.room_client.leave(take r)
-    }
+    let _ = runner.room_client.leave(take c)
 }
 
 /// Run the pool until `p.until` (RTC-10): units 1 and up in unit tasks; unit 0, every

@@ -1,0 +1,56 @@
+pub type Route = Tcp(Net, Addr, Bytes) | InProcess(std.wsock.Dialer)
+
+pub type Destination {
+    route: Route,
+    clock: Clock,
+    random: Random,
+    socket: std.wsock.Config,
+    within_ms: u64,
+    idle_ms: u64,
+}
+
+pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
+
+pub type OpenError = Transport(std.wsock.Error) | Unbound | Fenced
+
+// The socket that saw the refusal supplies its generation. Other sockets can
+// already have refreshed it while this one was offline.
+pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
+    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox]) -> Result[Conn, OpenError] waits {
+    if credential.fenced(auth) {
+        return Error(Fenced)
+    }
+    if d.idle_ms == 0u64 {
+        return Error(Transport(Configuration))
+    }
+    let mut bytes_out = if expired {
+        credential.refused(mut auth)
+    } else {
+        credential.current(mut auth)
+    } ?=> |_| Unbound
+    loop {
+        let mut greeting = Greeting(welcomed: false, close_code: None)
+        let made = handshake(d, keys, take bytes_out, within_ms, mut greeting)
+        if greeting.welcomed {
+            credential.welcomed(mut auth) ?=> |_| Unbound
+        }
+        match take made {
+            Error(_) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
+                greeting.close_code == Some(4401u16) => {
+                bytes_out = credential.refused(mut auth) ?=> |_| Unbound
+            },
+            Error(e) => return Error(Transport(e)),
+            Ok(take opened) => {
+                if !credential.accepts(mut auth, opened.3) {
+                    return Error(Fenced)
+                }
+                let interval = match d.route {
+                    InProcess(_) => NO_IDLE_MS,
+                    _ => d.idle_ms,
+                }
+                return Ok(conn_over(tasks, take opened, d.clock, interval, true,
+                    mut mailbox) ?=> Transport)
+            },
+        }
+    }
+}

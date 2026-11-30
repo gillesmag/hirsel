@@ -4,11 +4,6 @@ import type {bind} from './entries.js';
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
 export function passkeyChallenge(text: string): Uint8Array<ArrayBuffer>;
 
-export interface ScopedToken {
-  authorization: string;
-  expiresAtMs: number;
-}
-
 interface PlaceHooks {
   settings?: Options['settings'];
   onState?: Options['onState'];
@@ -18,11 +13,8 @@ interface PlaceHooks {
 }
 
 export type PlaceOptions = PlaceHooks & (
-  | {profile?: 'production'; refreshToken: () => Promise<ScopedToken>}
-  | {profile: 'dev'} & (
-      | {credential?: Options['credential']; refreshToken?: never}
-      | {refreshToken: () => Promise<ScopedToken>; credential?: never}
-    )
+  | {profile?: 'production'; credential: NonNullable<Options['credential']>}
+  | {profile: 'dev'; credential?: Options['credential']}
 );
 
 export function openPlace(path: string | URL, options: PlaceOptions): Promise<

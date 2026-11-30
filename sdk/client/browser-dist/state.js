@@ -9,8 +9,10 @@ const nextBackoff = (maxMs) => Math.min(10000, maxMs * 2);
 const teardown = [{ tag: 'CancelTimers' }, { tag: 'CloseSocket' }, { tag: 'ClearSubscriptions' }];
 function begin(phase, { hasCredentialSource }) {
     const epoch = phase.epoch + 1;
-    if (hasCredentialSource && !phase.credential) {
-        return change({ tag: 'Acquiring', epoch, backoff: phase.backoff, request: { tag: 'Initial' } }, { tag: 'State', state: 'Connecting' }, { tag: 'RefreshCredential' });
+    if (hasCredentialSource) {
+        const refused = phase.credential?.refused;
+        return change({ tag: 'Acquiring', epoch, backoff: phase.backoff, credential: phase.credential,
+            request: refused ? { tag: 'Refresh', refused } : { tag: 'Initial' } }, { tag: 'State', state: 'Connecting' }, { tag: 'RefreshCredential' });
     }
     return change({ tag: 'Opening', epoch, backoff: phase.backoff, credential: phase.credential }, { tag: 'State', state: 'Connecting' }, { tag: 'ClearSubscriptions' }, { tag: 'OpenSocket' });
 }
@@ -35,7 +37,7 @@ function lose(phase, loss, ctx) {
             return change({ tag: 'Incompatible', epoch, backoff, credential }, ...teardown, { tag: 'State', state: 'Incompatible' }, { tag: 'Diagnostic', message }, ...(code === 1009 ? [{ tag: 'RejectCalls', code: 'ReplyTooLarge' }] : []), { tag: 'RejectReady', code: code === 1009 ? 'ReplyTooLarge' : 'Incompatible' });
         }
         case 'CredentialLost':
-            if (!ctx.hasCredentialSource || credential?.source === 'refreshed')
+            if (!ctx.hasCredentialSource || credential?.refused)
                 return unbound(phase, loss.cause, ctx);
             return change({ tag: 'Acquiring', epoch, backoff, request: { tag: 'Refresh', refused: credential?.bytes } }, ...teardown, { tag: 'State', state: 'CredentialNeeded' }, { tag: 'Diagnostic', message: `CredentialNeeded: the place refused the session credential (${loss.cause}); refreshing once` }, { tag: 'RefreshCredential' });
     }
@@ -83,9 +85,8 @@ export function transition(phase, event, ctx) {
             break;
         case 'Reconnect':
             if (canReconnect(phase)) {
-                const bytes = credential(phase);
                 return change({ tag: 'Starting', epoch: phase.epoch + 1, backoff: phase.backoff,
-                    credential: bytes && { bytes, source: 'initial' } }, { tag: 'CancelTimers' }, { tag: 'ResetReady' }, { tag: 'State', state: 'Connecting' }, { tag: 'Begin' });
+                    credential: 'credential' in phase ? phase.credential : undefined }, { tag: 'CancelTimers' }, { tag: 'ResetReady' }, { tag: 'State', state: 'Connecting' }, { tag: 'Begin' });
             }
             break;
         case 'Begin':
@@ -100,13 +101,12 @@ export function transition(phase, event, ctx) {
             if (phase.tag === 'Acquiring') {
                 const refused = phase.request.tag === 'Refresh' ? phase.request.refused : undefined;
                 const { bytes } = event;
-                if (!bytes)
+                if (!bytes?.length)
                     return unbound(phase, 'the credential source gave none', ctx);
                 if (refused && refused.length === bytes.length && refused.every((byte, i) => byte === bytes[i]))
                     return unbound(phase, 'the refresh returned the refused credential', ctx);
-                const next = begin({ ...phase, credential: { bytes: bytes.slice(),
-                        source: phase.request.tag === 'Refresh' ? 'refreshed' : 'initial' } }, ctx);
-                return change(next.phase, { tag: 'State', state: 'Connecting' }, ...next.actions);
+                return change({ tag: 'Opening', epoch: phase.epoch + 1, backoff: phase.backoff,
+                    credential: { bytes: bytes.slice(), refused } }, { tag: 'State', state: 'Connecting' }, { tag: 'ClearSubscriptions' }, { tag: 'OpenSocket' });
             }
             break;
         case 'SocketLost':
@@ -136,6 +136,11 @@ export function transition(phase, event, ctx) {
             break;
         case 'CredentialLost':
         case 'Unbound':
+            if (phase.tag === 'Acquiring' && phase.credential) {
+                if (event.tag === 'Unbound' || phase.credential.refused)
+                    return unbound(phase, event.cause, ctx);
+                return change({ ...phase, credential: undefined, request: { tag: 'Refresh', refused: phase.credential.bytes } }, ...teardown, { tag: 'State', state: 'CredentialNeeded' });
+            }
             if (connected(phase) || phase.tag === 'Backoff')
                 return event.tag === 'Unbound' ? unbound(phase, event.cause, ctx) : lose(phase, event, ctx);
             break;
@@ -173,7 +178,7 @@ export function transition(phase, event, ctx) {
         }
         case 'WelcomeBound':
             if (phase.tag === 'Binding') {
-                const accepted = { ...phase, credential: phase.credential && { bytes: phase.credential.bytes, source: 'initial' } };
+                const accepted = { ...phase, credential: phase.credential && { bytes: phase.credential.bytes } };
                 return ctx.wants === 0 ? ready(accepted, event.at)
                     : change({ ...accepted, tag: 'Placing', remaining: ctx.wants, welcomedAt: event.at });
             }

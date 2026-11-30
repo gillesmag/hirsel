@@ -61,7 +61,7 @@ returns every namespace from `bind` together with `http`, `observe`,
 `whenReady` and `close`.
 
 The production profile is the default. It requires an HTTPS page and endpoint
-with the same origin and a `refreshToken` callback for a scoped bearer token.
+with the same origin and a `credential` source for Hello bytes.
 Subscriptions and calls use the same credential. HTTP bindings send it only
 to that origin and refuse redirects.
 
@@ -69,8 +69,7 @@ The explicit `{profile: 'dev'}` profile accepts HTTP or HTTPS on loopback
 (`localhost`, IPv4 127/8, or IPv6 ::1). The page and endpoint must have the same
 origin, including the port. This follows the launcher's
 [Browser origin](launch.md#browser-origin) rule for loopback development.
-The dev client can use an anonymous session, a Place-provided raw
-`credential` callback, or the same scoped token callback as production.
+The dev client can use an anonymous session or the same credential source as production.
 The Place still decides which credentials it accepts.
 
 An entry's **stub path** comes from its definition identity `D`, which in the
@@ -372,8 +371,9 @@ sharing a state directory must share a PID namespace. The root import contains
 the step and its codecs. Live adds the transport and clock. Durable imports
 provide disk-backed storage.
 
-The optional `credential` supplies Hello bytes. The driver calls it before
-the first Hello and once per credential recovery. The optional `socket` and
+The optional `credential` source on `Client.open` and `openPlace` supplies opaque
+bytes for each Hello, including reconnects. A durable device can return the same
+bytes each time. A source can renew on every connection over its lifetime. The optional `socket` and
 `clock` override the platform drivers. `onPublication` and `client.observe`
 read the same ordered stream. State, diagnostics, recovery and timing callbacks
 remain available to the SDK's diagnostic consumers.
@@ -435,10 +435,26 @@ different Caller follows the Caller change rules above, and the anonymous
 issuer-1 reset to LocallyUnknown is unchanged. Calls queued in memory wait
 through `CredentialNeeded`.
 
+The native call client and Room membership use the same refusal-driven renewal.
+Treat the credential as opaque. The application supplies bytes for each Hello,
+and the Place binds them on the new connection. In Hirsel, pass `Anonymous`,
+a `Provider`, or `runner.credential.shared(handle)`. To share one refresh
+across sockets, create the handle with `runner.credential.source` and keep its
+worker task alive for those sockets.
+
+A native TCP client reads control frames while the application is idle. After
+half its idle interval without a frame it probes with a WebSocket Ping. A second
+silent interval ends the socket. Calls resume within the original deadline.
+A lost reply to a granted call or a dispatched LocalItem gives
+`LocallyUnknown`. The caller may already have produced an effect. A recovered
+transaction retries its original bytes, stream and position under the same
+Caller. If it cannot resolve that position, it reports `LocallyUnknown` and
+starts the next call on a fresh stream.
+
 A binding that cannot decide answers Close 1013 before Welcome or HTTP 503 at
 bind (RUNNER-SPEC §15.6, J2). It is not a credential failure (J5). The client
-keeps its credential, does not call the source, and reconnects with jittered
-backoff, as after a transport failure. An SSE consumer that gets a 503 with no
+reconnects with jittered backoff and asks the source for the next Hello. The
+source may return the same bytes. An SSE consumer that gets a 503 with no
 body before the head re-requests the same way with the same credential.
 
 An SSE subscription (http.md B-9) shares the same credential source and the

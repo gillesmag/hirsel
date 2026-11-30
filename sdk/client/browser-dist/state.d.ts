@@ -7,7 +7,7 @@ type Update = Extract<Frame, {
 }>;
 type Credential = {
     bytes: Uint8Array;
-    source: 'initial' | 'refreshed';
+    refused?: Uint8Array;
 };
 interface Epoch {
     readonly epoch: number;
@@ -62,7 +62,7 @@ export type Phase = Connection | Reconnectable | (Dormant & {
 }) | (Epoch & {
     tag: 'Initial';
     backoff: number;
-}) | (Epoch & {
+}) | (Dormant & {
     tag: 'Acquiring';
     backoff: number;
     request: {

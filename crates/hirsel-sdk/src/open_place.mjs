@@ -26,7 +26,7 @@ Client.open = async ({url, credential}) => {
   return connection;
 };
 const place = await openPlace('/hirsel', {
-  refreshToken: async () => ({authorization: 'Bearer example', expiresAtMs: Date.now() + 1000}),
+  credential: async () => new TextEncoder().encode('Bearer example'),
 });
 
 assert.equal(place.room?.berths.admit(17n), membership);

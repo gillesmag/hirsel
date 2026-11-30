@@ -69,13 +69,13 @@ fn directory_stop(take server: ServingDirectory) waits {
     let _ = result.unwrap(result.unwrap(task.join(take running)))
 }
 
-fn directory_connect(address: Addr, clock: Clock, random: Random, net: Net) ->
+fn directory_connect(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net) ->
     runner.client.Client waits {
     let keys = result.unwrap(runner.client.entry_keys(code.describe(
         directory.register_u64_directory_place)))
-    result.unwrap(runner.client.client_at(net, clock, random, keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, string.as_bytes("127.0.0.1"), Some(
-        runner.ingress.credential(random)), None, 5000u64))
+    result.unwrap(runner.client.client_at(tasks, net, clock, random, keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, string.as_bytes("127.0.0.1"),
+        runner.ingress.source(random), None, 5000u64))
 }
 
 fn directory_claim_request(key: u64, node: u64, term: u64, clock: Clock) ->
@@ -117,8 +117,8 @@ fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net) -> Result[(), (
     let (a, _a_hand) = provide.clock(10000000000u64, 1000)
     let (b, _b_hand) = provide.clock(20000000000u64, 2000)
     let serving = directory_start(runner.memory_backing(), head, random, tasks, net)
-    let mut one = directory_connect(serving.address, a, random, net)
-    let mut two = directory_connect(serving.address, b, random, net)
+    let mut one = directory_connect(tasks, serving.address, a, random, net)
+    let mut two = directory_connect(tasks, serving.address, b, random, net)
     let first = result.unwrap(directory_claim(mut one, directory_claim_request(7, 1, 0, a)))
     let second = result.unwrap(directory_claim(mut two, directory_claim_request(8, 2, 0, b)))
     if first.dir_boot_ns != 500000000000u64 || second.dir_boot_ns != first.dir_boot_ns ||
@@ -147,7 +147,8 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     let (caller, _caller_hand) = provide.clock(10000000000u64, 2000)
     let first = directory_start(runner.disk_backing(dir), old, random, tasks, net)
     let relay = result.unwrap(runner.fixture.relay(tasks, net, first.address, caller, random))
-    let mut incumbent = directory_connect(runner.fixture.relay_address(relay), caller, random, net)
+    let mut incumbent = directory_connect(tasks, runner.fixture.relay_address(relay), caller,
+        random, net)
     let _ = result.unwrap(directory_claim(mut incumbent, directory_claim_request(7, 1, 0, caller)))
     let renew = lease_directory.RenewReq(key: 7u64, holder: directory_holder(1), term: 1, seq: 1,
         lease_ns: 24000000000u64, holder_boot_ns: std.clock.boot_ns(caller),
@@ -160,7 +161,7 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
         fail("L78: a lost renew reply was not reported LocallyUnknown")
     }
     // H3 released the lost renew outcome after commit. A contender still observes the lease.
-    let mut witness = directory_connect(first.address, caller, random, net)
+    let mut witness = directory_connect(tasks, first.address, caller, random, net)
     if let Error(Held(_)) = directory_claim(mut witness, directory_claim_request(7, 2, 1,
         caller)) {} else {
         fail("L78: the incumbent's lease did not exclude a contender before the crash")
@@ -171,7 +172,7 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     let ServingDirectory(running: take crashed, ..) = take first
     let _ = task.cancel_join(take crashed)
     let second = directory_start(runner.disk_backing(dir), head, random, tasks, net)
-    let mut contender = directory_connect(second.address, caller, random, net)
+    let mut contender = directory_connect(tasks, second.address, caller, random, net)
     if let Error(StaleSequence(1)) = directory_renew(mut contender, clone(renew)) {} else {
         fail("L78: the renew whose reply was lost is not durable after the reopen")
     }
@@ -199,7 +200,7 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     }
     runner.client.close(take contender)
     // Claim only (D6): the claimant of key 8 is gone and never renews, and the writer stays open.
-    let mut successor = directory_connect(second.address, caller, random, net)
+    let mut successor = directory_connect(tasks, second.address, caller, random, net)
     clock.advance_to(mut ticks, 37048048048u64)
     if let Error(Held(1)) = directory_claim(mut successor, directory_claim_request(8, 3, 1,
         caller)) {} else {

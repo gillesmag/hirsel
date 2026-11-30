@@ -62,6 +62,7 @@ export const credentialUsable = (state: State) => state === 'Ready' || state ===
 
 export class HttpAuthority {
   private authority = new AbortController();
+  private issued?: Uint8Array;
   private readonly waiters = new Set<() => void>();
 
   constructor(private readonly state: () => State, private readonly bytes: () => Uint8Array | undefined,
@@ -69,8 +70,13 @@ export class HttpAuthority {
     private readonly schedule: (work: () => Promise<void>) => Promise<void>) {}
 
   stateChanged(state: State): void {
-    if (!credentialUsable(state)) this.authority.abort(new ClientError(state));
-    else if (this.authority.signal.aborted) this.authority = new AbortController();
+    const bytes = this.bytes();
+    const previous = this.issued;
+    const changed = bytes && previous && (bytes.length !== previous.length ||
+      bytes.some((byte, index) => byte !== previous[index]));
+    if (changed || !credentialUsable(state)) this.authority.abort(new ClientError(state));
+    if (credentialUsable(state) && this.authority.signal.aborted) this.authority = new AbortController();
+    if (bytes || !credentialUsable(state)) this.issued = bytes;
     for (const wake of this.waiters) wake();
   }
   async credential(signal: AbortSignal) {

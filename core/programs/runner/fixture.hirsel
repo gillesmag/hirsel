@@ -3,7 +3,7 @@
 pub type FixtureError: send = Start(runner.StartError) | Deadline(u64) | Full(Capacity)
 
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | Decode(std.codec.DecodeError)
-    | Full(Capacity)
+    | CallerChanged | Full(Capacity)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -382,7 +382,7 @@ pub fn client_at(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: Lis
             Error(Closed)
         },
     }
-    Ok(fixture_client(take conn, keys, resume, tasks, clock))
+    fixture_client(take conn, keys, resume, tasks, clock)
 }
 
 // `client_at` on an in-process place, through the dialer its lease carries
@@ -396,20 +396,23 @@ pub fn client_dial(tasks: Tasks, dialer: std.wsock.Dialer, clock: Clock, random:
         Ok(take c) => take c,
         Error(_) => return Error(Closed),
     }
-    Ok(fixture_client(take conn, keys, resume, tasks, clock))
+    fixture_client(take conn, keys, resume, tasks, clock)
 }
 
 fn fixture_client(take opened: wire_client.Conn, keys: List[Bytes], resume: Option[
-    wire_client.Resume], tasks: Tasks, clock: Clock) -> Client {
+    wire_client.Resume], tasks: Tasks, clock: Clock) -> Result[Client, CallError] {
     let mut conn = take opened
     let held: List[Bytes] = clone(keys)
     let mut next_p = 0u64
     if let Some(r) = resume {
-        conn.stream = r.stream;
+        if r.caller != conn.caller {
+            return Error(CallerChanged)
+        }
+        conn.stream = r.stream
         next_p = r.next
     }
-    Client(conn: take conn, keys: take held, next_p: next_p, next_sub: 0u32, subs: list.new(),
-        version: 0u64, lost: false, generation: 0u64, tasks: tasks, clock: clock)
+    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_sub: 0u32, subs: list.new(),
+        version: 0u64, lost: false, generation: 0u64, tasks: tasks, clock: clock))
 }
 
 // Identity returned by the place in Welcome after binding the credential.
@@ -650,7 +653,7 @@ pub fn unsubscribe(mut c: Client, sub: u32) -> () waits {
 // Closes the client's connection and joins its reader and writer.
 // Where a later connection of this Caller continues this client's stream.
 pub fn resume_at(c: Client) -> wire_client.Resume {
-    wire_client.Resume(stream: c.conn.stream, next: c.next_p)
+    wire_client.Resume(caller: clone(c.conn.caller), stream: c.conn.stream, next: c.next_p)
 }
 
 pub fn close(take c: Client) -> () waits {

@@ -36,6 +36,7 @@ export declare class HttpAuthority {
     private readonly reject;
     private readonly schedule;
     private authority;
+    private issued?;
     private readonly waiters;
     constructor(state: () => State, bytes: () => Uint8Array | undefined, hasCredential: boolean, reject: (cause: string, retried: boolean) => Promise<void>, schedule: (work: () => Promise<void>) => Promise<void>);
     stateChanged(state: State): void;

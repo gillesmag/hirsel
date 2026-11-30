@@ -32,12 +32,12 @@ fn unrecovered_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: 
     fail("L75: the place did not reach Ready")
 }
 
-fn unrecovered_client(address: Addr, clock: Clock, random: Random, net: Net) ->
+fn unrecovered_client(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net) ->
     client.Client waits {
     let wanted = result.unwrap(client.entry_keys(code.describe(unrecovered_place)))
-    result.unwrap(client.client_at(net, clock, random, wanted, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", Some(ingress.credential(random)),
-        None, 5000u64))
+    result.unwrap(client.client_at(tasks, net, clock, random, wanted, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", ingress.source(random), None,
+        5000u64))
 }
 
 /// bug: A client that loses an unrecovered call's reply sends the call again, or reports an ordinary close, so the effect lands twice or the caller assumes it never ran.
@@ -51,7 +51,7 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     let write_entry = client.transact_entry(code.describe(write))
     let (take running, _stop, address) = unrecovered_start(dir, clock, random, tasks, net)
     let relay = result.unwrap(fixture.relay(tasks, net, address, clock, random))
-    let mut c = unrecovered_client(fixture.relay_address(relay), clock, random, net)
+    let mut c = unrecovered_client(tasks, fixture.relay_address(relay), clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(1u64)), ..)) = client.call(mut c, bump_entry, (),
         2000u32) {} else {
         fail("L75: an unrecovered call did not return its first effect")
@@ -69,11 +69,11 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     if let Error(LocallyUnknown) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: a call cut after its send was not reported LocallyUnknown")
     }
-    if let Error(Closed) = client.call(mut c, bump_entry, (), 2000u32) {} else {
+    if let Error(Deadline(2000u64)) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: the cut connection carried another LocalItem")
     }
     // H3 releases the lost outcome after commit. A second caller still gets a reply before the crash.
-    let mut witness = unrecovered_client(address, clock, random, net)
+    let mut witness = unrecovered_client(tasks, address, clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(_)), ..)) = client.call(mut witness, write_entry,
         6u64, 2000u32) {} else {
         fail("L75: the place did not answer a second caller before the crash")
@@ -84,7 +84,7 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     // The place crashes with the effect committed. A new client knows nothing of the lost call.
     let _ = task.cancel_join(take running)
     let (take reopened, stop, again) = unrecovered_start(dir, clock, random, tasks, net)
-    let mut fresh = unrecovered_client(again, clock, random, net)
+    let mut fresh = unrecovered_client(tasks, again, clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(3u64)), ..)) = client.call(mut fresh, bump_entry,
         (), 2000u32) {} else {
         fail("L75: the cut call's effect is not exactly one")

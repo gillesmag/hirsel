@@ -55,3 +55,11 @@ pub fn credential(random: Random) -> Bytes {
     host.random(random, mut bytes_out)
     bytes_out
 }
+
+// Source for the wire fixture's non-expiring credential.
+pub fn source(random: Random) -> credential.Credential {
+    let supplied = credential(random)
+    Provider(fn() -> Option[Bytes] {
+        Some(clone(supplied))
+    })
+}

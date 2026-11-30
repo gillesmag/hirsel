@@ -269,6 +269,7 @@ fn mn_ok[R](got: Result[fixture.Replied[Result[R, u32]], fixture.CallError]) -> 
 
 // One session on its own task: binds with credential [3] (held), then makes one held call.
 type CallJob: send {
+    tasks: Tasks,
     net: Net,
     clock: Clock,
     random: Random,
@@ -278,10 +279,13 @@ type CallJob: send {
 }
 
 fn mn_call_job(take j: CallJob) -> () waits {
-    let CallJob(net: net, clock: clock, random: random, keys: take mn_keys, address: address,
+    let CallJob(tasks, net: net, clock: clock, random: random, keys: take mn_keys, address: address,
         out: take out) = take j
-    let got_code = match runner.client.client_at(net, clock, random, mn_keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", Some(b"\x03"), None, 5000u64) {
+    let got_code = match runner.client.client_at(tasks, net, clock, random, mn_keys,
+        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1", Provider(fn() ->
+        Option[Bytes] {
+        Some(b"\x03")
+    }), None, 5000u64) {
         Ok(take c) => {
             let mut held = take c
             let got = match runner.client.call(mut held, runner.client.granted_entry(code.describe(
@@ -300,8 +304,8 @@ fn mn_call_job(take j: CallJob) -> () waits {
 fn spawn_call(tasks: Tasks, net: Net, clock: Clock, random: Random, address: Addr, out: Sender[
     u64]) -> Task[()] {
     let mn_keys = result.unwrap(fixture.entry_keys(code.describe(mn_place)))
-    let job = CallJob(net: net, clock: clock, random: random, keys: take mn_keys, address: address,
-        out: channel.sender(out))
+    let job = CallJob(tasks, net: net, clock: clock, random: random, keys: take mn_keys,
+        address: address, out: channel.sender(out))
     let run: fn(take CallJob) -> () waits = mn_call_job
     task.spawn(tasks, bytes 16777216u64, take job, run)
 }
