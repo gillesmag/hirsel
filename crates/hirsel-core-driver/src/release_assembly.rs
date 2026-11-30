@@ -567,7 +567,7 @@ impl Publication {
             &(
                 std.as_ref().map(|std| std.key),
                 // The bodies the program imports shape its code.
-                std.as_ref().and_then(|std| std.lent.key()),
+                std.as_ref().and_then(StdSide::lent_key),
                 (emitter, optimised.then_some(options.instance_limit)),
                 tools.environment,
                 options.output_kind,

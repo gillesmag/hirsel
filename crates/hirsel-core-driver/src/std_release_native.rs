@@ -768,12 +768,13 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
                 "a build over the stored side lowers none of it"
             );
         }
-        assert!(!std.lent.bytes.is_empty(), "the std lends bodies");
+        let lent = std.lent_bytes().unwrap();
+        assert!(!lent.is_empty(), "the std lends bodies");
         assert!(
             std.roots.contains(&exp),
             "the std side optimises the scalar routine"
         );
-        sides.push((std.key, std.codes(), std.lent.bytes));
+        sides.push((std.key, std.codes(), lent));
         if cache == "cache-c" {
             // The recipe outlives its inputs: with the program's source and
             // image gone, it assembles over the side its build stored.

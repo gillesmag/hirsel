@@ -1,9 +1,8 @@
 //! How a release std side is kept in its store: its record, its parts'
-//! bitcode and objects and its lent bodies, each under a name its key
-//! derives, and the compressed form a prebuilt side ships in.
+//! bitcode and objects by part index, and its lent bodies by content.
 use super::*;
 
-/// The installed store keeps the original byte length and one zlib frame.
+/// A prebuilt object keeps its original byte length and one zlib frame.
 pub(super) fn write_compressed(store: &Store, key: ContentHash, bytes: &[u8]) -> io::Result<()> {
     let compressed = hirsel_llvm_lazy::compress_std_record(bytes).map_err(io::Error::other)?;
     let mut payload = Vec::with_capacity(8 + compressed.len());
@@ -12,10 +11,7 @@ pub(super) fn write_compressed(store: &Store, key: ContentHash, bytes: &[u8]) ->
     store.put_keyed_blob(key, &payload).map(drop)
 }
 
-pub(super) fn read_compressed(
-    store: &Store,
-    key: ContentHash,
-) -> io::Result<Option<(Bare, Vec<u8>)>> {
+fn read_compressed(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, Vec<u8>)>> {
     let Some((blob, payload)) = store.get_keyed_blob(key)? else {
         return Ok(None);
     };
@@ -49,8 +45,8 @@ pub(super) fn read_prebuilt_object(
 }
 
 /// The record stored under `key` when it decodes, is of `kin` and its own
-/// content derives `key`, and names its parts and lent bodies by the names
-/// `key` derives; anything else is a miss.
+/// content derives `key`, with every part assigned to a module. Anything
+/// else is a miss.
 pub(super) fn load_record(
     store: &Store,
     key: ContentHash,
@@ -68,7 +64,6 @@ pub(super) fn load_record(
             .parts
             .iter()
             .all(|part| part.module < record.exports.len())
-        && record.lent == lent_name(key)?
         && side_key(kin, record.prebuilt, &record.requested, &record.units)? == key;
     Ok(sound.then_some(record))
 }
@@ -83,7 +78,7 @@ pub(super) fn whole(store: &Store, key: ContentHash, record: &StdRecord) -> io::
     if record.prebuilt {
         return Ok(true);
     }
-    if !store.has_keyed_blob(record.lent)? {
+    if !store.has_blob(record.lent.address)? {
         return Ok(false);
     }
     for i in 0..record.parts.len() {
@@ -100,10 +95,6 @@ pub(super) fn part_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
 
 pub(super) fn code_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-code.v1", &(key, i as u64))
-}
-
-pub(super) fn lent_name(key: ContentHash) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-lent.v1", &key)
 }
 
 /// Where `std-product` publishes its image's prebuilt release std, inside
@@ -123,4 +114,24 @@ pub(super) fn side_key(
     units: &[(Identity, ContentHash)],
 ) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-side.v3", &(kin, prebuilt, roots, units))
+}
+
+impl StdSide {
+    pub(crate) fn lent_key(&self) -> Option<ContentHash> {
+        self.lent.map(|blob| blob.address)
+    }
+
+    /// The inliner reads the original bitcode. The store verifies the blob
+    /// against the same record that supplies its content address to cache keys.
+    pub(crate) fn lent_bytes(&self) -> Result<Vec<u8>, NativeStop> {
+        let Some(blob) = self.lent else {
+            return Ok(Vec::new());
+        };
+        self.parts
+            .store
+            .as_ref()
+            .expect("a std side with lent bodies has a store")
+            .get_blob(blob)?
+            .ok_or_else(|| NativeStop::Entry("the release std's lent bodies are missing".into()))
+    }
 }

@@ -15,24 +15,6 @@ use super::{recipe_build::Unit, std_release::StdSide};
 use hirsel_core_ir::{Callee, FuncId, RtOp};
 use serde::{Deserialize, Serialize};
 
-#[derive(Default)]
-pub(crate) struct LentBodies {
-    pub(crate) bytes: Vec<u8>,
-    key: Option<ContentHash>,
-}
-
-impl LentBodies {
-    pub(crate) fn new(bytes: Vec<u8>) -> Self {
-        let key = (!bytes.is_empty())
-            .then(|| ContentHash::of_parts("hirsel.core-std-lent.v1", [bytes.as_slice()]));
-        Self { bytes, key }
-    }
-
-    pub(crate) fn key(&self) -> Option<ContentHash> {
-        self.key
-    }
-}
-
 /// The release unit's key: its inputs and the role facts each unit consumed.
 fn unit_key(
     inputs: &impl serde::Serialize,
@@ -396,11 +378,7 @@ fn emit_release_image(
     runtime: ContentHash,
     store: &Store,
     closed_executable: bool,
-    (summaries, std_key, lent): (
-        &BTreeMap<ContentHash, hirsel_core_ir::step_contexts::Summary>,
-        ContentHash,
-        &LentBodies,
-    ),
+    std: &StdSide,
 ) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     joined.external_call_sites = !options.foreign_grants.is_empty();
     joined.law_observation = options.recording;
@@ -412,12 +390,9 @@ fn emit_release_image(
         instance.definition.0.name
     ));
     // The bodies a program imports shape its code, so they key its parts.
-    let lent_key = lent.key();
-    let lend = if lent.bytes.is_empty() {
-        hirsel_llvm_lazy::Lend::None
-    } else {
-        hirsel_llvm_lazy::Lend::Borrow(&lent.bytes)
-    };
+    let lent_key = std.lent_key();
+    let std_key = std.key;
+    let summaries = &std.summaries;
     let jobs = hirsel_guard::jobs() as u32;
     let entry = &instance.definition;
     let compiler = options.compiler.0;
@@ -582,6 +557,7 @@ fn emit_release_image(
             let ([module], facts) = core.take().expect("the Core unit is not yet lowered");
             let mut joined = Joined::default();
             let mut stop = None;
+            let mut lent = None;
             let lowered = hirsel_llvm_lazy::lower_release(
                 module,
                 &facts[0],
@@ -614,6 +590,15 @@ fn emit_release_image(
                         }
                         #[cfg(test)]
                         RELEASE_LOWERED.set(RELEASE_LOWERED.get() + usize::from(key.is_some()));
+                        let bytes = match &mut lent {
+                            Some(bytes) => bytes,
+                            empty => empty.insert(std.lent_bytes()?),
+                        };
+                        let lend = if bytes.is_empty() {
+                            hirsel_llvm_lazy::Lend::None
+                        } else {
+                            hirsel_llvm_lazy::Lend::Borrow(bytes)
+                        };
                         let (lowered, sites) = partition.lower().map_err(emit)?;
                         let (mut record, held) = generation
                             .parts(|held| lowered.emit(&exports, jobs, held, lend), &emit)?;
@@ -816,7 +801,7 @@ fn prepare_release_unit(
         runtime,
         store,
         closed_executable,
-        (&std.summaries, std.key, &std.lent),
+        std,
     )
 }
 

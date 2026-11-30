@@ -68,7 +68,10 @@ impl Store {
         let Some(bare) = self.get(key)?.as_deref().and_then(decode_bare) else {
             return Ok(false);
         };
-        for (path, _) in self.layers(self.blob_path(bare.address)) {
+        self.has_blob(bare.address)
+    }
+    pub(crate) fn has_blob(&self, address: ContentHash) -> io::Result<bool> {
+        for (path, _) in self.layers(self.blob_path(address)) {
             match std::fs::symlink_metadata(&path) {
                 Ok(_) => return Ok(true),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}

@@ -39,8 +39,8 @@
 //! program. A body copied into a program keeps the unit's site references
 //! and step charges; each call it keeps reaches the unit's part under the
 //! same five contracts.
+use super::recipe_build::Unit;
 use super::*;
-use super::{recipe_build::Unit, release::LentBodies};
 use crate::native::{NativeOptions, NativeStop, ObjectProduct};
 use crate::store::remote::{self, Remote};
 use hirsel_core_ir::step_contexts::Summary;
@@ -53,12 +53,9 @@ mod held;
 mod select;
 #[path = "std_release/stored.rs"]
 mod stored;
-use stored::{
-    code_name, lent_name, load_record, part_name, read_compressed, read_prebuilt_object, whole,
-    write_compressed,
-};
+use stored::{code_name, load_record, part_name, read_prebuilt_object, whole, write_compressed};
 
-const STD_SCHEMA: u32 = 12;
+const STD_SCHEMA: u32 = 13;
 
 /// The largest body, in LLVM instructions after the std's optimiser, the std
 /// lends a program's inliner. LLVM's inline cost decides each call site; this
@@ -99,8 +96,8 @@ struct StdRecord {
     /// [`code_name`]; its object, generated when a program first links the
     /// part ([`StdSide::objects`]), under [`part_name`] in the side's store.
     parts: Vec<StdPart>,
-    /// The store key of the bodies the unit lends, as bitcode.
-    lent: ContentHash,
+    /// The checked blob of the bodies the unit lends, as LLVM bitcode.
+    lent: Bare,
 }
 
 /// One part of a release std: its definition's symbol (empty for a unit
@@ -121,8 +118,8 @@ pub(crate) struct StdSide {
     pub points: crate::source_delta::FilePoints,
     /// The std's parts, which [`StdSide::objects`] links.
     pub(crate) parts: StdParts,
-    /// The bodies the std lends a program's inliner, as bitcode.
-    pub lent: LentBodies,
+    /// The bodies the std lends a program's inliner, loaded only when it runs.
+    pub(crate) lent: Option<Bare>,
     /// How many units this build lowered for the side: none when the shared
     /// cache held it.
     pub lowered: u64,
@@ -171,7 +168,7 @@ pub(crate) fn std_side(
         summaries: BTreeMap::new(),
         points: BTreeMap::new(),
         parts: StdParts::default(),
-        lent: LentBodies::default(),
+        lent: None,
         lowered: 0,
     };
     // A coverage build of a library package flags its bodies in the
@@ -462,7 +459,6 @@ fn lower(
     {
         return Ok((store, key, record, 0));
     }
-    let lent_key = lent_name(key)?;
     let mut record = StdRecord {
         schema: STD_SCHEMA,
         prebuilt,
@@ -473,7 +469,7 @@ fn lower(
         points: BTreeMap::new(),
         exports: Vec::new(),
         parts: Vec::new(),
-        lent: lent_key,
+        lent: Bare::default(),
     };
     let mut lent = Vec::new();
     if prebuilt {
@@ -519,11 +515,7 @@ fn lower(
         points.sort_unstable();
         points.dedup();
     }
-    if prebuilt {
-        write_compressed(&store, lent_key, &lent)?;
-    } else {
-        store.put_keyed_blob(lent_key, &lent)?;
-    }
+    record.lent = store.put_blob(&lent)?;
     store.put_keyed(key, &encode(&record)?)?;
     remote.iter().for_each(|r| r.offer_side(&store, key));
     let lowered = record.units.len() as u64;
@@ -750,7 +742,7 @@ impl<'a> Generator<'a> {
 
 use stored::side_key;
 
-/// Load the side's lent bodies and hold the store through object generation.
+/// Hold the side's store through inlining and object generation.
 fn side(
     store: &Store,
     key: ContentHash,
@@ -762,16 +754,9 @@ fn side(
         .first()
         .cloned()
         .ok_or_else(|| NativeStop::Entry("the release std has no root".into()))?;
-    let lent = if record.prebuilt {
-        read_compressed(store, record.lent)?
-    } else {
-        store.get_keyed_blob(record.lent)?
-    }
-    .map(|(_, lent)| lent)
-    .ok_or_else(|| NativeStop::Entry("the release std's lent bodies are missing".into()))?;
     Ok(StdSide {
         key,
-        lent: LentBodies::new(lent),
+        lent: Some(record.lent),
         lowered,
         roots: record.roots.into_iter().collect(),
         summaries: record.summaries.into_iter().collect(),
