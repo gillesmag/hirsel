@@ -1049,7 +1049,7 @@ for each serving Place in its package manifest.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [SERVER] [--member NAME] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
+| `hirsel dev [SERVER] [--member NAME] [--link] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
 | `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to settle. |
 | `hirsel status [SERVER] --context dev [--json]` | Reads the current session. |
 | `hirsel dev stop [SERVER]` | Stops the loop for the package. |
@@ -1066,7 +1066,6 @@ for the dev profile's root allowance.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--listen ADDR` | the address clients connect to; loopback only | `127.0.0.1:7700` |
 | `--store DIR` | use this existing or new store directory; dev never deletes it | the current dev-owned generation |
 | `--fresh`<!-- doc-ref: planned --> | start a new dev-owned store generation; refused with `--store` | off |
 | `--json` | one JSON object per line on stdout and nothing else there | off |
@@ -1075,14 +1074,41 @@ At a workspace root, [`Workspace.dev`](hcfg.md#workspace-dev) declares
 which members to serve.
 
 Dev starts every declared member. Repeat `--member NAME` to select a subset.
-Each selected peer must also be in the subset. Dev reserves all public loopback
-addresses before it starts the members. An omitted listener uses an OS-assigned port.
-The inherited listener behind the public proxy defaults to ephemeral loopback. A member
-with a narrow listen grant can declare `backend_listen` with a specific permitted port.
-A `Peer` argument supplies the peer's public socket address. Program arguments
-after `--` require one selected Place and follow its member arguments. A member runs in its package directory
-unless `workdir` names another directory relative to the workspace root.
-Explicit `--listen`, `--link` and `--store` apply to a single selected Place.
+Each selected peer must also be in the subset.
+
+**Addresses.** Dev has no fixed port. Every listener it binds, the public listener, the
+inherited listener behind the public proxy and the `--link` relay, binds `127.0.0.1` port 0,
+and the OS assigns the port. Two sessions from two checkouts therefore run side by side on
+one host. Dev binds every selected member's listeners before it starts any member, and an
+address stays the same for the life of the `hirsel dev` process, across rebuilds and
+restarts. A member adopts the inherited listener by listening on port 0, under a listen
+grant that permits port 0. Dev reports each address in three places:
+
+- **stdout.** When a Place first serves, dev prints one line per client-facing service:
+
+  ```stdout
+  hirsel dev listen service=SERVICE address=127.0.0.1:PORT place=NAME
+  ```
+
+  `SERVICE` is `public`, or `link` under `--link`. `NAME` is the dev member key, or the
+  package directory's name outside a workspace, and runs to the end of the line. With `--json` the
+  same facts arrive as one `address` record per service, with payload
+  `{"service":SERVICE,"address":ADDRESS}`.
+- **Dev state.** `SERVER/.hirsel-dev/addresses.json` holds
+  `{"place":NAME,"public":ADDRESS,"link":ADDRESS|null,"session":ID,"pid":PID}` from the moment
+  the listeners are bound. Dev removes it when the session ends. A file whose `session` does
+  not match the live session's is left over from a session that did not end cleanly.
+- **Status.** The live session's `hirsel status SERVER --context dev` reply carries the same
+  `addresses` object.
+
+A `Peer(NAME)` argument supplies the named member's public socket address, and
+`Origin(NAME)` supplies `http://` followed by that address. A member may name itself.
+Program arguments after `--` require one selected Place and follow its member arguments.
+Among them, an argument that is exactly `{listen}` becomes the Place's own public address
+and one that is exactly `{origin}` becomes `http://` followed by it, so
+`hirsel dev -- --origin {origin}` admits the page dev serves. A member runs in its
+package directory unless `workdir` names another directory relative to the workspace root.
+Explicit `--link` and `--store` apply to a single selected Place.
 
 Each member has its own compiler and watcher. Dev reads the executable's Place
 bit before launch. A plain member is ready when its process starts and is still
@@ -1296,9 +1322,9 @@ present and is not `http://` + `Host`, under a launch option dev passes; a reque
 `Origin` (a native client) passes. It defends a loopback place from pages of other origins in
 the developer's browser. The supported bundler topology is the bundler proxying the place's
 path: the page loads from the bundler (say `http://127.0.0.1:5173`) and the bundler forwards
-the WebSocket upgrade to `--listen` keeping its own `Host` (Vite's `server.proxy` with
+the WebSocket upgrade to the dev address keeping its own `Host` (Vite's `server.proxy` with
 `ws: true` and `changeOrigin: false`), so `Origin == http://` + `Host` holds. A page that
-connects from the bundler's port directly to `--listen` is refused. There is no allow-list.
+connects from the bundler's port directly to the dev address is refused. There is no allow-list.
 
 **Proposed single-package SDK option.** `--sdk DIR`<!-- doc-ref: planned --> and `hirsel sdk ts` publish through one procedure, which
 defends DIR's parent against an externally supplied directory holding user files:
@@ -1329,9 +1355,8 @@ reopen, and whenever DIR is missing or not current for the activated release. If
 fails after an install, NEW stays activated, dev reports `serving` with `sdk: "failed"` and the
 cause, and retries from NEW's describe on the next wake without reinstalling.
 
-**Output.** The first stdout line starts with "hirsel dev listening on" and names the
-listener once the first generation serves. Compiler output and Place diagnostics go
-to stderr.
+**Output.** Once the first generation serves, stdout carries the address lines described
+under **Addresses**. Compiler output and Place diagnostics go to stderr.
 
 With `--json`, stdout carries NDJSON. The first edit produces a snapshot, later edit
 attempts and results produce events, and a controlled stop produces one end record.
@@ -1351,7 +1376,6 @@ reports `Failed` and leaves the previous generation serving if one was active.
 
 | Case | Text |
 |---|---|
-| `--listen` is not loopback | `dev listens on a loopback address` |
 | another loop holds `dev.lock` | "hirsel dev is already running for <dir> (pid N)" |
 | another dev holds the store's supervisor lock | "hirsel dev is already supervising store <dir> (pid N)" |
 | another process holds the store | the store's own `Held` refusal |

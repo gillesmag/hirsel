@@ -45,6 +45,7 @@ pub(super) fn edit_state(paths: &[PathBuf], state: &[super::directory::SourceSta
 pub(super) struct State {
     session: Arc<Mutex<Session>>,
     link: Option<link::Control>,
+    addresses: Arc<Value>,
 }
 
 struct Session {
@@ -56,7 +57,7 @@ struct Session {
 }
 
 impl State {
-    pub(super) fn new(link: Option<link::Control>) -> Self {
+    pub(super) fn new(link: Option<link::Control>, addresses: Value) -> Self {
         let started = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -69,7 +70,12 @@ impl State {
                 stopping: false,
             })),
             link,
+            addresses: Arc::new(addresses),
         }
+    }
+
+    pub(super) fn session(&self) -> String {
+        self.session.lock().unwrap().id.clone()
     }
 
     pub(super) fn active(&self, active: Option<Value>) {
@@ -246,6 +252,7 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
         reply["stopping"] = json!(session.stopping || stopped());
         reply["session"] = json!(session.id);
     }
+    reply["addresses"] = (*state.addresses).clone();
     serde_json::to_writer(&mut peer, &reply)?;
     Ok(())
 }

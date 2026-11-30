@@ -78,8 +78,6 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
         name,
         DevPlace {
             workdir,
-            listen,
-            backend_listen,
             sdk,
             arguments,
         },
@@ -114,19 +112,6 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
                 .into());
             }
             options.workdir = path;
-        }
-        let override_listen = invocation
-            .options
-            .iter()
-            .any(|o| matches!(o, Opt::Listen(_)));
-        if !override_listen {
-            options.listen = listen.as_deref().unwrap_or("127.0.0.1:0").parse()?;
-        }
-        if let Some(address) = backend_listen {
-            options.backend = address.parse()?;
-        }
-        if !options.listen.ip().is_loopback() || !options.backend.ip().is_loopback() {
-            return Err(format!("dev Place {name:?} must listen on loopback").into());
         }
         for language in sdk.unwrap_or_default() {
             let (DevSdk::Swift(path) | DevSdk::Ts(path)) = &language;
@@ -184,9 +169,9 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
         && invocation
             .options
             .iter()
-            .any(|o| matches!(o, Opt::Listen(_) | Opt::Link(_) | Opt::Store(_)))
+            .any(|o| matches!(o, Opt::Link | Opt::Store(_)))
     {
-        return Err("--listen, --link and --store require one selected dev Place".into());
+        return Err("--link and --store require one selected dev Place".into());
     }
     for member in &result {
         for output in &outputs {
@@ -202,43 +187,46 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
 
 pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let members = plan(invocation)?;
-    let bind = |name: &str, address: SocketAddr| {
-        TcpListener::bind(address).map_err(|error| format!("{name}: listen {address}: {error}"))
-    };
-    let mut fixed = BTreeMap::new();
-    for member in &members {
-        for address in [member.options.listen, member.options.backend] {
-            if address.port() != 0 {
-                fixed.insert(address, bind(&member.options.name, address)?);
-            }
-        }
-    }
-    let mut listener = |name: &str, address| match fixed.remove(&address) {
-        Some(reserved) => Ok(reserved),
-        None => bind(name, address),
+    // Every dev listener takes an OS-assigned loopback port; there is no fixed port.
+    let bind = |name: &str| {
+        TcpListener::bind(super::LOOPBACK).map_err(|error| format!("{name}: listen: {error}"))
     };
     let mut addresses = BTreeMap::<String, SocketAddr>::new();
     let mut workers = Vec::new();
     for member in members {
         let options = &member.options;
-        let public = listener(&options.name, options.listen)?;
-        let backend = listener(&options.name, options.backend)?;
+        let public = bind(&options.name)?;
+        let backend = bind(&options.name)?;
         addresses.insert(options.name.clone(), public.local_addr()?);
         workers.push((member, public, backend));
     }
     for (member, _, _) in &mut workers {
         let options = &mut member.options;
+        let peer = |peer: &str| {
+            addresses
+                .get(peer)
+                .copied()
+                .ok_or_else(|| format!("{}: peer {peer:?} is not selected", options.name))
+        };
         let mut arguments = Vec::new();
         for argument in member.arguments.drain(..) {
             arguments.push(match argument {
                 DevArgument::Literal(text) => text,
-                DevArgument::Peer(peer) => addresses
-                    .get(&peer)
-                    .ok_or_else(|| format!("{}: peer {peer:?} is not selected", options.name))?
-                    .to_string(),
+                DevArgument::Peer(name) => peer(&name)?.to_string(),
+                DevArgument::Origin(name) => format!("http://{}", peer(&name)?),
             });
         }
-        arguments.append(&mut options.arguments);
+        let own = addresses[&options.name];
+        arguments.extend(
+            options
+                .arguments
+                .drain(..)
+                .map(|argument| match argument.as_str() {
+                    "{listen}" => own.to_string(),
+                    "{origin}" => format!("http://{own}"),
+                    _ => argument,
+                }),
+        );
         options.arguments = arguments;
         options.validate_arguments()?;
     }

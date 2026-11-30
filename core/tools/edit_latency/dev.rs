@@ -260,14 +260,7 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
     };
     let log = workspace.join("dev.log");
     let mut command = run.command(&project);
-    command.args([
-        "dev",
-        "--json",
-        "--listen",
-        "127.0.0.1:0",
-        "--backend",
-        "cranelift",
-    ]);
+    command.args(["dev", "--json", "--backend", "cranelift"]);
     if candidate.is_none() {
         command.args(["--set", "place.n_place=8388608"]);
     }
@@ -284,7 +277,7 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
             .arg(libraries);
     }
     if candidate.is_some() {
-        command.args(["--", "--origin", "http://127.0.0.1:7800"]);
+        command.args(["--", "--origin", "{origin}"]);
     }
     command
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))

@@ -263,14 +263,15 @@ the following fields.
 | Field | Type | Meaning |
 |---|---|---|
 | `workdir` | `Option[String]` | Working directory relative to the workspace root. Defaults to the member's package directory. |
-| `listen` | `Option[String]` | Public loopback address. Defaults to an OS-assigned port. |
-| `backend_listen` | `Option[String]` | Inherited loopback listener behind the public proxy. Defaults to an OS-assigned port. |
 | `sdk` | `Option[List[DevSdk]]` | `Ts(String)` or `Swift(String)` with a workspace-relative output directory. |
-| `arguments` | `Option[List[DevArgument]]` | `Literal(String)` passes an argument verbatim. `Peer(String)` passes the named member's public address. |
+| `arguments` | `Option[List[DevArgument]]` | `Literal(String)` passes an argument verbatim. `Peer(String)` passes the named member's public address. `Origin(String)` passes `http://` and that address. A member may name itself. |
 
 Use a listed member directory as the key, or `.` for the root package.
-The dev planner refuses an empty map, unknown members or peers, non-loopback
-addresses, and work directories outside the workspace. SDK output directories
+Dev listeners have no configured address: each takes an OS-assigned loopback port, which dev
+reports on stdout, in the member's dev state and in its status
+([dev addresses](launch.md#the-dev-loop)).
+The dev planner refuses an empty map, unknown members or peers, and work directories
+outside the workspace. SDK output directories
 must be inside the workspace and must not overlap one another.
 [Dev planner][dev-planner] and [dev command](launch.md#the-dev-loop).
 
@@ -278,7 +279,10 @@ must be inside the workspace and must not overlap one another.
 pkg_v1.Workspace(
     members: ["api", "chat"],
     dev: Some([
-        ("api", DevPlace(listen: Some("127.0.0.1:8080"), sdk: Some([Ts("web/sdk/api")]))),
+        ("api", DevPlace(
+            arguments: Some([Literal("--origin"), Origin("api")]),
+            sdk: Some([Ts("web/sdk/api")]),
+        )),
         ("chat", DevPlace(
             arguments: Some([Literal("--api"), Peer("api")]),
             sdk: Some([Swift("swift/Chat")]),

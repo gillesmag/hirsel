@@ -2,9 +2,9 @@
 import json
 import os
 from pathlib import Path
+import shutil
 from queue import Empty, Queue
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -39,19 +39,10 @@ def exercise(cli, root):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
     (root / "run").mkdir(mode=0o700)
     names = ("arena", "lobby", "studio")
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        backend_port = reservation.getsockname()[1]
     for name in names:
         subprocess.run([cli, "new", name, "--place"], cwd=root, env=env, check=True)
         manifest = root / name / "hirsel.hcfg"
-        contents = manifest.read_text().replace("local/app", "local/" + name)
-        if name == "studio":
-            contents = contents.replace("first_port: 0, last_port: 65535",
-                                        f"first_port: {backend_port}, last_port: {backend_port}")
-            server = root / name / "main.hirsel"
-            server.write_text(server.read_text().replace("port: 0u16", f"port: {backend_port}u16"))
-        manifest.write_text(contents)
+        manifest.write_text(manifest.read_text().replace("local/app", "local/" + name))
     gateway = root / "gateway"
     gateway.mkdir()
     (gateway / "hirsel.hcfg").write_text('''pkg_v1.Package(
@@ -71,7 +62,7 @@ def exercise(cli, root):
         dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]), arguments: Some([{origin}]))),
                    ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]), arguments: Some([{origin}]))),
                    ("gateway", DevPlace(arguments: Some([Literal("gateway"), {origin}]))),
-                   ("studio", DevPlace(backend_listen: Some("127.0.0.1:{backend_port}"), arguments: Some([Peer("lobby"), {origin}])))]),
+                   ("studio", DevPlace(arguments: Some([Peer("lobby"), Literal("--origin"), Origin("studio")])))]),
     )''')
     missing = subprocess.run([cli, "dev", ".", "--member", "studio", "--json"],
                              cwd=root, env=env, capture_output=True, text=True, timeout=30)
@@ -82,7 +73,7 @@ def exercise(cli, root):
     assert broadcast.returncode != 0 and "one selected dev Place" in broadcast.stdout, broadcast
 
     def start(options, directory=root):
-        arguments = ["--", "--origin", "http://localhost"] if directory != root else []
+        arguments = ["--", "--origin", "{origin}"] if directory != root else []
         process = subprocess.Popen([cli, "dev", ".", *options, "--json", *arguments], cwd=directory, env=env,
                                    stdout=subprocess.PIPE, text=True)
         lines = Queue()
@@ -97,6 +88,7 @@ def exercise(cli, root):
         return process, lines
 
     child, lines = start([])
+    first = None
     events = []
 
     def until(predicate):
@@ -157,6 +149,7 @@ def exercise(cli, root):
         if sys.platform == "linux":
             argv = Path(f"/proc/{places['studio']['pid']}/cmdline").read_bytes().split(b"\0")
             assert places["lobby"]["listen"].encode() in argv
+            assert ("http://" + places["studio"]["listen"]).encode() in argv
         ts = root / "sdk/arena/manifest.json"
         swift = root / "sdk/Lobby/Package.swift"
         before = ts.read_bytes()
@@ -212,17 +205,31 @@ def exercise(cli, root):
         assert child.wait(timeout=30) == 0
         assert all(e["subject"].get("place") != "studio" for e in events)
         events.clear()
-        child, lines = start(["--listen", "127.0.0.1:0"], directory=root / "arena")
+        # A second checkout of the same Place serves beside the first: no dev
+        # listener has a fixed port, so neither session can take the other's.
+        twin = Path(tempfile.mkdtemp(dir=root.parent)) / "arena"
+        shutil.copytree(root / "arena", twin, ignore=shutil.ignore_patterns(".hirsel-dev"))
+        child, lines = start([], directory=root / "arena")
         serving = until(lambda e: is_state(e, "arena", "Serving"))
         assert events[0]["kind"] == "snapshot"
-        with urlopen("http://" + serving["listen"] + "/", timeout=10) as page:
-            assert page.status == 200
-        child.terminate()
-        assert child.wait(timeout=30) == 0
+        first = child
+        child, lines = start([], directory=twin)
+        twin_serving = until(lambda e: is_state(e, "arena", "Serving"))
+        assert twin_serving["listen"] != serving["listen"]
+        for session, place in ((root / "arena", serving), (twin, twin_serving)):
+            recorded = json.loads((session / ".hirsel-dev/addresses.json").read_text())
+            assert recorded["public"] == place["listen"], recorded
+            with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
+                assert page.status == 200
+        for session in (child, first):
+            session.terminate()
+            assert session.wait(timeout=30) == 0
+        shutil.rmtree(twin.parent)
     finally:
-        if child.poll() is None:
-            child.terminate()
-            child.wait(timeout=30)
+        for session in {child, first}:
+            if session is not None and session.poll() is None:
+                session.terminate()
+                session.wait(timeout=30)
 
 
 if __name__ == "__main__":

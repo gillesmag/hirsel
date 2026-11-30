@@ -639,7 +639,7 @@ request at the same time; there is no process-wide offline switch.
 | `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with live notes, a local issuer, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
 
 In a fresh Place directory, run `hirsel sdk ts . --output web/sdk/main` and then
-`hirsel dev --listen 127.0.0.1:7800 -- --origin http://127.0.0.1:7800`.
+`hirsel dev -- --origin {origin}`, and open the address dev prints.
 The browser loads the generated JavaScript from the dev server. The starter
 requires at least one `--origin`<!-- doc-ref: external --> argument. Repeat it to allow additional
 browser origins.
@@ -652,7 +652,7 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--member NAME] [--listen ADDR] [--store DIR] [--fresh] [--link ADDR] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
+| `hirsel dev [DIR] [--member NAME] [--store DIR] [--fresh] [--link] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
 | `hirsel dev token [DIR] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
@@ -661,7 +661,7 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |
 
-`--link ADDR` is off by default. When present it binds a second loopback listener at `ADDR` and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. It refuses a non-loopback address, and `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary `--listen` address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
+`--link` is off by default. When present it binds a second loopback listener on an OS-assigned port, which dev reports like its other addresses ([dev addresses](launch.md#the-dev-loop)), and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary public address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
 
 `hirsel dev token` reads the owner-only `.dev-issuer.jwk` in `DIR`, which
 defaults to the current directory. It works without a running dev session. Paste

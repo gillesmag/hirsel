@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use super::{CONTROL_POLL, Error, stopped};
+use super::{CONTROL_POLL, Error, LOOPBACK, stopped};
 
 const CONNECT_WAIT: Duration = Duration::from_secs(2);
 const COPY_BYTES: usize = 16384;
@@ -163,8 +163,8 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    pub(super) fn start(address: SocketAddr, place: SocketAddr) -> Result<Self, Error> {
-        let listener = TcpListener::bind(address)?;
+    pub(super) fn start(place: SocketAddr) -> Result<Self, Error> {
+        let listener = TcpListener::bind(LOOPBACK)?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
         let shared = Arc::new(Shared {
@@ -369,7 +369,7 @@ mod tests {
                 socket.write_all(&byte).unwrap();
             }
         });
-        let relay = Relay::start("127.0.0.1:0".parse().unwrap(), upstream_address).unwrap();
+        let relay = Relay::start(upstream_address).unwrap();
         let control = relay.control();
         let mut socket = TcpStream::connect(control.address).unwrap();
         socket.write_all(b"a").unwrap();

@@ -890,15 +890,15 @@ def cli_dev_restores_subscription():
         shutil.copyfile(root / 'core/programs/wire/dev.hirsel', source)
         shutil.copyfile(root / 'core/programs/runner/fixtures/ingress.hirsel',
                         server / 'ingress_fixture.hirsel')
-        command = [CLI['compiler'], 'dev', str(server), '--listen', '127.0.0.1:0',
+        command = [CLI['compiler'], 'dev', str(server),
                    '--libraries', str(libraries), '--source-core', '--source-std',
                    '--backend', 'cranelift', '--runtime', CLI['runtime']]
         with (work / 'stderr').open('w+') as log:
             dev = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True)
             try:
                 for line in dev.stdout:
-                    if line.startswith('hirsel dev listening on '):
-                        port = int(line.rsplit(':', 1)[1])
+                    if line.startswith('hirsel dev listen service=public address='):
+                        port = int(line.split()[4].rsplit(':', 1)[1])
                         break
                 else:
                     raise AssertionError(f'dev exited before listening: {dev.poll()}')

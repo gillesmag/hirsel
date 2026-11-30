@@ -236,10 +236,10 @@ commands! {
         [Lifecycle] Observe(ObserveOption), None: HELP, Context as Once, GroupName as Once, Follow as Once, After as Once, Json as Once;
     "op decide", "op decide OP|@RECEIPT.json [--decision FILE | --approve FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
         [Decision] Decide(DecideOption), Operation: HELP, DecisionFile as Once, Approve as Once, Wait as Once, Context as Once, Json;
-    "dev", "dev [DIR] [--member NAME] [--listen ADDR] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
+    "dev", "dev [DIR] [--member NAME] [--link] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
-            Store, Listen, Link, Json;
+            Store, Link, Json;
     "dev link", "dev link <hold|open|cut>", "Control this package's dev byte relay.";
         Simple(NoOption), Namespace: HELP;
     "dev link hold", "dev link hold in|out|both [DIR] [--json]", "Hold relayed bytes toward the client, toward the Place, or both.";

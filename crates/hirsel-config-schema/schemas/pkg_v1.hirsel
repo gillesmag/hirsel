@@ -24,12 +24,10 @@ pub type Package {
 
 pub type DevSdk = Ts(String) | Swift(String)
 
-pub type DevArgument = Literal(String) | Peer(String)
+pub type DevArgument = Literal(String) | Peer(String) | Origin(String)
 
 pub type DevPlace {
     workdir: Option[String],
-    listen: Option[String],
-    backend_listen: Option[String],
     sdk: Option[List[DevSdk]],
     arguments: Option[List[DevArgument]],
 }

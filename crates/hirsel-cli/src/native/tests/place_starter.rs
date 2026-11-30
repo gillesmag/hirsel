@@ -206,15 +206,12 @@ fn generated_place_serves_authenticated_rows() {
     let mut dev = Dev {
         child: command("dev")
             .args([
-                "--listen",
-                "127.0.0.1:0",
                 "--link",
-                "127.0.0.1:0",
                 "--",
                 "--origin",
-                "http://127.0.0.1",
+                "{origin}",
                 "--origin",
-                "http://127.0.0.1:8080",
+                "http://127.0.0.1",
             ])
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap())
@@ -223,21 +220,28 @@ fn generated_place_serves_authenticated_rows() {
         output,
         error,
     };
-    let prefix = "hirsel dev listening on ";
+    let prefix = "hirsel dev listen service=public address=";
+    let link_prefix = "hirsel dev listen service=link address=";
     dev.wait_for(prefix);
-    dev.wait_for("hirsel dev link listening on ");
+    dev.wait_for(link_prefix);
     eprintln!(
         "first dev serving took {:.3}s",
         starting.elapsed().as_secs_f64()
     );
     let output = fs::read_to_string(&dev.output).unwrap();
-    let address = output
-        .lines()
-        .find_map(|line| line.strip_prefix(prefix))
-        .unwrap();
+    let printed = |prefix: &str| {
+        output
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .and_then(|rest| rest.split_once(' '))
+            .unwrap()
+            .0
+    };
+    let address = printed(prefix);
+    let origin = format!("http://{address}");
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n";
     assert_eq!(
-        websocket_upgrade(address, "127.0.0.1:8097", "http://127.0.0.1:8080"),
+        websocket_upgrade(address, "127.0.0.1:8097", &origin),
         switching
     );
     assert_eq!(
@@ -248,11 +252,7 @@ fn generated_place_serves_authenticated_rows() {
         websocket_upgrade(address, "127.0.0.1", "http://127.0.0.1"),
         switching
     );
-    let link_prefix = "hirsel dev link listening on ";
-    let link = output
-        .lines()
-        .find_map(|line| line.strip_prefix(link_prefix))
-        .unwrap();
+    let link = printed(link_prefix);
     law.write(
         "app/exercise.mjs",
         include_str!("../../testdata/place_starter.mjs"),

@@ -181,8 +181,7 @@ flags! {
     DevMember ["--member"] "NAME" => "Run this workspace dev member. Repeat to select multiple Places.";
     Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
     Admission ["--admission"] "FILE" => "Admission envelope the host declares for uploaded releases.";
-    Listen ["--listen"] "ADDR" => "TCP address of the group's inherited listener.";
-    Link ["--link"] "ADDR" => "Bind a loopback byte relay for hirsel dev at this address.";
+    Link ["--link"] => "Bind a loopback byte relay for hirsel dev on an OS-assigned port.";
     SourceDir ["--source"] "DIR" => "Deploy the source tree under DIR, sent by content: the host compiles it. The positional names the package within DIR. Default \".\".";
     Coverage ["--coverage"] => "Report the function entries and source arms the selected tests reached.";
     CoverageOut ["--coverage-out"] "FILE" => "With --coverage (implied), also write the merged coverage profile to FILE.";

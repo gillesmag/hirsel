@@ -6,8 +6,6 @@ pub(super) struct Options {
     pub(super) sdk: Vec<workspace::Output>,
     pub(super) timing: DevTiming,
     pub(super) server: PathBuf,
-    pub(super) listen: SocketAddr,
-    pub(super) backend: SocketAddr,
     pub(super) workdir: PathBuf,
     build: Vec<OsString>,
     limit: bool,
@@ -17,7 +15,7 @@ pub(super) struct Options {
     pub(super) fresh: bool,
     pub(super) n_place: u64,
     pub(super) json: bool,
-    pub(super) link: Option<SocketAddr>,
+    pub(super) link: bool,
 }
 
 impl Options {
@@ -59,8 +57,6 @@ impl Options {
             name,
             workspace,
             sdk: Vec::new(),
-            listen: ([127, 0, 0, 1], 7700).into(),
-            backend: ([127, 0, 0, 1], 0).into(),
             build: Vec::new(),
             limit: false,
             net: false,
@@ -69,7 +65,7 @@ impl Options {
             fresh: false,
             n_place: settings::PLACE_DEFAULT_BYTES,
             json: false,
-            link: None,
+            link: false,
         };
         for option in invocation.options.iter().cloned() {
             let (flag, value) = match option {
@@ -78,16 +74,12 @@ impl Options {
                     options.json = true;
                     continue;
                 }
-                Opt::Listen(value) => {
-                    options.listen = value.parse()?;
-                    continue;
-                }
                 Opt::Store(value) => {
                     options.store = Some(PathBuf::from(value));
                     continue;
                 }
-                Opt::Link(value) => {
-                    options.link = Some(value.parse()?);
+                Opt::Link => {
+                    options.link = true;
                     continue;
                 }
                 Opt::Fresh => {
@@ -135,12 +127,6 @@ impl Options {
             return Err(
                 "--fresh starts a dev-owned store; it cannot be combined with --store".into(),
             );
-        }
-        if !options.listen.ip().is_loopback() {
-            return Err("dev listens on a loopback address".into());
-        }
-        if options.link.is_some_and(|link| !link.ip().is_loopback()) {
-            return Err("dev link listens on a loopback address".into());
         }
         Ok(options)
     }

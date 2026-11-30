@@ -22,6 +22,8 @@ use std::{
 mod place_starter;
 
 const ALLOWANCE: u64 = 8 << 20;
+/// The stdout line that names the session's public listener.
+const PUBLIC: &str = "hirsel dev listen service=public address=";
 const FIXTURE: &str = include_str!("../../testdata/dev_place.hirsel");
 
 struct Fixture {
@@ -148,8 +150,6 @@ impl Fixture {
             .args([
                 "dev",
                 "runner",
-                "--listen",
-                "127.0.0.1:0",
                 "--set",
                 &format!("place.n_place={}", self.allowance),
                 "--backend",
@@ -422,7 +422,7 @@ fn logged_version(log: &str) -> u64 {
 
 fn seed_old(fixture: &Fixture) -> (Value, PathBuf, StoreId) {
     let mut old = fixture.dev("old", &[]);
-    old.wait_for("hirsel dev listening on ");
+    old.wait_for(PUBLIC);
     let old_ref = fixture.state()[2]["active"].clone();
     let old_image = fixture.executable(&old_ref);
     let first = old.stop();
@@ -443,7 +443,7 @@ fn seed_old(fixture: &Fixture) -> (Value, PathBuf, StoreId) {
 fn activate_release_two(fixture: &Fixture, old_ref: &Value) -> (Value, PathBuf, u64) {
     fixture.release(2);
     let mut changed = fixture.dev("changed", &[]);
-    changed.wait_for("hirsel dev listening on ");
+    changed.wait_for(PUBLIC);
     let new_ref = fixture.state()[2]["active"].clone();
     let new_image = fixture.executable(&new_ref);
     assert_ne!(old_ref["identity"], new_ref["identity"]);
@@ -497,7 +497,7 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     let (old_ref, old_image, id) = seed_old(&fixture);
 
     let mut live = fixture.dev("live", &[]);
-    live.wait_for("hirsel dev listening on ");
+    live.wait_for(PUBLIC);
     let children = live.children();
     fixture.law.write(
         "runner/dev_place.hirsel",
@@ -544,14 +544,14 @@ fn package_dev_s1_persistence_and_fencing() {
     let (new_ref, new_image, version) = activate_release_two(&fixture, &old_ref);
 
     let mut same = fixture.dev("same", &[]);
-    same.wait_for("hirsel dev listening on ");
+    same.wait_for(PUBLIC);
     let same = same.stop();
     assert!(same.contains(&format!("activation {version},")));
     assert!(!same.contains("installed activation"));
     assert_eq!(fixture.probe(&new_image, Some(id), version, 271830), id);
 
     let mut backend = fixture.dev("backend", &["--backend", "llvm"]);
-    backend.wait_for("hirsel dev listening on ");
+    backend.wait_for(PUBLIC);
     let backend_ref = fixture.state()[2]["active"].clone();
     let backend_image = fixture.executable(&backend_ref);
     assert_eq!(backend_ref["identity"], new_ref["identity"]);
@@ -591,7 +591,7 @@ fn package_dev_s1_recovers_after_store_install() {
     let pending = fixture.state()[2]["pending"].clone();
     assert!(pending["installed"].is_null());
     let mut recovered = fixture.dev("after-recovered", &[]);
-    recovered.wait_for("hirsel dev listening on ");
+    recovered.wait_for(PUBLIC);
     let after_ref = fixture.state()[2]["active"].clone();
     assert_eq!(after_ref["identity"], new_ref["identity"]);
     let after = recovered.stop();
@@ -609,7 +609,7 @@ fn package_dev_s1_recovers_after_store_install() {
 
     fixture.release(3);
     let (mut lost_after, cut) = fixture.fault("lost-after", "exit-after");
-    lost_after.wait_for("hirsel dev listening on ");
+    lost_after.wait_for(PUBLIC);
     assert!(cut.exists());
     let lost_ref = fixture.state()[2]["active"].clone();
     assert_ne!(lost_ref["identity"], after_ref["identity"]);
@@ -674,7 +674,7 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
             "host.dev.debounce_quiet=10",
         ],
     );
-    external.wait_for("hirsel dev listening on ");
+    external.wait_for(PUBLIC);
     let other_server = fixture.law.path("store");
     let runtime = fixture.law.path("other-runtime");
     fs::create_dir(&runtime).unwrap();
@@ -702,7 +702,7 @@ fn package_dev_s1_store_ownership() {
     let supplied = supplied.to_str().unwrap();
 
     let mut original = fixture.dev("original", &[]);
-    original.wait_for("hirsel dev listening on ");
+    original.wait_for(PUBLIC);
     original.stop();
     let store = fixture.store();
     let lock = File::open(store.join("LOCK")).unwrap();
@@ -713,10 +713,10 @@ fn package_dev_s1_store_ownership() {
         0
     );
     let mut fresh = fixture.dev("fresh", &["--fresh"]);
-    fresh.wait_for("hirsel dev listening on ");
+    fresh.wait_for(PUBLIC);
     fresh.stop();
     let mut second_fresh = fixture.dev("fresh-again", &["--fresh"]);
-    second_fresh.wait_for("hirsel dev listening on ");
+    second_fresh.wait_for(PUBLIC);
     second_fresh.stop();
 
     let stores = store.parent().unwrap();
@@ -744,7 +744,7 @@ fn package_dev_s1_store_ownership() {
     fs::write(stores.join("3/keep"), b"unowned").unwrap();
     fs::write(stores.join("current"), b"5\n").unwrap();
     let mut later = fixture.dev("later", &[]);
-    later.wait_for("hirsel dev listening on ");
+    later.wait_for(PUBLIC);
     later.stop();
 
     assert_eq!(fs::metadata(store.join("LOCK")).unwrap().ino(), inode);
@@ -766,7 +766,7 @@ fn package_dev_releases_held_runs() {
     let fixture = Fixture::new();
     fixture.prepare_faults();
     let mut old = fixture.dev("old", &[]);
-    old.wait_for("hirsel dev listening on ");
+    old.wait_for(PUBLIC);
     let old_image = fixture.executable(&fixture.state()[2]["active"]);
     old.stop();
     let seeded = Command::new(&old_image).arg("seed-held").output().unwrap();
@@ -778,7 +778,7 @@ fn package_dev_releases_held_runs() {
 
     // A hot redeploy: the loop serves OLD, then the source changes under it.
     let (mut live, cut) = fixture.fault("held-live", "hold-after");
-    live.wait_for("hirsel dev listening on ");
+    live.wait_for(PUBLIC);
     fixture.release(2);
     let deadline = Instant::now() + Duration::from_secs(300);
     while !cut.exists() {
@@ -817,7 +817,7 @@ fn package_dev_releases_held_runs() {
 
     // Dev recovers through a plain reopen of NEW, which serves, and installs nothing again.
     let mut recovered = fixture.dev("held-recovered", &[]);
-    recovered.wait_for("hirsel dev listening on ");
+    recovered.wait_for(PUBLIC);
     assert_eq!(
         fixture.state()[2]["active"]["identity"],
         new_ref["identity"]
@@ -851,12 +851,28 @@ fn package_dev_takes_grants_from_program() {
             ),
     );
     let mut dev = fixture.dev("program", &[]);
-    dev.wait_for("hirsel dev listening on ");
+    dev.wait_for(PUBLIC);
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let address = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("hirsel dev listening on "))
+        .find_map(|line| line.strip_prefix(PUBLIC))
+        .and_then(|rest| rest.strip_suffix(" place=runner"))
         .unwrap();
+    // Consumers that never saw stdout find the same OS-assigned port in the
+    // session's dev state and in its status reply.
+    let recorded: Value = serde_json::from_slice(
+        &fs::read(fixture.law.path("runner/.hirsel-dev/addresses.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recorded["public"], address, "{recorded}");
+    let status = Command::new(&fixture.compiler)
+        .args(["status", "--context", "dev", "--json", "runner"])
+        .current_dir(fixture.law.dir.path())
+        .env("XDG_RUNTIME_DIR", fixture.law.path("run"))
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["result"]["addresses"]["public"], address, "{status}");
     let mut socket = TcpStream::connect(address).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(30)))

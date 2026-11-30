@@ -555,26 +555,18 @@ fn hirsel_explain_module_hint_and_rule_canonical_url() {
 }
 
 #[test]
-fn dev_link_is_loopback_only_and_dev_only() {
+fn dev_link_is_dev_only() {
     let dir = tempfile::tempdir().unwrap();
     let created = run_in(dir.path(), &["new", "app"]);
     assert!(created.status.success(), "stderr:\n{}", stderr(&created));
     let app = dir.path().join("app");
 
-    let outside = run_in(&app, &["build", "--link", "127.0.0.1:7001"]);
+    let outside = run_in(&app, &["build", "--link"]);
     assert_eq!(outside.status.code(), Some(2));
     assert!(
         stderr(&outside).contains("unknown option `--link`"),
         "{}",
         stderr(&outside)
-    );
-
-    let non_loopback = run_in(&app, &["dev", "--link", "192.0.2.1:7001"]);
-    assert_eq!(non_loopback.status.code(), Some(2));
-    assert!(
-        stderr(&non_loopback).contains("dev link listens on a loopback address"),
-        "{}",
-        stderr(&non_loopback)
     );
 }
 

@@ -54,6 +54,13 @@ impl std::fmt::Display for HeldStore {
 
 impl std::error::Error for HeldStore {}
 const CONTROL_POLL: Duration = Duration::from_millis(100);
+/// Every dev listener binds this address, so the OS assigns its port.
+const LOOPBACK: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
+    std::net::Ipv4Addr::LOCALHOST,
+    0,
+));
+/// The session's bound addresses, beside its other state in the Place's dev directory.
+const ADDRESSES: &str = "addresses.json";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn stop(_: libc::c_int) {
@@ -340,22 +347,32 @@ impl Supervisor<'_> {
             serde_json::json!({"pid":pid,"generation":number.to_string()}),
         )?;
         if !self.announced {
-            if !self.options.json {
-                if self.options.workspace {
-                    println!(
-                        "hirsel dev {} listening on {}",
-                        self.options.name, self.public
-                    );
-                } else {
-                    println!("hirsel dev listening on {}", self.public);
-                }
-                if let Some(link) = self.link {
-                    println!("hirsel dev link listening on {link}");
-                }
-                io::stdout().flush()?;
-            }
+            self.announce()?;
             self.announced = true;
         }
+        Ok(())
+    }
+
+    /// One stdout line (or `address` record under `--json`) per bound service.
+    fn announce(&self) -> Result<(), Error> {
+        let services =
+            std::iter::once(("public", self.public)).chain(self.link.map(|link| ("link", link)));
+        for (service, address) in services {
+            if self.options.json {
+                control::record(
+                    Some(&self.options.name),
+                    "address",
+                    None,
+                    serde_json::json!({"service":service,"address":address.to_string()}),
+                )?;
+            } else {
+                println!(
+                    "hirsel dev listen service={service} address={address} place={}",
+                    self.options.name
+                );
+            }
+        }
+        io::stdout().flush()?;
         Ok(())
     }
 
@@ -797,13 +814,23 @@ fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> 
     let backend = listener.local_addr()?;
     let relay = options
         .link
-        .map(|address| link::Relay::start(address, backend))
+        .then(|| link::Relay::start(backend))
         .transpose()?;
-    let control = control::State::new(relay.as_ref().map(link::Relay::control));
+    let link_address = relay.as_ref().map(link::Relay::address);
+    let addresses = serde_json::json!({
+        "place": options.name,
+        "public": address.to_string(),
+        "link": link_address.map(|link| link.to_string()),
+    });
+    let control = control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
+    let state = directory.root.join(ADDRESSES);
+    let mut recorded = addresses;
+    recorded["session"] = control.session().into();
+    recorded["pid"] = std::process::id().into();
+    hirsel_pkg::fs::atomic_write(&state, &serde_json::to_vec(&recorded)?)?;
     let control_server = control::Server::start(&options.server, control.clone())?;
     let current: session::Current = Arc::new(Mutex::new(None));
     let proxy = proxy::Proxy::start(public, backend, Arc::clone(&current))?;
-    let link_address = relay.as_ref().map(link::Relay::address);
     let mut dev = Supervisor {
         options: &options,
         directory: &directory,
@@ -824,6 +851,7 @@ fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> 
     let proxy_result = proxy.stop();
     let link_result = relay.map_or(Ok(()), link::Relay::stop);
     drop(control_server);
+    let _ = fs::remove_file(&state);
     match (result, proxy_result, link_result) {
         (Ok(()), Ok(()), Ok(())) => Ok(0),
         (Err(_), _, _) if interrupted => Ok(0),
