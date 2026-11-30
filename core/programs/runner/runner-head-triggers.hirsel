@@ -277,14 +277,10 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let ran: Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] =
         if triggers.is_alarm(p) && !none(key) {
-        let Some(select) = view r.schedule_tables else {
+        let Some(run_alarm) = view r.settle_alarm else {
             return Error(Missing("schedule table selector"))
         }
-        store.run(mut db, None, (select(h), store.copy_env(drive.entries), store.copy_env(p)), fn(
-            mut tx, env) -> Result[TriggerSettlement, TriggerBodyError] {
-            schedule.settle(mut tx, env) ?=> Store
-            Ok(WorkCommitted)
-        })
+        run_alarm(mut db, h, drive.entries, p)
     } else {
         match wire_slot {
             Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut db, h, drive.author,

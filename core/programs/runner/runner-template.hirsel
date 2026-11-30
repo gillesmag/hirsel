@@ -70,7 +70,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     event_width: u64,
     event_bytes: u64,
     trigger_tables: Option[own[send] fn(H) -> triggers.Tables],
-    schedule_tables: Option[own[send] fn(H) -> schedule.Tables],
+    settle_alarm: Option[AlarmSettlement[H]],
     trigger_retry_ms: u64,
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
@@ -215,7 +215,7 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
         let keeps_registration = list.len(registered.writers) != 0u64 || list.len(
             registered.t.bindings) != 0u64 || map.len(registered.t.keyed) != 0u64 || map.len(
             registered.t.gone) != 0u64 || !none(registered.trigger_tables) || !none(
-            registered.schedule_tables) || !none(registered.takeover) || !none(registered.lifecycle)
+            registered.settle_alarm) || !none(registered.takeover) || !none(registered.lifecycle)
         return if keeps_registration {
             1u64
         } else {
@@ -303,7 +303,7 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
         reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), arguments: list.new(),
         emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
-        event_bytes: 0u64, trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000,
+        event_bytes: 0u64, trigger_tables: None, settle_alarm: None, trigger_retry_ms: 1000,
         takeover: None, lifecycle: None)
 }
 
@@ -312,7 +312,7 @@ fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Regis
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
         slots: list.new(), writers: list.new(), arguments: list.new(), emission_limits: EventLimits(
         count: 0u32, byte_count: 0u64), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
-        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
+        settle_alarm: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
