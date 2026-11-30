@@ -1,0 +1,33 @@
+// expect: run sealed_net() = true
+// expect: run provider_charges() = 17
+fn sealed_net() -> bool waits {
+    let (network, port) = provide.net(bytes 64)
+    let _ = take port
+    let at = Addr(ip: V4(2130706433u32), port: 80u16)
+    match host.connect(network, at, Never) {
+        Error(Reset) => true,
+        _ => false,
+    }
+}
+
+fn provider_charges() -> u64 {
+    let ports = bound bytes 170 {
+        let (_, dir) = provide.dir(bytes 0)
+        let (_, net) = provide.net(bytes 1)
+        let (_, exec) = provide.exec(bytes 2)
+        let (_, out) = provide.stdout(bytes 3, None)
+        let (_, err) = provide.stderr(bytes 4, None)
+        let _ = take dir
+        let _ = take net
+        let _ = take exec
+        let _ = take out
+        let _ = take err
+        17u64
+    }
+    let (_, hand) = provide.clock(0, 0)
+    let (_, trigger) = provide.process()
+    let _ = provide.random(0)
+    let _ = take hand
+    let _ = take trigger
+    result.unwrap(ports)
+}

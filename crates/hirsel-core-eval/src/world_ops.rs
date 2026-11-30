@@ -563,9 +563,6 @@ impl Machine<'_> {
                     self.refund(payer, 32);
                     return false;
                 }
-                if let Some(trace) = &mut self.trace {
-                    trace.push(h);
-                }
                 if (PORT_HANDLE..CALL_BASE).contains(&h) {
                     // A served Dir's file or listing: the server learns by
                     // Released (FAIL-13).
@@ -582,6 +579,11 @@ impl Machine<'_> {
                     // A dropped ClockHand freezes its clock; a dropped
                     // StopTrigger never stops its process.
                     return false;
+                }
+                // Only the test host's file handles have a common identity
+                // with the native close fixture. Virtual closes settle calls.
+                if let Some(trace) = &mut self.trace {
+                    trace.push(h);
                 }
                 if let Some(file) = h
                     .checked_sub(FILE_BASE)

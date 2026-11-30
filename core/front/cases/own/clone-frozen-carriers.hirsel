@@ -1,0 +1,15 @@
+// expect: run frozen_clone_len(0) = 0
+// expect: run frozen_clone_len(1) = 12
+// expect: run frozen_clone_len(2) = 20
+fn frozen_clone_len(mode: u8) -> u64 {
+    let original: FrozenBytes = match mode {
+        0 => b"",
+        1 => b"frozen",
+        _ => {
+            let buffer: Bytes = b"heap-owner"
+            bytebuf.freeze(take buffer)
+        },
+    }
+    let copied: FrozenBytes = clone(original)
+    list.len(bytebuf.as_bytes(copied)) + list.len(bytebuf.as_bytes(original))
+}

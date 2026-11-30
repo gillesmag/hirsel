@@ -97,12 +97,15 @@ impl FunctionEmitter<'_> {
                 );
                 vec![self.select(&Type::I64, &tagged, &int(0), &args[0])]
             }
-            RtOp::ShareStaticFrozen if !self.module.track_pack_owners => vec![self.cmp(
-                Predicate::Eq,
-                &Type::I64,
-                &args[0],
-                &int(hirsel_core_layout::FROZEN_STATIC_UNCHARGED),
-            )],
+            RtOp::ShareStaticFrozen if !self.module.track_pack_owners => {
+                let shareable = self.cmp(
+                    Predicate::Eq,
+                    &Type::I64,
+                    &args[0],
+                    &int(hirsel_core_layout::FROZEN_STATIC_UNCHARGED),
+                );
+                vec![self.zext(&Type::I1, &shareable, &Type::I8)]
+            }
             RtOp::ShareStaticFrozen => {
                 self.native_call(hirsel_core_share_static_frozen, &[B], &[u(&args[0])])
             }

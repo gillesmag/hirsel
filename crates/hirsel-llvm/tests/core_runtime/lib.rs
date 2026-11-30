@@ -8,6 +8,22 @@ pub unsafe extern "C" fn hirsel_core_test_available(
     // SAFETY: native fixture passes its live task context.
     unsafe { (&*context).available() }
 }
+
+/// Read the completed fixture's allowance after retiring its root's virtual cells.
+/// # Safety
+/// The fixture owns this root context and all of its guest tasks have finished.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_test_run_available(
+    context: *const hirsel_rt_kernel::Context,
+) -> u64 {
+    // SAFETY: the fixture owns the context and pins its funding record.
+    let context = unsafe { &*context };
+    // SAFETY: the preceding borrow pins the payer through withdrawal.
+    let payer = unsafe { context.current.payer() };
+    hirsel_rt_kernel::cell::withdraw_limit(payer.address());
+    context.current.drain();
+    context.available()
+}
 // Keep the actual native runtime entry points in this staticlib.
 #[used]
 static CONTEXT: extern "C" fn(u64) -> *mut hirsel_rt_kernel::Context =

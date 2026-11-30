@@ -2,15 +2,28 @@ trait NativeInput {
     fn module(&self) -> &c::Module;
     fn object(&self, optimize: bool, debug: bool, observing: bool) -> Vec<u8>;
     /// By item, its first site word (`SourceMap::item_sites`).
-    fn sites(&self) -> Vec<u64> { c::source::module_sites(self.module()) }
+    fn sites(&self) -> Vec<u64> {
+        c::source::module_sites(self.module())
+    }
 }
 impl NativeInput for c::Module {
-    fn module(&self) -> &c::Module { self }
+    fn module(&self) -> &c::Module {
+        self
+    }
     fn object(&self, optimize: bool, debug: bool, observing: bool) -> Vec<u8> {
-        hirsel_cranelift::core::emit_object_for_test_observed(self,
+        hirsel_cranelift::core::emit_object_for_test_observed(
+            self,
             &hirsel_core_layout::compute(&self.types).unwrap(),
-            &Options { target: NATIVE_TARGET, optimize, debug_lines: debug },
-            hirsel_core_ids::ContentHash([0x90; 32]), observing).unwrap().bytes
+            &Options {
+                target: NATIVE_TARGET,
+                optimize,
+                debug_lines: debug,
+            },
+            hirsel_core_ids::ContentHash([0x90; 32]),
+            observing,
+        )
+        .unwrap()
+        .bytes
     }
 }
 // Execute objects through a separately compiled C caller. This catches both
@@ -45,8 +58,10 @@ fn result_layout(s: &c::Signature) -> (bool, Vec<u32>, u32) {
         offset += size;
     }
     offset = offset.next_multiple_of(align);
-    let homogeneous = match NATIVE.c_abi() { hirsel_core_layout::CAbi::SysV64 => false, hirsel_core_layout::CAbi::Aapcs64 | hirsel_core_layout::CAbi::DarwinPcs => true }
-        && !s.results.is_empty()
+    let homogeneous = match NATIVE.c_abi() {
+        hirsel_core_layout::CAbi::SysV64 => false,
+        hirsel_core_layout::CAbi::Aapcs64 | hirsel_core_layout::CAbi::DarwinPcs => true,
+    } && !s.results.is_empty()
         && s.results.len() <= 4
         && s.results[0].is_float()
         && s.results.iter().all(|t| *t == s.results[0]);
@@ -129,7 +144,12 @@ fn bind_sites(source: &mut String, module: &c::Module, sites: &[u64]) {
 fn execute(input: &impl NativeInput, runs: &[(FuncId, Vec<u64>)], optimize: bool) {
     execute_limit(input, runs, optimize, 1_000_000);
 }
-fn execute_limit(input: &impl NativeInput, runs: &[(FuncId, Vec<u64>)], optimize: bool, limit: u64) {
+fn execute_limit(
+    input: &impl NativeInput,
+    runs: &[(FuncId, Vec<u64>)],
+    optimize: bool,
+    limit: u64,
+) {
     execute_injected(input, runs, optimize, limit, None);
 }
 fn execute_injected(
@@ -192,13 +212,19 @@ fn execute_cases_with_bindings(
             });
     let scratch = NativeArtifacts::new();
     let observing = std::env::var_os("HIRSEL_TEST_CHARGE_OBSERVATION").is_some();
-    fs::write(scratch.path().join("input.o"), input.object(optimize, debug_lines, observing)).unwrap();
-    let mut source = String::from("#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n#include <sys/wait.h>\n");
+    fs::write(
+        scratch.path().join("input.o"),
+        input.object(optimize, debug_lines, observing),
+    )
+    .unwrap();
+    let mut source = String::from(
+        "#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n#include <sys/wait.h>\n",
+    );
     source.push_str(bindings);
     source.push_str(include_str!(
         "../../../hirsel-core-rt/include/hirsel_core_rt.h"
     ));
-    source.push_str("\nextern HirselCoreContext *hirsel_core_test_context_new(uint64_t);\nextern void hirsel_core_test_inject(HirselCoreContext *,size_t,bool);\nextern uint64_t hirsel_core_test_available(const HirselCoreContext *);\nextern size_t hirsel_core_test_attempts(const HirselCoreContext *);\nstatic uint64_t trace[1000000]; static size_t traces;\nvoid hirsel_core_test_drop_trace(uint64_t n) { if(traces >= 1000000) __builtin_abort(); trace[traces++]=n; }\n");
+    source.push_str("\nextern HirselCoreContext *hirsel_core_test_context_new(uint64_t);\nextern void hirsel_core_test_inject(HirselCoreContext *,size_t,bool);\nextern uint64_t hirsel_core_test_available(const HirselCoreContext *);\nextern uint64_t hirsel_core_test_run_available(const HirselCoreContext *);\nextern size_t hirsel_core_test_attempts(const HirselCoreContext *);\nstatic uint64_t trace[1000000]; static size_t traces;\nvoid hirsel_core_test_drop_trace(uint64_t n) { if(traces >= 1000000) __builtin_abort(); trace[traces++]=n; }\n");
     if observing {
         source.push_str("extern void *hirsel_core_test_observe_begin(const HirselCoreContext *); extern uint64_t hirsel_core_test_observe_end(void *);\n");
     }
@@ -542,7 +568,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
         expected.push(report.trace.len() as u64);
         expected.extend(&report.trace);
         expected.push(report.admissions as u64);
-        writeln!(source,"uint64_t available=hirsel_core_test_available(ctx); uint64_t used = available > UINT64_C({limit}) ? 0 : UINT64_C({limit}) - available; fwrite(&used,8,1,stdout); uint64_t nt=traces; fwrite(&nt,8,1,stdout); fwrite(trace,8,traces,stdout); uint64_t na=hirsel_core_test_attempts(ctx) - initial_attempts; fwrite(&na,8,1,stdout); hirsel_core_causes_drop(causes); uint64_t after_drop=hirsel_core_test_available(ctx); if(status && after_drop != UINT64_C({limit})) return 9; hirsel_core_context_free(ctx);").unwrap();
+        writeln!(source,"uint64_t available=hirsel_core_test_run_available(ctx); uint64_t used = available > UINT64_C({limit}) ? 0 : UINT64_C({limit}) - available; fwrite(&used,8,1,stdout); uint64_t nt=traces; fwrite(&nt,8,1,stdout); fwrite(trace,8,traces,stdout); uint64_t na=hirsel_core_test_attempts(ctx) - initial_attempts; fwrite(&na,8,1,stdout); hirsel_core_causes_drop(causes); uint64_t after_drop=hirsel_core_test_available(ctx); if(status && after_drop != UINT64_C({limit})) return 9; hirsel_core_context_free(ctx);").unwrap();
         if host_files {
             // Context/run ownership belongs to hirsel_core_run in this path.
             let end = source.rfind("hirsel_core_context_free(ctx);").unwrap();
@@ -659,10 +685,18 @@ fn link_program_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool)
     };
     let link = compiler
         .current_dir(scratch.path())
-        .args(["-fPIC", "caller.c", "input.o", "-I"]).arg(scratch.path())
-        .arg(archive).args(libraries).args(["-pie", "-o", "run"])
-        .args(c_boundary_poison::wraps(source).iter().map(|symbol| format!("-Wl,--wrap={symbol}")))
-        .output().unwrap();
+        .args(["-fPIC", "caller.c", "input.o", "-I"])
+        .arg(scratch.path())
+        .arg(archive)
+        .args(libraries)
+        .args(["-pie", "-o", "run"])
+        .args(
+            c_boundary_poison::wraps(source)
+                .iter()
+                .map(|symbol| format!("-Wl,--wrap={symbol}")),
+        )
+        .output()
+        .unwrap();
     assert!(
         link.status.success(),
         "{}",
@@ -671,11 +705,15 @@ fn link_program_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool)
     let run = scratch.path().join("run");
     let image = fs::read(&run).unwrap();
     let image = cranelift_object::object::File::parse(&*image).unwrap();
-    assert!(match image.flags() {
-        cranelift_object::object::FileFlags::MachO { flags } =>
-            flags & cranelift_object::object::macho::MH_PIE == cranelift_object::object::macho::MH_PIE,
-        _ => image.kind() == cranelift_object::object::ObjectKind::Dynamic,
-    }, "site oracle must execute PIE");
+    assert!(
+        match image.flags() {
+            cranelift_object::object::FileFlags::MachO { flags } =>
+                flags & cranelift_object::object::macho::MH_PIE
+                    == cranelift_object::object::macho::MH_PIE,
+            _ => image.kind() == cranelift_object::object::ObjectKind::Dynamic,
+        },
+        "site oracle must execute PIE"
+    );
     run
 }
 
@@ -686,7 +724,8 @@ fn link_run_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool) -> 
     let binary = link_program_checked(scratch, source, memcheck);
     let run = native_command(&binary, memcheck).output().unwrap();
     assert!(
-        run.status.success() && !String::from_utf8_lossy(&run.stderr).contains("checked allocator: leaked "),
+        run.status.success()
+            && !String::from_utf8_lossy(&run.stderr).contains("checked allocator: leaked "),
         "native execution: {:?}\n{}",
         run.status,
         String::from_utf8_lossy(&run.stderr)
@@ -725,9 +764,21 @@ fn native_command(binary: &std::path::Path, memcheck: bool) -> Command {
         ]);
         if EMULATED {
             command
-                .arg(std::env::var_os("HIRSEL_QEMU_AARCH64").map(PathBuf::from).unwrap_or_else(|| input_path("HIRSEL_TOOLCHAIN_QEMU").join("qemu-aarch64")))
+                .arg(
+                    std::env::var_os("HIRSEL_QEMU_AARCH64")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            input_path("HIRSEL_TOOLCHAIN_QEMU").join("qemu-aarch64")
+                        }),
+                )
                 .arg("-L")
-                .arg(std::env::var_os("HIRSEL_AARCH64_SYSROOT").map(PathBuf::from).unwrap_or_else(|| input_path("HIRSEL_TOOLCHAIN_ARM").join("aarch64-none-linux-gnu/libc")))
+                .arg(
+                    std::env::var_os("HIRSEL_AARCH64_SYSROOT")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            input_path("HIRSEL_TOOLCHAIN_ARM").join("aarch64-none-linux-gnu/libc")
+                        }),
+                )
                 .arg(binary);
         } else {
             command.arg(binary);
@@ -774,9 +825,10 @@ fn check_sample_with_refusals(source: &str, optimize: bool) {
         .map(|run| (run, 1_000_000))
         .collect();
     let mut refusals = Vec::new();
-    for line in source.lines().filter_map(|line| {
-        line.trim().strip_prefix("; run limit ")
-    }) {
+    for line in source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("; run limit "))
+    {
         let (header, call) = line.split_once(": ").unwrap();
         let mut words = header.split_whitespace();
         let limit: u64 = words.next().unwrap().parse().unwrap();
@@ -1085,7 +1137,9 @@ b0(v0: u64):
             );
         }
         for (index, sequence) in debug.sequences.iter().enumerate() {
-            let name = module.identity(hirsel_core_ir::InstanceId(index as u32)).symbol();
+            let name = module
+                .identity(hirsel_core_ir::InstanceId(index as u32))
+                .symbol();
             let function = file.symbol_by_name(&name).unwrap();
             assert_eq!(sequence.range.begin, function.address());
             assert_eq!(sequence.range.end - sequence.range.begin, function.size());
@@ -1182,67 +1236,4 @@ b0(v0: u64):
 
 include!("copy.rs");
 
-fn check_failure_inheritance() {
-    // FORM #95's core and generated fallbacks are real calls, even when the
-    // source frontend elects to inline a particular library operation.
-    let inheritance = text::parse(
-        r#"core v1
-item i0 = user@0/site/call
-item i1 = core@1/site/helper
-sig g0 = (u64) -> (u64)
-inst n0 = core@1/site/helper [] []
-inst n1 = user@0/site/call [] []
-inst n2 = user@0/site/call.$glue [] []
-inst n3 = user@0/site/own [] []
-inst n4 = user@0/site/relay [] []
-inst n5 = user@0/site/indirect [] []
-inst n6 = user@0/site/glue_caller [] []
-fn f0 = n0 g0 {
-b0(v0: u64):
-  v1: u64 = const 1
-  v2: u64 = add v0, v1 at i1 5..10
-  return v2
-}
-fn f1 = n1 g0 {
-b0(v0: u64):
-  v1: u64 = call f0 g0 (v0) at i0 20..30
-  return v1
-}
-fn f2 = n2 g0 {
-b0(v0: u64):
-  v1: u64 = const 1
-  v2: u64 = add v0, v1
-  return v2
-}
-fn f3 = n6 g0 {
-b0(v0: u64):
-  v1: u64 = call f2 g0 (v0) at i0 90..95
-  return v1
-}
-fn f4 = n3 g0 {
-b0(v0: u64):
-  v1: u64 = const 1
-  v2: u64 = add v0, v1 at i0 50..55
-  return v2
-}
-fn f5 = n4 g0 {
-b0(v0: u64):
-  v1: u64 = call f4 g0 (v0) at i0 60..65
-  return v1
-}
-fn f6 = n5 g0 {
-b0(v0: u64):
-  v1: ptr = fnref f0
-  v2: u64 = call v1 g0 (v0) at i0 22..25
-  return v2
-}
-"#,
-    )
-    .unwrap();
-    wf::module(&inheritance).unwrap();
-    let runs = [0, 1, 3, 5, 6].map(|f| (FuncId(f), vec![u64::MAX]));
-    for optimize in [false, true] {
-        execute(&inheritance, &runs, optimize);
-    }
-
-}
+include!("native_failure_inheritance.rs");

@@ -120,7 +120,7 @@ pub struct Report {
     pub used: u64,
     /// Root peak reservation (MEM-19), including bound/task/grant reservations.
     pub peak_reserved: u64,
-    /// The first u64 field of each resource, in the order its cleanup started.
+    /// Cleanup order for resource markers and file handles supplied by the host fixture.
     pub trace: Vec<u64>,
     pub admissions: usize,
     /// Bytes the program wrote to its `Stdout` and `Stderr`.
