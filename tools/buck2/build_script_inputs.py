@@ -15,7 +15,10 @@ BUILD_SCRIPT_INPUTS = {
 
 def workspace_inputs(reads, root, name, member, nodes, packages, members):
     if name == "hirsel-core-driver":
-        return [], [], {".hirsel-native-inputs/baseline-fma.o": "toolchains//:baseline-fma"}
+        return [], [], {
+            ".hirsel-native-inputs/baseline-fma.o": "toolchains//:baseline-fma",
+            ".hirsel-native-inputs/foreign-x86-closure": "//:foreign-x86-closure",
+        }
     if name == "hirsel-cli":
         return [compiler_source.OPERATOR], [], None
     if name == "hirsel-compiler-id":

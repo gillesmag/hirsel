@@ -60,7 +60,7 @@ import hcfg
 
 BUCK2 = ROOT / '.buck2/bin/buck2'
 RUSTFMT = ROOT / 'tools/buck2/toolchains/rust-files/bin/rustfmt'
-SHARED_RUST_MODULES = {'core/front/support/cases.rs', 'tools/decoder-fuzz/host_target.rs'}
+SHARED_RUST_MODULES = {'core/front/support/cases.rs', 'tools/decoder-fuzz/host_target.rs', 'core/tools/foreign_kit.rs'}
 
 
 SOURCE_ROOTS = ('core/core', 'core/std', 'core/front/cases', 'core/programs/m1', 'core/programs/m2b',
@@ -568,6 +568,11 @@ def run(argv, deadline):
     status = check_darwin_import_law()
     if status:
         return status, 'no laws', None
+    if '--check' in flags:
+        status = subprocess.run([str(BUCK2), 'test', '-j4', '//:core-driver-static-pie-openat2'],
+                                cwd=ROOT).returncode
+        if status:
+            return status, 'no laws', None
     if changed_paths('crates/hirsel-core-ids/src/native_import.rs', 'crates/hirsel-core-rt/src/pack_rows.rs',
                      'crates/hirsel-pack/src', 'crates/hirsel-pack/Cargo.toml', 'crates/hirsel-mod/src/rows.rs',
                      'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/profile.bzl',

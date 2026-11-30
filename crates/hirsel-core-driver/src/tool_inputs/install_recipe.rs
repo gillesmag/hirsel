@@ -1,3 +1,4 @@
+use super::kit_identity::{StaticTarget, elf_flags, installed_key};
 use super::*;
 
 /// Install the host linker and the target's link inputs.
@@ -9,22 +10,14 @@ pub(crate) fn install_recipe(
     root: &Path,
 ) -> io::Result<PathBuf> {
     #[derive(serde::Deserialize)]
-    struct KitTarget {
+    struct LinuxTarget {
+        #[serde(flatten)]
+        static_link: StaticTarget,
         interpreter: String,
-        #[serde(rename = "static")]
-        static_pie: StaticPie,
         start: Vec<String>,
-        unwind: String,
         unwind_script: String,
         libraries: Vec<String>,
         nonshared: String,
-        end: Vec<String>,
-    }
-    #[derive(serde::Deserialize)]
-    struct StaticPie {
-        start: Vec<String>,
-        libraries: Vec<String>,
-        personality: String,
         end: Vec<String>,
     }
     /// The system stubs in a Mach-O link kit.
@@ -60,21 +53,8 @@ pub(crate) fn install_recipe(
     let mut native_foreign = None;
     let args = match target_kind.os() {
         Os::Linux => {
-            let inputs = &serde_json::from_value::<KitTarget>(row).map_err(io::Error::other)?;
-            let mut args = [
-                "-pie",
-                "--eh-frame-hdr",
-                "--hash-style=gnu",
-                "-z",
-                "noexecstack",
-            ]
-            .map(str::to_owned)
-            .to_vec();
-            match target_kind.arch() {
-                Arch::Aarch64 => args.push("--fix-cortex-a53-843419".into()),
-                Arch::X86_64 => {}
-            }
-            let mut dynamic = args.clone();
+            let inputs = &serde_json::from_value::<LinuxTarget>(row).map_err(io::Error::other)?;
+            let mut dynamic = elf_flags(target_kind.arch());
             dynamic.extend(["-dynamic-linker".into(), inputs.interpreter.clone()]);
             for path in &inputs.start {
                 dynamic.push(copy(path)?);
@@ -92,29 +72,7 @@ pub(crate) fn install_recipe(
             }
             native_foreign = Some(dynamic);
 
-            // Rust std's destructor registrar and glibc's thread-exit hook are
-            // weak references. Extract the matching libc member on both targets.
-            args.extend([
-                "--undefined=__cxa_thread_atexit_impl".into(),
-                "-static".into(),
-                "--no-dynamic-linker".into(),
-                "-z".into(),
-                "text".into(),
-            ]);
-            let pie = &inputs.static_pie;
-            for path in &pie.start {
-                args.push(copy(path)?);
-            }
-            args.push(INPUT_MARKER.into());
-            for path in pie
-                .libraries
-                .iter()
-                .chain([&inputs.unwind, &pie.personality])
-                .chain(&pie.end)
-            {
-                args.push(copy(path)?);
-            }
-            args
+            inputs.static_link.static_args(target_kind.arch(), copy)?
         }
         Os::Macos => {
             let mut args = ["-arch", "arm64"]
@@ -288,19 +246,7 @@ fn resolve_operands(
             )
         })
         .collect::<Vec<_>>();
-    let identity = ContentHash::of_parts(
-        "hirsel.installed-link-recipe.v5",
-        [crate::encode(&(
-            INSTALLED_RECIPE_SCHEMA,
-            target,
-            Path::new(INSTALLED_LINKER),
-            &linker.name,
-            operands,
-            placed,
-            &closure.absent,
-        ))?
-        .as_slice()],
-    );
+    let identity = installed_key(target, &linker.name, operands, &placed, &closure.absent)?;
     Ok(LinkRecipe {
         native_foreign: None,
         schema: LINK_RECIPE_SCHEMA,

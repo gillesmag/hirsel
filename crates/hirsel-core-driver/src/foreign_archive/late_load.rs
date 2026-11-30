@@ -24,12 +24,13 @@ struct Review {
     executable_allocations: &'static [&'static str],
 }
 
-// laws.c uses a private normal mutex, an unnamed semaphore and write(2).
-// Its only indirect callback is initialize_semaphore. The static pthread
-// cancellation paths use the kit's linked unwinder. The trace exercises
-// both uncontended and blocked waits, including forced unwind of a waiter.
-const X86_CLOSURE: &str = "0e0572e2f105d4936fc75f32d2da48a50c7ad3e9d28b8d650f811f64a5fe229c";
+// A build without the distribution's staged kit evidence has no trusted native closure.
+const X86_CLOSURE: &str = include_str!(concat!(env!("OUT_DIR"), "/foreign-x86-closure"));
 const REVIEWS: &[Review] = &[
+    // laws.c uses a private normal mutex, an unnamed semaphore and write(2).
+    // Its only indirect callback is initialize_semaphore. The static pthread
+    // cancellation paths use the kit's linked unwinder. The trace exercises
+    // both uncontended and blocked waits, including forced unwind of a waiter.
     Review {
         archive: "8cf28137f7cca16f2d5dd8f1dec8b08b0690cce125e8b5891cb64029c20eef04",
         target: "x86_64-unknown-linux-gnu",
@@ -55,11 +56,7 @@ const REVIEWS: &[Review] = &[
     },
 ];
 
-/// The two identities cover the resolved link operands, including static
-/// libc and unwind, and every byte of the selected runtime archive.
-pub(crate) fn link_closure(link: ContentHash, runtime: ContentHash) -> ContentHash {
-    ContentHash::of_parts("hirsel.foreign-link-closure.v1", [&link.0[..], &runtime.0])
-}
+pub(crate) use crate::tool_inputs::link_closure;
 
 impl ArchiveAudit {
     pub(super) fn admitted(target: &str, archive: ContentHash) -> Self {
@@ -67,7 +64,7 @@ impl ArchiveAudit {
         Self {
             review: REVIEWS
                 .iter()
-                .find(|r| r.target == target && r.archive == pin),
+                .find(|r| r.target == target && r.archive == pin && !r.link_closure.is_empty()),
             target: target.to_owned(),
             archive,
         }

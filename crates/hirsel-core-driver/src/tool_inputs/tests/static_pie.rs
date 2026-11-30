@@ -278,6 +278,33 @@ fn thread_law(
     }
 }
 
+fn add_runner(request: &mut crate::CheckRequest, libraries: &Path) {
+    for (name, dependencies) in [
+        ("store", vec!["core", "std"]),
+        ("runner", vec!["core", "std", "store"]),
+    ] {
+        let directory = libraries.join("programs").join(name);
+        let hirsel_config_schema::pkg_v1::Package { sources, .. } =
+            hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
+        request.inputs.packages.push(crate::PackageManifest {
+            namespace: None,
+            package: crate::package(name),
+            sources: sources
+                .into_iter()
+                .map(|(file, module)| hirsel_core_resolve::ModuleSource {
+                    file: directory.join(file),
+                    modules: module.split('.').map(str::to_owned).collect(),
+                    signatures: false,
+                    captured: None,
+                    foreign: None,
+                })
+                .collect(),
+            dependencies: dependencies.into_iter().map(crate::package).collect(),
+            toolchain: true,
+        });
+    }
+}
+
 #[test]
 #[ignore = "runs on the Linux link-kit executor"]
 fn ordinary_linux_place_static_pie() {
@@ -301,30 +328,7 @@ fn ordinary_linux_place_static_pie() {
     }"#;
     let mut request =
         crate::CheckRequest::libraries(&root.join("core"), &dir.join("store")).unwrap();
-    for (name, dependencies) in [
-        ("store", vec!["core", "std"]),
-        ("runner", vec!["core", "std", "store"]),
-    ] {
-        let directory = root.join("core/programs").join(name);
-        let hirsel_config_schema::pkg_v1::Package { sources, .. } =
-            hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
-        request.inputs.packages.push(crate::PackageManifest {
-            namespace: None,
-            package: crate::package(name),
-            sources: sources
-                .into_iter()
-                .map(|(file, module)| hirsel_core_resolve::ModuleSource {
-                    file: directory.join(file),
-                    modules: module.split('.').map(str::to_owned).collect(),
-                    signatures: false,
-                    captured: None,
-                    foreign: None,
-                })
-                .collect(),
-            dependencies: dependencies.into_iter().map(crate::package).collect(),
-            toolchain: true,
-        });
-    }
+    add_runner(&mut request, &root.join("core"));
     let mut app = hirsel_driver_fixtures::request_inputs(source, dir)
         .packages
         .remove(0);

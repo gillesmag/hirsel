@@ -31,7 +31,17 @@ fn audited_closures_match_traced_launch() {
     let linker = std::fs::read(kit.join("ld.lld")).unwrap();
     let installed = install_recipe(&kit, &linker, &llvm, target.triple(), prefix).unwrap();
     let (tools, recipe) =
-        installed_toolchain(&prefix.join(installed), target.triple(), &runtime).unwrap();
+        installed_toolchain(&prefix.join(&installed), target.triple(), &runtime).unwrap();
+    match target {
+        Target::X86_64Linux => foreign_place(
+            &root.join("core"),
+            prefix,
+            &prefix.join(installed),
+            &runtime,
+        ),
+        Target::Aarch64Linux => {}
+        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
+    }
     let runtime_key = tools.runtime;
     for review in crate::foreign_archive::late_load::reviewed_pins(target.triple()) {
         let (archive, module, symbols, source) = match review {
@@ -179,4 +189,53 @@ fn audited_closures_match_traced_launch() {
             );
         }
     }
+}
+
+/// Compile the declared archive through checked Hirsel reachability and P3 admission.
+fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path) {
+    let source = libraries.join("programs/ffi_laws");
+    let app = dir.join("ffi_laws");
+    std::fs::create_dir(&app).unwrap();
+    for row in std::fs::read_dir(source).unwrap() {
+        let row = row.unwrap();
+        if row.file_name() != "main.hirsel" && row.path().is_file() {
+            std::fs::copy(row.path(), app.join(row.file_name())).unwrap();
+        }
+    }
+    std::fs::write(
+        app.join("main.hirsel"),
+        r#"pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
+    if runner.reader_bytes() == 0u64 { return Error(Exit(status: 1u8)) }
+    let _ = native.make(f)
+    Ok(())
+}"#,
+    )
+    .unwrap();
+    let app = hirsel_pkg::package_resolve::open_directory(&app, || Ok(None)).unwrap();
+    let mut app_package = app.package;
+    app_package.dependencies.push(crate::package("runner"));
+    let mut request = crate::CheckRequest::libraries(libraries, &dir.join("store")).unwrap();
+    add_runner(&mut request, libraries);
+    request.inputs.packages.push(app_package);
+    let entry = app.entry;
+    request.entry = Some(entry.clone());
+    request.manifest = app.manifest;
+    let product = crate::Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut crate::Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let mut options =
+        crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, dir);
+    options.link = Link::Installed(installed.to_owned());
+    options.runtime = runtime.to_owned();
+    options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
+    options
+        .foreign_grants
+        .insert("hirsel.ai/ffi_laws@1/laws/Laws".into());
+    let built = product.build(&entry, &options).unwrap();
+    check_elf(&built.executable, elf::EM_X86_64);
+    check_place(&built.executable, built.revision);
+    let run = Command::new(&built.executable).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stderr, b"freed 1\n");
 }

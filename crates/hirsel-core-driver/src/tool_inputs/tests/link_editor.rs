@@ -1,5 +1,6 @@
 //! One multicall executable, selected through each native link route.
 use super::*;
+use hirsel_core_layout::Arch;
 use object::{Object as _, ObjectKind};
 use std::os::unix::fs::symlink;
 

@@ -12,6 +12,20 @@ NATIVE_RUNTIME_FIXTURES = {
 
 
 def core_gates(out, call, Raw, fixture_deps):
+    out.append("\n" + call(
+        "hirsel_binary", name="foreign-kit-key", bin_name="foreign-kit-key", crate="foreign_kit",
+        crate_root="core/tools/foreign_kit.rs",
+        srcs=["core/tools/foreign_kit.rs", "crates/hirsel-core-driver/src/tool_inputs/kit_identity.rs"],
+        features=[], deps=["//:hirsel-core-ids", "//:hirsel-core-layout", "//:hirsel-native-link",
+                           "//third-party:serde", "//third-party:serde_json"],
+        manifest_dir=".", package_name="foreign-kit-key", version="0.0.0", edition="2024",
+    ))
+    out.append("\n" + call(
+        "genrule", name="foreign-x86-closure", out="closure.sha256", remote=True,
+        cmd='"$(exe :foreign-kit-key)" "$(location //tools/buck2/native-toolchain:kit)" '
+            '"$(location :hirsel-core-rt-archives[x86_64])" "$OUT"',
+    ))
+
     lsp = "crates/hirsel-cli/src/lsp"
     out.append("\n" + call(
         "hirsel_binary", name="edit-latency", bin_name="edit-latency", crate="edit_latency",

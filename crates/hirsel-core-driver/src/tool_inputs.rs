@@ -5,7 +5,7 @@
 use crate::Store;
 use crate::native::Link;
 use hirsel_core_ids::ContentHash;
-use hirsel_core_layout::{Arch, ObjectFormat, Os, Target};
+use hirsel_core_layout::{ObjectFormat, Os, Target};
 use hirsel_host_tools::find_program;
 use serde::Serialize;
 use std::ffi::OsStr;
@@ -17,11 +17,13 @@ use std::process::{Command, Stdio};
 mod archive_tools;
 mod capture;
 mod install_recipe;
+mod kit_identity;
 pub(crate) use archive_tools::{tool_digest, tool_dir};
 pub(crate) use capture::LinkEditor;
 pub(crate) use install_recipe::install_recipe;
 use install_recipe::installed_toolchain;
-pub(crate) const INPUT_MARKER: &str = "__HIRSEL_LINK_INPUTS__";
+use kit_identity::INSTALLED_RECIPE_SCHEMA;
+pub(crate) use kit_identity::{INPUT_MARKER, INSTALLED_LINKER, link_closure, runtime_identity};
 const LINK_RECIPE_SCHEMA: u32 = 9;
 const TOOLCHAIN_SCHEMA: u32 = 2;
 #[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -260,10 +262,6 @@ struct InstalledRecipe {
     args: Vec<String>,
     archive_tools: std::collections::BTreeMap<String, ContentHash>,
 }
-const INSTALLED_RECIPE_SCHEMA: u32 = 4;
-/// The link editor's place in an installation.
-pub(crate) const INSTALLED_LINKER: &str = "bin/ld.lld";
-
 /// A missing file or operand in the installed native link kit.
 #[derive(Debug)]
 pub struct MissingInstalledLinkInput(pub String);
@@ -317,12 +315,6 @@ pub(crate) struct Toolchain {
     /// takes none) and the compiler's own output reads
     /// ([`COMPILER_VARIABLES`]), and nothing else of the environment.
     pub(crate) environment: ContentHash,
-}
-
-/// The identity native objects are keyed by for a runtime archive whose bytes
-/// hash to `content`: objects are emitted against its ABI.
-pub(crate) fn runtime_identity(content: ContentHash) -> ContentHash {
-    ContentHash::of_parts("hirsel.core-runtime.v2", [content.0.as_slice()])
 }
 
 /// One cached record of every toolchain input. Stat signatures avoid

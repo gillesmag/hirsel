@@ -127,7 +127,11 @@ of one takes one step, as a core function's call does, whatever the native code 
 On a Linux Place subject to P3, each selected native archive needs a launcher-trusted
 closure audit bound to its target, SHA-256, the native archive set and the resolved link
 closure. The closure digest hashes the selected link recipe identity and runtime identity
-as two parts under `hirsel.foreign-link-closure.v1`. The audit records direct loads, transitive
+as two parts under `hirsel.foreign-link-closure.v1`. The toolchain build derives the
+trusted digest from its shipped runtime bytes, linker, static link arguments and resolved
+input files. Selection compares the actual operands and runtime against that digest.
+The landing check traces each reviewed native closure and builds and runs a Foreign
+Runner Place with the shipped inputs. The audit records direct loads, transitive
 and indirect loader calls, and executable allocation. A recorded requirement for any
 of these refuses admission. A pin without a qualified closure audit also refuses
 admission, including reuse of a stored assembly. The package cannot vouch for its own

@@ -25,9 +25,11 @@ mod macho_stub;
 
 pub use macho::arm64_slice;
 
+pub const ELF_EDITOR: &str = "ld.lld";
+
 pub fn editor_name(format: ObjectFormat) -> &'static str {
     match format {
-        ObjectFormat::Elf => "ld.lld",
+        ObjectFormat::Elf => ELF_EDITOR,
         ObjectFormat::MachO => "ld64.lld",
     }
 }
