@@ -608,6 +608,24 @@ verified replay specified in [registry §5](registry.md#5-client-selection-and-t
 
 ### Preparing an archive for guest compilation
 
+A package may declare a guest archive module in its manifest. For example,
+`guest_archives: Some([("template", "guest")])` names the module `template`
+and selects the package bound by dependency alias `guest`. The head must have
+a scoped package name. The module name must be unique, and its logical source
+path `template.hirsel` must be free. The package resolver produces
+`template.archive() -> Bytes` from the head and its pinned transitive libraries.
+Toolchain imports resolve at the guest compiler as in §7. The generated module
+is package content and travels with the enclosing library or executable. Its source is
+`pub fn archive() -> Bytes { b"…" }` followed by LF, with each archive byte
+spelled as a lowercase four-character hex escape. Its archive uses §7 with
+dictionary-free, checksum-free Zstandard frames, a four-byte content size,
+a 128 KiB window and consecutive 128 KiB raw blocks (the final block contains
+the remainder). This produces the same module from every verified encoding
+of the dependency closure.
+Dev watches the ordinary workspace dependency inputs and rebuilds the archive
+when the content root changes. A package may supply these bytes as
+`compiler.ModuleClosure.archive`.
+
 `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` verifies
 the package archive under §7 and atomically publishes those exact bytes to `FILE`.
 The command reads a local regular file. It uses no package store, workspace lock

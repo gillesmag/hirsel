@@ -146,7 +146,7 @@ pub fn pack_listed(
         Ok(libraries)
     };
     let (_, archive) = pack_members(
-        &members,
+        members,
         store,
         &selections,
         &graph.manifest_path(&root_dir),

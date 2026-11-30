@@ -80,13 +80,46 @@ impl PackageArchive {
     }
 
     pub fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
+        let mut encoder = frame_encoder()?;
+        Self::encode_frames(head, entries, |bytes, frame| {
+            frame.reserve(zstd_safe::compress_bound(bytes.len()));
+            encoder
+                .compress2(frame, bytes)
+                .map_err(zstd_safe::get_error_name)?;
+            Ok(())
+        })
+    }
+
+    /// Embedded archives enter their parent's source identity. RFC 8878 raw blocks
+    /// have a fixed representation independent of compressor versions and settings.
+    pub(crate) fn embedded_bytes(&self) -> Result<Vec<u8>, String> {
+        Self::encode_frames(self.head, &self.entries, |bytes, frame| {
+            const BLOCK: usize = 128 << 10;
+            // Four-byte content size and a 128 KiB window, no checksum or dictionary.
+            frame.extend_from_slice(&[0x28, 0xb5, 0x2f, 0xfd, 0x80, 0x38]);
+            frame.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            let mut blocks = bytes.chunks(BLOCK).peekable();
+            while let Some(block) = blocks.next() {
+                let last = u32::from(blocks.peek().is_none());
+                let header = ((block.len() as u32) << 3) | last;
+                frame.extend_from_slice(&header.to_le_bytes()[..3]);
+                frame.extend_from_slice(block);
+            }
+            Ok(())
+        })
+    }
+
+    fn encode_frames(
+        head: Root,
+        entries: &BTreeMap<Root, Library>,
+        mut encode: impl FnMut(&[u8], &mut Vec<u8>) -> Result<(), String>,
+    ) -> Result<Vec<u8>, String> {
         if entries.len() > PACKAGE_LIMIT {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
         let mut out = Writer::new(ARCHIVE_LIMIT);
         check_library_closure(head, entries)?;
         write_header(key(head), entries.len(), |bytes| out.raw(bytes));
-        let mut encoder = frame_encoder()?;
         let mut compressed = Vec::new();
         let mut total = 0;
         for (root, library) in entries {
@@ -96,10 +129,7 @@ impl PackageArchive {
                 return Err("entries inflate past 512 MiB".into());
             }
             compressed.clear();
-            compressed.reserve(zstd_safe::compress_bound(bytes.len()));
-            encoder
-                .compress2(&mut compressed, bytes)
-                .map_err(zstd_safe::get_error_name)?;
+            encode(bytes, &mut compressed)?;
             key(*root).write(|bytes| out.raw(bytes));
             out.frame(&compressed);
             if out.exceeded {

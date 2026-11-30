@@ -143,6 +143,7 @@ pub struct Package {
     pub dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
     pub compute_exports: Vec<DefPath>,
+    pub guest_archives: BTreeMap<String, String>,
     pub exports: BTreeMap<String, hirsel_core_resolve::ProgramExport>,
     pub tests: Option<cfg::Tests>,
     /// `[program]`'s run configuration, when it declares any of its keys.
@@ -377,6 +378,36 @@ impl Manifest {
                 .keys()
                 .map(|p| (p.as_str(), "tests.sources".to_owned())),
         );
+        let mut guest_archives = BTreeMap::new();
+        for (module, alias) in package.guest_archives.unwrap_or_default() {
+            if !names::identifier(&module)
+                || module_path(&module).is_none_or(|path| path.len() != 1)
+                || !dependencies.contains_key(&alias)
+            {
+                return Err(format!(
+                    "guest_archives: expected a module identifier and a declared dependency, found {module:?}, {alias:?}"
+                ));
+            }
+            if sources
+                .values()
+                .chain(test_sources.values())
+                .any(|path| path.first() == Some(&module))
+                || guest_archives.insert(module.clone(), alias).is_some()
+            {
+                return Err(format!(
+                    "guest_archives: module {module:?} is already declared"
+                ));
+            }
+        }
+        let guest_paths: Vec<_> = guest_archives
+            .keys()
+            .map(|module| format!("{module}.hirsel"))
+            .collect();
+        listed.extend(
+            guest_paths
+                .iter()
+                .map(|path| (path.as_str(), "guest_archives".to_owned())),
+        );
         let foreign_modules: BTreeMap<_, _> =
             package.foreign.unwrap_or_default().into_iter().collect();
         for (name, module) in &foreign_modules {
@@ -468,6 +499,7 @@ impl Manifest {
             dependencies,
             entry,
             compute_exports,
+            guest_archives,
             tests,
             program: program.filter(|p| p.grants.is_some()),
             launch,

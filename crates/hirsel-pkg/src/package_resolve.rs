@@ -7,6 +7,10 @@ use bytes::Bytes;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
+mod archive;
+mod guest_archives;
+use archive::{archive_entries, assemble};
+
 type Failure = Box<dyn std::error::Error>;
 type Declarations = BTreeMap<Root, (Id, SourceLocation)>;
 pub type Members = BTreeMap<Id, Member>;
@@ -753,67 +757,11 @@ fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root
     Ok(encoded[id].0)
 }
 
-/// The archive `hirsel pack` writes for member `id`: its content and every package it
-/// reaches, decoded again so the decoder checks the packer.
-fn assemble(
-    published: &BTreeMap<Id, Root>,
-    members: &Members,
-    encoded: &mut Encoded,
-    libraries: &Libraries,
-    id: &Id,
-) -> Result<(Bytes, PackageArchive), String> {
-    let head = member_root(members, encoded, id)?;
-    let member_content: BTreeMap<_, _> = encoded
-        .values()
-        .map(|(root, library)| (*root, library))
-        .collect();
-    let mut pending = VecDeque::from([head]);
-    let mut reached = BTreeMap::new();
-    while let Some(root) = pending.pop_front() {
-        if reached.contains_key(&root) {
-            continue;
-        }
-        let content = member_content
-            .get(&root)
-            .copied()
-            .or_else(|| libraries.get(&root))
-            .ok_or_else(|| format!("pack input lacks {root}"))?;
-        for (id, recorded) in content.content.edges() {
-            if let Some(recorded) = recorded {
-                if let Some(effective) = published.get(&id)
-                    && *effective != recorded
-                {
-                    return Err(pack_displaced(
-                        &content.content.id,
-                        &id,
-                        recorded,
-                        *effective,
-                    ));
-                }
-                pending.push_back(recorded);
-            }
-        }
-        reached.insert(
-            root,
-            Library {
-                content: content.content.clone(),
-                encoded: content.encoded.clone(),
-            },
-        );
-    }
-    let bytes = Bytes::from(PackageArchive::encode(head, &reached)?);
-    // A toolchain package's manifest may carry its bare name (section 2), so its pack
-    // decodes as the toolchain's archives do.
-    let toolchain = crate::package_manifest::name::identifier(&id.name);
-    let decoded = PackageArchive::decode_as(bytes.clone(), toolchain)?;
-    Ok((bytes, decoded))
-}
-
 /// Packs member `id` of a member graph read from a commit (GIT-2 steps 5 and 6): acquires
 /// what it reaches through `fetch`, checks the graph as resolution does, and returns the
 /// archive bytes and the decoded bundle, verified by the caller.
 pub fn pack_members(
-    members: &Members,
+    mut members: Members,
     store: &PackageStore,
     selections: &Selections,
     manifest: &Path,
@@ -821,14 +769,27 @@ pub fn pack_members(
     id: &Id,
 ) -> Result<(Bytes, PackageArchive), Failure> {
     let graph = Graph {
-        members,
+        members: &members,
         selections,
         manifest,
     };
     let (libraries, _) = acquire(&graph, store, false, BTreeMap::new(), fetch)?;
     let mut encoded = BTreeMap::new();
+    let pins = guest_archives::expand(&mut members, selections, &libraries, &mut encoded)?;
+    let graph = Graph {
+        members: &members,
+        selections,
+        manifest,
+    };
     let (_, published) = settle(&graph, &libraries, &mut encoded, None)?;
-    Ok(assemble(&published, members, &mut encoded, &libraries, id)?)
+    guest_archives::check(pins, &published)?;
+    Ok(assemble(
+        &published,
+        &members,
+        &mut encoded,
+        &libraries,
+        id,
+    )?)
 }
 
 impl Resolution {
@@ -900,7 +861,19 @@ impl Resolution {
             acquire(&graph, &store, frozen, cached, &mut fetch)?
         };
         let mut encoded = BTreeMap::new();
+        let pins = guest_archives::expand(
+            &mut workspace.members,
+            &workspace.selections,
+            &libraries,
+            &mut encoded,
+        )?;
+        let graph = Graph {
+            manifest: &manifest,
+            members: &workspace.members,
+            selections: &workspace.selections,
+        };
         let (toolchain, published) = settle(&graph, &libraries, &mut encoded, packing)?;
+        guest_archives::check(pins, &published)?;
         for identity in inputs {
             workspace.record_input(identity);
         }

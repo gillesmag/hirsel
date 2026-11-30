@@ -242,8 +242,7 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
 **Guest compilation.** `compiler.compile_module(c, closure, abi, source)` takes
 a Compiler grant, a `compiler.ModuleClosure`, a checker-produced
 `compiler.ExportAbi[F]` from `compiler.export_abi()`, and UTF-8 source.
-The caller supplies the bytes produced by
-[`hirsel prepare-closure`](packages.md#preparing-an-archive-for-guest-compilation)
+The caller supplies a [declared guest archive or a verified archive file](packages.md#preparing-an-archive-for-guest-compilation)
 as `ModuleClosure.archive`. The caller chooses the relative source path, full export
 definition path in the archive head, source ceiling and Compiler grant. The
 archive carries every member of the verified closure. The worker verifies the

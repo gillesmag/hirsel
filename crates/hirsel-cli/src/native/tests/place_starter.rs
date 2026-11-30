@@ -92,6 +92,19 @@ fn nested_exec_dies_with_its_caller() {
 }
 
 #[test]
+fn dev_compiles_guest_after_dependency_edit() {
+    let law = PackageLaw::new();
+    let hirsel = installed(&law);
+    law.write("dev_guest.py", include_str!("../../testdata/dev_guest.py"));
+    checked(
+        Command::new("python3")
+            .arg(law.path("dev_guest.py"))
+            .arg(hirsel)
+            .current_dir(law.dir.path()),
+    );
+}
+
+#[test]
 fn workspace_serves_edits_and_restarts() {
     let law = PackageLaw::new();
     let hirsel = installed(&law);
