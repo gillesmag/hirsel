@@ -172,8 +172,9 @@ def update_checkout(commit):
 def builder_image():
     """The pinned release image plus what the bundle build needs: bubblewrap for the
     fresh-machine check and the pinned Rust toolchain for `cargo metadata`."""
-    workflow = (CHECKOUT / ".github/workflows/release.yml").read_text()
-    (base,) = re.findall(r"^  IMAGE: (quay\.io/pypa/manylinux_2_28_x86_64@sha256:[0-9a-f]{64})$", workflow, re.M)
+    # The release build's floor image (product.py LINUX_IMAGES).
+    product = (CHECKOUT / "tools/toolchain-dist/product.py").read_text()
+    (base,) = re.findall(rf"^    '{HOST}': '(quay\.io/pypa/manylinux_2_28_x86_64@sha256:[0-9a-f]{{64}})',$", product, re.M)
     (channel,) = re.findall(r'^channel = "([0-9.]+)"$', (CHECKOUT / "rust-toolchain.toml").read_text(), re.M)
     recipe = "\n".join([
         f"FROM {base}",
