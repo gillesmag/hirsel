@@ -249,15 +249,6 @@ StringMap<std::string> asm_lines(const Module &m) {
     return lines;
 }
 
-// A constant a separate library lent with its bodies (`lent_bodies`):
-// `linkonce_odr` hidden under the name the library's parts define it by. Like
-// a local constant, each part that reaches it carries its own copy, and the
-// link keeps one, so its address stays one address.
-bool lent_constant(const GlobalVariable &g) {
-    return g.hasInitializer() && g.isConstant() && g.hasLinkOnceODRLinkage() && g.hasHiddenVisibility() &&
-           !g.isThreadLocal() && !g.hasSection() && !g.hasComdat();
-}
-
 // A constant every object that carries it may define, of which the link keeps
 // one (`weak`, `weak_odr`, `linkonce`, `linkonce_odr`): a lent constant, a
 // descriptor, or a placeholder (`weak`) that another object defines over.
@@ -267,6 +258,13 @@ bool lent_constant(const GlobalVariable &g) {
 bool shared_constant(const GlobalVariable &g) {
     return g.hasInitializer() && g.isConstant() && g.isWeakForLinker() && !g.hasCommonLinkage() &&
            !g.isThreadLocal() && !g.hasSection() && !g.hasComdat();
+}
+
+// A tail can fold a load from a hidden ODR constant. The release std lends
+// these as linkonce_odr, and shared cleanup emits them as weak_odr.
+bool tail_constant(const GlobalVariable &g) {
+    return shared_constant(g) && g.hasHiddenVisibility() &&
+           (g.hasLinkOnceODRLinkage() || g.hasWeakODRLinkage());
 }
 
 // Whether a part that reaches `g` carries its initializer whatever it is for:
@@ -638,9 +636,8 @@ std::string machine_text(const TargetMachine &tm) {
 // writable or thread-local data, unwinding personalities, named metadata
 // that reaches the object) is not a part's, so such a module is generated
 // and keyed whole. With `shared`, a part carries each shared constant it
-// reaches (`shared_constant`), as code generation does; without, only a lent
-// one: a tail's part defines every constant `linkonce_odr`, and a library's
-// lent bodies do too (`lent_bodies`), which would fold a placeholder.
+// reaches (`shared_constant`), as code generation does. Tail inputs carry
+// only local and hidden ODR constants, excluding plain weak placeholders.
 std::string unsplittable_content(const Module &m, bool shared);
 std::string unsplittable(const Module &m, bool shared) {
     // The cut reads x86-64 ELF and arm64 Mach-O objects (`split_native_object`).
@@ -661,7 +658,7 @@ std::string unsplittable_content(const Module &m, bool shared) {
         if (g.isDeclaration()) continue;
         // A part copies each constant it reaches as its own weak definition,
         // so a constant must be local, or one the link keeps one copy of.
-        if (shared ? shared_constant(g) : lent_constant(g)) continue;
+        if (shared ? shared_constant(g) : tail_constant(g)) continue;
         if (!g.isConstant() || !g.hasLocalLinkage() || g.isThreadLocal() || g.hasSection() ||
             g.hasComdat())
             return "data " + g.getName().str();
