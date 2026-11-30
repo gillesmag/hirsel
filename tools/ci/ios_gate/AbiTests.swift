@@ -1,9 +1,15 @@
+import Dispatch
 import Foundation
 import HirselCore
 import os
 import SimGateCore
 @testable import SimGate
 import XCTest
+
+private func pipeHello() throws -> Data {
+    try FrameCodec.encode(.hello(fixtureCredential, [],
+        WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0)))
+}
 
 private struct PipeHandle: @unchecked Sendable {
     let raw: hirsel_session
@@ -46,8 +52,7 @@ private struct PipeHandle: @unchecked Sendable {
     }
 
     func stageWelcome() throws {
-        try send(FrameCodec.encode(.hello(fixtureCredential, [],
-            WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0))))
+        try send(pipeHello())
         _ = try ready(UInt32(HIRSEL_READY_RECV))
     }
 }
@@ -254,5 +259,66 @@ final class AbiTests: XCTestCase {
         XCTAssertEqual(Array(frame), expected)
         try runtime.stop()
         XCTAssertEqual(Array(frame), expected)
+    }
+
+    // 2.7.13: blocking receives must leave cooperative workers available and cancel
+    // without closing the connection to release the reader's ownership.
+    func testPipe13IdleReadersReleaseOnCancellation() throws {
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        let opened = expectation(description: "local pipe opens without a wire Hello")
+        var transport: LocalTransport? = try LocalTransport(runtime.handle, opened: { _ in
+            opened.fulfill()
+        }, failed: { _ in })
+        weak var owner = transport
+        transport?.start()
+        wait(for: [opened], timeout: 5)
+
+        let welcomed = expectation(description: "read Welcome before testing an idle reader")
+        let established = OSAllocatedUnfairLock(initialState: false)
+        do {
+            let connection = try XCTUnwrap(transport)
+            let hello = try pipeHello()
+            Task.detached {
+                defer { welcomed.fulfill() }
+                try await connection.send(hello)
+                let bytes = try await connection.receive(limit: 131_072)
+                if case .welcome = try FrameCodec.decode(bytes) {
+                    established.withLock { $0 = true }
+                }
+            }
+        }
+        wait(for: [welcomed], timeout: 5)
+        guard established.withLock({ $0 }) else { throw GateFailure("transport failed to read Welcome") }
+
+        let count = ProcessInfo.processInfo.activeProcessorCount + 1
+        let entering = expectation(description: "cooperative tasks reach receive")
+        entering.expectedFulfillmentCount = count
+        let tasks = try (0..<count).map { _ in
+            let transport = try XCTUnwrap(transport)
+            return Task.detached {
+                entering.fulfill()
+                _ = try? await transport.receive(limit: 131_072)
+            }
+        }
+        wait(for: [entering], timeout: 5)
+        let ran = expectation(description: "another cooperative task runs with the reader idle")
+        Task.detached { ran.fulfill() }
+        wait(for: [ran], timeout: 5)
+
+        let settled = DispatchSemaphore(value: 0)
+        Task.detached {
+            for task in tasks { await task.value }
+            settled.signal()
+        }
+        for task in tasks { task.cancel() }
+        let completed = settled.wait(timeout: .now() + 5)
+        XCTAssertEqual(completed, .success, "cancelling tasks did not release idle receives")
+        if completed != .success {
+            transport?.close()
+            XCTAssertEqual(settled.wait(timeout: .now() + 5), .success)
+        }
+        transport = nil
+        XCTAssertNil(owner, "the receive worker retained the transport after cancellation")
     }
 }

@@ -68,7 +68,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
 | 10. Suspension | Suspend the process with a staged frame and parked waiter, then verify delivery and monotonic timeout behavior after resume. | Pending |
 | 11. Buffer lifetime | Caller-owned bytes remain readable after hangup and stop. | `testPipe11CopiedBufferOutlivesHangupAndStop` |
 | 12. Symbol inventory | Each archive has exactly the public v2 operations and anchor verified above. | `link.py` |
-| 13. Swift transport | Idle receives leave Swift cooperative workers available. Cancelling an awaiting task releases its reader. | Pending |
+| 13. Swift transport | Idle receives leave Swift cooperative workers available. Cancelling an awaiting task releases its reader. | `testPipe13IdleReadersReleaseOnCancellation` |
 
 The workflow publishes the Apple tool output, host OS and SDK builds, and
 XCTest results with counts and names in `ios-simulator-gate-test-results`.
