@@ -342,7 +342,10 @@ lane count (SEM-11) stay integer literals.
 it plain, and `n = 0` changes neither. `[a, b, c]` builds one from its elements, evaluated
 left to right: with an expected `Inline[T, n]` it has exactly `n` elements, each checked
 against `T`, and without one every element synthesises the same `T`; `[]` needs an expected
-type. `[x; n]` evaluates `x` exactly once, even when `n` is 0, and needs a plain `x`. Either
+type. Both forms build an `Inline` and nothing else, and no literal builds a `List`: one
+checked against an expected `List[T]` is refused by LANG-11 at the literal, and that refusal,
+like every other between the two forms, says how the expected form is written. `[x; n]`
+evaluates `x` exactly once, even when `n` is 0, and needs a plain `x`. Either
 form may be a constant ([LANG-20](language.md#lang-20-constants)). A construction
 interrupted by a failure cleans its completed elements in reverse. `a[i]` is a place, read
 through a view and assigned or replaced like a field, never moved out of (OWN-14); it fails

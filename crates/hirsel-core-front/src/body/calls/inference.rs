@@ -297,11 +297,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         if expected_params.iter().any(|&(_, ty)| has_hole(&self.t, ty)) {
             if !self.defer_for_call_context() {
-                self.refuse(
-                    "LANG-11",
-                    first,
-                    "the expected callable still has an open parameter type",
+                let shown = self.shown(ty);
+                let message = format!(
+                    "the expected callable `{shown}` still has an open parameter type: write the closure's parameter types"
                 );
+                self.refuse("LANG-11", first, message);
             }
             return Err(());
         }

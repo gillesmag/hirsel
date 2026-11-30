@@ -1,0 +1,45 @@
+type Row { xs: List[u8] }
+fn total(xs: List[u64]) -> u64 { list.len(xs) }
+fn count[T](xs: List[T]) -> u64 { list.len(xs) }
+fn made() -> List[u8] { list.new() }
+fn alpha() { let xs: List[u64] = [1, 2] }
+fn argument() -> u64 { total([1u64, 2u64]) }
+fn open_argument() -> u64 { count([1u64, 2u64]) }
+fn tail() -> List[u64] { [1u64] }
+fn field() -> Row { Row(xs: [1, 2]) }
+fn repeated() { let zeros: Bytes = [0u8; 4] }
+fn empty() { let none: List[u64] = [] }
+fn named() { let pair = [1u64, 2u64]; let xs: List[u64] = pair }
+fn reverse() { let pair: Inline[u8, 2] = made() }
+
+// SEM-9, LANG-11. `[..]` and `[x; n]` build an `Inline` and no literal builds a `List`.
+// Wherever one form meets an expectation of the other, the refusal says how the
+// expected form is written: at a binding, an argument (fixed or open parameter), a
+// tail, a field, a repeat, an empty literal, a named value, and the reverse.
+// expect: refuse LANG-11 at 5:34
+// expect: message LANG-11 at 5:34 | expected `core@1/core/List[u64]`, found `Inline`: `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 5:34 | Inline | core@1/core/List[u64]
+// expect: refuse LANG-11 at 6:30
+// expect: message LANG-11 at 6:30 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 6:30 | Inline | core@1/core/List[u64]
+// expect: refuse LANG-11 at 7:35
+// expect: message LANG-11 at 7:35 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 7:35 | Inline[u64, 2] | core@1/core/List[_]
+// expect: refuse LANG-11 at 8:26
+// expect: message LANG-11 at 8:26 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 8:26 | Inline | core@1/core/List[u64]
+// expect: refuse LANG-11 at 9:29
+// expect: message LANG-11 at 9:29 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 9:29 | Inline | core@1/core/List[u8]
+// expect: refuse LANG-11 at 10:36
+// expect: message LANG-11 at 10:36 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 10:36 | Inline | core@1/core/List[u8]
+// expect: refuse LANG-11 at 11:36
+// expect: message LANG-11 at 11:36 | `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 11:36 | Inline | core@1/core/List[u64]
+// expect: refuse LANG-11 at 12:59
+// expect: message LANG-11 at 12:59 | expected `core@1/core/List[u64]`, found `Inline[u64, 2]`: `[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`
+// expect: compared LANG-11 at 12:59 | Inline[u64, 2] | core@1/core/List[u64]
+// expect: refuse LANG-11 at 13:42
+// expect: message LANG-11 at 13:42 | expected `Inline[u8, 2]`, found `core@1/core/List[u8]`: an `Inline` is written `[a, b]` or `[x; n]`
+// expect: compared LANG-11 at 13:42 | core@1/core/List[u8] | Inline[u8, 2]

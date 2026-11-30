@@ -3,6 +3,7 @@
 // expect: accept
 // expect: run bound_closure() = 3
 // expect: run explicit_modes() = 8
+// expect: run take_mode() = 4
 // expect: run from_earlier_argument() = 8
 // expect: run from_result() = 0
 // expect: run open_result(true) = 8
@@ -23,6 +24,16 @@ fn explicit_modes() -> u64 {
     }
     let mut value = 3u64
     add(mut value, bytes 5)
+}
+
+fn consume(take s: String, callback: fn(take String) -> u64) -> u64 {
+    callback(take s)
+}
+
+fn take_mode() -> u64 {
+    consume("text", fn(take s) {
+        string.byte_len(s)
+    })
 }
 
 fn after[T](value: T, callback: fn(T) -> u64) -> u64 {

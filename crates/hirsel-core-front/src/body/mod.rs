@@ -78,6 +78,7 @@ mod prefetch;
 mod row_closures;
 pub(crate) use row_closures::RowClosures;
 mod scalar_abi;
+mod sequence_forms;
 mod simd;
 mod slots;
 mod spans;
@@ -1520,13 +1521,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let count = |k| crate::decls::counted(k, "argument");
         self.refuse_compared_at("LANG-11", span, count(written), count(want), message);
     }
-    /// LANG-11 for an argument that determines a type parameter differently from an
-    /// earlier argument: the argument's type against the parameter type as the earlier
-    /// arguments determined it.
-    fn refuse_twice(&mut self, e: NodeId, found: TyId, before: TyId, message: &str) {
-        let (found, before) = (self.shown(found), self.shown(before));
-        self.refuse_compared("LANG-11", e, found, before, message);
-    }
     /// LANG-12 for a type written with the wrong number of type arguments.
     fn refuse_type_arguments(&mut self, n: NodeId, written: usize, want: usize, message: &str) {
         let count = |k| crate::decls::counted(k, "type argument");
@@ -1718,7 +1712,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             && !mentions_error(&self.t, w.ty)
         {
             let (a, b) = (self.shown(w.ty), self.shown(t));
-            let message = format!("expected `{a}`, found `{b}`");
+            let message = self.spelled(format!("expected `{a}`, found `{b}`"), t, w.ty);
             let previous = self.diagnostic_callee;
             if self.kind(n) == NodeKind::Call
                 && let Some(callee) = self.named_callee(self.kids(n)[0])
@@ -2761,7 +2755,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.halt();
                 (ERROR, None)
             }
-            NodeKind::Array | NodeKind::RepeatArray => self.array(n, want),
+            NodeKind::Array | NodeKind::RepeatArray => self.inline_literal(n, want),
             NodeKind::Tuple => self.tuple(n, want),
             NodeKind::Index | NodeKind::Projection => self.place_value(n, want),
             NodeKind::Try => self.try_(n, want),

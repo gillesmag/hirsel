@@ -43,3 +43,4 @@ fn top_level(x) -> u64 {
 }
 // expect: refuse LANG-5 at 41:15
 // expect: compared LANG-5 at 41:15 | ) | :
+// expect: message LANG-11 at 28:27 | the expected callable `fn(_, u64) -> _` still has an open parameter type: write the closure's parameter types
