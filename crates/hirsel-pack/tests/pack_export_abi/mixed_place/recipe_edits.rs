@@ -13,13 +13,18 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 
 fn reads(log: &str) -> BTreeMap<String, usize> {
-    let work = records(log, "hirsel-build-work ")
-        .into_iter()
-        .find(|r| r["module_objects_read"].is_array())
-        .expect("object reader trace");
+    let data = records(log, "hirsel-build-work ");
     let mut counts = BTreeMap::new();
-    for hash in work["module_objects_read"].as_array().unwrap() {
-        *counts.entry(hash.as_str().unwrap().to_owned()).or_default() += 1;
+    for (field, prefix) in [
+        ("module_objects_read", "elf"),
+        ("code_objects_read", "code"),
+    ] {
+        let hashes = data.iter().find_map(|r| r[field].as_array()).expect(field);
+        for hash in hashes {
+            *counts
+                .entry(format!("{prefix}/{}", hash.as_str().unwrap()))
+                .or_default() += 1;
+        }
     }
     counts
 }
@@ -217,7 +222,7 @@ fn run(sources: bool) {
             assert_eq!(
                 result,
                 Ok(if (1..=5).contains(&edit) {
-                    7 + edit as u64
+                    7 + edit as i64
                 } else {
                     7
                 })
@@ -241,7 +246,11 @@ fn run(sources: bool) {
             let changed: BTreeMap<_, _> = clean_reads
                 .iter()
                 .filter_map(|(h, count)| {
-                    let n = count.saturating_sub(previous.get(h).copied().unwrap_or(0));
+                    let n = if h.starts_with("code/") {
+                        usize::from(!previous.contains_key(h))
+                    } else {
+                        count.saturating_sub(previous.get(h).copied().unwrap_or(0))
+                    };
                     (n > 0).then(|| (h.clone(), n))
                 })
                 .collect();
@@ -258,6 +267,19 @@ fn run(sources: bool) {
                 changed.values().sum::<usize>(),
                 actual_reads.values().sum::<usize>()
             );
+            if changed != actual_reads {
+                let extra: Vec<_> = actual_reads
+                    .iter()
+                    .filter(|(h, n)| changed.get(*h) != Some(*n))
+                    .take(8)
+                    .collect();
+                let missing: Vec<_> = changed
+                    .iter()
+                    .filter(|(h, n)| actual_reads.get(*h) != Some(*n))
+                    .take(8)
+                    .collect();
+                eprintln!("read difference: extra {extra:?}, missing {missing:?}");
+            }
             leaves.push((elapsed, changed == actual_reads, emitted));
         }
         previous = clean_reads;

@@ -15,6 +15,7 @@ struct Product {
 /// inputs match. The linker resolves all symbols against the new selection.
 #[derive(Default)]
 pub struct PlaceLink {
+    pub(super) admission: crate::code_admission::DevFrames,
     units: BTreeMap<ContentHash, Product>,
     support: BTreeMap<ContentHash, Member>,
     cleanup_environment: Option<ContentHash>,

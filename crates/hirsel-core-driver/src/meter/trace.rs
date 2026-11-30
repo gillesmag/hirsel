@@ -43,6 +43,42 @@ thread_local! {
     static ACTIVE: RefCell<Option<Trace>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static CODE_READS: RefCell<Option<Vec<(u8, hirsel_core_ids::ContentHash)>>> = const { RefCell::new(None) };
+}
+
+pub struct CodeReads;
+
+pub fn code_reads() -> Option<CodeReads> {
+    enabled().then(|| {
+        CODE_READS.with_borrow_mut(|reads| *reads = Some(Vec::new()));
+        CodeReads
+    })
+}
+
+pub(crate) fn code_object(kind: u8, hash: hirsel_core_ids::ContentHash) {
+    CODE_READS.with_borrow_mut(|trace| {
+        if let Some(reads) = trace {
+            reads.push((kind, hash));
+        }
+    });
+}
+
+impl Drop for CodeReads {
+    fn drop(&mut self) {
+        if let Some(reads) = CODE_READS.with_borrow_mut(Option::take) {
+            let reads = reads
+                .into_iter()
+                .map(|(kind, hash)| format!("{kind}/{hash}"))
+                .collect::<Vec<_>>();
+            eprintln!(
+                "hirsel-build-work {}",
+                serde_json::json!({"code_objects_read": reads})
+            );
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Trace {
     pid: u32,

@@ -280,3 +280,20 @@ impl Drop for Reservation<'_> {
         }
     }
 }
+
+impl Reservation<'_> {
+    pub(super) fn read(
+        &self,
+        kind: ObjectKind,
+        object: &hirsel_core_ir::release_recipe::ObjectRef,
+        budget: &hirsel_core_ir::decode::Debit<'_>,
+    ) -> Result<Vec<u8>, AdmissionError> {
+        let file = self
+            .open(ObjectKey {
+                kind,
+                hash: object.hash,
+            })
+            .map_err(|error| super::object_error(object.hash, error))?;
+        super::read_verified(file, kind, object, budget)
+    }
+}

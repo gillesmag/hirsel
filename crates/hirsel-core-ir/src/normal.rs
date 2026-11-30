@@ -726,8 +726,8 @@ fn function_annex(
     )
 }
 
-/// Decode a body with canonical IDs and empty source and optimisation fields.
-/// Function 0 is the instance's root. The annex carries positions and hints.
+/// Canonical function 0 and its dependencies. The annex supplies source positions and hints.
+#[derive(Clone)]
 pub struct DecodedBody {
     pub module: Module,
     pub slots: Vec<Slot>,

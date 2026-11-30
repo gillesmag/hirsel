@@ -87,7 +87,13 @@ impl VerifiedRelease {
         for index in groups {
             let group = &self.groups[index];
             for (i, member) in group.members.iter().enumerate() {
-                let (code, mut body) = bodies.remove(&member.body).expect("admitted member");
+                let (code, body) = bodies.remove(&member.body).expect("admitted member");
+                let Body {
+                    core,
+                    annex,
+                    values,
+                } = body;
+                let mut body = Arc::unwrap_or_clone(core);
                 addresses.insert(
                     body.identity.clone(),
                     Group::member_address(self.recipe.groups[index].hash, i as u32),
@@ -103,7 +109,7 @@ impl VerifiedRelease {
                 }
                 let values = std::mem::take(&mut body.decoded.constant_slots)
                     .into_iter()
-                    .zip(body.values)
+                    .zip(values)
                     .collect();
                 units.insert(
                     body.identity,
@@ -111,7 +117,7 @@ impl VerifiedRelease {
                         code,
                         module: module(body.decoded),
                         values,
-                        annex: body.annex,
+                        annex: Arc::unwrap_or_clone(annex),
                         builtins,
                     },
                 );

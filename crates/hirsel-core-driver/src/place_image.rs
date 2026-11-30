@@ -16,11 +16,14 @@ impl Publication {
         store: &CodeStore,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
-        retained: Option<&mut PlaceLink>,
+        mut retained: Option<&mut PlaceLink>,
     ) -> Result<BuildProduct, NativeStop> {
         let root = self.root();
         drop(self);
-        let verified = admit_local(store, root, &local_admission_limits(), &NativeSemantics)?;
+        let verified = match retained.as_deref_mut().filter(|_| store.is_cache()) {
+            Some(link) => link.admission.admit(store, root)?,
+            None => admit_local(store, root, &local_admission_limits(), &NativeSemantics)?,
+        };
         verified.assemble_place_image(options, counters, retained)
     }
 }

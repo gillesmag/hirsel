@@ -139,6 +139,7 @@ impl Pack {
     /// Row `at`'s payload, `None` when its check fails.
     fn payload(&mut self, at: usize) -> io::Result<Option<Vec<u8>>> {
         let entry = self.entries[at];
+        crate::meter::trace::code_object(entry.kind, ContentHash(entry.hash));
         let mut bytes = vec![0; entry.len as usize];
         match self.file.read_exact_at(&mut bytes, entry.offset) {
             Ok(()) => {}
@@ -434,6 +435,7 @@ impl Packs {
     ) -> io::Result<Option<Vec<u8>>> {
         let key = (kind.code(), hash.0);
         if let Some(bytes) = self.pending.rows.get(&key) {
+            crate::meter::trace::code_object(kind.code(), hash);
             return Ok(Some(bytes.to_vec()));
         }
         let mut found = self.find(key)?;

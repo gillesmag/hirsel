@@ -2,6 +2,8 @@
 
 mod bundle;
 mod closure;
+mod dev_frames;
+pub(crate) use dev_frames::DevFrames;
 pub(crate) mod engine;
 pub use closure::read_stored_recipe;
 #[cfg(test)]
@@ -207,6 +209,7 @@ impl BackendSemantics for NativeSemantics {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct SlotContract {
     pub(crate) identity: Identity,
     pub(crate) signature: Option<ContentHash>,
@@ -235,30 +238,36 @@ impl SlotContract {
 }
 
 struct Body {
-    decoded: DecodedBody,
-    annex: Annex,
-    identity: Identity,
-    signature: ContentHash,
-    slots: Vec<SlotContract>,
+    core: std::sync::Arc<Core>,
+    annex: std::sync::Arc<Annex>,
     values: Vec<std::sync::Arc<hirsel_core_ir::StaticValue>>,
 }
 
-impl Body {
-    fn new(
-        mut decoded: DecodedBody,
-        annex: Annex,
-        budget: &Debit<'_>,
-    ) -> Result<Self, AdmissionError> {
+impl std::ops::Deref for Body {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        &self.core
+    }
+}
+
+#[derive(Clone)]
+struct Core {
+    decoded: DecodedBody,
+    identity: Identity,
+    signature: ContentHash,
+    slots: Vec<SlotContract>,
+}
+
+impl Core {
+    fn new(mut decoded: DecodedBody, budget: &Debit<'_>) -> Result<Self, AdmissionError> {
         let identity = decoded.identity(FuncId(0), budget)?;
         let signature = decoded.signature(FuncId(0), budget)?;
         let slots = SlotContract::read_all(&mut decoded, budget)?;
         Ok(Self {
             decoded,
-            annex,
             identity,
             signature,
             slots,
-            values: Vec::new(),
         })
     }
 }
@@ -327,14 +336,21 @@ impl VerifiedRelease {
 
     /// Bodies with their annexes in recipe order.
     pub fn bodies(&self) -> impl ExactSizeIterator<Item = (&DecodedBody, &Annex)> {
-        self.bodies.iter().map(|body| (&body.decoded, &body.annex))
+        self.bodies
+            .iter()
+            .map(|body| (&body.decoded, body.annex.as_ref()))
     }
 
     pub fn into_parts(self) -> VerifiedParts {
         let bodies = self
             .bodies
             .into_iter()
-            .map(|body| (body.decoded, body.annex))
+            .map(|body| {
+                (
+                    std::sync::Arc::unwrap_or_clone(body.core).decoded,
+                    std::sync::Arc::unwrap_or_clone(body.annex),
+                )
+            })
             .collect();
         (
             self.root,
@@ -420,7 +436,7 @@ fn admit_local_with_verifier(
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
     host: HostInstallation,
-    verify_core: VerifyCore,
+    verify_core: VerifyCore<'_>,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let budget = budget(limits, None);
     let held = budget.debit();
@@ -518,7 +534,7 @@ fn verify_release(
     listing: &Listing,
     budget: &Debit<'_>,
     semantics: &impl BackendSemantics,
-    verify_core: VerifyCore,
+    verify_core: VerifyCore<'_>,
     prepared: Option<&PreparedObjects>,
     mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<VerifiedRelease, AdmissionError> {
@@ -533,29 +549,18 @@ fn verify_release(
     };
     let mut closure = ExactClosure::new(listing.keys().copied().chain([root_key]));
     closure.require(root_key);
+    let mut frames = dev_frames::Frames::new(match &verify_core {
+        VerifyCore::Dev(prior) => Some(prior),
+        _ => None,
+    });
     let groups = decode_rows(&recipe.groups, budget, |object, budget| {
-        let raw = load(ObjectKind::Group, object, budget)?;
-        Ok(Group::decode(&raw, budget)?)
+        frames.group(object, budget, || load(ObjectKind::Group, object, budget))
     })?;
     let decode = crate::meter::trace::span("admission decode bodies and contracts");
     let row_memory = budget.scratch();
     let mut rows = std::collections::HashSet::new();
     let bodies = decode_rows(&recipe.bodies, budget, |pair, budget| {
-        let raw = load(ObjectKind::Body, &pair.body, budget)?;
-        let mut body = normal::decode(&raw, budget)?;
-        drop(raw);
-        for row in &mut body.module.types {
-            budget.check()?;
-            if let Some(shared) = rows.get(row) {
-                *row = std::sync::Arc::clone(shared);
-            } else {
-                charge_map::<hirsel_core_layout::Row, ()>(&row_memory, 1)?;
-                rows.insert(row.clone());
-            }
-        }
-        let raw = load(ObjectKind::Annex, &pair.annex, budget)?;
-        let annex = Annex::decode(&raw, &body.module, budget)?;
-        Body::new(body, annex, budget)
+        frames.body(pair, budget, &mut rows, &row_memory, &mut load)
     })?;
     drop((rows, row_memory, decode));
     let bindings = crate::meter::trace::span("admission check bindings");
@@ -568,15 +573,13 @@ fn verify_release(
         budget,
         &mut closure,
         match verify_core {
-            VerifyCore::Admission => prepared,
+            VerifyCore::Admission | VerifyCore::Dev(_) => prepared,
             #[cfg(test)]
             VerifyCore::Strict => None,
         },
     )?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
-        let raw = load(ObjectKind::Value, object, budget)?;
-        let (hash, value) = hirsel_core_ir::static_data::decode_value_object(&raw, budget)?;
-        Ok((hash, object.hash, value))
+        frames.value(object, budget, || load(ObjectKind::Value, object, budget))
     })?;
     let mut bodies = bodies;
     bind_constant_slots(&recipe, &groups, &mut bodies, values, budget, &mut closure)?;
@@ -588,11 +591,17 @@ fn verify_release(
     let core = crate::meter::trace::span("admission verify Core");
     for (row, body) in recipe.bodies.iter().zip(&bodies) {
         budget.check()?;
-        verify_core.check(row, &body.decoded, prepared, &budget.scratch())?;
+        if !body.decoded.constant_slots.is_empty() || !frames.verified_core(&row.body) {
+            verify_core.check(row, &body.decoded, prepared, &budget.scratch())?;
+        }
     }
     drop(core);
     let link_archives = closure::verify_archives(&recipe, budget, load)?;
     budget.check()?;
+    let next = frames.next;
+    if let VerifyCore::Dev(prior) = verify_core {
+        *prior = next;
+    }
     Ok(VerifiedRelease {
         root,
         recipe_bytes,
@@ -603,23 +612,6 @@ fn verify_release(
         place_groups: export_groups.place,
         link_archives,
     })
-}
-
-impl Reservation<'_> {
-    fn read(
-        &self,
-        kind: ObjectKind,
-        object: &ObjectRef,
-        budget: &Debit<'_>,
-    ) -> Result<Vec<u8>, AdmissionError> {
-        let file = self
-            .open(ObjectKey {
-                kind,
-                hash: object.hash,
-            })
-            .map_err(|error| object_error(object.hash, error))?;
-        read_verified(file, kind, object, budget)
-    }
 }
 
 fn require_object(
@@ -666,10 +658,10 @@ fn bind_constant_slots(
             .binary_search_by_key(&member.body, |row| row.body.hash)
             .map_err(|_| AdmissionError::Missing(member.body))?;
         let body = &mut bodies[at];
-        let decoded = &mut body.decoded;
-        if decoded.constant_slots.is_empty() {
+        if body.decoded.constant_slots.is_empty() {
             continue;
         }
+        let decoded = &mut std::sync::Arc::make_mut(&mut body.core).decoded;
         let function_slots = decoded.slots.len();
         let module = &mut decoded.module;
         let recipes = hirsel_core_layout::compute(&module.types)

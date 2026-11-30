@@ -46,6 +46,7 @@ fn run_compiler_request(
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
     mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let _reads = hirsel_core_driver::meter::trace::code_reads();
     let historical = capture.is_some();
     let conclude = |outcome| {
         if historical {
@@ -822,18 +823,9 @@ fn run_compiler_request(
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
         let roots = module::exports(output_kind)?;
-        let request = if use_product {
-            let root = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
-            Driver::prepare_package_product(
-                hirsel_compiler_id::IDENTITY,
-                request,
-                &root,
-                &mut meter,
-                (native_command && roots.is_empty(), libraries),
-            )
-        } else {
-            output::source_installation(request, installed.as_ref().filter(|_| source_libraries && recipe_command), dev.as_deref_mut())
-        };
+        let product_root = use_product.then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
+        let source_install = installed.as_ref().filter(|_| source_libraries && recipe_command);
+        let request = output::library_request(request, product_root, (native_command && roots.is_empty(), libraries), &mut meter, source_install, dev.as_deref_mut());
         if !roots.is_empty() {
             let options = prepared.expect("module worker has native options")?;
             return module::build(

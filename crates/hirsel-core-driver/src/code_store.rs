@@ -117,6 +117,7 @@ impl ObjectKind {
 pub struct Object {
     len: u64,
     source: Source,
+    loose_key: Option<(u8, ContentHash)>,
 }
 
 enum Source {
@@ -137,6 +138,7 @@ impl Object {
         Ok(Self {
             len: metadata.len(),
             source: Source::File(file),
+            loose_key: None,
         })
     }
 
@@ -148,7 +150,14 @@ impl Object {
 impl Read for Object {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match &mut self.source {
-            Source::File(file) => file.read(buf),
+            Source::File(file) => {
+                if !buf.is_empty()
+                    && let Some((kind, hash)) = self.loose_key.take()
+                {
+                    crate::meter::trace::code_object(kind, hash);
+                }
+                file.read(buf)
+            }
             Source::Packed(bytes) => bytes.read(buf),
         }
     }
@@ -236,17 +245,20 @@ impl CodeStore {
             return Ok(Object {
                 len: bytes.len() as u64,
                 source: Source::Packed(io::Cursor::new(bytes)),
+                loose_key: None,
             });
         }
         if self.cache.is_some() {
             return Err(io::ErrorKind::NotFound.into());
         }
-        Object::file(
+        let mut object = Object::file(
             OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(self.path(kind, hash))?,
-        )
+        )?;
+        object.loose_key = Some((kind.code(), hash));
+        Ok(object)
     }
 
     /// Whether the store holds `object`: a whole pack row of its length, or,
