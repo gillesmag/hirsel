@@ -9,6 +9,7 @@ platform@1/local_laws/test_local_idle_unload src=64919de3eed292b1 sig=9f8e47e2ea
 platform@1/local_laws/test_local_one_head src=2fc373a596173501 sig=bb0f57be6f5eea1d run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_reopen_keeps src=1b20e7c78198e019 sig=7bfb5a88b9b86e58 run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_route_during_unload src=2c1a8e9ce331c850 sig=dadecaeab1d06032 run=e81300d3a4e5f718 bug=- oracle=- rows=pending
+platform@1/local_laws/test_local_sibling_stays_parked src=d21959696e43409a sig=e370d6408b1ca2ff run=187babd0c26a7c43 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_small_place_budget src=e4224e342eb00b16 sig=177e126c7e50db8f run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_stale_dial src=d4e7f0a4bb1875eb sig=4854c08a929281ca run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_start_full src=d3153677a0d37467 sig=946c216726f786ad run=e81300d3a4e5f718 bug=- oracle=- rows=pending

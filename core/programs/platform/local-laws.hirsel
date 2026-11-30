@@ -1144,6 +1144,68 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     }
 }
 
+// §14.9: a route starts only the session it names. Wrong implementation: a host that wakes
+// its co-hosted children together, answers a parked session with its sibling's lease, or
+// ends a serving child when its sibling unloads.
+fn local_sibling_stays_parked(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    String] waits {
+    let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut path))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        134217728u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(2u64), Some(60000u64)))
+    let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(quick_place),
+        seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+    let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))
+    let d = local.door(made)
+    let a = create_shard_session(d, b"a")
+    let b = create_shard_session(d, b"b")
+    let woke_a = result.unwrap(local.route(d, a))
+    let b_unleased = match local.peek(d, b) {
+        Error(Busy) => true,
+        _ => false,
+    }
+    let b_before = local.marks(d, b)
+    let woke_b = result.unwrap(local.route(d, b))
+    let _ = take woke_a
+    let a_stopped = match local.unload(d, a) {
+        Ok(done) => match done.ended {
+            Ok(Stopped(_)) => true,
+            _ => false,
+        },
+        Error(_) => false,
+    }
+    let a_unleased = match local.peek(d, a) {
+        Error(Busy) => true,
+        _ => false,
+    }
+    let b_serving = match local.peek(d, b) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+    let a_after = local.marks(d, a)
+    let b_after = local.marks(d, b)
+    let _ = take woke_b
+    let _ = local.stop(take made)
+    result.unwrap(std.dir.remove_all(parent, path))
+    if !b_unleased || b_before.ups != 0u64 {
+        return Error("local: waking one Place started or leased its parked sibling")
+    }
+    if !a_stopped || !a_unleased || a_after.ups != 1u64 || a_after.downs != 1u64 {
+        return Error("local: a Place did not park on its own unload")
+    }
+    if !b_serving || b_after.ups != 1u64 || b_after.downs != 0u64 {
+        return Error("local: parking one Place ended or restarted its serving sibling")
+    }
+    Ok(())
+}
+
+@test
+fn test_local_sibling_stays_parked(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    String] waits {
+    local_sibling_stays_parked(d, c, r, tasks, n)
+}
+
 @test
 fn test_local_units_run_together(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
