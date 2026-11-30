@@ -306,7 +306,9 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     let attempting = !none(policy.attempt)
     let own = head_own_bytes(fold_rooms(activation), attempting) ?=> |c| PlaceStart(
         hosting_shortage(c))
-    let grant = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
+    let minting = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
+    let watching = bind_reader_bytes(verifier) ?=> |c| PlaceStart(hosting_shortage(c))
+    let grant = add_place_bytes(minting, watching) ?=> |c| PlaceStart(hosting_shortage(c))
     let persistent = persistent_backing(backing)
     let current_key = relay_key_max(activation.t, list.len(activation.t.rows))
     let with_claims = map.len(activation.t.keyed) != 0
@@ -397,7 +399,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         },
     }
     let placing = with_place_settings(registered_placing(place, n_place, registered), settings)
-    let starting = grant_start(take policy)
+    let starting = watch_start(grant_start(take policy), verifier)
     let attempt_to = match starting.attempt {
         Some(m) => Some(channel.sender(m.to)),
         None => None,
@@ -418,6 +420,14 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         },
     }
     let mint_handles: H = clone(handles)
+    let reading = match watch_reading(mut owned, starting) {
+        Ok(take found) => take found,
+        Error(take problem) => {
+            let _ = task.cancel_join(take relaying)
+            let _ = close_store(take owned)
+            return Error(PlaceStart(Open(Store(take problem))))
+        },
+    }
     let (take head, take publishing) = match start_head(take owned, take registered, take handles,
         LocalRegistration(share_placing(placing)), placing.settings, n_place, take mail, tasks,
         n_publisher, take drive, None) {
@@ -427,7 +437,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             return Error(PlaceStart(Open(take problem)))
         },
     }
-    let mints = start_grants(tasks, mint_handles, take starting)
+    let mints = start_read_grants(tasks, mint_handles, take starting, take reading)
     let binding = match take verifier {
         Some(take w) => grant_binds_of(mints, take w),
         None => None,

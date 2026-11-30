@@ -981,8 +981,115 @@ pub fn law_bind_worker_transport(c: Clock, r: Random, tasks: Tasks, n: Net) -> b
     }
 }
 
+// §3 "Watched binding". The place's row 7 holds 1 while credential [7] is live. The
+// stream_watch bound is the oracle: `revoked` is true when a probe is denied or is not
+// answered within 100 ms, so 100 probes sent together must all return false while the
+// row is live, and one probe sent after the commit that clears the row must return true.
+type WatchLawTables: shareable + send {
+    live: store.Table[u64, u64]
+}
+
+fn watch_law_schema(mut d: store.Declare) -> Result[WatchLawTables, store.Error] {
+    let cv: std.codec.Codec[u64] = std.codec.of()
+    let table = store.declare_table(mut d, "live", std.codec.key_u64(), cv)?
+    let live = store.finish(mut d, take table)?
+    Ok(WatchLawTables(live: live))
+}
+
+fn watch_law_mint(_seed: (), h: WatchLawTables, _bind: ()) -> Result[WatchLawTables, Capacity] {
+    Ok(clone(h))
+}
+
+fn watch_law_bind(_g: WatchLawTables, credential: Bytes) -> Result[WatchedCaller, BindRefusal] {
+    Ok(WatchedCaller(binding: BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
+        credential)), expires_at_ms: None), key: clone(credential)))
+}
+
+fn watch_law_live(g: WatchLawTables, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->
+    bool waits {
+    if list.len(key) != 1u64 {
+        return false
+    }
+    match store.get(reader, snap, g.live, int.widen(key[0u64])) {
+        Ok(Some(1u64)) => true,
+        _ => false,
+    }
+}
+
+fn watch_law_set(mut db: store.Db, h: WatchLawTables, value: u64) waits {
+    let env: (WatchLawTables, u64) = (clone(h), value)
+    let wrote = result.unwrap(store.run(mut db, None, env, fn(mut tx, given) -> Result[(),
+        store.Error] {
+        store.put(mut tx, given.0 .live, 7u64, given.1)
+    }))
+    if let Committed(_) = wrote {} else {
+        fail("watched bind law: the row did not commit")
+    }
+}
+
+fn watch_law_probe(take job: (Option[std.stream_watch.Guard], Clock)) -> bool waits {
+    std.stream_watch.revoked(job.0, job.1)
+}
+
+pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456u64,
+        store.default_settings())))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, watch_law_schema))
+    watch_law_set(mut db, h, 1u64)
+    let served = store.main_branch(db)
+    let head = result.unwrap(store.follow(mut db, served))
+    let mint: fn((), WatchLawTables, ()) -> Result[WatchLawTables, Capacity] = watch_law_mint
+    let given: Grants[WatchLawTables, WatchLawTables, ()] = Grants(attempt: None, call: None,
+        claim: None, bind: Some(Mint(seed: (), mint: mint, mint_bytes: 65536u64,
+        mint_steps: DEFAULT_STEPS)))
+    let watched = watched_wire(code.describe(watch_law_bind), code.describe(watch_law_live),
+        65536u64, 65536u64)
+    let running = watched_grant_task(tasks, clone(h), take given, watched, result.unwrap(
+        store.reader(db, store.READER_PIN_MIN)), head)
+    let supplied = grant_binds_of(running, take watched)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)
+    let admission = match bind_http(supplied, Some(b"\x07"), list.new(), r, c, tasks, deadline,
+        65536u64, 1024u64) {
+        Ok(take entered) => take entered,
+        Error(_) => return Error("a live row refused its watched bind"),
+    }
+    if !std.stream_watch.guarded(admission.guard) {
+        return Error("a watched bind gave an unguarded transport")
+    }
+    let run: fn(take (Option[std.stream_watch.Guard], Clock)) -> bool waits = watch_law_probe
+    let mut probing: List[Task[bool]] = list.new()
+    for _ in 0u64 .. 100u64 {
+        list.push(mut probing, task.spawn(tasks, bytes 8192u64, (std.stream_watch.copy_guard(
+            admission.guard), c), run))
+    }
+    let mut late = 0u64
+    for take probe in take probing {
+        if let Ok(false) = task.join(take probe) {} else {
+            late += 1u64
+        }
+    }
+    if late != 0u64 {
+        return Error("\(late) of 100 parallel probes of a live row were not answered in 100 ms")
+    }
+    watch_law_set(mut db, h, 0u64)
+    if !std.stream_watch.revoked(admission.guard, c) {
+        return Error("a probe after the committed revocation was allowed")
+    }
+    let again = bind_http(supplied, Some(b"\x07"), list.new(), r, c, tasks,
+        std.clock.deadline_after_ms(host.mono_ns(c), 5000u64), 65536u64, 1024u64)
+    if let Error(BindingRefused(Rejected)) = again {} else {
+        return Error("a bind after the committed revocation was not Rejected")
+    }
+    stop_grants(Some(take running))
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
 @test
 fn test_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    if let Error(why) = law_bind_watched(c, r, tasks) {
+        fail(take why)
+    }
     if http_anonymous_callers(c, r, tasks) && runner_calls.law_anonymous_fresh(c, r, tasks, n) &&
         law_j2_binding(c, r, tasks, n) {
         Ok(())

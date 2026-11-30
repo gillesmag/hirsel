@@ -3,6 +3,7 @@
 type BindingJob[G: send]: send {
     grant: G,
     bind: Binder[G],
+    probes: Option[Sender[std.stream_watch.Probe]],
     credential: Bytes,
     steps: u64
 }
@@ -11,6 +12,7 @@ type BindingJob[G: send]: send {
 type BindAsk[G: send]: send {
     to: Sender[MintRequest[(), G]],
     bind: Binder[G],
+    probes: Option[Sender[std.stream_watch.Probe]],
     credential: Bytes,
     steps: u64,
     allowance: u64
@@ -25,18 +27,18 @@ fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Byt
         Some(take bytes_in) => take bytes_in,
         None => list.new()
     }
-    Some(BindAsk(to: channel.sender(b.to), bind: b.wire.bind, credential: take raw,
-        steps: b.wire.bind_steps, allowance: b.wire.bind_bytes))
+    Some(BindAsk(to: channel.sender(b.to), bind: b.wire.bind, probes: copy_probes(b.probes),
+        credential: take raw, steps: b.wire.bind_steps, allowance: b.wire.bind_bytes))
 }
 
 // The bind mint's G for this bind, and the job that owns it. A failed mint is
 // not a credential failure, and the binding does not run (RUNNER-SPEC v2.70 F5).
 fn minted_binding[G: send](take ask: BindAsk[G]) -> Result[(BindingJob[G], u64), Fault] waits {
-    let BindAsk(to: take to, bind: bind_app, credential: take credential, steps: steps,
-        allowance: allowance) = take ask
+    let BindAsk(to: take to, bind: bind_app, probes: take probes, credential: take credential,
+        steps: steps, allowance: allowance) = take ask
     let made = ask_mint(to, ())?
-    Ok((BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps),
-        allowance))
+    Ok((BindingJob(grant: take made, bind: bind_app, probes: take probes,
+        credential: take credential, steps: steps), allowance))
 }
 
 fn anonymous_caller(random: Random) -> Option[Caller] {
@@ -62,13 +64,15 @@ fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Resu
 }
 
 fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefusal] waits {
-    let BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps) =
-        take job
-    invoke_binding(bind_app, made, credential, steps)
+    let BindingJob(grant: take made, bind: bind_app, probes: take probes,
+        credential: take credential, steps: steps) = take job
+    invoke_binding(bind_app, probes, made, credential, steps)
 }
 
-fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64) -> Result[
-    LiveBinding, BindRefusal] waits {
+// A watched binding's guard sends its key to the place's bind reader (§3 "Watched binding").
+// Without a running bind reader no check could answer, so the bind is `Unavailable`.
+fn invoke_binding[B](bind_app: Binder[B], probes: Option[Sender[std.stream_watch.Probe]], seed: B,
+    credential: Bytes, steps: u64) -> Result[LiveBinding, BindRefusal] waits {
     let result = bound steps steps {
         match bind_app {
             DeadlineOnly(f) => match (code.callable(f))(seed, credential) {
@@ -76,7 +80,14 @@ fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64
                     LiveBinding, BindRefusal]),
                 Error(why) => Error(why),
             },
-            Watched(f) => (code.callable(f))(seed, credential),
+            Watched(f, _) => match (code.callable(f))(seed, credential) {
+                Ok(WatchedCaller(binding: take identity, key: take key)) => match probes {
+                    Some(to) => Ok(LiveBinding(binding: take identity, guard: Some(
+                        std.stream_watch.release_guard(to, take key)))),
+                    None => Error(Unavailable),
+                },
+                Error(why) => Error(why),
+            },
         }
     }
     match take result {
@@ -96,8 +107,8 @@ pub fn bind_credential[G: send](tasks: Tasks, clock: Clock, take grant: G, bind_
     Bytes) -> Result[BoundCaller, BindRefusal] waits], take credential: Bytes, bytes_budget: u64,
     steps: u64) -> Result[BoundCaller, BindRefusal] waits {
     let LiveBinding(binding: take identity, ..) = unexpired(clock, bound_caller(tasks, BindingJob(
-        grant: take grant, bind: DeadlineOnly(bind_app), credential: take credential, steps: steps),
-        bytes_budget))?
+        grant: take grant, bind: DeadlineOnly(bind_app), probes: None, credential: take credential,
+        steps: steps), bytes_budget))?
     Ok(take identity)
 }
 
@@ -834,8 +845,16 @@ pub type LiveBinding: send {
     guard: Option[std.stream_watch.Guard]
 }
 
+// §3 "Watched binding": what a watched binding returns. `key` names what the binding's
+// release check reads; the bind reader passes it to `live` at every release probe.
+pub type WatchedCaller: send {
+    binding: BoundCaller,
+    key: Bytes
+}
+
 type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller,
-    BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits])
+    BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[WatchedCaller,
+    BindRefusal] waits], StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits])
 
 pub type BindRefusal: codec + send = Rejected | Unavailable | SubjectTooLong(u64, u64)
     | Underfunded(client.WorkerShortage)
@@ -860,10 +879,13 @@ pub fn wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[BoundCaller, Bind
     Wire(bind: DeadlineOnly(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
-/// Carries a live revocation check from the bind mint to the transport.
-pub fn watched_wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[LiveBinding,
-    BindRefusal] waits], bind_bytes: u64, bind_steps: u64) -> Wire[G] {
-    Wire(bind: Watched(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
+/// A wire whose transports stay open only while `live` says so. The place's bind reader
+/// calls `live` with a Reader of the place's own Store, the newest committed Snapshot and
+/// the key `bind_app` returned, at bind and at every release probe (§3 "Watched binding").
+pub fn watched_wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[WatchedCaller,
+    BindRefusal] waits], live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
+    bind_bytes: u64, bind_steps: u64) -> Wire[G] {
+    Wire(bind: Watched(bind_app, live), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
 // A session owner's room for its hello's bind child: the child's 4096 plus the
@@ -894,11 +916,21 @@ fn copy_wire[G: send](w: Wire[G]) -> Wire[G] {
 pub opaque type BindGrant[G: send]: send {
     wire: Wire[G],
     to: Sender[MintRequest[(), G]],
+    probes: Option[Sender[std.stream_watch.Probe]],
+}
+
+fn copy_probes(probes: Option[Sender[std.stream_watch.Probe]]) -> Option[Sender[
+    std.stream_watch.Probe]] {
+    match probes {
+        Some(to) => Some(channel.sender(to)),
+        None => None,
+    }
 }
 
 fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGrant[G]] {
     match supplied {
-        Some(b) => Some(BindGrant(wire: copy_wire(b.wire), to: channel.sender(b.to))),
+        Some(b) => Some(BindGrant(wire: copy_wire(b.wire), to: channel.sender(b.to),
+            probes: copy_probes(b.probes))),
         None => None,
     }
 }

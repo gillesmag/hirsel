@@ -87,6 +87,94 @@ type GrantStart[G: send, H: shareable + inert + send, S: send]: send {
     call: Option[(MintStart[S, H, (), G], triggers.Entries)],
     claim: Option[MintStart[S, H, (), G]],
     bind: Option[MintStart[S, H, (), G]],
+    watch: Option[WatchStart[G]],
+}
+
+// A watched wire's probe inbox. It exists before the head opens the Store, like a mint's
+// inbox, so the serving task holds a sender while the head starts the bind reader.
+type WatchStart[G: send]: send {
+    live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
+    allowance: u64,
+    steps: u64,
+    to: Sender[std.stream_watch.Probe],
+    inbox: Receiver[std.stream_watch.Probe],
+}
+
+// Release probes the bind reader's inbox holds. Each task that holds a guard has one probe
+// outstanding at most (`std.stream_watch`), so a full inbox, which denies, needs more than
+// this many waiting on one check.
+pub const BIND_PROBE_QUEUE: u64 = 256
+
+// The bind reader's terms of `operate_bytes`: its task and its probe inbox.
+fn bind_reader_bytes[G: send](supplied: Option[Wire[G]]) -> Result[u64, Capacity] {
+    let Some(w) = view supplied else {
+        return Ok(0u64)
+    }
+    let Watched(_, _) = w.bind else {
+        return Ok(0u64)
+    }
+    let Some(running) = charge.task(bytes[()], w.bind_bytes) else {
+        return Error(Capacity(requested: w.bind_bytes, available: 0u64))
+    }
+    add_place_bytes(running, option.unwrap(charge.channel(bytes[std.stream_watch.Probe],
+        BIND_PROBE_QUEUE)))
+}
+
+fn watch_start[G: send, H: shareable + inert + send, S: send](take starting: GrantStart[G, H, S],
+    supplied: Option[Wire[G]]) -> GrantStart[G, H, S] {
+    let mut started = take starting
+    let Some(w) = view supplied else {
+        return take started
+    }
+    if none(started.bind) {
+        return take started
+    }
+    if let Watched(_, live) = w.bind {
+        let (to, inbox): (Sender[std.stream_watch.Probe], Receiver[std.stream_watch.Probe]) =
+            channel.new(BIND_PROBE_QUEUE)
+        started.watch = Some(WatchStart(live: live, allowance: w.bind_bytes, steps: w.bind_steps,
+            to: take to, inbox: take inbox))
+    }
+    take started
+}
+
+// §3 "Watched binding": the place's bind reader. It owns one Reader of the place's own
+// Store and the branch's `store.follow` handle, and answers each release probe from the
+// newest committed Snapshot. It keeps one G of the bind mint for `live`.
+type BindReader[G: send]: send {
+    reader: store.Reader,
+    head: Latest[store.Snapshot],
+    mint: Sender[MintRequest[(), G]],
+    live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
+    steps: u64,
+    inbox: Receiver[std.stream_watch.Probe],
+}
+
+fn serve_bind_reader[G: send](take job: BindReader[G]) -> () waits {
+    let mut grant: Option[G] = None
+    while let Ok(take probe) = channel.receive(job.inbox) {
+        if none(grant) {
+            if let Ok(take made) = ask_mint(job.mint, ()) {
+                grant = Some(take made)
+            }
+        }
+        // No G, an exhausted step bound and a `false` all deny. A fault ends this task, and
+        // every later probe then finds a closed inbox, which denies too.
+        let allowed = match grant {
+            Some(g) => {
+                let snap = latest.read(job.head)
+                let answer = bound steps job.steps {
+                    (code.callable(job.live))(g, job.reader, snap, probe.key)
+                }
+                match answer {
+                    Ok(live) => live,
+                    Error(_) => false,
+                }
+            },
+            None => false,
+        }
+        let _ = channel.try_send(probe.reply, allowed)
+    }
 }
 
 fn mint_start[S: send, H: shareable + inert + send, I: send, G: send](take given: Mint[S, H, I,
@@ -96,9 +184,9 @@ fn mint_start[S: send, H: shareable + inert + send, I: send, G: send](take given
 }
 
 fn place_grant_start[G: send, H: shareable + inert + send, S: send](take given: Option[Grants[G, H,
-    S]]) -> Option[GrantStart[G, H, S]] {
+    S]], supplied: Option[Wire[G]]) -> Option[GrantStart[G, H, S]] {
     match take given {
-        Some(take g) => Some(grant_start(take g)),
+        Some(take g) => Some(watch_start(grant_start(take g), supplied)),
         None => None,
     }
 }
@@ -120,7 +208,7 @@ fn grant_start[G: send, H: shareable + inert + send, S: send](take given: Grants
     }, bind: match take bind_mint {
         Some(take m) => Some(mint_start(take m)),
         None => None,
-    })
+    }, watch: None)
 }
 
 fn grant_calls[G: send, H: shareable + inert + send, S: send](starting: GrantStart[G, H, S]) ->
@@ -140,7 +228,11 @@ fn grant_binds[G: send, H: shareable + inert + send, S: send](starting: GrantSta
     let Some(m) = view starting.bind else {
         return None
     }
-    Some(BindGrant(wire: copy_wire(w), to: channel.sender(m.to)))
+    let probes = match starting.watch {
+        Some(watching) => Some(channel.sender(watching.to)),
+        None => None,
+    }
+    Some(BindGrant(wire: copy_wire(w), to: channel.sender(m.to), probes: take probes))
 }
 
 // The running mint tasks and the attempt mint's inbox, which the trigger
@@ -150,6 +242,7 @@ pub opaque type PlaceGrants[G: send] {
     calls: Option[CallGrant[G]],
     claims: Option[Sender[MintRequest[(), G]]],
     binds: Option[Sender[MintRequest[(), G]]],
+    probes: Option[Sender[std.stream_watch.Probe]],
     workers: List[Task[()]],
 }
 
@@ -166,8 +259,29 @@ fn spawn_mint[S: send, H: shareable + inert + send, I: send, G: send](tasks: Tas
 
 fn start_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
     take starting: GrantStart[G, H, S]) -> PlaceGrants[G] {
+    start_read_grants(tasks, h, take starting, None)
+}
+
+// What the bind reader reads: a Reader of the place's own Store and the served branch's
+// `store.follow` handle. None for a place whose wire is not watched.
+fn watch_reading[G: send, H: shareable + inert + send, S: send](mut db: store.Db,
+    starting: GrantStart[G, H, S]) -> Result[Option[(store.Reader, Latest[store.Snapshot])],
+    store.Error] waits {
+    if none(starting.watch) {
+        return Ok(None)
+    }
+    let served = store.main_branch(db)
+    let head = store.follow(mut db, served)?
+    Ok(Some((store.reader(db, store.READER_PIN_MIN)?, take head)))
+}
+
+// The mint tasks, and the bind reader when the wire is watched. Without `reading` a
+// watched wire's probe inbox is dropped here, so its binds answer `Unavailable`.
+fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
+    take starting: GrantStart[G, H, S], take reading: Option[(store.Reader, Latest[
+    store.Snapshot])]) -> PlaceGrants[G] {
     let GrantStart(attempt: take attempt, call: take call_start, claim: take claim,
-        bind: take bind_mint) = take starting
+        bind: take bind_mint, watch: take watch) = take starting
     let mut workers: List[Task[()]] = list.new()
     let attempts = match take attempt {
         Some(take m) => Some(spawn_mint(tasks, h, take m, mut workers)),
@@ -186,8 +300,33 @@ fn start_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: 
         Some(take m) => Some(spawn_mint(tasks, h, take m, mut workers)),
         None => None
     }
+    let reader_mint = match binds {
+        Some(to) => Some(channel.sender(to)),
+        None => None,
+    }
+    let probes = match (take watch, take reading, take reader_mint) {
+        (Some(take watching), Some((take reader, take head)), Some(take mint)) => {
+            let WatchStart(live: live, allowance: allowance, steps: steps, to: take to,
+                inbox: take inbox) = take watching
+            let serving = BindReader(reader: take reader, head: take head, mint: take mint,
+                live: live, steps: steps, inbox: take inbox)
+            let run: fn(take BindReader[G]) -> () waits = serve_bind_reader
+            list.push(mut workers, task.spawn(tasks, bytes allowance, take serving, run))
+            Some(take to)
+        },
+        _ => None,
+    }
     PlaceGrants(attempts: take attempts, calls: take calls, claims: take claims, binds: take binds,
-        workers: take workers)
+        probes: take probes, workers: take workers)
+}
+
+// Mint tasks and a bind reader outside a place's head, for a front that owns its Db and
+// serves a watched wire. `reader` and `head` are of the Store the wire's `live` reads.
+pub fn watched_grant_task[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
+    take given: Grants[G, H, S], w: Wire[G], take reader: store.Reader, head: Latest[
+    store.Snapshot]) -> PlaceGrants[G] {
+    start_read_grants(tasks, h, watch_start(grant_start(take given), Some(copy_wire(w))), Some((
+        take reader, latest.handle(head))))
 }
 
 // Mint tasks outside a place's head, for a session served without one (the
@@ -215,7 +354,8 @@ pub fn grant_claims_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRe
 // without a place's head. None when there is no bind mint.
 pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Option[BindGrant[G]] {
     match running.binds {
-        Some(to) => Some(BindGrant(wire: take w, to: channel.sender(to))),
+        Some(to) => Some(BindGrant(wire: take w, to: channel.sender(to), probes: copy_probes(
+            running.probes))),
         None => None
     }
 }

@@ -390,7 +390,16 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         return Ok(None)
     }
     let running_grants = match take granting {
-        Some(take starting) => Some(start_grants(tasks, local, take starting)),
+        Some(take starting) => {
+            let reading = match watch_reading(mut db, starting) {
+                Ok(take found) => take found,
+                Error(take problem) => {
+                    let _ = close_store(take db);
+                    return Error(Open(Store(take problem)))
+                },
+            }
+            Some(start_read_grants(tasks, local, take starting, take reading))
+        },
         None => None
     }
     let attempt_grants = match running_grants {

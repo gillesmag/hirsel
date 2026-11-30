@@ -370,8 +370,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         let incoming = IncomingStop(from: take stop, to: channel.sender(to))
         Some(task.spawn(tasks, bytes 4096u64, take incoming, watch_stop))
     }
-    let head = head_bytes(n_place, n_publisher, place_grants, rooms) ?=> hosting_shortage
-    let granting = place_grant_start(take place_grants)
+    let head = hosted_head_bytes(n_place, n_publisher, place_grants, rooms, supplied_wire)?
+    let granting = place_grant_start(take place_grants, supplied_wire)
     let (session_grants, session_binds) = match granting {
         Some(starting) => (grant_calls(starting), grant_binds(starting, supplied_wire)),
         None => (None, None)

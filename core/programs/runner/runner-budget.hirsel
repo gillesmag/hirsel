@@ -84,13 +84,21 @@ fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
 }
 
 fn head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_publisher: u64,
-    grants: Option[Grants[G, H, S]], rooms: RoomPlan) -> Result[u64, Capacity] {
+    grants: Option[Grants[G, H, S]], rooms: RoomPlan, supplied: Option[Wire[G]]) -> Result[u64,
+    Capacity] {
     let attempting = match grants {
         Some(g) => !none(g.attempt),
         None => false,
     }
-    place_head_bytes(n_place, n_publisher, place_grant_bytes(grants)?, head_own_bytes(rooms,
-        attempting)?)
+    // The grant term: the mint tasks, and a watched wire's bind reader.
+    let grant_term = add_place_bytes(place_grant_bytes(grants)?, bind_reader_bytes(supplied)?)?
+    place_head_bytes(n_place, n_publisher, grant_term, head_own_bytes(rooms, attempting)?)
+}
+
+fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_publisher: u64,
+    grants: Option[Grants[G, H, S]], rooms: RoomPlan, supplied: Option[Wire[G]]) -> Result[u64,
+    StartError] {
+    Ok(head_bytes(n_place, n_publisher, grants, rooms, supplied) ?=> hosting_shortage)
 }
 
 // The publisher registers its own copy of the place, under `bytes n_place`, beside
@@ -227,7 +235,7 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
 fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
     n_place: u64, claims: u64, rooms: RoomPlan, wire_config: WireConfig, n_publisher: u64) ->
     Result[u64, Capacity] {
-    let head = head_bytes(n_place, n_publisher, p.grants, rooms)?
+    let head = head_bytes(n_place, n_publisher, p.grants, rooms, p.wire)?
     let funded_head = add_place_bytes(head, claims)?
     let serving = room_serving_bytes(wire_config, p.max_sessions, n_place, rooms,
         wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
