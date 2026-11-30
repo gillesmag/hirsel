@@ -180,7 +180,42 @@ type FrontIntake: send = NetworkListener(Listener) | LocalDials(Inbox[std.wsock.
 
 type FrontEvent: send = AcceptedClient(FrontArrival, u64) | ListenerEnded | AcceptInterrupted
     | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes) | ToPlace(FrontIn) | ClientFinished(u64)
-    | PlaceOutput(FrontOut) | PlaceDisconnected
+    | PlaceOutput(FrontOut) | PlaceDisconnected | WithdrawListener(Sender[Listener])
+    | ListenerReleased
+
+/// A supervisor keeps the command end for the lifetime of one attachment.
+pub opaque type FrontControl: send {
+    events: Sender[FrontEvent]
+}
+
+pub opaque type FrontMailbox: send {
+    events: Sender[FrontEvent],
+    inbox: Receiver[FrontEvent],
+}
+
+pub fn front_group_control(capacity: u64) -> (FrontControl, FrontMailbox) {
+    let (to, inbox): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(capacity)
+    (FrontControl(events: channel.sender(to)), FrontMailbox(events: take to, inbox: take inbox))
+}
+
+/// Receiving the listener acknowledges that this generation can no longer accept.
+/// The supervisor can close its copy or transfer it to the next local generation.
+pub fn withdraw_front_listener(take control: FrontControl) -> Result[Listener, NetError] waits {
+    let (reply, released): (Sender[Listener], Receiver[Listener]) = channel.new(1u64)
+    if let Error(_) = channel.send(control.events, WithdrawListener(take reply)) {
+        return Error(Reset)
+    }
+    match channel.receive(released) {
+        Ok(take listener) => Ok(take listener),
+        Error(_) => Error(Reset),
+    }
+}
+
+fn release_front_listener(take intake: FrontIntake, reply: Sender[Listener]) {
+    if let NetworkListener(take listener) = take intake {
+        let _ = channel.try_send(reply, take listener)
+    }
+}
 
 type FrontReadJob: send {
     connection: u64,
@@ -676,9 +711,11 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
     }
 }
 
+type FrontPermit: send = AcceptAt(u64) | ReleaseListener(Sender[Listener])
+
 type FrontAcceptJob: send {
     intake: FrontIntake,
-    permits: Receiver[u64],
+    permits: Receiver[FrontPermit],
     interrupt: Clock,
     clock: Clock,
     events: Sender[FrontEvent],
@@ -688,8 +725,15 @@ fn front_accept(take job: FrontAcceptJob) waits {
     let FrontAcceptJob(intake: take held, permits: take permits, interrupt, clock,
         events: take events) = take job
     let mut intake = take held
-    while let Ok(at) = channel.receive(permits) {
-        let until = At(interrupt, at)
+    while let Ok(take permit) = channel.receive(permits) {
+        let until = match take permit {
+            AcceptAt(at) => At(interrupt, at),
+            ReleaseListener(take reply) => {
+                release_front_listener(take intake, reply)
+                let _ = channel.send(events, ListenerReleased)
+                return
+            },
+        }
         let arrival_event: FrontEvent = match intake {
             NetworkListener(mut listener) => match host.accept(mut listener, until) {
                 Ok((take client, peer)) => AcceptedClient(NetworkClient(take client, peer),
@@ -761,40 +805,42 @@ fn write_place_stream(take job: HostStreamWriter) waits {
     let _ = channel.send(events, PlaceDisconnected)
 }
 
-fn receive_front_routes(mut input: FrontInput, maximum: u64) -> Option[
-    std.router.RouteIndex] waits {
-    let Some(take first) = next_front_frame(mut input, maximum) else {
-        return None
-    }
-    let Some(Routes(take routes)) = decode_front_output(first) else {
-        return None
-    }
-    match std.router.published_index(routes) {
-        Ok(take index) => Some(take index),
-        Error(_) => None,
-    }
-}
-
 // The owner admits this generation before transferring its listener. Read the
 // Place's routes before starting the acceptor, leaving the kernel backlog intact.
 fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Tasks, clock: Clock,
-    take cfg: std.http.Config, limits: GroupLimits) -> Result[(), NetError] waits {
+    take cfg: std.http.Config, limits: GroupLimits, take commands: Option[FrontMailbox]) -> Result[
+    (), NetError] waits {
     if cfg.sockets_max == 0u64 || cfg.inbox_cap == 0u64 || limits.frame <= 28u64 || limits.frame >
         4294967295u64 {
         return Error(Denied)
     }
     let (take source, take output) = split_front_link(take stream)
-    let mut input = take source
-    let Some(take index) = receive_front_routes(mut input, limits.frame) else {
-        return Error(Reset)
+    let command_queue = match take commands {
+        Some(take supervised) => take supervised,
+        None => {
+            let (_, take private) = front_group_control(cfg.inbox_cap)
+            take private
+        },
     }
-    let (to, inbox): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(cfg.inbox_cap)
+    let FrontMailbox(events: take to, inbox: take inbox) = take command_queue
+    let reading = task.spawn(tasks, bytes limits.reader_bytes, HostStreamReader(input: take source,
+        maximum: limits.frame, events: channel.sender(to)), read_place_stream)
+    let index = match channel.receive(inbox) {
+        Ok(PlaceOutput(Routes(take routes))) => match std.router.published_index(routes) {
+            Ok(take published) => take published,
+            Error(_) => return Error(Denied),
+        },
+        Ok(WithdrawListener(take reply)) => {
+            release_front_listener(take intake, reply)
+            let _ = task.cancel_join(take reading)
+            return Ok(())
+        },
+        _ => return Error(Reset),
+    }
     let (interrupt, take timer_hand) = provide.clock(0u64, 0u64)
     let mut interrupt_hand = take timer_hand
-    let (permits, accept_next): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let (permits, accept_next): (Sender[FrontPermit], Receiver[FrontPermit]) = channel.new(1u64)
     let (out, messages): (Sender[FrontIn], Receiver[FrontIn]) = channel.new(cfg.inbox_cap)
-    let reading = task.spawn(tasks, bytes limits.reader_bytes, HostStreamReader(input: take input,
-        maximum: limits.frame, events: channel.sender(to)), read_place_stream)
     let writing = task.spawn(tasks, bytes limits.writer_bytes, HostStreamWriter(output: take output,
         events: channel.sender(to), messages: take messages, maximum: limits.frame),
         write_place_stream)
@@ -805,6 +851,8 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         events: take to)
     let mut pending = false
     let mut parked = false
+    let mut withdrawn = false
+    let mut released = false
     let mut needs_ack = false
     let mut deadline = 0u64
     loop {
@@ -816,12 +864,15 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             }
             needs_ack = false
         }
-        if !parked && !pending && map.len(group.connections) < group.cfg.sockets_max {
+        if released && map.len(group.connections) == 0u64 {
+            break
+        }
+        if !withdrawn && !parked && !pending && map.len(group.connections) < group.cfg.sockets_max {
             let Some(next) = int.checked_add(deadline, 1u64) else {
                 break
             }
             deadline = next
-            if let Error(_) = channel.send(permits, deadline) {
+            if let Error(_) = channel.send(permits, AcceptAt(deadline)) {
                 break
             }
             pending = true
@@ -856,8 +907,27 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 parked = false
                 true
             },
+            WithdrawListener(take reply) => {
+                if withdrawn {
+                    break
+                }
+                withdrawn = true
+                if pending && !parked {
+                    core.clock.advance_to(mut interrupt_hand, deadline)
+                }
+                if let Error(_) = channel.send(permits, ReleaseListener(take reply)) {
+                    break
+                }
+                true
+            },
+            ListenerReleased => {
+                released = true
+                true
+            },
+            PlaceOutput(Reusable(session)) if withdrawn => on_place_output(mut group, Close(
+                session), out),
             AcceptInterrupted => {
-                if !parked || !pending {
+                if (!parked && !withdrawn) || !pending {
                     break
                 }
                 pending = false
@@ -881,7 +951,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     for id in ids {
         let _ = stop_front_client(mut group, id)
     }
-    Error(Reset)
+    if released && list.len(ids) == 0u64 {
+        Ok(())
+    } else {
+        Error(Reset)
+    }
 }
 
 /// Independent reservations for the Front and its connection to this Place.
@@ -912,7 +986,7 @@ type LocalFrontStart: send {
 fn run_local_http_front(take seed: LocalFrontStart) -> Result[(), NetError] waits {
     let LocalFrontStart(intake: take intake, link: take link, tasks, clock, config: take cfg,
         limits) = take seed
-    run_front_group(take intake, take link, tasks, clock, take cfg, limits)
+    run_front_group(take intake, take link, tasks, clock, take cfg, limits, None)
 }
 
 /// Start the local host's ingress on its bound listener. Only the exchange
@@ -944,11 +1018,12 @@ fn local_front_group(take intake: FrontIntake, take link: FrontLink, tasks: Task
 
 /// Enter the ingress Unit with the listener and connected Place stream supplied by its host.
 pub fn serve_front_group(take listener: Listener, take place: Socket, tasks: Tasks, clock: Clock,
-    take config: std.http.Config, generation: u64, funding: FrontFunding) -> Result[(),
-    NetError] waits {
+    take config: std.http.Config, generation: u64, funding: FrontFunding,
+    take commands: FrontMailbox) -> Result[(), NetError] waits {
     run_front_group(NetworkListener(take listener), Connected(take place), tasks, clock,
         take config, GroupLimits(generation, frame: funding.frame_limit,
-        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes), Some(
+        take commands))
 }
 
 // One extra open can receive a refusal while the Wire owners occupy every slot.

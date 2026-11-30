@@ -1277,7 +1277,7 @@ fn serve_group_law(take job: GroupLawJob) -> Result[(), NetError] waits {
     let GroupLawJob(listener: take listener, stream: take link, tasks, clock) = take job
     run_front_group(NetworkListener(take listener), Connected(take link), tasks, clock,
         std.http.defaults(), GroupLimits(generation: 1u64, frame: 4096u64, reader_bytes: 262144u64,
-        writer_bytes: 131072u64))
+        writer_bytes: 131072u64), None)
 }
 
 fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
@@ -1410,7 +1410,7 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
         let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults(
             std.http_origin.native_origin())), take link, workers, clock, std.http.defaults(),
             GroupLimits(generation: 1u64, frame: 4096u64, reader_bytes: 262144u64,
-            writer_bytes: 131072u64))
+            writer_bytes: 131072u64), None)
     })
     let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
         1u64, 2u64, 4096u64, 262144u64, 131072u64, 262144u64))
@@ -1472,7 +1472,7 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         let (take owner, take link, workers, clock) = take job
         let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
             std.http.defaults(), GroupLimits(generation: 7u64, frame: 4096u64,
-            reader_bytes: 262144u64, writer_bytes: 131072u64))
+            reader_bytes: 262144u64, writer_bytes: 131072u64), None)
     })
     let (take source, take sink) = split_front_link(take place_link)
     let mut input = take source
@@ -1597,5 +1597,130 @@ fn every_front_admission_source_blocks_idle(tasks: Tasks) -> Result[(), u64] wai
         return Error(11u64)
     }
     finish_front_sessions(take handles)
+    Ok(())
+}
+
+type SwapLawFront {
+    control: FrontControl,
+    input: FrontInput,
+    output: FrontOutput,
+    group: Task[Result[(), NetError]],
+}
+
+fn swap_law_front(take listener: Listener, workers: Tasks, time: Clock, generation: u64) ->
+    SwapLawFront {
+    let (take host_side, take place_side) = local_front_link()
+    let (take control, take commands) = front_group_control(8u64)
+    let group = task.spawn(workers, bytes 4194304u64, (take listener, take host_side, take commands,
+        workers, time, generation), fn(take seed) -> Result[(), NetError] waits {
+        let (take owner, take link, take command_queue, tasks, clock, g) = take seed
+        run_front_group(NetworkListener(take owner), take link, tasks, clock, std.http.defaults(),
+            GroupLimits(generation: g, frame: 4096u64, reader_bytes: 262144u64,
+            writer_bytes: 131072u64), Some(take command_queue))
+    })
+    let (take input, take output) = split_front_link(take place_side)
+    SwapLawFront(control: take control, input: take input, output: take output, group: take group)
+}
+
+fn swap_law_send(mut writer: FrontOutput, take msg: FrontOut) waits {
+    if !write_front_frame(mut writer, option.unwrap(encode_front_output(msg)), 4096u64) {
+        fail("Front stream closed before withdrawal")
+    }
+}
+
+fn swap_law_receive(mut reader: FrontInput) -> FrontIn waits {
+    let data = option.unwrap(next_front_frame(mut reader, 4096u64))
+    option.unwrap(decode_front_input(data))
+}
+
+fn swap_law_request(n: Net, addr: Addr, target: Bytes) -> ReadHalf waits {
+    let client = result.unwrap(host.connect(n, addr, Never))
+    let (take input, take sink) = net.split(take client)
+    let mut output = take sink
+    let mut head: Bytes = clone(b"GET ")
+    list.append(mut head, target)
+    list.append(mut head, b" HTTP/1.1\r\nHost: test\r\n\r\n")
+    if result.unwrap(host.send_pair(mut output, head, b"", Never)) != list.len(head) {
+        fail("short test request")
+    }
+    take input
+}
+
+fn swap_law_reply(mut input: FrontInput, mut output: FrontOutput, id: u64, response: Bytes,
+    take socket: ReadHalf) waits {
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (id, list.len(response)))
+    swap_law_send(mut output, Frames(take spans, clone(response)))
+    let Written(written_id, count) = swap_law_receive(mut input) else {
+        fail("missing write receipt")
+    }
+    let mut client = take socket
+    let mut received: Bytes = list.with_capacity(count)
+    if written_id != id || count != list.len(response) || !read_exact(mut client, mut received,
+        count, Never) || received != response {
+        fail("response reached the wrong generation or client")
+    }
+}
+
+@test
+fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks: Tasks) -> Result[
+    (), u64] waits {
+    let (take listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433u32),
+        port: 0u16), 4u16))
+    let SwapLawFront(control: take old_control, input: take old_source, output: take old_sink,
+        group: take old) = swap_law_front(take listener, tasks, c, 1u64)
+    let mut old_input = take old_source
+    let mut old_output = take old_sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/{name}"))
+    swap_law_send(mut old_output, Routes(clone(table)))
+    let held = swap_law_request(n, address, b"/held")
+    let Open(id, _, _, target, Some(0u64), _) = swap_law_receive(mut old_input) else {
+        return Error(1u64)
+    }
+    if target != b"/held" {
+        return Error(2u64)
+    }
+    let released = result.unwrap(withdraw_front_listener(take old_control))
+    let first = swap_law_request(n, address, b"/first")
+    let second = swap_law_request(n, address, b"/second")
+    // Withdraw the intermediate generation even though its Place never published routes.
+    let SwapLawFront(control: take middle, group: take unpublished, input: take _middle_in,
+        output: take _middle_out) = swap_law_front(take released, tasks, c, 2u64)
+    let next = result.unwrap(withdraw_front_listener(take middle))
+    result.unwrap(result.unwrap(task.join(take unpublished)))
+    let SwapLawFront(control: take last_control, group: take last, input: take new_source,
+        output: take new_sink) = swap_law_front(take next, tasks, c, 3u64)
+    let mut new_input = take new_source
+    let mut new_output = take new_sink
+    swap_law_send(mut new_output, Routes(take table))
+    let Open(a, _, _, path_a, Some(0u64), _) = swap_law_receive(mut new_input) else {
+        return Error(3u64)
+    }
+    let Open(b, _, _, path_b, Some(0u64), _) = swap_law_receive(mut new_input) else {
+        return Error(4u64)
+    }
+    let (first_id, second_id) = if path_a == b"/first" && path_b == b"/second" {
+        (a, b)
+    } else if path_a == b"/second" && path_b == b"/first" {
+        (b, a)
+    } else {
+        return Error(5u64)
+    }
+    if first_id == second_id {
+        return Error(6u64)
+    }
+    let _released = result.unwrap(withdraw_front_listener(take last_control))
+    swap_law_reply(mut old_input, mut old_output, id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nold", take held)
+    swap_law_send(mut old_output, Reusable(id))
+    result.unwrap(result.unwrap(task.join(take old)))
+    swap_law_reply(mut new_input, mut new_output, first_id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nA", take first)
+    swap_law_reply(mut new_input, mut new_output, second_id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nB", take second)
+    swap_law_send(mut new_output, Close(first_id))
+    swap_law_send(mut new_output, Close(second_id))
+    result.unwrap(result.unwrap(task.join(take last)))
     Ok(())
 }

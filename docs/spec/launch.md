@@ -2286,6 +2286,13 @@ and refuses an older cut. Only the selected, authenticated live child with its
 own accepted Store and published route table receives new Front sessions.
 Existing sessions keep their owner. Store acceptance acknowledges the child's
 open. Cutover acknowledgement releases OLD's saved result, including on abort.
+Before transferring the listener to a new generation, the supervisor withdraws
+the old generation through its private Front control endpoint. The Front
+interrupts any pending accept and hands back the listener only after it has
+accounted for that accept. This acknowledgement ends old-generation acceptance.
+Clients in the kernel backlog stay on the same listener. The old generation
+finishes its admitted exchanges and closes each connection at the exchange
+boundary. Withdrawal also releases a listener whose Place has yet to publish routes.
 
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
 assembly. A Place runs in a dedicated OS process if it reaches Foreign or Exec,
