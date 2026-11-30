@@ -129,7 +129,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
   assert.deepEqual(observed,expected);
 }
 
-export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}) {
+export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}) {
   const queries=new Set();
   for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
     const f=codec.decode(unhex(step.up)); if(f.tag==='Subscribe')queries.add(f.values[1]);
@@ -139,9 +139,10 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
     recovery:queries.has(i) ? {tag:'None'} : recovered}));
   const kinds=wants.map((_, i)=>queries.has(i) ? 'query' : 'transact');
 
-  async function peer(observed) {
+  async function peer(observed,tapped) {
     const log=[];
     const h=await setup(undefined,{wants,kinds,settings:{'client.call.deadline_ms':10000},
+      ...(tapped && {tap:{capture:'payload',ring:8}}),
       ...(observed ? {onPublication:unit=>{
         if(unit.tag==='Batch' && unit.version!==undefined)log.push({tag:'version',version:unit.version});
       }} : {})});
@@ -276,19 +277,37 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
       entry.live=false;
     }
   }
-  async function replay(test, observed) {
+  // Bug: the Tap build changes what the client publishes, or its recording cannot rebuild what the
+  // client showed. The first is caught by running the corpus assertions above on the tapped client,
+  // with a ring of 8 entries so every case overflows it. For the second, the recording's checkpoint
+  // and suffix replay to the images the live readers hold, which the corpus checked against the
+  // Store's Cut digests.
+  function projection(p) {
+    const verdict=tap.replay(p.h.tap.recording());
+    assert.equal(verdict.tag,'Complete','a payload recording replays from its checkpoint after ring overflow');
+    assert(p.h.tap.recording().checkpoint.sequence>0,'the case overflowed the ring');
+    for(const entry of new Set(p.handles.values())) {
+      const rows=entry.live ? entry.handle.rows(0) : {tag:'Gone'}, image=verdict.projection.images[entry.handle.id];
+      if(rows.tag!=='Ready') { if(entry.live)assert.equal(image,undefined,'no replayed image survives a Reset'); continue; }
+      const replayed=Object.entries(image.rows).filter(([name])=>name.startsWith('0:'));
+      assert.deepEqual(Object.fromEntries(replayed),
+        Object.fromEntries(rows.value.map(row=>['0:'+hex(row.key),hex(row.value.value)])),'the replayed image equals the live reader\'s');
+    }
+  }
+  async function replay(test, observed, tapped) {
     const peers=new Map(), steps=test.steps;
     for(let i=0;i<steps.length;i++) {
       const step=steps[i];
-      if(step.open) { peers.set(step.peer,await peer(observed)); continue; }
+      if(step.open) { peers.set(step.peer,await peer(observed,tapped)); continue; }
       const p=peers.get(step.peer);
-      if(step.lose) { peers.delete(step.peer); continue; }
+      if(step.lose) { if(tapped)projection(p); peers.delete(step.peer); continue; }
       if(step.up) { await up(p,codec.decode(unhex(step.up))); continue; }
       const only=s=>s && s.peer===step.peer && s.down && s.unit==='batch' && s.cuts.length===0 && s.fates.length>0;
       const run=[step];
       if(only(step)) while(only(steps[i+1]))run.push(steps[++i]);
       await down(p,run,observed);
     }
+    if(tapped)for(const p of peers.values())projection(p);
   }
   const out={corpus_room_full:()=>roomFull({setup,ready,want,bytes,settle}),corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
   out.corpus_close_loss_before_welcome=async()=>{
@@ -300,9 +319,9 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
         const requests=[], states=[];
         const h=await setup(undefined,{
           credential:async()=>{requests.push(clock?.now());return credential;},
-          onState:(state,code)=>states.push([state,code]),
           prepare:server=>{server.welcome=false;},
         });
+        h.client.observeState((state,code)=>states.push([state,code]));
         clock=h.time;
         clock.random=()=>draw;
         const first=h.server.sent.find(frame=>frame.tag==='Hello');
@@ -326,7 +345,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
   };
   for(const test of corpus.cases) {
     if(unsupported[test.name])continue;
-    out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };
+    out['corpus_'+test.name]=async()=>{ for(const [observed,tapped] of [[true],[false],[false,true]])await replay(test,observed,tapped); };
   }
   out.corpus_call_routes = async () => {
     const routes = JSON.parse(await readFile(new URL('./client-call-routes.json', import.meta.url), 'utf8'));

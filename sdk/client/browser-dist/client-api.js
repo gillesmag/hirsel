@@ -4,9 +4,8 @@
 /**
  * @import {CallOptions, Subscription, SubscriptionCodec} from './image.js'
  */
-import { equal } from './image.js';
 /**
- * @import {HttpOptions, HttpReply} from './delivery.js'
+ * @import {HttpOptions} from './delivery.js'
  */
 /**
  * @import {DecodePayload} from './event.js'
@@ -53,9 +52,6 @@ import { equal } from './image.js';
 /**
  * @typedef {'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event'} EntryKind
  */
-/**
- * @typedef {{ readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }} CallTiming
- */
 // Each tuple gives the default and the largest exact value accepted by the host API.
 const clientFields = (/**
  * @type {const}
@@ -99,7 +95,7 @@ export function resolveSettings(settings = {}) {
     return { deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold') };
 }
 /**
- * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; onHttpRecovered?: (reply: HttpReply) => void; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onState?: (state: State, lastCloseCode?: number) => void; onDiagnostic?: (diagnostic: string) => void; onRecovered?: (outcome: Outcome<Uint8Array>) => void; onPublication?: (unit: Publication) => void; onCallTiming?: (timing: CallTiming) => void }} Options
+ * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void }} Options
  */
 /**
  * @extends {Error}
@@ -156,18 +152,4 @@ export function connectionError(phase, code) {
     return phase.tag === 'SubjectTooLong'
         ? new SubjectTooLong(phase.limit, phase.actual)
         : new ClientError(code);
-}
-/**
- * @param {Options} options
- * @param {Identity} actual
- * @returns {void}
- */
-export function compareIdentity(options, actual) {
-    const expected = options.identity;
-    if (actual.digest.length === 0)
-        options.onDiagnostic?.('identity unknown');
-    else if (expected && expected.n_place !== actual.n_place)
-        options.onDiagnostic?.(`launch identity mismatch: these bindings were generated with n_place ${expected.n_place} and the place serves ${actual.n_place}; regenerate with hirsel sdk ts --set place.n_place=${actual.n_place}`);
-    else if (expected && (!equal(expected.digest, actual.digest) || expected.target !== actual.target))
-        options.onDiagnostic?.('launch identity mismatch');
 }

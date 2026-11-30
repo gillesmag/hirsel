@@ -9,6 +9,7 @@ import {spawn} from 'node:child_process';
 import {signalLaws} from './client_signals.mjs';
 import {realRecoveryLaws} from './client_recovery.mjs';
 import {corpusLaws as corpusTests} from './client_corpus.mjs';
+import {tapLaws, tapLawNames} from './client_tap.mjs';
 
 const source = new URL('../../../../sdk/client/', import.meta.url);
 const bytes = (...values) => Uint8Array.of(...values);
@@ -208,7 +209,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','recovery-driver','room','signals','state','subscriptions']) {
+    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','recovery-driver','room','signals','state','subscriptions','tap']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -219,7 +220,8 @@ export async function loadRuntime(mutant) {
     const browser=await import(pathToFileURL(join(dir,'durable-browser.js')).href);
     const signals=await import(pathToFileURL(join(dir,'signals.js')).href);
     const memory=await import(pathToFileURL(join(dir,'memory.js')).href);
-    return {...client,...node,...persistence,...browser,...memory,...signals,dir,dispose:()=>rm(dir,{recursive:true,force:true})};
+    const tap=await import(pathToFileURL(join(dir,'tap.js')).href);
+    return {tap,...client,...node,...persistence,...browser,...memory,...signals,dir,dispose:()=>rm(dir,{recursive:true,force:true})};
   }catch(error){
     await rm(dir,{recursive:true,force:true});
     throw error;
@@ -238,13 +240,31 @@ export async function recoveryLaws(compiler, executable, sdk) {
 export async function laws(codec, only, mutant, entries, http, corpus) {
   const runtime=await loadRuntime(mutant), tests={};
   const clients=[];
-  async function setup(storage=new Memory(),options={}) {
-    const time=new Time(),server=new Server(codec,storage),events=[],diagnostics=[];
+  // `events` holds the outcome of each Fate the session stream published for a call no caller of
+  // this client was still awaiting: one recovered from storage, or one that outlived its caller.
+  // `tap` opens the Tap build, whose recorder supplies `diagnostics` and call timings. Without it
+  // `diagnostics` is a plain list a law may fill from its own adapter.
+  async function setup(storage=new Memory(),{tap:tapped,...options}={}) {
+    const time=new Time(),server=new Server(codec,storage),events=[],awaited=new Set();
     const opts={url:'ws://scripted',storage,frame:codec,wants:[want],kinds:['transact'],socket:server.socket,clock:time,
-      credential:async()=>credential,onRecovered:o=>events.push(o),onDiagnostic:d=>diagnostics.push(d),...options};
+      credential:async()=>credential,...options,onPublication:unit=>{
+        for(const fate of unit.fates??[])if(!awaited.has(fate.intent))events.push(fate.outcome);
+        options.onPublication?.(unit);
+      }};
     options.prepare?.(server);
-    const client=await runtime.Client.open(opts);clients.push(client);await settle();
-    return {client,server,storage,time,events,diagnostics,opts};
+    const opened=tapped?await runtime.tap.open(opts,tapped===true?{}:tapped):{client:await runtime.Client.open(opts)};
+    const {client,tap}=opened;clients.push(client);
+    for(const name of ['call','callHttp']){
+      const send=client[name].bind(client);
+      client[name]=(...args)=>{
+        const answer=send(...args),{intent}=answer;
+        if(intent!==undefined){awaited.add(intent);const done=()=>awaited.delete(intent);answer.then(done,done);}
+        return answer;
+      };
+    }
+    await settle();
+    const sink=[];
+    return {client,server,storage,time,events,tap,opts,get diagnostics(){return tap?tap.diagnostics().map(d=>d.message):sink;}};
   }
   async function ready(h){await h.client.whenReady();h.server.check();}
   tests.lone_call_untimed=async()=>{
@@ -519,8 +539,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   // Calls multiplex as lanes, one store stream each, with at most two items outstanding under that fixture's grant.
   tests.calls_multiplex_within_width=async()=>{
-    const timings=[],kinds=['transact'];
-    const h=await setup(new Memory(),{kinds,prepare:server=>{server.windowCalls=2;},onCallTiming:timing=>timings.push(timing)});await ready(h);
+    const kinds=['transact'];
+    const h=await setup(new Memory(),{tap:true,kinds,prepare:server=>{server.windowCalls=2;}});await ready(h);
     const args=bytes(7),a=h.client.call(want,args,x=>x);args[0]=0;
     const b=h.client.call(want,bytes(8),x=>x),c=h.client.call(want,bytes(9),x=>x);
     await settle();
@@ -540,7 +560,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await h.client.close();
     assert.deepEqual([await a,await c],[{tag:'LocallyUnknown'},{tag:'LocallyUnknown'}]);
     await closed;
-    assert.deepEqual(timings,[
+    assert.deepEqual(h.tap.callTimings().map(({intent,...timing})=>timing),[
       {enqueuedAt:0,admittedAt:0,outcomeAt:30},
       {enqueuedAt:30,outcomeAt:40},
       {enqueuedAt:0,admittedAt:0,outcomeAt:40},
@@ -699,7 +719,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.unbound_before_welcome=async()=>{
     const refuse=server=>{server.onHello=s=>server.close(s,1008);};
     for(const given of [undefined,async()=>credential]) {
-      const h=await setup(new Memory(),{credential:given,prepare:refuse});await settle();await h.time.advance(120000);
+      const h=await setup(new Memory(),{tap:true,credential:given,prepare:refuse});await settle();await h.time.advance(120000);
       assert.equal(h.client.state,'Unbound');assert.equal(h.server.sockets.length,1);
       assert.equal(h.diagnostics.some(d=>d.includes('pass `credential`')),given===undefined);
       h.server.onHello=undefined;h.client.reconnect();await ready(h);
@@ -1005,7 +1025,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.refresh_shared_and_discarded_after_close=async()=>{
     const c=source(),states=[];let replies=[];
     const fetch=()=>new Promise(resolve=>replies.push(resolve));
-    const h=await setup(new Memory(),{credential:c.fn,http:{url:'http://scripted/',fetch},onState:state=>states.push(state)});await c.give(0,credential);await ready(h);
+    const h=await setup(new Memory(),{tap:true,credential:c.fn,http:{url:'http://scripted/',fetch}});h.client.observeState(state=>states.push(state));await c.give(0,credential);await ready(h);
     const answer=h.client.callHttp(want,{path:'/.hirsel/op/save'});await settle();
     assert.equal(replies.length,1);
     h.server.close(h.server.sockets[0],4401);await settle();
@@ -1084,7 +1104,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   // The scripted Welcome serves n_place 1024; bindings generated for another value name both.
   tests.n_place_mismatch_names_both=async()=>{
-    const h=await setup(new Memory(),{identity:{digest:bytes(3),target:'test',n_place:2048n}});await ready(h);
+    const h=await setup(new Memory(),{tap:true,identity:{digest:bytes(3),target:'test',n_place:2048n}});await ready(h);
     const named=h.diagnostics.filter(d=>d.startsWith('launch identity mismatch'));
     assert.equal(named.length,1);assert(named[0].includes('2048')&&named[0].includes('1024'),named[0]);
   };
@@ -1377,17 +1397,16 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await emit(second,batch(1n,[complete(4,[]),complete(5,[fresh],bytes(17))]));
     assert.deepEqual(events[6].change,{replaced:true,value:{new:bytes()},rows:[]});
     assert.deepEqual(events[7].change,{replaced:true,value:{new:bytes(17)},rows:[{slot:0,key:'02',new:fresh}]});
-    h.opts.onState=state=>{if(state==='StorageUnavailable')writeViews.push(view());};
-    h.opts.onDiagnostic=()=>writeViews.push(view());
+    h.client.observeState(state=>{if(state==='StorageUnavailable')writeViews.push(view());});
     h.storage.beforeWrite=()=>{throw new Error('storage unavailable');};
     await assert.rejects(h.client.call(want,bytes(5),v=>v),/storage unavailable/);
     await settle();
     expectCleared(8);
-    assert.deepEqual(writeViews,[bothPending,bothPending]);
+    assert.deepEqual(writeViews,[bothPending]);
     h.storage.beforeWrite=undefined;
   };
   tests.protocol_reply_too_large=async()=>{
-    const current=await setup(); await current.client.whenReady();
+    const current=await setup(undefined,{tap:true}); await current.client.whenReady();
     const pending=current.client.call(want,bytes(3),data=>data);
     void pending.catch(()=>{}); await settle();
     current.server.close(current.server.sockets[0],1009);
@@ -1702,7 +1721,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
-  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}));
+  Object.assign(tests,tapLaws({runtime,setup,ready,settle,want,bytes,returned}));
+  if(corpus)Object.assign(tests,corpusTests({tap:runtime.tap,setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}));
   let cases=0;
   try {
     for(const [name,test] of Object.entries(tests)) {
@@ -1722,7 +1742,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome','corpus_call_routes'];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome','corpus_call_routes',...tapLawNames];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

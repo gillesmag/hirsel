@@ -221,8 +221,8 @@ async function start(o: Start) {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const client = await Client.open({
     url: url.href, crashDurable: true, wants: want, kinds: kind, identity, storage: new BrowserStorage(`n1-${crypto.randomUUID()}`),
-    onDiagnostic: (message: string) => note(`diagnostic ${message}`),
   });
+  client.observeState(state => note(`state ${state}`));
   await client.whenReady();
   const api: any = bind(client);
   const roomNumber = Number(new URLSearchParams(location.search).get('room') ?? '0');

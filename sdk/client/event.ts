@@ -9,9 +9,8 @@ export interface EventGap { readonly after: bigint | undefined }
 export type DecodePayload<P> = (bytes: Uint8Array) => P;
 export interface EventFeed { decode: DecodePayload<unknown> }
 
-export function eventCallback(callback: () => void, diagnostic?: (message: string) => void): void {
+// A listener's failure never interrupts delivery. It surfaces as the host's uncaught error.
+export function eventCallback(callback: () => void): void {
   try { callback(); }
-  catch (error) {
-    try { diagnostic?.(String(error)); } catch {}
-  }
+  catch (error) { queueMicrotask(() => { throw error; }); }
 }

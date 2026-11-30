@@ -157,7 +157,7 @@ const clientFrame = {
 const client = await Client.open({
   url: 'ws://scripted', frame: clientFrame, wants: want, kinds: kind, identity,
   socket: () => openSocket(undefined, () => { if (countExchange) wireCounts.sends++; }),
-  storage: new CountedNodeStorage('state'), onDiagnostic: message => diagnostic(new Error(message)),
+  storage: new CountedNodeStorage('state'),
 });
 try {
   await client.whenReady();

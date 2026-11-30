@@ -76,4 +76,4 @@ export declare function replaceStream(storage: Storage, state: Installation, pre
 export declare function leaseIdleStream(storage: Storage, state: Installation, caller: Caller | null, held: ReadonlyMap<string, unknown>): Promise<[string, Lease]>;
 export declare const sameCaller: (a: Caller | null, b: Caller | null) => boolean;
 export declare function leaseStreams(storage: Storage, state: Installation): Promise<Array<[string, Lease]>>;
-export declare function recover(state: Installation, stream: string, granted: boolean, onLost: () => void): boolean;
+export declare function recover(state: Installation, stream: string, granted: boolean, onLost: (intent: bigint) => void): boolean;

@@ -527,13 +527,14 @@ showFocus();
 const client = await Client.open({
   url: url.href, crashDurable: true, wants: want, kinds: kind, identity, credential: async () => credential,
   storage: new BrowserStorage(),
-  onDiagnostic: message => console.warn(message),
-  onState: state => {
-    if (state === 'Backoff' || state === 'Connecting') setStatus('wait', ready ? 'Reconnecting…' : 'Connecting…');
-    else if (state === 'Ready') { if (!ready) setStatus('wait', 'Loading board…'); }
-    else setStatus('down', `Offline · ${state}`);
-  },
 });
+const showState = state => {
+  if (state === 'Backoff' || state === 'Connecting') setStatus('wait', ready ? 'Reconnecting…' : 'Connecting…');
+  else if (state === 'Ready') { if (!ready) setStatus('wait', 'Loading board…'); }
+  else setStatus('down', `Offline · ${state}`);
+};
+showState(client.state);
+client.observeState(showState);
 const api = bind(client);
 const adapter = signals(client, console.warn);
 const board = adapter.track(api.subscribeDecoded.main.board(undefined), onChange);

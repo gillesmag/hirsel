@@ -295,14 +295,14 @@ export async function leaseStreams(storage: Storage, state: Installation): Promi
 // nothing is stored for it, so an attempt that may have been delivered is reported LocallyUnknown
 // (`onLost`) and never re-sent; any other such attempt is resent
 // under its key but is no longer untouched. A stream minted by another installation is imported.
-export function recover(state: Installation, stream: string, granted: boolean, onLost: () => void): boolean {
+export function recover(state: Installation, stream: string, granted: boolean, onLost: (intent: bigint) => void): boolean {
   const before = state.streams[stream], pending = before.pending;
   const imported = before.id !== undefined && before.minter !== state.installation;
   if (!pending?.inflight && !imported) return false;
   const record = {...before};
   if (pending?.inflight && granted) {
     delete record.pending;
-    onLost();
+    onLost(pending.intent);
   } else if (pending) record.pending = {...pending, inflight: false, untouched: false};
   if (imported) {
     record.minter = null;

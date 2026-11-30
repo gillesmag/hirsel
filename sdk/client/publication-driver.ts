@@ -29,7 +29,6 @@ export function codecFate({intent, deliveryVersion, outcome}: Fate): CodecFate {
 interface Delivery {
   readonly fate: Fate;
   readonly call?: Waiter;
-  readonly detached?: boolean;
 }
 interface Session {
   phase(): Phase;
@@ -45,8 +44,6 @@ interface Session {
   incompatible(code: number, epoch: number): Promise<void>;
   resubscribe(): Promise<void>;
   pump(): void;
-  recovered(outcome: Outcome<Uint8Array>): void;
-  diagnostic(message: string): void;
 }
 
 export class PublicationDriver {
@@ -91,7 +88,7 @@ export class PublicationDriver {
     try {
       const visible: Publication = page.tag === 'Ended' && page.value.reason.tag === 'Capacity'
         ? {tag: 'Ended', reason: 'Capacity', fates: [], capacity: page.value.reason.value} : unit;
-      for (const listen of [...this.observers]) eventCallback(() => listen(visible), this.session.diagnostic);
+      for (const listen of [...this.observers]) eventCallback(() => listen(visible));
     } finally {
       this.session.reduce({tag: 'Host', value: {tag: 'Release', value: id}});
     }
@@ -187,7 +184,7 @@ export class PublicationDriver {
       await this.session.run({tag: 'PublishedVersion', epoch, version});
       this.version = version;
       const {content, seatLosses} = this.subscriptions.commit(staged);
-      for (const notify of seatLosses) eventCallback(notify, this.session.diagnostic);
+      for (const notify of seatLosses) eventCallback(notify);
       this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
     } else if (frame.tag === 'Reset') {
       const [version, outcomes, local] = frame.values;
@@ -225,7 +222,7 @@ export class PublicationDriver {
     else this.publishBatch(undefined, [], [], [delivery]);
   }
   reject(call: Waiter, error: unknown): void {
-    this.record({fate: {intent: call.intent, outcome: {tag: 'LocallyUnknown'}}, detached: true});
+    this.record({fate: {intent: call.intent, outcome: {tag: 'LocallyUnknown'}}});
     call.reject(error);
   }
   private localOutcomes(rows: readonly LocalDone[], version: bigint): void {
@@ -249,9 +246,6 @@ export class PublicationDriver {
     this.deliver(deliveries);
   }
   private deliver(deliveries: readonly Delivery[]): void {
-    for (const {fate, call, detached} of deliveries) {
-      if (call) call.resolve(fate.outcome);
-      else if (!detached) this.session.recovered(fate.outcome);
-    }
+    for (const {fate, call} of deliveries) call?.resolve(fate.outcome);
   }
 }

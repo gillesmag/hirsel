@@ -514,7 +514,7 @@ export async function leaseStreams(storage, state) {
  * @param {Installation} state
  * @param {string} stream
  * @param {boolean} granted
- * @param {() => void} onLost
+ * @param {(intent: bigint) => void} onLost
  * @returns {boolean}
  */
 export function recover(state, stream, granted, onLost) {
@@ -525,7 +525,7 @@ export function recover(state, stream, granted, onLost) {
     const record = { ...before };
     if (pending?.inflight && granted) {
         delete record.pending;
-        onLost();
+        onLost(pending.intent);
     }
     else if (pending)
         record.pending = { ...pending, inflight: false, untouched: false };

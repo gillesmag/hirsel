@@ -12,7 +12,6 @@ export type Projection = {slot: string; key: Descriptor; value: Descriptor};
 export interface HttpOptions extends FetchOptions {
   clock?: Clock;
   credential?: string;
-  onDiagnostic?: (message: string) => void;
 }
 export interface WireRow {
   slot: string;

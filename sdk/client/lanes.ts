@@ -1,6 +1,6 @@
 import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
-import {ClientError, type CallTiming, type EntryKind, type Options} from './client-api.js';
+import {ClientError, type EntryKind, type Options} from './client-api.js';
 import type {FindWant} from './bindings.js';
 import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, streamHex, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
 import {callBytes, callHeader, callItemBytes, callsMax, localItemBytes, type SendWindow} from './credit.js';
@@ -20,7 +20,6 @@ export interface Binding { readonly slot: number; readonly kind: EntryKind }
 export type Leased = readonly [stream: string, lease: Lease, binding?: Binding];
 export interface QueuedCall extends Waiter {
   want: Want; args: Uint8Array; binding?: Binding; http?: HttpRequest;
-  timing?: ReturnType<typeof timeCall>;
 }
 // One leased store stream. A stream passes a position only after its reply is stored (STORE-SPEC
 // §1.8 S7), so a lane carries one call at a time and calls multiplex over the session as lanes.
@@ -57,14 +56,15 @@ export async function loadLanes(options: Options, bindingFor: FindBinding, lease
   }
   leased.push(...await leaseStreams(options.storage, state));
   if (leased.length === 0) throw new ClientError('StreamLeaseUnavailable');
-  const {changed, lanes} = recoverLanes(state, leased, bindingFor, () => options.onRecovered?.({tag: 'LocallyUnknown'}));
+  const lost: (bigint | undefined)[] = [];
+  const {changed, lanes} = recoverLanes(state, leased, bindingFor, intent => lost.push(intent));
   if (changed) await options.storage.write(state);
-  if (reset) options.onRecovered?.({tag: 'LocallyUnknown'});
-  return {state, lanes};
+  if (reset) lost.push(undefined);
+  return {state, lanes, lost};
 }
 
 function recoverLanes(state: Installation, leased: readonly Leased[], bindingFor: FindBinding,
-  onLost: () => void): {changed: boolean; lanes: Leased[]} {
+  onLost: (intent: bigint) => void): {changed: boolean; lanes: Leased[]} {
   let changed = false;
   const lanes = leased.map(([stream, lease]) => {
     const pending = state.streams[stream].pending;
@@ -73,20 +73,6 @@ function recoverLanes(state: Installation, leased: readonly Leased[], bindingFor
     return [stream, lease, state.streams[stream].pending ? binding : undefined] as const;
   });
   return {changed, lanes};
-}
-
-export function timeCall(clock: Clock, observe: NonNullable<Options['onCallTiming']>) {
-  const enqueuedAt = clock.now();
-  let admittedAt: number | undefined, settled = false;
-  return {
-    admit() { admittedAt = clock.now(); },
-    settle() {
-      if (settled) return;
-      settled = true;
-      const timing: CallTiming = {enqueuedAt, ...(admittedAt !== undefined && {admittedAt}), outcomeAt: clock.now()};
-      void Promise.resolve().then(() => observe(timing)).catch(() => {});
-    },
-  };
 }
 
 // A call sent once as a LocalItem: an unrecovered entry, participating or not (RUNNER-SPEC H5, H6).
@@ -184,7 +170,6 @@ export function queueWaiter(clock: Clock, args: Omit<QueuedCall, 'resolve' | 're
     const done = () => {
       cancelDeadline?.();
       signal?.removeEventListener('abort', cancel);
-      call.timing?.settle();
     };
     call = {...args, resolve: outcome => { done(); resolve(outcome); }, reject: error => { done(); reject(error); }};
     signal?.addEventListener('abort', cancel, {once: true});

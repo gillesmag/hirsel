@@ -68,7 +68,7 @@ def verify_client(consumer):
     dist = consumer / 'node_modules/@hirsel/client' / 'dist'
     expected = {p.relative_to(dist): p.read_bytes() for p in dist.rglob('*')
                 if p.is_file() and p.name.endswith(('.js', '.d.ts'))
-                and p.name not in ('node.js', 'node.d.ts')}
+                and p.name not in ('node.js', 'node.d.ts', 'tap.js', 'tap.d.ts')}
     emitted = consumer / 'client'
     actual = {p.relative_to(emitted): p.read_bytes() for p in emitted.rglob('*') if p.is_file() and p.name.endswith(('.js', '.d.ts'))}
     if expected != actual:
@@ -91,7 +91,7 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     exports = json.loads((installed / 'package.json').read_text())['exports']
     # TypeScript can fall back to a declaration beside the JavaScript when
     # the explicit `types` target is missing. Check that advertised path too.
-    for subpath in ('.', './live', './memory', './signals', './frame', './step', './durable/node', './durable/browser'):
+    for subpath in ('.', './live', './memory', './signals', './frame', './step', './durable/node', './durable/browser', './tap'):
         declaration = exports[subpath]['types']
         if not declaration.startswith('./') or not (installed / declaration).is_file():
             raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
@@ -168,6 +168,15 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
                        cwd=standalone, env=node_env, check=True)
         shutil.copytree(standalone / 'generated', compiled / 'generated', dirs_exist_ok=True)
         shutil.copytree(standalone / 'client', compiled / 'client', dirs_exist_ok=True)
+        # CAP-9: this build used tsc alone, with no bundler to shake anything out. Nothing the
+        # compiled consumer, the generated SDK or its vendored client reaches is Tap machinery,
+        # and the package's Tap entry, the positive control, holds all of it.
+        import client_erasure
+        packages = {'@hirsel/client': vendored}
+        plain = [compiled / 'consumer.js', *sorted((compiled / 'generated').glob('*.js')),
+                 *sorted((compiled / 'client').glob('*.js'))]
+        client_erasure.check_graph(plain, [*plain, vendored / 'dist/tap.js'], packages,
+                                   what='plain TypeScript build')
         shutil.copyfile(fixture.with_name('open-place.js'), compiled / 'open-place.js')
         subprocess.run([*standalone_node, 'open-place.js'], cwd=compiled, env=node_env, check=True)
         shutil.copyfile(consumer / 'payload.bin', compiled / 'payload.bin')

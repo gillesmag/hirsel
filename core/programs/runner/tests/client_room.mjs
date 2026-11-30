@@ -42,11 +42,11 @@ async function exchange() {
   async function join(handlers) {
     const client = await Client.open({url: `ws://127.0.0.1:${port}/hirsel`, frame: Frame,
       wants: want, kinds: kind, identity, storage: new MemoryStorage(),
-      onState(state) {
-        if (!finishing && !['Connecting', 'Ready'].includes(state)) {
-          disconnected.reject(new Error(`room session entered ${state}`));
-        }
-      },
+    });
+    client.observeState(state => {
+      if (!finishing && !['Connecting', 'Ready'].includes(state)) {
+        disconnected.reject(new Error(`room session entered ${state}`));
+      }
     });
     clients.push(client);
     await client.whenReady();
@@ -125,10 +125,13 @@ async function exchange() {
     socket(_url, protocol) { return transport = new WebSocket(options().url, protocol); }});
   let stable;
   try {
-    stable = await openPlace('/hirsel', {credential: device, onState(state) {
+    stable = await openPlace('/hirsel', {credential: device});
+    const watch = state => {
       if (state === 'Ready') readyAgain.resolve();
       if (state === 'Unbound') readyAgain.reject(new Error('stable credential became Unbound'));
-    }});
+    };
+    watch(stable.state);
+    stable.observeState(watch);
     clients.push(stable);
   } finally {
     Client.open = open;
@@ -161,9 +164,10 @@ async function exchange() {
       }
     });
     return socket;
-  }, onState(state) {
-    if (state === 'Unbound') renewed.reject(new Error('renewable source became Unbound'));
   }});
+  recovering.observeState(state => {
+    if (state === 'Unbound') renewed.reject(new Error('renewable source became Unbound'));
+  });
   clients.push(recovering);
   await recovering.whenReady();
   const api = bind(recovering);

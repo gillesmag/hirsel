@@ -27,7 +27,6 @@ export interface QueuedCall extends Waiter {
     args: Uint8Array;
     binding?: Binding;
     http?: HttpRequest;
-    timing?: ReturnType<typeof timeCall>;
 }
 export interface Lane {
     readonly id: number;
@@ -55,11 +54,8 @@ export type FindBinding = ReturnType<typeof indexBindings>;
 export declare function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>): Promise<{
     state: Installation;
     lanes: Leased[];
+    lost: (bigint | undefined)[];
 }>;
-export declare function timeCall(clock: Clock, observe: NonNullable<Options['onCallTiming']>): {
-    admit(): void;
-    settle(): void;
-};
 export declare const unrecovered: (w: Want) => boolean;
 export declare const callSize: (call: QueuedCall) => number;
 export declare function callDemand(lanes: Iterable<Lane>, local: Iterable<QueuedCall>, queue: Iterable<QueuedCall>): WindowWant;

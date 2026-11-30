@@ -55,7 +55,6 @@ type Loss = ({
     code: number;
 } | {
     tag: 'CredentialLost';
-    cause: string;
 }) & {
     closeCode?: number;
 };
@@ -135,7 +134,7 @@ export type Event = {
     tag: 'Stop';
     state: Stopped;
     outcome?: LostCall;
-    diagnostic?: string;
+    cause?: unknown;
 };
 export type Action = {
     tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame';
@@ -149,9 +148,6 @@ export type Action = {
     state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped;
 } | {
     tag: 'RefreshCredential';
-} | {
-    tag: 'Diagnostic';
-    message: string;
 } | {
     tag: 'BindWelcome';
     frame: Welcome;

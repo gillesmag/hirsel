@@ -483,8 +483,14 @@ The optional `credential` source on `Client.open` and `openPlace` supplies opaqu
 bytes for each Hello, including reconnects. A durable device can return the same
 bytes each time. A source can renew on every connection over its lifetime. The optional `socket` and
 `clock` override the platform drivers. `onPublication` and `client.observe`
-read the same ordered stream. State, diagnostics, recovery and timing callbacks
-remain available to the SDK's diagnostic consumers.
+read the same ordered stream. A recovered call's Fate arrives there like any
+other. `client.observeState` reports each connection state with the latest
+peer Close code. The plain build has no diagnostic, timing or recovery
+callback. `@hirsel/client/tap` is the separate Tap build
+([CAP-9](capabilities.md#cap-9-recording-is-outside-the-program)): its `open` returns the same client
+with a recorder that holds diagnostics, call timings, a bounded recording,
+filtered Observe reads and repro export. A listener that throws never
+interrupts delivery. Its error reaches the host as an uncaught error.
 
 Browser storage uses strict IndexedDB transactions and generation-scoped Web
 Locks. Node storage commits mutations by syncing checksummed WAL frames and
@@ -565,7 +571,7 @@ reconnects with jittered backoff and asks the source for the next Hello. The
 source may return the same bytes. An SSE consumer that gets a 503 with no
 body before the head re-requests the same way with the same credential.
 The client exposes the latest loss's peer Close code through `lastCloseCode`
-in TypeScript (also the second `onState` argument) and Swift, and
+in TypeScript (also the second `observeState` argument) and Swift, and
 `last_close_code` in Hirsel, with no code when none arrived, including an
 HTTP-rejected upgrade that the browser reports as WebSocket 1006 without its
 HTTP status.

@@ -1,7 +1,8 @@
+import { type BoundSettings } from './client-api.js';
 import { type EventTransport, type Options, type State } from './client-api.js';
 export { ClientError, SubjectTooLong, WindowRefused } from './client-api.js';
-export type { CallTiming, EntryKind, EventTransport, Identity, Options, State, Transport } from './client-api.js';
-import { type HttpRequest } from './persistence.js';
+export type { EntryKind, EventTransport, Identity, Options, State, Transport } from './client-api.js';
+import { type HttpRequest, type Installation } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
 export type { Clock, Socket } from './browser.js';
 export type { Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord } from './persistence.js';
@@ -10,20 +11,22 @@ import type { PendingCall, Publication } from './publication.js';
 export type { Fate, PendingCall, Publication, Publications } from './publication.js';
 import { type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
 import { subscribeHttp } from './http-subscribe.js';
-import type { DecodePayload } from './event.js';
+import { type DecodePayload } from './event.js';
 export type { DecodePayload, EventGap, Occurrence } from './event.js';
 export type { LiveRoom, PeerId, RoomCodec, RoomFullReason, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec } from './room.js';
 export type { Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl } from './image.js';
+import { type KernelEvent, type KernelState, type Transition } from './kernel.js';
 import type { PendingIntent } from './protocol/step.js';
 import type { Want } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
 export type { Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want } from './protocol/frame.js';
 export type { Option, Codec } from './protocol/codec.js';
 export type { Outcome, SubscriptionEnd } from './outcome.js';
+import { type FindBinding, type Leased } from './lanes.js';
 import { type HttpReply } from './delivery.js';
 export type { HttpReply } from './delivery.js';
 export declare class Client implements EventTransport {
-    private options;
+    protected readonly options: Options;
     private readonly wants;
     private readonly bindingFor;
     private readonly settings;
@@ -60,23 +63,27 @@ export declare class Client implements EventTransport {
     private subscriptions;
     private publications;
     private readonly intentPrefix;
+    private readonly stateListeners;
     private nextIntent;
     private makeSubscriptions;
     private calls;
     private readyResolve;
     private readyReject;
     private ready;
-    private constructor();
+    protected constructor(options: Options, state: Installation, wants: Want[], bindingFor: FindBinding, leased: readonly Leased[], settings: BoundSettings, opened: KernelState);
     private addLeased;
     private watchLease;
     static open(options: Options): Promise<Client>;
     whenReady(): Promise<void>;
     private enqueue;
     private setState;
+    /** Reports each later change of `state`, with the close code that caused it when there is one. */
+    observeState(listener: (state: State, lastCloseCode?: number) => void): () => void;
     private unavailable;
     private installation;
     private installationLock;
-    private reduce;
+    /** Every kernel input passes through here. The Tap build overrides it; this build has no other seam. */
+    protected reduce(input: KernelEvent): Transition;
     private apply;
     private run;
     private effect;
@@ -104,7 +111,9 @@ export declare class Client implements EventTransport {
         signal: AbortSignal;
         refused: (cause: string, retried: boolean) => Promise<void>;
     }>;
-    callHttp(want: Want, request: HttpRequest): Promise<Outcome<HttpReply>>;
+    callHttp(want: Want, request: HttpRequest): Promise<Outcome<HttpReply>> & {
+        readonly intent?: bigint;
+    };
     private queueCall;
     private drop;
     private callDemand;

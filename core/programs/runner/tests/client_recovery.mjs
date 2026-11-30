@@ -142,7 +142,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       let dropped = false;
       const back = Promise.withResolvers();
       const a = await h.client('granted', {
-        onState: state => { if (dropped && state === 'Ready') back.resolve(); },
+        watch: state => { if (dropped && state === 'Ready') back.resolve(); },
         socket: (url, protocol) => {
           const socket = observedSocket(Frame, frame => {
             if (frame.tag === 'Call') for (const item of frame.values[0]) calls.push([item.p, item.slot]);
@@ -224,13 +224,37 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
           }
           deliver();
         }),
-        onRecovered: outcome => { if (recovered.push(outcome) === count) complete.resolve(); },
+        onPublication: unit => { for (const {outcome} of unit.fates ?? []) if (recovered.push(outcome) === count) complete.resolve(); },
       });
       await within(complete.promise, 'recovery of forty pending positions');
       const identity = ({stream, p, slot, arg}) => [stream, p, slot, arg];
       assert.deepEqual(replayed.map(identity), sent.map(identity));
       assert.equal(recovered.every(outcome => outcome.tag === 'Returned'), true);
       await h.checkEffects([20, 20, 0]);
+    },
+    // Bug: an Observe handle on one session can act for, or see into, a Drive session bound with
+    // another credential. Oracle: the Drive's own answer, and the Place's effect counters.
+    async observe_beside_a_drive_call(h) {
+      const a = await h.client('observed', {tap: {capture: 'payload'}});
+      const observe = a.tap.observe({entries: [want[0]], fields: ['state', 'pending']});
+      const before = observe.read({read: 'state'});
+      // The Drive is a second process with its own session, bound by the credential only it holds.
+      const driven = exec(compiler, ['call', executable, '--url', h.ws(), '--set', 'place.n_place=1048576',
+        '--credential-env', 'HIRSEL_DRIVE_CREDENTIAL', '--', 'runner/recovery_double', '--value', '21'],
+        {env: {...process.env, HIRSEL_DRIVE_CREDENTIAL: Buffer.from('drive').toString('hex')}});
+      const own = a.bump(21);
+      const reads = [observe.read({read: 'pending'}), observe.read({call: 'runner.recovery_double', arguments: {value: 1}})];
+      const [{stdout}, mine] = await Promise.all([driven, own]);
+      const {tag, value} = JSON.parse(stdout);
+      assert.deepEqual({tag, value}, {tag: 'Returned', value: 42}, 'the Drive doubled 21 under its own credential');
+      assert.equal(mine.tag, 'Returned');
+      assert.equal(before.value.state, 'Ready');
+      assert.equal(reads[0].tag, 'Ok');
+      assert.equal(reads[0].value.intents.length + reads[0].value.withheld, 1, 'the observed session shows its own call only');
+      assert.deepEqual(reads[1], {tag: 'Denied', reason: 'Mutation'});
+      const scope = a.tap.recording().scope.principal;
+      assert.equal(Buffer.from(scope.subject, 'hex').toString(), 'sdk-recovery', 'the observed session keeps its own principal');
+      await h.checkEffects([1, 0, 0]);
     },
     async concurrent_same_caller_bridge(h) {
       const captured = Promise.withResolvers();
@@ -293,7 +317,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       await h.start();
       await h.evict(key);
       const replayed = Promise.withResolvers();
-      const reopened = await h.client('http', {fetch: fault.fetch, onRecovered: replayed.resolve, ready: false});
+      const reopened = await h.client('http', {fetch: fault.fetch, onPublication: unit => { if (unit.fates?.length) replayed.resolve(unit.fates[0].outcome); }, ready: false});
       assert.deepEqual(await replayed.promise, unknown);
       assert.equal(reopened.client.state, 'Ready');
       assertMarkedRetry(fault, key);
@@ -322,7 +346,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       };
       const a = await h.client('http', {
         fetch: fault.fetch, clock, followPlace: true,
-        onState: state => { if (state === 'Backoff') disconnected.resolve(); },
+        watch: state => { if (state === 'Backoff') disconnected.resolve(); },
       });
       const answer = a.client.callHttp(want[0], bump(21));
       const key = await committedKey(fault);
@@ -357,24 +381,25 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       await current.stop();
     };
     const h = {
+      ws: () => place.ws,
       start: async () => { place = await startPlace(executable, quota ? 'quota-one' : 'serve', directory); },
       stop,
       client: async (label, options = {}) => {
-        const {fetch, ready = true, followPlace = false, memory = false, ...callbacks} = options;
+        const {fetch, ready = true, followPlace = false, memory = false, watch, tap, ...callbacks} = options;
         const transport = followPlace ? {
           socket: (_url, protocol) => new WebSocket(place.ws, protocol),
           http: {url: place.http, fetch: (url, request) => fetch(new URL(url.pathname, place.http), request)},
         } : {http: {url: place.http, fetch}};
         const storage = memory ? new runtime.MemoryStorage() : new runtime.NodeStorage(join(name, label));
-        const client = await runtime.Client.open({
-          url: place.ws, frame: Frame, wants: want, kinds: kind, identity, storage, ...callbacks,
-          ...transport,
-        });
+        const opts = {url: place.ws, frame: Frame, wants: want, kinds: kind, identity, storage, ...callbacks, ...transport};
+        const opened = tap ? await runtime.tap.open(opts, tap) : {client: await runtime.Client.open(opts)};
+        const {client} = opened;
         clients.push(client);
+        if (watch) client.observeState(watch);
         if (ready) await client.whenReady();
         const {call} = bind(client);
         return {
-          client, storage, bump: value => call.runner.recovery_bump({value}),
+          client, storage, tap: opened.tap, bump: value => call.runner.recovery_bump({value}),
           double: value => call.runner.recovery_double({value}), echo: value => call.runner.recovery_echo({value}),
         };
       },

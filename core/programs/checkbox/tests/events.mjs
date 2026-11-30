@@ -84,8 +84,11 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
       reserve: {bytes: 1024n, work: 256n}},
     clock: {now: () => Date.now(), random: () => 0.99,
       set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id)},
-    onDiagnostic: message => history.push(['diagnostic', message]),
   });
+  // A listener's throw reaches the host as an uncaught error and never interrupts delivery.
+  const uncaught = error => history.push(['diagnostic', String(error)]);
+  if (globalThis.process?.on) process.on('uncaughtException', uncaught);
+  else addEventListener('error', event => { event.preventDefault(); uncaught(event.error); });
   try {
     const api = bind(client);
     const first = api.call.main.toggle(4).catch(error => ({tag: error.code}));

@@ -17,7 +17,7 @@ type Connection =
   | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
   | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>});
 type Loss = ({tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
-  {tag: 'CredentialLost'; cause: string}) & {closeCode?: number};
+  {tag: 'CredentialLost'}) & {closeCode?: number};
 
 export type Phase =
   | Connection
@@ -45,7 +45,7 @@ export type Event =
   | (Epoch & {tag: 'Incompatible'; code: number})
   | {tag: 'CredentialLost'; cause: string}
   | {tag: 'Unbound'; cause: string}
-  | {tag: 'Stop'; state: Stopped; outcome?: LostCall; diagnostic?: string};
+  | {tag: 'Stop'; state: Stopped; outcome?: LostCall; cause?: unknown};
 
 export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
@@ -53,7 +53,6 @@ export type Action =
   | {tag: 'Begin' | 'SendPending'}
   | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
   | {tag: 'RefreshCredential'}
-  | {tag: 'Diagnostic'; message: string}
   | {tag: 'BindWelcome'; frame: Welcome}
   | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
   | {tag: 'WindowRefused'; frame: Extract<Frame, {tag: 'WindowRefused'}>}
@@ -98,12 +97,9 @@ function begin(phase: Dormant, {hasCredentialSource}: StepContext): Transition {
     {tag: 'State', state: 'Connecting'}, {tag: 'ClearSubscriptions'}, {tag: 'OpenSocket'});
 }
 
-function unbound(phase: Dormant | Extract<Phase, {tag: 'Acquiring'}>, cause: string, ctx: StepContext): Transition {
-  const message = ctx.hasCredentialSource
-    ? `Unbound: the place refused the credential and one refresh did not recover (${cause})`
-    : `Unbound: the place binds callers and needs a credential; pass \`credential\` to Client.open (${cause})`;
+function unbound(phase: Dormant | Extract<Phase, {tag: 'Acquiring'}>): Transition {
   return change({tag: 'Unbound', epoch: phase.epoch + 1, backoff: phase.backoff},
-    ...teardown, {tag: 'State', state: 'Unbound'}, {tag: 'Diagnostic', message}, {tag: 'RejectReady', code: 'Unbound'});
+    ...teardown, {tag: 'State', state: 'Unbound'}, {tag: 'RejectReady', code: 'Unbound'});
 }
 
 function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
@@ -120,27 +116,23 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
         {tag: 'ArmBackoff', maxMs: backoff}, {tag: 'State', state: 'Backoff'});
     case 'Incompatible': {
       const {code} = loss;
-      const message = code === 1009 ? 'Stored reply exceeds the server message limit (1009)'
-        : `Incompatible (${code}); reload bindings or reconnect explicitly`;
       return change({tag: 'Incompatible', epoch, backoff, credential}, ...teardown,
-        {tag: 'State', state: 'Incompatible'}, {tag: 'Diagnostic', message},
+        {tag: 'State', state: 'Incompatible'},
         ...(code === 1009 ? [{tag: 'RejectCalls', code: 'ReplyTooLarge'} as const] : []),
         {tag: 'RejectReady', code: code === 1009 ? 'ReplyTooLarge' : 'Incompatible'});
     }
     case 'CredentialLost':
-      if (!ctx.hasCredentialSource || credential?.refused) return unbound(phase, loss.cause, ctx);
+      if (!ctx.hasCredentialSource || credential?.refused) return unbound(phase);
       return change({tag: 'Acquiring', epoch, backoff, request: {tag: 'Refresh', refused: credential?.bytes}},
-        ...teardown, {tag: 'State', state: 'CredentialNeeded'},
-        {tag: 'Diagnostic', message: `CredentialNeeded: the place refused the session credential (${loss.cause}); refreshing once`},
-        {tag: 'RefreshCredential'});
+        ...teardown, {tag: 'State', state: 'CredentialNeeded'}, {tag: 'RefreshCredential'});
   }
 }
 
 function socketLoss(phase: Connection, code?: number): Loss {
   if (code === 4403) return {tag: 'ConnectDenied', closeCode: code};
-  if (code === 4401) return {tag: 'CredentialLost', cause: 'Close 4401', closeCode: code};
+  if (code === 4401) return {tag: 'CredentialLost', closeCode: code};
   if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
-    return {tag: 'CredentialLost', cause: 'Close 1008 before Welcome', closeCode: code};
+    return {tag: 'CredentialLost', closeCode: code};
   if (code === 1007 || code === 1008 || code === 1009) return {tag: 'Incompatible', code, closeCode: code};
   const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
   return {tag: 'Transient', closeCode};
@@ -197,9 +189,9 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
       if (phase.tag === 'Acquiring') {
         const refused = phase.request.tag === 'Refresh' ? phase.request.refused : undefined;
         const {bytes} = event;
-        if (!bytes?.length) return unbound(phase, 'the credential source gave none', ctx);
+        if (!bytes?.length) return unbound(phase);
         if (refused && refused.length === bytes.length && refused.every((byte, i) => byte === bytes[i]))
-          return unbound(phase, 'the refresh returned the refused credential', ctx);
+          return unbound(phase);
         return change({tag: 'Opening', epoch: phase.epoch + 1, backoff: phase.backoff,
           credential: {bytes: bytes.slice(), refused}}, {tag: 'State', state: 'Connecting'},
           {tag: 'ClearSubscriptions'}, {tag: 'OpenSocket'});
@@ -233,12 +225,12 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
     case 'CredentialLost':
     case 'Unbound':
       if (phase.tag === 'Acquiring' && phase.credential) {
-        if (event.tag === 'Unbound' || phase.credential.refused) return unbound(phase, event.cause, ctx);
+        if (event.tag === 'Unbound' || phase.credential.refused) return unbound(phase);
         return change({...phase, credential: undefined, request: {tag: 'Refresh', refused: phase.credential.bytes}},
           ...teardown, {tag: 'State', state: 'CredentialNeeded'});
       }
       if (connected(phase) || phase.tag === 'Backoff')
-        return event.tag === 'Unbound' ? unbound(phase, event.cause, ctx) : lose(phase, event, ctx);
+        return event.tag === 'Unbound' ? unbound(phase) : lose(phase, event, ctx);
       break;
     case 'Frame': {
       if (!connected(phase)) break;
@@ -325,7 +317,6 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
       if (phase.tag !== 'Closed' || event.state === 'Closed')
         return change({tag: event.state, epoch: phase.epoch + 1}, ...teardown,
           {tag: 'State', state: event.state},
-          ...(event.diagnostic === undefined ? [] : [{tag: 'Diagnostic', message: event.diagnostic} as const]),
           ...(event.outcome === undefined ? [] : [{tag: 'Finish', outcome: event.outcome} as const]),
           {tag: 'RejectReady', code: event.state});
       break;

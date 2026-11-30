@@ -55,10 +55,10 @@ export function codecFate({ intent, deliveryVersion, outcome }) {
                 : { tag: 'LocalRefusal', value: outcome.tag } };
 }
 /**
- * @typedef {{ readonly fate: Fate; readonly call?: Waiter; readonly detached?: boolean }} Delivery
+ * @typedef {{ readonly fate: Fate; readonly call?: Waiter }} Delivery
  */
 /**
- * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void; recovered(outcome: Outcome<Uint8Array>): void; diagnostic(message: string): void }} Session
+ * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void }} Session
  */
 export class PublicationDriver {
     subscriptions;
@@ -155,7 +155,7 @@ export class PublicationDriver {
             const visible = page.tag === 'Ended' && page.value.reason.tag === 'Capacity'
                 ? { tag: 'Ended', reason: 'Capacity', fates: [], capacity: page.value.reason.value } : unit;
             for (const listen of [...this.observers])
-                eventCallback(() => listen(visible), this.session.diagnostic);
+                eventCallback(() => listen(visible));
         }
         finally {
             this.session.reduce({ tag: 'Host', value: { tag: 'Release', value: id } });
@@ -305,7 +305,7 @@ export class PublicationDriver {
             this.version = version;
             const { content, seatLosses } = this.subscriptions.commit(staged);
             for (const notify of seatLosses)
-                eventCallback(notify, this.session.diagnostic);
+                eventCallback(notify);
             this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
         }
         else if (frame.tag === 'Reset') {
@@ -362,7 +362,7 @@ export class PublicationDriver {
      * @returns {void}
      */
     reject(call, error) {
-        this.record({ fate: { intent: call.intent, outcome: { tag: 'LocallyUnknown' } }, detached: true });
+        this.record({ fate: { intent: call.intent, outcome: { tag: 'LocallyUnknown' } } });
         call.reject(error);
     }
     /**
@@ -407,11 +407,7 @@ export class PublicationDriver {
      * @returns {void}
      */
     deliver(deliveries) {
-        for (const { fate, call, detached } of deliveries) {
-            if (call)
-                call.resolve(fate.outcome);
-            else if (!detached)
-                this.session.recovered(fate.outcome);
-        }
+        for (const { fate, call } of deliveries)
+            call?.resolve(fate.outcome);
     }
 }

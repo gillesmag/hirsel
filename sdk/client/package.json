@@ -23,6 +23,10 @@
       "types": "./dist/durable-browser.d.ts",
       "default": "./dist/durable-browser.js"
     },
+    "./tap": {
+      "types": "./dist/tap.d.ts",
+      "default": "./dist/tap.js"
+    },
     "./signals": {
       "types": "./dist/signals.d.ts",
       "default": "./dist/signals.js"

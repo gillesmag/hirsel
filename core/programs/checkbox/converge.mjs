@@ -188,11 +188,11 @@ export async function converge(origin, generated, {
     const credential = crypto.getRandomValues(new Uint8Array(16));
     const sdk = await runtime.Client.open({
       url: url.href, frame: Frame, wants: want, kinds: kind, identity, storage, credential: async () => credential, socket: wire.connect,
-      onState: state => {
-        if (['StorageUnavailable', 'Incompatible', 'Fenced'].includes(state)) {
-          failure.error ??= new Error(`client ${id}: ${state}`);
-        }
-      },
+    });
+    sdk.observeState(state => {
+      if (['StorageUnavailable', 'Incompatible', 'Fenced'].includes(state)) {
+        failure.error ??= new Error(`client ${id}: ${state}`);
+      }
     });
     live.push(sdk);
     const api = bind(sdk);

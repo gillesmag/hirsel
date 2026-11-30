@@ -15,7 +15,6 @@ export declare function codecFate({ intent, deliveryVersion, outcome }: Fate): C
 interface Delivery {
     readonly fate: Fate;
     readonly call?: Waiter;
-    readonly detached?: boolean;
 }
 interface Session {
     phase(): Phase;
@@ -31,8 +30,6 @@ interface Session {
     incompatible(code: number, epoch: number): Promise<void>;
     resubscribe(): Promise<void>;
     pump(): void;
-    recovered(outcome: Outcome<Uint8Array>): void;
-    diagnostic(message: string): void;
 }
 export declare class PublicationDriver {
     private readonly subscriptions;

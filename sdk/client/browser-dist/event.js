@@ -12,19 +12,16 @@
 /**
  * @typedef {{ decode: DecodePayload<unknown> }} EventFeed
  */
+// A listener's failure never interrupts delivery. It surfaces as the host's uncaught error.
 /**
  * @param {() => void} callback
- * @param {(message: string) => void} [diagnostic]
  * @returns {void}
  */
-export function eventCallback(callback, diagnostic) {
+export function eventCallback(callback) {
     try {
         callback();
     }
     catch (error) {
-        try {
-            diagnostic?.(String(error));
-        }
-        catch { }
+        queueMicrotask(() => { throw error; });
     }
 }

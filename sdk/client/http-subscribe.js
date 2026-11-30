@@ -156,7 +156,7 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
   let version;
   let dispatching = false, abortAfterDispatch = false;
   /** @type {(callback: () => void) => void} */
-  const notify = binding.event ? callback => eventCallback(callback, options.onDiagnostic) : callback => callback();
+  const notify = binding.event ? eventCallback : callback => callback();
   const handle = /** @type {SseSubscription} */ (subscriptionHandle(state, codec, () => {
     if (dispatching) abortAfterDispatch = true;
     else controller.abort();

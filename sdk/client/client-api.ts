@@ -1,6 +1,6 @@
 import type {Clock, Socket} from './browser.js';
-import {equal, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
-import type {HttpOptions, HttpReply} from './delivery.js';
+import {type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
+import type {HttpOptions} from './delivery.js';
 import type {DecodePayload} from './event.js';
 import type {Storage} from './persistence.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
@@ -29,8 +29,6 @@ export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 // The generated bindings' `kind`, one per `want`. Only a transact call is stored, so only its
 // reply moves the stream position; a granted call's body is never re-sent once it may have run.
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
-/** Milliseconds on the client clock. A call can end while still waiting for a lane. */
-export interface CallTiming { readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }
 // Each tuple gives the default and the largest exact value accepted by the host API.
 const clientFields = {
   // Milliseconds sent in the u32 wire deadline. A local timeout after possible execution reports LocallyUnknown.
@@ -67,13 +65,9 @@ export interface Options {
   // serialized work and storage lock. Undefined bytes mean none can be had.
   credential?: () => Promise<Uint8Array | undefined>;
   http?: HttpOptions;
-  onHttpRecovered?: (reply: HttpReply) => void;
   socket?: (url: string, protocol: string) => Socket; clock?: Clock;
-  onState?: (state: State, lastCloseCode?: number) => void;
-  onDiagnostic?: (diagnostic: string) => void;
-  onRecovered?: (outcome: Outcome<Uint8Array>) => void;
+  // Receives every unit, including one published while `Client.open` is still running.
   onPublication?: (unit: Publication) => void;
-  onCallTiming?: (timing: CallTiming) => void;
 }
 
 export class ClientError extends Error {
@@ -90,13 +84,4 @@ export function connectionError(phase: Phase, code: string): ClientError {
   return phase.tag === 'SubjectTooLong'
     ? new SubjectTooLong(phase.limit, phase.actual)
     : new ClientError(code);
-}
-
-export function compareIdentity(options: Options, actual: Identity): void {
-  const expected = options.identity;
-  if (actual.digest.length === 0) options.onDiagnostic?.('identity unknown');
-  else if (expected && expected.n_place !== actual.n_place)
-    options.onDiagnostic?.(`launch identity mismatch: these bindings were generated with n_place ${expected.n_place} and the place serves ${actual.n_place}; regenerate with hirsel sdk ts --set place.n_place=${actual.n_place}`);
-  else if (expected && (!equal(expected.digest, actual.digest) || expected.target !== actual.target))
-    options.onDiagnostic?.('launch identity mismatch');
 }

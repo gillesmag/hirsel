@@ -10,4 +10,4 @@ export type DecodePayload<P> = (bytes: Uint8Array) => P;
 export interface EventFeed {
     decode: DecodePayload<unknown>;
 }
-export declare function eventCallback(callback: () => void, diagnostic?: (message: string) => void): void;
+export declare function eventCallback(callback: () => void): void;

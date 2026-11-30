@@ -1,6 +1,6 @@
 import type { Clock, Socket } from './browser.js';
 import { type CallOptions, type Subscription, type SubscriptionCodec } from './image.js';
-import type { HttpOptions, HttpReply } from './delivery.js';
+import type { HttpOptions } from './delivery.js';
 import type { DecodePayload } from './event.js';
 import type { Storage } from './persistence.js';
 import type { LiveRoom, RoomCodec, RoomHandlers, RoomPacing } from './room.js';
@@ -25,12 +25,6 @@ export interface Identity {
     n_place: bigint;
 }
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
-/** Milliseconds on the client clock. A call can end while still waiting for a lane. */
-export interface CallTiming {
-    readonly enqueuedAt: number;
-    readonly admittedAt?: number;
-    readonly outcomeAt: number;
-}
 declare const clientFields: {
     readonly 'client.call.deadline_ms': readonly [30000, 4294967295];
     readonly 'host.sdk.room_check_ms': readonly [16, 2147483647];
@@ -53,14 +47,9 @@ export interface Options {
     identity?: Identity;
     credential?: () => Promise<Uint8Array | undefined>;
     http?: HttpOptions;
-    onHttpRecovered?: (reply: HttpReply) => void;
     socket?: (url: string, protocol: string) => Socket;
     clock?: Clock;
-    onState?: (state: State, lastCloseCode?: number) => void;
-    onDiagnostic?: (diagnostic: string) => void;
-    onRecovered?: (outcome: Outcome<Uint8Array>) => void;
     onPublication?: (unit: Publication) => void;
-    onCallTiming?: (timing: CallTiming) => void;
 }
 export declare class ClientError extends Error {
     readonly code: string;
@@ -77,5 +66,4 @@ export declare class WindowRefused extends ClientError {
     constructor(head: number, max: number);
 }
 export declare function connectionError(phase: Phase, code: string): ClientError;
-export declare function compareIdentity(options: Options, actual: Identity): void;
 export {};
