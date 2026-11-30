@@ -56,7 +56,9 @@ impl RunState {
         }
     }
 
-    pub(super) fn park(worker: Scheduler) -> Self {
+    pub(super) fn park(mut worker: Scheduler) -> Self {
+        worker.timers.release_inactive();
+        worker.parked.release_inactive();
         Self {
             timers: worker.timers,
             next: worker.next,

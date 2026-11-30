@@ -40,9 +40,11 @@ struct Arm<T> {
     last_turn: u64,
 }
 
+type Registrations<T> = std::collections::HashMap<ReadyToken, Arm<T>, foldhash::fast::RandomState>;
+
 pub struct WaitArms<T> {
-    // Only runtime-issued tokens become keys. Providers can submit lookups.
-    live: std::collections::HashMap<ReadyToken, Arm<T>, foldhash::fast::RandomState>,
+    // Runtime-issued tokens become keys when a provider first parks.
+    live: Option<Box<Registrations<T>>>,
     next_identity: u64,
     turn: u64,
 }
@@ -63,7 +65,7 @@ impl<T> WaitArms<T> {
         self.next_identity = identity
             .checked_add(1)
             .unwrap_or_else(|| crate::run_stop::stop_static(b"HostHandles"));
-        self.live.insert(
+        self.live.get_or_insert_with(Box::default).insert(
             ReadyToken(token),
             Arm {
                 task,
@@ -74,12 +76,15 @@ impl<T> WaitArms<T> {
     }
 
     pub fn capture(&mut self, tokens: impl IntoIterator<Item = u64>, captured: &mut Vec<ReadyArm>) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
         self.turn = self
             .turn
             .checked_add(1)
             .unwrap_or_else(|| crate::run_stop::stop_static(b"HostHandles"));
         captured.extend(tokens.into_iter().filter_map(|token| {
-            let arm = self.live.get_mut(&ReadyToken(token))?;
+            let arm = live.get_mut(&ReadyToken(token))?;
             if arm.last_turn == self.turn {
                 return None;
             }
@@ -93,7 +98,7 @@ impl<T> WaitArms<T> {
 
     pub fn take_captured(&mut self, ready: ReadyArm) -> Option<T> {
         use std::collections::hash_map::Entry;
-        match self.live.entry(ReadyToken(ready.token)) {
+        match self.live.as_mut()?.entry(ReadyToken(ready.token)) {
             Entry::Occupied(arm) if arm.get().identity == ready.identity => Some(arm.remove().task),
             _ => None,
         }
@@ -102,24 +107,37 @@ impl<T> WaitArms<T> {
     pub fn providers(&self) -> impl Iterator<Item = &T> {
         self.live
             .iter()
+            .flat_map(|live| live.iter())
             .filter(|(token, _)| token.0 & CHANNEL_TOKEN_TAG == 0)
             .map(|(_, arm)| &arm.task)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.live.is_empty()
+        self.live.as_ref().is_none_or(|live| live.is_empty())
+    }
+
+    /// A stack-free park releases an empty table and preserves the next arm identity.
+    pub fn release_inactive(&mut self) {
+        if self.is_empty() {
+            self.live = None;
+        }
     }
 
     #[cfg(feature = "unit-check")]
     pub fn len(&self) -> usize {
-        self.live.len()
+        self.live.as_ref().map_or(0, |live| live.len())
     }
 
     pub fn remove(&mut self, token: u64) {
-        self.live.remove(&ReadyToken(token));
+        if let Some(live) = &mut self.live {
+            live.remove(&ReadyToken(token));
+        }
     }
 
     pub fn get(&self, token: u64) -> Option<&T> {
-        self.live.get(&ReadyToken(token)).map(|arm| &arm.task)
+        self.live
+            .as_ref()?
+            .get(&ReadyToken(token))
+            .map(|arm| &arm.task)
     }
 }
