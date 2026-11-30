@@ -198,11 +198,34 @@ window:
   permit. On a host, reservations hold place slots in the host's own capacity ledger, one row
   per Place replaced by a higher generation, and end at the Place's assignment or at the end
   of the incarnation that made them (RUNNER-SPEC §14.12.3). Drain proceeds in phases (close admission, warm/transfer, collect settled receipts)
-  against declared disruption budgets. A node is drained once it holds no Place, has
-  no open incoming permit and owes no source release. The controller persists the source
+  against declared disruption budgets. The controller persists the source
   and seal attempt with the release disposition. An acknowledgement confirms release.
   Revocation or removal waives it. A waived release makes no claim about erasure.
   A silent enrolled source leaves the release pending and the drain incomplete.
+- **Destination choice.** Each host's Place worker reports to the controller the place
+  slots it offers and a count of its durable commits in this incarnation. The report is
+  volatile and bound to the link-pinned `(node, incarnation)`. A node is a destination only
+  while it is `Serving`, healthy, connected, and its current incarnation's report is
+  younger than one healthy-observer window. The controller charges one slot of a node for
+  each Place it holds, each open permit that targets it and each source copy it has not
+  released, and issues no permit to a node with no free slot (`TargetFull`). A drain picks
+  the eligible node with the most free slots, the lowest node id among equals. A Place
+  with no destination stays on the draining node and the drain stays incomplete.
+- **Drain status.** The controller answers one record per node, read from its committed
+  Place rows and the roster:
+  - `accepted`: the roster marks the node `Draining`, so admission to it is closed.
+  - `completed`: accepted, and the node holds no Place, no open permit targets it and it
+    owes no source release. Nothing else completes a drain.
+  - The counts behind `completed`: Places held, open incoming permits, owed source
+    releases.
+  - One disposition per Place the node is party to: on the node, moving out or moving in
+    (with the permit's attempt, target `(node, incarnation)`, generation, whether the
+    source seal is durable, and the target incarnation's last report with the controller
+    times it was last heard and last advanced), release pending, release settled by the
+    source's receipt, or release waived.
+  - The controller `(node, incarnation)` that answered. A reader that waits for
+    completion rereads the record after any interruption, and refuses an answer whose
+    controller identity differs from the one that accepted the drain.
 - **Routing.** Durable intent travels over scoped `CoverSet` subscriptions; volatile placement
   snapshots and deltas carry `(issuer_epoch, seq)` plus per-key monotone range generations
   (`merge = max(parent_a, parent_b) + 1`), bounded redirect hops and full snapshot repair on

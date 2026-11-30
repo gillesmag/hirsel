@@ -11,8 +11,11 @@ pub const PLACES: u64 = 2
 
 const RESEND_NS: u64 = 2000000
 
+// A worker repeats its report at this period, and at once after durable progress.
+const REPORT_NS: u64 = 100000000
+
 pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServing | TargetUnhealthy
-    | Busy | MoveSetting(String)
+    | TargetFull | Busy | MoveSetting(String)
 
 /// Row count, content digest and partition metadata of a sealed partition.
 pub type Seal: codec + key + send {
@@ -49,7 +52,7 @@ pub type Wire: codec + key + send = MoveFreeze(u64, fleet_kernel.move_kernel.Id1
     fleet_kernel.move_kernel.Id16) | MoveWon(u64, fleet_kernel.move_kernel.Id16,
     fleet_kernel.move_kernel.HeadView) | MoveSuperseded(u64, fleet_kernel.move_kernel.Id16,
     fleet_kernel.move_kernel.HeadPair) | MoveRelease(u64, fleet_kernel.move_kernel.Id16)
-    | MoveReleased(u64, fleet_kernel.move_kernel.Id16)
+    | MoveReleased(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64)
 
 pub type Worker {
     controller: u64,
@@ -58,7 +61,12 @@ pub type Worker {
     tenure: List[Tenure],
     sessions: List[lease_directory.DirSession],
     staged: List[u64],
-    sent_at: List[u64]
+    sent_at: List[u64],
+    // Place slots this host offers, and its durable commits in this incarnation.
+    slots: u64,
+    progress: u64,
+    reported: Option[u64],
+    reported_at: u64
 }
 
 pub fn slot(place: u64) -> Option[u64] {
@@ -86,7 +94,9 @@ pub fn decode(data: Bytes) -> Option[Wire] {
 }
 
 /// Declare the partition slots in a fresh host database and seal its schema.
-pub fn open_worker(mut db: store.Db, controller: u64) -> Result[Worker, MoveError] waits {
+/// `slots` is the number of Places this host offers to hold (FLT-4 capacity).
+pub fn open_worker(mut db: store.Db, controller: u64, slots: u64) -> Result[Worker,
+    MoveError] waits {
     let mut decl = store.declare(db, Migrate) ?=> |_| Storage
     let mut parts: List[lease_directory.DirectoryHandles[u64]] = list.new()
     let mut cells: List[store.Cell[Tenure]] = list.new()
@@ -112,7 +122,8 @@ pub fn open_worker(mut db: store.Db, controller: u64) -> Result[Worker, MoveErro
     }
     let _ = store.seal(mut db, take decl) ?=> |_| Storage
     Ok(Worker(controller, parts: take parts, cells: take cells, tenure: take tenure,
-        sessions: take sessions, staged: take staged, sent_at: take sent_at))
+        sessions: take sessions, staged: take staged, sent_at: take sent_at, slots, progress: 0,
+        reported: None, reported_at: 0))
 }
 
 pub fn holding(w: Worker, place: u64) -> Option[fleet_kernel.move_kernel.HeadPair] {
@@ -224,6 +235,7 @@ fn commit_tenure(mut w: Worker, mut db: store.Db, i: u64, take next: Tenure, wip
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
     w.tenure[i] = take next
+    w.progress += 1
     Ok(())
 }
 
@@ -296,6 +308,7 @@ fn promote(mut w: Worker, mut db: store.Db, clock: Clock, i: u64,
     let session = done.value
     w.sessions[i] = session
     w.tenure[i] = Holding(pair)
+    w.progress += 1
     Ok(())
 }
 
@@ -421,6 +434,7 @@ pub fn worker_message(mut w: Worker, mut db: store.Db, mut hub: host_links.HostL
                     st.seal.rows {
                     stage_row(mut db, w.parts[i], key, row)?
                     w.staged[i] += 1
+                    w.progress += 1
                     w.sent_at[i] = 0
                 }
             }
@@ -502,11 +516,17 @@ pub fn worker_place(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLin
     Ok(())
 }
 
-/// Advance every staging partition: pull the next sealed row, or prove the
-/// staged copy against the seal and ask the controller for the head.
+/// Report this host's offered slots and progress, then advance every staging
+/// partition: pull the next sealed row, or prove the staged copy against the
+/// seal and ask the controller for the head.
 pub fn worker_poll(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLinks, clock: Clock) ->
     Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
+    if w.reported != Some(w.progress) || now - w.reported_at >= REPORT_NS {
+        w.reported = Some(w.progress)
+        w.reported_at = now
+        send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress))
+    }
     for i in 0u64 .. PLACES {
         let current: Tenure = clone(w.tenure[i])
         if now - w.sent_at[i] < RESEND_NS {

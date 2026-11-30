@@ -36,6 +36,13 @@ type MoveCluster {
 }
 
 fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits {
+    move_cluster_offering(network, clock, random, live.PLACES)
+}
+
+// A cluster whose worker 2 offers `slots2` place slots. Returns once the controller
+// holds a report from both workers.
+fn move_cluster_offering(network: Net, clock: Clock, random: Random, slots2: u64) ->
+    MoveCluster waits {
     let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
     let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
     let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
@@ -80,14 +87,21 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
         barrier_window_ms: None)))
     let mut db1 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         16777216u64, store.default_settings())))
-    let w1 = result.unwrap(live.open_worker(mut db1, 0))
+    let w1 = result.unwrap(live.open_worker(mut db1, 0, live.PLACES))
     let mut db2 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         16777216u64, store.default_settings())))
-    let w2 = result.unwrap(live.open_worker(mut db2, 0))
-    MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
+    let w2 = result.unwrap(live.open_worker(mut db2, 0, slots2))
+    let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, db1: take db1, w1: take w1, db2: take db2, w2: take w2,
         replies: list.new(), seen1: list.new(), nonce: 0, pump_moves: true, offline1: false,
         spare_key: take spare_key, initial: take initial)
+    let reported = host.mono_ns(clock)
+    while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
+        cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, reported, "workers did not report their slots")
+    }
+    take cl
 }
 
 fn seed_place(mut cl: MoveCluster, clock: Clock, place: u64, node: u64) ->
@@ -335,7 +349,7 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
     let mut key: u64 = 12
     let mut moved: u64 = 0
-    while routed(cl, 1) != (2, 2) || !live.drained(cl.control, 1) || key < 16 {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) || key < 16 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
         key += 1
         if moved == 0 && routed(cl, 1) == (2, 2) {
@@ -383,7 +397,7 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     }
     let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.drained(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "setup move did not complete")
     }
@@ -464,6 +478,10 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         fail("a stale incarnation changed durable state")
     }
     Ok(())
+}
+
+fn drain_of(cl: MoveCluster, node: u64) -> live.DrainStatus {
+    option.unwrap(live.drain_status(cl.control, cl.root.hub, node))
 }
 
 fn begin_sealed_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
@@ -632,7 +650,8 @@ fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random) -
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         true)))
-    if live.drained(cl.control, 1) {
+    let status = drain_of(cl, 1)
+    if status.completed || status.incoming_permits != 1 {
         fail("open incoming permit disappeared from drain")
     }
     Ok(())
@@ -740,7 +759,7 @@ fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, out
     let row = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         true)))
     let mut key: u64 = 6
-    while !live.drained(cl.control, 1) || key < 10 {
+    while !drain_of(cl, 1).completed || key < 10 {
         list.push(mut one, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
         list.push(mut two, (key, claim_key(mut cl, clock, random, 2, key, 0, mut others)))
         key += 1
@@ -767,6 +786,92 @@ fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, out
     }
     if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1) != Error(TargetNotServing) {
         fail("a place moved back to the drained node")
+    }
+    Ok(())
+}
+
+fn disposition_of(status: live.DrainStatus, place: u64) -> Option[live.Disposition] {
+    for p in status.places {
+        if p.place == place {
+            return Some(p.disposition)
+        }
+    }
+    None
+}
+
+/// bug: Drain gives a Place to the first serving node whatever its capacity, and reports one Boolean that cannot tell an accepted drain from a completed one, or a Place still on the node from one whose source release is settled.
+/// oracle: FLT-4. Worker 2 offers one slot and node 1 holds two Places. Before `SetDrain(1)` the record is not accepted; after it the record is accepted and never completed. Only place 1 gets a permit, worker 2's progress count rises while it is `MovingOut`, and it ends `ReleaseSettled` by node 1's receipt. Place 2 stays `OnNode` at epoch 1 with no permit.
+@test
+fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
+    let mut cl = move_cluster_offering(network, clock, random, 1)
+    let _ = seed_place(mut cl, clock, 1, 1)
+    let _ = seed_place(mut cl, clock, 2, 1)
+    let mut epochs: List[u64] = list.new()
+    for key in 0u64 .. 6 {
+        let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
+    }
+    let idle = drain_of(cl, 1)
+    if idle.accepted || idle.completed || idle.held != 2 {
+        fail("a serving node reads as draining")
+    }
+    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
+        true)))
+    let accepted = drain_of(cl, 1)
+    if !accepted.accepted || accepted.completed || accepted.held != 2 || accepted.controller != 0 ||
+        accepted.controller_incarnation != 5 || accepted.incarnation != 6 {
+        fail("an accepted drain with both Places on the node")
+    }
+    let start = host.mono_ns(clock)
+    let mut first: Option[u64] = None
+    let mut advanced = false
+    let mut after: u64 = 0
+    while after < 64 {
+        move_step(mut cl, clock, random)
+        let now = drain_of(cl, 1)
+        if now.completed || !now.accepted {
+            fail("a drain with a Place on the node read completed")
+        }
+        if disposition_of(now, 2) != Some(OnNode) || routed(cl, 2) != (1, 1) {
+            fail("the full destination was given a second Place")
+        }
+        match disposition_of(now, 1) {
+            Some(MovingOut(t)) => {
+                if t.target != 2 || t.target_incarnation != 7 {
+                    fail("drain evidence names another destination")
+                }
+                if let Some(seen) = t.witness {
+                    match first {
+                        None => {
+                            first = Some(seen.progress)
+                        },
+                        Some(base) => {
+                            advanced = advanced || seen.progress > base
+                        },
+                    }
+                }
+            },
+            Some(ReleasePending(p)) => {
+                if p.node != 1 || now.owed_releases != 1 || now.held != 1 {
+                    fail("an owed source release is not counted")
+                }
+            },
+            Some(ReleaseSettled(p)) => {
+                if p.node != 1 || now.owed_releases != 0 || now.held != 1 || now.incoming_permits !=
+                    0 {
+                    fail("settled receipt counts")
+                }
+                after += 1
+            },
+            Some(OnNode) => (),
+            _ => fail("place 1 has no drain disposition"),
+        }
+        check_time(clock, start, "place 1 did not settle")
+    }
+    if !advanced || routed(cl, 1) != (2, 2) {
+        fail("the destination's progress witness did not advance during the transfer")
+    }
+    if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 2) != Error(TargetFull) {
+        fail("a permit was issued to a destination with no free slot")
     }
     Ok(())
 }

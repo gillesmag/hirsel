@@ -262,7 +262,7 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
     let drain = host.mono_ns(clock)
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         true)))
-    while !live.drained(cl.control, 1) || key < 20 {
+    while !option.unwrap(live.drain_status(cl.control, cl.root.hub, 1)).completed || key < 20 {
         list.push(mut two, (key, iso_claim(mut cl, clock, 2, key, mut others)))
         key += 1
         check_time(clock, drain, "drain did not complete")
@@ -298,7 +298,7 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
 fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: Stdout) waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
         store.default_settings())))
-    let mut w = result.unwrap(live.open_worker(mut db, 0))
+    let mut w = result.unwrap(live.open_worker(mut db, 0, live.PLACES))
     if node == 1 {
         for place in 1u64 .. 3 {
             let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,

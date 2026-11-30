@@ -18,12 +18,66 @@ pub type PlaceRow: codec + key + send {
     release: Release
 }
 
+// A destination's report is fresh for one healthy-observer window (FLT-4).
+const WITNESS_NS: u64 = 6000000000
+
+/// The last report of one host incarnation's Place worker: the slots it offers and
+/// its count of durable commits. `heard_ns` and `advanced_ns` are the controller's
+/// boot clock at the last report and at the last report that raised `progress`.
+pub type Witness: codec + key + send {
+    node: u64,
+    incarnation: u64,
+    slots: u64,
+    progress: u64,
+    heard_ns: u64,
+    advanced_ns: u64
+}
+
+/// One open permit as drain evidence. `witness` is the last report of the permitted
+/// target incarnation, however old.
+pub type Transfer: codec + key + send {
+    attempt: fleet_kernel.move_kernel.Id16,
+    target: u64,
+    target_incarnation: u64,
+    generation: u64,
+    sealed: bool,
+    witness: Option[Witness]
+}
+
+/// Where one Place stands in the drain of a node (FLT-4).
+pub type Disposition: codec + key + send = OnNode | MovingOut(Transfer) | MovingIn(Transfer)
+    | ReleasePending(Pending) | ReleaseSettled(Pending) | ReleaseWaived(Pending)
+
+pub type PlaceDrain: codec + key + send {
+    place: u64,
+    disposition: Disposition
+}
+
+/// Drain evidence for one node, read from the controller's committed rows. `accepted`
+/// says the roster closed admission to the node. `completed` says an accepted drain
+/// has nothing left: the node holds no Place, no open permit targets it and it owes no
+/// source release.
+pub type DrainStatus: codec + send {
+    node: u64,
+    incarnation: u64,
+    controller: u64,
+    controller_incarnation: u64,
+    accepted: bool,
+    completed: bool,
+    held: u64,
+    incoming_permits: u64,
+    owed_releases: u64,
+    places: List[PlaceDrain],
+    as_of_ns: u64
+}
+
 pub type Control {
     policy: fleet_kernel.move_kernel.Policy,
     me: u64,
     table: store.Table[u64, PlaceRow],
     rows: List[Option[PlaceRow]],
-    sent_at: List[u64]
+    sent_at: List[u64],
+    witness: List[Option[Witness]]
 }
 
 pub fn control_declare(mut d: store.Declare) -> Result[store.Table[u64, PlaceRow], store.Error] {
@@ -88,7 +142,10 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
         list.push(mut rows, take row)
         list.push(mut sent_at, 0)
     }
-    Ok(Control(policy, me, table: take table, rows: take rows, sent_at: take sent_at))
+    let mut witness: List[Option[Witness]] = list.new()
+    list.fill(mut witness, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
+    Ok(Control(policy, me, table: take table, rows: take rows, sent_at: take sent_at,
+        witness: take witness))
 }
 
 fn save(mut c: Control, mut db: store.Db, i: u64, take row: PlaceRow) -> Result[(),
@@ -171,6 +228,12 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks,
     if host_links.health(hub, target) != Healthy || !host_links.connected(hub, target) {
         return Error(TargetUnhealthy)
     }
+    let Some(seen) = fresh_witness(c, hub, target) else {
+        return Error(TargetUnhealthy)
+    }
+    if seen.slots <= reserved(c, target) {
+        return Error(TargetFull)
+    }
     let current: Option[PlaceRow] = clone(c.rows[i])
     let Some(take row) = take current else {
         return Error(UnknownPlace)
@@ -191,7 +254,43 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks,
     Ok(attempt)
 }
 
-fn eligible(hub: host_links.HostLinks, node: u64) -> bool {
+// The report of `node`'s current incarnation, if its worker sent one within the window.
+fn fresh_witness(c: Control, hub: host_links.HostLinks, node: u64) -> Option[Witness] {
+    let m = host_links.member(hub, node)?
+    let seen = c.witness[fleet_kernel.advisory.roster_slot(node)]?
+    if seen.node != node || seen.incarnation != m.incarnation || host_links.boot_now(hub) >=
+        int.saturating_add(seen.heard_ns, WITNESS_NS) {
+        return None
+    }
+    Some(seen)
+}
+
+// Slots of `node` the committed rows already account for: one per Place it holds,
+// per open permit that targets it and per source copy it has not released.
+fn reserved(c: Control, node: u64) -> u64 {
+    let mut used: u64 = 0
+    for row in c.rows {
+        if let Some(r) = row {
+            let mut takes = r.kernel.incumbent_node == node
+            for permit in r.kernel.open_permits {
+                if permit.target_node == node {
+                    takes = true
+                }
+            }
+            if let Awaiting(p) = r.release {
+                if p.node == node {
+                    takes = true
+                }
+            }
+            if takes {
+                used += 1
+            }
+        }
+    }
+    used
+}
+
+fn reachable(hub: host_links.HostLinks, node: u64) -> bool {
     if let Some(m) = host_links.member(hub, node) {
         return m.status == Serving && host_links.health(hub, node) == Healthy &&
             host_links.connected(hub, node)
@@ -199,30 +298,57 @@ fn eligible(hub: host_links.HostLinks, node: u64) -> bool {
     false
 }
 
-fn drain_target(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
+// A destination must be heard by the roster and by its own Place worker's report.
+fn eligible(c: Control, hub: host_links.HostLinks, node: u64) -> bool {
+    reachable(hub, node) && fresh_witness(c, hub, node) != None
+}
+
+// The eligible node other than `leaving` with the most free slots, lowest node first.
+// A node with no free slot is never chosen.
+fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
+    let mut best: Option[(u64, u64)] = None
     for i in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES {
-        if let Some(m) = host_links.member_at(hub, i) {
-            if m.node != leaving && m.node != c.me && eligible(hub, m.node) {
-                return Some(m.node)
-            }
+        let Some(m) = host_links.member_at(hub, i) else {
+            continue
+        }
+        if m.node == leaving || m.node == c.me || !eligible(c, hub, m.node) {
+            continue
+        }
+        let Some(seen) = fresh_witness(c, hub, m.node) else {
+            continue
+        }
+        let room = int.saturating_sub(seen.slots, reserved(c, m.node))
+        if room == 0 {
+            continue
+        }
+        let better = match best {
+            Some((most, node)) => room > most || (room == most && m.node < node),
+            None => true,
+        }
+        if better {
+            best = Some((room, m.node))
         }
     }
-    None
+    match best {
+        Some((_, node)) => Some(node),
+        None => None,
+    }
 }
 
 fn recovery_target(c: Control, hub: host_links.HostLinks, row: PlaceRow) -> Option[u64] {
     let primary = row.kernel.open_permits[0]
-    if eligible(hub, primary.target_node) {
+    if reachable(hub, primary.target_node) {
+        // A restarted primary contends once its new incarnation's worker has reported.
         let member = host_links.member(hub, primary.target_node)?
-        if member.incarnation != primary.target_incarnation {
+        if member.incarnation != primary.target_incarnation && eligible(c, hub, member.node) {
             return Some(member.node)
         }
         return None
     }
-    if let Some(other) = drain_target(c, hub, row.source) {
+    if let Some(other) = destination(c, hub, row.source) {
         return Some(other)
     }
-    if eligible(hub, row.source) {
+    if eligible(c, hub, row.source) {
         return Some(row.source)
     }
     None
@@ -246,26 +372,67 @@ pub fn settled(c: Control, place: u64) -> bool {
     }
 }
 
-/// A drained node holds no Place, owes no source release and has no incoming permit.
-pub fn drained(c: Control, node: u64) -> bool {
-    for row in c.rows {
-        if let Some(r) = row {
-            if r.kernel.incumbent_node == node {
-                return false
-            }
-            for permit in r.kernel.open_permits {
-                if permit.target_node == node {
-                    return false
-                }
-            }
-            if let Awaiting(p) = r.release {
-                if p.node == node {
-                    return false
-                }
-            }
+fn transfer(c: Control, row: PlaceRow, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer {
+    let mut witness: Option[Witness] = None
+    if let Some(seen) = c.witness[fleet_kernel.advisory.roster_slot(permit.target_node)] {
+        if seen.node == permit.target_node && seen.incarnation == permit.target_incarnation {
+            witness = Some(seen)
         }
     }
-    true
+    Transfer(attempt: permit.attempt, target: permit.target_node,
+        target_incarnation: permit.target_incarnation, generation: permit.generation,
+        sealed: row.seal != None, witness)
+}
+
+/// Drain evidence for `node` (FLT-4), or None when the roster has no such member.
+pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[DrainStatus] {
+    let m = host_links.member(hub, node)?
+    let mut places: List[PlaceDrain] = list.new()
+    let mut held: u64 = 0
+    let mut incoming: u64 = 0
+    let mut owed: u64 = 0
+    for i in 0u64 .. PLACES {
+        let Some(r) = c.rows[i] else {
+            continue
+        }
+        if r.kernel.incumbent_node == node {
+            held += 1
+            let disposition: Disposition = if list.len(r.kernel.open_permits) == 0 {
+                OnNode
+            } else {
+                MovingOut(transfer(c, r, r.kernel.open_permits[0]))
+            }
+            list.push(mut places, PlaceDrain(place: i + 1, disposition))
+            continue
+        }
+        let mut arriving: Option[Transfer] = None
+        for permit in r.kernel.open_permits {
+            if permit.target_node == node {
+                incoming += 1
+                arriving = Some(transfer(c, r, permit))
+            }
+        }
+        if let Some(t) = arriving {
+            list.push(mut places, PlaceDrain(place: i + 1, disposition: MovingIn(t)))
+            continue
+        }
+        match r.release {
+            Awaiting(p) if p.node == node => {
+                owed += 1
+                list.push(mut places, PlaceDrain(place: i + 1, disposition: ReleasePending(p)))
+            },
+            Confirmed(p) if p.node == node => list.push(mut places, PlaceDrain(place: i + 1,
+                disposition: ReleaseSettled(p))),
+            Waived(p) if p.node == node => list.push(mut places, PlaceDrain(place: i + 1,
+                disposition: ReleaseWaived(p))),
+            _ => (),
+        }
+    }
+    let accepted = m.status == Draining
+    Some(DrainStatus(node, incarnation: m.incarnation, controller: host_links.local_node(hub),
+        controller_incarnation: host_links.local_incarnation(hub), accepted, completed: accepted &&
+        held == 0 && incoming == 0 && owed == 0, held, incoming_permits: incoming,
+        owed_releases: owed, places: take places, as_of_ns: host_links.boot_now(hub)))
 }
 
 /// Repeat the pending datagram of every moving place, and start a move for
@@ -293,7 +460,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
         if list.len(row.kernel.open_permits) == 0 && !awaiting(row.release) {
             if let Some(m) = host_links.member(hub, row.kernel.incumbent_node) {
                 if m.status == Draining {
-                    if let Some(target) = drain_target(c, hub, m.node) {
+                    if let Some(target) = destination(c, hub, m.node) {
                         let _ = request_move(mut c, mut db, hub, i + 1, target)
                     }
                 }
@@ -466,6 +633,17 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.Hos
                 save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
                     source: row.source, seal: None, release: Confirmed(receipt)))?
             }
+        },
+        MoveReport(slots, progress) => {
+            let now = host_links.boot_now(hub)
+            let at = fleet_kernel.advisory.roster_slot(from)
+            let advanced_ns = match c.witness[at] {
+                Some(old) if old.node == from && old.incarnation == incarnation && progress <=
+                    old.progress => old.advanced_ns,
+                _ => now,
+            }
+            c.witness[at] = Some(Witness(node: from, incarnation, slots, progress, heard_ns: now,
+                advanced_ns))
         },
         _ => (),
     }
