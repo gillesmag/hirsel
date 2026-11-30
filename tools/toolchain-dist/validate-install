@@ -15,8 +15,8 @@ private=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-validate.XXXXXXXX")
 trap 'rm -rf "$private"' 0
 trap 'exit 1' HUP INT TERM
 
-# HIRSEL_RELEASE_DIR names a local directory holding the release assets in
-# place of the GitHub release (a rolling build has none).
+# HIRSEL_RELEASE_DIR names a local rolling inventory in place of the GitHub
+# release. It has no install.sh: the candidate's installer installs it.
 fetch() {
     fetch_tag=$1
     shift
@@ -41,7 +41,11 @@ esac
 case "$bootstrap" in
     *[!0-9A-Za-z.+-]*) fail 'invalid bootstrap tag' ;;
 esac
-fetch "$bootstrap" install.sh SHA256SUMS
+if [ -n "${HIRSEL_RELEASE_DIR-}" ]; then
+    [ -n "${HIRSEL_CANDIDATE-}" ] || fail 'a local rolling inventory needs a candidate'
+    fetch "$bootstrap" SHA256SUMS
+else
+    fetch "$bootstrap" install.sh SHA256SUMS
 python3 - "$private" <<'PY'
 import hashlib
 from pathlib import Path
@@ -57,6 +61,7 @@ if not sums.endswith(b"\n") or not match or match[1].lower() != digest:
     sys.exit("release validation: published install.sh differs from SHA256SUMS")
 print("verified installer " + digest.decode(), file=sys.stderr)
 PY
+fi
 
 if [ -z "$requested_tag" ]; then
     cmp "$private/install.sh" "$private/served-installer" >&2 ||

@@ -216,7 +216,9 @@ def nightly_mode(argv):
         attested(sorted(directory / name for name in names), NIGHTLY, "refs/heads/main", commit)
         # Every sealed host archive must be a qualified host: a nightly has every published host.
         entries, used = hosts(tag, commit, directory, sums, data["hosts"])
-        check(used | {"install.sh"} == sums.keys(), "unrecognized or absent checksummed assets")
+        # A rolling inventory is the host archives and their helpers; it has no fixtures.
+        check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in data["hosts"]} == sums.keys(),
+              "unrecognized or absent nightly assets")
     record = payload(tag, commit, rolling_instant(tag), data["sums_sha256"], entries)
     # The hosts installed and ran this exact candidate, instant included.
     check(record == data["record"], "record differs from the qualified candidate")
