@@ -443,11 +443,7 @@ pkg_v1.Package(
 
 `local/*` names are workspace-only; published libraries use scoped names such as `hirsel.ai/sqlite` with SemVer versions, SHA-256 content roots pinned in `hirsel.lock` v2, and per-dependency `authority` ceilings checked by `hirsel audit`. Each `sources` entry maps a file to a namespace, and `tests` gives every test its `root_limit` and `grants`. Definitions stay private to their file unless marked `pub`, and test files call your public definitions by path such as `main.twice(21)`.
 
-To test that a dependent cannot misuse the package's API, list refusal cases in
-`tests.refusals`, such as `refusals: Some(["refusals/private-read.hirsel"])`. `hirsel test`
-checks each case as the one module of a dependent package, so it sees only the `pub` items,
-and the case passes when the check refuses exactly where its `// expect: refuse RULE at
-LINE:COL` lines say.
+To test that a dependent cannot misuse your API, list refusal cases in `tests.refusals`, such as `refusals: Some(["refusals/private-read.hirsel"])`. `hirsel test` checks each case as the one module of a dependent package, so it sees only your `pub` items, and the case passes when the check refuses exactly where its `// expect: refuse RULE at LINE:COL` lines say ([PROG-4](https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/programs.md#refusal-cases)).
 
 ## 10. The loop
 
