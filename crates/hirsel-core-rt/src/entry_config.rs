@@ -19,7 +19,7 @@ pub struct SocketActivation {
     pub(crate) unix_roots:
         unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
     pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
-    pub(crate) receive_launch: fn() -> io::Result<LaunchChannels>,
+    pub(crate) receive_launch: fn() -> Result<LaunchChannels, StartupError>,
     /// Answers the launcher's ingress challenge; its rights are Net sockets.
     pub(crate) ingress: unsafe fn() -> io::Result<()>,
 }

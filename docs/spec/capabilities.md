@@ -77,7 +77,8 @@ The only capabilities a run starts with are the arguments of `main`
 reads before the run starts ([TLS-5](tls.md#tls-5-secrets)), and a `Cred` parameter from a
 credential source that only the provider contacts ([TLS-7](tls.md#tls-7-credential-grants)); a run
 whose configuration does not grant one of them, or whose provider cannot give one on this
-host (a `Dir`'s minimum host, [core](core.md#contracts-the-signatures-do-not-state)), does not start: it runs no
+host (a `Dir`'s minimum host, [core](core.md#contracts-the-signatures-do-not-state)), or that needs a
+service only its launcher supplies and was not given it ([launcher services](launch.md#launcher-services)), does not start: it runs no
 program code and has no host effect, and reports as
 [PROG-3](programs.md#prog-3-entry) says. Nothing else in a program receives authority from
 the host. A configuration is refused if it supplies a grant with no matching entry parameter.

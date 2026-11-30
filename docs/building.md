@@ -221,7 +221,11 @@ sockets, [Net sockets](spec/net.md)), `Env` ([Env](../core/std/api/env.md)), `Se
 does not start (guest status 103) and names every ungranted parameter at once, one
 ``not started: grant `NAME` ...`` line each in parameter order; an ungranted `Foreign`
 interface is refused before native code is emitted, one `not granted: Foreign[D]` line per
-interface. Everything after `--` is passed to the program as `Args`.
+interface. A built executable run directly, whose `Net` `Resolve`, DNS-named STS `Cred` or
+`Compiler` grant needs a service only the launcher supplies, refuses the same way and asks
+to be started with `hirsel run` or `hirsel launcher run`
+([launcher services](spec/launch.md#launcher-services)). Everything after `--` is passed
+to the program as `Args`.
 
 See [program grants in HCFG](spec/hcfg.md#grants) for manifest grants and
 their command-line rules. If any `main` parameter lacks a grant, `hirsel build`

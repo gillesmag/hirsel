@@ -241,16 +241,17 @@ SOCK_STREAM)` off its control loop. The operator's NSS order and search list app
 including to relative names. The package audit identifies the operation as `host.resolve`.
 
 `hirsel run`, `hirsel dev`, `hirsel test`, `hirsel launcher run IMAGE` and the serving launcher provide the channel.
-A raw executable starts normally. An authorized hostname lookup without a channel
-returns `NeedsHirselLauncher` at the call. Run the program under a Hirsel launcher to
-resolve the name. An STS credential uses the same channel under the bound `Cred`
-source. The launcher takes the STS endpoint from that source.
+A raw executable whose grants include a `Resolve` rule does not start: it names each such
+parameter and asks to be started under a Hirsel launcher
+([launcher services](launch.md#launcher-services)). An STS credential uses the same
+channel under the bound `Cred` source. The launcher takes the STS endpoint from that source.
 
 An Apple app that embeds the runtime ([embed](embed.md)) has no launcher. On macOS and iOS
 the embedded runtime makes the same `getaddrinfo` call in-process, for a
-`Resolve`-authorized name and for the STS endpoint of a bound `Cred` source, and never
-returns `NeedsHirselLauncher`. The embedded launch selects this, not the absence of a
-channel: a raw macOS executable still has no resolver.
+`Resolve`-authorized name and for the STS endpoint of a bound `Cred` source. The embedded
+launch selects this, not the absence of a channel: a raw macOS executable still has no
+resolver. An embedded Linux runtime has none, so its `start` refuses a `Resolve` rule
+([EMB-8](embed.md#emb-8-refusals)).
 
 A lookup is a cancellation point at issue and while it waits
 ([CONC-7](tasks.md#conc-7-cancellation-points)). Cancellation gives `Aborted` and a

@@ -1,5 +1,8 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{CRED, Grant, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes, io};
+use super::{
+    COMPILER, CRED, Grant, NET, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes,
+    io,
+};
 use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
@@ -69,19 +72,133 @@ pub(crate) enum StartupError {
     NonUtf8Arg(usize),
     /// A launcher-resolved directory with no base or an invalid name: its line.
     Xdg(String),
+    /// A launcher service that is present but malformed, and what is wrong.
+    Malformed(LauncherService, &'static str),
 }
+
+/// A service only a Hirsel launcher hands a built executable, for its grants.
+/// The executable never starts one itself.
+#[derive(Clone, Copy)]
+pub(crate) enum LauncherService {
+    /// The resolver channel: a Net grant with a `Resolve` rule, or a `Cred`
+    /// whose STS endpoint is a DNS name.
+    Resolver,
+    /// The compiler worker designation: a `Compiler` grant.
+    Compiler,
+}
+
+impl LauncherService {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Resolver => "resolver",
+            Self::Compiler => "compiler worker",
+        }
+    }
+}
+
+const START_UNDER_LAUNCHER: &str = "; start it with `hirsel run` or `hirsel launcher run`\n";
+
 /// One parameter of main that the run cannot grant, by its index.
 pub(crate) enum Missing {
     /// The run's configuration has no grant for it.
     Grant(usize),
     /// Its Secret grant has no readable nonempty source.
     Secret(usize, Option<Box<str>>),
+    /// Its grant needs a launcher service the run was not given.
+    Launcher(usize, LauncherService),
+}
+
+/// The launcher services a run was given, and which grants need them (LAUNCH).
+pub(crate) struct Services {
+    /// The launcher sent the resolver channel.
+    pub resolver: bool,
+    /// The run's Net rules resolve names.
+    pub resolves: bool,
+    /// A Cred grant may resolve its STS host (not an install or prepare run).
+    pub cred: bool,
+    /// The compiler worker was designated, or the build has no Compiler grant.
+    pub compiler: bool,
+}
+
+impl Services {
+    /// The launcher service grant `i` of `kind` needs and was not given.
+    /// `cred` is a Cred grant's source.
+    fn missing(&self, i: usize, kind: u8, cred: Option<&[u8]>) -> Option<Missing> {
+        let needs_resolver = match kind {
+            NET => self.resolves,
+            CRED => {
+                self.cred
+                    && cred
+                        .and_then(|source| std::str::from_utf8(source).ok())
+                        .and_then(|source| hirsel_core_net::CredSource::parse(source).ok())
+                        .is_some_and(|source| source.needs_resolver())
+            }
+            COMPILER if !self.compiler => {
+                return Some(Missing::Launcher(i, LauncherService::Compiler));
+            }
+            _ => false,
+        };
+        (needs_resolver && !self.resolver)
+            .then_some(Missing::Launcher(i, LauncherService::Resolver))
+    }
+
+    /// Binds main's Secret and Cred grants and lists, in parameter order, each
+    /// grant the run cannot give.
+    ///
+    /// # Safety
+    /// `requirements` are `input`'s, and its grant records are the linked ones.
+    pub(super) unsafe fn bind(
+        &self,
+        input: &OsConfig,
+        requirements: &[Requirement],
+        secrets: &mut Bindings<crate::secret::Granted>,
+        creds: &mut Bindings<crate::cred::Granted>,
+    ) -> Vec<Missing> {
+        let mut unread = Vec::new();
+        for (i, requirement) in requirements.iter().enumerate() {
+            let cred = (requirement.kind == CRED && requirement.index < input.cred_grants_len)
+                // SAFETY: bounds-checked against the linked Cred records.
+                .then(|| unsafe { bytes((*input.cred_grants.add(requirement.index))[1]) });
+            if let Some(missing) = self.missing(i, requirement.kind, cred) {
+                unread.push(missing);
+                continue;
+            }
+            // SAFETY: bind_record bounds-checks each linked record.
+            let binding = unsafe {
+                match requirement.kind {
+                    SECRET => bind_record(
+                        input.secret_ops.as_ref().map(|ops| ops.bind),
+                        input.secret_grants,
+                        input.secret_grants_len,
+                        requirement.index,
+                        secrets,
+                    ),
+                    CRED => bind_record(
+                        input.cred_ops.as_ref().map(|ops| ops.bind),
+                        input.cred_grants,
+                        input.cred_grants_len,
+                        requirement.index,
+                        creds,
+                    ),
+                    _ => continue,
+                }
+            };
+            if let Err(detail) = binding {
+                unread.push(if requirement.kind == SECRET {
+                    Missing::Secret(i, detail)
+                } else {
+                    Missing::Grant(i)
+                });
+            }
+        }
+        unread
+    }
 }
 
 impl Missing {
     fn index(&self) -> usize {
         match self {
-            Self::Grant(index) | Self::Secret(index, _) => *index,
+            Self::Grant(index) | Self::Secret(index, _) | Self::Launcher(index, _) => *index,
         }
     }
 }
@@ -105,6 +222,7 @@ impl StartupError {
             | Self::UnsupportedHostOpenat2(error)
             | Self::UnixProbe(error) => error,
             Self::Exec(reason) | Self::Xdg(reason) => io::Error::other(reason),
+            Self::Malformed(_, detail) => io::Error::other(detail),
             Self::NonUtf8Arg(_) => io::Error::from_raw_os_error(libc::EILSEQ),
             Self::Missing(_) | Self::NetRules | Self::EnvPatterns | Self::EnvSecretOverlap(_) => {
                 io::Error::from_raw_os_error(libc::EACCES)
@@ -152,9 +270,24 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                         line.push(b' ');
                         line.extend_from_slice(detail.as_bytes());
                     }
+                    Missing::Launcher(_, service) => {
+                        line.extend_from_slice(b" needs the launcher's ");
+                        line.extend_from_slice(service.noun().as_bytes());
+                        line.extend_from_slice(START_UNDER_LAUNCHER.as_bytes());
+                        continue;
+                    }
                 }
                 line.push(b'\n');
             }
+        }
+        StartupError::Malformed(service, detail) => {
+            line.extend_from_slice(
+                format!(
+                    "the launcher's {} is malformed: {detail}{START_UNDER_LAUNCHER}",
+                    service.noun()
+                )
+                .as_bytes(),
+            );
         }
         StartupError::UnsupportedHostOpenat2(_) => {
             line.extend_from_slice(

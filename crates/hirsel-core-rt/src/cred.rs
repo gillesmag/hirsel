@@ -46,7 +46,8 @@ pub(crate) struct Granted {
 pub struct GrantOperations {
     pub(crate) check_settings: fn() -> std::io::Result<()>,
     pub(crate) bind: crate::entry::BindRecord<Granted>,
-    pub(crate) receive_launch: fn() -> std::io::Result<crate::entry::LaunchChannels>,
+    pub(crate) receive_launch:
+        fn() -> Result<crate::entry::LaunchChannels, crate::entry::StartupError>,
 }
 
 #[unsafe(no_mangle)]
@@ -627,9 +628,11 @@ fn assume_role(
         vec![SocketAddr::new(ip, source.port)]
     } else {
         use hirsel_core_net::resolver::Failure;
+        // Startup refuses other runs without a resolver; an install or
+        // prepare run resolves no names, so its endpoint is Denied, as Net is.
         broker
             .sts(&source.host, binding)
-            .ok_or_else(|| net(14))?
+            .ok_or_else(|| net(1))?
             .map_err(|error| match error {
                 Failure::Denied => net(1),
                 Failure::Resolver(_) => net(NET_UNREACHABLE),

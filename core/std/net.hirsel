@@ -501,7 +501,6 @@ pub fn push_error(mut out: String, e: NetError, dir: NetDirection, addr: Addr) {
         BoundNotListening(code) => ("BoundNotListening", Some(code)),
         Oversize(max) => ("Oversize", Some(max)),
         Exhausted => ("Exhausted", None),
-        NeedsHirselLauncher => ("NeedsHirselLauncher (run under a Hirsel launcher)", None),
     }
     string.push(mut out, name)
     if let Some(code) = detail {

@@ -235,7 +235,6 @@ pub type Until = Never | At(Clock, u64)
 
 pub type NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32)
     | Tls(TlsFailure) | BoundNotListening(u32) | Oversize(max: u32) | Exhausted
-    | NeedsHirselLauncher
 
 pub type Trust: send = System | Roots(Bytes)
 

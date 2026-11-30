@@ -369,6 +369,10 @@ impl RuleView {
         self.address.dir == Self::UNIX
     }
 
+    pub fn is_resolve(self) -> bool {
+        self.address.dir == Self::RESOLVE
+    }
+
     pub fn is_unix_root(self) -> bool {
         self.address.dir == Self::UNIX_ROOT
     }

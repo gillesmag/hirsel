@@ -1,4 +1,5 @@
 //! Options read before the first program argument.
+use super::startup::LauncherService;
 use super::{Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io};
 
 /// Startup resources for one serving Execution. The scratch designation belongs
@@ -152,7 +153,10 @@ pub(super) fn parse<'a>(
         .as_ref()
         .is_some_and(|path| !path.is_absolute())
     {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+        return Err(StartupError::Malformed(
+            LauncherService::Compiler,
+            "HIRSEL_LAUNCH_COMPILER is not an absolute path",
+        ));
     }
     let mut compiler_settings = None;
     let mut compiler_assignments = Vec::new();
@@ -425,8 +429,9 @@ pub(crate) struct LaunchChannels {
     pub(super) control: Option<HostStreams>,
 }
 
-pub(crate) fn receive_resolver_launch() -> io::Result<LaunchChannels> {
-    let resolver = Resolver::receive(super::startup::take_inherited)?;
+pub(crate) fn receive_resolver_launch() -> Result<LaunchChannels, StartupError> {
+    let resolver = Resolver::receive(super::startup::take_inherited)
+        .map_err(|detail| StartupError::Malformed(LauncherService::Resolver, detail))?;
     let control = receive_host_control(|| match resolver.lifecycle() {
         Some(stream) => Ok(stream?.into()),
         None => connected_stream(4),
@@ -434,9 +439,10 @@ pub(crate) fn receive_resolver_launch() -> io::Result<LaunchChannels> {
     Ok(LaunchChannels { resolver, control })
 }
 
-pub(super) fn receive_plain_launch() -> io::Result<LaunchChannels> {
+pub(super) fn receive_plain_launch() -> Result<LaunchChannels, StartupError> {
     Ok(LaunchChannels {
-        resolver: Resolver::without_channel()?,
+        resolver: Resolver::without_channel()
+            .map_err(|detail| StartupError::Malformed(LauncherService::Resolver, detail))?,
         control: receive_host_control(|| connected_stream(4))?,
     })
 }

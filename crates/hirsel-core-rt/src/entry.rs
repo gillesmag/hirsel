@@ -401,9 +401,12 @@ impl OsProcess {
                 })
                 .collect::<Vec<_>>();
             let net_granted = input.grant_mask & (1 << NET) != 0;
+            // Install and prepare launches resolve no names; they get no resolver.
+            let isolated =
+                isolated_store.is_some() || (installing && install_predecessor.is_none());
             let net_rules = if describe_mode {
                 None
-            } else if isolated_store.is_some() || (installing && install_predecessor.is_none()) {
+            } else if isolated {
                 net_granted.then(crate::net::RulesStorage::default)
             } else if input.net_rules_len != 0 {
                 let ops = net_ops.ok_or(StartupError::NetRules)?;
@@ -443,32 +446,13 @@ impl OsProcess {
             let mut creds = Bindings::default();
             let mut unread = Vec::new();
             if !describe_mode {
-                for (i, requirement) in requirements.iter().enumerate() {
-                    let binding = match requirement.kind {
-                        SECRET => startup::bind_record(
-                            input.secret_ops.as_ref().map(|ops| ops.bind),
-                            input.secret_grants,
-                            input.secret_grants_len,
-                            requirement.index,
-                            &mut secrets,
-                        ),
-                        CRED => startup::bind_record(
-                            input.cred_ops.as_ref().map(|ops| ops.bind),
-                            input.cred_grants,
-                            input.cred_grants_len,
-                            requirement.index,
-                            &mut creds,
-                        ),
-                        _ => continue,
-                    };
-                    if let Err(detail) = binding {
-                        unread.push(if requirement.kind == SECRET {
-                            startup::Missing::Secret(i, detail)
-                        } else {
-                            startup::Missing::Grant(i)
-                        });
-                    }
+                unread = startup::Services {
+                    resolver: os.resolver.present(),
+                    resolves: !isolated && net_granted && rows.iter().any(|row| row.is_resolve()),
+                    cred: !isolated,
+                    compiler: compiler_ops.is_none() || compiler.is_some(),
                 }
+                .bind(input, requirements, &mut secrets, &mut creds);
                 secrets.publish(&mut metadata, SECRET, provider_pointer);
                 creds.publish(&mut metadata, CRED, provider_pointer);
             }

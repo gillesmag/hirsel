@@ -2663,9 +2663,52 @@ launcher checks the child's instance and its Net or credential grant before look
 
 `hirsel launcher run IMAGE [-- arguments...]` starts a built Hirsel executable with the resolver ceiling recorded in its launch section.
 `hirsel run`, `hirsel dev` and `hirsel test` also supply the resolver for programs
-with these grants. A raw `./image` starts without it. An authorized hostname lookup
-then returns `NeedsHirselLauncher` at the call. Authorized IP literals still work.
-See [NET-11](net.md#net-11-name-resolution).
+with these grants. A raw `./image` whose grants need it does not start ("Launcher
+services"). See [NET-11](net.md#net-11-name-resolution).
+
+### Launcher services
+
+Some grants are served by the launcher, never by the executable itself. The executable
+does not start its own resolver or compiler worker: that would give the program
+authority outside the ceiling the launcher enforces. The launcher hands a built
+executable these services:
+
+| Service | Carried by | Needed by |
+|---|---|---|
+| resolver | descriptor 4 and `HIRSEL_RESOLVER_INSTANCE` (32 hexadecimal digits) | a `Net` parameter whose grant has a `Resolve` rule; a `Cred` parameter whose STS endpoint is a DNS name |
+| compiler worker | `HIRSEL_LAUNCH_COMPILER` (an absolute path) | a `Compiler` parameter |
+
+`hirsel run`, `hirsel dev`, `hirsel test`, `hirsel launcher run` and the serving launcher
+supply each service the executable's grants need. Install and prepare children resolve
+no names, so they are given no resolver: their `Net` grant has no rules, and an STS
+endpoint named by DNS is `Denied` there.
+
+When a run needs a service it was not given, it does not start, exactly like a missing
+grant ([CAP-4](capabilities.md#cap-4-entry-grants)): it runs no program code, exits with
+guest status 103, and prints one line per parameter that needs the service, in
+parameter order and among the other missing grants:
+
+```text
+not started: grant `NAME` needs the launcher's SERVICE; start it with `hirsel run` or `hirsel launcher run`
+```
+
+`NAME` is the parameter's name and `SERVICE` is `resolver` or `compiler worker`. A
+service that is present but malformed also refuses startup with status 103, with one line:
+
+```text
+not started: the launcher's SERVICE is malformed: DETAIL; start it with `hirsel run` or `hirsel launcher run`
+```
+
+`DETAIL` is one of: `HIRSEL_RESOLVER_INSTANCE is not 32 hexadecimal digits`, `descriptor 4
+is not open`, `descriptor 4 is not a Unix stream socket`, `HIRSEL_RESOLVER_INSTANCE is
+set, but this program has no grant that uses it`, or `HIRSEL_LAUNCH_COMPILER is not an
+absolute path`. No lookup or compiler call ever runs without its service.
+
+The other descriptors a launcher may pass (the serving lifecycle endpoint, socket
+activation, the ingress pair, the dev store and the test runner's inherited directory
+slots) select a launch mode or a directory grant; they are not services a grant needs.
+A test runner's inherited directory slot that is absent refuses startup as a directory
+grant that cannot be opened.
 
 ### Preparing the pending trigger report
 

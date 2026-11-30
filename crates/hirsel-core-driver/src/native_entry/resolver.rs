@@ -63,7 +63,10 @@ impl Ceiling {
     }
 
     fn credential(&mut self, source: &str) {
-        if let Ok(CredSource::Sts(sts)) = CredSource::parse(source) {
+        if let Ok(parsed) = CredSource::parse(source)
+            && parsed.needs_resolver()
+            && let CredSource::Sts(sts) = parsed
+        {
             self.endpoints.insert(
                 hirsel_core_ids::hex::encode(&wire::cred_binding(source)),
                 sts.host,

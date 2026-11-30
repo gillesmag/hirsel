@@ -97,6 +97,11 @@ impl StsSource {
 }
 
 impl CredSource {
+    /// An STS endpoint named by DNS, which only the launcher's resolver answers.
+    pub fn needs_resolver(&self) -> bool {
+        matches!(self, Self::Sts(sts) if sts.host.parse::<std::net::IpAddr>().is_err())
+    }
+
     pub fn parse(source: &str) -> Result<Self, &'static str> {
         if source == "imds" {
             return Ok(Self::Imds(SocketAddrV4::new(

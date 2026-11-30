@@ -120,9 +120,12 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     };
     let token = submit.token;
     let name = std::mem::take(&mut submit.name);
-    let Some(lookup) = resolve.broker.net() else {
-        return signal(14);
-    };
+    // Authorize admitted this name under a Resolve rule, and startup refuses a
+    // run whose Resolve rules have no resolver.
+    let lookup = resolve
+        .broker
+        .net()
+        .expect("a run with a Resolve rule has a resolver");
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,

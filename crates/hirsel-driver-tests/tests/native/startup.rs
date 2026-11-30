@@ -75,6 +75,45 @@ fn startup_refusals(backend: Backend) {
          not started: grant `output` is not in the run's configuration\n",
     );
 
+    // Bug: run directly, a Compiler grant started and every compiler call then
+    // failed with "compiler worker was not designated". LAUNCH (launcher
+    // services): the run does not start, and names the grant; a designation
+    // that is present but malformed has its own line.
+    let compiler = r#"pub fn main(c: Compiler, output: Stdout) -> Result[(), Exit] waits {
+        result.unwrap(stdout.write(output, "entered\n"))
+        Ok(())
+    }"#;
+    let mut request = source_request(compiler, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let compiler = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(compiler.accepted());
+    let kind = |name| 1 << hirsel_pkg::grant::kind(name).unwrap();
+    options.grant_mask = kind("Compiler") | kind("Stdout");
+    options.output = dir.path().join("no-compiler-worker");
+    let built = compiler.build(&entry, &options).unwrap();
+    let worker = hirsel_core_ids::launch::COMPILER_WORKER_ENV;
+    let start = "; start it with `hirsel run` or `hirsel launcher run`\n";
+    assert_not_started(
+        &Command::new(&built.executable)
+            .env_remove(worker)
+            .output()
+            .unwrap(),
+        &format!("not started: grant `c` needs the launcher's compiler worker{start}"),
+    );
+    assert_not_started(
+        &Command::new(&built.executable)
+            .env(worker, "relative/hirsel")
+            .output()
+            .unwrap(),
+        &format!(
+            "not started: the launcher's compiler worker is malformed: \
+             HIRSEL_LAUNCH_COMPILER is not an absolute path{start}"
+        ),
+    );
+
     // Only Linux exposes openat2 and allows its denial via seccomp.
     let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
     let launcher = match host_target.os() {

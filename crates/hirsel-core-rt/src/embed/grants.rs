@@ -352,18 +352,27 @@ fn check_target_exec(target: Target, grant: &str) -> Result<(), String> {
 }
 
 fn check_target_net_rule(target: Target, rules: &str) -> Result<(), String> {
-    let unix_rule = match target.os() {
-        Os::Ios => rules
+    let find = |kind: fn(&GrantRule) -> bool| {
+        rules
             .split(';')
-            .find(|row| matches!(GrantRule::parse(row), Ok(GrantRule::Unix(_)))),
-        Os::Linux | Os::Macos => None,
+            .find(|row| GrantRule::parse(row).is_ok_and(|rule| kind(&rule)))
     };
-    if let Some(row) = unix_rule {
-        return Err(format!(
-            "TargetCapabilityUnsupported(ios, Net={row}: Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer)"
-        ));
+    match target.os() {
+        Os::Ios => match find(|rule| matches!(rule, GrantRule::Unix(_))) {
+            Some(row) => Err(format!(
+                "TargetCapabilityUnsupported(ios, Net={row}: Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer)"
+            )),
+            None => Ok(()),
+        },
+        // Only an Apple embed resolves in-process; on Linux the launcher is the only resolver.
+        Os::Linux => match find(|rule| matches!(rule, GrantRule::Resolve(_))) {
+            Some(row) => Err(format!(
+                "TargetCapabilityUnsupported(linux, Net={row}: only a Hirsel launcher resolves names on Linux)"
+            )),
+            None => Ok(()),
+        },
+        Os::Macos => Ok(()),
     }
-    Ok(())
 }
 
 fn parse_secret_grant(full: &str, rest: &str) -> Result<ParsedSecret, String> {

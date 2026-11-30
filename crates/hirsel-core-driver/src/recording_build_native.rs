@@ -1700,7 +1700,6 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     }
     match host.resolve(n, "localhost", mut ips, Never) {
         Ok(count) => if count == 0 { return Error(Exit(status: 41)) },
-        Error(NeedsHirselLauncher) => return Error(Exit(status: 42)),
         Error(_) => return Error(Exit(status: 43)),
     }
     round(c, out)?
@@ -1756,16 +1755,17 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     ];
     let build = product.build(&entry, &options).unwrap();
     crate::test_fixtures::assert_no_place_resolver(&build.executable);
-    let raw = Command::new(&build.executable)
-        .env_remove(hirsel_core_net::resolver::INSTANCE_ENV)
-        .output()
-        .unwrap();
-    assert_eq!(
-        raw.status.code(),
-        Some(42),
-        "raw lookup: {}",
-        String::from_utf8_lossy(&raw.stderr)
-    );
+    // Bug: run directly, it started, then failed each lookup and STS fetch (LAUNCH).
+    let start = "; start it with `hirsel run` or `hirsel launcher run`\n";
+    let env = hirsel_core_net::resolver::INSTANCE_ENV;
+    let needs = format!("needs the launcher's resolver{start}");
+    let both = format!("not started: grant `c` {needs}not started: grant `n` {needs}");
+    let mut raw = Command::new(&build.executable);
+    hirsel_driver_fixtures::assert_not_started(&raw.env_remove(env).output().unwrap(), &both);
+    let why = format!("{env} is not 32 hexadecimal digits{start}");
+    let line = format!("not started: the launcher's resolver is malformed: {why}");
+    let mut bad = Command::new(&build.executable);
+    hirsel_driver_fixtures::assert_not_started(&bad.env(env, "x").output().unwrap(), &line);
     let output = brokered_command(&build.executable).output().unwrap();
     assert!(
         output.status.success(),
