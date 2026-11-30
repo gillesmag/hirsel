@@ -616,13 +616,13 @@ fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) wai
         http.ConnectionPlan[(), Sender[Sender[Bytes]]] {
         http.ConnectionPlan(state: (), retire: Some(channel.sender(world)))
     }
-    let mut cfg = http.defaults(budget_log)
+    let mut cfg = http.defaults()
     cfg.http_max = 1
     cfg.upgrades_max = 1
     cfg.refuse_max = 0
-    result.unwrap(http.serve_with_connection_plan(take listeners, c, tasks, take cfg, result.unwrap(
-        router.build(take routes)), 0, plan, fn(_state: (), _end: http.RequestEnd) {}, fn(
-        _held: Sender[Sender[Bytes]]) -> bool {
+    result.unwrap(http.serve_with_connection_plan(take listeners, c, tasks, budget_log, take cfg,
+        result.unwrap(router.build(take routes)), 0, plan, fn(_state: (), _end: http.RequestEnd) {},
+        fn(_held: Sender[Sender[Bytes]]) -> bool {
         false
     }, fn(take _held: Sender[Sender[Bytes]]) {}, world_context, None))
 }

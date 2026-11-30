@@ -329,3 +329,199 @@ pub fn check(name: Bytes, value: Bytes) -> Result[(), http.HandlerError] {
     }
     Ok(())
 }
+
+fn part(b: Bytes, span: http1.Span) -> View[Bytes] in b {
+    list.slice(b, span.start, span.end)
+}
+
+pub type RequestHead {
+    authority: Option[http1.Span],
+    path: http1.Span,
+    query: http1.Span,
+    expect_continue: bool,
+    upgrade_requested: bool,
+    close: bool
+}
+
+pub type FramingFields {
+    lengths: u64,
+    encoding_fields: u64,
+    length: http1.Span
+}
+
+fn framing_fields() -> FramingFields {
+    let empty = http1.Span(start: 0, end: 0)
+    FramingFields(lengths: 0, encoding_fields: 0, length: empty)
+}
+
+fn count_framing(mut fields: FramingFields, kind: RequestField, value: http1.Span, index: u64) {
+    match kind {
+        LengthField => {
+            fields.lengths += 1
+            fields.length = value
+        },
+        EncodingField => {
+            fields.encoding_fields |= int.wrapping_shl(1u64, int.narrow(index))
+        },
+        _ => {}
+    }
+}
+
+fn connection_upgrade(b: Bytes, h: View[http1.Head], connections: u64) -> bool {
+    let mut remaining_fields = connections
+    while remaining_fields != 0 {
+        let i: u64 = int.widen(int.trailing_zeros(remaining_fields))
+        if http1.contains(part(b, h.fields[i].value), string.as_bytes("upgrade")) {
+            return true
+        }
+        remaining_fields &= remaining_fields - 1
+    }
+    false
+}
+
+pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, FramingFields), u16] {
+    let verb = part(b, h.method)
+    let mut host: Option[http1.Span] = None
+    let mut expect = false
+    let mut close = false
+    let mut keep_alive = false
+    let mut upgrade_field = false
+    let mut connections: u64 = 0
+    let mut wire_fields = framing_fields()
+    for i in 0u64 .. h.count {
+        let f = h.fields[i]
+        let kind = request_field(part(b, f.name))
+        match kind {
+            HostField => {
+                if host != None || !valid_authority(part(b, f.value)) {
+                    return Error(400)
+                }
+                host = Some(f.value)
+            },
+            ExpectField => {
+                if expect || h.version == 0 || !http1.equal_ascii(part(b, f.value), string.as_bytes(
+                    "100-continue")) {
+                    return Error(417)
+                }
+                expect = true
+            },
+            ConnectionField => {
+                connections |= int.wrapping_shl(1u64, int.narrow(i))
+                let value = part(b, f.value)
+                close = close || http1.contains(value, string.as_bytes("close"))
+                if h.version == 0 && !close {
+                    keep_alive = keep_alive || http1.contains(value, string.as_bytes("keep-alive"))
+                }
+            },
+            UpgradeField => {
+                upgrade_field = true
+            },
+            _ => count_framing(mut wire_fields, kind, f.value, i)
+        }
+    }
+    if h.version == 1 && host == None {
+        return Error(400)
+    }
+    if verb == string.as_bytes("CONNECT") {
+        return Error(501)
+    }
+    let mut start = h.target.start
+    let end = h.target.end
+    if part(b, h.target) == string.as_bytes("*") {
+        if verb != string.as_bytes("OPTIONS") {
+            return Error(400)
+        }
+    } else if b[start] != b'/' {
+        let Some(colon) = list.find_byte3(b, start, end, b':', b'/', b'?') else {
+            return Error(501)
+        }
+        if end - colon < 3 || b[colon + 1] != b'/' || b[colon + 2] != b'/' {
+            return Error(501)
+        }
+        if !int.is_ascii_alpha(b[start]) {
+            return Error(400)
+        }
+        for i in start + 1 .. colon {
+            let x = b[i]
+            if !(int.is_ascii_alpha(x) || int.is_ascii_digit(x) || x == b'+' || x == b'-' || x ==
+                b'.') {
+                return Error(400)
+            }
+        }
+        let host_start = colon + 3
+        start = match list.find_byte2(b, host_start, end, b'/', b'?') {
+            Some(at) => at,
+            None => end,
+        }
+        let absolute = http1.Span(start: host_start, end: start)
+        if host == None || !valid_authority(part(b, absolute)) {
+            return Error(400)
+        }
+        host = Some(absolute)
+    }
+    let path_end = match list.find_byte2(b, start, end, b'?', b'#') {
+        Some(at) => {
+            if b[at] == b'#' {
+                return Error(400)
+            }
+            at
+        },
+        None => end,
+    }
+    let query_at = if path_end == end {
+        end
+    } else {
+        path_end + 1
+    }
+    let head = RequestHead(authority: host, path: http1.Span(start, end: path_end),
+        query: http1.Span(start: query_at, end), expect_continue: expect,
+        upgrade_requested: h.version == 1 && upgrade_field && connection_upgrade(b, h, connections),
+        close: close || h.version == 0 && !keep_alive)
+    Ok((head, wire_fields))
+}
+
+pub fn collect_framing(b: Bytes, h: View[http1.Head]) -> FramingFields {
+    let mut fields = framing_fields()
+    for i in 0u64 .. h.count {
+        let f = h.fields[i]
+        count_framing(mut fields, request_field(part(b, f.name)), f.value, i)
+    }
+    fields
+}
+
+// The connection checks policy first, then interprets the recorded framing spans.
+pub fn frame_fields(b: Bytes, h: View[http1.Head], fields: FramingFields, body_max: u64) -> Result[
+    http.Framing, http.BodyError] {
+    if fields.length.end - fields.length.start > 19 && fields.lengths == 1 &&
+        fields.encoding_fields == 0 {
+        return Error(http.BodyError(status: 400, close: true))
+    }
+    message_framing(b, h, fields, body_max, Empty)
+}
+
+pub fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, body_max: u64,
+    absent: http.Framing) -> Result[http.Framing, http.BodyError] {
+    let FramingFields(lengths, encoding_fields, length) = fields
+    if lengths > 0 && encoding_fields != 0 || lengths > 1 {
+        return Error(http.BodyError(status: 400, close: true))
+    }
+    if encoding_fields != 0 {
+        if h.version == 0 {
+            return Error(http.BodyError(status: 400, close: true))
+        }
+        return transfer_framing(b, h, encoding_fields)
+    }
+    if lengths == 0 {
+        return Ok(absent)
+    }
+    if length.start == length.end {
+        return Error(http.BodyError(status: 400, close: true))
+    }
+    let Ok(size) = int.parse_decimal_span(b, length.start, length.end, 18446744073709551615) else {
+        return Error(http.BodyError(status: 400, close: true))
+    }
+    if size > body_max {
+        return Error(http.BodyError(status: 413, close: true))
+    }
+    Ok(ContentLength(size))
+}

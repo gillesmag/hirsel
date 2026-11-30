@@ -3,19 +3,19 @@
 [API overview](../API.md). [Specification](../../../docs/spec/http.md).
 [Outbound HTTP/1.1](http_client.md).
 
-`defaults(budget_log)` sets ceilings of 512 sockets, HTTP connections, first-phase
+`defaults()` sets ceilings of 512 sockets, HTTP connections, first-phase
 connections and sockets per source IP. It sets a `http1.HEAD_MAX` (32 KiB) head
 bound, an 8 KiB output buffer, 64 fields, a 256 KiB handler budget, 16 refusal workers and a 64-event
 supervisor inbox. Upgrades and event streams are disabled.
 
 For a Front session ingress, `serve_ingress` accepts the same `PromotionConfig` as `serve_with_promotion_context`.
 
-Pass the server’s `Stderr` grant as `budget_log`. A handler budget refusal writes one line there. Before commit, the client receives the same reason in `Hirsel-Budget`. A byte refusal reports the configured limit, the allocation requested and the bytes available. A route step refusal reports its step limit. Both return 500 and close. HEAD suppresses the body. After commit, the server logs the reason and closes.
+Pass a `Stderr` grant after `Tasks` at each serving entry. The connection closes after a failed handler. If the final head has yet to start, the client receives an empty 500. Admission refusal before route selection gets an empty 503. The server reports the registered method and pattern, ordered cause kinds and sites, and budget counts on the diagnostic stream after closing the socket.
 
 `Config.lease` is a [`stream.Lease`](stream.md). Set it with
 `stream.lease(milliseconds)` or use `stream.DEFAULT_LEASE` (300,000 ms).
 
-`serve(take listeners, clock, tasks, take config, take routes, take state)`
+`serve(take listeners, clock, tasks, errors, take config, take routes, take state)`
 serves HTTP/1.1 and HTTP/1.0 on listeners from `Net`. The supplied
 `Tasks` capability owns the acceptors, connection tasks and refusal
 workers. The supervisor reserves the refusal workers at startup, admits
@@ -48,7 +48,7 @@ retirement is pending, runs it in a task that keeps the connection slot.
 `serve_with_stream_factory` accepts the same connection lifecycle callbacks
 alongside its stream factory.
 
-`serve_with_promotion_context(take listeners, clock, tasks, take config, take routes, promotion, take stop)`
+`serve_with_promotion_context(take listeners, clock, tasks, errors, take config, take routes, promotion, take stop)`
 accepts a `PromotionConfig` with named fields. Supply `make_state`, `make_stream`
 and `drive`. Set `lifecycle` to `promotion_defaults(state_bytes)` for zero
 stream-context bytes and idle lifecycle hooks. Set an unused `retired` or
@@ -71,7 +71,7 @@ before granting the handover and returns 403 for a refused Origin. It returns a 
 an ordinary reply (426 carries `Sec-WebSocket-Version: 13`) or adds the accept
 field and any selected subprotocol to the upgrade spec. The promoted task still calls `upgrade.start`; read-ahead bytes
 remain its first frame input.
-One task parses, routes, handles and writes each request in turn.
+The connection parses and routes one request at a time. A worker runs the selected handler. The connection services its body reads and owns the final write.
 
 Build `OriginPolicy` with `origin_policy(take origins, require_origin)`.
 `InvalidOrigin(index)` reports a malformed allowlist entry. `native_origin()`

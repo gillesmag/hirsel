@@ -14,7 +14,7 @@ allowance. The supervisor admits the group before the first response byte.
 The producer is a function that takes a `Seed` and calls
 `produce(take seed, next)`. The `next` function mutates its decoded state
 and returns one nonempty event, `None` at EOF, or an error. The producer
-decodes the state once inside its own task and takes one of two credits
+starts after the first head byte, decodes the state once in its own task and takes one of two credits
 before entering the event's byte and step bounds. The writer releases a
 credit after sending the complete event.
 
@@ -25,7 +25,7 @@ are idle, and `Cache-Control: no-store` and `X-Accel-Buffering: no` unless
 its fields set them. A producer that fails, or returns an empty or oversized
 event, ends the stream without the terminating chunk. For streams without an
 explicit length, the lease begins at the first response byte and covers the
-whole stream. The group cancels and joins its children on exit.
+whole stream. An observer joins the producer and returns its cause chain to the transport owner. The group cancels and joins its children on exit.
 
 `spec_owned` moves a sendable owning callback into the admitted producer.
 The callback receives the stream's clock and the caller's optional directory

@@ -227,7 +227,7 @@ fn serve_http(take job: ListenerJob) waits {
     result.unwrap(std.router.add(mut routes, "GET", "/{key}", std.router.Route(
         handler: download_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(131072),
         steps: None)))
-    let mut cfg = std.http.defaults(budget_log)
+    let mut cfg = std.http.defaults()
     cfg.sockets_max = 8
     cfg.conns_max = 4
     cfg.http_max = 4
@@ -243,8 +243,8 @@ fn serve_http(take job: ListenerJob) waits {
         ServerState(blobs: clone(state.blobs), store: channel.sender(state.store),
             reads: channel.sender(state.reads), random: state.random)
     }
-    result.unwrap(std.http.serve_with_factory(take sockets, clock, tasks, take cfg, result.unwrap(
-        std.router.build(take routes)), 4096, make, Some(take stop)))
+    result.unwrap(std.http.serve_with_factory(take sockets, clock, tasks, budget_log, take cfg,
+        result.unwrap(std.router.build(take routes)), 4096, make, Some(take stop)))
 }
 
 fn serve_reads(take work: (Receiver[http.ReadJob[String]], Tasks)) waits {

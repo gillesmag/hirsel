@@ -2,6 +2,7 @@ type RequestServer[S: shareable + send]: send {
     listener: Listener,
     clock: Clock,
     tasks: Tasks,
+    errors: Stderr,
     config: http.Config,
     routes: router.Router[S],
     state: S
@@ -37,16 +38,16 @@ fn coalesced_wire(tasks: Tasks, law: scoped[view] fn(Net, Clock, Tasks) -> bool 
 }
 
 fn serve_requests[S: shareable + send](take job: RequestServer[S]) waits {
-    let RequestServer(listener: take listener, clock, tasks, config: take config,
+    let RequestServer(listener: take listener, clock, tasks, errors, config: take config,
         routes: take routes, state: take state) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    result.unwrap(http.serve(take listeners, clock, tasks, take config, take routes, take state))
+    result.unwrap(http.serve(take listeners, clock, tasks, errors, take config, take routes,
+        take state))
 }
 
 fn request_config() -> http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
-    let mut config = http.defaults(budget_log)
+    let mut config = http.defaults()
     config.sockets_max = 2
     config.http_max = 2
     config.conns_max = 2
@@ -58,10 +59,11 @@ fn request_config() -> http.Config {
     take config
 }
 
-fn listen_requests[S: shareable + send](n: Net, c: Clock, tasks: Tasks, take config: http.Config,
-    take routes: router.Builder[S], take state: S) -> (Task[()], Addr) waits {
+fn listen_requests[S: shareable + send](n: Net, c: Clock, tasks: Tasks, errors: Stderr,
+    take config: http.Config, take routes: router.Builder[S], take state: S) -> (Task[()],
+    Addr) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
-    let job = RequestServer(listener: take listener, clock: c, tasks, config: take config,
+    let job = RequestServer(listener: take listener, clock: c, tasks, errors, config: take config,
         routes: result.unwrap(router.build(take routes)), state: take state)
     let serve: fn(take RequestServer[S]) waits = serve_requests
     (task.spawn(tasks, bytes 262144, take job, serve), addr)
@@ -119,7 +121,8 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(read_buffered_post)))
     result.unwrap(router.add(mut routes, "POST", "/skip", router.raw(skip_body)))
     result.unwrap(router.add(mut routes, "GET", "/", router.raw(skip_body)))
-    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), request_config(),
+        take routes, ())
     let head = b"POST /echo HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 5\r\n\r\n"
     let body = b"\x00\xffh\r\n"
     let received = exchange(n, c, addr, head, body)
@@ -173,7 +176,8 @@ fn peer_and_relay_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.push(mut cfg.ingress, option.unwrap(net.prefix(V4(2130706433), 32)))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/relay", router.raw(request_relay_reply)))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
     let wire =
         b"POST /relay HTTP/1.1\r\nHost: a\r\nX-Repeat: one\r\nX-Forwarded-For: 192.0.2.1\r\nX-First: drop\r\nConnection: x-FIRST, \tkeep-alive\r\nKeep-Alive: timeout=1\r\nProxy-Authorization: Basic drop\r\nTE: trailers\r\nContent-Length: 0\r\nx-repeat: two\r\nX-Second: drop\r\ncOnNeCtIoN: close, X-SECOND\r\nContent-Type: application/octet-stream\r\n\r\n"
     let response = exchange(n, c, addr, wire, b"")
@@ -198,7 +202,8 @@ fn route_body_limits(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut tight = router.raw(skip_body)
     tight.body_max = Some(1)
     result.unwrap(router.add(mut routes, "POST", "/tight", take tight))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
     for (path, length, status) in[("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64,
         204u16), ("/default", 4u64, 413u16), ("/absent", 4u64, 413u16), ("/tight", 1u64, 204u16), (
         "/tight", 2u64, 413u16)] {
@@ -244,7 +249,8 @@ fn stream_allowance_message(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.state_max = 64
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/stream", router.raw(undecodable_stream_route)))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
     let wire = exchange(n, c, addr, b"GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
         b"")
     let mut head = http1.head()
@@ -269,7 +275,8 @@ fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool wait
     result.unwrap(router.add(mut routes, "GET", "/broken", router.Route(
         handler: undecodable_stream_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(
         32768), steps: None)))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
     let request = b"GET /broken HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     let received = exchange(n, c, addr, request, b"")
     let mut head = http1.head()
@@ -311,7 +318,8 @@ fn refused_segments_close_upload(n: Net, c: Clock, addr: Addr, take body: http_c
 fn refused_segments_close(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(skip_body)))
-    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes, ())
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), request_config(),
+        take routes, ())
     let fixed = refused_segments_close_upload(n, c, addr, Fixed(1), string.into_bytes("x"))
     let empty = refused_segments_close_upload(n, c, addr, Chunked, list.new())
     fixed && empty
@@ -381,8 +389,8 @@ fn serve_disk_fixture(d: Dir, n: Net, c: Clock, tasks: Tasks) -> bool waits {
     })
     let mut routes: router.Builder[assets.Manifest] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{path...}", router.raw(disk_asset_handler)))
-    let (_server, address) = listen_requests(n, c, tasks, request_config(), take routes,
-        take manifest)
+    let (_server, address) = listen_requests(n, c, tasks, discard_diagnostics(), request_config(),
+        take routes, take manifest)
     receive_asset(n, c, address, false) && receive_asset(n, c, address, true)
 }
 
@@ -417,10 +425,9 @@ fn serve_file(take job: (Listener, Clock, Tasks, Dir, Stderr)) waits {
     let mut routes: router.Builder[Dir] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/file", router.raw(file_reply)))
     let mut cfg = request_config()
-    cfg.budget_log = errors
     cfg.handler_bytes = 262144
-    result.unwrap(http.serve(take listeners, clock, tasks, take cfg, result.unwrap(router.build(
-        take routes)), dir))
+    result.unwrap(http.serve(take listeners, clock, tasks, errors, take cfg, result.unwrap(
+        router.build(take routes)), dir))
 }
 
 // expect: run http_file_reply_over_handler_budget(dir, tasks) = true
@@ -432,27 +439,14 @@ fn http_file_reply_over_handler_budget(dir: Dir, tasks: Tasks) -> bool waits {
         let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
             8))
         let (errors, capture) = sim.io.capture_stderr(bytes 4096, None)
-        let log = task.spawn(group, bytes 16384, take capture, sim.io.collect)
         let server = task.spawn(group, bytes 1048576, (take listener, c, group, dir, errors),
             serve_file)
         let received = exchange(n, c, addr,
             b"GET /file HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
-        let mut h = http1.head()
-        if http1.response(received, mut h) != Complete {
-            fail("handler_bytes refusal closed without an HTTP response")
-        }
-        if h.status != 500 {
-            fail("handler_bytes refusal must return HTTP 500")
-        }
-        let reason = result.unwrap(string.from_utf8(http.copy_bytes(list.slice(received, h.end,
-            list.len(received)))))
+        let logged = result.unwrap(string.from_utf8(sim.io.collect(take capture)))
         let _ = task.cancel_join(take server)
-        let logged = result.unwrap(task.join(take log))
-        if !string.starts_with(reason,
-            "HTTP handler refused: handler_bytes limit=262144 requested=4194304 available=") {
-            fail(take reason)
-        }
-        logged == string.as_bytes(reason)
+        received == string.as_bytes(EMPTY_500) && diagnostic_matches(logged,
+            "GET /file Capacity@# limit=262144 requested=4194304 available=#\n")
     })
 }
 
@@ -481,7 +475,8 @@ fn http_request_helpers(tasks: Tasks) -> bool waits {
         let mut route = router.raw(inspect_request)
         route.body_max = Some(3)
         result.unwrap(router.add(mut routes, "POST", "/", take route))
-        let (_server, addr) = listen_requests(n, c, group, request_config(), take routes, ())
+        let (_server, addr) = listen_requests(n, c, group, discard_diagnostics(), request_config(),
+            take routes, ())
         for (headers, body, status) in[(
             "Origin: https://a\r\nAuthorization: bEaReR  ab+/==\r\nContent-Length: 3", "abc",
             200u16), (
@@ -523,12 +518,15 @@ fn budget_route(req: http.Request, _scratch: Region, mut _body: http.Responder, 
         return Ok(Reply(take reply))
     }
     if path == b"/late" {
-        let write: http.BodyWriter = fn(mut buf: Bytes, _flush: scoped fn(Bytes) -> bool waits) ->
-            bool {
+        let write: http.BodyWriter = fn(mut buf: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
+            bool waits {
+            if !flush(b"prefix") {
+                return false
+            }
             list.reserve(mut buf, 16384)
             true
         }
-        return Ok(Reply(http.response_measured(200, 1, take write)?))
+        return Ok(Reply(http.response_measured(200, 7, take write)?))
     }
     if path == b"/upgrade" {
         return Ok(Upgrade(upgrade.spec(req, "game", 65, Encoded(list.new(), budget_upgrade))?))
@@ -578,27 +576,70 @@ fn budget_routes() -> router.Builder[()] {
     take builder
 }
 
-fn refusal_header(wire: Bytes, h: http1.Head) -> Option[String] {
-    for i in 0u64 .. h.count {
-        let f = h.fields[i]
-        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), b"Hirsel-Budget") {
-            return Some(result.unwrap(string.from_utf8(http.copy_bytes(list.slice(wire,
-                f.value.start, f.value.end)))))
+const EMPTY_500: String =
+    "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+const EMPTY_503: String =
+    "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+// Each # is a decimal quantity or site supplied by the engine.
+fn diagnostic_matches(text: String, pattern: String) -> bool {
+    let actual = string.as_bytes(text)
+    let mut at = 0u64
+    for mark in string.as_bytes(pattern) {
+        if mark == b'#' {
+            let begin = at
+            while at < list.len(actual) && int.is_ascii_digit(actual[at]) {
+                at += 1
+            }
+            if at == begin {
+                return false
+            }
+        } else {
+            if at == list.len(actual) || actual[at] != mark {
+                return false
+            }
+            at += 1
         }
     }
-    None
+    at == list.len(actual)
+}
+
+// Stop after the known number of complete lines so server cancellation cannot
+// discard the diagnostic whose wire response the client has just received.
+fn collect_lines(take job: (Served[StreamOp], u64)) -> String waits {
+    let (take port, count) = take job
+    let mut sink = take port
+    let mut text: Bytes = list.new()
+    let mut lines = 0u64
+    while lines < count {
+        let Some(take call) = provide.next(mut sink) else {
+            fail("diagnostic stream ended early")
+        }
+        let Write(len: n) = provide.stream_op(call)
+        let mut data: Bytes = list.with_capacity(n)
+        provide.payload(call, 0, mut data)
+        if let Ok(()) = provide.reply(mut sink, take call, provide.stream_reply(Done)) {
+            for byte in data {
+                if byte == 10u8 {
+                    lines += 1
+                }
+            }
+            list.append(mut text, data)
+        }
+    }
+    result.unwrap(string.from_utf8(take text))
 }
 
 // expect: run http_handler_budget_refusals(tasks) = true
 fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
-        let (errors, capture) = sim.io.capture_stderr(bytes 4096, None)
-        let log = task.spawn(group, bytes 16384, take capture, sim.io.collect)
+        let (errors, capture) = provide.stderr(bytes 4096, None)
+        let log = task.spawn(group, bytes 16384, (take capture, 10u64), collect_lines)
         let mut cfg = request_config()
-        cfg.budget_log = errors
         cfg.out_cap = 256
         cfg.state_max = 32
-        let (server, addr) = listen_requests(n, c, group, take cfg, budget_routes(), ())
+        let (server, addr) = listen_requests(n, c, group, errors, take cfg, budget_routes(), ())
         let mut expected = string.new()
         let mut nested = string.new()
         for _i in 0u64 .. 100 {
@@ -620,21 +661,31 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
                 " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
             })
             let wire = exchange(n, c, addr, string.as_bytes(request), b"")
-            let mut h = http1.head()
-            if http1.response(wire, mut h) != Complete || h.status != status {
+            if wire != string.as_bytes(if status == 503 {
+                EMPTY_503
+            } else {
+                EMPTY_500
+            }) {
                 fail(string.from(path))
             }
-            let Some(reason) = refusal_header(wire, h) else {
-                fail(string.from(path))
+            if status == 503 {
+                string.push(mut expected,
+                    "HTTP admission handler_bytes limit=4096 requested=# available=#")
+            } else {
+                string.push(mut expected, "GET ")
+                string.push(mut expected, path)
+                if path == "/returned" {
+                    string.push(mut expected, " Capacity 8000/100")
+                } else if path == "/steps" {
+                    string.push(mut expected, " OutOfTime@# limit=16")
+                } else {
+                    string.push(mut expected, " ")
+                    string.push(mut expected, name)
+                    string.push(mut expected, " limit=")
+                    string.push_u64(mut expected, limit)
+                    string.push(mut expected, " requested=#")
+                }
             }
-            let mut prefix = string.from("HTTP handler refused: ")
-            string.push(mut prefix, name)
-            string.push(mut prefix, " limit=")
-            string.push_u64(mut prefix, limit)
-            if !string.starts_with(reason, prefix) {
-                fail(take reason)
-            }
-            string.push(mut expected, reason)
             string.push(mut expected, "\n")
         }
         let clean = exchange(n, c, addr,
@@ -645,34 +696,460 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
         }
         let late = exchange(n, c, addr,
             b"GET /late HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
-        if http1.response(late, mut h) != Complete || h.status != 200 || h.end != list.len(late) {
-            fail("second status after committed response")
+        if http1.response(late, mut h) != Complete || h.status != 200 || list.slice(late, h.end,
+            list.len(late)) != b"prefix" || http.response_framing(late, view h, false, 128) != Ok(
+            ContentLength(7)) {
+            fail("measured callback must leave its committed prefix and EOF")
         }
+        string.push(mut expected, "GET /late Capacity@# limit=4096 requested=# available=#\n")
+        let mut logged = result.unwrap(task.join(take log))
         let _ = task.cancel_join(take server)
+        let (timed_errors, timed_capture) = sim.io.capture_stderr(bytes 4096, None)
         let mut timed = request_config()
-        timed.budget_log = errors
         timed.handler_ms = 0
-        let (timer, timed_addr) = listen_requests(n, c, group, take timed, budget_routes(), ())
+        let (timer, timed_addr) = listen_requests(n, c, group, timed_errors, take timed,
+            budget_routes(), ())
         let wire = exchange(n, c, timed_addr,
             b"HEAD /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
-        if http1.response(wire, mut h) != Complete || h.status != 503 || h.end != list.len(wire) {
+        if wire != string.as_bytes(EMPTY_503) {
             fail("HEAD deadline refusal")
         }
-        let Some(reason) = refusal_header(wire, h) else {
-            return false
-        }
-        if !string.starts_with(reason, "HTTP handler refused: handler_ms limit=0 elapsed=") {
-            return false
-        }
+        string.push(mut logged, result.unwrap(string.from_utf8(sim.io.collect(take timed_capture))))
         let _ = task.cancel_join(take timer)
-        let logged = result.unwrap(string.from_utf8(result.unwrap(task.join(take log))))
-        string.push(mut expected, "HTTP handler refused: handler_bytes limit=4096 requested=")
-        let Some(end) = string.find(logged, string.byte_len(expected), "\n") else {
+        string.push(mut expected, "GET /ok handler_ms limit=0 elapsed=#\n")
+        if !diagnostic_matches(logged, expected) {
+            fail(take logged)
+        }
+        true
+    })
+}
+
+fn discard_diagnostics() -> Stderr {
+    let (err, _) = provide.stderr(bytes 0, None);
+    err
+}
+
+fn chunk_then_trap(mut sent: bool) -> Result[Option[Bytes], Capacity] {
+    if sent {
+        fail("private stream error")
+    }
+    sent = true
+    Ok(Some(b"abc"))
+}
+
+fn broken_chunks(take seed: stream.Seed) waits {
+    stream.produce(take seed, chunk_then_trap)
+}
+
+fn broken_route(req: http.Request, scratch: Region, mut body: http.Responder, state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
+    let bounds = stream.Bounds(event_max: 128, producer_bytes: 4096, producer_steps: 256)
+    Ok(Stream(stream.spec(req, 200, bounds, false, broken_chunks)?))
+}
+
+// expect: run http_truncated_chunk(tasks) = true
+fn http_truncated_chunk(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let mut cfg = request_config()
+        cfg.streams_max = 1
+        cfg.out_cap = 256
+        cfg.state_max = 64
+        cfg.heartbeat_ms = 10
+        let mut routes: router.Builder[()] = router.builder()
+        let mut entry = router.raw(broken_route)
+        entry.stream_bytes = Some(32768)
+        result.unwrap(router.add(mut routes, "GET", "/events", take entry))
+        let (err, capture) = sim.io.capture_stderr(bytes 2048, None)
+        let (_server, addr) = listen_requests(n, c, group, err, take cfg, take routes, ())
+        let wire = exchange(n, c, addr,
+            b"GET /events HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+        let logged = result.unwrap(string.from_utf8(sim.io.collect(take capture)))
+        if wire !=
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n3\r\nabc\r\n" {
+            fail(result.unwrap(string.from_utf8(take wire)))
+        }
+        diagnostic_matches(logged, "GET /events Fail@#\n")
+    })
+}
+
+// expect: run http_serving_grant(tasks) = true
+fn http_serving_grant(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(_net: Net, clock: Clock, group: Tasks) -> bool waits {
+        let routes: router.Builder[()] = router.builder()
+        if let Ok(()) = http.serve(list.new(), clock, group, discard_diagnostics(), http.defaults(),
+            result.unwrap(router.build(take routes)), ()) {
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn failed_lookup() -> u64 {
+    let missing: Result[u64, ()] = Error(())
+    result.unwrap(take missing)
+}
+
+fn read_then_unwrap(req: http.Request, scratch: Region, mut b: http.Body, state: ()) -> Result[
+    http.Outcome, http.HandlerError] waits {
+    let mut incoming: Bytes = list.with_capacity(1)
+    if http.read(mut b, mut incoming) != Ok(1u64) {
+        return Ok(Reply(http.response(400, list.new(), true)?))
+    }
+    match incoming[0] {
+        b'x' => {
+            let _ = failed_lookup()
+        },
+        b'f' => explicit_failure(),
+        b'a' => {
+            let _ = oversized_buffer()
+        },
+        b'r' => return Error(Allocation(Capacity(requested: 99, available: 13))),
+        _ => return Ok(Reply(http.response(400, list.new(), true)?)),
+    }
+    Ok(Reply(http.response(204, list.new(), true)?))
+}
+
+fn explicit_failure() {
+    fail("private application text")
+}
+
+fn oversized_buffer() -> Bytes {
+    list.with_capacity(65536)
+}
+
+fn first_site(take chain: Causes) -> u64 {
+    for cause in chain {
+        return site_word(cause.site)
+    }
+    fail("missing failure site")
+}
+
+fn before_switch(take pending: upgrade.Taken) {
+    explicit_failure()
+}
+
+fn after_switch(take pending: upgrade.Taken) waits {
+    let started: Result[upgrade.Started[u64], upgrade.StartError] = upgrade.start(take pending)
+    let mut session = result.unwrap(take started)
+    if session.argument == 7 {
+        if let Ok(1u64) = upgrade.write(mut session.socket, b"!", Never) {
+            explicit_failure()
+        }
+    }
+}
+
+fn switch_route(req: http.Request, scratch: Region, mut b: http.Body, state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
+    let run: fn(take upgrade.Taken) waits = if http.path(req) == b"/switch/before" {
+        before_switch
+    } else {
+        after_switch
+    }
+    Ok(Upgrade(upgrade.spec(req, "echo", 4096, upgrade.encoded(req, 7u64, run)?)?))
+}
+
+type TrapServer: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    diagnostic: Stderr,
+}
+
+fn trap_server(take job: TrapServer) waits {
+    let TrapServer(listener: take listener, clock, tasks, diagnostic) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "POST", "/upload/{name}", router.raw(read_then_unwrap)))
+    let mut cfg = request_config()
+    result.unwrap(router.add(mut routes, "GET", "/switch/{phase}", router.Route(
+        handler: switch_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
+        steps: None)))
+    cfg.out_cap = 128
+    cfg.write_ms = 30
+    cfg.body_inline = 1024
+    cfg.pipeline_max = 1024
+    cfg.state_max = 64
+    cfg.upgrades_max = 2
+    cfg.sockets_max = 5
+    cfg.http_max = 5
+    cfg.ip_sockets_max = 5
+    result.unwrap(http.serve(take listeners, clock, tasks, diagnostic, take cfg, result.unwrap(
+        router.build(take routes)), ()))
+}
+
+// Withhold the body until the first read; withhold stderr service until socket EOF.
+// expect: run http_waiting_handler_trap(network) = true
+fn http_waiting_handler_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let Ok(Error(take unwrap_chain)) = isolate(failed_lookup) else {
+        return false
+    }
+    let Ok(Error(take fail_chain)) = isolate(explicit_failure) else {
+        return false
+    }
+    let Ok(Ok(Error(take capacity_chain))) = (bound bytes 2048 {
+        isolate(oversized_buffer)
+    }) else {
+        return false
+    }
+    let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
+    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
+        tasks, diagnostic: err), trap_server)
+    if !trap_exchange(n, c, addr, b"x") || !trap_exchange(n, c, addr, b"f") || !trap_exchange(n, c,
+        addr, b"a") || !trap_exchange(n, c, addr, b"r") {
+        return false
+    }
+    let log = sim.io.collect(take capture)
+    let mut expected = string.new()
+    expect_cause(mut expected, "Unwrap@", first_site(take unwrap_chain))
+    expect_cause(mut expected, "Fail@", first_site(take fail_chain))
+    string.push(mut expected, "POST /upload/{name} Capacity@")
+    string.push_u64(mut expected, first_site(take capacity_chain))
+    string.push(mut expected, " limit=")
+    string.push_u64(mut expected, request_config().handler_bytes)
+    string.push(mut expected, " requested=65536 available=")
+    if !list.starts_with(log, string.as_bytes(expected)) {
+        return false
+    }
+    let number = list.slice(log, string.byte_len(expected), list.len(log))
+    let Some(end) = list.find_byte(number, 0, list.len(number), 10u8) else {
+        return false
+    }
+    if end == 0 {
+        return false
+    }
+    for digit in list.slice(number, 0, end) {
+        if !int.is_ascii_digit(digit) {
             return false
         }
-        let mut suffix = string.from(reason)
-        string.push(mut suffix, "\n")
-        string.starts_with(logged, expected) && list.slice(string.as_bytes(logged), end + 1,
-            string.byte_len(logged)) == string.as_bytes(suffix)
+    }
+    list.slice(number, end + 1, list.len(number)) == b"POST /upload/{name} Capacity 99/13\n"
+}
+
+fn expect_cause(mut expected: String, word: String, site: u64) {
+    string.push(mut expected, "POST /upload/{name} ")
+    string.push(mut expected, word)
+    string.push_u64(mut expected, site)
+    string.push(mut expected, "\n")
+}
+
+fn trap_exchange(n: Net, c: Clock, addr: Addr, data: Bytes) -> bool waits {
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut input = take r
+    let mut output = take w
+    let mut wire: Bytes = list.with_capacity(512)
+    let until = clock.deadline_after_ms(host.mono_ns(c), 90)
+    if let Error(_) = http.write_wire(mut output,
+        b"POST /upload/request-only-marker HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+        b"", c, until) {
+        return false
+    }
+    let interim = b"HTTP/1.1 100 Continue\r\n\r\n"
+    while list.len(wire) < list.len(interim) {
+        if result.unwrap(host.recv_bounded(mut input, mut wire, 512, At(c, until))) == 0 {
+            return false
+        }
+    }
+    if wire != interim {
+        return false
+    }
+    if let Error(_) = http.write_wire(mut output, data, b"", c, until) {
+        return false
+    }
+    let _ = take output
+    list.clear(mut wire)
+    while result.unwrap(host.recv_bounded(mut input, mut wire, 512, At(c, until))) != 0 {}
+    wire == string.as_bytes(EMPTY_500)
+}
+
+fn switch_wire(n: Net, c: Clock, addr: Addr, request: Bytes) -> Bytes waits {
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut reader = take r
+    let mut writer = take w
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 90)
+    result.unwrap(http.write_wire(mut writer, request, b"", c, deadline))
+    let _ = take writer
+    let mut data: Bytes = list.with_capacity(512)
+    while result.unwrap(host.recv_bounded(mut reader, mut data, 512, At(c, deadline))) != 0 {}
+    take data
+}
+
+// expect: run http_promoted_trap(network) = true
+fn http_promoted_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (err, capture) = sim.io.capture_stderr(bytes 2048, None)
+    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
+        tasks, diagnostic: err), trap_server)
+    let Ok(Error(take chain)) = isolate(explicit_failure) else {
+        return false
+    }
+    let mut line = string.from("GET /switch/{phase} Fail@")
+    string.push_u64(mut line, first_site(take chain))
+    string.push(mut line, "\n")
+    let mut expected = string.from(line)
+    string.push(mut expected, line)
+    let before = switch_wire(n, c, addr,
+        b"GET /switch/before HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+    let after = switch_wire(n, c, addr,
+        b"GET /switch/after HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+    let mut parser = http1.head()
+    before == string.as_bytes(EMPTY_500) && http1.response(after, mut parser) == Complete &&
+        parser.status == 101 && list.slice(after, parser.end, list.len(after)) == b"!" &&
+        sim.io.collect(take capture) == string.as_bytes(expected)
+}
+
+// expect: run http_preselection_refusal(tasks) = true
+fn http_preselection_refusal(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let (err, capture) = provide.stderr(bytes 4096, None)
+        let report = task.spawn(group, bytes 16384, (take capture, 1u64), collect_lines)
+        let (server, addr) = listen_requests(n, c, group, err, request_config(), budget_routes(),
+            ())
+        let mut request = string.from("GET ")
+        for i in 0u64 .. 100 {
+            string.push(mut request, "/a")
+        }
+        string.push(mut request, " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+        let wire = exchange(n, c, addr, string.as_bytes(request), b"")
+        let logged = result.unwrap(task.join(take report))
+        wire == string.as_bytes(EMPTY_503) && diagnostic_matches(logged,
+            "HTTP admission handler_bytes limit=4096 requested=# available=#\n")
     })
+}
+
+fn managed_identity() {}
+
+fn managed_route(req: http.Request, scratch: Region, mut body: http.Responder, state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
+    Ok(Stream(stream.spec_managed(req, (), code.describe(managed_identity), 4096, None, None)?))
+}
+
+fn same_notice(take event: stream.Delivery) -> stream.Delivery {
+    take event
+}
+
+fn managed_trap(take work: stream.Work, take phase: u64) waits {
+    if phase == 0 {
+        explicit_failure()
+    }
+    let (to, events): (Sender[stream.Delivery], Receiver[stream.Delivery]) = channel.new(8)
+    let Some(take writer) = stream.start_managed(take work, code.describe(managed_identity), to,
+        same_notice) else {
+        fail("start refused")
+    }
+    if phase == 1 {
+        explicit_failure()
+    }
+    while let Ok(take event) = channel.receive(events) {
+        match take event {
+            Staged(..) => {
+                let chunk = stream.MeasuredEvent(length: 3, body: fn(mut buf: Bytes,
+                    flush: scoped fn(Bytes) -> bool waits) -> bool waits {
+                    flush(string.as_bytes("abc"))
+                }, gate: None)
+                if !stream.managed_offer(writer, take chunk, 18446744073709551615, true) {
+                    fail("offer refused")
+                }
+            },
+            Sent(ItemSent) => explicit_failure(),
+            _ => {},
+        }
+    }
+}
+
+fn managed_server(take job: (Listener, Clock, Tasks, Stderr, u64)) waits {
+    let (take listener, c, tasks, err, phase) = take job
+    let mut listeners: List[Listener] = list.new()
+    list.push(mut listeners, take listener)
+    let mut cfg = request_config()
+    cfg.streams_max = 1
+    cfg.out_cap = 256
+    cfg.state_max = 64
+    cfg.heartbeat_ms = 10
+    let mut routes: router.Builder[()] = router.builder()
+    let mut entry = router.raw(managed_route)
+    entry.stream_bytes = Some(131072)
+    result.unwrap(router.add_tagged(mut routes, "GET", "/managed", 1, take entry))
+    result.unwrap(http.serve_with_stream_factory(take listeners, c, tasks, err, take cfg,
+        result.unwrap(router.build(take routes)), 0, fn() -> http.ConnectionPlan[(), ()] {
+        http.ConnectionPlan(state: (), retire: None)
+    }, fn(_s: (), _end: http.RequestEnd) {}, fn(_r: ()) -> bool {
+        false
+    }, fn(take _r: ()) {}, 0, fn() -> u64 {
+        phase
+    }, managed_trap, fn() {}, None))
+}
+
+// expect: run http_managed_start_failure(tasks) = true
+fn http_managed_start_failure(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let Ok(Error(take source)) = isolate(explicit_failure) else {
+            return false
+        }
+        let mut line = string.from("GET /managed Fail@")
+        string.push_u64(mut line, first_site(take source))
+        string.push(mut line, "\n")
+        for phase in 0u64 .. 3 {
+            let (err, capture) = provide.stderr(bytes 4096, None)
+            let log = task.spawn(group, bytes 16384, (take capture, 1u64), collect_lines)
+            let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
+                8))
+            let server = task.spawn(group, bytes 524288, (take listener, c, group, err, phase),
+                managed_server)
+            let wire = exchange(n, c, addr,
+                b"GET /managed HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+            let expected = if phase == 2 {
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n3\r\nabc\r\n"
+            } else {
+                EMPTY_500
+            }
+            let observed = result.unwrap(task.join(take log))
+            if observed != line {
+                fail(take observed)
+            }
+            if wire != string.as_bytes(expected) {
+                fail(result.unwrap(string.from_utf8(take wire)))
+            }
+            let _ = task.cancel_join(take server)
+        }
+        true
+    })
+}
+
+// expect: run http_partial_continue_and_cancel(network) = true
+fn http_partial_continue_and_cancel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
+    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
+        tasks, diagnostic: err), trap_server)
+    let request =
+        b"POST /upload/name HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n"
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut reader = take r
+    let mut writer = take w
+    let until = clock.deadline_after_ms(host.mono_ns(c), 90)
+    result.unwrap(http.write_wire(mut writer, request, b"", c, until))
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 35))
+    let mut wire: Bytes = list.with_capacity(512)
+    while result.unwrap(host.recv_bounded(mut reader, mut wire, 512, At(c, until))) != 0 {}
+    let interim = b"HTTP/1.1 100 Continue\r\n\r\n"
+    if list.len(wire) == 0 || list.len(wire) >= list.len(interim) || !list.starts_with(interim,
+        wire) {
+        return false
+    }
+    let (r2, w2) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut second = take r2
+    let mut send = take w2
+    result.unwrap(http.write_wire(mut send, request, b"", c, until))
+    list.clear(mut wire)
+    while list.len(wire) < list.len(interim) {
+        if result.unwrap(host.recv_bounded(mut second, mut wire, 512, At(c, until))) == 0 {
+            return false
+        }
+    }
+    let _ = task.cancel_join(take server)
+    while result.unwrap(host.recv_bounded(mut second, mut wire, 512, At(c, until))) != 0 {}
+    wire == interim && list.len(sim.io.collect(take capture)) == 0
 }

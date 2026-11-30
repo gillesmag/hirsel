@@ -1,0 +1,146 @@
+pub type HandlerBudget: send = TargetBytes(Capacity) | HandlerTime(u64) | OutputBytes(u64)
+    | StreamBytes(u64, u64) | UpgradeBytes(u64, u64) | StateBytes(u64, u64) | ProducerBytes(u64,
+    u64)
+
+pub type FailureNote: send = Trapped(Causes) | Returned(http.HandlerError) | StepAdmission(u64)
+    | WorkerAdmission(Capacity) | Refused(HandlerBudget)
+
+pub type Note: send = Selected(u64, FailureNote) | Promoted(u64, Causes) | Admission(HandlerBudget)
+
+fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
+    let (name, limit, requested, available): (String, u64, Option[u64], Option[u64]) =
+        match reason {
+        TargetBytes(cap) => ("handler_bytes", cfg.handler_bytes, Some(cap.requested), Some(
+            cap.available)),
+        HandlerTime(elapsed) => ("handler_ms", cfg.handler_ms, Some(elapsed), None),
+        OutputBytes(n) => ("out_cap", cfg.out_cap, Some(n), None),
+        StreamBytes(l, n) => ("stream_bytes", l, Some(n), None),
+        UpgradeBytes(l, n) => ("upgrade_bytes", l, Some(n), None),
+        StateBytes(l, n) => ("state_max", l, Some(n), None),
+        ProducerBytes(l, n) => ("producer_bytes", l, Some(n), None),
+    }
+    let mut word = string.with_capacity(112)
+    string.push(mut word, " ")
+    string.push(mut word, name)
+    string.push(mut word, " limit=")
+    string.push_u64(mut word, limit)
+    if let Some(n) = requested {
+        string.push(mut word, if name == "handler_ms" {
+            " elapsed="
+        } else {
+            " requested="
+        })
+        string.push_u64(mut word, n)
+    }
+    if let Some(n) = available {
+        string.push(mut word, " available=")
+        string.push_u64(mut word, n)
+    }
+    string.push(mut word, "\n")
+    let _ = stderr.write(err, word)
+}
+
+pub fn diagnostics[S: send](take job: (Stderr, Arc[http.Config], Arc[router.Router[S]], Receiver[
+    Note])) waits {
+    let (err, take cfg, take routes, take inbox) = take job
+    while let Ok(take report) = channel.receive(inbox) {
+        report_failure(routes, err, cfg, take report)
+    }
+}
+
+fn report_failure[S: send](routes: router.Router[S], err: Stderr, cfg: http.Config,
+    take report: Note) waits {
+    let (index, handler, take why) = match take report {
+        Selected(i, take cause) => (i, true, take cause),
+        Promoted(i, take causes) => (i, false, Trapped(take causes)),
+        Admission(reason) => {
+            let _ = stderr.write(err, "HTTP admission")
+            report_budget(err, cfg, reason)
+            return
+        },
+    }
+    let entry = router.registered_entry(routes, index)
+    let _ = stderr.write(err, entry.method)
+    let _ = stderr.write(err, " ")
+    let _ = stderr.write(err, entry.registered)
+    let mut word = string.with_capacity(112)
+    match take why {
+        Trapped(take causes) => {
+            for cause in causes {
+                let kind = match cause.kind {
+                    Overflow => " Overflow@",
+                    Bounds => " Bounds@",
+                    Division => " Division@",
+                    Unwrap => " Unwrap@",
+                    Fail(_) => " Fail@",
+                    Cancelled => " Cancelled@",
+                    Capacity(_) => " Capacity@",
+                    OutOfTime => " OutOfTime@",
+                    Stack => " Stack@",
+                }
+                string.truncate(mut word, 0)
+                string.push(mut word, kind)
+                string.push_u64(mut word, site_word(cause.site))
+                if let OutOfTime = cause.kind {
+                    if let Some(n) = entry.route.steps {
+                        if handler {
+                            string.push(mut word, " limit=")
+                            string.push_u64(mut word, n)
+                        }
+                    }
+                }
+                if let Capacity(cap) = cause.kind {
+                    if handler {
+                        string.push(mut word, " limit=")
+                        string.push_u64(mut word, cfg.handler_bytes)
+                    }
+                    string.push(mut word, " requested=")
+                    string.push_u64(mut word, cap.requested)
+                    string.push(mut word, " available=")
+                    string.push_u64(mut word, cap.available)
+                }
+                let _ = stderr.write(err, word)
+            }
+        },
+        Refused(reason) => {
+            report_budget(err, cfg, reason)
+            return
+        },
+        StepAdmission(n) => {
+            string.push(mut word, " step admission ")
+            string.push_u64(mut word, n)
+            let _ = stderr.write(err, word)
+        },
+        WorkerAdmission(c) => {
+            string.push(mut word, " worker admission ")
+            string.push_u64(mut word, c.requested)
+            string.push(mut word, "/")
+            string.push_u64(mut word, c.available)
+            let _ = stderr.write(err, word)
+        },
+        Returned(Allocation(c)) => {
+            string.push(mut word, " Capacity ")
+            string.push_u64(mut word, c.requested)
+            string.push(mut word, "/")
+            string.push_u64(mut word, c.available)
+            let _ = stderr.write(err, word)
+        },
+        Returned(e) => {
+            let kind = match e {
+                Allocation(_) => " Capacity",
+                HeaderInvalid => " HeaderInvalid",
+                HeaderReserved => " HeaderReserved",
+                StatusInvalid => " StatusInvalid",
+                HeadTooLarge(_) => " HeadTooLarge",
+                DateInvalid => " DateInvalid",
+                InvalidUpgrade => " InvalidUpgrade",
+                InvalidStream => " InvalidStream",
+                StateLimit(..) => " StateLimit",
+                UpgradeLimit(..) => " UpgradeLimit",
+                ProducerLimit(..) => " ProducerLimit",
+            }
+            let _ = stderr.write(err, kind)
+        },
+    }
+    let _ = stderr.write(err, "\n")
+}

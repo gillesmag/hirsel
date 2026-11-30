@@ -485,8 +485,8 @@ fn serve(take job: Server) waits {
     let mut builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/", std.router.raw(hello)))
     let routes = result.unwrap(std.router.build(take builder))
-    let cfg = std.http.defaults(errors)
-    result.unwrap(std.http.serve(take listeners, c, tasks, take cfg, take routes, ()))
+    let cfg = std.http.defaults()
+    result.unwrap(std.http.serve(take listeners, c, tasks, errors, take cfg, take routes, ()))
 }
 
 pub fn main(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {

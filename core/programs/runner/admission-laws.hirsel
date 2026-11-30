@@ -1123,7 +1123,7 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
     }
     let (take http_front, take _front_owner) = http_law_front(take listener, front.tasks,
         front.clock, http_law_config())
-    result.unwrap(http_serve_connections(take http_front, front.clock, front.tasks,
+    result.unwrap(http_serve_connections(take http_front, front.clock, front.tasks, http_law_log(),
         http_law_config(), take routes, 2097152u64, make, Some(take stop)))
     result.unwrap(channel.send(to, ServeRetire))
     result.unwrap(task.join(take owner))

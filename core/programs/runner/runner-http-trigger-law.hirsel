@@ -108,12 +108,12 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.htt
         HttpPlaceConfig(backing: memory_backing(), options: store.writer_opening(Memory, 33554432,
         store.default_settings()), selection: Reopen, place: code.describe(webhook_trigger_place),
         schema: code.describe(trigger_law_schema), on_migrate: None, front: take front,
-        raw: std.router.builder(), managed: list.new(), http: http_law_config(), relay: RelayConfig(
-        http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), grants: Some(take grants),
-        triggers: Some(take triggering), clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
-        allowances: HttpAllowances(publisher_bytes: Some(8388608), server_bytes: Some(16777216),
-        state_bytes: Some(2097152), request_bytes: Some(65536), frame_bytes: Some(65536),
-        stream_queue: Some(4)))
+        raw: std.router.builder(), managed: list.new(), http: http_law_config(),
+        err: http_law_log(), relay: RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
+        arg_max: 4096), grants: Some(take grants), triggers: Some(take triggering), clock: c, tasks,
+        random: r, n_place: HTTP_LAW_PLACE_BYTES, allowances: HttpAllowances(publisher_bytes: Some(
+        8388608), server_bytes: Some(16777216), state_bytes: Some(2097152), request_bytes: Some(
+        65536), frame_bytes: Some(65536), stream_queue: Some(4)))
     take config
 }
 

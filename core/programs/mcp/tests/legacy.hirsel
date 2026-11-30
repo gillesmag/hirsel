@@ -374,8 +374,7 @@ fn serve_fixture(take job: (LiveServer, Dir)) waits {
 }
 
 fn live_config() -> std.http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
-    let mut cfg = std.http.defaults(budget_log)
+    let mut cfg = std.http.defaults()
     cfg.sockets_max = 4
     cfg.http_max = 4
     cfg.conns_max = 4
@@ -419,9 +418,9 @@ fn serve_weather_with[App: send, Ctx: send](take job: LiveServer, tools: fn() ->
         resources: list.new(), event_max: 4096, producer_bytes: 65536, producer_steps: 1000000)
     let mut routes: std.router.Builder[server.Endpoint[App, Ctx]] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, server.handle))
-    result.unwrap(server.serve(take listeners, clock, tasks, live_config(), result.unwrap(
-        std.router.build(take routes)), take state, take registry, 4096, make, verify, Some(
-        take stop)))
+    result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),
+        result.unwrap(std.router.build(take routes)), take state, take registry, 4096, make, verify,
+        Some(take stop)))
 }
 
 type WirePeer {
@@ -700,4 +699,9 @@ fn tool_context_reads_fixture(n: Net, c: Clock, tasks: Tasks, directory: Dir) ->
     result.unwrap(task.join(take running))
     result.unwrap(task.join(take owner))
     Ok(())
+}
+
+fn discard_diagnostics() -> Stderr {
+    let (err, _) = provide.stderr(bytes 0, None);
+    err
 }

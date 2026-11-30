@@ -3,19 +3,19 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn test_config() -> http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
     http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
         ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
         fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128,
-        handler_bytes: 4096, budget_log: budget_log, first_head_ms: 16, idle_ms: 100, head_ms: 20,
-        body_ms: 100, handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16,
-        streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
+        handler_bytes: 4096, first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100,
+        handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0,
+        state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
 }
 
 type TestServer: send {
     listener: Listener,
     c: Clock,
     tasks: Tasks,
+    err: Stderr,
     cfg: http.Config,
     routes: router.Router[EchoState]
 }
@@ -35,9 +35,14 @@ fn echo(req: http.Request, scratch: Region, mut b: http.Body, state: EchoState) 
             let _ = take more
             Ok(0)
         })
-        let charged = match caught(take second) {
-            Some(_) => true,
-            None => false,
+        let mut charged = false
+        if let Ok(Error(causes)) = second {
+            for cause in causes {
+                if let Capacity(_) = cause.kind {
+                    charged = true
+                }
+                break
+            }
         }
         span.push(mut buf, b'x')
         let contents = span.finish(take buf)
@@ -69,24 +74,24 @@ fn echo(req: http.Request, scratch: Region, mut b: http.Body, state: EchoState) 
 }
 
 fn test_server(take server: TestServer) waits {
-    let TestServer(listener: take l, c, tasks, cfg: take cfg, routes: take routes) = take server
+    let TestServer(listener: take l, c, tasks, err, cfg: take cfg, routes: take routes) =
+        take server
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
-    result.unwrap(http.serve(take listeners, c, tasks, take cfg, take routes, EchoState(clock: c)))
+    result.unwrap(http.serve(take listeners, c, tasks, err, take cfg, take routes, EchoState(
+        clock: c)))
 }
 
 fn listen_for_law(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config) -> (Task[()], Addr) waits {
-    let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/{tail...}", router.raw(echo)))
-    result.unwrap(router.add(mut routes, "POST", "/{tail...}", router.raw(echo)))
-    listen_with_routes(n, c, tasks, take cfg, result.unwrap(router.build(take routes)))
+    listen_with_budget(n, c, tasks, take cfg, 262144)
 }
 
 fn listen_with_routes(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
     take routes: router.Router[EchoState]) -> (Task[()], Addr) waits {
     let addr = Addr(ip: V4(2130706433), port: 0)
     let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
-    let job = TestServer(listener: take listener, c, tasks, cfg: take cfg, routes: take routes)
+    let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
+        cfg: take cfg, routes: take routes)
     (task.spawn(tasks, bytes 262144, take job, test_server), where_to)
 }
 
@@ -95,13 +100,13 @@ fn client_send(mut w: WriteHalf, data: Bytes, until: Until) -> bool waits {
     let mut delivered: u64 = 0
     let end = list.len(data)
     while delivered < end {
-        match host.send_pair(mut w, list.slice(data, delivered, end), string.as_bytes(""), until) {
-            Ok(0) => return false,
-            Ok(n) => {
-                delivered += n
-            },
-            Error(_) => return false,
+        let Ok(n) = host.send_pair(mut w, list.slice(data, delivered, end), b"", until) else {
+            return false
         }
+        if n == 0 {
+            return false
+        }
+        delivered += n
     }
     true
 }
@@ -124,14 +129,13 @@ fn client_head(mut r: ReadHalf, mut received: Bytes, c: Clock, deadline: u64) ->
 }
 
 fn client_end(mut r: ReadHalf, mut received: Bytes, until: Until) -> bool waits {
-    loop {
-        let max = list.capacity(received)
-        match host.recv_bounded(mut r, mut received, max, until) {
-            Ok(0) => return true,
-            Ok(_) => {},
-            Error(_) => return false,
+    let max = list.capacity(received)
+    while let Ok(n) = host.recv_bounded(mut r, mut received, max, until) {
+        if n == 0 {
+            return true
         }
     }
+    false
 }
 
 type Drip: send {
@@ -626,7 +630,8 @@ fn serve_asset_law(take job: AssetServer) waits {
         routes: take routes) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
-    result.unwrap(http.serve(take listeners, c, tasks, take cfg, take routes, take state))
+    result.unwrap(http.serve(take listeners, c, tasks, discard_diagnostics(), take cfg, take routes,
+        take state))
 }
 
 fn listen_for_assets(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
@@ -735,8 +740,15 @@ fn http_handler_steps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         body_max: None, upgrade_bytes: None, stream_bytes: None, steps: Some(4096))))
     let (server, addr) = listen_with_routes(n, c, tasks, test_config(), result.unwrap(router.build(
         take routes)))
-    if !route_wire(n, c, addr, b"GET /small HTTP/1.1\r\nHost: a\r\n\r\n", 500, "45", "",
-        b"HTTP handler refused: handler_steps limit=64\n") {
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut input = take r
+    let mut output = take w
+    let deadline = At(c, after_ms(host.mono_ns(c), 90))
+    let request = string.as_bytes("GET /small HTTP/1.1\r\nHost: a\r\n\r\n")
+    let mut received: Bytes = list.with_capacity(512)
+    if !client_send(mut output, request, deadline) || !client_end(mut input, mut received,
+        deadline) || received !=
+        b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
         return false
     }
     route_wire(n, c, addr, string.as_bytes(
@@ -770,8 +782,8 @@ fn stop_server(take job: StopServer) waits {
     cfg.state_max = 64
     cfg.heartbeat_ms = 80
     cfg.lease = result.unwrap(stream.lease(200))
-    result.unwrap(http.serve_with_stop(take listeners, c, tasks, take cfg, take routing, EchoState(
-        clock: c), take stop))
+    result.unwrap(http.serve_with_stop(take listeners, c, tasks, discard_diagnostics(), take cfg,
+        take routing, EchoState(clock: c), take stop))
 }
 
 fn stop_fixture(n: Net, c: Clock, tasks: Tasks) -> (Task[()], Addr, Sender[u64]) waits {
@@ -1290,9 +1302,8 @@ fn http_configured_head_bounds(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // heads exceed 8 KiB) fits the default 32 KiB head_max and is served.
 // expect: run http_large_cookie_head(network) = true
 fn http_large_cookie_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
     let mut cfg = test_config()
-    cfg.head_max = http.defaults(budget_log).head_max
+    cfg.head_max = http.defaults().head_max
     let (server, addr) = listen_for_law(n, c, tasks, take cfg)
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
@@ -1583,8 +1594,8 @@ fn listen_with_budget(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config, bud
     result.unwrap(router.add(mut routes, "POST", "/{tail...}", router.raw(echo)))
     let addr = Addr(ip: V4(2130706433), port: 0)
     let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
-    let job = TestServer(listener: take listener, c, tasks, cfg: take cfg, routes: result.unwrap(
-        router.build(take routes)))
+    let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
+        cfg: take cfg, routes: result.unwrap(router.build(take routes)))
     (task.spawn(tasks, bytes budget, take job, test_server), where_to)
 }
 
@@ -1707,7 +1718,7 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
 fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let until = after_ms(host.mono_ns(c), 90)
     let req = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
-    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), 99600)
+    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), 105775)
     let (r1, w1) = net.split(result.unwrap(host.connect(n, tight_addr, Never)))
     let mut in1 = take r1
     let mut out1 = take w1
@@ -1724,7 +1735,7 @@ fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> 
     if http1.response(received, mut h) != Complete || h.status != 503 {
         return false
     }
-    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), 105000)
+    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), 105776)
     let (r3, w3) = net.split(result.unwrap(host.connect(n, room_addr, Never)))
     let mut in3 = take r3
     let mut out3 = take w3
@@ -1737,10 +1748,8 @@ fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> 
     empty_get(mut out4, mut in4, req, c, until) == 200
 }
 
-// HTTP-7/MEM-24. After a body read materializes the 8192 B scratch under
-// handler_bytes = 4096, closing must release scratch before net.finish
-// allocates its own 8192 B linger scratch (only 5368 B remain otherwise),
-// and exiting must refund the full connection budget for the next socket.
+// HTTP-7/MEM-24. Body reads and bounded close share one 8192-byte allowance.
+// Connection exit refunds it for the next socket.
 // expect: run http_body_scratch_release_and_linger(network) = true
 fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
@@ -1749,7 +1758,7 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
     cfg.conns_max = 1
     cfg.ip_sockets_max = 1
     cfg.linger_ms = 10
-    let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 58000)
+    let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 59054)
     let until = after_ms(host.mono_ns(c), 90)
     let (r1, w1) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut in1 = take r1
@@ -1804,22 +1813,6 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
     let mut h2 = http1.head()
     http1.response(received, mut h2) == Complete && h2.status == 200 && list.slice(received, h2.end,
         list.len(received)) == string.as_bytes("world")
-}
-
-// The primary cause of a caught failure, when it is a refused admission.
-fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
-    match r {
-        Ok(Error(causes)) => {
-            for c in causes {
-                return match c.kind {
-                    Capacity(k) => Some(k),
-                    _ => None,
-                }
-            }
-            None
-        },
-        _ => None,
-    }
 }
 
 type FetchPoolPeer: send {
@@ -2065,4 +2058,9 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
         b"POST /mcp HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 148\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"law\",\"version\":\"1\"}}}"
     route_wire(n, c, addr, post, 200, "130", "",
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}")
+}
+
+fn discard_diagnostics() -> Stderr {
+    let (err, _) = provide.stderr(bytes 0, None);
+    err
 }

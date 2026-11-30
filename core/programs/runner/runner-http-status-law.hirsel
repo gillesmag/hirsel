@@ -51,8 +51,8 @@ fn http_status_serve(take seed: HttpStatusListener) waits {
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let state = HttpStatusScript(binding: take binding, reply: arc.new(take reply_plan))
-    result.unwrap(std.http.serve(take listeners, clock, tasks, http_law_config(), result.unwrap(
-        std.router.build(take builder)), take state))
+    result.unwrap(std.http.serve(take listeners, clock, tasks, http_law_log(), http_law_config(),
+        result.unwrap(std.router.build(take builder)), take state))
 }
 
 @test

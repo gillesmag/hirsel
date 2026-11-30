@@ -21,6 +21,8 @@ pub opaque type Pattern: shareable + send {
 
 pub type Entry[S: send]: shareable + send {
     method: String,
+    registered: String,
+    index: u64,
     pattern: Pattern,
     route: Route[S],
     tag: u64,
@@ -213,8 +215,9 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
             return Error(InvalidMethod)
         }
     }
-    let entry = Entry(method: string.from(method), pattern: parse(pattern)?, route: take route,
-        tag: tag, finished: finished)
+    let entry = Entry(method: string.from(method), registered: string.from(pattern),
+        index: list.len(b.entries), pattern: parse(pattern)?, route: take route, tag: tag,
+        finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
 }
@@ -380,6 +383,10 @@ fn matches(p: Pattern, path: List[String]) -> bool {
         }
     }
     true
+}
+
+pub fn registered_entry[S: send](r: Router[S], index: u64) -> View[Entry[S]] in r {
+    view r.entries[index]
 }
 
 pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[

@@ -12,8 +12,8 @@ the byte bound returns Allocation. A refused allocation in the body raises
 Capacity.
 
 Return `Upgrade(spec)` from the raw handler. The supervisor admits the
-protocol task before the 101 is written. A refusal returns both halves
-to HTTP for a 503. The accepted protocol task owns the socket.
+promoted transport owner before the 101 is written. A refusal returns both halves
+to HTTP for a 503. The owner retains the socket until the 101 has been written.
 
 For `Context(key)`, supply `make_session` to `http.serve_with_connection_plan`
 or set `PromotionConfig.make_session` for `http.serve_with_promotion_context`. After finding an upgrade slot, the
@@ -26,7 +26,7 @@ The admitted task moves the state into `run` once. A refused spawn drops it.
 For encoded targets, set `PromotionConfig.make_session` to `None`.
 
 The protocol's first call is `start(take handover)`. It decodes the argument
-inside the new task's reservation, writes the full 101 and returns the
+inside the protocol task's reservation and asks the owner to send the full 101. It then returns the
 protocol socket and decoded argument. A contextual entry uses `Started[()]`
 and receives its state as the second call argument. Malformed argument bytes return Decode.
 A refused allocation raises Capacity before the 101 is written. `read`

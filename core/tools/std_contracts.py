@@ -366,28 +366,33 @@ def contract_dir_fixture(case_name, host, scratch):
 def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, engine, profile):
     if name == 'core.compiler:admission':
         return authority_contract(compiler, runtime, root / 'core', scratch, run, cc, engine, profile)
-    if name != 'codec_refusals:value_determined':
+    if name not in {'codec_refusals:value_determined', 'http_connection_request:http_serving_grant'}:
         return None
 
     from contract_exec import source_manifest
-    source = root / 'core/std/tests/refusals/codec.hirsel'
-    inputs = scratch / 'codec-refusals.json'
-    inputs.write_text(json.dumps(source_manifest(root, 'std', ['tests', 'refusals', 'codec_checks'], source)))
+    if name.endswith(':http_serving_grant'):
+        stem = 'http_serve'
+        expected = [('LANG-11', 'http.serve(take listeners', 'expected 7 arguments')]
+    else:
+        stem = 'codec'
+        expected = [('LANG-11', 'code.describe(old_put)', 'std@1/codec_sink/Sink'),
+                    ('SEM-10', 'fn project(', 'a codec via projection must return a field view'),
+                    ('SEM-10', 'let mut b: Bytes', 'a codec walk may inspect fields'),
+                    ('LANG-11', 'code.describe(old_key)', 'std@1/key_sink/Sink'),
+                    ('SEM-10', 'let mut scratch: Bytes', 'a codec_value function may only compute with scalars')]
+    source = root / f'core/std/tests/refusals/{stem}.hirsel'
+    inputs = scratch / 'refusals.json'
+    inputs.write_text(json.dumps(source_manifest(root, 'std', ['tests', 'refusals', stem + '_checks'], source)))
     checked = run([str(compiler), 'check', '--source-core', '--inputs', str(inputs),
                    '--store', str(scratch / 'check-store'), '--json'], capture_output=True)
     if checked.returncode != 1:
-        return f'codec refusal check exited {checked.returncode}: {checked.stdout!r} {checked.stderr!r}'
+        return f'{stem} refusal check exited {checked.returncode}: {checked.stdout!r} {checked.stderr!r}'
     product = json.loads(checked.stdout)
     diagnostics = product['diagnostics']
-    expected = [('LANG-11', 'code.describe(old_put)', 'std@1/codec_sink/Sink'),
-                ('SEM-10', 'fn project(', 'a codec via projection must return a field view'),
-                ('SEM-10', 'let mut b: Bytes', 'a codec walk may inspect fields'),
-                ('LANG-11', 'code.describe(old_key)', 'std@1/key_sink/Sink'),
-                ('SEM-10', 'let mut scratch: Bytes', 'a codec_value function may only compute with scalars')]
     if (product['accepted'] or product['incomplete'] or product['resources'] or len(diagnostics) != len(expected)
             or not all(any(d['rule'] == rule and site in d['primary']['line_text'] and message in d['message']
                            for d in diagnostics) for rule, site, message in expected)):
-        return f'expected the value and key encoder refusals: {diagnostics!r}'
+        return f'expected {stem} refusals: {diagnostics!r}'
     return None
 
 

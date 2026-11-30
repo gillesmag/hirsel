@@ -200,8 +200,8 @@ fn serve_api(take job: ServerJob) waits {
   result.unwrap(std.router.add(mut builder, "GET", "/health", std.router.raw(health)))
   result.unwrap(std.router.add(mut builder, "GET", "/users/{id}", std.router.raw(user_by_id)))
   let routes = result.unwrap(std.router.build(take builder))
-  let cfg = std.http.defaults(errors)
-  result.unwrap(std.http.serve(take listeners, c, tasks, take cfg, take routes, ()))
+  let cfg = std.http.defaults()
+  result.unwrap(std.http.serve(take listeners, c, tasks, errors, take cfg, take routes, ()))
 }
 
 @test

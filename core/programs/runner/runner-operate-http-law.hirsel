@@ -41,12 +41,12 @@ fn operate_http_law_config(c: Clock, r: Random, tasks: Tasks, cfg: std.http.Conf
     HttpPlaceConfig(backing: memory_backing(), options: store.writer_opening(Memory, 16777216u64,
         store.default_settings()), selection: Reopen, place: code.describe(operate_http_law_place),
         schema: code.describe(sse_law_schema), on_migrate: None, front: take front, raw: take raw,
-        managed: list.new(), http: clone(cfg), relay: RelayConfig(http_max: 4u64, sends_max: 4u64,
-        positions_max: 4u64, arg_max: 4096u64), grants: Some(take grants), triggers: None, clock: c,
-        tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES, allowances: HttpAllowances(
-        publisher_bytes: Some(8388608u64), server_bytes: Some(16777216u64), state_bytes: Some(
-        2097152u64), request_bytes: Some(65536u64), frame_bytes: Some(65536u64), stream_queue: Some(
-        4u64)))
+        managed: list.new(), http: clone(cfg), err: http_law_log(), relay: RelayConfig(
+        http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), grants: Some(
+        take grants), triggers: None, clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
+        allowances: HttpAllowances(publisher_bytes: Some(8388608u64), server_bytes: Some(
+        16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(65536u64),
+        frame_bytes: Some(65536u64), stream_queue: Some(4u64)))
 }
 
 type HttpOperateLaw: send {

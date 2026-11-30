@@ -45,6 +45,56 @@ pub fn encoded[A: codec + send](req: http.Request, arg: A, run: fn(take Taken) w
     }
 }
 
+pub type ProtocolEntry: send = Direct(fn(take Taken) waits) | Context(u64)
+
+pub type Offer: send {
+    head: Bytes,
+    argument: Bytes,
+    bytes_reserved: u64,
+    run: ProtocolEntry,
+    pre_head: u64
+}
+
+pub fn prepare(mut out: Bytes, req: http.Request, take selected: Spec, max_bytes: Option[u64],
+    c: Clock, mut cache: http_writer.DateCache) -> Result[Offer, http.HandlerError] {
+    let Spec(protocol: take protocol, fields: take fields, reservation: reserve,
+        session: take session) = take selected
+    let limit = http.upgrade_offer(req, protocol)?
+    let Some(authorized) = max_bytes else {
+        return Error(InvalidUpgrade)
+    }
+    let (argument, run): (Bytes, ProtocolEntry) = match take session {
+        Encoded(take data, entry) => (take data, Direct(entry)),
+        Context(key) => (list.new(), Context(key)),
+    }
+    if list.capacity(argument) > limit {
+        return Error(StateLimit(limit, list.capacity(argument)))
+    }
+    if reserve > authorized {
+        return Error(UpgradeLimit(authorized, reserve))
+    }
+    list.clear(mut out)
+    http_writer.head_text(mut out,
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
+    http_writer.head_text(mut out, protocol)?
+    http_writer.head_text(mut out, "\r\n")?
+    for (name, value) in fields {
+        if http1.equal_ascii(name, b"upgrade") {
+            return Error(HeaderReserved)
+        }
+        http.check_response_field(name, value)?
+        http_writer.append_head(mut out, name)?
+        http_writer.head_text(mut out, ": ")?
+        http_writer.append_head(mut out, value)?
+        http_writer.head_text(mut out, "\r\n")?
+    }
+    http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
+    http_writer.head_text(mut out, "\r\n")?
+    let head = http.copy_bytes(out)
+    Ok(Offer(head: take head, argument: take argument, bytes_reserved: reserve, run,
+        pre_head: http.handler_deadline(req)))
+}
+
 pub type Transfer: send {
     notify: Option[http_front.FrontNotice],
     reader: ReadHalf,
@@ -55,16 +105,14 @@ pub type Transfer: send {
     argument: Bytes,
     clock: Clock,
     pre_head: u64,
-    write_ms: u64
+    write_ms: u64,
+    linger_ms: u64
 }
 
 pub opaque type Taken: send {
-    transfer: Transfer,
-    notice: http.EstablishedNotice
-}
-
-pub fn hand_over(take transfer: Transfer, take notice: http.EstablishedNotice) -> Taken {
-    Taken(transfer: take transfer, notice: take notice)
+    argument: Bytes,
+    begin: Sender[()],
+    ready: Receiver[Result[Socket, NetError]]
 }
 
 pub opaque type Socket: send {
@@ -85,46 +133,117 @@ pub type Started[A: send]: send {
 pub type StartError: send = Decode(codec.DecodeError) | Network(NetError)
 
 pub fn start[A: codec + send](take h: Taken) -> Result[Started[A], StartError] waits {
-    let Taken(transfer: take transfer, notice: take notice) = take h
-    let Transfer(reader: take reader, writer: take write_half, input: take input, tail_at: at,
-        head: take head, argument: take wire, clock, pre_head: deadline, write_ms: ms,
-        notify: take notify) = take transfer
-    let value: Result[A, codec.DecodeError] = codec.decode(codec.of(), wire)
-    let arg = match take value {
-        Ok(take arg) => take arg,
-        Error(e) => return Error(Decode(e)),
-    }
+    let Taken(argument: take wire, begin: take begin, ready: take ready) = take h
+    let arg: A = codec.decode(codec.of(), wire) ?=> Decode
     discard(take wire)
-    let mut writer = take write_half
+    if let Error(_) = channel.send(begin, ()) {
+        return Error(Network(Aborted))
+    }
+    match channel.receive(ready) {
+        Ok(Ok(take socket)) => {
+            let c = socket.clock;
+            Ok(Started(socket: take socket, argument: take arg, clock: c))
+        },
+        Ok(Error(e)) => Error(Network(e)),
+        Error(_) => Error(Network(Aborted)),
+    }
+}
+
+pub type ProtocolEnd: send = Finished | BeforeStart | Trapped(Causes)
+
+type Entry[E: send]: send {
+    pending: Taken,
+    state: E,
+    run: fn(take Taken, take E) waits
+}
+
+fn enter[E: send](take entry: Entry[E]) waits {
+    let Entry(pending: take pending, state: take state, run) = take entry
+    run(take pending, take state)
+}
+
+// The protocol task has no transport until it has decoded its argument and the
+// independent owner has completed the entire 101. A closed begin channel also
+// covers failures before start(), without depending on a guest finalizer.
+pub fn owner_bytes(reserve: u64) -> u64 {
+    int.saturating_add(reserve, 288u64 + 64 + bytes[()] + 64 + bytes[Result[Socket, NetError]] +
+        8192)
+}
+
+pub fn drive[E: send](tasks: Tasks, take transfer: Transfer, take notice: http.EstablishedNotice,
+    reserve: u64, take state: E, run: fn(take Taken, take E) waits) -> ProtocolEnd waits {
+    let Transfer(reader: take reader, writer: take write_half, input: take input, tail_at: at,
+        head: take head, argument: take wire, clock: c, pre_head: deadline, write_ms: ms,
+        linger_ms: linger, notify: take notify) = take transfer
+    let (begin, command): (Sender[()], Receiver[()]) = channel.new(1)
+    let (deliver, ready): (Sender[Result[Socket, NetError]], Receiver[Result[Socket, NetError]]) =
+        channel.new(1)
+    let entry = Entry(pending: Taken(argument: take wire, begin: take begin, ready: take ready),
+        state: take state, run)
+    let launch: fn(take Entry[E]) waits = enter
+    let child = task.spawn(tasks, bytes reserve, take entry, launch)
     let signal = http.protocol_signal(notice)
-    let now = host.mono_ns(clock)
-    if let Some(stop) = http.protocol_stop(notice) {
-        if now >= stop {
-            return Error(Network(TimedOut))
+    let mut writer = take write_half
+    if let Error(_) = channel.receive(command) {
+        let outcome = match task.join(take child) {
+            Error(Cancelled(_)) => return Finished,
+            Error(Failed(take chain)) => Trapped(take chain),
+            Ok(()) => BeforeStart,
         }
+        let now = host.mono_ns(c)
+        let status: u16 = if now >= deadline {
+            503
+        } else {
+            500
+        }
+        let _ = http_writer.reply_error_until(mut writer, status, c, clock.deadline_after_ms(now,
+            ms), signal)
+        let _ = net.finish(take writer, take reader, c, http.clamp_deadline(signal,
+            clock.deadline_after_ms(now, linger)))
+        return take outcome
     }
-    if now >= deadline {
-        let _ = http.write_promotion_refusal(mut writer, clock, now, ms, signal)
-        return Error(Network(TimedOut))
-    }
-    match http.write_promotion_unit(mut writer, head, clock, now, ms, signal) {
-        Ok(()) => {},
-        Error(e) => return Error(Network(e)),
+    let now = host.mono_ns(c)
+    let written: Result[(), NetError] = if now >= http.clamp_deadline(signal, deadline) {
+        let _ = http.write_promotion_refusal(mut writer, c, now, ms, signal)
+        Error(TimedOut)
+    } else {
+        http.write_promotion_unit(mut writer, head, c, now, ms, signal)
     }
     discard(take head)
-    if let Some(take front_notice) = take notify {
-        if !http_front.front_decided(front_notice, Switched) {
-            return Error(Network(Reset))
-        }
+    let sent: Result[(), NetError] = match written {
+        Ok(()) => if let Some(n) = notify {
+            if http_front.front_decided(n, Switched) {
+                Ok(())
+            } else {
+                Error(Reset)
+            }
+        } else {
+            Ok(())
+        },
+        Error(e) => Error(e),
     }
-    let tail: Option[Bytes] = if at == list.len(input) {
-        discard(take input)
-        None
-    } else {
-        Some(take input)
+    match sent {
+        Ok(()) => {
+            let tail: Option[Bytes] = if at == list.len(input) {
+                discard(take input);
+                None
+            } else {
+                Some(take input)
+            }
+            let socket = Socket(reader: take reader, writer: take writer, tail: take tail, at,
+                clock: c, notice: take notice)
+            let _ = channel.send(deliver, Ok(take socket))
+        },
+        Error(e) => {
+            let _ = net.finish(take writer, take reader, c, http.clamp_deadline(signal,
+                clock.deadline_after_ms(now, linger)))
+            let _ = channel.send(deliver, Error(e))
+        },
     }
-    Ok(Started(socket: Socket(reader: take reader, writer: take writer, tail: take tail, at, clock,
-        notice: take notice), argument: take arg, clock))
+    match task.join(take child) {
+        Error(Failed(take chain)) => Trapped(take chain),
+        _ => Finished,
+    }
 }
 
 fn discard(take backing: Bytes) {}

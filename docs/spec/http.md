@@ -37,7 +37,7 @@ Neither backend nor transmit policy changes the HTTP result or replay inputs.
 The runner column describes the unconfigured runner profile. Operators can select other
 limits. The Place entry point takes explicit HTTP and relay configurations. The runner
 binds the `place.http.*` settings listed below at activation. The std column
-gives the standalone defaults, including the fields returned by `std.http.defaults(budget_log)`.
+gives the standalone defaults, including the fields returned by `std.http.defaults()`.
 An equals sign means the same value as the runner profile. Rows for other owners give their
 bounds or policies.
 
@@ -156,9 +156,14 @@ later deadline.
 
 ### HTTP-2: The connection task
 
-One connection owns each HTTP exchange. It obtains a head (HTTP-3), frames and routes the
-request (HTTP-4 and HTTP-11), then runs the handler under `handler_bytes` with a lazy body
-(HTTP-6). After the outcome (HTTP-10), HTTP-7 decides whether another exchange can start.
+The connection owns both transport halves, obtains a head (HTTP-3) and frames and routes
+the request (HTTP-4 and HTTP-11). The selected handler runs in a child under the remaining
+`handler_bytes` and the route’s step account. It builds the scoped request from owned
+input and offsets. Each unbuffered body demand sends a buffer to the connection and receives
+the filled buffer and decoder result. Both handoffs precede the next demand. The connection
+retains the pipeline tail and services requests until the child releases its command sender.
+A successful join returns the outcome and connection state. HTTP-7 decides reuse.
+
 
 ### HTTP-3: Head parsing, once and resumable
 
@@ -406,16 +411,19 @@ its body suppressed. `OPTIONS *` gives 204 with `Allow`.
 
 ### HTTP-12: Errors are values
 
-A handler budget refusal writes one line to the server's `Config.budget_log: Stderr`.
-Before a final head commits, the server closes with a `Hirsel-Budget` field containing
-that line without its trailing LF. Byte refusals report `handler_bytes`, its configured
-limit, the actual allocation requested and the bytes available. Step refusals report the
-route's step limit. Both return 500 with the diagnostic as a text body, suppressed for HEAD.
-Target decoding capacity and handler deadlines return 503 with the transport retry delay.
-A response head, encoded state, stream, upgrade or producer reservation exceeding its
-limit returns 500 and names that limit. After a final head commits, the server logs and
-closes the incomplete response. Other returned handler errors give 500. Cancellation
-closes the connection. Cleanup is per connection (CONC-8).
+The serving entries take a `Stderr` grant. If the server refuses the handler scope
+before route selection, it sends an empty 503 and closes. If a selected handler fails
+before the first accepted byte of the final head, it sends an empty 500 and closes.
+This includes a trap, byte or step exhaustion, and returned handler errors. A complete
+interim 100 leaves the final response available. A partial interim write closes.
+HTTP-5 governs expired deadlines. Cancellation closes the transport.
+
+After any final-head byte, including a 101 prefix, failure closes the transport. A failed
+chunk producer leaves its accepted chunks unterminated. The owner finishes the wire before
+reporting the registered method and route pattern, the ordered causes and their sites, or
+the refused limit and counts. A preselection diagnostic identifies the admission phase.
+Request data and application failure text stay out of the diagnostic.
+
 
 ### HTTP-13: The SSE encoder (WHATWG event stream)
 
@@ -456,28 +464,27 @@ promotion while the connection still owns its slot.
 
 | Reservation | Contents and release |
 |---|---|
-| 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve; refunded at stop. A refused task costs `R = T(0) + 64 + I`. Accepted sockets waiting in the inbox occupy items already paid for. |
-| 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + handler_bytes + J + ch(1, reply)`, from spawn through task end. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and cursor are inline. J is the B-5 depth stack. The one scratch allowance covers body, drain and finish in succession. |
-| 8–9 · Handler | Admit in C per request. Handler admission failures follow HTTP-12. Copies, body, encoded result and `arg_max` all fit this scope. Write the response before exit. An Expect handler pays for a one-slot writer-return channel and its resource guard. Unwinding the handler returns the writer to the connection. The handovers below survive it. |
+| 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve, refunded at stop. A refusal worker costs `R = T(0) + 64 + I`. Diagnostics require one worker with a 256-byte formatting allowance and a one-slot report channel. |
+| 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + J + handler_bytes + max(X, P)` across exchanges. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and decoder cursor are inline. Body, drain and finish share one scratch allowance. P is the promotion reply reservation. |
+| 8–9 · Handler | X funds the shared input carrier, a one-slot demand channel, a one-slot reply channel and a task with a result large enough for the state handle and handler outcome. The target and its normalized segments draw on `handler_bytes`; the child gets the balance. It returns state on success. The connection funds the failure write independently. Measured response callbacks remain in the child’s account through their last flush. |
 | 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state, or `round8(out_cap)` for a relay's head alone. The charge survives until the writer copies the head and the source releases the block. |
 | 13d · Relayed upstream connection | The handler also funds the boxed connection, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. Its allocation record follows MEM-20 through connection exit until the stream owner or producer drops it. |
 | 10–13b · Stream group S | Admit before head commit and release at group end. The sum in §2 includes every child, credit and control slot. |
 | 14, 14a · Subscription and one-shot frame | Publisher's session budget pays for held content until retirement (§2, B-11). `reads_max` bounds waiting reads. |
 | 14b · Release fences | Each read or group funds its root, first `Arc[Fence]` and two handles. At `Joined` the publisher reserves two further `Arc[Fence]` and one `Arc[u64]` on its ledger. The writer shares the Place's round register (runner §3). |
-| Upgraded task U | `T(0) + n` for its declared byte allowance n. |
+| Upgraded task U | The transport owner reserves a close buffer, a one-slot start channel, a one-slot socket reply channel and `T(0) + n` for the protocol child. The child decodes before requesting the 101 and receives the socket after the complete head. |
 | 15 · Upgrade handover `W_u` | At most `B_r + round8(out_cap) + round8(state_max) + upgrade_retained`. Charge transfers to the supervisor at connection exit. Free the 101 head when written and the buffer when dropped. `state_max` bounds either the encoded argument until decode under n or the session factory's new allocations until drop. `upgrade_retained` covers existing handler or connection allocations the session can keep after connection exit (MEM-20). Application-funded world channels continue to use their own reservation. |
 | 16–16c · Relay | B-8 specifies admission and refund for each relay charge. |
 | 17 · Keyed claims | K-7 prices Store rows and K-8 the recovery queue. |
 
 At the population caps the server byte bound is
 `fixed + http_max × (C + F) + streams_max × max(S + W_s + F_s) + upgrades_max × (U_max + W_u)`.
-The supervisor funds the connection factory's `F = state_bytes` per slot and the stream
+The supervisor funds the connection factory's `F = state_bytes + round8(size(S))` per slot and the stream
 context factory's `F_s = stream_bytes` per stream that needs it. Each factory term is zero
 when that factory is unused. Take the stream maximum over admitted route kinds. For each, `W_s` covers the
 surviving charges in rows 13c and 13d together, bounded by `handler_bytes`. The connection
 reservation covers those blocks while its slot is occupied. After exit the supervisor
-covers them even when a new connection uses the slot. `U_max = T(0) + max(n)` over upgrade
-routes.
+covers them even when a new connection uses the slot. `U_max` includes the largest protocol child allowance among upgrade routes.
 
 ### HTTP-16: Client response body storage
 
@@ -719,8 +726,8 @@ determine two additions to the group grant.
 
 | Source | Group grant before those additions |
 |---|---|
-| Raw producer or relay (rows 10–13b) | Raw stream control allowance + I for finish + `T(h) + round8(out_cap)` for the writer + `T(h) + monitor scratch` for the reader + `T(0) + timer allowance` for the heartbeat + `T(0) + producer_bytes` for the producer. |
-| Managed subscription | `std.stream.managed_reservation(out_cap) + round8(encoded seed length)`. The base is `std.stream.MANAGED_BYTES + round8(out_cap)`. It covers the owner inbox, retirement mark, encoding stack, writer, reader, heartbeat and finish workspace. The publisher funds frames and session content outside S. |
+| Raw producer or relay (rows 10–13b) | Raw stream control allowance + I for finish + `T(h) + round8(out_cap)` for the writer + `T(h) + monitor scratch` for the reader + `T(0) + timer allowance` for the heartbeat + `T(0) + producer_bytes` for the producer and a join observer with a cause result. A contextual driver also reserves its task and start, transport and report channels. |
+| Managed subscription | `std.stream.managed_reservation(out_cap) + round8(encoded seed length)`. The reservation includes the application task, start and writer channels and delivery forwarding task. It covers the owner inbox, retirement mark, encoding stack, writer, reader, heartbeat and finish workspace. The publisher funds frames and session content outside S. |
 
 For a raw producer, require `producer_bytes ≥ (k + 1) × event_max + state_max`. A relay
 requires only the event term. Refuse an undersized spec before commit. Managed subscriptions

@@ -64,14 +64,12 @@ fn http_object_ranges() -> bool {
 }
 
 fn blob_config() -> http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
     http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
         ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
         fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
-        handler_bytes: 262144, budget_log: budget_log, first_head_ms: 1000, idle_ms: 1000,
-        head_ms: 1000, body_ms: 1000, handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5,
-        drain_max: 16, streams_max: 1, state_max: 0, reads_max: 0, heartbeat_ms: 10,
-        lease: result.unwrap(stream.lease(8000)))
+        handler_bytes: 262144, first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000,
+        handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
+        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(8000)))
 }
 
 type Blobs: send {
@@ -109,8 +107,9 @@ fn serve_blobs(take job: BlobJob) waits {
     let make: scoped[view] fn() -> Blobs = fn() -> Blobs {
         Blobs(opener: object.share_opener(base))
     }
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, blob_config(), result.unwrap(
-        router.build(take routes)), 65536, make, None))
+    let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, err, blob_config(),
+        result.unwrap(router.build(take routes)), 65536, make, None))
 }
 
 fn loopback_server(take input: (Listener, sim.s3.Loopback, Clock)) waits {
@@ -349,8 +348,8 @@ fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
     let mut cfg = blob_config()
     cfg.lease = result.unwrap(stream.lease(1))
     cfg.write_ms = 150
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, take cfg, result.unwrap(
-        router.build(take routes)), 4096, make, None))
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, discard_diagnostics(), take cfg,
+        result.unwrap(router.build(take routes)), 4096, make, None))
     let _ = task.cancel_join(take reader)
 }
 
@@ -600,4 +599,9 @@ fn http_object_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut expected: Bytes = list.with_capacity(4096)
     list.fill(mut expected, 4096, b'x')
     dechunk(wire, head.end, mut body) && body == expected
+}
+
+fn discard_diagnostics() -> Stderr {
+    let (err, _) = provide.stderr(bytes 0, None);
+    err
 }

@@ -56,14 +56,14 @@ fn origin_listener(take job: OriginListener) waits {
         handler: origin_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
         steps: None)))
     let (budget_log, _) = provide.stderr(bytes 0, None)
-    let mut cfg = std.http.defaults(budget_log)
+    let mut cfg = std.http.defaults()
     cfg.sockets_max = 2
     cfg.http_max = 2
     cfg.conns_max = 2
     cfg.upgrades_max = 1
     cfg.refuse_max = 0
     cfg.state_max = 64
-    result.unwrap(std.http.serve(take listeners, clock, tasks, take cfg, result.unwrap(
+    result.unwrap(std.http.serve(take listeners, clock, tasks, budget_log, take cfg, result.unwrap(
         std.router.build(take routes)), take policy))
 }
 

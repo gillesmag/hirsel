@@ -16,7 +16,7 @@ fn dir_asset(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Respon
     if http1.request(input, mut h) != Complete {
         core.fail("invalid asset law request")
     }
-    let (meta, _) = result.unwrap(request_policy(input, view h))
+    let (meta, _) = result.unwrap(http_connection_fields.request_policy(input, view h))
     let names = result.unwrap(router.request_segments(asset_path))
     let mut builder: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/{path...}", router.raw(unused_asset_handler)))

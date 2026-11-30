@@ -158,8 +158,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
         take client_state
     }
     let cfg = http_op_config()
-    result.unwrap(http_serve_connections(take http_front, clock, tasks, take cfg, take routes,
-        2097152u64, make, take stop))
+    result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_log(), take cfg,
+        take routes, 2097152u64, make, take stop))
     stop_grants(Some(take binds))
 }
 

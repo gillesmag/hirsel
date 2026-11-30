@@ -223,8 +223,8 @@ fn webhook_law_serve(take job: WebhookLawServer) waits {
         HttpConnection[WebhookLawGrant, HttpLawHandles] {
         webhook_law_connection(grants, bind_plan, plan, relay, random, clock, tasks)
     }
-    result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_config(),
-        take routes, 2097152, make, Some(take stop)))
+    result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_log(),
+        http_law_config(), take routes, 2097152, make, Some(take stop)))
     stop_grants(Some(take grants))
 }
 

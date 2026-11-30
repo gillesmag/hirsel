@@ -8,14 +8,12 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn relay_config() -> http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
     http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
         ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
         fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
-        handler_bytes: 65536, budget_log: budget_log, first_head_ms: 200, idle_ms: 200,
-        head_ms: 200, body_ms: 200, handler_ms: 100, write_ms: 1000, drain_ms: 10, linger_ms: 5,
-        drain_max: 16, streams_max: 1, state_max: 0, reads_max: 0, heartbeat_ms: 10,
-        lease: result.unwrap(stream.lease(5000)))
+        handler_bytes: 65536, first_head_ms: 200, idle_ms: 200, head_ms: 200, body_ms: 200,
+        handler_ms: 100, write_ms: 1000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
+        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(5000)))
 }
 
 type Relay: shareable + send {
@@ -63,7 +61,8 @@ fn serve_proxy(take job: ProxyJob) waits {
     let mut routes: router.Builder[Relay] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/relay", router.Route(handler: relay_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
-    result.unwrap(http.serve(take listeners, c, tasks, take cfg, result.unwrap(router.build(
+    let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
+    result.unwrap(http.serve(take listeners, c, tasks, err, take cfg, result.unwrap(router.build(
         take routes)), take s))
 }
 

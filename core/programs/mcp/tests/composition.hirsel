@@ -99,8 +99,9 @@ fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
         server.Invocation[Visibility]], ()] = std.http.PromotionConfig(
         lifecycle: std.http.promotion_defaults(4096), make_state: make, make_stream: server.promote,
         drive: server.drive, retired: None, make_session: None)
-    result.unwrap(std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg,
-        result.unwrap(std.router.build(take routes)), promotion, Some(take stop)))
+    result.unwrap(std.http.serve_with_promotion_context(take listeners, clock, tasks,
+        discard_diagnostics(), take cfg, result.unwrap(std.router.build(take routes)), promotion,
+        Some(take stop)))
 }
 
 fn expect_upgrade(peer: WirePeer) waits {

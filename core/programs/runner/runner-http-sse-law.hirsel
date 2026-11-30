@@ -303,8 +303,8 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
         http_connection(take registry_copy, arc.share(plans), take supplied, relay_endpoint(relay),
             random, clock, tasks, 65536u64)
     }
-    let served = http_serve(take http_front, clock, tasks, take cfg, take routes, plans, reads,
-        2097152u64, make, 4u64, Some(take stop))
+    let served = http_serve(take http_front, clock, tasks, http_law_log(), take cfg, take routes,
+        plans, reads, 2097152u64, make, 4u64, Some(take stop))
     stop_grants(Some(take binds))
     served
 }

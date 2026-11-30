@@ -136,7 +136,7 @@ fn recovery_http(take job: RecoveryHttp) waits {
         http_connection(take reg, arc.share(plans), recovery_wire(binds), relay_endpoint(endpoint),
             random, clock, tasks, 65536u64)
     }
-    let mut config = std.http.defaults(budget_log)
+    let mut config = std.http.defaults()
     config.sockets_max = 2u64
     config.conns_max = 2u64
     config.ip_sockets_max = 2u64
@@ -146,8 +146,8 @@ fn recovery_http(take job: RecoveryHttp) waits {
     let (take http_front, take _front_owner) = result.unwrap(local_http_front(take listener, tasks,
         clock, config, FrontFunding(frame_limit: 16384u64, group_bytes: 4194304u64,
         reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))
-    result.unwrap(http_serve_connections(take http_front, clock, tasks, take config, take routes,
-        2097152u64, make, None))
+    result.unwrap(http_serve_connections(take http_front, clock, tasks, budget_log, take config,
+        take routes, 2097152u64, make, None))
     stop_grants(Some(take binds))
 }
 

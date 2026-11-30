@@ -56,14 +56,13 @@ fn note() -> Result[String, String] {
 }
 
 fn config() -> std.http.Config {
-    let (budget_log, _) = provide.stderr(bytes 0, None)
     std.http.Config(ingress: list.new(), sockets_max: 8, http_max: 8, upgrades_max: 0, conns_max: 8,
         ip_sockets_max: 8, refuse_max: 1, refuse_ms: 100, inbox_cap: 16, head_max: 8192,
         fields_max: 64, pipeline_max: 8192, body_inline: 8192, body_max: MEMORY, out_cap: 4096,
-        handler_bytes: MEMORY, budget_log: budget_log, first_head_ms: 5000, idle_ms: 5000,
-        head_ms: 5000, body_ms: 5000, handler_ms: 5000, write_ms: 5000, drain_ms: 500,
-        linger_ms: 10, drain_max: 8192, streams_max: 1, state_max: 0, reads_max: 1,
-        heartbeat_ms: 150, lease: result.unwrap(std.stream.lease(20000)))
+        handler_bytes: MEMORY, first_head_ms: 5000, idle_ms: 5000, head_ms: 5000, body_ms: 5000,
+        handler_ms: 5000, write_ms: 5000, drain_ms: 500, linger_ms: 10, drain_max: 8192,
+        streams_max: 1, state_max: 0, reads_max: 1, heartbeat_ms: 150, lease: result.unwrap(
+        std.stream.lease(20000)))
 }
 
 fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) waits {
@@ -87,9 +86,10 @@ fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) 
     string.push_u64(mut ready, int.widen(addr.port))
     string.push(mut ready, "\n")
     result.unwrap(stdout.write(out, ready))
-    result.unwrap(server.serve(take listeners, c, tasks, config(), result.unwrap(std.router.build(
-        take routes)), take state, take registry, 4096, fn() {}, fn(_token: Option[String],
-        _app: ()) -> Option[()] {
+    let (errors, _) = provide.stderr(bytes 0, None)
+    result.unwrap(server.serve(take listeners, c, tasks, errors, config(), result.unwrap(
+        std.router.build(take routes)), take state, take registry, 4096, fn() {}, fn(_token: Option[
+        String], _app: ()) -> Option[()] {
         Some(())
     }, None))
 }

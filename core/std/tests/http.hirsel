@@ -555,8 +555,7 @@ fn incomplete_metadata_at_limits() -> bool {
 // HTTP-1. The standalone limits are independent of the runner's edge policy.
 // expect: run http_server_defaults_contract() = true
 fn http_server_defaults_contract() -> bool {
-    let (errors, _) = provide.stderr(bytes 0, None)
-    let cfg = http.defaults(errors)
+    let cfg = http.defaults()
     cfg.sockets_max == 512 && cfg.http_max == 512 && cfg.conns_max == 512 && cfg.ip_sockets_max ==
         512 && cfg.head_max == 32768 && cfg.out_cap == 8192 && cfg.fields_max == 64 &&
         cfg.handler_bytes == 262144 && cfg.refuse_max == 16 && cfg.inbox_cap == 64 &&
@@ -589,9 +588,16 @@ fn http_router_literal_precedence() -> bool {
     result.unwrap(router.add_tagged(mut routes, "GET", "/", 6, router.raw(router_noop)))
     let routing = result.unwrap(router.build(take routes))
     let table = router.published_routes(routing)
-    if list.len(table) != 6u64 || table[0].method != "GET" || table[0].pattern != "/item/{id}" ||
-        table[2].method != "HEAD" || table[3].pattern != "/other/a%2Fb" || table[4].pattern !=
-        "/other/a/b" || table[5].pattern != "/" {
+    if list.len(table) != 6u64 {
+        return false
+    }
+    let (method, capture) = table[0]
+    let (head_method, _) = table[2]
+    let (_, escaped) = table[3]
+    let (_, separate) = table[4]
+    let (_, root) = table[5]
+    if method != "GET" || capture != "/item/{id}" || head_method != "HEAD" || escaped !=
+        "/other/a%2Fb" || separate != "/other/a/b" || root != "/" {
         return false
     }
     route_tag_at(routing, b"GET", b"/item/static") == Some(2u64) && route_tag_at(routing, b"GET",

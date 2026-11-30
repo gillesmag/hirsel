@@ -71,7 +71,7 @@ fn http_absolute_authority() -> bool {
     if http1.request(raw, mut h) != Complete {
         return false
     }
-    let (meta, _) = result.unwrap(request_policy(raw, view h))
+    let (meta, _) = result.unwrap(http_connection_fields.request_policy(raw, view h))
     let auth = match meta.authority {
         Some(s) => s,
         None => return false,
@@ -90,7 +90,7 @@ fn request_refused(raw: Bytes, status: u16) -> bool {
     if http1.request(raw, mut h) != Complete {
         return false
     }
-    match request_policy(raw, view h) {
+    match http_connection_fields.request_policy(raw, view h) {
         Error(s) => s == status,
         Ok(_) => false,
     }
@@ -172,7 +172,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> Result[Option[String], QueryE
     } else {
         None
     })
-    let (meta, _) = result.unwrap(request_policy(input, view h))
+    let (meta, _) = result.unwrap(http_connection_fields.request_policy(input, view h))
     let mut configured: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut configured, "GET", "/", router.raw(query_noop)))
     let routing = result.unwrap(router.build(take configured))

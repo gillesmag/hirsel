@@ -338,12 +338,12 @@ const HTTP_STREAM_CONTEXT: u64 = 256
 
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
 pub fn http_serve[G: send, H: shareable + inert + send](take front: std.http_front.Front,
-    clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[
-    HttpConnection[G, H]], plans: Arc[HttpRoutes], reads: HttpReadAccess, state_bytes: u64,
-    make_state: scoped[view] fn() -> HttpConnection[G, H], q: u64, take stop: Option[Receiver[
-    u64]]) -> Result[(), HttpServeError] waits {
-    serve_http_planned(take front, clock, tasks, take cfg, take routes, plans, reads, state_bytes,
-        make_state, q, take stop, http_outcome_plan())
+    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H]], plans: Arc[HttpRoutes],
+    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H],
+    q: u64, take stop: Option[Receiver[u64]]) -> Result[(), HttpServeError] waits {
+    serve_http_planned(take front, clock, tasks, err, take cfg, take routes, plans, reads,
+        state_bytes, make_state, q, take stop, http_outcome_plan())
 }
 
 fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
@@ -353,10 +353,11 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
 }
 
 fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http_front.Front,
-    clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[
-    HttpConnection[G, H]], plans: Arc[HttpRoutes], reads: HttpReadAccess, state_bytes: u64,
-    make_state: scoped[view] fn() -> HttpConnection[G, H], q: u64, take stop: Option[Receiver[u64]],
-    outcome: Arc[std.json.JsonPlan]) -> Result[(), HttpServeError] waits {
+    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H]], plans: Arc[HttpRoutes],
+    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H],
+    q: u64, take stop: Option[Receiver[u64]], outcome: Arc[std.json.JsonPlan]) -> Result[(),
+    HttpServeError] waits {
     let mut has_subscriptions = false
     for operation in plans.operations {
         if operation.binding.mode == Subscribe {
@@ -403,8 +404,8 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
         HttpConnectionRetirement, ()] = std.http.PromotionConfig(lifecycle,
         make_state: make_connection, make_stream: make, drive: http_stream_drive, retired: Some(
         retire), make_session: None)
-    Ok(std.http.serve_ingress(Sessions(take front), clock, tasks, take cfg, take routes, promotion,
-        take stop) ?=> Transport)
+    Ok(std.http.serve_ingress(Sessions(take front), clock, tasks, err, take cfg, take routes,
+        promotion, take stop) ?=> Transport)
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {
