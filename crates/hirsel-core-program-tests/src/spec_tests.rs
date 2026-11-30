@@ -128,7 +128,13 @@ fn names_library(source: &str, name: &str) -> bool {
     })
 }
 
-fn check_hcfg(source: &str) -> Result<(), String> {
+/// Why an `hcfg` fence fails: its text is not HCFG, or its root's shipped schema refuses it.
+enum HcfgError {
+    Syntax(String),
+    Schema(String),
+}
+
+fn check_hcfg(source: &str) -> Result<(), HcfgError> {
     let parsed = match parse_data(source.as_bytes()) {
         Ok(parsed) => parsed,
         Err(error @ DataParseError::Syntax(_)) => {
@@ -145,9 +151,9 @@ fn check_hcfg(source: &str) -> Result<(), String> {
                     return Ok(());
                 }
             }
-            return Err(format!("hcfg does not parse: {}", data_error(error)));
+            return Err(HcfgError::Syntax(data_error(error)));
         }
-        Err(error) => return Err(format!("hcfg does not parse: {}", data_error(error))),
+        Err(error) => return Err(HcfgError::Syntax(data_error(error))),
     };
     let item = parsed.item();
     let head = item.tree.node(item.tree.children(item.root)[0]);
@@ -166,7 +172,7 @@ fn check_hcfg(source: &str) -> Result<(), String> {
             &[schema],
             hirsel_config_schema::Limits::default(),
         )
-        .map_err(|error| format!("hcfg does not validate as {root}: {error}"))?;
+        .map_err(|error| HcfgError::Schema(format!("hcfg does not validate as {root}: {error}")))?;
     }
     Ok(())
 }
@@ -244,9 +250,19 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
         let mode = match info {
             "hirsel" | "hirsel run" | "hirsel unbuilt" => ParseMode::Source,
             "hirsel core" => ParseMode::Signatures,
-            "hcfg" => {
-                if let Err(error) = check_hcfg(&source) {
-                    failures.push(format!("{location}: {error}"));
+            "hcfg" | "hcfg unbuilt" => {
+                match (check_hcfg(&source), info == "hcfg unbuilt") {
+                    (Ok(()), false) | (Err(HcfgError::Schema(_)), true) => {}
+                    (Err(HcfgError::Syntax(error)), _) => {
+                        failures.push(format!("{location}: hcfg does not parse: {error}"))
+                    }
+                    (Err(HcfgError::Schema(error)), false) => {
+                        failures.push(format!("{location}: {error}"))
+                    }
+                    // The shipped schema takes the document: the feature is built.
+                    (Ok(()), true) => failures.push(format!(
+                        "{location}: the `hcfg unbuilt` fence validates; remove the mark"
+                    )),
                 }
                 continue;
             }

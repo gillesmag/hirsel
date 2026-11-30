@@ -468,12 +468,18 @@ fn float_constant_tables_are_read_only_data() {
         .collect();
     let p = Program::declare(&index, &modules);
     let checked = Checked::corpus(&corpus);
-    for name in ["SHIFTS", "POW10_64", "POW10_32", "POW5_U64"] {
+    // The powers of five serve Ryū in core, which std's float printing calls.
+    for (module, name) in [
+        ("float", "SHIFTS"),
+        ("float", "POW10_64"),
+        ("float", "POW10_32"),
+        ("ryu", "POW5_U64"),
+    ] {
         let constant = p
             .constants
             .iter()
-            .find(|c| c.path.0.modules == ["float"] && c.path.0.name == name)
-            .unwrap();
+            .find(|c| c.path.0.modules == [module] && c.path.0.name == name)
+            .unwrap_or_else(|| panic!("no constant {module}.{name}"));
         assert!(
             constant.value.is_some() || constant.computed,
             "{name}: {:?} {:?}",

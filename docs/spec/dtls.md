@@ -47,8 +47,7 @@ and leaves the association intact. DTLS-4 governs stale records.
 
 ### DTLS-2: Types
 
-```hirsel core
-// package dtls
+```hirsel signatures dtls/dtls
 pub type Setup = Active | Passive | ActPass
 pub type HashFunc: key = Sha256 | Sha384 | Sha512
 pub type Fingerprint { hash: HashFunc, digest: Bytes }

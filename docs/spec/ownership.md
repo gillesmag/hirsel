@@ -239,7 +239,8 @@ type Handle: codec { name: String, file: HostFile }   // refused: OWN-4, at file
 resource type Lease: codec { n: u64 }                 // refused: OWN-4, a resource is never codec
 ```
 ```hirsel
-fn pick[T: integer](a: T) -> T { a }                      // refused: OWN-4, integer outside core
+fn pick[T: integer](a: T) -> T { a }                      // any package may bound a parameter
+type Money: integer { n: i64 }                            // refused: OWN-4, a declaration cannot promise integer
 ```
 ```hirsel
 fn equals[T: inert + key](take x: T) -> own fn(T) -> bool { fn(y: T) -> bool { y == x } }

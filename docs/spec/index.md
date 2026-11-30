@@ -108,7 +108,9 @@ Examples that require a package manifest link to their fixtures.
 module. Each declaration must match the exported spelling, including the parameter names,
 parameter modes and types, and result type. A `` ```hirsel run `` block is a complete
 program. The next fence is `text` with its exact stdout, followed by an `Outcome:`
-line that states success or failure.
+line that states success or failure. A `` ```hcfg `` block that names a schema root
+validates against the shipped schema. A `` ```hcfg unbuilt `` block shows a document the
+shipped schema does not take yet, and the spec test fails once it validates.
 
 The [Net socket declarations and ownership rules](net.md) define the network
 capability and its explicit grant syntax.
