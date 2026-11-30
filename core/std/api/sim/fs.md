@@ -6,9 +6,24 @@ image can be mounted on a fresh port.
 
 `host.sync` makes the current file bytes and length durable. `host.sync_dir`
 makes the direct children of that directory durable. `crash` recovers the
-durable state and the prefix of later changes selected by the plan. Directory
-entries point to inodes, so saving a name and saving the bytes it names are
-independent.
+durable state, the prefix of later file changes selected by the plan, and a
+subset of the name changes inside that prefix. Directory entries point to
+inodes, so saving a name and saving the bytes it names are independent.
+
+A name change is a create, `mkdir`, remove or rename that no `sync_dir` of
+its directory has made durable. `crash` first picks its cut and tears the
+pending writes. Then, if any name change lies at or before the cut, one
+`pick(3)` keeps none of them, all of them or a subset, and a subset takes
+one `pick(2)` per change in operation order, keeping it on 1. A rename is
+one change: both names move or neither does. A change is dropped all the
+same when a name it touches no longer holds the inode it held when the
+operation was issued, as when a rename's source was created by a change
+the cut dropped. So a later change can survive without an earlier one, and
+keeping all of them gives the image of a plain prefix cut. With no pending
+name change a crash draws nothing more. `name_changes` returns each change
+the last `crash` reached, in operation order, as a `NameChange`: the leaf
+names it removed (`from`) and installed (`to`), and whether the image kept
+it.
 
 A plan applies faults by the zero-based order in which the server takes
 operations, excluding release notices. `Eio` refuses the operation.
@@ -52,7 +67,8 @@ pending writes existed.
 
 `torn_writes` returns one `Torn` receipt for each write the last `crash`
 tore. Each carries the serve and site of the write, its range, and a
-`sim.world.Tear` naming the candidate extents and the extents kept.
+`sim.world.Tear` naming the candidate extents and the extents kept. Its
+`path` is the file's name after the cut, empty if the cut kept none.
 
 `serve_tapped` serves like `serve` and also sends a `sim.world.Receipt` on
 its tap for each fault it delivers and each damaged read it answers, before

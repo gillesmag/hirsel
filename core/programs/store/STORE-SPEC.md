@@ -1252,6 +1252,10 @@ Directory journal writes use the provider durability and alignment contracts bel
   - **A `sync`** on any handle of the file makes durable the readable sectors of every write that has completed, whether it succeeded or failed, or else the `sync` fails. It makes nothing of an incomplete write durable.
   - **A process crash** keeps each issued, incomplete write pending: its readable and complete events still fall at schedule points after the restart. Its handle's lock is released only at its complete event (BL11).
   - The readable event keeps a mid-write cut visible on sim. The gap between the two events separates an opener that reads before completion from one that reads after.
+- **Pending names in the sim fs and the crash bridge.** A create, a rename and a removal change a directory's names, and each is pending until a `sync_dir` of that directory succeeds.
+  - **A power cut** keeps any subset of the pending name changes, each whole: a rename moves both of its names or neither. A change whose names no longer hold the files they held when it was issued, because an earlier change was dropped, is dropped too. A later change can therefore survive without an earlier one (§3.6, the "any subset" rows).
+  - **Names and bytes are separate.** Keeping a name says nothing about the file's bytes, which follow the rules above. A file whose name survives and whose bytes were never synced is empty or holds any kept part of them.
+  - **The two providers.** The sim fs (`std.sim.fs`) is the file-level crash model for laws that run in one process: its cut is seeded, takes one prefix of the file operations and a seeded subset of the name changes inside it, and tears each pending durable write by sector. The crash bridge (W2, §5) is kept for what a simulated world does not reach: it stands under the host file ABI of the unchanged compiled program, counts that program's own mutating calls and cuts at each one, across separate operating-system processes (Runner) and across builds (the nightly reopen of saved states). Both follow the rules in this section. A scenario that needs neither property belongs in the sim fs laws.
 - **Tail image.** The bytes of the open segment in [⌊e⌋ₐ, e), fewer than A of them. After its creator, only the journal task writes a live segment, and each open rotates (§3.4 step 8). So the task's copy of those bytes equals the bytes on disk: the creator's written HEADER bytes on a fresh segment, never a re-encoding, and afterwards the bytes of the last group written.
 
 Store file I/O must preserve the durability, cancellation and alignment contracts of the granted provider. The COMMIT and END barriers apply on both host backends.
@@ -1752,7 +1756,7 @@ Readers and the writer never wait for each other. A reader's held Snapshot is a 
 | Harness | Use |
 |---|---|
 | **M** | a model store in Hirsel: a sorted `List[(Bytes, Bytes)]` per branch, plus the list of acked tickets |
-| **W2** | the crash provider, which enumerates every cut and loses unsynced data and unsynced directory entries. |
+| **W2** | the crash provider under the compiled program's host file ABI (§3.3b "Pending names", the two providers). It enumerates every cut and loses unsynced data and unsynced directory entries; a damaged restart keeps a seeded subset of each. The seeded laws on `std.sim.fs` cut by the same rules in one process. |
 | **W4** | the schedule explorer |
 | **F** | the frame corpus. Cases go into that existing harness, not into a test per frame kind. |
 | **P** | the Python model (§3.9). It is the design check, not a test of the code. |

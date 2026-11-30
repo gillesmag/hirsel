@@ -306,6 +306,31 @@ fn st_observe(db: Db, rows: Table[u64, Bytes], want: CsimWorld, what: String) ->
     Ok(())
 }
 
+// Opens the store on the image a cut left, expects `want`, and checks that a
+// commit made after the recovery survives the next open.
+fn st_recover(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take crashed: std.sim.fs.Fs,
+    rows: Table[u64, Bytes], take expected: CsimWorld, head: String) -> Result[(), String] waits {
+    let mut want = take expected
+    let (d, server) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "sector tear: the store directory is gone after the cut"
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("open after the cut",
+        e)
+    st_observe(db, rows, want, "recovery")?
+    let mut later: List[(u64, Option[u8])] = list.new()
+    list.push(mut later, (23u64, Some(16u8)))
+    st_durable(mut db, head, rows, later) ?=> |e| st_text("a commit after the recovery", e)
+    st_apply(mut want, head, later)
+    close(take db) ?=> |e| st_text("close after the recovery", e)
+    let dir2 = host.open_dir(d,
+        "s") ?=> |_| "sector tear: the store directory is gone after the recovery"
+    let db2 = open_funded(tasks, dir2, c, r, clone(options)) ?=> |e| st_text(
+        "the second open after the cut", e)
+    st_observe(db2, rows, want, "the second open")?
+    close(take db2) ?=> |e| st_text("the second close", e)
+    let _ = sim_disk_unmount(take d, take server)
+    Ok(())
+}
+
 // Refuses the journal write at `hit`, cuts power with `mode`, and checks
 // the recovery. `final`: the write is the commit's last journal write.
 fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.sim.fs.Fs,
@@ -340,25 +365,7 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.
     if whole && final {
         st_apply(mut want, st_head(shape), edits)
     }
-    let (d, server) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3), CSIM_ROOM)
-    let dir = host.open_dir(d, "s") ?=> |_| "sector tear: the store directory is gone after the cut"
-    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("open after the cut",
-        e)
-    st_observe(db, rows, want, "recovery")?
-    let mut later: List[(u64, Option[u8])] = list.new()
-    list.push(mut later, (23u64, Some(16u8)))
-    st_durable(mut db, st_head(shape), rows, later) ?=> |e| st_text("a commit after the recovery",
-        e)
-    st_apply(mut want, st_head(shape), later)
-    close(take db) ?=> |e| st_text("close after the recovery", e)
-    let dir2 = host.open_dir(d,
-        "s") ?=> |_| "sector tear: the store directory is gone after the recovery"
-    let db2 = open_funded(tasks, dir2, c, r, clone(options)) ?=> |e| st_text(
-        "the second open after the cut", e)
-    st_observe(db2, rows, want, "the second open")?
-    close(take db2) ?=> |e| st_text("the second close", e)
-    let _ = sim_disk_unmount(take d, take server)
-    Ok(())
+    st_recover(tasks, c, r, options, take crashed, rows, take want, st_head(shape))
 }
 
 // A commit of `width` 808-byte rows under `group_bytes`, torn at its first
@@ -426,4 +433,172 @@ fn test_store_sector_tear_oversized_pinned(tasks: Tasks, c: Clock) -> Result[(),
 @test
 fn test_store_sector_tear_oversized_forked(tasks: Tasks, c: Clock) -> Result[(), String] waits {
     st_law(tasks, c, ST_FORKED, Some(16384), 24, true)
+}
+
+// ---- name changes kept out of order ----------------------------------------
+// A power cut keeps any subset of the name changes no sync_dir has made
+// durable (STORE-SPEC §3.6, the "any subset" rows), not only a prefix of
+// them. A checkpoint installs each pack under its final name and then syncs
+// the directory once. Here that sync_dir, or any other the open and the
+// checkpoint issue, is refused with EIO, so the renames and creates before
+// it are pending when the power goes. The cut keeps exactly one create that
+// was issued after a rename and drops every other pending name change, the
+// rename included: a later name survives without an earlier one.
+//
+// The expected recovery is worked from the spec, not from the store. No
+// commit is in flight and every commit was acknowledged durable before the
+// mount, so whichever names the cut kept, the store opens at exactly those
+// rows: a pack or temporary file without its MANIFEST is a leftover that
+// open removes, and a MANIFEST is replaced only by a rename over synced
+// bytes. A commit after the recovery survives the next open.
+const NC_COMMITS: u64 = 10
+
+// The cut that keeps every operation and, of `total` pending name
+// changes, all of them (`only` None) or just the one at index `only`
+// (sim.fs.crash: the cut pick, then pick(3), then one pick(2) per change in
+// operation order when the pick(3) is 2).
+fn nc_cut(only: Option[u64], total: u64) -> std.sim.world.Plan {
+    let top = 0xffffffffffffffffu64
+    let mut words: List[u64] = list.new()
+    list.push(mut words, top)
+    match only {
+        None => list.push(mut words, 0x8000000000000000u64),
+        Some(kept) => {
+            list.push(mut words, top)
+            for i in 0u64 .. total {
+                list.push(mut words, if i == kept {
+                    top
+                } else {
+                    0u64
+                })
+            }
+        },
+    }
+    let mut streams: List[List[u64]] = list.new()
+    list.push(mut streams, take words)
+    std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: take streams), 0)
+}
+
+// One mount of `image` with EIO scripted at `site`: open, then a checkpoint.
+// A Hit is a refused sync_dir, with the image the dropped Db left.
+fn nc_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
+    site: u64) -> StTrial waits {
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
+        CSIM_TAP)
+    let mut plan = std.sim.world.plan(2)
+    std.sim.world.script(mut plan, site, Eio)
+    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(
+        take tx))
+    let opened = match host.open_dir(d, "s") {
+        Ok(dir) => open_funded(tasks, dir, c, r, clone(options)),
+        Error(e) => Error(Io(e)),
+    }
+    let mut cut_done = false
+    let reached = match take opened {
+        Ok(take ready) => {
+            let mut db = take ready
+            if let Ok(_) = checkpoint(mut db) {
+                cut_done = true
+            }
+            trust_opt_out("crash-sim/fault", mut db)
+            drop(take db)
+            true
+        },
+        Error(_) => false,
+    }
+    let after = sim_disk_unmount(take d, take server)
+    let mut faulted = false
+    while let Ok(take receipt) = channel.try_receive(rx) {
+        faulted = true
+        if let Barrier(_) = receipt.outcome {
+            if receipt.op == "sync_dir" && !cut_done {
+                return Hit(take receipt, take after)
+            }
+        }
+    }
+    if cut_done && !faulted {
+        return Late
+    }
+    if reached {
+        Elsewhere
+    } else {
+        Early
+    }
+}
+
+@test
+fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), String] waits {
+    let r = provide.random(1)
+    let options = st_options(None)
+    let (closed, rows, base) = st_prefix(tasks, c, r, options, ST_PLAIN)?
+    let mut want = take base
+    // Every key rewritten at its widest, ten times: the checkpoint then
+    // installs several packs before its one sync_dir.
+    let (d, server) = sim_disk_mount(tasks, c, take closed, std.sim.world.plan(5), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "name subset: setup open_dir failed"
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("setup reopen", e)
+    for n in 0u64 .. NC_COMMITS {
+        let mut edits: List[(u64, Option[u8])] = list.new()
+        for k in 0u64 .. CSIM_KEYS {
+            list.push(mut edits, (k, Some(int.truncate(3 + 4 * n))))
+        }
+        st_durable(mut db, "", rows, edits) ?=> |e| st_text("setup bulk commit", e)
+        st_apply(mut want, "", edits)
+    }
+    close(take db) ?=> |e| st_text("setup close after the bulk commits", e)
+    let image = sim_disk_unmount(take d, take server)
+    let mut cases = 0u64
+    for site in 0u64 .. 4096 {
+        let stopped = match nc_trial(tasks, c, r, options, clone(image), site) {
+            Late => break,
+            Hit(_, take stopped) => take stopped,
+            _ => continue,
+        }
+        // What is pending at this refused sync_dir, read from a cut that
+        // keeps all of it.
+        let mut whole: std.sim.fs.Fs = clone(stopped)
+        let mut keep_all = nc_cut(None, 0)
+        std.sim.fs.crash(mut whole, mut keep_all)
+        if list.len(std.sim.fs.torn_writes(whole)) != 0 {
+            continue
+        }
+        let pending = std.sim.fs.name_changes(whole)
+        let mut renamed = false
+        let mut create: Option[u64] = None
+        for i in 0u64 .. list.len(pending) {
+            if !pending[i].kept {
+                return Error("name subset: a cut that keeps every name change dropped one")
+            }
+            if pending[i].to != None {
+                if pending[i].from != None {
+                    renamed = true
+                } else if renamed && create == None {
+                    create = Some(i)
+                }
+            }
+        }
+        let Some(only) = create else {
+            continue
+        }
+        let mut crashed = take stopped
+        let mut cut = nc_cut(Some(only), list.len(pending))
+        std.sim.fs.crash(mut crashed, mut cut)
+        let after = std.sim.fs.name_changes(crashed)
+        if list.len(after) != list.len(pending) {
+            return Error("name subset: the same image had other pending name changes")
+        }
+        for i in 0u64 .. list.len(after) {
+            if after[i].kept != (i == only) {
+                return Error("name subset: the cut did not keep exactly the one later create")
+            }
+        }
+        let expected: CsimWorld = clone(want)
+        st_recover(tasks, c, r, options, take crashed, rows, take expected, string.new())?
+        cases += 1
+    }
+    if cases == 0 {
+        return Error(
+            "name subset: no refused sync_dir had a create pending after a rename, so the law checks nothing")
+    }
+    Ok(())
 }

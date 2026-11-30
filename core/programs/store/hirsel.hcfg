@@ -650,6 +650,7 @@ pkg_v1.Package(
             ("store@1/store/test_store_sector_tear_oversized", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_sector_tear_oversized_pinned", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_sector_tear_oversized_forked", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_store_name_subset_checkpoint", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_retention_trace", TestRun(root_limit: Some(536870912), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
             ("store@1/store/test_l69_random_arm", TestRun(
                 root_limit: Some(268435456),

@@ -45,7 +45,8 @@ fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
 fn sim_disk_mount_with(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     take plan: std.sim.world.Plan, room: u64, take tap: Option[SimDiskTap]) -> (Dir, Task[
     std.sim.fs.Fs]) {
-    let (d, port) = provide.dir(bytes 65536)
+    // Room for one whole pack write (65536 bytes) and its call.
+    let (d, port) = provide.dir(bytes 131072)
     let server = task.spawn(tasks, bytes room, SimDiskMount(image: take image, plan: take plan,
         clock: c, port: take port, tap: take tap), sim_disk_serve)
     (d, take server)

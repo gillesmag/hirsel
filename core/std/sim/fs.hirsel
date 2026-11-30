@@ -11,7 +11,20 @@ pub opaque type Fs: send {
     // Durable writes that are readable and not durable, and what the last
     // crash kept of each.
     pending: List[sim.fs_disk.Pending],
-    torn: List[sim.world.Receipt]
+    torn: List[sim.world.Receipt],
+    // What the last crash did with each pending name change.
+    renamed: List[NameChange]
+}
+
+/// One name change a power cut reached before any `sync_dir` of its
+/// directory: image operation `sequence` created `to`, removed `from`, or
+/// renamed `from` to `to` (leaf names). `kept` is whether the cut left the
+/// change in the image.
+pub type NameChange: send {
+    sequence: u64,
+    from: Option[String],
+    to: Option[String],
+    kept: bool
 }
 
 /// Successful file changes and barriers in serving order. Directory events
@@ -64,7 +77,7 @@ pub fn new() -> Fs {
     let mut nodes: List[Inode] = list.with_capacity(1)
     list.push(mut nodes, inode(true))
     Fs(nodes: take nodes, sequence: 0, next_file: 1, mounts: 0, crashes: 0, dropped: 0,
-        pending: list.new(), torn: list.new())
+        pending: list.new(), torn: list.new(), renamed: list.new())
 }
 
 /// Receipts a tapped server could not send: its tap was full or closed.
@@ -75,6 +88,12 @@ pub fn receipts_dropped(fs: Fs) -> u64 {
 /// One `Torn` receipt per pending durable write the last `crash` reached.
 pub fn torn_writes(fs: Fs) -> List[sim.world.Receipt] {
     clone(fs.torn)
+}
+
+/// The pending name changes at or before the last `crash`'s cut, in
+/// operation order, each with whether the cut kept it.
+pub fn name_changes(fs: Fs) -> List[NameChange] {
+    clone(fs.renamed)
 }
 
 fn node_path(fs: Fs, node: u64) -> String {
@@ -175,34 +194,144 @@ fn settle(mut fs: Fs, node: u64) {
     })
 }
 
-/// Keeps every synced version plus the operations at or before one seeded
-/// cut. An unsynced rename's two edits have the same sequence number. A
-/// pending durable write is not cut whole: `sim.fs_disk.tear` then draws
-/// the sectors it keeps, in inode order and then in issue order.
+// One pending change to a directory's names: operation `sequence` moved
+// `name` in directory `dir` from `before` to `after`. A create, mkdir or
+// remove is one edit and a rename is two with the same sequence.
+type NameEdit {
+    sequence: u64,
+    dir: u64,
+    name: String,
+    before: Option[u64],
+    after: Option[u64]
+}
+
+fn named(names: Map[String, u64], name: String) -> Option[u64] {
+    match map.get(names, name) {
+        Some(id) => Some(id),
+        None => None
+    }
+}
+
+// Appends the edits that turn directory `dir`'s names from `old` into `next`.
+fn name_edits(mut out: List[NameEdit], sequence: u64, dir: u64, old: Map[String, u64], next: Map[
+    String, u64]) {
+    for (name, id) in old {
+        if named(next, name) == None {
+            list.push(mut out, NameEdit(sequence: sequence, dir: dir, name: clone(name),
+                before: Some(id), after: None))
+        }
+    }
+    for (name, id) in next {
+        let before = named(old, name)
+        if before != Some(id) {
+            list.push(mut out, NameEdit(sequence: sequence, dir: dir, name: clone(name),
+                before: before, after: Some(id)))
+        }
+    }
+}
+
+// Applies the name change whose edits are `edits[from .. to]` to the names
+// the cut has kept so far. A change applies whole, and only if each name it
+// touches still holds the inode it held when the operation was issued: a
+// rename whose source's create was dropped, or a create over a remove that
+// was dropped, is dropped too. Returns whether it applied.
+fn persist_names(mut fs: Fs, edits: List[NameEdit], from: u64, to: u64) -> bool {
+    for i in from .. to {
+        if named(fs.nodes[edits[i].dir].history[0].names, edits[i].name) != edits[i].before {
+            return false
+        }
+    }
+    for i in from .. to {
+        match edits[i].after {
+            Some(id) => map.insert(mut fs.nodes[edits[i].dir].history[0].names, clone(
+                edits[i].name), id),
+            None => {
+                let _ = map.remove(mut fs.nodes[edits[i].dir].history[0].names, edits[i].name)
+            },
+        }
+    }
+    true
+}
+
+/// Keeps every synced version, plus the file operations at or before one
+/// seeded cut, plus a seeded subset of the name changes at or before it.
+/// A pending durable write is not cut whole: `sim.fs_disk.tear` draws the
+/// sectors it keeps, in inode order and then in issue order. A name change
+/// is a create, mkdir, remove or rename that no `sync_dir` of its directory
+/// has made durable. After the tears, and only if some name change lies at
+/// or before the cut, one `pick(3)` keeps none of them, all of them or a
+/// subset, and a subset takes one `pick(2)` per change in operation order,
+/// keeping it on 1. A rename is one change: both of its names move or
+/// neither does. A drawn change is dropped all the same when a name it
+/// touches no longer holds the inode it held when the operation was issued,
+/// which happens when an earlier change to that name was dropped.
+/// `name_changes` reports each change and whether the image kept it.
 pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
     let cut = sim.world.pick(mut plan, fs.sequence + 1)
     let pending = replace(mut fs.pending, list.new())
-    list.clear(mut fs.torn)
+    let mut torn: List[sim.world.Receipt] = list.new()
+    let mut edits: List[NameEdit] = list.new()
+    list.clear(mut fs.renamed)
     for i in 0u64 .. list.len(fs.nodes) {
         let mut at = list.len(fs.nodes[i].history) - 1
         while at > 0 && fs.nodes[i].history[at].sequence > cut {
             at -= 1
         }
-        for p in pending {
-            if p.node == i {
-                if let Some(take t) = sim.fs_disk.tear(mut fs.nodes[i].history, p, mut at,
-                    mut plan) {
-                    let r = sim.world.Receipt(mount: p.mount, site: p.site, op: string.from(
-                        "write"), node: i, path: node_path(fs, i), at: p.at, len: p.len,
-                        landed: p.at, fault: None, outcome: Torn(take t), sequence: p.sequence,
-                        crashes: fs.crashes)
-                    list.push(mut fs.torn, take r)
+        if fs.nodes[i].directory {
+            for k in 1u64 .. at + 1 {
+                name_edits(mut edits, fs.nodes[i].history[k].sequence, i, fs.nodes[i].history[k -
+                    1].names, fs.nodes[i].history[k].names)
+            }
+            let durable: Map[String, u64] = clone(fs.nodes[i].history[0].names)
+            retain(mut fs.nodes[i], at)
+            fs.nodes[i].history[0].names = take durable
+        } else {
+            for p in pending {
+                if p.node == i {
+                    if let Some(take t) = sim.fs_disk.tear(mut fs.nodes[i].history, p, mut at,
+                        mut plan) {
+                        list.push(mut torn, sim.world.Receipt(mount: p.mount, site: p.site,
+                            op: string.from("write"), node: i, path: string.new(), at: p.at,
+                            len: p.len, landed: p.at, fault: None, outcome: Torn(take t),
+                            sequence: p.sequence, crashes: fs.crashes))
+                    }
                 }
             }
+            retain(mut fs.nodes[i], at)
         }
-        retain(mut fs.nodes[i], at)
         fs.nodes[i].locks = map.new()
     }
+    if list.len(edits) != 0 {
+        list.sort_stable(mut edits, fn(a: NameEdit, b: NameEdit) -> Order {
+            order.compare(a.sequence, b.sequence)
+        })
+        let mode = sim.world.pick(mut plan, 3)
+        let mut from: u64 = 0
+        while from < list.len(edits) {
+            let mut to = from + 1
+            while to < list.len(edits) && edits[to].sequence == edits[from].sequence {
+                to += 1
+            }
+            let kept = (mode == 1 || (mode == 2 && sim.world.pick(mut plan, 2) == 1)) &&
+                persist_names(mut fs, edits, from, to)
+            let mut change = NameChange(sequence: edits[from].sequence, from: None, to: None,
+                kept: kept)
+            for i in from .. to {
+                if edits[i].after == None {
+                    change.from = Some(clone(edits[i].name))
+                } else {
+                    change.to = Some(clone(edits[i].name))
+                }
+            }
+            list.push(mut fs.renamed, take change)
+            from = to
+        }
+    }
+    // A torn write is reported under the name the cut left its file.
+    for i in 0u64 .. list.len(torn) {
+        torn[i].path = node_path(fs, torn[i].node)
+    }
+    fs.torn = take torn
     fs.sequence = 0
     fs.crashes += 1
 }
