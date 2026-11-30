@@ -250,12 +250,10 @@ impl Locked {
             ));
         }
         if pending.operation == Operation::Uninstall {
-            self.remove_all(
-                &pending.install_id,
-                pending.path == Some(PathPolicy::NoModify),
-                hooks,
-            )?;
-            return Ok(Some(Recovery::RolledBack));
+            return Err(Failure::new(
+                Code::StaleInstall,
+                "an uninstall is pending; rerun install.sh --uninstall --quiesced",
+            ));
         }
         let current = fsx::link(&self.dir, "current")?;
         let as_path = |value: &Option<String>| value.as_ref().map(PathBuf::from);

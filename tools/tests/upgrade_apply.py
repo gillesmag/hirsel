@@ -398,9 +398,9 @@ def kill_laws(fx):
     home.mkdir()
     prefix = fx.root / "uninstall kill"
     fx.install(prefix, A, home=home)
-    killed = fx.call("uninstall", "--prefix", prefix, home=home, fault="kill-after:commit")
+    killed = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home, fault="kill-after:commit")
     assert killed.returncode == -9, killed
-    finished = fx.call("uninstall", "--prefix", prefix, home=home)
+    finished = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
     assert finished.stdout.decode() == f"Removed Hirsel from {prefix}.\n", finished
     assert sorted(path.name for path in prefix.iterdir()) == [".install"]
     assert not (home / ".bashrc").exists()
@@ -458,10 +458,17 @@ def ownership_laws(fx, prefix, home):
     fx.install(third, A, home=ci_home, GITHUB_PATH=str(github_path))
     assert github_path.read_text() == f"{third}/bin\n" and list(ci_home.iterdir()) == []
 
-    removed = fx.call("uninstall", "--prefix", third, home=ci_home, GITHUB_PATH=str(github_path))
+    before = snapshot(third)
+    refused = fx.call("uninstall", "--prefix", third, home=ci_home)
+    assert refused.returncode == 2 and b"requires --quiesced" in refused.stderr, refused
+    assert b"Running Hirsel processes can break" in refused.stderr and snapshot(third) == before
+    help_text = fx.call("--help", home=ci_home)
+    assert help_text.returncode == 0 and b"writer lock does not stop readers" in help_text.stdout
+
+    removed = fx.call("uninstall", "--quiesced", "--prefix", third, home=ci_home, GITHUB_PATH=str(github_path))
     assert removed.stdout.decode() == f"Removed Hirsel from {third}.\n", removed
     assert github_path.read_text() == f"{third}/bin\n"
-    again = fx.call("uninstall", "--prefix", third, home=ci_home)
+    again = fx.call("uninstall", "--quiesced", "--prefix", third, home=ci_home)
     assert again.stdout.decode() == f"Hirsel is not installed in {third}.\n", again
     fx.install(third, B, home=ci_home, expect=f"Installed Hirsel {B} in {third}.\n")
     assert public_version(second) == A and public_version(third) == B
@@ -475,7 +482,7 @@ def ownership_laws(fx, prefix, home):
     (prefix / "versions" / A / "user-file").write_text("user file")
     rc = (home / ".bashrc").read_text()
     (home / ".bashrc").write_text("# before\n" + rc + "# after\n")
-    removed = fx.call("uninstall", "--prefix", prefix, home=home)
+    removed = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
     assert removed.returncode == 0, removed
     lines = removed.stdout.decode().splitlines()
     assert lines[0] == f"Removed Hirsel from {prefix}." and any("user-file" in line for line in lines[1:])
