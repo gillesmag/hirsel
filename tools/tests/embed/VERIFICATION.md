@@ -56,14 +56,14 @@ archives, headers and the symbol reference fixture. These are the qualification 
 
 | Probe | Required result | Case |
 |---|---|---|
-| 1. Wait/register | A frame staged between the empty receive and wait wakes it immediately in 100,000 forced interleavings. | Pending |
+| 1. Wait/register | A frame staged between the empty receive and wait wakes it immediately. The host forces the gap in each of 1,000 sessions. | `testPipe01StagedBeforeWaitRegistersWakesAtOnce` |
 | 2. Stop with parked waiters | Stop drains promptly and all parked waiters return ended or stopped. | `testPipe02StopWithParkedWaiters` |
 | 3. Hangup against receive | An admitted receive copies a whole frame or the hangup record. A receive after revocation returns STOPPED without touching its output. | `testPipe03HangupAgainstReceive` |
 | 4. Undersized receive | A short copy leaves the output and the queued bytes intact. An exact retry consumes the frame once. | `testPipe04UndersizedReceiveRetainsHead` |
 | 5. Stale handles | After restart every operation through the old generation or its session returns stopped. The new generation serves requests. | `testPipe05StaleHandlesAfterRestart` |
 | 6. Backpressure | A paused Place forces AGAIN within the declared charge. Releasing the Place makes send ready. | Pending |
 | 7. Slow host | With a staged frame and 16 KiB of small frames behind it, reads pause, the Place sees backpressure and accounting stays bounded. | Pending |
-| 8. Close causes | Peer Close 1008, 1012 and 1013 beat EOF. Dial refusal, Place failure and decoder error each preserve their cause and code. | Pending |
+| 8. Close causes | Peer Close 1008, 1012 and 1013 beat EOF. Dial refusal, Place failure and decoder error each preserve their cause and code. | `testPipe08CloseCausesKeepPeerCode` covers connect refusal (4403) and a malformed Hello (protocol Close). Place-initiated 1012/1013, Place failure and decoder error are pending fixture controls. |
 | 9. Terminal progress | Hangup and stop deliver end readiness while the receive slot is full. | `testPipe09TerminalProgressAtCapacity` |
 | 10. Suspension | Suspend the process with a staged frame and parked waiter, then verify delivery and monotonic timeout behavior after resume. | Pending |
 | 11. Buffer lifetime | Caller-owned bytes remain readable after hangup and stop. | `testPipe11CopiedBufferOutlivesHangupAndStop` |

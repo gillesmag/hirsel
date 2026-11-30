@@ -104,6 +104,46 @@ final class AbiTests: XCTestCase {
         }
     }
 
+    // 2.7.1: wait must be level-triggered by sequence. A frame staged after the empty
+    // receive but before wait registers must wake it at once, not after the timeout.
+    // The host forces that gap: a zero-interest, zero-timeout wait only reads the sequence,
+    // and the blocking wait starts after it has seen the frame staged.
+    func testPipe01StagedBeforeWaitRegistersWakesAtOnce() throws {
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        let hello = try pipeHello()
+        // Each iteration takes the edge deterministically, so 1,000 sessions suffice where
+        // an unforced race would need about 10^5 attempts.
+        for iteration in 0..<1_000 {
+            let pipe = try dial(runtime)
+            var empty = Data(count: 8)
+            XCTAssertEqual(pipe.receive(&empty).0, HIRSEL_AGAIN)
+            let before = pipe.wait(0, after: 0, milliseconds: 0).sequence
+            try pipe.send(hello)
+            var seen = before
+            let deadline = ContinuousClock.now + .seconds(10)
+            while ContinuousClock.now < deadline {
+                let peek = pipe.wait(0, after: seen, milliseconds: 0)
+                if peek.ready & UInt32(HIRSEL_READY_RECV) != 0 { break }
+                guard peek.status == HIRSEL_OK || peek.status == HIRSEL_TIMEOUT else {
+                    throw GateFailure("iteration \(iteration): peek returned \(peek.status)")
+                }
+                seen = peek.sequence
+            }
+            guard ContinuousClock.now < deadline else {
+                throw GateFailure("iteration \(iteration): Welcome was never staged")
+            }
+            let start = ContinuousClock.now
+            let woke = pipe.wait(UInt32(HIRSEL_READY_RECV), after: before, milliseconds: 30_000)
+            let elapsed = start.duration(to: .now)
+            guard woke.status == HIRSEL_OK, woke.ready & UInt32(HIRSEL_READY_RECV) != 0,
+                  woke.sequence > before, elapsed < .seconds(1) else {
+                return XCTFail("iteration \(iteration): wait after staging returned \(woke) in \(elapsed)")
+            }
+            XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+        }
+    }
+
     // 2.7.2: a parked waiter must release generation admission so stop can drain.
     func testPipe02StopWithParkedWaiters() throws {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)
@@ -219,6 +259,42 @@ final class AbiTests: XCTestCase {
             let fresh = try dial(runtime)
             try fresh.stageWelcome()
             _ = try takeWelcome(fresh, count: 131_072)
+        }
+    }
+
+    // 2.7.8 and 2.6 edge 7: the terminal record carries the Place's exact Close code;
+    // a Close frame that precedes the peer drop is never reported as 1006.
+    func testPipe08CloseCausesKeepPeerCode() throws {
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        let denied = try FrameCodec.encode(.hello(Data("deny".utf8), [],
+            WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0)))
+        let cases: [(String, Data, Set<UInt32>)] = [
+            ("connect refusal", denied, [4403]),
+            ("malformed Hello", Data([0xff, 0xff, 0xff, 0xff]), [1002, 1007, 1008]),
+        ]
+        for (name, frame, codes) in cases {
+            let pipe = try dial(runtime)
+            try pipe.send(frame)
+            var after: UInt64 = 0
+            while true {
+                let end = pipe.wait(UInt32(HIRSEL_READY_END), after: after, milliseconds: 5_000)
+                if end.status == HIRSEL_ENDED { break }
+                guard end.status == HIRSEL_OK else { throw GateFailure("\(name): wait returned \(end)") }
+                after = end.sequence
+            }
+            var record = Data(repeating: 0xa5, count: 64)
+            let (status, count) = pipe.receive(&record)
+            XCTAssertEqual(status, HIRSEL_ENDED, name)
+            XCTAssertGreaterThanOrEqual(count, 8, name)
+            guard count >= 8 else { continue }
+            let cause = record.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+            let code = record.withUnsafeBytes {
+                UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+            }
+            XCTAssertEqual(cause, HIRSEL_END_PEER.rawValue, name)
+            XCTAssertTrue(codes.contains(code), "\(name): Close code \(code), expected \(codes)")
+            XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
         }
     }
 
