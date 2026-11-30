@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CORE_TOOLS = ROOT / "core/tools"
 sys.path.insert(0, str(CORE_TOOLS))
-from measurement_artifacts import allocation_linker
+from measurement_artifacts import dispatched_outputs, allocation_linker
 from omap_bench import inputs
 
 PLATFORM = "x86_64-unknown-linux-gnu"
@@ -34,7 +34,7 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     targets = TARGETS[:2] if args.net_probe else TARGETS
-    paths = json.loads(subprocess.check_output([
+    paths = dispatched_outputs(targets) or json.loads(subprocess.check_output([
         ROOT / ".buck2/bin/buck2", "build", "-j4", "--target-platforms",
         "//tools/buck2:release", "--show-json-output", *targets,
     ], cwd=ROOT))

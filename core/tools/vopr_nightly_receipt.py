@@ -90,6 +90,7 @@ def summarize(run, manifest, commit):
             unprepared[row["law"]] = row["reason"]
 
     counts = Counter()
+    first_red = None
     misses = set()
     faults = set()
     seen = set()
@@ -145,6 +146,8 @@ def summarize(run, manifest, commit):
             if law == CANARY:
                 canaries.append((seed % 2, expected_red))
             counts["seeds_failed"] += bool(row["status"] and not expected_red)
+            if row["status"] and not expected_red and first_red is None:
+                first_red = {"law": law, "seed": seed}
             runs[law] += 1
             if (witnesses := row.get("witnesses")) is not None:
                 observed_runs[law] += 1
@@ -204,6 +207,7 @@ def summarize(run, manifest, commit):
         "batches_deferred": batches_deferred,
         "seeds_executed": counts["seeds_executed"],
         "seeds_failed": counts["seeds_failed"],
+        "first_seed_red": first_red,
         "deterministic_reds": sorted(failed_at_zero),
         "trace_diversity_reds": counts["trace_diversity_reds"],
         "replays_diverged": counts["replays_diverged"],
@@ -271,6 +275,7 @@ def finish(run, manifest, commit, phase, status):
         "commit": commit,
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "scope": "focused" if focused else "full",
+        "full_sweep": not focused and (run / "complete").is_file() and evidence["seeds_executed"] > 0,
         "phase": phase,
         "status": status,
         "not_covered": NOT_COVERED,

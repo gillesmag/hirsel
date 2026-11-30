@@ -129,3 +129,40 @@ Catalog rows may declare `comparison_pins`, `required_peers`,
 `gate` with `percent` (exclusive), `increase` (inclusive), `minimum`,
 `maximum`, or `guard_b` (the cycles metric used with the instruction
 threshold). Gate values live in the catalog.
+
+## Correctness jobs
+
+`tools/perf-check-worker --manifest` emits jobs, build inputs, wall budgets,
+cadences and a catalog keyed by placement. Supply the real host classes and
+owners when composing the controller registration. A correctness shard uses
+`{"kind":"check","hosts":["class"],"subjects":["package/archive"]}`.
+Performance shards publish samples and finish events. Check shards publish
+one terminal check per subject. The receiver closes the check attempt after
+all its subjects have a terminal receipt.
+
+A `check` event carries `subject`, `observed_at`, `started_at`,
+`finished_at`, `checked`, `expected`, `outcome`, `first_error`,
+`evidence`, and `complete`. Use UTC and null for an unknown start or
+expected work. Pending and running checks have a null finish. A full red
+can be complete. Timeouts and deferrals leave the prior completion time
+intact. `Store.check_status(db=None, *, job=None)` returns the latest
+status for each job and subject, with its prior or current completion time.
+Pass the caller's open store snapshot to read both boards consistently.
+
+The worker reads the dispatcher request as its last argument. It uses the
+booked artifacts and emits through `HIRSEL_PERF_EMIT`, or through the
+local receiver. The nightly law manifest shares a UTC slot across lock
+checks, workspace batches and external cohorts. It keeps a receipt per
+package and freezes the prior fully green ancestor for that slot. A
+`boat-law` reservation ships selected sources, baseline locks and the RE
+toolchain through the shared law admission. The separate VOPR owner keeps
+its seed and receipt ledgers.
+`tools/perf-check-vopr --state STATE --evidence-prefix PREFIX RECEIPTS`
+imports full-scope receipts with exact executed seed counts.
+
+Weekly workers use the existing Saturday UTC window, peer pins and repeat
+counts. A/A floors need three distinct acquisitions at the same SHA under
+one row contract, host and pin set. The floor job reads those observations
+from the v2 store. The bisect job receives the two attempt IDs and one row,
+checks the runtime identity, then delegates the existing matched first-parent
+screen to perf-class Boat admission.

@@ -10,8 +10,38 @@ import unittest
 
 from sim_campaign import CANARY
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from perf_board.store import Store
+from perf_board.vopr_status import ingest
+
 
 class NightlyReceipt(unittest.TestCase):
+    def test_only_a_completed_full_seeded_receipt_refreshes_the_sweep(self):
+        previous = {"night": "2026-11-28T011500Z-abcdef", "scope": "full", "phase": "finished",
+                    "status": 3, "commit": "a" * 40, "finished_utc": "2026-11-28T06:00:00Z",
+                    "seeds_executed": 2048, "full_sweep": True,
+                    "first_seed_red": {"law": "store@1/store/sweep", "seed": 874}}
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            prefix = "evidence/vopr"
+            ingest(store, [previous], prefix)
+            completed, = store.check_status(job="vopr")
+            self.assertEqual((completed["checked"], completed["first_error"], completed["last_completed_at"]),
+                             (2048, "store@1/store/sweep seed 874", "2026-11-28T06:00:00.000000Z"))
+            for index, (scope, phase, expected, seeds) in enumerate([
+                ("full", "sweep-not-run", "zero-seeds", 0),
+                ("full", "sweep-deferred", "deferred", 0),
+                ("focused", "finished", "deferred", 17),
+            ], 1):
+                night = f"2026-11-{28 + index:02d}T011500Z-abcdef" if index < 3 else "2026-12-01T011500Z-abcdef"
+                date = night.split("T", 1)[0]
+                later = previous | {"night": night, "scope": scope, "phase": phase, "status": 75,
+                                    "seeds_executed": seeds, "finished_utc": f"{date}T06:00:00Z"}
+                ingest(store, [later, previous, later], prefix)
+                current, = store.check_status(job="vopr")
+                self.assertEqual((current["outcome"], current["checked"]), (expected, 0))
+                self.assertEqual(current["last_completed_at"], completed["last_completed_at"])
+
     def test_negative_controls_reject_survival_and_infrastructure_errors(self):
         from vopr_nightly_negative import run_controls
 
@@ -197,6 +227,7 @@ class NightlyReceipt(unittest.TestCase):
             self.assertEqual(receipt["laws_unprepared"], {"b": "refused"})
             self.assertEqual(receipt["seeds_executed"], 3)
             self.assertEqual(receipt["seeds_failed"], 1)
+            self.assertEqual(receipt["first_seed_red"], {"law": "a", "seed": 1})
             self.assertEqual(receipt["replays_diverged"], 1)
             self.assertEqual(receipt["fault_classes_sampled"], ["lost-write"])
             self.assertTrue(receipt["canary_red"])

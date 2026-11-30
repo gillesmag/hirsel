@@ -23,7 +23,7 @@ class BoardBisectTest(unittest.TestCase):
                 root = Path(temporary)
                 scratch = root / "evidence"
                 args = argparse.Namespace(out=scratch, awfy=root, langarena=root,
-                                          limit=Decimal(2))
+                                          limit=Decimal(2), job_class="perf")
                 images = []
                 checkouts = []
 
@@ -62,6 +62,7 @@ class BoardBisectTest(unittest.TestCase):
                         images.append(out)
                         return
                     fetch = Path(command[command.index("--fetch") + 1].split(":", 1)[1])
+                    self.assertEqual(command[command.index("--job-class") + 1], "perf")
                     cache = command[command.index("--bundle-cache") + 1]
                     self.assertTrue(fetch.is_relative_to(scratch))
                     self.assertTrue(cache.is_relative_to(fetch))

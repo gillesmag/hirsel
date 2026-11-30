@@ -215,7 +215,8 @@ def python_gates(out, call, Raw):
                             args=["BoardHistoryTest"],
                             data=["tools/board-history.py", "tools/tests/fixtures/board-toolchain-events.json-lines",
                                   "//tools/buck2:event_logs.py", "tools/perf_sr.py",
-                                  "bench/awfy/sr_perf_fixture.py"] + perf_feed, needs_llvm=False))
+                                  "bench/awfy/sr_perf_fixture.py", "tools/perf_board/check_jobs.py"] + perf_feed,
+                            needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-perf-board-ranking",
                            script="tools/tests/test_board_history.py", args=["PerfBoardRankingTest"],
                            data=perf_page, needs_llvm=False))

@@ -41,6 +41,10 @@ class StartUnavailable(ValueError):
     pass
 
 
+class LawStartUnavailable(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Input:
     root: Path
@@ -292,7 +296,7 @@ class LocalBudget:
 
     def reserve(self, limits, job_class, entitled=False):
         """Admit one start. `entitled` marks a nightly VOPR batch within NIGHT_STARTS."""
-        unavailable = StartUnavailable if job_class in ("vopr", "chaos", "perf") else ValueError
+        unavailable = StartUnavailable if job_class in ("vopr", "chaos", "perf") else LawStartUnavailable
         fallback = "" if job_class == "perf" else "; run locally"
         now = int(time.time())
         with self.db:
@@ -331,7 +335,7 @@ class LocalBudget:
         if active >= active_limit:
             raise unavailable(f"local Boat ledger is conserving ambiguous active starts{fallback}")
         if job_class == "law" and day_remaining <= NIGHT_STARTS:
-            raise ValueError(f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally")
+            raise LawStartUnavailable(f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally")
         if job_class in ("vopr", "chaos") and not entitled and (
             day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
             or hour_remaining <= 1
@@ -655,6 +659,7 @@ def main():
                              "which laws leave free and which pass pending laws.")
     parser.add_argument("--perf-machine-type", choices=PERF_MACHINE_TYPES, default="default",
                         help="Boat VM size for perf reservations (default 4 vCPU, large 8 vCPU)")
+    parser.add_argument("--defer-if-full", action="store_true", help="report law admission refusal as exit 75")
     parser.add_argument("--batch-seconds", type=positive, default=900, help="estimated runtime per VM")
     parser.add_argument("--ttl", type=positive, default=os.environ.get("HIRSEL_BOAT_TTL", "3600"))
     parser.add_argument("--log-dir", type=Path,
@@ -672,6 +677,9 @@ def main():
     except StartUnavailable as error:
         print(f"boat-dispatch: {error}", file=sys.stderr)
         return os.EX_TEMPFAIL
+    except LawStartUnavailable as error:
+        print(f"boat-dispatch: {error}", file=sys.stderr)
+        return os.EX_TEMPFAIL if args.defer_if_full else 1
     except (OSError, TypeError, KeyError, ValueError, sqlite3.Error,
             subprocess.CalledProcessError) as error:
         print(f"boat-dispatch: {error}", file=sys.stderr)

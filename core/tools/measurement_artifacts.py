@@ -131,6 +131,15 @@ def build_outputs(targets, threads):
     return {target: ROOT / outputs['root' + target] for target in targets}
 
 
+def dispatched_outputs(targets):
+    """Resolve the shared build's materialized outputs when a board job has a booking."""
+    encoded = os.environ.get('HIRSEL_PERF_ARTIFACTS')
+    if encoded is None:
+        return None
+    booked = json.loads(encoded)
+    return {'root' + target: str(Path(booked[target]).resolve(strict=True)) for target in targets}
+
+
 def allocation_linker(cc, directory):
     """Sample the count at the same stdout boundaries as the shipping run."""
     support = directory / 'allocation_count.o'

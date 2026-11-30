@@ -14,6 +14,7 @@ BUILD_SECONDS = 45 * 60
 CLAIM_SECONDS = 120
 BACKOFF_SECONDS = 60
 BOAT_TRANSFER_SECONDS = 10 * 60
+BOAT_POOLS = {"boat", "boat-law"}
 KILN_HOSTS = {"bazelbox-02", "bazelbox-03", "bazelbox-04"}
 ACTIVE = ("leased", "running")
 OUTCOMES = {"ok", "failed-oracle", "regression", "build-error", "timeout",
@@ -52,7 +53,7 @@ class Job:
         if set(self.targets) & set(self.prepare):
             raise ValueError("a target must belong to one build phase")
         for target in (*self.targets, *self.prepare):
-            if not re.fullmatch(r"(?:root)?//[A-Za-z0-9_./-]*:[A-Za-z0-9_./-]+", target):
+            if not re.fullmatch(r"(?:root)?//[A-Za-z0-9_./-]*:[A-Za-z0-9_./-]+(?:\[[A-Za-z0-9_-]+\])?", target):
                 raise ValueError(f"invalid perf target {target!r}")
 
     @property
@@ -254,7 +255,7 @@ class Schedule:
             """, (now,))):
                 key = (row["suite"], row["shard"], row["host"])
                 pool = row["pool"]
-                if key in active or counts.get(pool, 0) >= (4 if pool == "boat" else 1):
+                if key in active or counts.get(pool, 0) >= (4 if pool in BOAT_POOLS else 1):
                     evidence = json.dumps({"phase": "admit", "reason": f"{pool} reservation is busy"})
                     self.db.execute("UPDATE dispatch_selection SET outcome = 'deferred-capacity', evidence = ? "
                                     "WHERE number = ?", (evidence, row["number"]))
@@ -305,7 +306,7 @@ class Schedule:
             if row["ended"] is not None or row["state"] != "leased" or now >= row["deadline"]:
                 return False
             budget = json.loads(row["payload"])["seconds"]
-            if row["pool"] == "boat" or row["pool"] in KILN_HOSTS:
+            if row["pool"] in BOAT_POOLS or row["pool"] in KILN_HOSTS:
                 budget += BOAT_TRANSFER_SECONDS
             self.db.execute("UPDATE dispatch_attempt SET started = ?, deadline = ? WHERE id = ?",
                             (now, now + budget, attempt))

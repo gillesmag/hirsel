@@ -100,7 +100,8 @@ class ScreenProbes:
             bundle.mkdir()
             args = argparse.Namespace(base=base, candidate=candidate, awfy=self.args.awfy)
             job = screen.screen_job(args, bundle, rows, instructions_only=True)
-            subprocess.run([ROOT / "tools/boat-dispatch", "--log-dir", scratch / "logs",
+            subprocess.run([ROOT / "tools/boat-dispatch", "--job-class", self.args.job_class,
+                            "--log-dir", scratch / "logs",
                             "--bundle-cache", scratch / "archives", "--fetch", f"instructions.tsv:{scratch}",
                             job["lane"], job["bundle"], job["command"]], check=True)
             receipt = scratch / "instructions.tsv"
@@ -205,6 +206,7 @@ def main():
     parser.add_argument("--awfy", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--langarena", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--limit", type=Decimal, default=INSTRUCTION_LIMIT)
+    parser.add_argument("--job-class", choices=("law", "perf"), default="law")
     parser.add_argument("--board", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--good")
@@ -231,7 +233,7 @@ def main():
         return status
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         announce(args.alert, f"Unresolved board bisect: {error}")
-        return 1
+        return 75 if isinstance(error, subprocess.CalledProcessError) and error.returncode == 75 else 1
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import time
 
 from perf_canary_runner import Deadline
 from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
-from perf_schedule import BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, Job, Schedule
+from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, Job, Schedule
 from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, work_attempt
 
 HERE = Path(__file__).resolve()
@@ -32,7 +32,9 @@ PROFILE = {
 }
 FINISH_OUTCOME = {"ok": "ok", "failed": "failed-oracle", "refused": "unavailable",
                   "not-run": "unavailable", "timed-out": "timeout", "deferred": "deferred-capacity",
-                  "deferred-capacity": "deferred-capacity", "not-ready": "unavailable", "lost": "infrastructure"}
+                  "deferred-capacity": "deferred-capacity", "not-ready": "unavailable", "lost": "infrastructure",
+                  "partial": "failed-oracle", "unavailable": "unavailable", "zero-seeds": "unavailable",
+                  "startup-failed": "infrastructure"}
 FENCE_DISPOSITION = {"deferred-capacity": "deferred-capacity", "unavailable": "refused", "timeout": "timed-out",
                      "failed-oracle": "failed", "regression": "failed"}
 
@@ -58,6 +60,8 @@ def registrations(path, catalog):
             raise ValueError(f"{job.suite}/{job.shard} owner or host class differs from its catalog booking")
         if job.pool == "boat" and not job.reservation:
             raise ValueError("a Boat producer must supply a measurement reservation")
+        if job.pool == "boat-law" and (booked.get("kind") != "check" or job.suite != "laws"):
+            raise ValueError("the law Boat pool requires a nightly law check shard")
         if job.reservation.get("physical") and job.pool not in KILN_HOSTS | {"boat"}:
             raise ValueError("a physical CPU booking requires a named Kiln host")
         expected = catalog.hosts[job.host].get("cpus", {}).get("measure")
@@ -131,13 +135,17 @@ class Controller:
 
     def launch(self, request, ancestors):
         allowance = request["seconds"] + RETURN_GRACE + 30
-        if request["pool"] == "boat" or request["pool"] in KILN_HOSTS:
+        if request["pool"] in BOAT_POOLS or request["pool"] in KILN_HOSTS:
             allowance += BOAT_TRANSFER_SECONDS
         root = self.schedule.root
         work = attempt_dir(root, request["id"])
-        write_json(work / "request.json", request)
         if request["phase"] == "measure":
             self.receiver.issue(request, ancestors)
+            if request["pool"] == "boat-law":
+                from perf_board.check_jobs import law_baseline
+                request["law_baseline"] = law_baseline(self.receiver.store, self.receiver.catalog, ancestors,
+                                                       request["sha"], request["slot"])
+        write_json(work / "request.json", request)
         control(["systemd-run", "--user", "--quiet", "--no-block", "--collect",
                  f"--unit={schedule_unit(request['id'])}", "--property=MemoryMax=8G",
                  "--property=MemorySwapMax=0", f"--property=RuntimeMaxSec={allowance}s",
@@ -173,7 +181,7 @@ class Controller:
         return state["ActiveState"] not in ("inactive", "failed")
 
     def live_vm(self, row, work, now):
-        if row["pool"] != "boat" or row["started"] is None:
+        if row["pool"] not in BOAT_POOLS or row["started"] is None:
             return False
         # Pending is written before the create RPC. A vanished local unit alone does not prove
         # that its VM is gone. Known deletion or the VM TTL releases an ambiguous create.
@@ -254,6 +262,12 @@ class Controller:
                 if terminal and terminal["state"] == "open":
                     self.receiver.fence(attempt, result["outcome"], result["detail"])
                 self.schedule.finish(attempt, result["outcome"], result["ended"], result["detail"])
+                if terminal and terminal["state"] == "finished" and (
+                    row["suite"].startswith("weekly-") or row["suite"] == "build-diagnostics"
+                ):
+                    from perf_board.remaining_jobs import diagnostic_changes
+
+                    diagnostic_changes(self.receiver.store, row["suite"], attempt, work / "returned/perf-evidence")
             except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 self.log_error(attempt, error)
 

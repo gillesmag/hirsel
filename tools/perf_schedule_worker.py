@@ -9,12 +9,13 @@ import shutil
 import shlex
 import subprocess
 import sys
+import tarfile
 import time
 
 from perf_board_transport import EVENTS, submit
 from perf_canary_runner import CommandError, Deadline, Refused, command, submit_inputs
 from perf_canary_state import write_json
-from perf_schedule import BOAT_TRANSFER_SECONDS, KILN_HOSTS
+from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS
 
 TOOLS = Path(__file__).resolve().parent
 RETURN_GRACE = 60
@@ -149,11 +150,41 @@ def copy_input(source, destination):
         shutil.copy2(source, destination)
 
 
-def prepare_kit(request, repository, work):
+LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools", "tools/pins",
+              "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
+
+
+def stage_law_source(request, repository, work, kit, deadline):
+    archive = work / "law-source.tar"
+    source = kit / "law-source"
+    try:
+        command(["git", "archive", "--output", archive, request["sha"], *LAW_SOURCE],
+                deadline, cwd=repository)
+        with tarfile.open(archive) as tracked:
+            tracked.extractall(source, filter="data")
+        if baseline := request["law_baseline"]:
+            locks = command(["git", "ls-tree", "-rz", "--name-only", baseline, "--", "core/programs"],
+                            deadline, cwd=repository, binary=True).stdout
+            for path in map(os.fsdecode, locks.split(b"\0")):
+                if not path.endswith("/hirsel.laws"):
+                    continue
+                output = kit / "baseline-locks" / relative(path)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(command(["git", "show", f"{baseline}:{path}"], deadline,
+                                           cwd=repository, binary=True).stdout)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def prepare_kit(request, repository, work, deadline=None):
     kit = work / "kit"
     kit.mkdir()
     staged = {}
-    for entry in request["kit"]:
+    entries = request["kit"]
+    if request.get("pool") == "boat-law":
+        stage_law_source(request, repository, work, kit, deadline)
+        entries = [{"target": "//:hirsel-toolchain", "destination": "toolchain"}]
+    for entry in entries:
         destination = relative(entry["destination"])
         if "target" in entry:
             target = entry["target"]
@@ -179,6 +210,9 @@ def prepare_kit(request, repository, work):
         artifacts[target] = {"sha256": output["sha256"], "paths": paths, "files": files, "checkout": output["checkout"]}
     guest = request | {"artifacts": artifacts, "evidence_output": evidence,
                        "evidence_dir": f"dispatch/{request['id']}/returned/{evidence}"}
+    if request.get("pool") == "boat-law":
+        guest.update(command=["law-source/tools/perf-check-worker"],
+                     baseline_locks="baseline-locks" if request["law_baseline"] else None)
     write_json(kit / "perf-request.json", guest)
     shutil.copy2(TOOLS / "perf_board_transport.py", kit / "perf-board-emit")
     shutil.copy2(TOOLS / "perf_board_guest.py", kit / "perf_board_guest.py")
@@ -194,19 +228,22 @@ def reproduce_events(work, receiver, attempt):
 
 def measure_boat(request, repository, work, deadline, receiver):
     started = time.monotonic()
-    kit = prepare_kit(request, repository, work)
+    law = request["pool"] == "boat-law"
+    kit = prepare_kit(request, repository, work, deadline) if law else prepare_kit(request, repository, work)
     evidence, returned = "perf-evidence", work / "returned"
     remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
               "exec python3 perf_board_guest.py perf-request.json")
     prepared = time.monotonic()
     logs = work / "boat"
     archives = work / "archives"
-    argv = [TOOLS / "boat-dispatch", "--job-class", "perf",
-            "--perf-machine-type", request["reservation"].get("machine_type", "default"),
+    admission = (["--job-class", "law", "--defer-if-full"] if law else
+                 ["--job-class", "perf", "--perf-machine-type", request["reservation"].get("machine_type", "default")])
+    lane = "law" if law else "perf"
+    argv = [TOOLS / "boat-dispatch", *admission,
             "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
             "--log-dir", str(logs), "--bundle-cache", str(archives),
             "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
-            "--controller", TOOLS / "perf_board_transport.py", f"perf-{request['id']}", kit, remote]
+            "--controller", TOOLS / "perf_board_transport.py", f"{lane}-{request['id']}", kit, remote]
     env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
     try:
         status = run_logged(argv, work, deadline, env=env)
@@ -294,14 +331,20 @@ def measure_kiln(request, repository, work, deadline, receiver):
 def work_attempt(request, repository, work, deadline, receiver):
     if request["phase"] != "measure":
         return build(request, repository, work, deadline)
-    if request["pool"] == "boat":
+    if request["pool"] in BOAT_POOLS:
         if request["reservation"].get("physical"):
             return "unavailable", {"phase": "admit", "reason": "Boat does not attest distinct physical cores"}
         return measure_boat(request, repository, work, deadline, receiver)
     if request["pool"] in KILN_HOSTS:
         return measure_kiln(request, repository, work, deadline, receiver)
     before = time.monotonic()
-    status = run_logged([*request["command"], work / "request.json"], work, deadline,
+    path = work / "request.json"
+    argv = [*request["command"], path]
+    if request["reservation"].get("cpus") and "subjects" not in request["ticket"]:
+        write_json(path, request | {"evidence_output": str(work / "returned/perf-evidence"),
+                                   "evidence_dir": f"dispatch/{request['id']}/returned/perf-evidence"})
+        argv = [sys.executable, TOOLS / "perf_board_guest.py", path]
+    status = run_logged(argv, work, deadline,
                         cwd=repository, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})
     return MEASURE_OUTCOMES.get(status, "infrastructure"), {
         "phase": "measure", "status": status, "measure_s": time.monotonic() - before}

@@ -90,6 +90,9 @@ def calibrate(reservation):
 
 def run(path):
     request = json.loads(path.read_text())
+    if request.get("pool") == "boat-law":
+        os.execvp("timeout", ["timeout", "--signal=TERM", "--kill-after=20s", str(request["seconds"]),
+                              *request["command"], str(path)])
     try:
         result = calibrate(request["reservation"])
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:

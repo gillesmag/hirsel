@@ -3,6 +3,7 @@ import importlib.util
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -105,6 +106,129 @@ class PerfFixture:
 
 
 class BoardHistoryTest(unittest.TestCase):
+    def test_independent_correctness_outcomes_keep_prior_completion(self):
+        from perf_board import wire
+        from perf_board.catalog import Catalog
+        from perf_board.check_jobs import Worker, law_baseline, laws, verdict
+        from perf_board.store import Store
+
+        previous, current = "a" * 40, "b" * 40
+        package = "package/archive"
+        cases = {"laws": (package, "timed-out", 1), "bootstrap": ("main", "startup-failed", 0),
+                 "decoder": ("main", "deferred", 0)}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            store = Store(base)
+            catalog = Catalog({"hosts": {"host": {}}, "suites": {
+                job: {"owner": "verification", "shards": {
+                    shard: {"kind": "check", "hosts": ["host"], "subjects": [shard]}}}
+                for job, (shard, _, _) in cases.items()
+            } | {"law-traces": {"owner": "verification", "shards": {
+                "main": {"kind": "check", "hosts": ["host"], "subjects": ["store", "fleet"]},
+            }}}})
+
+            def worker(job, sha, generation):
+                shard = cases[job][0]
+                ticket = store.schedule(catalog, job, shard, sha, "host", generation, str(generation))
+                ticket = store.claim(catalog, "verification", job, shard, sha, attempt_id=ticket["attempt_id"])
+                return Worker(dict(ticket=ticket, sha=sha, evidence_output=base / ticket["attempt_id"],
+                                   evidence_dir=f"dispatch/{ticket['attempt_id']}", state=base,
+                                   artifacts={"//:hirsel-toolchain": {"paths": [str(base)]}},
+                                   law_baseline=previous if generation == 2 else None))
+
+            def package_result(w, code):
+                result = w.out / "laws/archive"
+                result.mkdir()
+                (result / "tests.json").write_bytes(wire.canonical({"tests": [
+                    {"definition": "archive@1/archive/read", "passed": True, "timed_out": False},
+                    *([{"definition": "archive@1/archive/replay", "passed": False,
+                        "timed_out": True}] if code else []),
+                ]}))
+                return code
+
+            with patch.dict(os.environ, {"HIRSEL_PERF_EMIT": ""}):
+                green = worker("laws", previous, 1)
+                with patch.object(green, "command", side_effect=lambda *_args, **_kw: package_result(green, 0)):
+                    self.assertEqual(green.run(laws), 0)
+                old, = store.check_status(job="laws")
+                self.assertEqual(law_baseline(store, catalog, [previous], current, 2), previous)
+                expired = worker("laws", current, 2)
+                with patch.object(expired, "command", side_effect=lambda *_args, **_kw: package_result(expired, 124)):
+                    self.assertEqual(expired.run(laws), 124)
+                def startup_error(_):
+                    raise OSError("exec refused")
+
+                worker("bootstrap", current, 2).run(startup_error)
+                worker("decoder", current, 2).run(lambda _: verdict(75))
+            with store.snapshot() as db:
+                statuses = {item["job"]: item for item in store.check_status(db=db)}
+            for job, (subject, outcome, checked) in cases.items():
+                with self.subTest(job=job):
+                    found = statuses[job]
+                    self.assertEqual((found["commit"], found["subject"], found["outcome"], found["checked"]),
+                                     (current, subject, outcome, checked))
+            self.assertEqual(statuses["laws"]["first_error"], "archive@1/archive/replay")
+            self.assertEqual(statuses["laws"]["last_completed_at"], old["finished_at"])
+            self.assertEqual(law_baseline(store, catalog, [], current, 2), previous)
+            self.assertIsNone(statuses["decoder"]["last_completed_at"])
+            trace = store.schedule(catalog, "law-traces", "main", current, "host", 2, "2")
+            with store.snapshot() as db:
+                self.assertEqual(store.board_snapshot(catalog, db=db)["scopes"], [])
+                before = store.board_snapshot(db=db)["generation"]
+                self.assertEqual(store.terminal(trace["attempt_id"])["missing_subjects"], ["fleet", "store"])
+            store.fence(trace["attempt_id"], "test deadline expired", disposition="timed-out")
+            with store.snapshot() as db:
+                self.assertGreater(store.board_snapshot(db=db)["generation"], before)
+                self.assertEqual({row["subject"]: row["outcome"] for row in store.check_status(db, job="law-traces")},
+                                 {"store": "timed-out", "fleet": "timed-out"})
+            self.assertEqual(store.terminal(trace["attempt_id"])["missing_subjects"], [])
+
+    def test_check_subjects_close_the_lease_and_publish_in_one_transaction(self):
+        from perf_board import wire
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+
+        commit = "a" * 40
+        subjects = ["package/store", "package/fleet"]
+        catalog = Catalog({"hosts": {"controller": {}}, "suites": {
+            "laws": {"owner": "verification", "shards": {
+                "batch": {"kind": "check", "hosts": ["controller"], "subjects": subjects},
+            }},
+        }})
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            booking = store.schedule(catalog, "laws", "batch", commit, "controller", 1, "night")
+            ticket = store.claim(catalog, "verification", "laws", "batch", commit,
+                                 attempt_id=booking["attempt_id"])
+            attempt = ticket["attempt_id"]
+            for subject, outcome in zip(subjects, ("ok", "timed-out"), strict=True):
+                observed = wire.now()
+                raw = wire.canonical(dict(
+                    schema=wire.SCHEMA, kind="check", event_id=str(uuid4()), attempt_id=attempt,
+                    suite="laws", shard="batch", commit=commit, catalog_revision=catalog.revision,
+                    subject=subject, observed_at=observed, started_at=observed, finished_at=observed,
+                    checked=12 if outcome == "ok" else 4, expected=12, outcome=outcome,
+                    first_error=None if outcome == "ok" else "fleet@1/laws/trace",
+                    evidence=f"checks/{subject}.json", complete=outcome == "ok"))
+                before = store.board_snapshot(catalog)["generation"]
+                store.submit("verification", raw)
+                store.submit("verification", raw)
+                with store.snapshot() as db:
+                    board = store.board_snapshot(catalog, db=db)
+                    status = {row["subject"]: row for row in store.check_status(db)}
+                self.assertEqual(board["generation"], before + 1)
+                self.assertEqual(board["scopes"], [])
+                self.assertEqual(status[subject]["outcome"], outcome)
+                if outcome == "ok":
+                    self.assertEqual(store.terminal(attempt)["state"], "open")
+                    self.assertEqual(store.terminal(attempt)["missing_subjects"], ["package/fleet"])
+                    self.assertEqual(status[subject]["last_completed_at"], observed)
+                else:
+                    self.assertEqual(store.terminal(attempt)["state"], "finished")
+                    self.assertEqual(store.terminal(attempt)["disposition"], "timed-out")
+                    self.assertEqual(status[subject]["checked"], 4)
+                    self.assertIsNone(status[subject]["last_completed_at"])
+
     def test_store_runner_contract_matrix_reaches_the_receiver(self):
         from perf_board import wire
         from perf_board.catalog import Catalog

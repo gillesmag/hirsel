@@ -152,30 +152,33 @@ def renamed_baseline(text, member, package_name):
     return "\n".join((header, *sorted(rows), ""))
 
 
-def read_baseline(commit, member):
+def read_baseline(commit, member, locks=None):
     path = (WORKSPACE / member / "hirsel.laws").relative_to(ROOT).as_posix()
+    if locks is not None:
+        lock = locks / path
+        return lock.read_text() if lock.is_file() else None
     present = subprocess.check_output(["git", "ls-tree", commit, "--", path], cwd=ROOT)
     if not present:
         return None
     return subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT, text=True)
 
 
-def moved_replay_row(commit, selected):
+def moved_replay_row(commit, selected, locks=None):
     # a2d3c603 moved the SRTP property to the shared receive-window package.
     # Transfer its expectation only when the recipient will run this night.
     if commit is None or not {"srtp", "replay_receive_laws"}.issubset(selected):
         return None
-    source = read_baseline(commit, "srtp")
+    source = read_baseline(commit, "srtp", locks)
     if source is None:
         return None
     rows = [row for row in source.splitlines()[1:] if row.startswith(OLD_REPLAY_TEST + " ")]
     return rows[0] if len(rows) == 1 else None
 
 
-def baseline_for(commit, member, destination, package_name, replay_row):
+def baseline_for(commit, member, destination, package_name, replay_row, locks=None):
     if commit is None:
         return []
-    text = read_baseline(commit, member)
+    text = read_baseline(commit, member, locks)
     if replay_row and member == "srtp":
         text = text.replace(replay_row + "\n", "")
     if replay_row and member == "replay_receive_laws":
@@ -285,7 +288,8 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     if args.mode == "seed":
         command.append("--write-laws")
     else:
-        baseline = baseline_for(commit, member, logs / "baseline.laws", manifest["name"], replay_row)
+        baseline = baseline_for(commit, member, logs / "baseline.laws", manifest["name"], replay_row,
+                                args.baseline_locks)
         if not baseline:
             print(f"{member}: no previous lock", flush=True)
         # Forced repeats use the same ordinary profile without folding a narrowed baseline.
@@ -323,7 +327,7 @@ def run_tests(args, label, command, baseline_options, env, logs):
     return 0 if empty else status
 
 
-def run_pins(args, compiler_scratch, pins=external_pins.PINS):
+def run_pins(args, compiler_scratch, pins=external_pins.PINS, pinset=None):
     """Build and test every pinned external library revision with this compiler.
 
     Each member runs from its pinned commit under frozen resolution: its lock must be
@@ -334,6 +338,10 @@ def run_pins(args, compiler_scratch, pins=external_pins.PINS):
         store = scratch / "pins-packages"
         try:
             members = external_pins.pinned_members(args.compiler, pins)
+            if pinset is not None:
+                members = [member for member in members if member.pinset == pinset]
+                if not members:
+                    raise ValueError(f"no external members in {pinset}")
             located = external_pins.materialize(args.compiler, members, scratch / "pins", store, env, pins)
         except (external_pins.PinError, OSError, subprocess.SubprocessError, ValueError) as problem:
             print(f"pins: {problem}", flush=True)
@@ -349,12 +357,15 @@ def run_pins(args, compiler_scratch, pins=external_pins.PINS):
             if check.returncode:
                 print(f"{member.label}: laws check exit {check.returncode}", flush=True)
                 print(check.stdout, end="", flush=True)
+                (logs / "lock-error.log").write_text(check.stdout or f"laws check exit {check.returncode}\n")
                 status = 1
             command = [str(args.compiler), "test", str(directory), *frozen,
                        "--json", "--test-timeout", "300", "--test-cache", str(args.test_cache),
                        "--store", str(scratch / "pins-builds" / member.label)]
             baseline = ["--laws-baseline", str(directory / "hirsel.laws")]
-            status |= int(run_tests(args, member.label, command, baseline, env, logs) != 0)
+            tested = run_tests(args, member.label, command, baseline, env, logs)
+            (logs / "exit.json").write_text(json.dumps(tested))
+            status |= int(tested != 0)
     return status
 
 
@@ -377,14 +388,16 @@ def sdk_count_row(stdout, error=None):
     return row | ({"reason": error} if error else {"status": "ok"})
 
 
-def run_sdk_counts(compiler, logs, env, compiler_scratch):
+def run_sdk_counts(compiler, logs, env, compiler_scratch, artifacts=None):
     output = logs / "sdk-packed.stdout"
     error = None
     try:
-        targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-                                           *SDK_INPUTS], cwd=ROOT, text=True)
-        artifacts = json.loads(targets)
-        runtime, node, *tarballs = [ROOT / artifacts["root" + target] for target in SDK_INPUTS]
+        if artifacts is None:
+            targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
+                                               *SDK_INPUTS], cwd=ROOT, text=True)
+            outputs = json.loads(targets)
+            artifacts = [ROOT / outputs["root" + target] for target in SDK_INPUTS]
+        runtime, node, *tarballs = artifacts
         with output.open("w") as stdout:
             store = compiler_scratch / "sdk" if compiler_scratch is not None else None
             sdk_package.check(ROOT, compiler, runtime, node, tarballs, packed_stdout=stdout,
@@ -465,14 +478,15 @@ def transfer_count_row(stdout, error=None):
     return row | ({"reason": error} if error else {"status": "ok"})
 
 
-def run_transfer_counts(compiler, logs, env, scratch):
+def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
     output = logs / "transfer.stdout"
     error = None
     try:
-        target = "root//:bench-store-transfer"
-        targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-                                           target], cwd=ROOT, text=True)
-        fixture = ROOT / json.loads(targets)[target]
+        if fixture is None:
+            target = "root//:bench-store-transfer"
+            targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
+                                               target], cwd=ROOT, text=True)
+            fixture = ROOT / json.loads(targets)[target]
         command = [sys.executable, fixture / "producer.py",
                    "--compiler", compiler, "--runtime", fixture / "libhirsel_core_rt.a",
                    "--node", fixture / "node/bin/node", "--typescript", fixture / "typescript.tgz",
@@ -489,18 +503,20 @@ def run_transfer_counts(compiler, logs, env, scratch):
     return transfer_count_row(output.read_text() if output.is_file() else "", error)
 
 
-def collect_s4(compiler, logs, compiler_scratch):
-    logs.mkdir(parents=True)
+def collect_s4(compiler, logs, compiler_scratch, *, sdk=None, transfer=None, report_counts=True):
+    logs.mkdir(parents=True, exist_ok=True)
     with package_environment("transfer", compiler_scratch) as env:
-        transfer = run_transfer_counts(compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]))
+        transfer_row = run_transfer_counts(compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]), transfer)
     with package_environment("sdk", compiler_scratch) as env:
-        sdk = run_sdk_counts(compiler, logs, env, compiler_scratch)
+        sdk_row = run_sdk_counts(compiler, logs, env, compiler_scratch, sdk)
     rows = {
-        "transfer/body": transfer,
-        "sdk/steady/one": sdk,
+        "transfer/body": transfer_row,
+        "sdk/steady/one": sdk_row,
         "durable/retry": run_durable_counts(compiler, logs, compiler_scratch),
     }
-    (logs / "counts.json").write_text(json.dumps(rows, indent=2) + "\n")
+    if report_counts:
+        (logs / "counts.json").write_text(json.dumps(rows, indent=2) + "\n")
+    return rows
 
 
 def main():
@@ -508,6 +524,8 @@ def main():
     parser.add_argument("mode", choices=("check", "seed", "nightly", "s4"))
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--commit")
+    parser.add_argument("--baseline-locks", type=Path,
+                        help="Read the selected baseline's lock files from a dispatched source kit")
     parser.add_argument("--logs", type=Path)
     user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     parser.add_argument("--test-cache", type=Path,
@@ -515,8 +533,10 @@ def main():
     parser.add_argument("--compiler-scratch", type=Path,
                         help="Parent directory for build stores and caches. Law scratch uses "
                              "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
-    parser.add_argument("--packages", nargs="+",
-                        help="For check, only these workspace members or fixture projections")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--packages", nargs="+",
+                           help="Check these workspace members or fixtures, or run these nightly members alone")
+    selection.add_argument("--pinset", help="Run only this nightly external cohort")
     parser.add_argument("--jobs", type=int, default=CHECK_JOBS,
                         help=f"For check, how many packages run at once (default {CHECK_JOBS})")
     parser.add_argument("--progress", type=Path,
@@ -524,8 +544,14 @@ def main():
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
         parser.error("--logs is required for seed, nightly and s4")
-    if args.mode != "check" and (args.packages is not None or args.progress is not None):
-        parser.error("--packages and --progress require check")
+    if args.baseline_locks is not None and (args.mode != "nightly" or args.commit is None):
+        parser.error("--baseline-locks requires a nightly --commit")
+    if args.packages is not None and args.mode not in ("check", "nightly"):
+        parser.error("--packages requires check or nightly")
+    if args.pinset is not None and args.mode != "nightly":
+        parser.error("--pinset requires nightly")
+    if args.progress is not None and args.mode != "check":
+        parser.error("--progress requires check")
     if args.jobs < 1:
         parser.error("--jobs takes a positive count")
     args.compiler = args.compiler.absolute()
@@ -533,7 +559,12 @@ def main():
     if args.logs is not None:
         args.logs = args.logs.absolute()
     commit = None
-    if args.commit:
+    if args.baseline_locks is not None:
+        if re.fullmatch(r"[0-9a-f]{40}", args.commit) is None or not args.baseline_locks.is_dir():
+            parser.error("a dispatched baseline needs a full commit SHA and a lock directory")
+        args.baseline_locks = args.baseline_locks.resolve()
+        commit = args.commit
+    elif args.commit:
         commit = subprocess.check_output(
             ["git", "rev-parse", "--verify", f"{args.commit}^{{commit}}"], cwd=ROOT, text=True,
         ).strip()
@@ -545,7 +576,12 @@ def main():
         if args.mode == "s4":
             collect_s4(args.compiler, args.logs, compiler_scratch)
             return 0
+        if args.pinset is not None:
+            return run_pins(args, compiler_scratch, pinset=args.pinset)
         selected = lock_packages() if args.mode == "check" else members(args.compiler)
+        # The moved law's prior row depends on the full manifest, even when this
+        # invocation owns only one shard of the current selection.
+        replay_row = moved_replay_row(commit, selected, args.baseline_locks) if args.mode == "nightly" else None
         if args.packages is not None:
             requested = set(args.packages)
             unknown = sorted(requested.difference(selected))
@@ -556,11 +592,10 @@ def main():
             print(f"laws check: {len(selected)} package(s), {min(args.jobs, len(selected))} at once",
                   flush=True)
             return check_packages(args, selected, compiler_scratch)
-        replay_row = moved_replay_row(commit, selected) if args.mode == "nightly" else None
         for member in selected:
             with package_environment(member, compiler_scratch) as env:
                 status |= int(run_package(args, member, env, commit, compiler_scratch, replay_row) != 0)
-        if args.mode == "nightly":
+        if args.mode == "nightly" and args.packages is None:
             status |= run_pins(args, compiler_scratch)
     return status
 

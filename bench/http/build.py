@@ -25,6 +25,11 @@ def run(command, *, cwd=ROOT, capture=False, extra_env=None):
 
 
 def buck(profile, targets):
+    if profile == "release" and "HIRSEL_PERF_ARTIFACTS" in os.environ:
+        sys.path.insert(0, str(ROOT / "core/tools"))
+        from measurement_artifacts import dispatched_outputs
+
+        return {label.removeprefix("root"): Path(path) for label, path in dispatched_outputs(targets).items()}
     output = run([ROOT / ".buck2/bin/buck2", "build",
                   "--target-platforms", f"//tools/buck2:{profile}", "--show-output", *targets],
                  capture=True)

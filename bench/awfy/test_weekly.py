@@ -6,14 +6,66 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from uuid import uuid4
 
 import comparison_units
 import receipt
 import weekly_board
 from bench.units.contract import VERSION
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from perf_board import wire
+from perf_board.catalog import Catalog
+from perf_board.remaining_jobs import weekly_changes
+from perf_board.store import Store
+
 
 class WeeklyBoard(unittest.TestCase):
+    def test_weekly_change_point_uses_distinct_compatible_acquisitions(self):
+        host = {"class": "weekly-host", "id": "host-1", "cpu_model": "fixture", "core_kind": "P",
+                "cpus": {"measurement": [16]}, "kernel": "fixture", "environment": "e" * 64}
+        catalog = Catalog({"hosts": {"weekly-host": host}, "suites": {
+            "weekly-http": {"owner": "verification", "shards": {"main": {
+                "kind": "perf", "hosts": ["weekly-host"], "rows": {"knee": {
+                    "contract": "b" * 64, "engines": {"hirsel": {"harness": None}}, "rounds": 1,
+                    "metrics": {"value": {"unit": "requests/s", "direction": "rate",
+                                          "aggregation": "single", "integer": True, "zero": False}},
+                }},
+            }}},
+        }})
+        fixture = [
+            (10, "fixture-0", "c"), (10, "fixture-1", "c"), (10, "fixture-2", "c"),
+            (10, "fixture-3", "c"), (10, "fixture-4", "c"), (14, "fixture-5", "c"),
+            (99, "unmatched", "d"), (15, "fixture-6", "c"), (16, "fixture-7", "c"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            for generation, (value, cohort, pin) in enumerate(fixture, 1):
+                sha = f"{generation:040x}"
+                timestamp = f"2026-10-{generation:02d}T00:00:00Z"
+                attempt = str(uuid4())
+                store.register_ticket(catalog, attempt, "weekly-http", "main", sha, "weekly-host", generation,
+                                      f"week-{generation}", cohort=cohort,
+                                      ancestors=[f"{index:040x}" for index in range(1, generation)])
+                store.claim(catalog, "verification", "weekly-http", "main", sha, attempt_id=attempt)
+                common = dict(schema=wire.SCHEMA, attempt_id=attempt, commit=sha, suite="weekly-http",
+                              shard="main", catalog_revision=catalog.revision)
+                probe = dict(common, kind="sample", event_id=str(uuid4()), row="knee", engine="hirsel",
+                             contract="b" * 64, cohort=cohort, host=host, pins={"harness": pin * 64},
+                             started_at=timestamp, measured_at=timestamp, rounds=1, failures=0,
+                             status="ok", evidence="weekly/knee.json",
+                             metrics={"value": {"unit": "requests/s", "value": value}})
+                payload = wire.canonical(probe)
+                store.submit("verification", payload)
+                store.submit("verification", payload)
+                store.submit("verification", wire.canonical(dict(
+                    common, kind="finish", event_id=str(uuid4()), finished_at=timestamp,
+                    disposition="ok", sample_event_ids=[probe["event_id"]])))
+            with store.snapshot() as db:
+                self.assertEqual(weekly_changes(db, attempt), [
+                    dict(row="knee", engine="hirsel", metric="value", direction=1, before=10, after=15),
+                ])
+
     def test_plan_and_window(self):
         plan = subprocess.check_output(
             [sys.executable, Path(weekly_board.__file__), "--plan"], text=True)

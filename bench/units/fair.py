@@ -85,14 +85,19 @@ def toolchain(cache):
         if all(Path(artifacts[name]).is_file() for name in ("compiler", "runtime")):
             release_tools(artifacts)
             return artifacts
-    build_command([sys.executable, "tools/buck2/prepare.py"], local=True)
-    result = build_command(
-        [".buck2/bin/buck2", "build", "--remote-only", "-j4", "--target-platforms",
-         "//tools/buck2:release", "//:hirsel-cli-bin-hirsel",
-         "//:hirsel-core-rt-archives", "--show-json-output"],
-        stdout=subprocess.PIPE,
-    )
-    outputs = json.loads(result.stdout)
+    targets = ("//:hirsel-cli-bin-hirsel", "//:hirsel-core-rt-archives")
+    sys.path.insert(0, str(ROOT / "core/tools"))
+    from measurement_artifacts import dispatched_outputs
+
+    outputs = dispatched_outputs(targets)
+    if outputs is None:
+        build_command([sys.executable, "tools/buck2/prepare.py"], local=True)
+        result = build_command(
+            [".buck2/bin/buck2", "build", "--remote-only", "-j4", "--target-platforms",
+             "//tools/buck2:release", *targets, "--show-json-output"],
+            stdout=subprocess.PIPE,
+        )
+        outputs = json.loads(result.stdout)
     compiler = ROOT / outputs["root//:hirsel-cli-bin-hirsel"]
     runtime = ROOT / outputs["root//:hirsel-core-rt-archives"] / "x86_64-unknown-linux-gnu/libhirsel_core_rt.a"
     result = build_command(

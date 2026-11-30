@@ -30,6 +30,7 @@ from measurement_artifacts import (
     COMPILER_TARGET,
     PLATFORM,
     RUNTIME_TARGET,
+    dispatched_outputs,
     phase_allocations,
 )
 from omap_bench import counter_command
@@ -73,7 +74,7 @@ def phase_linker(cc, out, flavor):
 
 def build(out):
     targets = [COMPILER_TARGET, "//:core-driver-runtime-pic", RUNTIME_TARGET, ALLOCATION_RUNTIME_TARGET]
-    paths = json.loads(subprocess.check_output([
+    paths = dispatched_outputs(targets) or json.loads(subprocess.check_output([
         ROOT / ".buck2/bin/buck2", "build", "-j4", "--target-platforms",
         "//tools/buck2:release", "--show-json-output", *targets,
     ], cwd=ROOT))
