@@ -13,9 +13,15 @@ use hirsel_mod::{Class, Entry, Fixup, Header, Image, Import, Kind, NO_DESCRIPTOR
 use object::elf;
 use object::{
     Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget, SectionFlags,
-    SectionIndex, SymbolIndex, SymbolSection,
+    SymbolIndex, SymbolSection,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+mod member;
+pub use member::LinkMember;
+use member::Section;
+mod layout;
+pub use layout::Layout;
 
 #[cfg(test)]
 mod tests;
@@ -64,8 +70,7 @@ enum Target {
 }
 
 struct Link<'a> {
-    arch: Arch,
-    objects: Vec<object::File<'a>>,
+    objects: &'a [Arc<LinkMember>],
     /// The definition every global name resolves to.
     globals: BTreeMap<&'a [u8], (usize, SymbolIndex)>,
     bands: BTreeMap<Part, Band>,
@@ -151,15 +156,11 @@ fn use_of(arch: Arch, r_type: u32) -> Result<Use, String> {
 }
 
 impl<'a> Link<'a> {
-    fn band(
-        &self,
-        object: usize,
-        section: &object::Section<'a, '_>,
-    ) -> Result<Option<Band>, String> {
-        let SectionFlags::Elf { sh_flags, .. } = section.flags() else {
+    fn band(&self, object: usize, section: &Section) -> Result<Option<Band>, String> {
+        let SectionFlags::Elf { sh_flags, .. } = section.flags else {
             return refuse("an object that is not ELF");
         };
-        let name = section.name().map_err(|e| e.to_string())?;
+        let name = &section.name;
         if !sh_flags.contains(elf::SHF_ALLOC) || name.starts_with(".eh_frame") {
             return Ok(None);
         }
@@ -185,16 +186,14 @@ impl<'a> Link<'a> {
     /// What `symbol` of `object` names, with `addend` applied to a place.
     fn resolve(&self, object: usize, symbol: SymbolIndex, addend: i64) -> Result<Target, String> {
         let file = &self.objects[object];
-        let mut found = file.symbol_by_index(symbol).map_err(|e| e.to_string())?;
+        let mut found = file.symbol(symbol)?;
         let mut home = object;
-        if found.is_global() || found.is_undefined() {
-            let name = found.name_bytes().map_err(|e| e.to_string())?;
+        if found.global || found.undefined {
+            let name = &*found.name;
             match self.globals.get(name) {
                 Some(&(other, index)) => {
                     home = other;
-                    found = self.objects[other]
-                        .symbol_by_index(index)
-                        .map_err(|e| e.to_string())?;
+                    found = self.objects[other].symbol(index)?;
                 }
                 None => {
                     let name = String::from_utf8_lossy(name);
@@ -212,12 +211,12 @@ impl<'a> Link<'a> {
                 }
             }
         }
-        match found.section() {
-            SymbolSection::Absolute => Ok(Target::Absolute(
-                found.address().wrapping_add_signed(addend),
-            )),
+        match found.home {
+            SymbolSection::Absolute => {
+                Ok(Target::Absolute(found.address.wrapping_add_signed(addend)))
+            }
             SymbolSection::Section(section) => {
-                let offset = found.address().checked_add_signed(addend);
+                let offset = found.address.checked_add_signed(addend);
                 match offset {
                     Some(offset) => Ok(Target::Place((home, section.0), offset)),
                     None => refuse("a relocation before its section"),
@@ -225,18 +224,6 @@ impl<'a> Link<'a> {
             }
             other => refuse(format_args!("a symbol in {other:?}")),
         }
-    }
-
-    /// Whether the x86-64 pointer load at `site` of `data` is a `mov` that can take
-    /// its target's address instead (`mov r64, [rip + d]` to `lea r64, [rip + d]`).
-    fn takes_address(&self, data: &[u8], site: u64, target: Target) -> bool {
-        let x86 = match self.arch {
-            Arch::X86_64 => true,
-            Arch::Aarch64 => false,
-        };
-        x86 && matches!(target, Target::Place(..))
-            && site >= 2
-            && data.get(site as usize - 2) == Some(&0x8b)
     }
 
     fn place(&self, target: Target) -> Result<(Band, u64), String> {
@@ -277,20 +264,8 @@ fn offset32(value: u64, what: &str) -> Result<u32, String> {
 /// Decode the original executable section. ELF function symbols can omit private
 /// helpers. Restart at known function boundaries so padding before a symbol
 /// cannot change the decoding of that function.
-fn x86_rip_fields(file: &object::File, section: SectionIndex) -> Result<BTreeMap<u64, u8>, String> {
+fn x86_rip_fields(code: &[u8], boundaries: BTreeSet<usize>) -> BTreeMap<u64, u8> {
     use iced_x86::{Decoder, DecoderOptions, Register};
-
-    let section = file.section_by_index(section).map_err(|e| e.to_string())?;
-    let code = section.data().map_err(|e| e.to_string())?;
-    let boundaries: BTreeSet<_> = file
-        .symbols()
-        .filter(|s| {
-            s.section_index() == Some(section.index()) && s.kind() == object::SymbolKind::Text
-        })
-        .flat_map(|s| [s.address(), s.address().saturating_add(s.size())])
-        .filter(|&offset| offset < code.len() as u64)
-        .map(|offset| offset as usize)
-        .collect();
     let mut fields = BTreeMap::new();
     let mut start = 0;
     for end in boundaries.iter().copied().chain([code.len()]) {
@@ -311,7 +286,7 @@ fn x86_rip_fields(file: &object::File, section: SectionIndex) -> Result<BTreeMap
         }
         start = end;
     }
-    Ok(fields)
+    fields
 }
 
 /// A closed fixup names a data byte or the one-past address. Use wide
@@ -340,48 +315,61 @@ pub fn link(
     sites: Vec<u8>,
     binding: Option<Binding>,
 ) -> Result<Image, String> {
+    let objects = objects
+        .iter()
+        .map(|bytes| LinkMember::read(bytes).map(Arc::new))
+        .collect::<Result<Vec<_>, _>>()?;
+    link_members(header, &objects, roots, sites, binding, None)
+}
+
+/// Link predecoded members. A retained layout supplies unmodified section ranges
+/// after an edit. The recipe root and all exported descriptors come from this call.
+pub fn link_members(
+    header: Header,
+    objects: &[Arc<LinkMember>],
+    roots: &[Root<'_>],
+    sites: Vec<u8>,
+    binding: Option<Binding>,
+    layout: Option<&mut Layout>,
+) -> Result<Image, String> {
     let arch = header.target.arch();
     let mut link = Link {
-        arch,
-        objects: Vec::with_capacity(objects.len()),
+        objects,
         globals: BTreeMap::new(),
         bands: BTreeMap::new(),
         starts: BTreeMap::new(),
         rows: BTreeMap::new(),
         pointers: BTreeMap::new(),
     };
-    for bytes in objects {
-        let file = object::File::parse(*bytes).map_err(|e| e.to_string())?;
-        let matches = match arch {
-            Arch::X86_64 => file.architecture() == object::Architecture::X86_64,
-            Arch::Aarch64 => file.architecture() == object::Architecture::Aarch64,
+    for member in objects {
+        let expected = match arch {
+            Arch::X86_64 => object::Architecture::X86_64,
+            Arch::Aarch64 => object::Architecture::Aarch64,
         };
-        if file.format() != object::BinaryFormat::Elf || !matches {
+        if member.arch != expected {
             return refuse(format_args!(
-                "a {:?} {:?} object for {}",
-                file.format(),
-                file.architecture(),
+                "a {:?} object for {}",
+                member.arch,
                 header.target.triple()
             ));
         }
-        link.objects.push(file);
     }
     // A strong definition replaces a weak one; among weak ones the first holds.
     let mut strong = BTreeSet::new();
     for (i, file) in link.objects.iter().enumerate() {
-        for symbol in file.symbols() {
-            if !symbol.is_global() || symbol.is_undefined() {
+        for (&index, symbol) in &file.symbols {
+            if !symbol.global || symbol.undefined {
                 continue;
             }
-            let name = symbol.name_bytes().map_err(|e| e.to_string())?;
-            if !symbol.is_weak() && !strong.insert(name) {
+            let name = &*symbol.name;
+            if !symbol.weak && !strong.insert(name) {
                 return refuse(format_args!(
                     "{} is defined twice",
                     String::from_utf8_lossy(name)
                 ));
             }
-            if !symbol.is_weak() || !link.globals.contains_key(name) {
-                link.globals.insert(name, (i, symbol.index()));
+            if !symbol.weak || !link.globals.contains_key(name) {
+                link.globals.insert(name, (i, SymbolIndex(index)));
             }
         }
     }
@@ -418,23 +406,18 @@ pub fn link(
         if link.bands.contains_key(&part) {
             continue;
         }
-        let section = link.objects[part.0]
-            .section_by_index(SectionIndex(part.1))
-            .map_err(|e| e.to_string())?;
-        let Some(band) = link.band(part.0, &section)? else {
-            return refuse(format_args!(
-                "a reference into section {}",
-                section.name().unwrap_or("?")
-            ));
+        let section = link.objects[part.0].section(part.1)?;
+        let Some(band) = link.band(part.0, section)? else {
+            return refuse(format_args!("a reference into section {}", section.name));
         };
         link.bands.insert(part, band);
-        let data = section.data().map_err(|e| e.to_string())?;
-        for (site, relocation) in section.relocations() {
-            let RelocationTarget::Symbol(symbol) = relocation.target() else {
+        for relocation in &section.relocations {
+            let site = relocation.site;
+            let RelocationTarget::Symbol(symbol) = relocation.target else {
                 return refuse("a relocation without a symbol");
             };
-            let kind = use_of(arch, elf_type(relocation.flags())?)?;
-            let addend = relocation.addend();
+            let kind = use_of(arch, elf_type(relocation.flags)?)?;
+            let addend = relocation.addend;
             // Only an address word's addend is part of its target; a branch's and a
             // pointer load's also measure from the instruction.
             let word = matches!(kind, Use::Word | Use::Distance);
@@ -442,6 +425,8 @@ pub fn link(
             if let Target::Place(to, _) = target {
                 pending.push(to);
             }
+            let takes_address =
+                arch == Arch::X86_64 && relocation.rip_load && matches!(target, Target::Place(..));
             match (kind, band, target) {
                 (Use::Word, Band::Data, Target::Place(..) | Target::Absolute(_)) => {}
                 (Use::Distance, Band::Data, Target::Place(..)) => {}
@@ -454,19 +439,19 @@ pub fn link(
                     link.rows.insert(row, 0);
                 }
                 (Use::Pointer | Use::PointerLow, Band::Text, _) => {
-                    if !link.takes_address(data, site, target) {
+                    if !takes_address {
                         link.pointers.insert(target, 0);
                     }
                 }
                 _ => {
                     return refuse(format_args!(
                         "relocation type {} ({kind:?} in {band:?} -> {target:?}) at {site:#x} of {}",
-                        elf_type(relocation.flags())?,
-                        section.name().unwrap_or("?")
+                        elf_type(relocation.flags)?,
+                        section.name
                     ));
                 }
             }
-            uses.push((part, site, kind, target, addend));
+            uses.push((part, site, kind, target, addend, takes_address));
         }
     }
     for (i, slot) in link.rows.values_mut().enumerate() {
@@ -482,29 +467,33 @@ pub fn link(
     let slots = 8 * link.rows.len() as u64;
     let (mut text_align, mut data_align) = (64u64, 64u64);
     let mut spans = BTreeMap::new();
+    let mut ranges = layout.as_ref().map(|_| BTreeMap::new());
     for (&part, &band) in &link.bands {
         let file = &link.objects[part.0];
-        let section = file
-            .section_by_index(SectionIndex(part.1))
-            .map_err(|e| e.to_string())?;
-        let align = section.align().max(1);
-        let bytes = section.data().map_err(|e| e.to_string())?;
+        let section = file.section(part.1)?;
+        let align = section.align.max(1);
         match band {
             Band::Text => {
                 text_align = text_align.max(align);
                 let start = text.len().next_multiple_of(align as usize);
                 trap(arch, &mut text, start);
-                text.extend_from_slice(bytes);
+                layout::append(
+                    layout.as_deref(),
+                    ranges.as_mut(),
+                    &mut text,
+                    band,
+                    file,
+                    part.1,
+                    section,
+                )?;
                 link.starts.insert(part, start as u64);
-                for symbol in file.symbols() {
-                    if symbol.section_index() == Some(SectionIndex(part.1))
-                        && symbol.kind() == object::SymbolKind::Text
-                        && symbol.size() != 0
-                    {
-                        let name = symbol.name().map_err(|e| e.to_string())?;
+                for function in &section.functions {
+                    if function.size != 0 {
+                        let name = std::str::from_utf8(&file.symbol(function.name)?.name)
+                            .map_err(|e| e.to_string())?;
                         spans
-                            .entry(start as u64 + symbol.address())
-                            .or_insert((symbol.size(), name));
+                            .entry(start as u64 + function.address)
+                            .or_insert((function.size, name));
                     }
                 }
             }
@@ -512,16 +501,21 @@ pub fn link(
                 data_align = data_align.max(align);
                 let start = (slots as usize + data.len()).next_multiple_of(align as usize);
                 data.resize(start - slots as usize, 0);
-                if bytes.is_empty() {
-                    data.resize(data.len() + section.size() as usize, 0);
-                } else {
-                    data.extend_from_slice(bytes);
-                }
+                layout::append(
+                    layout.as_deref(),
+                    ranges.as_mut(),
+                    &mut data,
+                    band,
+                    file,
+                    part.1,
+                    section,
+                )?;
                 link.starts.insert(part, start as u64);
             }
         }
     }
 
+    let next_layout = ranges.map(|ranges| Layout::new(objects, ranges, &text, &data));
     let mut text_fixups = Vec::new();
     let mut data_fixups = Vec::new();
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
@@ -583,8 +577,7 @@ pub fn link(
             }
         }
     }
-    let mut rip_fields = BTreeMap::new();
-    for (part, site, kind, target, addend) in uses {
+    for (part, site, kind, target, addend, takes_address) in uses {
         let band = link.bands[&part];
         let at = link.starts[&part] + site;
         let field = match band {
@@ -652,12 +645,7 @@ pub fn link(
                     (Band::Data, Arch::X86_64) => {
                         // x86-64 PIC `R_X86_64_PC32` addressing local data (`[rip + disp32]`).
                         // `S + A - P = (D + offset + addend + bias) - (T + at + bias)`.
-                        let fields = match rip_fields.entry(part) {
-                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                            std::collections::btree_map::Entry::Vacant(e) => e.insert(
-                                x86_rip_fields(&link.objects[part.0], SectionIndex(part.1))?,
-                            ),
-                        };
+                        let fields = link.objects[part.0].section(part.1)?.rip_fields()?;
                         let bias = *fields
                             .get(&site)
                             .ok_or("PC32 is not a RIP-relative displacement")?;
@@ -705,11 +693,7 @@ pub fn link(
                     Ok(0) if !x86 => 0,
                     _ => return refuse("a pointer load's addend"),
                 };
-                let original = link.objects[part.0]
-                    .section_by_index(SectionIndex(part.1))
-                    .and_then(|s| s.data())
-                    .map_err(|e| e.to_string())?;
-                if link.takes_address(original, site, target) {
+                if takes_address {
                     let (to, offset) = link.place(target)?;
                     text[field - 2] = 0x8d;
                     match to {
@@ -851,6 +835,9 @@ pub fn link(
             align: binding.table.1,
         };
         image.append_bindings(&mut rows, table)?;
+    }
+    if let (Some(layout), Some(next)) = (layout, next_layout) {
+        *layout = next;
     }
     Ok(image)
 }

@@ -505,3 +505,57 @@ fn pc32_text_accepts_both_signed_limits_and_refuses_overflow() {
         assert_eq!(branch(addend).unwrap_err(), "a branch farther than 2 GiB");
     }
 }
+
+/// Moving a caller also moves its callee. Its old displacements cannot be
+/// copied, even when the callee's ELF member is unchanged.
+#[test]
+fn edited_member_relocates_against_retained_sections() {
+    let caller = |padding: usize| {
+        let mut obj = x86();
+        let mut bytes = vec![0x90; padding];
+        bytes.extend_from_slice(&[0xe8, 0, 0, 0, 0, 0xc3]);
+        let code = section(&mut obj, ".text.caller", SectionKind::Text, &bytes, 16);
+        symbol(&mut obj, ENTRY, Some((code, bytes.len() as u64)), true);
+        let target = symbol(&mut obj, "callee", None, true);
+        relocate(
+            &mut obj,
+            code,
+            padding as u64 + 1,
+            target,
+            elf::R_X86_64_PLT32,
+            -4,
+        );
+        obj.write().unwrap()
+    };
+    let mut obj = x86();
+    let code = section(
+        &mut obj,
+        ".text.callee",
+        SectionKind::Text,
+        &[0xe8, 0, 0, 0, 0, 0xc3],
+        16,
+    );
+    symbol(&mut obj, "callee", Some((code, 6)), true);
+    let target = symbol(&mut obj, ENTRY, None, true);
+    relocate(&mut obj, code, 1, target, elf::R_X86_64_PLT32, -4);
+    let raw = obj.write().unwrap();
+    let retained = Arc::new(LinkMember::read(&raw).unwrap());
+    let mut layout = Layout::default();
+    for (generation, padding) in [0, 27, 2, 89, 36, 15, 61, 0].into_iter().enumerate() {
+        let edit = caller(padding);
+        let mut h = header();
+        h.coreir = ContentHash([generation as u8; 32]);
+        let clean = link(h, &[&edit, &raw], &root(), vec![], None).unwrap();
+        let changed = Arc::new(LinkMember::read(&edit).unwrap());
+        let actual = link_members(
+            h,
+            &[changed, retained.clone()],
+            &root(),
+            vec![],
+            None,
+            Some(&mut layout),
+        )
+        .unwrap();
+        assert_eq!(clean.encode(), actual.encode(), "generation {generation}");
+    }
+}
