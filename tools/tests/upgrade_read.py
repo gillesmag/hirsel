@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Public read-path laws with an isolated, counted TLS release fixture."""
 from contextlib import contextmanager
-from hashlib import file_digest, sha256
+from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -17,7 +17,6 @@ sys.dont_write_bytecode = True
 
 ORIGIN = "hirsel.ai:443"
 ASSETS = "github.com:443"
-CATALOG = "/releases/v2/"
 INSTALL_ID = "a" * 32
 CHECKSUM = "b" * 64
 
@@ -211,7 +210,7 @@ def make_install(driver, prefix, current, target):
                    archive_sha256=CHECKSUM, prefix=str(prefix),
                    path=dict(policy="no-modify", status="skipped"))
     write_json(tree / "install-receipt.json", receipt)
-    return tree, receipt
+    return tree
 
 
 def snapshot(prefix):
@@ -242,27 +241,7 @@ def parse_response(output, code, error=None, command="upgrade"):
     return envelope
 
 
-def signed_origin_laws(run, proxy, driver, prefix, current):
-    """An old-layout compiler upgrades only on the signed catalog's answer.
-
-    Bug: a compiler that still trusted the unsigned channels.json or SHA256SUMS
-    would move a prefix on bytes the release root never signed, and a refusal
-    after the owner record was claimed would leave it half moved.
-    """
-    before = snapshot(prefix)
-    keys = (ORIGIN, CATALOG + "keys.json")
-    unsigned = json.dumps(dict(v=1, stable=None, latest=dict(tag="v9.9.9", sums_sha256="c" * 64))).encode()
-    for mode in ((), ("--check",), ("--dry-run",)):
-        for answer, code, error in ((dict(status=503), 75, "Unavailable"),
-                                    (dict(body=unsigned), 1, "IntegrityFailure")):
-            proxy.response(*keys, **answer)
-            response = parse_response(run(driver, "upgrade", *mode, "--version", current, "--json"), code, error)
-            assert "proxy-secret" not in str(response), response
-            proxy.take_requests([keys])
-            assert snapshot(prefix) == before, mode
-
-
-def ownership_laws(run, driver, root, source, target, current, prefix, tree, receipt):
+def ownership_laws(run, driver, root, source, target, current, prefix, tree):
     def observed(executable, method, **env):
         result = parse_response(run(executable, "version", "--json", **env), 0, command="version")["result"]
         assert result["install_method"] == method, result
@@ -275,17 +254,6 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree, rec
         assert response["contract"] == "read"
         return response
 
-    registered = observed(driver, "standalone")
-    assert registered == dict(version=current, commit="1" * 40, compiler=source,
-                              toolchain_sha256=CHECKSUM, target=target, install_prefix=str(prefix),
-                              install_method="standalone", receipt=str(tree / "install-receipt.json"))
-    human = run(driver, "version")
-    assert human.returncode == 0 and not human.stderr
-    assert human.stdout.decode() == (
-        f"hirsel {current}\ncommit {'1' * 40}\ncompiler {source}\n"
-        f"toolchain sha256 {CHECKSUM}\ntarget {target}\nprefix {prefix}\n"
-        f"install standalone\nreceipt {tree / 'install-receipt.json'}\n"
-    )
     legacy = run(driver, "--version")
     assert legacy.returncode == 0 and not legacy.stderr
     assert legacy.stdout.decode() == (
@@ -300,54 +268,26 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree, rec
     existing = json.loads(env.stdout)
     assert existing["installed_root"] == str(tree) and "toolchain_sha256" not in existing
 
-    for field, value in [("prefix", str(root / "somewhere else")),
-                         ("install_id", "1" * 32), ("target", "unsupported")]:
-        write_json(tree / "install-receipt.json", {**receipt, field: value})
+    # A compiler in a prefix of the installers from before the launcher, with
+    # or without their records, reports the prefix and refuses to upgrade it.
+    # Bug: `hirsel upgrade` there moved or half-moved files no launcher record
+    # accounts for, or refused without the command that installs a launcher.
+    beside = "'" + f"{prefix}-hirsel".replace("'", "'\\''") + "'"
+    for records in (True, False):
+        if not records:
+            shutil.rmtree(prefix / ".install")
+            (tree / "install-receipt.json").unlink()
+        before = snapshot(prefix)
         result = observed(driver, "unknown")
-        assert result["receipt"] is None and result["toolchain_sha256"] is None
-        refused(driver, 1, "UnownedPrefix")
-    (tree / "install-receipt.json").write_text("{")
-    observed(driver, "unknown")
-    refused(driver, 1, "UnownedPrefix")
-    write_json(tree / "install-receipt.json", receipt)
-
-    public = prefix / "current"
-    active = prefix / "versions/0.0.1"
-    active.mkdir()
-    link_binary(driver, active / "hirsel")
-    write_json(active / "install-receipt.json", dict(receipt, version="0.0.1"))
-    public.unlink()
-    public.symlink_to("versions/0.0.1")
-    assert observed(tree / "hirsel", "standalone")["receipt"] == str(tree / "install-receipt.json")
-    refused(tree / "hirsel", 2, "StaleInstall",
-            "'" + str(driver).replace("'", "'\\''") + "' upgrade")
-    public.unlink()
-    public.symlink_to(f"versions/{current}")
-
-    alias = prefix / "bin/hirsel"
-    alias.unlink()
-    alias.symlink_to(tree / "hirsel")
-    refused(tree / "hirsel", 1, "UnownedPrefix")
-    alias.unlink()
-    alias.symlink_to("../current/hirsel")
-
-    (prefix / "unrelated-file").write_text("owned by the user")
-
-    legacy_prefix = root / "legacy prefix"
-    legacy_tree, _ = make_install(driver, legacy_prefix, current, target)
-    shutil.rmtree(legacy_prefix / ".install")
-    (legacy_tree / "install-receipt.json").unlink()
-    legacy_bin = legacy_prefix / "bin/hirsel"
-    # A prefix without installer records cannot move onto the launcher layout.
-    # Bug: adopting it would let the launcher own files no record accounts for.
-    before = snapshot(legacy_prefix)
-    observed(legacy_bin, "unknown")
-    for mode in ((), ("--check",), ("--dry-run",)):
-        response = parse_response(run(legacy_bin, "upgrade", *mode, "--json"), 1, "UnownedPrefix")
-        assert response["next"] == [
-            f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR='{legacy_prefix}-hirsel' sh"
-        ], response
-    assert snapshot(legacy_prefix) == before
+        assert (result["install_prefix"], result["receipt"], result["toolchain_sha256"]) \
+            == (str(prefix), None, None), result
+        for mode in ((), ("--check",), ("--dry-run",)):
+            response = parse_response(run(driver, "upgrade", *mode, "--json"), 1, "UnownedPrefix")
+            assert "from before the launcher" in response["error"]["detail"], response
+            assert response["next"] == [
+                f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR={beside} sh"
+            ], response
+        assert snapshot(prefix) == before
 
     loose = root / "copied-hirsel"
     link_binary(driver, loose)
@@ -356,7 +296,7 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree, rec
 
     keg = root / "custom brew/Cellar/hirsel-tools/1.2.3_1"
     keg.mkdir(parents=True)
-    brew_tree, _ = make_install(driver, keg / "toolchain", current, target)
+    brew_tree = make_install(driver, keg / "toolchain", current, target)
     brew = brew_tree / "hirsel"
     write_json(keg / "INSTALL_RECEIPT.json", dict(source=dict(
         path="/custom/tap/Formula/hirsel-tools.rb", tap="fixture/tools",
@@ -381,7 +321,7 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree, rec
     observed(loose, "unknown", **env)
     assert not log.exists()
     refused(loose, 1, "UnownedPrefix", **env, SYNC_PACKAGE="yes")
-    observed(tree / "hirsel", "standalone", **env)
+    observed(tree / "hirsel", "unknown", **env)
     assert not log.exists(), "a non-pacman installation started pacman"
 
 
@@ -439,12 +379,11 @@ def main():
             initial = parse_response(run(source, "version", "--json"), 0, command="version")["result"]
             current, target = initial["version"], initial["target"]
             prefix = root / "quoted ' prefix"
-            tree, receipt = make_install(source, prefix, current, target)
+            tree = make_install(source, prefix, current, target)
             driver = prefix / "bin/hirsel"
             zero_network_laws(run, proxy, driver, source)
-            ownership_laws(run, driver, root, initial["compiler"], target, current, prefix, tree, receipt)
+            ownership_laws(run, driver, root, initial["compiler"], target, current, prefix, tree)
             proxy.take_requests([])
-            signed_origin_laws(run, proxy, driver, prefix, current)
     print("upgrade read laws passed")
 
 

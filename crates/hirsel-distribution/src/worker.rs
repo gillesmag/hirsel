@@ -170,23 +170,13 @@ fn install(options: Options, authority: &Authority<'_>) -> Result<i32> {
     )?;
     let selected = done.selected.version();
     let shown = display_path(&done.prefix);
-    let was = done.moved_from.as_ref().map(|tag| tag.version());
-    match (done.status, was) {
-        (Status::Current | Status::Ahead, _) => println!("Hirsel {selected} is up to date."),
-        (Status::Planned, None) => println!("Would install Hirsel {selected} in {shown}."),
-        (Status::Planned, Some(was)) => {
-            println!("Would move {shown} onto the launcher with Hirsel {selected} (was {was}).");
-        }
-        (Status::Available, None) if options.check => {
+    match done.status {
+        Status::Current | Status::Ahead => println!("Hirsel {selected} is up to date."),
+        Status::Planned => println!("Would install Hirsel {selected} in {shown}."),
+        Status::Available if options.check => {
             println!("Hirsel {selected} is available to install.");
         }
-        (Status::Available, Some(was)) if options.check => {
-            println!("Hirsel {was} in {shown} can move onto the launcher with {selected}.");
-        }
-        (Status::Available, None) => println!("Installed Hirsel {selected} in {shown}."),
-        (Status::Available, Some(was)) => {
-            println!("Moved {shown} onto the launcher with Hirsel {selected} (was {was}).");
-        }
+        Status::Available => println!("Installed Hirsel {selected} in {shown}."),
     }
     if done.status == Status::Planned {
         println!("asset {}", done.asset);

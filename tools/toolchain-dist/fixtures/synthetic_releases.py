@@ -10,7 +10,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import subprocess
 import tarfile
 
 VERSIONS = ("1.0.0", "1.1.0-rc.10")
@@ -128,25 +127,6 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
     sums = "".join(rows).encode()
     (directory / "SHA256SUMS").write_bytes(sums)
     return sums
-
-
-def write_v0_tree(prefix, release, version, target, *, umask=0o022):
-    """Create the original installer's on-disk layout from the original tar bytes."""
-    tree = prefix / "versions" / version
-    tree.mkdir(parents=True)
-    archive = release / f"hirsel-v{version}-{target}.tar.gz"
-    subprocess.run(["tar", "-xzf", str(archive), "-C", str(tree)], check=True, umask=umask)
-    (prefix / "bin").mkdir()
-    (prefix / "bin/hirsel").symlink_to("../current/hirsel")
-    (prefix / "current").symlink_to(f"versions/{version}")
-    bin_path = "'" + str(prefix / "bin").replace("'", "'\\''") + "'"
-    (prefix / "env").write_text(
-        'case ":${PATH:-}:" in\n'
-        f"    *:{bin_path}:*) ;;\n"
-        f'    *) export PATH={bin_path}${{PATH:+":$PATH"}} ;;\n'
-        "esac\n"
-    )
-    return tree
 
 
 def main():

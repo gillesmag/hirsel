@@ -250,9 +250,10 @@ exit 2 with `Invalid`. Transient transport and filesystem failures exit 75
 with `Blocked`. JSON output is one compact document and newline with no
 progress messages. Recovery text is in `next`. Externally managed installations
 are refused locally with the appropriate package-manager action when known.
-A prefix with the `current` link and installer records moves to the launcher
-layout in the same step. A prefix with that link and no usable records is
-refused, and `next` is the installer command for a new prefix.
+A prefix written by an installer from before the launcher (`bin/hirsel` links
+to `../current/hirsel`) is not upgraded in place. The installer and `hirsel
+upgrade` refuse it with `UnownedPrefix` and leave it unchanged, and `next` is
+the installer command for a new prefix.
 
 The standalone launcher upgrades its user default. A signed release record
 binds the tag, commit, host archive and launcher. Production uses the

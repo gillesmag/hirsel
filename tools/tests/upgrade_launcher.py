@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tarfile
 
-from synthetic_releases import RESOURCE, write_release, write_v0_tree
+from synthetic_releases import RESOURCE, write_release
 from upgrade_read import snapshot
 
 
@@ -218,8 +218,8 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     helper.write_bytes(update_image)
     run("toolchain","self-update")
     assert installed.read_bytes() == update_image
-    old_prefix_laws(root,target,command,install,qualification,worker,update_image,C,
-                    lambda payload: signed(b"record",payload,delegate),records[C],catalog)
+    pre_launcher_laws(root,command,install,qualification,C,
+                      lambda payload: signed(b"record",payload,delegate),records[C],catalog)
     # A newly learned revocation also covers stored exact releases during frozen use.
     keys.write_text(authorization(2,[pointer_grant]))
     assert "IntegrityFailure" in run("toolchain","install","stable",code=1).stderr
@@ -307,67 +307,38 @@ def setup_law(root, target, command, catalog, assets, projects, digests, A, B):
     assert selected.stdout.splitlines()[0] == "hirsel " + A
 
 
-def old_prefix_laws(root, target, command, install, qualification, worker, image, selected, sign, record, catalog):
-    """Prefixes the retired `current`-link installer wrote, and records without a launcher."""
-    import signal
-    release = root / "retired"
-    owner = dict(v=1, install_id="a" * 32)
-
-    def retired(name, version, records=True):
+def pre_launcher_laws(root, command, install, qualification, selected, sign, record, catalog):
+    """Prefixes of the installers from before the launcher, and records without a launcher."""
+    def pre_launcher(name, records):
+        # The layout those installers wrote: the public link through `current`,
+        # one compiler per release under `versions/`, and from v0.4.3-pre an
+        # owner record in `.install/`.
         home = root / name
-        write_release(release, version, (target,))
-        write_v0_tree(home, release, version, target)
+        tree = home / "versions/0.9.0"
+        tree.mkdir(parents=True)
+        (tree/"hirsel").write_text("#!/bin/sh\necho 'hirsel 0.9.0'\n")
+        (tree/"hirsel").chmod(0o755)
+        (home/"bin").mkdir()
+        (home/"bin/hirsel").symlink_to("../current/hirsel")
+        (home/"current").symlink_to("versions/0.9.0")
         if records:
-            (home / ".install").mkdir(mode=0o700)
-            (home / ".install/owner.json").write_text(json.dumps(owner))
-            (home / ".install/history.json").write_text("[]")
+            (home/".install").mkdir(mode=0o700)
+            (home/".install/owner.json").write_text(json.dumps(dict(v=1, install_id="a" * 32)))
         return home
 
-    def version(argv, **env):
-        return command([*argv,"--version"],**env).stdout.splitlines()[0]
-
-    def launched(home):
-        return version([*qualification,"--as-launcher",home/"bin/hirsel"],HIRSEL_HOME=str(home))
-
-    # Bug: a move that claimed the prefix before the new compiler was in place
-    # left `bin/hirsel` dead after a crash, and a rerun could not finish it.
-    home = retired("retired prefix","0.9.0")
-    before = snapshot(home)
-    install(home,"--version",selected,"--check",code=1)
-    install(home,"--version",selected,"--dry-run")
-    assert snapshot(home) == before
-    install(home,"--version",selected,code=-signal.SIGKILL,HIRSEL_FAULT="kill-after:extract")
-    assert version([home/"bin/hirsel"]) == "hirsel 0.9.0"
-    install(home,"--version",selected)
-    assert (home/"bin/hirsel").read_bytes() == image and not (home/"current").is_symlink()
-    assert json.loads((home/".install/owner.json").read_text()) == dict(owner, v=2)
-    assert launched(home) == "hirsel " + selected
-    # Bug: the retired generations, which no launcher lease covers, outlived
-    # every later prune and uninstall.
-    command([worker,"prune","--quiesced","--prefix",home])
-    assert not (home/"versions").exists() and launched(home) == "hirsel " + selected
-
-    # Bug: a moving channel took a prefix that was ahead of it back to an
-    # earlier release as a side effect of changing layout.
-    ahead = retired("ahead prefix","3.0.0")
-    before = snapshot(ahead)
-    refused = install(ahead,code=1)
-    assert "ReleaseMissing" in refused.stderr and "v3.0.0" in refused.stderr, refused
-    assert snapshot(ahead) == before
-
-    # Bug: adopting a prefix with no installer records, or with an unfinished
-    # install, let the launcher own files nothing accounts for.
-    unrecorded = retired("unrecorded prefix","0.9.0",records=False)
-    unfinished = retired("unfinished prefix","0.9.0")
-    (unfinished/".install/pending.json").write_text("{}")
-    for home in (unrecorded,unfinished):
+    # Bug: the installer took over a prefix whose files no launcher record
+    # accounts for, or refused it without the command that gets the user a
+    # working launcher.
+    for home in (pre_launcher("unrecorded prefix",False),pre_launcher("recorded prefix",True)):
         before = snapshot(home)
         for mode in ((),("--check",),("--dry-run",)):
             refused = install(home,"--version",selected,*mode,code=1)
-            assert "UnownedPrefix" in refused.stderr, refused
+            assert f"UnownedPrefix: {home} holds a Hirsel installation from before the launcher" \
+                in refused.stderr, refused
             assert refused.stderr.splitlines()[-1] == ("next curl -fsSL https://hirsel.ai/install.sh | "
                 f"env HIRSEL_INSTALL_DIR='{home}-hirsel' sh"), refused
-        assert snapshot(home) == before and version([home/"bin/hirsel"]) == "hirsel 0.9.0"
+        assert snapshot(home) == before
+        assert command([home/"bin/hirsel"]).stdout == "hirsel 0.9.0\n"
 
     # Bug: a release whose signed record binds no launcher for this host was
     # installed with a launcher image nothing vouches for.
@@ -380,13 +351,10 @@ def old_prefix_laws(root, target, command, install, qualification, worker, image
     (bare/"records"/f"{digest}.json").write_text(envelope)
     unbound = [*qualification[:4],bare,*qualification[5:]]
     fresh = root / "unbound fresh"
-    home = retired("unbound prefix","0.9.0")
-    before = snapshot(home)
-    for target_home in (fresh,home):
-        for mode in ((),("--check",),("--dry-run",)):
-            refused = install(target_home,"--version",selected,*mode,code=1,base=unbound)
-            assert "ReleaseMissing" in refused.stderr and "launcher" in refused.stderr, refused
-    assert snapshot(home) == before and not (fresh/"bin").exists()
+    for mode in ((),("--check",),("--dry-run",)):
+        refused = install(fresh,"--version",selected,*mode,code=1,base=unbound)
+        assert "ReleaseMissing" in refused.stderr and "launcher" in refused.stderr, refused
+    assert not (fresh/"bin").exists()
 
 
 def native_project_services(directory, launcher, source):

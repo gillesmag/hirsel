@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public apply-path laws: the signed launcher, its worker and old prefixes."""
+"""Public apply-path laws: the signed launcher, its worker and pre-launcher prefixes."""
 import os
 from pathlib import Path
 import platform

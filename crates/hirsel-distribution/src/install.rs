@@ -82,7 +82,6 @@ pub struct ReceiptPath {
 pub enum PathPolicy {
     Manage,
     NoModify,
-    Preserve,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -99,7 +98,8 @@ pub struct Install {
     pub prefix: Option<PathBuf>,
     pub commit: Option<String>,
     pub receipt: Option<(PathBuf, Receipt)>,
-    refusal: Option<Failure>,
+    /// Why the compiler itself does not upgrade this installation, and who does.
+    pub refusal: Failure,
 }
 
 impl Install {
@@ -135,24 +135,43 @@ impl Install {
                 prefix: None,
                 commit,
                 receipt: None,
-                refusal: Some(unknown(identity.executable, reason)),
+                refusal: unknown(identity.executable, reason),
             },
         }
     }
 
     pub(crate) fn manager_refusal(executable: &Path) -> Option<Failure> {
-        managers::classify(executable, true).and_then(|install| install.refusal)
+        managers::classify(executable, true).map(|install| install.refusal)
     }
+}
 
-    /// The old-layout prefix `hirsel upgrade` moves onto the launcher layout,
-    /// or the reason this installation is upgraded some other way.
-    pub fn into_prefix(self) -> Result<PathBuf> {
-        match (self.refusal, self.prefix) {
-            (Some(refusal), _) => Err(refusal),
-            (None, Some(prefix)) => Ok(prefix),
-            (None, None) => unreachable!("an accepted installation names its prefix"),
+/// Whether `prefix` holds the `current`-link layout of the installers from
+/// before the launcher: `bin/hirsel -> ../current/hirsel` or a `current` link.
+pub(crate) fn has_pre_launcher_layout(prefix: &Path) -> Result<bool> {
+    let dir = match rustix::fs::open(prefix, crate::fsx::DIR, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => return Ok(false),
+        Err(error) => {
+            return Err(Failure::filesystem("inspect install prefix", error.into()));
         }
-    }
+    };
+    let public = rustix::fs::readlinkat(&dir, "bin/hirsel", Vec::new());
+    Ok(
+        public.is_ok_and(|target| target.as_bytes() == PRE_LAUNCHER_PUBLIC.as_bytes())
+            || crate::fsx::exists(&dir, "current")?,
+    )
+}
+
+const PRE_LAUNCHER_PUBLIC: &str = "../current/hirsel";
+
+/// Refuse a prefix written by an installer from before the launcher and name
+/// the command that installs a fresh launcher prefix beside it.
+pub(crate) fn pre_launcher(prefix: &Path) -> Failure {
+    crate::transaction::unusable(
+        prefix,
+        "holds a Hirsel installation from before the launcher, which cannot be upgraded in place; \
+         install again into a new prefix",
+    )
 }
 
 /// Check the first executable Hirsel on the invoking PATH without running it.
@@ -173,7 +192,7 @@ pub(crate) fn check_fresh_path(prefix: &Path, target: &str) -> Result<()> {
         return Ok(());
     }
     if let Some(manager) = managers::classify(&executable, false) {
-        return manager.refusal.map_or(Ok(()), Err);
+        return Err(manager.refusal);
     }
     let directory = executable
         .parent()
@@ -190,7 +209,7 @@ pub(crate) fn check_fresh_path(prefix: &Path, target: &str) -> Result<()> {
         build_record(directory).is_some(),
     ) {
         Ok(install) if install.method == Method::Standalone => Ok(()),
-        Ok(install) => install.refusal.map_or(Ok(()), Err),
+        Ok(install) => Err(install.refusal),
         Err(reason) => Err(unknown(&executable, reason)),
     }
 }
@@ -229,112 +248,31 @@ fn standalone(
             prefix: Some(receipt.prefix.clone()),
             commit: None,
             receipt: Some((directory.join(RECEIPT), receipt)),
-            refusal: Some(Failure {
+            refusal: Failure {
                 next: vec![format!("{} upgrade", shell_quote(&display_path(&public)))],
                 ..Failure::new(
                     Code::StaleInstall,
                     "upgrade the user default through the public launcher",
                 )
-            }),
+            },
         });
     }
-    let versions = directory
+    // A compiler that the pre-launcher installer, or that layout's own
+    // `hirsel upgrade`, put at `<prefix>/versions/<version>/hirsel`.
+    let prefix = directory
         .parent()
         .filter(|path| path.file_name() == Some(OsStr::new("versions")))
-        .ok_or("executable is outside an installer generation")?;
-    let prefix = versions.parent().ok_or("missing install prefix")?;
-    let label = version
-        .parse::<Tag>()
-        .map_err(|_| "invalid installed version")?;
-    if executable.file_name() != Some(OsStr::new("hirsel"))
-        || directory.file_name().and_then(OsStr::to_str)
-            != Some(label.version().to_string().as_str())
-    {
-        return Err("executable, registration and generation disagree".into());
+        .and_then(Path::parent)
+        .ok_or("executable is outside a launcher generation")?;
+    if !has_pre_launcher_layout(prefix).map_err(|e| e.detail)? {
+        return Err("executable is outside a launcher generation".into());
     }
-    if forbidden_prefix(prefix) || prefix.canonicalize().as_deref().ok() != Some(prefix) {
-        return Err("invalid or nonphysical install prefix".into());
-    }
-    for path in [prefix, versions, directory, &prefix.join("bin")] {
-        owned(path, true)?;
-    }
-    let image = owned(executable, false)?;
-    if !same_inode(&image, executable_metadata) {
-        return Err("running executable was replaced".into());
-    }
-    let public = prefix.join("bin/hirsel");
-    if owned_link(&public)? != Path::new("../current/hirsel") {
-        return Err("public link is not ../current/hirsel".into());
-    }
-    let current = owned_link(&prefix.join("current"))?;
-    let active_label = current
-        .strip_prefix("versions")
-        .ok()
-        .and_then(Path::to_str)
-        .and_then(|value| value.parse::<Tag>().ok())
-        .filter(|tag| {
-            current.as_os_str()
-                == Path::new("versions")
-                    .join(tag.version().to_string())
-                    .as_os_str()
-        })
-        .ok_or("current is not one relative versions/<version> link")?;
-    let active_root = prefix.join(&current);
-    owned(&active_root, true)?;
-    let active_image = owned(&active_root.join("hirsel"), false)?;
-    let active = label == active_label;
-    if active && !same_inode(&image, &active_image) {
-        return Err("active executable does not match the running image".into());
-    }
-    let receipt_path = directory.join(RECEIPT);
-    let manager_dir = prefix.join(STATE);
-    let receipt = read_optional_owned::<Receipt>(&receipt_path)?;
-    let Some(receipt) = receipt else {
-        if !active
-            || !recognized_build
-            || !matches!(manager_dir.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
-        {
-            return Err("missing installer receipt".into());
-        }
-        return Ok(Install {
-            method: Method::Unknown,
-            prefix: Some(prefix.to_owned()),
-            commit: None,
-            receipt: None,
-            refusal: Some(crate::transaction::unusable(
-                prefix,
-                "predates installer records and cannot move onto the launcher layout",
-            )),
-        });
-    };
-    owned(&manager_dir, true)?;
-    let owner: Owner = read_owned(&manager_dir.join("owner.json"))?;
-    // An interrupted move has already claimed the owner record for the
-    // launcher while the public link still routes through `current`.
-    if !matches!(owner.v, 1 | 2) || !valid_hex(&owner.install_id, 32) {
-        return Err("invalid installer owner record".into());
-    }
-    validate_receipt(&receipt, &owner.install_id, prefix, version, target)?;
-    if !active {
-        let active_receipt: Receipt = read_owned(&active_root.join(RECEIPT))?;
-        validate_receipt(
-            &active_receipt,
-            &owner.install_id,
-            prefix,
-            &active_label.version().to_string(),
-            target,
-        )?;
-    }
-    let refusal = (!active).then(|| Failure {
-        next: vec![format!("{} upgrade", shell_quote(&display_path(&public)))],
-        ..Failure::new(Code::StaleInstall, "running generation is inactive")
-    });
     Ok(Install {
-        method: Method::Standalone,
-        prefix: Some(prefix.into()),
+        method: Method::Unknown,
+        prefix: Some(prefix.to_owned()),
         commit: None,
-        receipt: Some((receipt_path, receipt)),
-        refusal,
+        receipt: None,
+        refusal: pre_launcher(prefix),
     })
 }
 
@@ -389,27 +327,6 @@ fn owned(path: &Path, directory: bool) -> std::result::Result<Metadata, String> 
             display_path(path)
         )
     })
-}
-
-fn owned_link(path: &Path) -> std::result::Result<PathBuf, String> {
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.is_symlink() && meta.uid() == rustix::process::geteuid().as_raw())
-    {
-        return Err(format!("invalid installer link at {}", display_path(path)));
-    }
-    fs::read_link(path).map_err(|_| format!("cannot read installer link at {}", display_path(path)))
-}
-
-fn read_optional_owned<T: DeserializeOwned>(path: &Path) -> std::result::Result<Option<T>, String> {
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        _ => read_owned(path).map(Some),
-    }
-}
-
-fn read_owned<T: DeserializeOwned>(path: &Path) -> std::result::Result<T, String> {
-    read_record(path, true).map_err(|_| format!("cannot validate {}", display_path(path)))
 }
 
 pub(crate) fn read_record<T: DeserializeOwned>(path: &Path, require_owner: bool) -> io::Result<T> {
@@ -471,7 +388,7 @@ fn refused(
         prefix,
         commit: None,
         receipt: None,
-        refusal: Some(Failure { next, ..failure }),
+        refusal: Failure { next, ..failure },
     }
 }
 

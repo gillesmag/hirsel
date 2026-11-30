@@ -5,31 +5,7 @@ tools=$(cd "$(dirname "$0")" && pwd)
 if [ "$1" = --qualify ]; then
     # check-installer --qualify TAG RELEASE CANDIDATE: CANDIDATE is the
     # directory `candidate stage` wrote for this host.
-    tag=$2
-    release=$3
-    candidate=$4
-    work=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-release-inputs.XXXXXXXX")
-    work=$(cd "$work" && pwd -P)
-    trap 'rm -rf "$work"' 0
-    trap 'exit 1' HUP INT TERM
-    case "$(uname -s)-$(uname -m)" in
-        Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
-        Darwin-arm64) target=aarch64-apple-darwin ;;
-        *) printf '%s\n' 'Expected a native release host' >&2; exit 1 ;;
-    esac
-    # v0.4.3-pre is the last release whose installer wrote the `current` link
-    # with installer records. v0.4.1-pre wrote no records.
-    for pin in v0.4.3-pre v0.4.1-pre; do
-        mkdir "$work/$pin"
-        gh release download "$pin" --repo hirsel-lang/hirsel --dir "$work/$pin" \
-            -p "hirsel-$pin-$target.tar.gz" -p SHA256SUMS -p install.sh
-    done
-    gh release download v0.4.3-pre --repo hirsel-lang/hirsel --dir "$work/v0.4.3-pre" \
-        -p "hirsel-install-$target"
-    unset GH_TOKEN GITHUB_TOKEN
-    python3 "$tools/../tests/upgrade_release.py" "$tag" "$release" "$candidate" \
-        "$work/v0.4.3-pre" "$work/v0.4.1-pre"
-    exit
+    exec python3 "$tools/../tests/upgrade_release.py" "$2" "$3" "$4"
 fi
 shell=$(command -v "$1")
 work=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-installer.XXXXXXXX")

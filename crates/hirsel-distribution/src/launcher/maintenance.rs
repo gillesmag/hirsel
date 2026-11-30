@@ -43,7 +43,6 @@ pub(crate) fn remove_managed(locked: &Locked, keep_startup: bool) -> Result<Opti
         fsx::sync(&bin).map_err(fsx::fs("withdraw public launcher"))?;
     }
     fsx::remove_dir(&dir, "bin").map_err(fsx::fs("remove launcher bin"))?;
-    super::adopt::remove_versions(locked)?;
     for g in &generations {
         let Some(parent) = generations::parent(home, &g.tag, false)? else {
             continue;
@@ -85,7 +84,7 @@ pub(crate) fn remove_managed(locked: &Locked, keep_startup: bool) -> Result<Opti
         )?;
     }
     fsx::sync(state).map_err(fsx::fs("retire generation history"))?;
-    let notes = crate::path::remove(&dir, state, home, keep_startup)?;
+    let notes = crate::path::remove(&dir, state, keep_startup)?;
     clean_records(state, home, &mut kept)?;
     fsx::remove(state, "owner.json")?;
     fsx::sync(state)

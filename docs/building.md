@@ -23,7 +23,7 @@ the installer to install a new release. Set `HIRSEL_VERSION` on the shell
 side of the pipe to pin the release.
 
 ```sh
-curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_VERSION=v0.4.1-pre sh
+curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_VERSION=v0.4.4-pre sh
 ```
 
 The standalone installer exposes `~/.hirsel/bin/hirsel` by default. Set
@@ -74,11 +74,10 @@ startup file (fish, zsh, bash or `.profile`), records the edit, and removes
 exactly that line on uninstall. In GitHub Actions it appends `bin` to
 `GITHUB_PATH` instead. `hirsel-install install --no-modify-path` leaves startup files alone.
 
-A prefix written by `v0.4.3-pre` moves to this layout the first time
-`hirsel upgrade` or the installer selects a release that ships a launcher. The
-old compiler stays usable until the launcher is in place, and `install.sh
---prune --quiesced` then removes it. A prefix without installer records is
-refused with the command that installs Hirsel into a new prefix.
+A prefix written by an installer from before the launcher, with `bin/hirsel`
+linked to `../current/hirsel`, is not upgraded in place. The installer and
+`hirsel upgrade` refuse it unchanged and print the command that installs
+Hirsel into a new prefix beside it.
 
 The installer's private worker is `hirsel-install` and the public command is
 `hirsel-launcher` (`buck2 build //:hirsel-distribution-bin-hirsel-install

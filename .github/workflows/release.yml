@@ -415,10 +415,9 @@ jobs:
               cd /tmp
               dash /smoke "$HIRSEL_VERSION" "$SMOKE_MODE" /witness
             '
-      - name: Exercise the native Linux upgrade flow
+      - name: Exercise the native Linux install flow
         if: matrix.image == 'ubuntu:24.04'
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.version }}
         run: |
           tools/toolchain-dist/check-installer --qualify "$RELEASE_TAG" "$RUNNER_TEMP/release" \
@@ -482,9 +481,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/witness/app-mac"
           tools/toolchain-dist/smoke-darwin "$HIRSEL_VERSION" "$RUNNER_TEMP/release" \
             "$RUNNER_TEMP/witness" "$RUNNER_TEMP/darwin-runtime-archives"
-      - name: Exercise the native Apple Silicon upgrade flow
+      - name: Exercise the native Apple Silicon install flow
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.version }}
         run: |
           tools/toolchain-dist/check-installer --qualify "$RELEASE_TAG" "$RUNNER_TEMP/release" \

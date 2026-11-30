@@ -2,9 +2,7 @@ use crate::operator_cli::finite::{Envelope, Failure as CliFailure};
 use hirsel_cli_args::{ParseError, Request, UpgradeOption, VersionOption};
 use hirsel_core_driver::installation::{self, Installed};
 use hirsel_distribution::{
-    Channel, Code, Effect, Failure, Install, PathPolicy, Status, UpgradeFacts, VersionFacts,
-    display_path,
-    launcher::{self, Bootstrap, Bootstrapped},
+    Channel, Code, Effect, Failure, Install, VersionFacts, display_path, launcher,
 };
 use serde_json::json;
 
@@ -130,8 +128,9 @@ fn mode<'a>(flags: impl Iterator<Item = &'a str>) -> Mode {
     selected
 }
 
-/// `hirsel upgrade` in a compiler that runs without the launcher: move its
-/// `current`-link prefix onto the launcher layout in one step.
+/// `hirsel upgrade` in the compiler itself. The public launcher upgrades a
+/// launcher prefix and a package manager its own install, so the compiler
+/// only says which of them owns this installation. It never touches a prefix.
 pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
     let options = &request.options;
     let machine = options.contains(&UpgradeOption::Json);
@@ -140,90 +139,19 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
         UpgradeOption::UpgradeDryRun => Some("--dry-run"),
         _ => None,
     }));
-    let target = hirsel_core_driver::host::HOST_TARGET.triple();
     let mut envelope = Envelope::read("upgrade");
     envelope.contract = contract(mode);
-    let (channel, done) = match read(options, mode) {
-        Ok(values) => values,
-        Err(failure) => {
-            if failure.code != Code::InvalidInput {
-                envelope.target = json!(target);
-            }
-            return fail(envelope, failure, machine);
-        }
-    };
-    let current = done.moved_from.as_ref().map(|tag| tag.version());
-    let facts = UpgradeFacts {
-        status: done.status,
-        current,
-        selected: done.selected.version(),
-        channel: channel.name(),
-        prefix: Some(done.prefix.clone()),
-        asset: &done.asset,
-        sha256: done.sha256,
-    };
-    let shown = display_path(&done.prefix);
-    let selected = facts.selected;
-    let was = current.map_or_else(|| "none".into(), ToString::to_string);
-    envelope.target = json!(target);
-    envelope.result = json!(facts);
-    match (done.status, mode) {
-        (Status::Available, Mode::Apply) => {
-            envelope.outcome = json!({"kind":"Installed","effect":"committed"});
-            let change = match done
-                .moved_from
-                .as_ref()
-                .map(|tag| done.selected.cmp_precedence(tag))
-            {
-                Some(std::cmp::Ordering::Greater) => "upgraded",
-                Some(std::cmp::Ordering::Less) => "downgraded",
-                _ => "moved",
-            };
-            envelope.result["status"] = json!(change);
-            envelope.result["notes"] = json!(done.notes);
-            if !machine {
-                println!("Moved {shown} onto the launcher with Hirsel {selected} (was {was}).");
-                for note in &done.notes {
-                    println!("{note}");
-                }
-            }
-        }
-        (Status::Available, _) => {
-            envelope.exit = 1;
-            if !machine {
-                println!("Hirsel {was} in {shown} can move onto the launcher with {selected}.");
-            }
-        }
-        (Status::Planned, _) => {
-            envelope.outcome["kind"] = json!("Planned");
-            if !machine {
-                println!(
-                    "Would move {shown} onto the launcher with Hirsel {selected} (was {was})."
-                );
-                println!("asset {}", facts.asset);
-                println!("sha256 {}", facts.sha256);
-                println!("prefix {shown}");
-            }
-        }
-        (Status::Current | Status::Ahead, _) => {
-            if !machine {
-                println!("Hirsel {selected} is up to date.");
-            }
-        }
+    let failure = refusal(options);
+    if failure.code != Code::InvalidInput {
+        envelope.target = json!(hirsel_core_driver::host::HOST_TARGET.triple());
     }
-    if machine {
-        return envelope.render(true);
-    }
-    envelope.exit
+    fail(envelope, failure, machine)
 }
 
-fn read(options: &[UpgradeOption], mode: Mode) -> Result<(Channel, Bootstrapped), Failure> {
+fn refusal(options: &[UpgradeOption]) -> Failure {
     use UpgradeOption as Opt;
     if options.contains(&Opt::UpgradeCheck) && options.contains(&Opt::UpgradeDryRun) {
-        return Err(Failure::input(
-            "mode",
-            "--check and --dry-run are mutually exclusive",
-        ));
+        return Failure::input("mode", "--check and --dry-run are mutually exclusive");
     }
     let pin = options.iter().find_map(|option| match option {
         Opt::UpgradeVersion(value) => Some(value.as_str()),
@@ -233,21 +161,13 @@ fn read(options: &[UpgradeOption], mode: Mode) -> Result<(Channel, Bootstrapped)
         Opt::UpgradeChannel(value) => Some(value.as_str()),
         _ => None,
     });
-    let channel = Channel::select(pin, named)?;
-    let install = resolve_install(true)?;
-    let path = install
-        .receipt
-        .as_ref()
-        .map_or(PathPolicy::Preserve, |(_, receipt)| receipt.path.policy);
-    let prefix = install.into_prefix()?;
-    let done = launcher::install(&Bootstrap {
-        prefix: &prefix,
-        channel: &channel,
-        path,
-        mode,
-        check_path: false,
-    })?;
-    Ok((channel, done))
+    if let Err(failure) = Channel::select(pin, named) {
+        return failure;
+    }
+    match resolve_install(true) {
+        Ok(install) => install.refusal,
+        Err(failure) => failure,
+    }
 }
 
 fn fail(mut envelope: Envelope<'_>, mut failure: Failure, machine: bool) -> i32 {
