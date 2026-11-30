@@ -1,5 +1,4 @@
 //! Bounded per-thread chunks for passive runtime observation.
-use crate::tasks::State;
 use hirsel_observation_format::{END, HEADER_BYTES, LOSS, MAGIC, RECORD_BYTES, payload_bytes};
 use std::{
     cell::{RefCell, UnsafeCell},
@@ -12,6 +11,10 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::Duration,
+};
+use {
+    crate::tasks::State,
+    hirsel_rt_kernel::prof_sampler::{Stack, sampler},
 };
 
 const DEFAULT_CHUNK_BYTES: usize = RECORD_BYTES;
@@ -281,24 +284,10 @@ pub(crate) struct Run {
     sampler: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
 }
 
-/// One stack a host sampler walked: the interrupted PC, then each return
-/// address, in a buffer reused across samples so that no walk allocates.
-pub(crate) struct Stack {
-    pub(crate) tid: u64,
-    /// The chain was longer than [`Stack::DEPTH`].
-    pub(crate) truncated: bool,
-    pub(crate) len: usize,
-    pub(crate) pcs: [u64; Stack::DEPTH],
-}
-
-impl Stack {
-    pub(crate) const DEPTH: usize = 256;
-}
-
 /// Sample this process's running threads `hz` times a second as
 /// [`Kind::CpuSample`] records until `stop`.
 fn sample_cpu(hz: u64, stop: &AtomicBool) {
-    let mut sampler = match crate::host::prof_sampler::Sampler::new() {
+    let mut sampler = match sampler() {
         Ok(sampler) => sampler,
         Err(error) => {
             eprintln!("hirsel: cannot sample CPU: {error}");

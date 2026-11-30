@@ -67,8 +67,6 @@ pub(crate) fn native_metadata(target: &str, n_place: u64, describe: bool) -> Met
 pub(crate) mod unix_api;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix_native;
-#[cfg(feature = "prof")]
-pub(crate) use provider::prof_sampler;
 pub(crate) use provider::{file, path, stat::stat, sync};
 
 /// A terminal's size as `cols | rows << 16` from `TIOCGWINSZ`, zero when the

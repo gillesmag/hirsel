@@ -6,8 +6,6 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, os::fd::RawFd};
 
-pub(crate) use crate::task_heap::allocate_buffer;
-
 thread_local! {
     static TIED: io::Result<Option<FileRing>> = hirsel_core_net::reactor().and_then(|backend| {
         if backend.completes_files() {

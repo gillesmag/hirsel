@@ -7,7 +7,7 @@
 //! thread may hold the allocator's or the profile's locks.
 use std::io;
 
-use crate::prof::Stack;
+use hirsel_rt_kernel::prof_sampler::Stack;
 
 type Port = u32;
 type KernReturn = i32;
@@ -48,20 +48,19 @@ unsafe extern "C" {
     fn vm_deallocate(task: Port, address: usize, size: usize) -> KernReturn;
 }
 
-pub(crate) struct Sampler {
+struct Sampler {
     own: u64,
 }
 
-impl Sampler {
-    pub(crate) fn new() -> io::Result<Self> {
-        Ok(Self {
-            own: hirsel_rt_kernel::host::sys::thread_id(),
-        })
-    }
+#[unsafe(export_name = "hirsel_rt_prof_sampler")]
+fn sampler() -> io::Result<Box<dyn hirsel_rt_kernel::prof_sampler::Sampler>> {
+    Ok(Box::new(Sampler {
+        own: hirsel_rt_kernel::host::sys::thread_id(),
+    }))
+}
 
-    /// Walk every other running thread once and pass each stack to `emit`
-    /// after its thread resumed.
-    pub(crate) fn round(&mut self, stack: &mut Stack, emit: &mut dyn FnMut(&Stack)) {
+impl hirsel_rt_kernel::prof_sampler::Sampler for Sampler {
+    fn round(&mut self, stack: &mut Stack, emit: &mut dyn FnMut(&Stack)) {
         // SAFETY: mach_task_self_ is the task's own port, set before main.
         let task = unsafe { mach_task_self_ };
         let mut threads: *mut Port = std::ptr::null_mut();

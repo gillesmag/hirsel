@@ -40,6 +40,8 @@ mod mailbox;
 pub mod mem_sampler;
 pub mod object_abi;
 pub mod process;
+#[cfg(feature = "prof")]
+pub mod prof_sampler;
 pub mod provider;
 pub mod readiness;
 #[cfg(feature = "record")]

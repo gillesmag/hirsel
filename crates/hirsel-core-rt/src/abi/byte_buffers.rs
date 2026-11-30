@@ -49,7 +49,7 @@ fn allocate_file_bytes(
     if let Err(e) = hirsel_rt_kernel::block::admit_storage(payer, (!overflow).then_some(charge)) {
         return Err(e).into();
     }
-    if let Some(slot) = crate::host::file::allocate_buffer(context, head, bytes) {
+    if let Some(slot) = crate::task_heap::allocate_buffer(context, head, bytes) {
         unsafe {
             hirsel_rt_kernel::task_heap::Page::own_raw(slot, charge, hirsel_rt_kernel::block::free)
         };

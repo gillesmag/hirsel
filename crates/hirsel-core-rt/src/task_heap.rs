@@ -93,6 +93,11 @@ pub(crate) fn allocate_buffer(
     hirsel_rt_kernel::allocation_count::allocated();
     Some(payload)
 }
+/// Only Linux backs a file buffer from the file ring's registered range.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn allocate_buffer(_: &Context, _: Option<usize>, _: usize) -> Option<NonNull<u8>> {
+    None
+}
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod tests {
     use super::*;
