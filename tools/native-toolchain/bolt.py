@@ -28,8 +28,8 @@ TARGET = 'x86_64-unknown-linux-gnu'
 LLVM = ROOT / 'tools/buck2/toolchains/llvm-files' / ENGINE
 OBJCOPY = CC.with_name('llvm-objcopy')
 # BOLT keeps the disassembled functions and their instrumentation tables in
-# memory. Profile 16 MiB of the engine's text at a time under the 8 GiB cap.
-ENGINE_SHARD_BYTES = 16 << 20
+# memory. Profile 16 MiB of code at a time under the 8 GiB cap.
+INSTRUMENTATION_SHARD_BYTES = 16 << 20
 WORKLOADS = {'release std', 'cold LangArena'}
 HELD_OUT = 'M1'
 # rustc src/tools/opt-dist/src/bolt.rs, on x86-64.
@@ -108,7 +108,7 @@ def held_out(compilers, runtime, work):
     return seconds
 
 
-def engine_shards(source, work):
+def instrumentation_shards(source, work):
     """Partition defined function symbols by address so aliases stay together."""
     symbols = subprocess.check_output(
         [CC.with_name('llvm-nm'), '--format=posix', '--numeric-sort', '--defined-only', source],
@@ -127,7 +127,7 @@ def engine_shards(source, work):
             # BOLT suffixes local symbols with a one-based occurrence number.
             local_ids[name] += 1
             name = f'{name}/{local_ids[name]}'
-        shards.setdefault((address - start) // ENGINE_SHARD_BYTES, []).append(name)
+        shards.setdefault((address - start) // INSTRUMENTATION_SHARD_BYTES, []).append(name)
     if not shards:
         raise RuntimeError(f'no defined function symbols in {source}')
     for index, names in sorted(shards.items()):
@@ -150,8 +150,8 @@ def optimize(kind, compiler, library, runtime, output, *, data=None, profile_onl
     tool = [bolt, '-thread-count=1', '-relocs']
     with tempfile.TemporaryDirectory(prefix='hirsel-bolt-') as scratch:
         work = Path(scratch)
-        source = library
-        if kind == 'compiler':
+        source = compiler if kind == 'compiler' else library
+        if kind == 'compiler' and not profile_only:
             # BOLT updates DWARF addresses in uncompressed sections.
             source = work / 'hirsel'
             run([OBJCOPY, '--decompress-debug-sections', compiler, source], work)
@@ -177,11 +177,9 @@ def profile_of(kind, compiler, library, runtime, source, tool, work):
     instrumented = shadow(library.parent, compiler, work / 'shadow')
     target = instrumented if kind == 'compiler' else shadow_engine(instrumented)
     staged = target.with_name('instrumented')
-    batches = engine_shards(source, work) if kind == 'engine' else [(work, [])]
     recorded = set()
-    for batch, selection in batches:
-        if selection:
-            print(f'bolt: instrumenting engine function group {batch.name}', flush=True)
+    for batch, selection in instrumentation_shards(source, work):
+        print(f'bolt: instrumenting {kind} function group {batch.name}', flush=True)
         profile = batch / 'prof.fdata'
         run([*tool, source, '-instrument', *selection, f'-instrumentation-binpath={target}',
              f'-instrumentation-file={profile}', '-instrumentation-file-append-pid', '-o', staged], work)

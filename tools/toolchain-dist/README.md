@@ -69,9 +69,10 @@ digests match when the profile fits. `hirsel-build.json` records
 `profdata_sha256` and `fdata_sha256`. Install the pinned tools with
 `tools/native-toolchain/install --bolt-tools DIR` and put `DIR/bin` on PATH.
 The bundle builds its installed package products after the rewrite, using the
-resulting compiler and its build ID. The compiler's DWARF is decompressed for
-the rewrite and compressed again for the distribution. The work directory
-(`--work`, default `OUTPUT-work`) keeps `bolt/hirsel` (BOLT's input) and
+resulting compiler and its build ID. Training instruments the compiler in
+16 MiB address groups and merges the profiles. The compiler's DWARF is
+decompressed for the rewrite and compressed again for the distribution. The
+work directory (`--work`, default `OUTPUT-work`) keeps `bolt/hirsel` (BOLT's input) and
 `bolt/hirsel.bolt` (its output). Before the rewrite is kept, BOLT's input and
 output each build every M1 program, which the profile never sees (it trains on
 the release std and cold LangArena only); the build fails unless each program's
