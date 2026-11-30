@@ -770,9 +770,8 @@ mod tests {
             .count()
     }
 
-    /// Upper bound on task-heap VMAs for one shard holding `bytes`: geometric
-    /// ranges double from 4 MiB (`4, 4, 8, 16, ...`), so capacity `C <= 2*bytes + 4 MiB`
-    /// needs at most `ceil(log2(bytes / 4 MiB)) + 2` ranges, each at most 2 VMAs.
+    /// Bound each range by two VMAs and count geometric ranges from the minimum
+    /// reservation. A larger first reservation needs fewer ranges for the same load.
     fn shard_vma_bound(bytes: usize) -> usize {
         let min_range = hirsel_rt_kernel::heap::MIN_RANGE_GRANULES * SLAB;
         let units = bytes.div_ceil(min_range).max(1);

@@ -7,7 +7,7 @@
 //! prefix contiguously and Linux merges adjacent anonymous VMAs with matching
 //! protections, each live range stays at most two kernel mappings (one `rw-p`
 //! prefix and one `---p` tail, collapsing to one `rw-p` VMA once full). Range
-//! sizes double from 4 MiB up to 4 GiB, keeping the total VMA count logarithmic
+//! sizes grow geometrically up to 4 GiB, keeping the total VMA count logarithmic
 //! in heap size across both slabs and large blocks.
 //!
 //! A dropped 64 KiB slab stays claimed and resident in its shard's `retained`
@@ -28,6 +28,9 @@ use std::{
 };
 
 pub const SHARD_COUNT: usize = 16;
+// Leave room beside the first slabs for buffers to grow in place. Untouched
+// pages cost no RSS, and map_range can still retry with the minimum size.
+const FIRST_RANGE_GRANULES: usize = (32 << 20) / SLAB;
 /// Cap on geometric doubling: 65,536 granules = 4 GiB. Single allocations
 /// larger than this still reserve their exact power-of-two granule count.
 const MAX_RANGE_GRANULES: usize = 65_536;
@@ -346,7 +349,7 @@ impl Shard {
             .unwrap_or(min);
         let geometric = self
             .total_granules()
-            .max(MIN_RANGE_GRANULES)
+            .max(FIRST_RANGE_GRANULES)
             .checked_next_power_of_two()
             .unwrap_or(MAX_RANGE_GRANULES)
             .min(MAX_RANGE_GRANULES);
