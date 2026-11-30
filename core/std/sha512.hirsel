@@ -7,19 +7,19 @@ pub opaque type Sha512 {
 }
 
 /// Start from the FIPS 180-4 SHA-512 initial words. Alloc: none.
-pub fn start() -> Sha512 {
+pub fn start() -> Sha512 noalloc {
     start_from([0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
         0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179])
 }
 
 /// Start an empty stream from caller-supplied chaining words. Alloc: none.
-pub fn start_from(h: Inline[u64, 8]) -> Sha512 {
+pub fn start_from(h: Inline[u64, 8]) -> Sha512 noalloc {
     Sha512(h: h, pending: [0; 128], used: 0, total: 0)
 }
 
 /// Append input[lo,hi), with list.slice's checked range semantics.
 /// Alloc: none. Retains no input view. Work: O(hi - lo).
-pub fn add(mut s: Sha512, input: Bytes, lo: u64, hi: u64) {
+pub fn add(mut s: Sha512, input: Bytes, lo: u64, hi: u64) noalloc {
     let b = list.slice(input, lo, hi)
     let n = list.len(b)
     s.total = int.wrapping_add(s.total, n)
@@ -50,7 +50,7 @@ pub fn add(mut s: Sha512, input: Bytes, lo: u64, hi: u64) {
 }
 
 /// Append one byte. Alloc: none. Work: O(1).
-pub fn add_byte(mut s: Sha512, x: u8) {
+pub fn add_byte(mut s: Sha512, x: u8) noalloc {
     s.total = int.wrapping_add(s.total, 1)
     s.pending[s.used] = x
     s.used += 1
@@ -62,7 +62,7 @@ pub fn add_byte(mut s: Sha512, x: u8) {
 
 /// Digest in big-endian order. Leaves s usable for further add calls.
 /// Alloc: none. Work: O(1).
-pub fn finish(s: Sha512) -> Inline[u8, 64] {
+pub fn finish(s: Sha512) -> Inline[u8, 64] noalloc {
     let mut h = s.h
     let mut tail = s.pending
     tail[s.used] = 128
@@ -84,7 +84,7 @@ pub fn finish(s: Sha512) -> Inline[u8, 64] {
 }
 
 /// FIPS 180-4 SHA-512 over all bytes. Alloc: none. Work: O(n).
-pub fn hash(b: Bytes) -> Inline[u8, 64] {
+pub fn hash(b: Bytes) -> Inline[u8, 64] noalloc {
     let mut s = start()
     add(mut s, b, 0, list.len(b))
     finish(s)

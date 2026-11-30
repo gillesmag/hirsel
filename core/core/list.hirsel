@@ -1,5 +1,5 @@
 // Module `list` (SEM-4). Bytes is List[u8].
-pub fn new[T]() -> List[T]
+pub fn new[T]() -> List[T] noalloc
 
 pub fn with_capacity[T](n: u64) -> List[T]
 
@@ -19,7 +19,7 @@ pub fn try_reserve[T](mut xs: List[T], n: u64) -> Result[(), Capacity]
 
 pub fn get[T](xs: List[T], i: u64) -> Option[View[T]] in xs noalloc
 
-pub fn slice[T](xs: List[T], lo: u64, hi: u64) -> View[List[T]] in xs
+pub fn slice[T](xs: List[T], lo: u64, hi: u64) -> View[List[T]] in xs noalloc
 
 // Read a little-endian u16, u32 or u64. The expected type fixes the width;
 // without one the width is u64. An invalid range, including an overflowing
@@ -27,18 +27,18 @@ pub fn slice[T](xs: List[T], lo: u64, hi: u64) -> View[List[T]] in xs
 pub fn word_le[T: integer](b: Bytes, at: u64) -> T noalloc
 
 // Like word_le, in big-endian byte order.
-pub fn word_be[T: integer](b: Bytes, at: u64) -> T
+pub fn word_be[T: integer](b: Bytes, at: u64) -> T noalloc
 
 // Reads elements at to at + n - 1 as the expected vector type, whose lanes are
 // T and whose lane count is n. Fails with Bounds unless at + n <= len(xs) (SEM-11).
-pub fn lanes[T: plain](xs: List[T], at: u64) -> Simd[u8, 16]
+pub fn lanes[T: plain](xs: List[T], at: u64) -> Simd[u8, 16] noalloc
 
 // Appends lanes 0 to k - 1 of v, whose lanes are T. A refusal leaves xs unchanged (SEM-11).
 pub fn put_lanes[T: plain](mut xs: List[T], v: Simd[u8, 16], k: u64)
 
 // Overwrites elements at to at + n - 1 with the n lanes of v, whose lanes are T.
 // Fails with Bounds unless at + n <= len(xs), before any write.
-pub fn set_lanes[T: plain](mut xs: List[T], at: u64, v: Simd[u8, 16])
+pub fn set_lanes[T: plain](mut xs: List[T], at: u64, v: Simd[u8, 16]) noalloc
 
 // Append the little-endian bytes of a u16, u32 or u64 atomically.
 // A refusal leaves the buffer unchanged.
@@ -53,10 +53,10 @@ pub fn compare_bytes(a: Bytes, b: Bytes) -> Order noalloc
 
 // Overwrite the u16, u32 or u64 x at byte offset at, little-endian. A range past
 // len (including an overflowing end) fails with Bounds before any write.
-pub fn set_word_le[T: integer](mut b: Bytes, at: u64, x: T)
+pub fn set_word_le[T: integer](mut b: Bytes, at: u64, x: T) noalloc
 
 // Like set_word_le, in big-endian byte order.
-pub fn set_word_be[T: integer](mut b: Bytes, at: u64, x: T)
+pub fn set_word_be[T: integer](mut b: Bytes, at: u64, x: T) noalloc
 
 // The front expands push in place: a full test, a cold call to grow in its true
 // arm (MEM-24 from needed = len + 1), then a store within capacity.
@@ -75,7 +75,7 @@ fn grow_by[T](mut xs: List[T], additional: u64) {
 
 pub fn pop[T](mut xs: List[T]) -> Option[T] noalloc
 
-pub fn set[T](mut xs: List[T], i: u64, take x: T) -> T
+pub fn set[T](mut xs: List[T], i: u64, take x: T) -> T noalloc
 
 pub fn swap[T](mut xs: List[T], i: u64, j: u64) noalloc
 
@@ -89,7 +89,7 @@ pub fn fill[T: plain](mut xs: List[T], n: u64, x: T)
 
 // Overwrite count existing elements starting at at with copies of x. A range
 // outside dst (including an overflowing end) fails with Bounds before any write.
-pub fn fill_slice[T: plain](mut dst: List[T], at: u64, count: u64, x: T)
+pub fn fill_slice[T: plain](mut dst: List[T], at: u64, count: u64, x: T) noalloc
 
 // Append n copies of x and return true when the spare capacity holds them;
 // otherwise return false with xs unchanged. It never grows xs (core.md).
@@ -104,18 +104,18 @@ pub fn append[T: plain](mut xs: List[T], ys: List[T])
 
 // Overwrite src's length of existing elements starting at at. A range outside
 // dst (including an overflowing end) fails with Bounds before any write.
-pub fn copy_from_slice[T: plain](mut dst: List[T], at: u64, src: List[T])
+pub fn copy_from_slice[T: plain](mut dst: List[T], at: u64, src: List[T]) noalloc
 
 // Copy count elements of xs starting at src over those starting at dst, as if
 // through a temporary, so the ranges may overlap. A range outside xs (including
 // an overflowing end) fails with Bounds before any write.
-pub fn copy_within[T: plain](mut xs: List[T], src: u64, dst: u64, count: u64)
+pub fn copy_within[T: plain](mut xs: List[T], src: u64, dst: u64, count: u64) noalloc
 
 // Hint that element i of xs will be read soon. An index past the end does
 // nothing. It never fails, admits nothing and takes no step.
-pub fn prefetch[T](xs: List[T], i: u64)
+pub fn prefetch[T](xs: List[T], i: u64) noalloc
 
-pub fn sum[T: integer](xs: List[T]) -> T {
+pub fn sum[T: integer](xs: List[T]) -> T noalloc {
     work_steps(0, list.len(xs))
     let mut t: T = int.narrow(0u8)
     for x in xs {
@@ -1083,4 +1083,4 @@ fn slots_finish_list[T](xs: View[List[T]])
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc

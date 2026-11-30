@@ -1,6 +1,6 @@
 // Module `text` (SEM-3, MEM-12).
-pub fn len(t: Text) -> u64
+pub fn len(t: Text) -> u64 noalloc
 
-pub fn as_string(t: Text) -> View[String] in t
+pub fn as_string(t: Text) -> View[String] in t noalloc
 
 pub fn copy_in(r: Region, s: String) -> Text in r

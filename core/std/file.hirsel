@@ -32,7 +32,7 @@ pub fn open(d: Dir, p: String, mode: OpenMode) -> Result[HostFile, IoError] wait
 /// Fails: Error(Denied | Closed | Other(_)); buf unchanged. Alloc: nothing; buf never
 /// grows. Prefix: on failure nothing was read. Cost: O(n) bytes.
 /// Ex: `list.clear(mut buf); let n = std.file.read_into(mut src, mut buf)?`
-pub fn read_into(mut f: HostFile, mut buf: Bytes) -> Result[u64, IoError] waits {
+pub fn read_into(mut f: HostFile, mut buf: Bytes) -> Result[u64, IoError] waits noalloc {
     host.read(mut f, mut buf)
 }
 
@@ -40,17 +40,17 @@ pub fn read_into(mut f: HostFile, mut buf: Bytes) -> Result[u64, IoError] waits 
 /// Fails: Error(WriteError(written: n, error: e)).
 /// Prefix: the first n bytes are written and stay written; the position moved by n.
 /// Alloc: nothing. Cost: O(len). Ex: `std.file.write_all(mut dst, list.slice(buf, 0, 17))?`
-pub fn write_all(mut f: HostFile, data: Bytes) -> Result[(), WriteError] waits {
+pub fn write_all(mut f: HostFile, data: Bytes) -> Result[(), WriteError] waits noalloc {
     host.write(mut f, data)
 }
 
 /// Appends at a byte offset with the same room requirement and EOF result as read_into.
-pub fn read_at(mut f: HostFile, at: u64, mut buf: Bytes) -> Result[u64, IoError] waits {
+pub fn read_at(mut f: HostFile, at: u64, mut buf: Bytes) -> Result[u64, IoError] waits noalloc {
     host.read_at(mut f, at, mut buf)
 }
 
 /// Writes data at a byte offset. Errors report the committed prefix.
-pub fn write_at(mut f: HostFile, at: u64, data: Bytes) -> Result[(), WriteError] waits {
+pub fn write_at(mut f: HostFile, at: u64, data: Bytes) -> Result[(), WriteError] waits noalloc {
     host.write_at(mut f, at, data)
 }
 

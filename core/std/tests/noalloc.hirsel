@@ -1,12 +1,16 @@
-// Law N1 (LANG-8, MEM-21): a `noalloc` call performs no admission. `subjects` calls every
-// core function that is marked `noalloc`, and is `noalloc` itself, so the checker accepts
-// it from the signatures alone. The law runs it under `bound bytes 0` on generated
+// Law N1 (LANG-8, MEM-21): a `noalloc` call performs no admission. `subjects` and
+// `storage_subjects` call the bodiless core functions marked `noalloc` that read or write
+// storage, and are `noalloc` themselves, so the checker accepts them from the signatures
+// alone. A marked function with a body is checked by the checker down to these trusted
+// leaves; bodiless scalar arithmetic (`int`, `float`, `simd`, `char`) works on registers.
+// The law runs both under `bound bytes 0` on generated
 // arguments. That limit is the oracle and is independent of the checker: it is the
 // run-time admission counter, and it refuses any admission of one byte or more with the
 // cause `Capacity`. The law catches a core function that is marked `noalloc` and whose
 // lowering admits on some input: a `pop` that gives storage back through a new block, a
-// `swap` through a temporary block, a `compare_bytes` that copies an operand.
-// A function that gains the mark gains a call in `subjects`.
+// `swap` or `copy_within` through a temporary block, a `compare_bytes` that copies an
+// operand, a hash or signature kernel that copies its input to scratch.
+// A bodiless function that gains the mark and touches storage gains a call here.
 fn subjects(mut xs: List[u64], b: Bytes, mut s: String, i: u64, j: u64) -> u64 noalloc {
     let n = list.len(xs)
     let mut acc = int.wrapping_add(n, list.capacity(xs))
@@ -51,14 +55,113 @@ fn subjects(mut xs: List[u64], b: Bytes, mut s: String, i: u64, j: u64) -> u64 n
     acc
 }
 
+fn storage_subjects(mut out: Bytes, mut s: String, mut d: Deque[u64], b: Bytes, i: u64, j: u64) ->
+    u64 noalloc {
+    assert(i == i)
+    let mut acc = option.unwrap(Some(i))
+    let _ = replace(mut acc, j)
+    let dn = deque.len(d)
+    if dn > 0 {
+        if let Some(_) = deque.get(d, i % dn) {
+            acc = int.wrapping_add(acc, 1)
+        }
+    }
+    if deque.len(d) > 1 {
+        acc = int.wrapping_add(acc, deque.swap_remove_back(mut d, 0))
+        acc = int.wrapping_add(acc, deque.swap_remove_front(mut d, deque.len(d) - 1))
+    }
+    if let Some(x) = deque.pop_front(mut d) {
+        acc = int.wrapping_add(acc, x)
+    }
+    if let Some(x) = deque.pop_back(mut d) {
+        acc = int.wrapping_add(acc, x)
+    }
+    let n = list.len(out)
+    if n >= 16 {
+        let v: Simd[u8, 16] = list.lanes(out, 0)
+        list.set_lanes(mut out, n - 16, v)
+    }
+    if n >= 8 {
+        let w: u64 = list.word_be(out, n - 8)
+        acc = int.wrapping_add(acc, w)
+        list.set_word_le(mut out, 0, i)
+        list.set_word_be(mut out, n - 8, j)
+    }
+    if n > 0 {
+        let old: u64 = int.widen(list.set(mut out, i % n, 7u8))
+        acc = int.wrapping_add(acc, old)
+        list.fill_slice(mut out, 0, j % n, 0u8)
+        list.copy_within(mut out, 0, i % n, n - i % n)
+        list.prefetch(out, i)
+        acc = int.wrapping_add(acc, list.len(list.slice(out, 0, j % n)))
+    }
+    if list.len(b) <= n {
+        list.copy_from_slice(mut out, 0, b)
+    }
+    let mut a: Inline[u8, 64] =[0; 64]
+    inline.set_word_le(mut a, i % 57, j)
+    let x: u64 = inline.word_be(a, j % 57)
+    acc = int.wrapping_add(acc, x)
+    inline.swap(mut a, i % 64, j % 64)
+    inline.copy_within(mut a, 0, 32, 32)
+    let c: Inline[u8, 64] = a
+    inline.copy_from_slice(mut a, 0, c, 64)
+    inline.prefetch(a, i)
+    let lanes: Simd[u8, 16] = inline.lanes(a, 0)
+    inline.set_lanes(mut a, 48, lanes)
+    acc = int.wrapping_add(acc, list.len(bytebuf.view_inline(a, 0, i % 65)))
+    if bytebuf.append_inline(mut out, a, 0, j % 65) {
+        acc = int.wrapping_add(acc, 1)
+    }
+    let mut h1: Inline[u32, 5] =[0; 5]
+    sha1.blocks(mut h1, b)
+    sha1.block(mut h1, a)
+    sha1.compress(mut h1, b, 0, list.len(b) / 64)
+    let mut h2: Inline[u32, 8] =[0; 8]
+    sha256.block(mut h2, a)
+    sha256.blocks(mut h2, b, 0, list.len(b) / 64)
+    let mut h5: Inline[u64, 8] =[0; 8]
+    let wide: Inline[u8, 128] =[0; 128]
+    sha512.block(mut h5, wide)
+    sha512.blocks(mut h5, b, 0, list.len(b) / 128)
+    let crc: u64 = int.widen(crc32c.combine(crc32c.update(0u32, b), 1u32, i))
+    acc = int.wrapping_add(acc, crc)
+    acc = int.wrapping_add(acc, crc64nvme.combine(crc64nvme.update(0u64, b), 1u64, j))
+    let ec = ed25519.verify(b, b, b) || p256.verify(b, b, b) || p256.verify_der(b, b, b)
+    let wide_ec = p384.verify(b, b, b) || p384.verify_der(b, b, b)
+    let rs = rsa.verify_pkcs1_sha256(b, b, b, b) || rsa.verify_pss_sha256(b, b, b, b)
+    if ec || wide_ec || rs {
+        acc = int.wrapping_add(acc, 1)
+    }
+    acc = int.wrapping_add(acc, list.len(string.as_bytes(s)))
+    string.truncate(mut s, i % (string.byte_len(s) + 1))
+    acc
+}
+
 fn admits_nothing(sample: ((List[u64], Bytes), (String, (u64, u64)))) -> Result[(), String] {
-    let (i, j) = sample.1.1
+    let (i, j) = sample.1 .1
     let got = isolate(fn() -> Result[u64, Capacity] {
-        let mut xs: List[u64] = clone(sample.0.0)
+        let mut xs: List[u64] = clone(sample.0 .0)
         let mut s = string.with_capacity(j % 8)
-        let _ = string.push_within(mut s, sample.1.0)
+        let _ = string.push_within(mut s, sample.1 .0)
+        let mut out: Bytes = clone(sample.0 .1)
+        let mut t: String = clone(sample.1 .0)
+        let mut d: Deque[u64] = deque.new()
+        for x in sample.0 .0 {
+            deque.push_back(mut d, x)
+        }
         bound bytes 0 {
-            subjects(mut xs, sample.0.1, mut s, i, j)
+            // The empty constructors are `noalloc`; their values are dropped here, outside a
+            // `noalloc` body, because an owned List, Map or Deque is not `noalloc_drop`.
+            let empty: List[u64] = list.new()
+            let m: Map[u64, u64] = map.new()
+            let e: Deque[u64] = deque.new()
+            let h: Heap[u64] = heap.new()
+            let blank = string.new()
+            let fresh = list.len(empty) + map.len(m) + deque.len(e) + heap.len(h)
+            let quiet = subjects(mut xs, sample.0 .1, mut s, i, j)
+            let stored = storage_subjects(mut out, mut t, mut d, sample.0 .1, i, j)
+            int.wrapping_add(int.wrapping_add(quiet, stored), fresh + string.byte_len(blank))
         }
     })
     match got {
@@ -81,8 +184,8 @@ fn noalloc_admits_nothing() -> bool {
     let mut config = prop.config()
     config.cases = 128
     let sample = prop.pair(prop.pair(prop.list_of(prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), 0, 24),
-        prop.bytes_of(0, 24)), prop.pair(prop.string_of(prop.ascii(), 0, 12), prop.pair(
-        prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF))))
+        prop.bytes_of(0, 24)), prop.pair(prop.string_of(prop.ascii(), 0, 12), prop.pair(prop.u64_in(
+        0, 0xFFFF_FFFF_FFFF_FFFF), prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF))))
     if let Ok(()) = prop.check(config, take sample, admits_nothing) {
         true
     } else {

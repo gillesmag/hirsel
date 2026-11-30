@@ -1,97 +1,97 @@
 // Module `simd` (SEM-11). The checker types each operation at its call.
 // The signatures below name a representative shape.
-pub fn wrapping_add(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn wrapping_add(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn wrapping_sub(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn wrapping_sub(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn saturating_add(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn saturating_add(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn saturating_sub(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn saturating_sub(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn wrapping_mul(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn wrapping_mul(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn madd_i16(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[i32, 4]
+pub fn madd_i16(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[i32, 4] noalloc
 
-pub fn mulhi_i16(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[i16, 8]
+pub fn mulhi_i16(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[i16, 8] noalloc
 
-pub fn pack_saturating(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[u8, 16]
+pub fn pack_saturating(a: Simd[i16, 8], b: Simd[i16, 8]) -> Simd[u8, 16] noalloc
 
-pub fn eq(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn eq(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn lt(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn lt(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn splat(x: u8) -> Simd[u8, 16]
+pub fn splat(x: u8) -> Simd[u8, 16] noalloc
 
-pub fn from(a: Inline[u8, 16]) -> Simd[u8, 16]
+pub fn from(a: Inline[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn swizzle(t: Simd[u8, 16], i: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn swizzle(t: Simd[u8, 16], i: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn cast(v: Simd[u8, 16]) -> Simd[u8, 16]
+pub fn cast(v: Simd[u8, 16]) -> Simd[u8, 16] noalloc
 
-pub fn any(v: Simd[u8, 16]) -> bool
+pub fn any(v: Simd[u8, 16]) -> bool noalloc
 
-pub fn bitmask(v: Simd[u8, 16]) -> u64
+pub fn bitmask(v: Simd[u8, 16]) -> u64 noalloc
 
-pub fn neg(a: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn neg(a: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn abs(a: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn abs(a: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn sqrt(a: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn sqrt(a: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn is_nan(a: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn is_nan(a: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn is_finite(a: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn is_finite(a: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn sum(a: Simd[f32, 4]) -> f32
+pub fn sum(a: Simd[f32, 4]) -> f32 noalloc
 
-pub fn reduce_min(a: Simd[f32, 4]) -> f32
+pub fn reduce_min(a: Simd[f32, 4]) -> f32 noalloc
 
-pub fn reduce_max(a: Simd[f32, 4]) -> f32
+pub fn reduce_max(a: Simd[f32, 4]) -> f32 noalloc
 
-pub fn to_bits(a: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn to_bits(a: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn from_bits(a: Simd[u32, 4]) -> Simd[f32, 4]
+pub fn from_bits(a: Simd[u32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn widen(a: Simd[f32, 4]) -> Simd[f64, 4]
+pub fn widen(a: Simd[f32, 4]) -> Simd[f64, 4] noalloc
 
-pub fn widen_low(a: Simd[f32, 4]) -> Simd[f64, 2]
+pub fn widen_low(a: Simd[f32, 4]) -> Simd[f64, 2] noalloc
 
-pub fn widen_high(a: Simd[f32, 4]) -> Simd[f64, 2]
+pub fn widen_high(a: Simd[f32, 4]) -> Simd[f64, 2] noalloc
 
-pub fn narrow(a: Simd[f64, 4]) -> Simd[f32, 4]
+pub fn narrow(a: Simd[f64, 4]) -> Simd[f32, 4] noalloc
 
-pub fn from_int(a: Simd[u32, 4]) -> Simd[f32, 4]
+pub fn from_int(a: Simd[u32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn add(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn add(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn sub(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn sub(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn mul(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn mul(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn div(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn div(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn min(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn min(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn max(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn max(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn ne(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn ne(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn le(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn le(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn gt(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn gt(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn ge(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+pub fn ge(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4] noalloc
 
-pub fn dot(a: Simd[f32, 4], b: Simd[f32, 4]) -> f32
+pub fn dot(a: Simd[f32, 4], b: Simd[f32, 4]) -> f32 noalloc
 
-pub fn narrow_pair(a: Simd[f64, 2], b: Simd[f64, 2]) -> Simd[f32, 4]
+pub fn narrow_pair(a: Simd[f64, 2], b: Simd[f64, 2]) -> Simd[f32, 4] noalloc
 
-pub fn mul_add(a: Simd[f32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn mul_add(a: Simd[f32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn select(a: Simd[u32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4]
+pub fn select(a: Simd[u32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4] noalloc
 
-pub fn shuffle(a: Simd[f32, 4], b: Simd[f32, 4], c: Inline[u8, 4]) -> Simd[f32, 4]
+pub fn shuffle(a: Simd[f32, 4], b: Simd[f32, 4], c: Inline[u8, 4]) -> Simd[f32, 4] noalloc
 
-pub fn extract(a: Simd[f32, 4], b: u8) -> f32
+pub fn extract(a: Simd[f32, 4], b: u8) -> f32 noalloc
 
-pub fn to_int(a: Simd[f32, 4]) -> Result[Inline[i32, 4], FloatError]
+pub fn to_int(a: Simd[f32, 4]) -> Result[Inline[i32, 4], FloatError] noalloc

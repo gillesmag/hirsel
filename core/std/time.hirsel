@@ -37,7 +37,7 @@ const BILLION: i64 = 1000000000
 /// except centuries not divisible by 400.
 /// Fails: None for a nonexistent date or a year above 9999. Alloc: nothing. Cost: O(1).
 /// Ex: `time.date(2000, 2, 29)` is Some.
-pub fn date(y: u16, m: u8, d: u8) -> Option[Date] {
+pub fn date(y: u16, m: u8, d: u8) -> Option[Date] noalloc {
     if y > 9999 || m == 0 || m > 12 || d == 0 {
         return None
     }
@@ -59,21 +59,21 @@ pub fn date(y: u16, m: u8, d: u8) -> Option[Date] {
 }
 
 /// Gregorian year, 0 to 9999. Alloc: nothing. Cost: O(1).
-pub fn year(d: Date) -> u16 {
+pub fn year(d: Date) -> u16 noalloc {
     d.year
 }
 
 /// Month, 1 to 12. Alloc: nothing. Cost: O(1).
-pub fn month(d: Date) -> u8 {
+pub fn month(d: Date) -> u8 noalloc {
     d.month
 }
 
 /// Day of the month, starting at 1. Alloc: nothing. Cost: O(1).
-pub fn day(d: Date) -> u8 {
+pub fn day(d: Date) -> u8 noalloc {
     d.day
 }
 
-fn floor_div(n: i64, divisor: i64) -> i64 {
+fn floor_div(n: i64, divisor: i64) -> i64 noalloc {
     let q = n / divisor
     if n % divisor < 0 {
         q - 1
@@ -84,7 +84,7 @@ fn floor_div(n: i64, divisor: i64) -> i64 {
 
 /// Days since 1970-01-01. Uses Hinnant's days_from_civil.
 /// Alloc: nothing. Cost: O(1). Ex: `days` of 0000-01-01 is -719528.
-pub fn days(d: Date) -> i64 {
+pub fn days(d: Date) -> i64 noalloc {
     let y: i64 = int.widen(d.year)
     let m: i64 = int.widen(d.month)
     let dom: i64 = int.widen(d.day)
@@ -107,7 +107,7 @@ pub fn days(d: Date) -> i64 {
 
 /// The inverse of days, using Hinnant's civil_from_days.
 /// Fails: None outside -719528 to 2932896. Alloc: nothing. Cost: O(1).
-pub fn from_days(n: i64) -> Option[Date] {
+pub fn from_days(n: i64) -> Option[Date] noalloc {
     if n < MIN_DAY || n > MAX_DAY {
         return None
     }
@@ -132,7 +132,7 @@ pub fn from_days(n: i64) -> Option[Date] {
 }
 
 /// The day of the week. 1970-01-01 is Thursday. Alloc: nothing. Cost: O(1).
-pub fn weekday(d: Date) -> Weekday {
+pub fn weekday(d: Date) -> Weekday noalloc {
     let n = days(d) + 3
     let i: u64 = int.narrow(n - floor_div(n, 7) * 7)
     let weekdays: Inline[Weekday, 7] =[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday,
@@ -142,7 +142,7 @@ pub fn weekday(d: Date) -> Weekday {
 
 /// Constructs a timestamp. Fails: None for nanos >= 10^9 or an instant outside
 /// years 0-9999 UTC. Alloc: nothing. Cost: O(1).
-pub fn from_unix(secs: i64, ns: u32) -> Option[Timestamp] {
+pub fn from_unix(secs: i64, ns: u32) -> Option[Timestamp] noalloc {
     if secs < MIN_SEC || secs > MAX_SEC || ns >= 1000000000 {
         return None
     }
@@ -152,7 +152,7 @@ pub fn from_unix(secs: i64, ns: u32) -> Option[Timestamp] {
 /// Converts the epoch milliseconds from host.wall_ms or CallInfo.at.
 /// Fails: None above 253402300799999. Alloc: nothing. Cost: O(1).
 /// Ex: `let now = time.from_unix_ms(host.wall_ms(c))?`
-pub fn from_unix_ms(ms: u64) -> Option[Timestamp] {
+pub fn from_unix_ms(ms: u64) -> Option[Timestamp] noalloc {
     if ms > 253402300799999 {
         return None
     }
@@ -160,23 +160,23 @@ pub fn from_unix_ms(ms: u64) -> Option[Timestamp] {
 }
 
 /// Whole seconds since the Unix epoch, rounded down. Alloc: nothing. Cost: O(1).
-pub fn unix_secs(t: Timestamp) -> i64 {
+pub fn unix_secs(t: Timestamp) -> i64 noalloc {
     t.secs
 }
 
 /// Nanoseconds since the start of the second. Alloc: nothing. Cost: O(1).
-pub fn subsec_nanos(t: Timestamp) -> u32 {
+pub fn subsec_nanos(t: Timestamp) -> u32 noalloc {
     t.nanos
 }
 
 /// Milliseconds since the Unix epoch, rounded toward negative infinity.
 /// Alloc: nothing. Cost: O(1). Ex: `from_unix(-1, 999999999)` is at -1 ms.
-pub fn unix_ms(t: Timestamp) -> i64 {
+pub fn unix_ms(t: Timestamp) -> i64 noalloc {
     t.secs * 1000 + int.widen(t.nanos / 1000000)
 }
 
 /// Adds d nanoseconds. Fails: None outside the timestamp range. Alloc: nothing. Cost: O(1).
-pub fn add(t: Timestamp, d: i64) -> Option[Timestamp] {
+pub fn add(t: Timestamp, d: i64) -> Option[Timestamp] noalloc {
     let n: i64 = int.widen(t.nanos)
     let fraction = n + d % BILLION
     let carry = floor_div(fraction, BILLION)
@@ -185,7 +185,7 @@ pub fn add(t: Timestamp, d: i64) -> Option[Timestamp] {
 
 /// Signed distance `to - from` in nanoseconds. Fails: None when it exceeds i64.
 /// Alloc: nothing. Cost: O(1).
-pub fn between(from: Timestamp, to: Timestamp) -> Option[i64] {
+pub fn between(from: Timestamp, to: Timestamp) -> Option[i64] noalloc {
     let mut secs = to.secs - from.secs
     let end: i64 = int.widen(to.nanos)
     let start: i64 = int.widen(from.nanos)
@@ -203,7 +203,7 @@ pub fn between(from: Timestamp, to: Timestamp) -> Option[i64] {
 
 /// Constructs civil time on d. Fails: None for hour >= 24, minute or second >= 60,
 /// or nanos >= 10^9. Alloc: nothing. Cost: O(1).
-pub fn at(d: Date, h: u8, m: u8, s: u8, ns: u32) -> Option[Civil] {
+pub fn at(d: Date, h: u8, m: u8, s: u8, ns: u32) -> Option[Civil] noalloc {
     if h >= 24 || m >= 60 || s >= 60 || ns >= 1000000000 {
         return None
     }
@@ -211,31 +211,31 @@ pub fn at(d: Date, h: u8, m: u8, s: u8, ns: u32) -> Option[Civil] {
 }
 
 /// The civil date. Alloc: nothing. Cost: O(1).
-pub fn date_of(c: Civil) -> Date {
+pub fn date_of(c: Civil) -> Date noalloc {
     c.date
 }
 
 /// The hour, 0 to 23. Alloc: nothing. Cost: O(1).
-pub fn hour(c: Civil) -> u8 {
+pub fn hour(c: Civil) -> u8 noalloc {
     c.hour
 }
 
 /// The minute, 0 to 59. Alloc: nothing. Cost: O(1).
-pub fn minute(c: Civil) -> u8 {
+pub fn minute(c: Civil) -> u8 noalloc {
     c.minute
 }
 
 /// The second, 0 to 59. Alloc: nothing. Cost: O(1).
-pub fn second(c: Civil) -> u8 {
+pub fn second(c: Civil) -> u8 noalloc {
     c.second
 }
 
 /// The nanosecond within the second. Alloc: nothing. Cost: O(1).
-pub fn nanos(c: Civil) -> u32 {
+pub fn nanos(c: Civil) -> u32 noalloc {
     c.nanos
 }
 
-fn offset_seconds(offset: i32) -> i64 {
+fn offset_seconds(offset: i32) -> i64 noalloc {
     assert(offset >= -1439)
     assert(offset <= 1439)
     let minutes: i64 = int.widen(offset)
@@ -245,7 +245,7 @@ fn offset_seconds(offset: i32) -> i64 {
 /// The wall-clock reading at offset minutes east of UTC.
 /// Fails: Fail("assert") outside -1439..=1439, None when the reading leaves years 0-9999.
 /// Alloc: nothing. Cost: O(1).
-pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] {
+pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] noalloc {
     let secs = t.secs + offset_seconds(offset)
     let epoch_day = floor_div(secs, DAY_SECONDS)
     let d = from_days(epoch_day)?
@@ -257,7 +257,7 @@ pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] {
 /// The UTC instant at which a clock at offset minutes east of UTC reads c.
 /// Fails: Fail("assert") outside -1439..=1439, None outside the timestamp range.
 /// Alloc: nothing. Cost: O(1). Ex: `time.timestamp(time.civil(t, o)?, o) == Some(t)`.
-pub fn timestamp(c: Civil, offset: i32) -> Option[Timestamp] {
+pub fn timestamp(c: Civil, offset: i32) -> Option[Timestamp] noalloc {
     let east = offset_seconds(offset)
     let h: i64 = int.widen(c.hour)
     let m: i64 = int.widen(c.minute)

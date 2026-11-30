@@ -3,7 +3,7 @@
 // Compress count 64-byte blocks of b, from at, into the state h, in order.
 // A range outside b, including an overflowing end, fails with Bounds before
 // any write. Alloc: nothing.
-pub fn blocks(mut h: Inline[u32, 8], b: Bytes, at: u64, count: u64)
+pub fn blocks(mut h: Inline[u32, 8], b: Bytes, at: u64, count: u64) noalloc
 
 // Compress one 64-byte block into h. Alloc: nothing.
-pub fn block(mut h: Inline[u32, 8], b: Inline[u8, 64])
+pub fn block(mut h: Inline[u32, 8], b: Inline[u8, 64]) noalloc

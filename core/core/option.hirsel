@@ -1,8 +1,8 @@
 // Module `option` (FAIL-2).
-pub fn unwrap[T](take x: Option[T]) -> T
+pub fn unwrap[T](take x: Option[T]) -> T noalloc
 
 /// Copies a plain payload out of its view.
-pub fn copied[T: plain](x: Option[View[T]]) -> Option[T] {
+pub fn copied[T: plain](x: Option[View[T]]) -> Option[T] noalloc {
     match x {
         Some(v) => Some(v),
         None => None,

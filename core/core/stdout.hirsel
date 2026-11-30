@@ -3,7 +3,7 @@ pub fn write(out: Stdout, s: String) -> Result[(), WriteError] waits
 
 pub fn write_bytes(out: Stdout, b: Bytes) -> Result[(), WriteError] waits
 
-pub fn is_terminal(o: Stdout) -> bool
+pub fn is_terminal(o: Stdout) -> bool noalloc
 
 // The terminal's size, or None when the stream is not a terminal or gives no size.
 pub fn size(o: Stdout) -> Option[TermSize] {

@@ -1,44 +1,44 @@
 // Module `float` (SEM-2).
-pub fn mul_add[F: float](a: F, b: F, c: F) -> F
+pub fn mul_add[F: float](a: F, b: F, c: F) -> F noalloc
 
-pub fn sqrt[F: float](x: F) -> F
+pub fn sqrt[F: float](x: F) -> F noalloc
 
-pub fn abs[F: float](x: F) -> F
+pub fn abs[F: float](x: F) -> F noalloc
 
-pub fn floor[F: float](x: F) -> F
+pub fn floor[F: float](x: F) -> F noalloc
 
-pub fn ceil[F: float](x: F) -> F
+pub fn ceil[F: float](x: F) -> F noalloc
 
-pub fn trunc[F: float](x: F) -> F
+pub fn trunc[F: float](x: F) -> F noalloc
 
-pub fn round[F: float](x: F) -> F
+pub fn round[F: float](x: F) -> F noalloc
 
-pub fn round_even[F: float](x: F) -> F
+pub fn round_even[F: float](x: F) -> F noalloc
 
-pub fn eq[F: float](a: F, b: F) -> bool
+pub fn eq[F: float](a: F, b: F) -> bool noalloc
 
-pub fn lt[F: float](a: F, b: F) -> bool
+pub fn lt[F: float](a: F, b: F) -> bool noalloc
 
-pub fn le[F: float](a: F, b: F) -> bool
+pub fn le[F: float](a: F, b: F) -> bool noalloc
 
-pub fn gt[F: float](a: F, b: F) -> bool
+pub fn gt[F: float](a: F, b: F) -> bool noalloc
 
-pub fn ge[F: float](a: F, b: F) -> bool
+pub fn ge[F: float](a: F, b: F) -> bool noalloc
 
-pub fn total_order[F: float](a: F, b: F) -> Order
+pub fn total_order[F: float](a: F, b: F) -> Order noalloc
 
-pub fn to_int[F: float, I: integer](x: F) -> Result[I, FloatError]
+pub fn to_int[F: float, I: integer](x: F) -> Result[I, FloatError] noalloc
 
-pub fn from_int[I: integer, F: float](x: I) -> F
+pub fn from_int[I: integer, F: float](x: I) -> F noalloc
 
-pub fn widen(x: f32) -> f64
+pub fn widen(x: f32) -> f64 noalloc
 
-pub fn narrow(x: f64) -> f32
+pub fn narrow(x: f64) -> f32 noalloc
 
-pub fn to_bits32(x: f32) -> u32
+pub fn to_bits32(x: f32) -> u32 noalloc
 
-pub fn to_bits64(x: f64) -> u64
+pub fn to_bits64(x: f64) -> u64 noalloc
 
-pub fn from_bits32(b: u32) -> f32
+pub fn from_bits32(b: u32) -> f32 noalloc
 
-pub fn from_bits64(b: u64) -> f64
+pub fn from_bits64(b: u64) -> f64 noalloc

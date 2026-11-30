@@ -14,7 +14,7 @@ const WORD: u64 = 64
 
 const ALL: u64 = 0xffffffffffffffffu64
 
-fn words_for(n: u64) -> u64 {
+fn words_for(n: u64) -> u64 noalloc {
     let tail: u64 = if n % WORD == 0 {
         0
     } else {
@@ -42,7 +42,7 @@ pub fn try_new(n: u64) -> Result[BitSet, Capacity] {
 
 /// Number of bit positions, including clear positions. Cost: O(1).
 /// Ex: `std.bitset.len(seen)`
-pub fn len(s: BitSet) -> u64 {
+pub fn len(s: BitSet) -> u64 noalloc {
     s.len
 }
 
@@ -77,14 +77,14 @@ pub fn try_resize(mut s: BitSet, n: u64) -> Result[(), Capacity] {
 
 /// Whether bit i is set. Fails: Fail("assert") when i >= len. Alloc: nothing. Cost: O(1).
 /// Ex: `std.bitset.get(seen, field)`
-pub fn get(s: BitSet, i: u64) -> bool {
+pub fn get(s: BitSet, i: u64) -> bool noalloc {
     assert(i < s.len)
     (s.words[i / WORD] >> int.truncate(i % WORD)) & 1 != 0
 }
 
 /// Sets bit i. Fails: Fail("assert") when i >= len; the set is unchanged. Alloc: nothing.
 /// Cost: O(1). Ex: `std.bitset.set(mut seen, field)`
-pub fn set(mut s: BitSet, i: u64) {
+pub fn set(mut s: BitSet, i: u64) noalloc {
     assert(i < s.len)
     let bit = 1u64 << int.truncate(i % WORD)
     s.words[i / WORD] = s.words[i / WORD] | bit
@@ -92,7 +92,7 @@ pub fn set(mut s: BitSet, i: u64) {
 
 /// Clears bit i. Fails: Fail("assert") when i >= len; the set is unchanged. Alloc: nothing.
 /// Cost: O(1). Ex: `std.bitset.clear(mut seen, field)`
-pub fn clear(mut s: BitSet, i: u64) {
+pub fn clear(mut s: BitSet, i: u64) noalloc {
     assert(i < s.len)
     let bit = 1u64 << int.truncate(i % WORD)
     s.words[i / WORD] = s.words[i / WORD] & (bit ^ ALL)
@@ -100,14 +100,14 @@ pub fn clear(mut s: BitSet, i: u64) {
 
 /// Clears every bit without changing len or storage. Alloc: nothing. Cost: O(len / 64).
 /// Ex: `std.bitset.clear_all(mut seen)`
-pub fn clear_all(mut s: BitSet) {
+pub fn clear_all(mut s: BitSet) noalloc {
     let wide = list.len(s.words)
     list.fill_slice(mut s.words, 0, wide, 0u64)
 }
 
 /// Number of set bits. Alloc: nothing. Cost: O(len / 64).
 /// Ex: `std.bitset.count(seen)`
-pub fn count(s: BitSet) -> u64 {
+pub fn count(s: BitSet) -> u64 noalloc {
     let mut total = 0u64
     let mut i = 0u64
     while i < list.len(s.words) {
@@ -120,7 +120,7 @@ pub fn count(s: BitSet) -> u64 {
 
 /// The first set bit at or after from, or None. from may be len or greater.
 /// Alloc: nothing. Cost: O(words scanned). Ex: `std.bitset.next_set(seen, at)`
-pub fn next_set(s: BitSet, from: u64) -> Option[u64] {
+pub fn next_set(s: BitSet, from: u64) -> Option[u64] noalloc {
     if from >= s.len {
         return None
     }

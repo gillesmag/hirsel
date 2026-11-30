@@ -425,7 +425,7 @@ refusal returns `Capacity(c)`.
 bytes it designates together with its policy. `seal`, the three derivations, `narrow` and `provide.secret`
 ([core](core.md#provide)) each make a new designation with one holder.
 `secret.share(s)` returns one more holder of the designation of `s`, as `share` adds a
-holder of an `Rc` ([MEM-16](memory.md#mem-16-counting)): it admits nothing, never fails
+holder of an `Rc` ([MEM-16](memory.md#mem-16-counting)): it is `noalloc`, never fails
 and never waits. Dropping a `Secret` removes its holder. When the last holder of a
 designation is dropped, the designation is **released**: the charge that `narrow` or
 `provide.secret` admitted for it is refunded. The bytes of a sealed secret stay while
@@ -564,7 +564,7 @@ gives `ShortKey` without computing a MAC. The JWS signing sink returns a 64-byte
 inline result padded with zeros after the tag.
 
 An authorized call takes one step for the call and the work steps of `data`, its
-algorithm's weight and one per quantum or part ([MEM-30](budgets.md#mem-30-step-bounds)), charged before issue. No operation waits or admits bytes. The tag, verdict or JWS key-size
+algorithm's weight and one per quantum or part ([MEM-30](budgets.md#mem-30-step-bounds)), charged before issue. No operation waits, and each is `noalloc`. The tag, verdict or JWS key-size
 refusal is a delivery at the replay point. The recording contains the designation,
 policy and public arguments, plus that delivery.
 [HMAC API](../../core/std/api/hmac.md#secret-keys).
@@ -797,7 +797,7 @@ recorded result. A recording of `aead_open` holds the plaintext it opened, so it
 sensitive as that plaintext, as a recording of received TLS plaintext is. To keep opened
 bytes sealed, store them with `wrap` and open them with `unwrap`, which give a `Secret`.
 
-**Charge and timing.** An AEAD call never waits or admits bytes. After preflight
+**Charge and timing.** An AEAD call never waits and is `noalloc`. After preflight
 refusals and before work, it charges the call step and the MEM-30 work steps for
 the combined length of `aad` and `plain` or `sealed`. Key state is run-owned.
 Timing and memory addresses are independent of key and plaintext values. Time may

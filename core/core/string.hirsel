@@ -1,5 +1,5 @@
 // Module `string` (SEM-3).
-pub fn new() -> String
+pub fn new() -> String noalloc
 
 pub fn from(s: String) -> String {
     let src = string.as_bytes(s)
@@ -27,7 +27,7 @@ pub fn from_utf8(take b: Bytes) -> Result[String, Bytes] {
 
 /// Borrows the entire span as text when every byte is valid UTF-8.
 /// Allocates nothing. The returned text freezes b for the lifetime of the view.
-pub fn view_utf8(b: Bytes) -> Option[View[String]] in b {
+pub fn view_utf8(b: Bytes) -> Option[View[String]] in b noalloc {
     if is_utf8(b) {
         Some(view_string(b))
     } else {
@@ -198,7 +198,7 @@ const UTF8_BYTE2_HIGH: Inline[u8, 16] =[1, 1, 1, 1, 1, 1, 1, 1, 230, 174, 186, 1
 
 // Scan the ASCII prefix in pairs of 128-byte runs. Charge one quantum per
 // complete pair and round the remaining prefix only once.
-fn utf8_ascii_prefix(b: Bytes) -> u64 {
+fn utf8_ascii_prefix(b: Bytes) -> u64 noalloc {
     let n = list.len(b)
     let mut i: u64 = 0
     let mut paid: u64 = 0
@@ -237,7 +237,7 @@ fn utf8_ascii_prefix(b: Bytes) -> u64 {
 }
 
 // The 128 bytes at `at`, which exist, are ASCII.
-fn ascii_run(b: Bytes, at: u64) -> bool {
+fn ascii_run(b: Bytes, at: u64) -> bool noalloc {
     let run = list.slice(b, at, at + 128)
     let a: Simd[u8, 32] = list.lanes(run, 0)
     let c: Simd[u8, 32] = list.lanes(run, 32)
@@ -247,7 +247,7 @@ fn ascii_run(b: Bytes, at: u64) -> bool {
 }
 
 // 32 bytes remain at `at` and are ASCII.
-fn ascii_block(b: Bytes, at: u64) -> bool {
+fn ascii_block(b: Bytes, at: u64) -> bool noalloc {
     if list.len(b) - at < 32 {
         return false
     }
@@ -258,7 +258,7 @@ fn ascii_block(b: Bytes, at: u64) -> bool {
 // Check 64 bytes at a scalar boundary with the three preceding bytes
 // available for the SIMD lookup. The caller validates any trailing partial
 // scalar at the start of the next iteration.
-fn utf8_block_valid(b: Bytes, i: u64) -> bool {
+fn utf8_block_valid(b: Bytes, i: u64) -> bool noalloc {
     let base = i - 3
     let win = list.slice(b, base, i + 64)
     let v0: Simd[u8, 32] = list.lanes(win, 3)
@@ -307,7 +307,7 @@ pub type Utf8Head {
     high: u8
 }
 
-pub fn utf8_head(b: u8) -> Option[Utf8Head] {
+pub fn utf8_head(b: u8) -> Option[Utf8Head] noalloc {
     if b < 0x80 {
         return Some(Utf8Head(width: 1, low: 0x80, high: 0xbf))
     }
@@ -341,8 +341,8 @@ pub fn utf8_head(b: u8) -> Option[Utf8Head] {
 /// Validates the continuation bytes of one unit, with available bytes including
 /// its lead. An error counts the valid prefix of an invalid unit, or is None
 /// when the input ends in an otherwise valid prefix.
-pub fn utf8_tail(head: Utf8Head, available: u64, read: scoped fn(u64) -> u8) -> Result[(), Option[
-    u64]] {
+pub fn utf8_tail(head: Utf8Head, available: u64, read: scoped fn(u64) -> u8 noalloc) -> Result[(),
+    Option[u64]] noalloc {
     for i in 1u64 .. head.width {
         if i >= available {
             return Error(None)
@@ -359,7 +359,7 @@ pub fn utf8_tail(head: Utf8Head, available: u64, read: scoped fn(u64) -> u8) -> 
     Ok(())
 }
 
-pub fn validate_utf8(b: Bytes) -> Result[(), Utf8Error] {
+pub fn validate_utf8(b: Bytes) -> Result[(), Utf8Error] noalloc {
     let n = list.len(b)
     let start = if n >= 128 {
         utf8_ascii_prefix(b)
@@ -415,7 +415,7 @@ pub fn validate_utf8(b: Bytes) -> Result[(), Utf8Error] {
     Ok(())
 }
 
-pub fn is_utf8(b: Bytes) -> bool {
+pub fn is_utf8(b: Bytes) -> bool noalloc {
     match validate_utf8(b) {
         Ok(()) => true,
         Error(_) => false,
@@ -432,9 +432,9 @@ pub fn into_bytes(take s: String) -> Bytes {
     out
 }
 
-pub fn as_bytes(s: String) -> View[Bytes] in s
+pub fn as_bytes(s: String) -> View[Bytes] in s noalloc
 
-pub fn slice(s: String, lo: u64, hi: u64) -> View[String] in s {
+pub fn slice(s: String, lo: u64, hi: u64) -> View[String] in s noalloc {
     let b = string.as_bytes(s)
     // Bounds when lo > hi or hi is past the length.
     let v = list.slice(b, lo, hi)
@@ -446,7 +446,7 @@ pub fn slice(s: String, lo: u64, hi: u64) -> View[String] in s {
     view_string(v)
 }
 
-pub fn next_scalar(s: String, at: u64) -> Option[(char, u64)] {
+pub fn next_scalar(s: String, at: u64) -> Option[(char, u64)] noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     if at == n {
@@ -568,7 +568,7 @@ pub fn push_within(mut s: String, t: String) -> bool noalloc
 /// for all char.utf8_len(c) × count bytes; otherwise returns false with s unchanged.
 pub fn fill_within(mut s: String, c: char, count: u64) -> bool noalloc
 
-pub fn scalar_count(s: String) -> u64 {
+pub fn scalar_count(s: String) -> u64 noalloc {
     let mut count: u64 = 0
     let mut at: u64 = 0
     while let Some((_, next)) = string.next_scalar(s, at) {
@@ -578,15 +578,15 @@ pub fn scalar_count(s: String) -> u64 {
     count
 }
 
-pkg fn padding(s: String, width: u64) -> u64 {
+pkg fn padding(s: String, width: u64) -> u64 noalloc {
     int.saturating_sub(width, scalar_count(s))
 }
 
-pkg fn pay_copy(count: u64) {
+pkg fn pay_copy(count: u64) noalloc {
     work_steps(5, count)
 }
 
-pkg fn aligned_byte(s: String, before: u64, count: u64, at: u64) -> u8 {
+pkg fn aligned_byte(s: String, before: u64, count: u64, at: u64) -> u8 noalloc {
     if at < before || at - before >= count {
         b' '
     } else {
@@ -628,7 +628,7 @@ pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) -
     IntegerField(digits, start, zeros: int.saturating_sub(width, used), negative)
 }
 
-pkg fn integer_size(field: IntegerField) -> u64 {
+pkg fn integer_size(field: IntegerField) -> u64 noalloc {
     64 - field.start + field.zeros + if field.negative {
         1u64
     } else {
@@ -636,7 +636,7 @@ pkg fn integer_size(field: IntegerField) -> u64 {
     }
 }
 
-pub fn integer_byte(field: IntegerField, at: u64) -> u8 {
+pub fn integer_byte(field: IntegerField, at: u64) -> u8 noalloc {
     let mut i = at
     if field.negative {
         if i == 0 {
@@ -654,7 +654,7 @@ pub fn integer_byte(field: IntegerField, at: u64) -> u8 {
 
 pub fn reserve(mut s: String, n: u64)
 
-pub fn truncate(mut s: String, n: u64) {
+pub fn truncate(mut s: String, n: u64) noalloc {
     {
         let b = string.as_bytes(s)
         let len = list.len(b)
@@ -715,10 +715,10 @@ fn of_bytes(take b: Bytes) -> String
 fn to_bytes(take s: String) -> Bytes
 
 // b is UTF-8 cut at scalar boundaries at both ends.
-fn view_string(b: Bytes) -> View[String] in b
+fn view_string(b: Bytes) -> View[String] in b noalloc
 
 // n <= byte_len(s), at a scalar boundary. Only the length changes: data and capacity stay.
-fn shorten(mut s: String, n: u64)
+fn shorten(mut s: String, n: u64) noalloc
 
 // Base64's private output tail. `out` has spare capacity for every write; the caller
 // publishes exactly one past the tail's last initialized byte.
@@ -731,4 +731,4 @@ fn base64_tail_publish(mut out: Bytes, len: u64)
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc

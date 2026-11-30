@@ -1,10 +1,10 @@
 // Module `char` (SEM-3). The type `char` is a builtin type name (LANG-7).
-pub fn from_u32(n: u32) -> Option[char]
+pub fn from_u32(n: u32) -> Option[char] noalloc
 
-pub fn to_u32(c: char) -> u32
+pub fn to_u32(c: char) -> u32 noalloc
 
 /// Number of UTF-8 bytes, 1 to 4. Cost: O(1). Ex: `char.utf8_len('é')` is 2
-pub fn utf8_len(c: char) -> u64 {
+pub fn utf8_len(c: char) -> u64 noalloc {
     let v = char.to_u32(c)
     if v < 0x80 {
         1
@@ -17,7 +17,7 @@ pub fn utf8_len(c: char) -> u64 {
     }
 }
 
-pub fn utf8_byte(c: char, at: u64) -> u8 {
+pub fn utf8_byte(c: char, at: u64) -> u8 noalloc {
     let width = utf8_len(c)
     let bits = to_u32(c)
     if width == 1 {

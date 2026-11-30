@@ -59,11 +59,11 @@ pub opaque type Deque[T]: shareable + send {
     d.head = 0
 }
 
-pub fn new[T]() -> Deque[T] {
+pub fn new[T]() -> Deque[T] noalloc {
     Deque(ring: slots_empty(), head: 0)
 }
 
-pub fn len[T](d: Deque[T]) -> u64 {
+pub fn len[T](d: Deque[T]) -> u64 noalloc {
     list.len(d.ring.raw)
 }
 
@@ -88,18 +88,18 @@ pub fn push_front[T](mut d: Deque[T], take x: T) {
 // Logical index i counts from the front. Each accessor follows List's
 // convention: a view or None for reads, Bounds for a write or removal at
 // i >= len. None of them admits anything.
-pub fn get[T](d: Deque[T], i: u64) -> Option[View[T]] in d {
+pub fn get[T](d: Deque[T], i: u64) -> Option[View[T]] in d noalloc {
     if i >= list.len(d.ring.raw) {
         return None
     }
     Some(slots_view(d.ring, slot(d, i)))
 }
 
-pub fn front[T](d: Deque[T]) -> Option[View[T]] in d {
+pub fn front[T](d: Deque[T]) -> Option[View[T]] in d noalloc {
     get(d, 0)
 }
 
-pub fn back[T](d: Deque[T]) -> Option[View[T]] in d {
+pub fn back[T](d: Deque[T]) -> Option[View[T]] in d noalloc {
     get(d, int.wrapping_sub(list.len(d.ring.raw), 1))
 }
 
@@ -143,7 +143,7 @@ pub fn remove[T](mut d: Deque[T], i: u64) -> T {
 }
 
 // Removes element i and moves the back element into its place.
-pub fn swap_remove_back[T](mut d: Deque[T], i: u64) -> T {
+pub fn swap_remove_back[T](mut d: Deque[T], i: u64) -> T noalloc {
     check_index(d, i)
     let last = int.wrapping_sub(list.len(d.ring.raw), 1)
     let at = slot(d, i)
@@ -156,7 +156,7 @@ pub fn swap_remove_back[T](mut d: Deque[T], i: u64) -> T {
 }
 
 // Removes element i and moves the front element into its place.
-pub fn swap_remove_front[T](mut d: Deque[T], i: u64) -> T {
+pub fn swap_remove_front[T](mut d: Deque[T], i: u64) -> T noalloc {
     check_index(d, i)
     let at = slot(d, i)
     let head = d.head
@@ -170,12 +170,12 @@ pub fn swap_remove_front[T](mut d: Deque[T], i: u64) -> T {
 }
 
 // The ring slot of logical index i. Only meaningful for a non-empty ring.
-fn slot[T](d: Deque[T], i: u64) -> u64 {
+fn slot[T](d: Deque[T], i: u64) -> u64 noalloc {
     int.wrapping_add(d.head, i) & int.wrapping_sub(list.capacity(d.ring.raw), 1)
 }
 
 // Bounds when i >= len, raised by indexing the slot list past its live count.
-fn check_index[T](d: Deque[T], i: u64) {
+fn check_index[T](d: Deque[T], i: u64) noalloc {
     if i >= list.len(d.ring.raw) {
         let _ = view d.ring.raw[i]
     }
@@ -192,7 +192,7 @@ fn finish_prepared_push[T](mut d: Deque[T], i: u64, at_front: bool) {
     slots_publish_spare(mut d.ring, i)
 }
 
-pub fn pop_front[T](mut d: Deque[T]) -> Option[T] {
+pub fn pop_front[T](mut d: Deque[T]) -> Option[T] noalloc {
     if list.len(d.ring.raw) == 0 {
         return None
     }
@@ -201,7 +201,7 @@ pub fn pop_front[T](mut d: Deque[T]) -> Option[T] {
     Some(take x)
 }
 
-pub fn pop_back[T](mut d: Deque[T]) -> Option[T] {
+pub fn pop_back[T](mut d: Deque[T]) -> Option[T] noalloc {
     if list.len(d.ring.raw) == 0 {
         return None
     }
@@ -249,7 +249,7 @@ type Slots[T]: shareable + send {
     raw: List[T]
 }
 
-fn slots_empty[T]() -> Slots[T]
+fn slots_empty[T]() -> Slots[T] noalloc
 
 fn slots_new[T](n: u64) -> Slots[T]
 
@@ -257,13 +257,13 @@ fn slots_unmark_spare[T](s: Slots[T], i: u64)
 
 fn slots_publish_spare[T](mut s: Slots[T], i: u64)
 
-fn slots_put[T](mut s: Slots[T], i: u64, take x: T)
+fn slots_put[T](mut s: Slots[T], i: u64, take x: T) noalloc
 
-fn slots_take[T](mut s: Slots[T], i: u64) -> T
+fn slots_take[T](mut s: Slots[T], i: u64) -> T noalloc
 
-fn slots_move[T](mut src: Slots[T], i: u64, mut dst: Slots[T], j: u64, n: u64)
+fn slots_move[T](mut src: Slots[T], i: u64, mut dst: Slots[T], j: u64, n: u64) noalloc
 
-fn slots_shift[T](mut s: Slots[T], i: u64, j: u64)
+fn slots_shift[T](mut s: Slots[T], i: u64, j: u64) noalloc
 
 fn slots_free[T](take s: Slots[T])
 
@@ -292,7 +292,7 @@ clone[T](d: Deque[T]) {
     take built
 }
 
-fn slots_view[T](s: Slots[T], i: u64) -> View[T] in s
+fn slots_view[T](s: Slots[T], i: u64) -> View[T] in s noalloc
 
 fn slots_needs_drop[T](s: Slots[T]) -> bool
 
@@ -301,4 +301,4 @@ fn slots_forget_ring[T](mut s: Slots[T], head: u64)
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc

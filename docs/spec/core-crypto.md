@@ -130,7 +130,7 @@ agreed value never leaves the schedule.
   the fixed 32-byte salt this rule and `PS256` require, so the rule needs no salt argument
   and no check of the wrapper's own. MGF1 uses the same hash. Verification uses only public
   values.
-- **Charges.** Each call admits no bytes and takes one step plus its work steps
+- **Charges.** Each call is `noalloc` and takes one step plus its work steps
   ([MEM-30](budgets.md#mem-30-step-bounds)): the fixed weight of its algorithm and one step
   for each quantum, or part, of `msg`, both from MEM-30's work table. A weight
   covers the largest key the rules above accept, 8192 bits for RSA, so the steps bound the

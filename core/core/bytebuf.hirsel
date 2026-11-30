@@ -3,7 +3,7 @@
 /// uses static storage with the same charge as an ordinary byte literal.
 pub fn freeze(take data: Bytes) -> FrozenBytes
 
-pub fn as_bytes(data: FrozenBytes) -> View[Bytes] in data
+pub fn as_bytes(data: FrozenBytes) -> View[Bytes] in data noalloc
 
 /// Like list.try_reserve. A fresh buffer may reserve up to 64 physical bytes
 /// using hint. The capacity, charges and refusal are those of list.try_reserve.
@@ -19,7 +19,7 @@ pub fn from_tail(mut head: Bytes, n: u64) -> Bytes
 
 /// Appends src[start .. end] from Inline[u8, N] when the range and spare
 /// capacity both fit. Returns false with the destination unchanged otherwise.
-pub fn append_inline[A: plain](mut out: Bytes, src: A, start: u64, end: u64) -> bool
+pub fn append_inline[A: plain](mut out: Bytes, src: A, start: u64, end: u64) -> bool noalloc
 
 /// Two independently owned 4096-aligned buffers for Direct file writes.
 /// Each has capacity n and the charge of list.with_capacity(n).
@@ -34,4 +34,4 @@ fn file_buffer(n: u64) -> Bytes
 fn file_partner(mut first: Bytes, n: u64) -> Bytes
 
 /// Borrows src[start .. end] from Inline[u8, N]. An invalid range raises Bounds.
-pub fn view_inline[A: plain](src: A, start: u64, end: u64) -> View[Bytes] in src
+pub fn view_inline[A: plain](src: A, start: u64, end: u64) -> View[Bytes] in src noalloc

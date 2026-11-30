@@ -2,7 +2,7 @@
 // byte index and apply eight reflected rounds with polynomial 0xc15d213aa4d7a795.
 const FINGERPRINT_TABLE: Inline[u64, 256] = fingerprint_table()
 
-fn fingerprint_table() -> Inline[u64, 256] {
+fn fingerprint_table() -> Inline[u64, 256] noalloc {
     let mut table: Inline[u64, 256] =[0; 256]
     for i in 0u64 .. 256 {
         let mut entry = i
@@ -20,7 +20,7 @@ fn fingerprint_table() -> Inline[u64, 256] {
 }
 
 /// CRC-64-AVRO of schema bytes. One lookup per byte in a 256-entry table. No admission.
-pub fn fingerprint(b: Bytes) -> u64 {
+pub fn fingerprint(b: Bytes) -> u64 noalloc {
     let mut fp: u64 = 0xc15d213aa4d7a795
     for x in b {
         let byte: u64 = int.widen(x)

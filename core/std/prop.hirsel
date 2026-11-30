@@ -52,12 +52,12 @@ fn source(seed: u64, index: u64, max_choices: u64, prefix: Option[List[u64]]) ->
         enumerating: false, rendering: false, rendered: None)
 }
 
-fn stop_enumeration(take reason: String) -> Never {
+fn stop_enumeration(take reason: String) -> Never noalloc {
     fail(take reason)
 }
 
 // After a discard, return zero without advancing either input stream.
-fn ready(mut s: Source) -> bool {
+fn ready(mut s: Source) -> bool noalloc {
     if s.overrun || s.invalid {
         return false
     }
@@ -76,7 +76,7 @@ fn ready(mut s: Source) -> bool {
     !s.overrun
 }
 
-fn replay_choice(s: Source, limit: u64) -> Option[u64] {
+fn replay_choice(s: Source, limit: u64) -> Option[u64] noalloc {
     if let Some(values) = s.prefix {
         let i = list.len(s.tape)
         if s.enumerating && i >= list.len(values) {
@@ -165,7 +165,7 @@ pub fn span[T](mut s: Source, label: u64, body: scoped fn(mut Source) -> T) -> T
     take value
 }
 
-pub fn reject(mut s: Source) {
+pub fn reject(mut s: Source) noalloc {
     s.invalid = true
 }
 

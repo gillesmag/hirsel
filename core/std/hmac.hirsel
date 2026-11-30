@@ -4,14 +4,14 @@ pub opaque type Hmac {
     outer: sha256.Sha256,
 }
 
-fn mask_block(mut block: Inline[u8, 64], mask: u8) {
+fn mask_block(mut block: Inline[u8, 64], mask: u8) noalloc {
     for i in 0u64 .. 64u64 {
         block[i] ^= mask
     }
 }
 
 /// Prepare the two SHA-256 states. Alloc: none. Cost: O(len(key)).
-pub fn start(key: Bytes) -> Hmac {
+pub fn start(key: Bytes) -> Hmac noalloc {
     let n = list.len(key)
     let mut block: Inline[u8, 64] =[0; 64]
     if n > 64 {
@@ -32,17 +32,17 @@ pub fn start(key: Bytes) -> Hmac {
 
 /// Append input[lo, hi), with list.slice's checked range semantics.
 /// Alloc: none. Cost: O(hi-lo).
-pub fn add(mut h: Hmac, input: Bytes, lo: u64, hi: u64) {
+pub fn add(mut h: Hmac, input: Bytes, lo: u64, hi: u64) noalloc {
     sha256.add(mut h.inner, input, lo, hi)
 }
 
 /// Append one byte. Alloc: none. Cost: O(1).
-pub fn add_byte(mut h: Hmac, x: u8) {
+pub fn add_byte(mut h: Hmac, x: u8) noalloc {
     sha256.add_byte(mut h.inner, x)
 }
 
 /// Return the current tag. Alloc: none. Cost: O(1).
-pub fn finish(h: Hmac) -> Inline[u8, 32] {
+pub fn finish(h: Hmac) -> Inline[u8, 32] noalloc {
     let digest = sha256.finish(h.inner)
     let mut outer = h.outer
     for x in digest {
@@ -52,7 +52,7 @@ pub fn finish(h: Hmac) -> Inline[u8, 32] {
 }
 
 /// Authenticate all data. Alloc: none. Cost: O(len(key) + len(data)).
-pub fn sha256(key: Bytes, data: Bytes) -> Inline[u8, 32] {
+pub fn sha256(key: Bytes, data: Bytes) -> Inline[u8, 32] noalloc {
     let mut h = start(key)
     add(mut h, data, 0, list.len(data))
     finish(h)
@@ -64,7 +64,7 @@ pub opaque type HmacSha1 {
 }
 
 /// Prepare the two SHA-1 states. Alloc: none. Cost: O(len(key)).
-pub fn start_sha1(key: Bytes) -> HmacSha1 {
+pub fn start_sha1(key: Bytes) -> HmacSha1 noalloc {
     let n = list.len(key)
     let mut block: Inline[u8, 64] =[0; 64]
     if n > 64 {
@@ -87,17 +87,17 @@ pub fn start_sha1(key: Bytes) -> HmacSha1 {
 
 /// Append input[lo, hi), with list.slice's checked range semantics.
 /// Alloc: none. Cost: O(hi-lo).
-pub fn add_sha1(mut h: HmacSha1, input: Bytes, lo: u64, hi: u64) {
+pub fn add_sha1(mut h: HmacSha1, input: Bytes, lo: u64, hi: u64) noalloc {
     sha1.add(mut h.inner, input, lo, hi)
 }
 
 /// Append one byte. Alloc: none. Cost: O(1).
-pub fn add_sha1_byte(mut h: HmacSha1, x: u8) {
+pub fn add_sha1_byte(mut h: HmacSha1, x: u8) noalloc {
     sha1.add_byte(mut h.inner, x)
 }
 
 /// Return the current tag. Alloc: none. Cost: O(1).
-pub fn finish_sha1(h: HmacSha1) -> Inline[u8, 20] {
+pub fn finish_sha1(h: HmacSha1) -> Inline[u8, 20] noalloc {
     let digest = sha1.finish(h.inner)
     let mut outer = h.outer
     for x in digest {
@@ -107,14 +107,14 @@ pub fn finish_sha1(h: HmacSha1) -> Inline[u8, 20] {
 }
 
 /// Authenticate all data. Alloc: none. Cost: O(len(key) + len(data)).
-pub fn sha1(key: Bytes, data: Bytes) -> Inline[u8, 20] {
+pub fn sha1(key: Bytes, data: Bytes) -> Inline[u8, 20] noalloc {
     let mut h = start_sha1(key)
     add_sha1(mut h, data, 0, list.len(data))
     finish_sha1(h)
 }
 
 /// Compare tags in time that depends only on their lengths. Alloc: none.
-pub fn equal(a: Bytes, b: Bytes) -> bool {
+pub fn equal(a: Bytes, b: Bytes) -> bool noalloc {
     let n = list.len(a)
     if n != list.len(b) {
         return false

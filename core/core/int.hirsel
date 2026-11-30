@@ -1,58 +1,58 @@
 // Module `int` (SEM-1).
 pub fn wrapping_add[T: integer](a: T, b: T) -> T noalloc
 
-pub fn wrapping_sub[T: integer](a: T, b: T) -> T
+pub fn wrapping_sub[T: integer](a: T, b: T) -> T noalloc
 
-pub fn wrapping_mul[T: integer](a: T, b: T) -> T
+pub fn wrapping_mul[T: integer](a: T, b: T) -> T noalloc
 
-pub fn wrapping_neg[T: integer](a: T) -> T
+pub fn wrapping_neg[T: integer](a: T) -> T noalloc
 
-pub fn abs[T: integer](a: T) -> T
+pub fn abs[T: integer](a: T) -> T noalloc
 
-pub fn wrapping_shl[T: integer](a: T, n: u32) -> T
+pub fn wrapping_shl[T: integer](a: T, n: u32) -> T noalloc
 
 pub fn checked_add[T: integer](a: T, b: T) -> Option[T] noalloc
 
-pub fn checked_sub[T: integer](a: T, b: T) -> Option[T]
+pub fn checked_sub[T: integer](a: T, b: T) -> Option[T] noalloc
 
-pub fn checked_mul[T: integer](a: T, b: T) -> Option[T]
+pub fn checked_mul[T: integer](a: T, b: T) -> Option[T] noalloc
 
-pub fn checked_div[T: integer](a: T, b: T) -> Option[T]
+pub fn checked_div[T: integer](a: T, b: T) -> Option[T] noalloc
 
-pub fn saturating_add[T: integer](a: T, b: T) -> T
+pub fn saturating_add[T: integer](a: T, b: T) -> T noalloc
 
-pub fn saturating_sub[T: integer](a: T, b: T) -> T
+pub fn saturating_sub[T: integer](a: T, b: T) -> T noalloc
 
 pub fn saturating_mul[T: integer](a: T, b: T) -> T noalloc
 
-pub fn mul_wide(a: u64, b: u64) -> (u64, u64)
+pub fn mul_wide(a: u64, b: u64) -> (u64, u64) noalloc
 
-pub fn leading_zeros[T: integer](x: T) -> u32
+pub fn leading_zeros[T: integer](x: T) -> u32 noalloc
 
-pub fn trailing_zeros[T: integer](x: T) -> u32
+pub fn trailing_zeros[T: integer](x: T) -> u32 noalloc
 
 pub fn count_ones[T: integer](x: T) -> u32 noalloc
 
-pub fn ilog2[T: integer](x: T) -> Option[u32]
+pub fn ilog2[T: integer](x: T) -> Option[u32] noalloc
 
-pub fn rotate_left[T: integer](x: T, n: u32) -> T
+pub fn rotate_left[T: integer](x: T, n: u32) -> T noalloc
 
-pub fn rotate_right[T: integer](x: T, n: u32) -> T
+pub fn rotate_right[T: integer](x: T, n: u32) -> T noalloc
 
-pub fn swap_bytes[T: integer](x: T) -> T
+pub fn swap_bytes[T: integer](x: T) -> T noalloc
 
-pub fn widen[T: integer, U: integer](x: T) -> U
+pub fn widen[T: integer, U: integer](x: T) -> U noalloc
 
-pub fn narrow[T: integer, U: integer](x: T) -> U
+pub fn narrow[T: integer, U: integer](x: T) -> U noalloc
 
-pub fn try_narrow[T: integer, U: integer](x: T) -> Option[U]
+pub fn try_narrow[T: integer, U: integer](x: T) -> Option[U] noalloc
 
-pub fn truncate[T: integer, U: integer](x: T) -> U
+pub fn truncate[T: integer, U: integer](x: T) -> U noalloc
 
 /// Returns the ASCII digit value below radix. Letters A through Z and a
 /// through z stand for 10 through 35. Other bytes return None. Radix bounds
 /// are the caller's grammar. Alloc: nothing. Cost: O(1).
-pub fn ascii_digit(b: u8, radix: u32) -> Option[u8] {
+pub fn ascii_digit(b: u8, radix: u32) -> Option[u8] noalloc {
     let digit = if b > b'9' && radix > 10 {
         // The mask folds both ASCII letter cases after subtracting 'A'.
         (int.wrapping_sub(b, b'A') & 0xDF) + 10
@@ -70,7 +70,7 @@ pub fn ascii_digit(b: u8, radix: u32) -> Option[u8] {
 /// Accumulates one numeric digit as value times radix plus digit. Returns None
 /// when the result exceeds limit, including arithmetic overflow. The caller
 /// checks that the digit and radix belong to its grammar. Alloc: nothing.
-pub fn accumulate_digit(value: u64, radix: u32, digit: u8, limit: u64) -> Option[u64] {
+pub fn accumulate_digit(value: u64, radix: u32, digit: u8, limit: u64) -> Option[u64] noalloc {
     let base: u64 = int.widen(radix)
     let d: u64 = int.widen(digit)
     let Some(product) = int.checked_mul(value, base) else {
@@ -86,7 +86,7 @@ pub fn accumulate_digit(value: u64, radix: u32, digit: u8, limit: u64) -> Option
     }
 }
 
-pub fn parse[T: integer](s: String) -> Result[T, ParseError] {
+pub fn parse[T: integer](s: String) -> Result[T, ParseError] noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     work_steps(1, n)
@@ -185,7 +185,7 @@ pub fn parse[T: integer](s: String) -> Result[T, ParseError] {
 /// digit. Fails: Fail for an invalid radix, before changing digits.
 /// Alloc: nothing. Cost: O(number of digits); a radix other than 10 takes one
 /// step per digit.
-pub fn radix_digits(n: u64, radix: u32, mut digits: Inline[u8, 64]) -> u64 {
+pub fn radix_digits(n: u64, radix: u32, mut digits: Inline[u8, 64]) -> u64 noalloc {
     if radix < 2 || radix > 36 {
         fail("int.radix_digits: radix outside 2..=36")
     }
@@ -214,7 +214,7 @@ pub fn radix_digits(n: u64, radix: u32, mut digits: Inline[u8, 64]) -> u64 {
 
 const DECIMAL_PAIRS: Inline[(u8, u8), 100] = decimal_pairs()
 
-fn decimal_pairs() -> Inline[(u8, u8), 100] {
+fn decimal_pairs() -> Inline[(u8, u8), 100] noalloc {
     let mut pairs: Inline[(u8, u8), 100] =[(b'0', b'0'); 100]
     for i in 0u8 .. 100 {
         pairs[i] = (b'0' + i / 10, b'0' + i % 10)
@@ -222,13 +222,13 @@ fn decimal_pairs() -> Inline[(u8, u8), 100] {
     pairs
 }
 
-fn decimal_pair(n: u64, mut digits: Inline[u8, 64], at: u64) {
+fn decimal_pair(n: u64, mut digits: Inline[u8, 64], at: u64) noalloc {
     let (high, low) = DECIMAL_PAIRS[n]
     digits[at] = high
     digits[at + 1] = low
 }
 
-fn decimal_four(n: u64, mut digits: Inline[u8, 64], at: u64) {
+fn decimal_four(n: u64, mut digits: Inline[u8, 64], at: u64) noalloc {
     decimal_pair(n / 100, mut digits, at)
     decimal_pair(n % 100, mut digits, at + 2)
 }
@@ -236,7 +236,7 @@ fn decimal_four(n: u64, mut digits: Inline[u8, 64], at: u64) {
 // Eight digits of a chunk below 10^8 at `at`. The chunk splits into two groups
 // of four and then four pairs. Each pair occupies 16 bits, so its decimal
 // arithmetic stays in its lane.
-fn decimal_eight(chunk: u64, mut digits: Inline[u8, 64], at: u64) {
+fn decimal_eight(chunk: u64, mut digits: Inline[u8, 64], at: u64) noalloc {
     let halves = chunk / 10000 | (chunk % 10000) << 32
     let upper = (int.wrapping_mul(halves, 10486) >> 20) & 0x0000007F0000007F
     let pairs = upper | int.wrapping_sub(halves, int.wrapping_mul(upper, 100)) << 16
@@ -255,7 +255,7 @@ fn decimal_eight(chunk: u64, mut digits: Inline[u8, 64], at: u64) {
 
 // A u64 has at most 20 digits: at most two chunks of eight, then four, then
 // three leading digits, so every step is written out and no loop needs a charge.
-fn decimal_digits(n: u64, mut digits: Inline[u8, 64]) -> u64 {
+fn decimal_digits(n: u64, mut digits: Inline[u8, 64]) -> u64 noalloc {
     let mut start: u64 = 64
     let mut value = n
     if value >= 100000000 {
@@ -295,11 +295,11 @@ fn decimal_digits(n: u64, mut digits: Inline[u8, 64]) -> u64 {
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc
 
 // The operators take concrete integers. These conversions retain the
 // original signedness and the narrowing enforces the original result width.
-fn is_signed[T: integer](_x: T) -> bool {
+fn is_signed[T: integer](_x: T) -> bool noalloc {
     let minus_one: Option[T] = int.try_narrow(-1i8)
     if let Some(_) = minus_one {
         true
@@ -308,7 +308,7 @@ fn is_signed[T: integer](_x: T) -> bool {
     }
 }
 
-fn trunc_div[T: integer](a: T, b: T) -> T {
+fn trunc_div[T: integer](a: T, b: T) -> T noalloc {
     if is_signed(a) {
         let x: i64 = int.narrow(a)
         let y: i64 = int.narrow(b)
@@ -320,7 +320,7 @@ fn trunc_div[T: integer](a: T, b: T) -> T {
     }
 }
 
-fn trunc_rem[T: integer](a: T, b: T) -> T {
+fn trunc_rem[T: integer](a: T, b: T) -> T noalloc {
     if is_signed(a) {
         let x: i64 = int.narrow(a)
         let y: i64 = int.narrow(b)
@@ -333,7 +333,7 @@ fn trunc_rem[T: integer](a: T, b: T) -> T {
 }
 
 /// Floor of the exact quotient. Fails with Division on zero or Overflow on MIN / -1.
-pub fn div_floor[T: integer](a: T, b: T) -> T {
+pub fn div_floor[T: integer](a: T, b: T) -> T noalloc {
     let q = trunc_div(a, b)
     let r = trunc_rem(a, b)
     let zero: T = int.narrow(0u8)
@@ -346,7 +346,7 @@ pub fn div_floor[T: integer](a: T, b: T) -> T {
 }
 
 /// Ceiling of the exact quotient. Fails with Division on zero or Overflow on MIN / -1.
-pub fn div_ceil[T: integer](a: T, b: T) -> T {
+pub fn div_ceil[T: integer](a: T, b: T) -> T noalloc {
     let q = trunc_div(a, b)
     let r = trunc_rem(a, b)
     let zero: T = int.narrow(0u8)
@@ -359,7 +359,7 @@ pub fn div_ceil[T: integer](a: T, b: T) -> T {
 }
 
 /// Quotient paired with a nonnegative Euclidean remainder. Fails as division does.
-pub fn div_euclid[T: integer](a: T, b: T) -> T {
+pub fn div_euclid[T: integer](a: T, b: T) -> T noalloc {
     let q = trunc_div(a, b)
     let zero: T = int.narrow(0u8)
     if trunc_rem(a, b) < zero {
@@ -370,7 +370,7 @@ pub fn div_euclid[T: integer](a: T, b: T) -> T {
 }
 
 /// Remainder in [0, |b|). Fails with Division on zero. MIN % -1 gives zero.
-pub fn rem_euclid[T: integer](a: T, b: T) -> T {
+pub fn rem_euclid[T: integer](a: T, b: T) -> T noalloc {
     let r = trunc_rem(a, b)
     let zero: T = int.narrow(0u8)
     if r >= zero {
@@ -383,7 +383,7 @@ pub fn rem_euclid[T: integer](a: T, b: T) -> T {
 }
 
 /// Exact mean truncated toward zero, including when a + b would overflow.
-pub fn midpoint[T: integer](a: T, b: T) -> T {
+pub fn midpoint[T: integer](a: T, b: T) -> T noalloc {
     if is_signed(a) {
         let x: i64 = int.narrow(a)
         let y: i64 = int.narrow(b)
@@ -405,25 +405,25 @@ pub fn midpoint[T: integer](a: T, b: T) -> T {
 }
 
 /// Whether x is a positive power of two.
-pub fn is_power_of_two[T: integer](x: T) -> bool {
+pub fn is_power_of_two[T: integer](x: T) -> bool noalloc {
     let zero: T = int.narrow(0u8)
     x > zero && int.count_ones(integer_word(x)) == 1
 }
 
 /// Least positive power of two at least x. Fails with Overflow if it does not fit.
-pub fn next_power_of_two[T: integer](x: T) -> T {
+pub fn next_power_of_two[T: integer](x: T) -> T noalloc {
     int.narrow(1u64 << int.widen(next_power_exponent(x)))
 }
 
 /// Least positive power of two at least x, or None if it does not fit.
-pub fn checked_next_power_of_two[T: integer](x: T) -> Option[T] {
+pub fn checked_next_power_of_two[T: integer](x: T) -> Option[T] noalloc {
     let Some(power) = checked_shl(1u64, next_power_exponent(x)) else {
         return None
     }
     int.try_narrow(power)
 }
 
-fn next_power_exponent[T: integer](x: T) -> u32 {
+fn next_power_exponent[T: integer](x: T) -> u32 noalloc {
     let one: T = int.narrow(1u8)
     if x <= one {
         return 0
@@ -434,7 +434,7 @@ fn next_power_exponent[T: integer](x: T) -> u32 {
 
 // The first power of two above each unsigned width fits both signs at
 // the next width. Narrowing lets the same body query every integer type.
-fn integer_width[T: integer](_x: T) -> u32 {
+fn integer_width[T: integer](_x: T) -> u32 noalloc {
     let fits16: Option[T] = int.try_narrow(256u16)
     if let None = fits16 {
         return 8
@@ -450,7 +450,7 @@ fn integer_width[T: integer](_x: T) -> u32 {
     64
 }
 
-fn integer_word[T: integer](x: T) -> u64 {
+fn integer_word[T: integer](x: T) -> u64 noalloc {
     if is_signed(x) {
         let wide: i64 = int.narrow(x)
         int.truncate(wide)
@@ -459,12 +459,12 @@ fn integer_word[T: integer](x: T) -> u64 {
     }
 }
 
-fn width_mask(width: u32) -> u64 {
+fn width_mask(width: u32) -> u64 noalloc {
     let unused: u64 = int.widen(64 - width)
     0xffffffffffffffffu64 >> unused
 }
 
-fn integer_from_word[T: integer](word: u64, example: T) -> T {
+fn integer_from_word[T: integer](word: u64, example: T) -> T noalloc {
     let unused: u64 = int.widen(64 - integer_width(example))
     if is_signed(example) {
         let extended: i64 = int.truncate(word << unused)
@@ -476,18 +476,18 @@ fn integer_from_word[T: integer](word: u64, example: T) -> T {
 }
 
 /// Number of unset bits in the original width.
-pub fn count_zeros[T: integer](x: T) -> u32 {
+pub fn count_zeros[T: integer](x: T) -> u32 noalloc {
     int.count_ones(~integer_word(x) & width_mask(integer_width(x)))
 }
 
 /// Consecutive set bits from the high end.
-pub fn leading_ones[T: integer](x: T) -> u32 {
+pub fn leading_ones[T: integer](x: T) -> u32 noalloc {
     let width = integer_width(x)
     int.leading_zeros(~integer_word(x) & width_mask(width)) - (64 - width)
 }
 
 /// Consecutive set bits from the low end.
-pub fn trailing_ones[T: integer](x: T) -> u32 {
+pub fn trailing_ones[T: integer](x: T) -> u32 noalloc {
     let width = integer_width(x)
     let zeros = ~integer_word(x) & width_mask(width)
     if zeros == 0 {
@@ -498,7 +498,7 @@ pub fn trailing_ones[T: integer](x: T) -> u32 {
 }
 
 /// All bits reversed within the original width.
-pub fn reverse_bits[T: integer](x: T) -> T {
+pub fn reverse_bits[T: integer](x: T) -> T noalloc {
     let word = integer_word(x)
     let pairs: u64 = 0x5555555555555555
     let quarters: u64 = 0x3333333333333333
@@ -510,7 +510,7 @@ pub fn reverse_bits[T: integer](x: T) -> T {
     integer_from_word(reversed >> unused, x)
 }
 
-fn shift_right[T: integer](x: T, n: u32) -> T {
+fn shift_right[T: integer](x: T, n: u32) -> T noalloc {
     if is_signed(x) {
         let word: i64 = int.narrow(x)
         let shift: i64 = int.widen(n)
@@ -523,12 +523,12 @@ fn shift_right[T: integer](x: T, n: u32) -> T {
 }
 
 /// Right shift modulo the width, sign extending for signed x.
-pub fn wrapping_shr[T: integer](x: T, n: u32) -> T {
+pub fn wrapping_shr[T: integer](x: T, n: u32) -> T noalloc {
     shift_right(x, n % integer_width(x))
 }
 
 /// Left shift with None for counts at least the width.
-pub fn checked_shl[T: integer](x: T, n: u32) -> Option[T] {
+pub fn checked_shl[T: integer](x: T, n: u32) -> Option[T] noalloc {
     if n < integer_width(x) {
         let shift: u64 = int.widen(n)
         Some(integer_from_word(integer_word(x) << shift, x))
@@ -538,7 +538,7 @@ pub fn checked_shl[T: integer](x: T, n: u32) -> Option[T] {
 }
 
 /// Right shift with None for counts at least the width.
-pub fn checked_shr[T: integer](x: T, n: u32) -> Option[T] {
+pub fn checked_shr[T: integer](x: T, n: u32) -> Option[T] noalloc {
     if n < integer_width(x) {
         Some(shift_right(x, n))
     } else {
@@ -547,13 +547,13 @@ pub fn checked_shr[T: integer](x: T, n: u32) -> Option[T] {
 }
 
 /// Negation, or None if the negation is outside the type's range.
-pub fn checked_neg[T: integer](x: T) -> Option[T] {
+pub fn checked_neg[T: integer](x: T) -> Option[T] noalloc {
     let zero: T = int.narrow(0u8)
     int.checked_sub(zero, x)
 }
 
 /// Absolute value, or None for signed MIN.
-pub fn checked_abs[T: integer](x: T) -> Option[T] {
+pub fn checked_abs[T: integer](x: T) -> Option[T] noalloc {
     let zero: T = int.narrow(0u8)
     if x < zero {
         checked_neg(x)
@@ -563,13 +563,13 @@ pub fn checked_abs[T: integer](x: T) -> Option[T] {
 }
 
 /// Negation clamped to the type's range.
-pub fn saturating_neg[T: integer](x: T) -> T {
+pub fn saturating_neg[T: integer](x: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     int.saturating_sub(zero, x)
 }
 
 /// Absolute value clamped to the type's range.
-pub fn saturating_abs[T: integer](x: T) -> T {
+pub fn saturating_abs[T: integer](x: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     if x < zero {
         saturating_neg(x)
@@ -579,7 +579,7 @@ pub fn saturating_abs[T: integer](x: T) -> T {
 }
 
 /// Absolute value modulo the width, so signed MIN returns MIN.
-pub fn wrapping_abs[T: integer](x: T) -> T {
+pub fn wrapping_abs[T: integer](x: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     if x < zero {
         int.wrapping_sub(zero, x)
@@ -589,7 +589,7 @@ pub fn wrapping_abs[T: integer](x: T) -> T {
 }
 
 /// Returns -1 for a negative x, 0 for zero, and 1 for a positive x.
-pub fn signum[T: integer](x: T) -> T {
+pub fn signum[T: integer](x: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     let one: T = int.narrow(1u8)
     if x < zero {
@@ -602,7 +602,7 @@ pub fn signum[T: integer](x: T) -> T {
 }
 
 /// Unsigned magnitude, including the magnitude of signed MIN.
-pub fn unsigned_abs[T: integer](x: T) -> u64 {
+pub fn unsigned_abs[T: integer](x: T) -> u64 noalloc {
     let zero: T = int.narrow(0u8)
     if x < zero {
         let signed: i64 = int.narrow(x)
@@ -614,7 +614,7 @@ pub fn unsigned_abs[T: integer](x: T) -> u64 {
 }
 
 /// Truncating remainder, or None on zero divisor.
-pub fn checked_rem[T: integer](a: T, b: T) -> Option[T] {
+pub fn checked_rem[T: integer](a: T, b: T) -> Option[T] noalloc {
     let zero: T = int.narrow(0u8)
     if b == zero {
         None
@@ -624,7 +624,7 @@ pub fn checked_rem[T: integer](a: T, b: T) -> Option[T] {
 }
 
 /// Truncating quotient, with MIN for MIN / -1. Fails with Division on zero.
-pub fn wrapping_div[T: integer](a: T, b: T) -> T {
+pub fn wrapping_div[T: integer](a: T, b: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     if b == zero {
         return trunc_div(a, b)
@@ -636,7 +636,7 @@ pub fn wrapping_div[T: integer](a: T, b: T) -> T {
 }
 
 /// Truncating quotient, with MAX for MIN / -1. Fails with Division on zero.
-pub fn saturating_div[T: integer](a: T, b: T) -> T {
+pub fn saturating_div[T: integer](a: T, b: T) -> T noalloc {
     let zero: T = int.narrow(0u8)
     if b == zero {
         return trunc_div(a, b)
@@ -648,7 +648,7 @@ pub fn saturating_div[T: integer](a: T, b: T) -> T {
 }
 
 /// Raises x to n by squaring. Fails with Overflow if the result does not fit.
-pub fn pow[T: integer](x: T, n: u32) -> T {
+pub fn pow[T: integer](x: T, n: u32) -> T noalloc {
     if is_signed(x) {
         int.narrow(pow_i64(int.narrow(x), n))
     } else {
@@ -656,7 +656,7 @@ pub fn pow[T: integer](x: T, n: u32) -> T {
     }
 }
 
-fn pow_i64(x: i64, n: u32) -> i64 {
+fn pow_i64(x: i64, n: u32) -> i64 noalloc {
     let mut value: i64 = 1
     let mut base = x
     let mut exponent = n
@@ -672,7 +672,7 @@ fn pow_i64(x: i64, n: u32) -> i64 {
     value
 }
 
-fn pow_u64(x: u64, n: u32) -> u64 {
+fn pow_u64(x: u64, n: u32) -> u64 noalloc {
     let mut value: u64 = 1
     let mut base = x
     let mut exponent = n
@@ -689,7 +689,7 @@ fn pow_u64(x: u64, n: u32) -> u64 {
 }
 
 /// Raises x to n, or returns None if the result does not fit.
-pub fn checked_pow[T: integer](x: T, n: u32) -> Option[T] {
+pub fn checked_pow[T: integer](x: T, n: u32) -> Option[T] noalloc {
     let mut value: T = int.narrow(1u8)
     let mut base = x
     let mut exponent = n
@@ -712,7 +712,7 @@ pub fn checked_pow[T: integer](x: T, n: u32) -> Option[T] {
 }
 
 /// Raises x to n modulo the width.
-pub fn wrapping_pow[T: integer](x: T, n: u32) -> T {
+pub fn wrapping_pow[T: integer](x: T, n: u32) -> T noalloc {
     let mut value: T = int.narrow(1u8)
     let mut base = x
     let mut exponent = n
@@ -729,7 +729,7 @@ pub fn wrapping_pow[T: integer](x: T, n: u32) -> T {
 }
 
 /// Raises x to n, clamped to the type's range.
-pub fn saturating_pow[T: integer](x: T, n: u32) -> T {
+pub fn saturating_pow[T: integer](x: T, n: u32) -> T noalloc {
     let mut value: T = int.narrow(1u8)
     let mut base = x
     let mut exponent = n

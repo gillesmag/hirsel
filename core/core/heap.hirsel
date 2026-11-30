@@ -3,15 +3,15 @@ pub opaque type Heap[T: ordered]: shareable + send {
     items: List[T]
 }
 
-pub fn new[T: ordered]() -> Heap[T] {
+pub fn new[T: ordered]() -> Heap[T] noalloc {
     Heap(items: list.new())
 }
 
-pub fn len[T: ordered](h: Heap[T]) -> u64 {
+pub fn len[T: ordered](h: Heap[T]) -> u64 noalloc {
     list.len(h.items)
 }
 
-pub fn peek[T: ordered](h: Heap[T]) -> Option[View[T]] in h {
+pub fn peek[T: ordered](h: Heap[T]) -> Option[View[T]] in h noalloc {
     list.get(h.items, 0)
 }
 
@@ -94,13 +94,13 @@ fn slots_unmark_spare[T](s: List[T], i: u64)
 
 fn slots_publish_spare[T](mut s: List[T], i: u64)
 
-fn slots_put[T](mut xs: List[T], i: u64, take x: T)
+fn slots_put[T](mut xs: List[T], i: u64, take x: T) noalloc
 
-fn slots_take[T](mut xs: List[T], i: u64) -> T
+fn slots_take[T](mut xs: List[T], i: u64) -> T noalloc
 
-fn slots_view[T](xs: List[T], i: u64) -> View[T] in xs
+fn slots_view[T](xs: List[T], i: u64) -> View[T] in xs noalloc
 
-fn slots_shift[T](mut xs: List[T], i: u64, j: u64)
+fn slots_shift[T](mut xs: List[T], i: u64, j: u64) noalloc
 
 // Growth is a move of the live prefix. Staying within the slot kernel also
 // preserves its evaluator liveness shadow across later pushes.

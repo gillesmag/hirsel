@@ -3,7 +3,7 @@
 // applies that same recurrence with one more zero byte.
 const TABLE: Inline[u32, 2048] = table()
 
-fn table() -> Inline[u32, 2048] {
+fn table() -> Inline[u32, 2048] noalloc {
     let mut t: Inline[u32, 2048] =[0; 2048]
     let mut i: u64 = 0
     let mut n: u32 = 0
@@ -33,7 +33,7 @@ fn table() -> Inline[u32, 2048] {
 
 /// Continue an IEEE CRC-32 over bytes[lo, hi). Ranges are checked as in list.slice.
 /// Alloc: none. Cost: O(hi-lo). Ex: `crc32.update(previous, b, 0, list.len(b))`.
-pub fn update(crc: u32, input: Bytes, lo: u64, hi: u64) -> u32 {
+pub fn update(crc: u32, input: Bytes, lo: u64, hi: u64) -> u32 noalloc {
     let b = list.slice(input, lo, hi)
     let n = list.len(b)
     let mut value = ~crc

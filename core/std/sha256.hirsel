@@ -8,13 +8,13 @@ pub opaque type Sha256 {
 }
 
 /// Initial SHA-256 state. Alloc: none. Cost: O(1).
-pub fn start() -> Sha256 {
+pub fn start() -> Sha256 noalloc {
     Sha256(h: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19], pending: [0; 64], used: 0, total: 0)
 }
 
 /// Start with one full block and an empty pending buffer. Alloc: none. Cost: O(1).
-pub fn start_block(b: Inline[u8, 64]) -> Sha256 {
+pub fn start_block(b: Inline[u8, 64]) -> Sha256 noalloc {
     let mut s = start()
     sha256.block(mut s.h, b)
     s.total = 64
@@ -23,7 +23,7 @@ pub fn start_block(b: Inline[u8, 64]) -> Sha256 {
 
 /// Append input[lo,hi), with list.slice's checked range semantics.
 /// Alloc: none; retains no input view. Cost: O(hi-lo). Ex: `sha256.add(mut s, b, 0, list.len(b))`.
-pub fn add(mut s: Sha256, input: Bytes, lo: u64, hi: u64) {
+pub fn add(mut s: Sha256, input: Bytes, lo: u64, hi: u64) noalloc {
     let b = list.slice(input, lo, hi)
     let n = list.len(b)
     s.total = int.wrapping_add(s.total, n)
@@ -58,7 +58,7 @@ pub fn add(mut s: Sha256, input: Bytes, lo: u64, hi: u64) {
 /// Append one byte, as `add` of a one-byte input. Lets a caller frame its
 /// input with tags and lengths without building a buffer.
 /// Alloc: none. Cost: O(1), at most one compression block. Ex: `sha256.add_byte(mut s, 17)`.
-pub fn add_byte(mut s: Sha256, x: u8) {
+pub fn add_byte(mut s: Sha256, x: u8) noalloc {
     s.total = int.wrapping_add(s.total, 1)
     s.pending[s.used] = x
     s.used += 1
@@ -70,7 +70,7 @@ pub fn add_byte(mut s: Sha256, x: u8) {
 
 /// Thirty-two network-order digest bytes. Leaves s usable for further add calls.
 /// Alloc: none. Cost: O(1), at most two compression blocks.
-pub fn finish(s: Sha256) -> Inline[u8, 32] {
+pub fn finish(s: Sha256) -> Inline[u8, 32] noalloc {
     let mut h = s.h
     let mut tail = s.pending
     tail[s.used] = 128
@@ -98,7 +98,7 @@ pub fn finish(s: Sha256) -> Inline[u8, 32] {
 
 /// FIPS 180-4 SHA-256 over all bytes. Alloc: none. Cost: O(n).
 /// Ex: `sha256.hash(string.as_bytes("abc"))`.
-pub fn hash(b: Bytes) -> Inline[u8, 32] {
+pub fn hash(b: Bytes) -> Inline[u8, 32] noalloc {
     let mut s = start()
     add(mut s, b, 0, list.len(b))
     finish(s)

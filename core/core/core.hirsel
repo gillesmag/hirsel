@@ -418,17 +418,17 @@ pub type ParseError = Empty | Invalid(u64) | OutOfRange
 
 pub type FloatError = NaN | OutOfRange
 
-pub fn fail(take msg: String) -> Never
+pub fn fail(take msg: String) -> Never noalloc
 
 /// Returns when `cond` holds; otherwise fails with `Fail("assert")` at the call (FAIL-2).
-pub fn assert(cond: bool)
+pub fn assert(cond: bool) noalloc
 
 /// Ends the owner here, including its implicit finalizer.
 pub fn drop[T](take x: T) {}
 
 pub fn isolate[R](body: scoped fn() -> R) -> Result[Result[R, Causes], Capacity]
 
-pub fn replace[T](mut q: T, take v: T) -> T
+pub fn replace[T](mut q: T, take v: T) -> T noalloc
 
 pub fn clone[T, U](x: T) -> U
 

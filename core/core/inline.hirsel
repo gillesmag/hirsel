@@ -1,38 +1,38 @@
 // Exchange two elements. Both indices must be in bounds before either moves.
-pub fn swap[A](mut a: A, i: u64, j: u64)
+pub fn swap[A](mut a: A, i: u64, j: u64) noalloc
 
 // Overwrite count existing elements starting at at from the start of src.
 // A range outside either Inline array fails with Bounds before any write.
-pub fn copy_from_slice[A: plain](mut dst: A, at: u64, src: A, count: u64)
+pub fn copy_from_slice[A: plain](mut dst: A, at: u64, src: A, count: u64) noalloc
 
 // Copy count elements of a starting at src over those starting at dst, as if
 // through a temporary. A range outside a fails with Bounds before any write.
-pub fn copy_within[A: plain](mut a: A, src: u64, dst: u64, count: u64)
+pub fn copy_within[A: plain](mut a: A, src: u64, dst: u64, count: u64) noalloc
 
 // Hint that element i of a will be read soon, as list.prefetch does. An index
 // past the end does nothing. It never fails, admits nothing and takes no step.
-pub fn prefetch[A: plain](a: A, i: u64)
+pub fn prefetch[A: plain](a: A, i: u64) noalloc
 
 // Read a u16, u32 or u64 (as fixed by the expected type) from an Inline byte
 // array. Invalid ranges fail with Bounds. Alloc: nothing.
-pub fn word_le[A: plain, T: integer](b: A, at: u64) -> T
+pub fn word_le[A: plain, T: integer](b: A, at: u64) -> T noalloc
 
 // Like word_le, in big-endian byte order.
-pub fn word_be[A: plain, T: integer](b: A, at: u64) -> T
+pub fn word_be[A: plain, T: integer](b: A, at: u64) -> T noalloc
 
 // Overwrite the u16, u32 or u64 x at byte offset at of an Inline byte array,
 // little-endian. Invalid ranges fail with Bounds before any write.
-pub fn set_word_le[A: plain, T: integer](mut a: A, at: u64, x: T)
+pub fn set_word_le[A: plain, T: integer](mut a: A, at: u64, x: T) noalloc
 
 // Like set_word_le, in big-endian byte order.
-pub fn set_word_be[A: plain, T: integer](mut a: A, at: u64, x: T)
+pub fn set_word_be[A: plain, T: integer](mut a: A, at: u64, x: T) noalloc
 
 // Read the n lanes of the expected vector type from the Inline array a, whose
 // elements are its lane type, starting at element at. Fails with Bounds unless
 // at + n <= len(a).
-pub fn lanes[A: plain](a: A, at: u64) -> Simd[u8, 16]
+pub fn lanes[A: plain](a: A, at: u64) -> Simd[u8, 16] noalloc
 
 // Overwrite the n elements of a starting at element at with the lanes of v, whose
 // lane type is a's element type. Fails with Bounds unless at + n <= len(a),
 // before any write.
-pub fn set_lanes[A: plain](mut a: A, at: u64, v: Simd[u8, 16])
+pub fn set_lanes[A: plain](mut a: A, at: u64, v: Simd[u8, 16]) noalloc

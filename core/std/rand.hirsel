@@ -17,19 +17,19 @@ const DXSM_MUL: u64 = 0xda942042e4dd58b5
 
 /// Sets the high and low state words to seed1 and seed2, as in Go NewPCG.
 /// The first output and every successor are fixed by that pair. Cost: O(1).
-pub fn new(seed1: u64, seed2: u64) -> Pcg {
+pub fn new(seed1: u64, seed2: u64) -> Pcg noalloc {
     Pcg(hi: seed1, lo: seed2)
 }
 
 /// Returns (hi, lo). Passing those words to new resumes the stream at this point.
-pub fn state(p: Pcg) -> (u64, u64) {
+pub fn state(p: Pcg) -> (u64, u64) noalloc {
     (p.hi, p.lo)
 }
 
 /// Advances the state by Go's 128-bit PCG recurrence modulo 2^128 and returns
 /// DXSM of the resulting state. Cost: one wide and two low-word multiplies for
 /// the state advance, followed by two low-word multiplies for DXSM.
-pub fn next(mut p: Pcg) -> u64 {
+pub fn next(mut p: Pcg) -> u64 noalloc {
     let (hi, lo) = int.mul_wide(p.lo, MUL_LO)
     let cross = int.wrapping_add(int.wrapping_mul(p.hi, MUL_LO), int.wrapping_mul(p.lo, MUL_HI))
     let low = int.wrapping_add(lo, INC_LO)
@@ -50,7 +50,7 @@ pub fn next(mut p: Pcg) -> u64 {
 /// Returns the accepted product's high word. Draw consumption matches Go's
 /// 64-bit Uint64N. Fails: Bounds for n == 0. Cost: expected fewer than two draws.
 /// Ex: `let die = std.rand.below(mut g, 6) + 1`.
-pub fn below(mut p: Pcg, n: u64) -> u64 {
+pub fn below(mut p: Pcg, n: u64) -> u64 noalloc {
     if n == 0 {
         // Use the same checked Bounds failure as an invalid collection index.
         let empty = string.as_bytes("")
@@ -72,7 +72,7 @@ pub fn below(mut p: Pcg, n: u64) -> u64 {
 
 /// Uniform in [0, 1). Scales the low 53 bits by 2^-53, so each multiple of
 /// 2^-53 below 1 is equally likely. Cost: one draw.
-pub fn float64(mut p: Pcg) -> f64 {
+pub fn float64(mut p: Pcg) -> f64 noalloc {
     let value: f64 = float.from_int(next(mut p) & 0x001fffffffffffff)
     value * (1.0 / 9007199254740992.0)
 }
@@ -81,7 +81,7 @@ pub fn float64(mut p: Pcg) -> f64 {
 /// drawn index in the remaining prefix. Each order is equally likely as far as
 /// the 128-bit stream allows. Cost: max(len - 1, 0) bounded draws.
 /// Ex: `std.rand.shuffle(mut g, mut deck)`.
-pub fn shuffle[T](mut p: Pcg, mut xs: List[T]) {
+pub fn shuffle[T](mut p: Pcg, mut xs: List[T]) noalloc {
     let mut remaining = list.len(xs)
     while remaining > 1 {
         let other = below(mut p, remaining)

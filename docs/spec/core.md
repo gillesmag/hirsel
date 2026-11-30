@@ -168,25 +168,25 @@ operations it names; nothing else about them may be inferred from an implementat
   that admit are `list.try_reserve`, `map.try_reserve` and `task.try_spawn`. Only the
   failures named here or by a rule occur: `Bounds`, `Overflow`, `Division`, `Unwrap` and
   `Capacity` are failures ([FAIL-2](failure.md#fail-2-causes)), every other error is a
-  `Result`. `fail(take msg)` takes custody of a message the program already holds and
-  admits nothing, so raising `Fail` cannot be refused
+  `Result`. `fail(take msg) noalloc` takes custody of a message the program already holds,
+  so raising `Fail` cannot be refused
   ([FAIL-10](failure.md#fail-10-cause-chain)); a built message's allocation is refused, if
   at all, at its own admission, before `fail`.
 - **Drop and copied.** `drop[T](take x: T)` ends `x` where it is called, by the implicit drop
   the end of its scope would perform ([T6.2](ownership.md#own-26-the-transition-table)), a
   resource's finalizer included ([FAIL-11](failure.md#fail-11-resources)), and returns `()`;
-  a failure of that finalizer is this call's. `option.copied[T: plain](x: Option[View[T]]) -> Option[T]`
+  a failure of that finalizer is this call's. `option.copied[T: plain](x: Option[View[T]]) -> Option[T] noalloc`
   returns `Some` of a copy of the viewed `T`, or `None`, so `option.copied(list.get(xs, i))`
-  outlives `xs`; it admits nothing. Both are headers of the prelude and of `option`, written
+  outlives `xs`. Both are headers of the prelude and of `option`, written
   once in those files.
 - **Unwrap.** `option.unwrap(take x)` returns the `Some` payload and fails with `Unwrap` on
   `None`. `result.unwrap(take x)` returns the `Ok` payload; on `Error(e)` it fails with
   `Unwrap`, and `e` is cleaned by the failure's cleanup as an ordinary owner.
-- **Assert.** `assert(cond: bool)` returns when `cond` is true and otherwise fails with
+- **Assert.** `assert(cond: bool) noalloc` returns when `cond` is true and otherwise fails with
   `Fail("assert")` at the call ([FAIL-2](failure.md#fail-2-causes)), whose site is the
   assertion's own. The check is part of the program in every build
   ([PROG-6](programs.md#prog-6-one-meaning)); the compiler may remove only a check it proves
-  true. It admits nothing and takes no step beyond the call's. The text is fixed: no message
+  true. It takes no step beyond the call's. The text is fixed: no message
   and no expression text, since the site names the assertion. A computed message is
   `fail(text)`, and a check on constants is `const _` ([LANG-20](language.md#lang-20-constants)).
   Here `main`'s assertion holds and the one in `half` fails at its own call, not inside core:
@@ -211,8 +211,8 @@ Output:
 
 Outcome: failure, primary cause `Fail("assert")` at 2:3.
 
-- **Allocation.** `list.new`, `string.new`, `map.new`, `list.with_capacity(0)` and an empty
-  `span.builder` allocate nothing; `list.with_capacity(n)` admits exactly `n` elements and
+- **Allocation.** `list.new`, `string.new`, `map.new`, `deque.new` and `heap.new` are
+  `noalloc`; `list.with_capacity(0)` and an empty `span.builder` allocate nothing; `list.with_capacity(n)` admits exactly `n` elements and
   `span.with_capacity(r, n)` exactly `8 + n × size(T)`, rounded up to 8, its count header
   even when `n` is 0; `text.copy_in` admits its count header even for empty text.
   `build_stream_in` admits `n` bytes once, and `finish_trim` refunds all of them past the
@@ -255,7 +255,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   length, capacity and charge; a static `s` is copied into newly admitted storage of capacity
   equal to its length; a refused copy has not taken `s`. `string.from_utf8` returns its
   argument when it is not UTF-8. `string.view_utf8(b)` checks the same UTF-8 rules and returns
-  a text view anchored to `b`, or `None` for invalid input. It admits no bytes. `string.push_u64` appends `n` in ASCII decimal, with no sign
+  a text view anchored to `b`, or `None` for invalid input; it is `noalloc`. `string.push_u64` appends `n` in ASCII decimal, with no sign
   and no leading zeros (`0` for zero). `string.make_ascii_upper(mut s)` and
   `string.make_ascii_lower(mut s)` change `a`–`z` to `A`–`Z`, or the reverse, in place, and
   leave every other byte as it is, so `s` keeps its length and stays UTF-8 with no second
@@ -275,13 +275,13 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   counterpart `inline.copy_from_slice(mut dst, at, src, count)` takes the first
   `count` elements of an Inline array of the same type. Elements must be plain.
   A range outside either carrier raises `Bounds` before any writes. The destination
-  keeps its length and capacity. Each copy admits no bytes and takes one Step
+  keeps its length and capacity. Each copy is `noalloc` and takes one Step
   ([MEM-30](budgets.md#mem-30-step-bounds)).
   `list.fill_slice(mut dst, at, count, x)` overwrites the `count` elements of `dst`
   from `at` with copies of the plain `x`. It raises `Bounds` before any write unless
   `at ≤ len` and `count ≤ len − at`, so an `at + count` past `u64` is refused rather
   than wrapped, and it checks the range even when `T` has no storage. The list keeps
-  its length and capacity; the call admits no bytes and takes one Step whatever
+  its length and capacity; the call is `noalloc` and takes one Step whatever
   `count` is. A fill writes the same bytes on every engine
   ([SEM-8](semantics.md#sem-8-determinism)).
   `list.copy_within(mut xs, src, dst, count)` copies the `count` elements of `xs`
@@ -292,7 +292,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   write unless `src ≤ len`, `dst ≤ len` and `count ≤ len − max(src, dst)`, so an
   overflowing end is refused, and it checks both ranges even when `count` is 0 or
   the element type has no storage. Elements must be plain. The carrier keeps its
-  length and capacity; the call admits no bytes and takes one Step whatever `count`
+  length and capacity; the call is `noalloc` and takes one Step whatever `count`
   is.
 - **Shortening.** `list.truncate(mut xs, n)` keeps the first `n` elements and does
   nothing when `n ≥ len`. Otherwise the length becomes `n` first, and the elements
@@ -304,7 +304,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
 - **Prefetch.** `list.prefetch(xs, i)` hints that element `i` of `xs` will be read
   soon, and `inline.prefetch(a, i)` does the same for an Inline array. Any index is
   allowed: one at or past the length, of an empty list, or near `2^64`, does nothing.
-  Neither checks bounds, fails, admits bytes or takes a Step
+  Both are `noalloc`; neither checks bounds, fails or takes a Step
   ([MEM-30](budgets.md#mem-30-step-bounds)), and neither has any observable effect, so
   an engine may emit nothing for it. Under LLVM each is one `llvm.prefetch` for a
   read with high locality at the element's address; the evaluator and Cranelift emit
@@ -321,7 +321,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   four or eight bytes of `b` from the byte offset `at` with `x` in that order, at any
   alignment; the type of `x`, which must be `u16`, `u32` or `u64`, fixes the width. Unless `at` plus the width is at most `len`,
   with no overflow, they fail with `Bounds` before any write. The list keeps its length and
-  capacity; the call admits no bytes and takes one Step
+  capacity; the call is `noalloc` and takes one Step
   ([MEM-30](budgets.md#mem-30-step-bounds)).
   `inline.word_le` and `inline.word_be` read the same widths from an Inline byte
   array, and `inline.set_word_le(mut a, at, x)` and `inline.set_word_be(mut a, at, x)`
@@ -353,7 +353,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   | `wasm32-unknown-unknown` | SHA-1 padded hashing and block compression, SHA-256 and SHA-512 block compression, CRC-32C and CRC-64/NVME updates and combinations, XXH3 short hashes and stripe accumulation. | Process-keyed map hashing and placement, signature verification, Argon2id. |
 - **SHA-1 blocks.** `sha1.blocks(mut h, b)` applies RFC 3174 compression to the
   64-byte blocks of `b` and its RFC 3174 padding, updating the five state words
-  `h`. This call admits no bytes and takes one step plus the work steps of `b`
+  `h`. This call is `noalloc` and takes one step plus the work steps of `b`
   ([MEM-30](budgets.md#mem-30-step-bounds)). The engine can use the CPU's
   SHA-1 instructions with identical state words and accounting on every CPU
   ([SEM-8](semantics.md#sem-8-determinism), [MEM-30](budgets.md#mem-30-step-bounds)).
@@ -362,7 +362,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   SHA-256 compression function to each of the `count` 64-byte blocks of `b` from `at`,
   in order, updating the eight state words `h`. A range outside `b`, including an end
   past `u64`, raises `Bounds` before `h` changes. `sha256.block(mut h, b)` compresses
-  the one block of an `Inline[u8, 64]`. Each call admits no bytes and takes one Step;
+  the one block of an `Inline[u8, 64]`. Each call is `noalloc` and takes one Step;
   `blocks` also takes the work steps of its `64 × count` bytes
   ([MEM-30](budgets.md#mem-30-step-bounds)). An
   engine may use the CPU's SHA-256 instructions; the state words are the same on every
@@ -373,7 +373,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   in order, updating the eight `u64` state words `h` (an `Inline[u64, 8]`). A range outside
   `b`, including an end past `u64`, raises `Bounds` before `h` changes.
   `sha512.block(mut h, b)` compresses the one block of an `Inline[u8, 128]`. The charge is
-  `sha256.blocks`' charge over `128 × count` bytes: each call admits no bytes and takes one
+  `sha256.blocks`' charge over `128 × count` bytes: each call is `noalloc` and takes one
   Step, and `blocks` also its work steps ([MEM-30](budgets.md#mem-30-step-bounds)). SHA-384 uses the same compression
   from its own initial words, so there is one kernel for both. The kernel is Hirsel's own
   compression in `hirsel-core-rt`, beside the SHA-256 and SHA-1 ones, and not ring's:
@@ -411,7 +411,7 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   function that may grow a parameter is not `noalloc`. `list.sum` adds the elements from index
   0, returns 0 for an empty list, and fails with `Overflow` at the first sum that does not
   fit. A `List` is cleaned element by element from index 0. `list.swap(mut xs, i, j)`
-  exchanges elements `i` and `j`, does nothing when `i == j`, admits nothing, and fails with
+  exchanges elements `i` and `j`, does nothing when `i == j`, is `noalloc`, and fails with
   `Bounds` when either index is not below the length, as `list.set` does.
   `inline.swap(mut xs, i, j)` has the same contract for `Inline[T, N]`.
   Both indices must be in bounds before an exchange moves either element.
@@ -480,17 +480,18 @@ Outcome: success.
 - **Deques and heaps.** `deque.push_back` and `deque.push_front` add at either end of a
   `Deque[T]`, and `heap.push` adds to a `Heap[T]`; a refused growth leaves the collection
   unchanged and `x` untaken. `deque.pop_front`, `deque.pop_back` and `heap.pop` remove and
-  return an element, `None` when empty, and admit nothing; `heap.pop` returns a least element
-  by `<` ([SEM-7](semantics.md#sem-7-equality-and-order)), and `heap.peek` views the
+  return an element, `None` when empty. The deque pops are `noalloc`; `heap.pop` admits only
+  what comparing its elements admits and returns a least element by `<`
+  ([SEM-7](semantics.md#sem-7-equality-and-order)), and `heap.peek` views the
   element the next `pop` would return. A deque index counts from the front.
   `deque.get(d, i)` views element `i`, and `deque.front` and `deque.back` the first and last,
   each `None` past the end, as `list.get` does. `deque.set(mut d, i, take x)` replaces
   element `i` and returns the old one. `deque.remove(mut d, i)` removes and returns element
   `i`, keeping the others in order and moving at most `min(i, len - 1 - i)` of them.
   `deque.swap_remove_back` and `deque.swap_remove_front` remove and return element `i`,
-  moving the back or front element into its place. Reads and these four admit nothing; the four fail with
+  moving the back or front element into its place. Reads and the two swap removes are `noalloc`; the four fail with
   `Bounds` when `i` is not below the length, as `list.set` does, leaving `d` unchanged and `x`
-  untaken. `new` admits nothing and `len` counts elements. Both
+  untaken. `len` counts elements. Both
   grow by MEM-24 and never shrink. A `Deque` is cleaned from front to back, a `Heap` in an
   unspecified order. A heap compares with `<` on an `ordered` type, which never fails, so
   only `sort_stable` calls a caller's comparator. Both are core Hirsel code over private
@@ -717,13 +718,14 @@ Outcome: success.
   monotonic clock from a fresh pair of readings, and reads both clocks again when that
   measure runs out, so a wall clock set back while it waits lengthens the wait. A wall
   clock set forward does not shorten a measure already running. It is a cancellation
-  point and passes the replay point as `host.sleep_until` does. No host operation admits; every byte it returns
+  point and passes the replay point as `host.sleep_until` does. No host operation admits, and `host.read`, `read_at`, `write`, `write_at` and `random` are
+  `noalloc`; every byte it returns
   lands in capacity the caller already holds. `HostFile` is a mechanical resource
   ([MEM-24](budgets.md#mem-24-logical-charges)): its finalizer closes it and ignores the
   outcome. `host.random(r: Random, mut b: Bytes)` overwrites bytes zero through
   `list.capacity(b) - 1` from the host's cryptographic source and sets the length to
   capacity. Zero writable capacity raises `Bounds` before issue. A host entropy failure
-  ends the run. A draw admits nothing and does not wait. The bytes are unpredictable and
+  ends the run. A draw is `noalloc` and does not wait. The bytes are unpredictable and
   independent of every other value the run observes; like every provider result they pass
   the replay point at issue and at delivery ([CAP-8](capabilities.md#cap-8-the-replay-point)),
   and a simulation supplies its own.
@@ -744,7 +746,7 @@ Outcome: success.
   referred to a terminal when the run started. The launcher takes the bit once per granted
   stream, before `main`, and it enters with the entry's grants
   ([CAP-8](capabilities.md#cap-8-the-replay-point)), so these calls are not provider
-  operations, never wait or fail, admit nothing and take one step. The bit never changes
+  operations, are `noalloc`, never wait or fail, and take one step. The bit never changes
   during the run, whatever happens to the descriptor
   ([stdin](../../core/std/api/stdin.md#terminals)). An `Env` designates name patterns over a
   snapshot of the environment that the launcher takes before `main`. The snapshot holds

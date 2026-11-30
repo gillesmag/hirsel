@@ -21,12 +21,12 @@ pub opaque type Sha1 {
 }
 
 /// Initial SHA-1 state. Alloc: none. Cost: O(1).
-pub fn start() -> Sha1 {
+pub fn start() -> Sha1 noalloc {
     Sha1(h: INITIAL, pending: [0; 64], used: 0, total: 0)
 }
 
 /// Start with one full block and an empty pending buffer. Alloc: none. Cost: O(1).
-pub fn start_block(b: Inline[u8, 64]) -> Sha1 {
+pub fn start_block(b: Inline[u8, 64]) -> Sha1 noalloc {
     let mut s = start()
     sha1.block(mut s.h, b)
     s.total = 64
@@ -35,7 +35,7 @@ pub fn start_block(b: Inline[u8, 64]) -> Sha1 {
 
 /// Append input[lo,hi), with list.slice's checked range semantics.
 /// Alloc: none; retains no input view. Cost: O(hi-lo). Ex: `sha1.add(mut s, b, 0, list.len(b))`.
-pub fn add(mut s: Sha1, input: Bytes, lo: u64, hi: u64) {
+pub fn add(mut s: Sha1, input: Bytes, lo: u64, hi: u64) noalloc {
     let b = list.slice(input, lo, hi)
     let n = list.len(b)
     s.total = int.wrapping_add(s.total, n)
@@ -70,7 +70,7 @@ pub fn add(mut s: Sha1, input: Bytes, lo: u64, hi: u64) {
 /// Append one byte, as `add` of a one-byte input. Lets a caller frame its
 /// input with tags and lengths without building a buffer.
 /// Alloc: none. Cost: O(1), at most one compression block. Ex: `sha1.add_byte(mut s, 17)`.
-pub fn add_byte(mut s: Sha1, x: u8) {
+pub fn add_byte(mut s: Sha1, x: u8) noalloc {
     s.total = int.wrapping_add(s.total, 1)
     s.pending[s.used] = x
     s.used += 1
@@ -82,7 +82,7 @@ pub fn add_byte(mut s: Sha1, x: u8) {
 
 /// Twenty network-order digest bytes. Leaves s usable for further add calls.
 /// Alloc: none. Cost: O(1), at most two compression blocks.
-pub fn finish(s: Sha1) -> Inline[u8, 20] {
+pub fn finish(s: Sha1) -> Inline[u8, 20] noalloc {
     let mut h = s.h
     let mut tail = s.pending
     tail[s.used] = 128
