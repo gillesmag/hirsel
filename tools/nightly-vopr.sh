@@ -8,7 +8,7 @@ if [[ ${1:-} == --refresh ]]; then
   refresh=1
   shift
 elif [[ ${1:-} == --resume && $# -ge 2 ]]; then
-  existing_run=$2
+  existing_run=$(realpath -m -- "$2")
   shift 2
 fi
 while (( $# )); do
@@ -137,14 +137,15 @@ if (( ${#law_filter[@]} == 0 )); then
     "$scratch/runner-events-witness" "$run/runner-events-witness.jsonl" --runner-events || status=$?
 fi
 
-cd "$scratch"
 phase=sweep
 sweep_deadline=$(( SECONDS + 60 * ${HIRSEL_VOPR_MINUTES:-24} ))
 next_batch=1
 while :; do
   sweep_status=0
-  python3 "$briefs/vopr-campaign-2092/sweep2.py" "$checkout/tools/sim-campaign" \
-    "$next_batch" $(( (sweep_deadline - SECONDS) / 60 )) --nightly "$run" || sweep_status=$?
+  # The sweep writes its per-batch coverage and tapes into its working directory;
+  # only it runs in the scratch, so every later step still runs from the checkout.
+  (cd "$scratch" && exec python3 "$briefs/vopr-campaign-2092/sweep2.py" "$checkout/tools/sim-campaign" \
+    "$next_batch" $(( (sweep_deadline - SECONDS) / 60 )) --nightly "$run") || sweep_status=$?
   # Boat defers VOPR batches while law shards hold its turn. The deferred batch's
   # receipt says so; wait for the law shards and resume at the next batch while a
   # whole batch (sweep2.py's 720 s) still fits.
