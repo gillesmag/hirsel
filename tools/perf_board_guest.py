@@ -13,6 +13,24 @@ from bench_cpus import busy_percent, cpu_ticks, sibling_cpus
 from perf_core_lease import kiln_reservation
 
 EVENTS = ("instructions:u", "cycles:u")
+SYSFS_CPU = Path("/sys/devices/system/cpu")
+
+
+def cpu_identity(cpuinfo, cpu, sysfs=SYSFS_CPU):
+    """Identify the silicon behind one logical CPU, including under a masked VM model name.
+
+    A Boat guest reports "AMD EPYC" for every Zen 5 desktop part behind one family and model,
+    so the class also pins the measured CPU's L3 size and TSC rate (base clock) to refuse a
+    different SKU of the same generation."""
+    for block in cpuinfo.strip().split("\n\n"):
+        fields = dict((key.strip(), value.strip()) for key, _, value in
+                      (line.partition(":") for line in block.splitlines()))
+        if fields.get("processor") == str(cpu):
+            return {"model_name": fields["model name"], "vendor_id": fields["vendor_id"],
+                    "family": int(fields["cpu family"]), "model": int(fields["model"]),
+                    "l3": (sysfs / f"cpu{cpu}/cache/index3/size").read_text().strip(),
+                    "tsc_mhz": round(float(fields["bogomips"]) / 200) * 100}
+    raise ValueError(f"CPU {cpu} is missing from /proc/cpuinfo")
 
 
 def counter_calibration(*, native=False, core_kind=None):
@@ -57,9 +75,9 @@ def calibrate(reservation):
     cpuinfo = Path("/proc/cpuinfo").read_text()
     if native and reservation.get("physical") and re.search(r"^flags\s*:.*\bhypervisor\b", cpuinfo, re.M):
         raise ValueError("the booked Kiln host is running in a VM")
-    model = re.search(r"^model name\s*:\s*(.*)$", cpuinfo, re.M)
-    if not model or model[1] != reservation["cpu_model"]:
-        raise ValueError("guest CPU model differs from the booked class")
+    identity = cpu_identity(cpuinfo, measures[0])
+    if any(cpu_identity(cpuinfo, cpu) != reservation["cpu"] for cpu in measures):
+        raise ValueError(f"guest CPU {identity} differs from the booked class")
     if "hostname" in reservation and reservation["hostname"] != socket.gethostname():
         raise ValueError("measurement is running on the wrong reserved host")
     governors = {}
@@ -83,7 +101,7 @@ def calibrate(reservation):
         raise ValueError(f"SMT interference on the booked CPU: {busy}")
     return {"cpus": {role: cpus for role, cpus in reservation["cpus"].items() if cpus},
             "reserved_cpus": sorted(reserved),
-            "visible_smt_siblings": siblings, "cpu_model": model[1], "kernel": os.uname().release,
+            "visible_smt_siblings": siblings, "cpu_model": identity["model_name"], "cpu": identity, "kernel": os.uname().release,
             "core_kind": reservation["core_kind"], "governors": governors, "counters": counters,
             "smt_busy_percent": busy}
 
@@ -102,7 +120,7 @@ def run(path):
         print(f"perf reservation unavailable: {error}", file=sys.stderr)
         return 75 if "slice" in request["reservation"] else 69
     vm = os.environ.get("HIRSEL_BOAT_VM_ID", socket.gethostname())
-    environment = {key: result[key] for key in ("cpu_model", "core_kind", "kernel", "governors",
+    environment = {key: result[key] for key in ("cpu_model", "cpu", "core_kind", "kernel", "governors",
                                                 "visible_smt_siblings")}
     environment["qualification"] = request["reservation"].get("environment", {})
     host = {key: result[key] for key in ("cpu_model", "core_kind", "kernel", "cpus")}

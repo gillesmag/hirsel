@@ -99,6 +99,22 @@ class BoatDispatchTest(unittest.TestCase):
                       self.assertRaisesRegex(ValueError, reason)):
                     calibrate(reserve)
 
+    def test_guest_identity_tells_a_9700x_from_another_zen5_behind_the_same_vm_model(self):
+        sys.path.insert(0, str(SCRIPT.resolve().parents[1] / "core/tools"))
+        from perf_board_guest import cpu_identity
+
+        # Two Boat default-type guests from lane 5120 (2026-11-30): both say "AMD EPYC" 26/68.
+        # The 9700X has a 32 MiB L3 and a 3.8 GHz base clock; the other node has 96 MiB at 4.3 GHz.
+        booked = {"model_name": "AMD EPYC", "vendor_id": "AuthenticAMD", "family": 26, "model": 68,
+                  "l3": "32768K", "tsc_mhz": 3800}
+        for l3, bogomips, accepted in (("32768K", "7585.74", True), ("98304K", "8583.86", False)):
+            cpuinfo = "".join(f"processor\t: {cpu}\nvendor_id\t: AuthenticAMD\ncpu family\t: 26\nmodel\t\t: 68\n"
+                              f"model name\t: AMD EPYC\nbogomips\t: {bogomips}\n\n" for cpu in range(4))
+            with self.subTest(l3=l3), tempfile.TemporaryDirectory() as sysfs:
+                (Path(sysfs) / "cpu2/cache/index3").mkdir(parents=True)
+                (Path(sysfs) / "cpu2/cache/index3/size").write_text(l3 + "\n")
+                self.assertEqual(cpu_identity(cpuinfo, 2, Path(sysfs)) == booked, accepted)
+
     def test_guest_calibration_refuses_unavailable_or_multiplexed_counters(self):
         sys.path.insert(0, str(SCRIPT.resolve().parents[1] / "core/tools"))
         from perf_board_guest import counter_calibration
