@@ -2,6 +2,8 @@ const DAY_MS: u64 = 86400000
 
 const GRACE_MS: u64 = 900000
 
+const MAX_EXPIRES: u64 = 604800
+
 type Daily: send {
     day: u64,
     date: Inline[u8, 8],
@@ -22,7 +24,7 @@ pub opaque type Signer: send {
 }
 
 pub type Error: send = Derive(SecretError) | Mac(MacError) | InvalidScope | InvalidDate
-    | KeyUnavailable | InvalidRequest | MissingChecksum | NoSpace
+    | KeyUnavailable | InvalidRequest | MissingChecksum | InvalidExpiry | NoSpace
 
 pub type Payload: send = Tls | Plaintext | Sha256(Inline[u8, 32])
 
@@ -32,6 +34,22 @@ pub type Request: send {
     query: String,
     headers: List[http_client.Header],
     payload: Payload
+}
+
+pub type UrlMethod: send = Get | Put
+
+/// A query-string presigned object URL. origin is `https://` or `http://`
+/// followed by the authority the client sends as Host. uri is the encoded
+/// path. query holds extra parameters already sorted and encoded, each name
+/// starting with a lowercase ASCII letter, or "". token is the temporary
+/// credential's session token, or "". expires is in seconds.
+pub type Presign: send {
+    method: UrlMethod,
+    origin: String,
+    uri: String,
+    query: String,
+    expires: u64,
+    token: String
 }
 
 fn decimal_digit(n: u64, scale: u64) -> u8 {
@@ -280,31 +298,35 @@ fn signed_headers(mut out: Bytes, headers: List[http_client.Header]) -> Result[(
     Ok(())
 }
 
-fn canonical(mut out: Bytes, r: Request, date: Inline[u8, 16]) -> Result[(), Error] {
-    if r.method == "" || !string.starts_with(r.uri, "/") {
+fn request_line(mut out: Bytes, method: String, uri: String, query: Bytes) -> Result[(), Error] {
+    if method == "" || !string.starts_with(uri, "/") {
         return Error(InvalidRequest)
     }
-    for c in string.as_bytes(r.method) {
+    for c in string.as_bytes(method) {
         if !http1.token(c) {
             return Error(InvalidRequest)
         }
     }
-    for c in string.as_bytes(r.uri) {
+    for c in string.as_bytes(uri) {
         if c <= 32 || c == b'?' || c == b'#' || c == 127 {
             return Error(InvalidRequest)
         }
     }
-    for c in string.as_bytes(r.query) {
+    for c in query {
         if c <= 32 || c == b'#' || c == 127 {
             return Error(InvalidRequest)
         }
     }
-    text(mut out, r.method)?
+    text(mut out, method)?
     text(mut out, "\n")?
-    text(mut out, r.uri)?
+    text(mut out, uri)?
     text(mut out, "\n")?
-    text(mut out, r.query)?
-    text(mut out, "\n")?
+    append(mut out, query)?
+    text(mut out, "\n")
+}
+
+fn canonical(mut out: Bytes, r: Request, date: Inline[u8, 16]) -> Result[(), Error] {
+    request_line(mut out, r.method, r.uri, string.as_bytes(r.query))?
     let mut has_host = false
     let mut has_date = false
     let mut has_checksum = false
@@ -386,16 +408,7 @@ fn canonical(mut out: Bytes, r: Request, date: Inline[u8, 16]) -> Result[(), Err
     }
 }
 
-/// Writes the Authorization field value. The caller supplies the canonical
-/// URI and sorted encoded query, plus lowercase headers sorted by name.
-/// Include host, x-amz-date, any x-amz-security-token as Public, and the
-/// checksum header for a Plaintext payload. Combine repeated fields first.
-/// Uses only the capacity already present in scratch and out.
-pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, r: Request,
-    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
-    let Some(day) = select(keys, now_ms, timestamp_ms) else {
-        return Error(KeyUnavailable)
-    }
+fn access_key_id(access_key: String) -> Result[(), Error] {
     if access_key == "" {
         return Error(InvalidRequest)
     }
@@ -404,9 +417,12 @@ pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: 
             return Error(InvalidRequest)
         }
     }
-    let date = amz_date(day.date, timestamp_ms)
-    list.clear(mut scratch)
-    canonical(mut scratch, r, date)?
+    Ok(())
+}
+
+// Replaces the canonical request in scratch with its string to sign and
+// returns the signature.
+fn signed(day: Daily, date: Inline[u8, 16], mut scratch: Bytes) -> Result[Inline[u8, 32], Error] {
     let digest = sha256.hash(scratch)
     list.clear(mut scratch)
     text(mut scratch, "AWS4-HMAC-SHA256\n")?
@@ -417,7 +433,24 @@ pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: 
     append(mut scratch, day.scope)?
     text(mut scratch, "\n")?
     append_digest(mut scratch, digest)?
-    let signature = mac(day.key, scratch)?
+    mac(day.key, scratch)
+}
+
+/// Writes the Authorization field value. The caller supplies the canonical
+/// URI and sorted encoded query, plus lowercase headers sorted by name.
+/// Include host, x-amz-date, any x-amz-security-token as Public, and the
+/// checksum header for a Plaintext payload. Combine repeated fields first.
+/// Uses only the capacity already present in scratch and out.
+pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, r: Request,
+    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
+    let Some(day) = select(keys, now_ms, timestamp_ms) else {
+        return Error(KeyUnavailable)
+    }
+    access_key_id(access_key)?
+    let date = amz_date(day.date, timestamp_ms)
+    list.clear(mut scratch)
+    canonical(mut scratch, r, date)?
+    let signature = signed(day, date, mut scratch)?
     list.clear(mut out)
     text(mut out, "AWS4-HMAC-SHA256 Credential=")?
     text(mut out, access_key)?
@@ -426,5 +459,125 @@ pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: 
     text(mut out, ", SignedHeaders=")?
     signed_headers(mut out, r.headers)?
     text(mut out, ", Signature=")?
+    append_digest(mut out, signature)
+}
+
+fn byte(mut out: Bytes, b: u8) -> Result[(), Error] {
+    if list.len(out) == list.capacity(out) {
+        return Error(NoSpace)
+    }
+    list.push(mut out, b)
+    Ok(())
+}
+
+// Appends data with every octet outside the SigV4 unreserved set escaped.
+fn encoded(mut out: Bytes, data: Bytes) -> Result[(), Error] {
+    for b in data {
+        if int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_' || b == b'.' ||
+            b == b'~' {
+            byte(mut out, b)?
+        } else {
+            let (hi, lo) = hex.encode_byte(b, true)
+            byte(mut out, b'%')?
+            byte(mut out, hi)?
+            byte(mut out, lo)?
+        }
+    }
+    Ok(())
+}
+
+fn decimal(mut out: Bytes, n: u64) -> Result[(), Error] {
+    let mut scale = 1u64
+    while n / scale >= 10 {
+        scale *= 10
+    }
+    while scale > 0 {
+        byte(mut out, decimal_digit(n, scale))?
+        scale /= 10
+    }
+    Ok(())
+}
+
+fn escaped_scope(mut out: Bytes, scope: Bytes) -> Result[(), Error] {
+    for c in scope {
+        if c == b'/' {
+            text(mut out, "%2F")?
+        } else {
+            byte(mut out, c)?
+        }
+    }
+    Ok(())
+}
+
+fn extra_query(query: String) -> bool {
+    let q = string.as_bytes(query)
+    for i in 0u64 .. list.len(q) {
+        if (i == 0 || q[i - 1] == b'&') && !(q[i] >= b'a' && q[i] <= b'z') {
+            return false
+        }
+    }
+    list.len(q) == 0 || q[list.len(q) - 1] != b'&'
+}
+
+/// Writes a query-string presigned URL for p into out: origin, uri and the
+/// sorted X-Amz-* parameters, then p.query, then X-Amz-Signature. Only host
+/// is signed and the payload is UNSIGNED-PAYLOAD. Refuses an expiry outside
+/// 1..=604800 seconds with InvalidExpiry. Uses only the capacity already
+/// present in scratch and out.
+pub fn presign(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, p: Presign,
+    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
+    let Some(day) = select(keys, now_ms, timestamp_ms) else {
+        return Error(KeyUnavailable)
+    }
+    access_key_id(access_key)?
+    if p.expires == 0 || p.expires > MAX_EXPIRES {
+        return Error(InvalidExpiry)
+    }
+    let host = match string.strip_prefix(p.origin, "https://") {
+        Some(rest) => rest,
+        None => match string.strip_prefix(p.origin, "http://") {
+            Some(rest) => rest,
+            None => return Error(InvalidRequest),
+        },
+    }
+    if !http.valid_authority(string.as_bytes(host)) || !extra_query(p.query) {
+        return Error(InvalidRequest)
+    }
+    let date = amz_date(day.date, timestamp_ms)
+    list.clear(mut out)
+    text(mut out, p.origin)?
+    text(mut out, p.uri)?
+    text(mut out, "?")?
+    let query_start = list.len(out)
+    text(mut out, "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=")?
+    text(mut out, access_key)?
+    text(mut out, "%2F")?
+    escaped_scope(mut out, day.scope)?
+    text(mut out, "&X-Amz-Date=")?
+    if !bytebuf.append_inline(mut out, date, 0, 16) {
+        return Error(NoSpace)
+    }
+    text(mut out, "&X-Amz-Expires=")?
+    decimal(mut out, p.expires)?
+    if p.token != "" {
+        text(mut out, "&X-Amz-Security-Token=")?
+        encoded(mut out, string.as_bytes(p.token))?
+    }
+    text(mut out, "&X-Amz-SignedHeaders=host")?
+    if p.query != "" {
+        text(mut out, "&")?
+        text(mut out, p.query)?
+    }
+    let method = match p.method {
+        Get => "GET",
+        Put => "PUT",
+    }
+    list.clear(mut scratch)
+    request_line(mut scratch, method, p.uri, list.slice(out, query_start, list.len(out)))?
+    text(mut scratch, "host:")?
+    text(mut scratch, host)?
+    text(mut scratch, "\n\nhost\nUNSIGNED-PAYLOAD")?
+    let signature = signed(day, date, mut scratch)?
+    text(mut out, "&X-Amz-Signature=")?
     append_digest(mut out, signature)
 }

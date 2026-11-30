@@ -134,3 +134,53 @@ fn aws_signatures_and_key_rotation(tasks: Tasks) -> bool waits {
     }
     stale_refused && old_refused
 }
+
+// Query-string presigning. GET is the published example from the S3 SigV4
+// guide "Authenticating Requests: Using Query Parameters" (signature
+// aeeed9bb...). PUT, with a session token and extra parameters, follows the
+// same spec steps in an independent Python hashlib/hmac/urllib.parse.quote
+// derivation.
+const PRESIGNED_AT: u64 = 1369353600000
+
+fn presign(keys: sigv4.SigningKeys, method: sigv4.UrlMethod, uri: String, query: String,
+    expires: u64, token: String, mut scratch: Bytes, mut out: Bytes) -> Result[(), sigv4.Error] {
+    let p = sigv4.Presign(method, origin: "https://examplebucket.s3.amazonaws.com", uri: clone(uri),
+        query: clone(query), expires, token: clone(token))
+    sigv4.presign(keys, PRESIGNED_AT, PRESIGNED_AT, "AKIAIOSFODNN7EXAMPLE", p, mut scratch, mut out)
+}
+
+// expect: run presigned_urls() = true
+fn presigned_urls() -> bool {
+    let (c, _) = provide.clock(0, PRESIGNED_AT)
+    let root = result.unwrap(secret.seal(string.into_bytes(
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), "kdf"))
+    let signer = result.unwrap(sigv4.open(c, take root, "us-east-1", "s3"))
+    let keys = sigv4.share_keys(signer)
+    let mut scratch: Bytes = list.with_capacity(512)
+    let mut out: Bytes = list.with_capacity(512)
+    let get =
+        "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+    let put =
+        "https://examplebucket.s3.amazonaws.com/upload/part%201.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=3600&X-Amz-Security-Token=FQoG%2Fab%2Bcd%3D%3D&X-Amz-SignedHeaders=host&partNumber=1&uploadId=VXBsb2FkIElE&X-Amz-Signature=e025ee5820afe5a2e5f233ca9c4ae0e9e299d158af9999b041c3f3f5098c5e0d"
+    result.unwrap(presign(keys, Get, "/test.txt", "", 86400, "", mut scratch, mut out))
+    if out != string.as_bytes(get) {
+        return false
+    }
+    result.unwrap(presign(keys, Put, "/upload/part%201.bin", "partNumber=1&uploadId=VXBsb2FkIElE",
+        3600, "FQoG/ab+cd==", mut scratch, mut out))
+    if out != string.as_bytes(put) {
+        return false
+    }
+    // 604800 s (7 days) is the SigV4 maximum and is accepted; 0 and 604801 are
+    // refused rather than clamped.
+    if let Error(_) = presign(keys, Get, "/test.txt", "", 604800, "", mut scratch, mut out) {
+        return false
+    }
+    for expires in[0u64, 604801u64] {
+        match presign(keys, Get, "/test.txt", "", expires, "", mut scratch, mut out) {
+            Error(InvalidExpiry) => {},
+            _ => return false,
+        }
+    }
+    true
+}
