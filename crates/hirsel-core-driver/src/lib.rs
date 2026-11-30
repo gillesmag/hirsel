@@ -45,7 +45,7 @@ pub mod native_debug;
 pub mod native_entry;
 mod native_facts;
 mod native_object;
-mod native_sources;
+pub mod native_sources;
 pub mod parse_cache;
 mod prebuild;
 mod unsupported_reach;

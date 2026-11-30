@@ -401,6 +401,14 @@ impl Tripwires {
         })
     }
 
+    /// Every site with its definition, in dense index order, so it zips with
+    /// [`Self::keys`].
+    pub fn sites(&self) -> impl Iterator<Item = (&DefPath, &TripwireSite)> + '_ {
+        self.0
+            .iter()
+            .flat_map(|(definition, sites)| sites.iter().map(move |site| (definition, site)))
+    }
+
     /// Every site's link symbol ([`reach_symbol`]), in dense index order. The
     /// entry unit of an observed build defines each as a `u64` holding the
     /// site's index.

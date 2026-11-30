@@ -368,6 +368,9 @@ pub struct Prepare {
     /// The report rows of the package's refusal cases (PROG-4), decided before any test runs.
     pub refusals: Vec<serde_json::Value>,
     pub owner: Option<PackageId>,
+    /// A filter or `--exact` chose the tests: the run cannot say what the
+    /// suite misses, so it has no package reach section.
+    pub narrowed: bool,
     pub explain: bool,
     pub corpus: Option<Corpus>,
     pub corpus_requested: bool,
@@ -413,6 +416,8 @@ pub struct TestSession {
     reported: usize,
     rows: Vec<serde_json::Value>,
     coverage: Option<(super::Session, super::Flags)>,
+    reach: Option<super::tripwires::Suite>,
+    narrowed: bool,
     no_tests: bool,
     json: bool,
     meter: Meter,
@@ -499,6 +504,10 @@ impl TestSession {
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
         let no_tests = prepare.tests.is_empty() && prepare.refusals.is_empty();
+        let reach = (prepare.laws && !prepare.explain)
+            .then(|| prepare.owner.clone())
+            .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
+            .map(|package| super::tripwires::Suite::new(&prepare.product, package));
         prepare.meter.finish("test planning");
         Self {
             product: prepare.product,
@@ -519,6 +528,8 @@ impl TestSession {
             reported: 0,
             rows: prepare.refusals,
             coverage,
+            reach,
+            narrowed: prepare.narrowed,
             no_tests,
             reporter: prepare.reporter,
             json: prepare.json,
@@ -597,12 +608,23 @@ impl TestSession {
             let scope = self.options.coverage.as_ref().unwrap();
             session.finish(&self.product, scope, &mut self.rows, &flags)
         });
+        let reach = self
+            .reach
+            .take()
+            .filter(|_| !self.narrowed)
+            .map(super::tripwires::Suite::finish);
         let summary = Summary::from_rows(&self.rows);
         let failed = summary.failed != 0 || summary.timed_out != 0;
         let passed = !self.no_tests && !failed;
         drop(timing);
-        self.reporter
-            .finish(self.json, passed, &summary, &self.rows, coverage.as_ref())?;
+        self.reporter.finish(
+            self.json,
+            passed,
+            &summary,
+            &self.rows,
+            coverage.as_ref(),
+            reach.as_ref(),
+        )?;
         self.meter.finish("test execution/output");
         if let Some(path) = &self.metrics {
             self.meter.write_metrics(path.clone())?;
@@ -651,11 +673,19 @@ impl TestSession {
                     row["property_corpus"] = state.into();
                 }
                 if let Some(strength) = strength {
+                    let reach = self
+                        .reach
+                        .as_mut()
+                        .and_then(|suite| suite.test(&label, Some(&outcome.laws)));
                     if !json {
                         outcome.laws.print();
+                        if let Some(reach) = reach {
+                            println!("  reach {reach} tripwires");
+                        }
                     }
                     row["law_strength"] = strength.into();
                     row["laws"] = outcome.laws.json_rows();
+                    row["reach"] = reach.into();
                 }
                 row
             }
@@ -670,6 +700,10 @@ impl TestSession {
                     );
                 }
                 let mut row = serde_json::json!({"definition":test.to_string(),"passed":false,"source":"executed","stopped":error.to_string(),"wall_ms":null});
+                if let Some(suite) = &mut self.reach {
+                    let foreign = matches!(error, NativeStop::ForeignRecording { .. });
+                    suite.test(&label, foreign.then_some(&super::LawReport::Foreign));
+                }
                 if self.laws {
                     row["law_strength"] = if matches!(error, NativeStop::ForeignRecording { .. }) {
                         "unobserved (FFI-8)"
@@ -846,5 +880,6 @@ pub trait Reporter: Sync {
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&crate::coverage::Report>,
+        reach: Option<&(String, serde_json::Value)>,
     ) -> Result<(), Box<dyn std::error::Error>>;
 }

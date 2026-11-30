@@ -320,8 +320,10 @@ Each row says `cached` or `executed`. See [test rounds and explanation](spec/cli
 for pass lookup, forced execution and seed options. Use `-j N` to run tests in parallel.
 
 `hirsel test app --laws` adds a strength column (held, truncated, vacuous, …) beside pass
-and fail, and lists the tripwires and `sometimes` labels no test reached
-([law table](laws.md)). `--locked` keeps its package meaning.
+and fail, each test's `sometimes` counts and the tripwires it reached, and after a full run
+the package's tripwires no test reached ([law table](laws.md), [reach](laws.md#tripwire-reach)).
+Reach is reported only: it never changes a verdict or the exit status. `--locked` keeps its
+package meaning.
 
 Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock`, `fetch`,
 `pack`, `registry publish`, `--locked`, `--frozen`; [Packages](spec/packages.md)), inspection and

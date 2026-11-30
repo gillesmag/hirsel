@@ -75,7 +75,7 @@ impl Run {
             .mode(0o600)
             .open(&self.0)?;
         let mut output = BufWriter::new(file);
-        writeln!(output, "hirsel-laws-observation 2")?;
+        writeln!(output, "hirsel-laws-observation 3")?;
         for row in rows {
             let name = CALLEES[row.callee as usize];
             // SAFETY: startup pins the source table until this guard finishes.
@@ -102,6 +102,10 @@ impl Run {
             write!(output, "witness\t{count}\t")?;
             write_hex(&mut output, label)?;
             writeln!(output)?;
+        }
+        // Every site of the build, a site no test reached included (`docs/laws.md`).
+        for (key, hits, fails) in crate::law_reach::rows() {
+            writeln!(output, "reach\t{key}\t{hits}\t{fails}")?;
         }
         writeln!(output, "end")?;
         output.flush()

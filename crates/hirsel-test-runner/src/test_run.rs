@@ -16,6 +16,7 @@ mod replay;
 pub mod session;
 mod slots;
 mod snapshot;
+mod tripwires;
 pub use cache::TestCache;
 use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};

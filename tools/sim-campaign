@@ -107,12 +107,12 @@ def allocate_ranges(db, campaign, laws):
 def read_witnesses(path):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines or lines[0] != "hirsel-laws-observation 2" or lines[-1] != "end":
+        if not lines or lines[0] != "hirsel-laws-observation 3" or lines[-1] != "end":
             return None
         witnesses = {}
         for line in lines[1:-1]:
             kind, *fields = line.split("\t")
-            if kind in ("row", "model"):
+            if kind in ("row", "model", "reach"):
                 continue
             if kind != "witness":
                 return None

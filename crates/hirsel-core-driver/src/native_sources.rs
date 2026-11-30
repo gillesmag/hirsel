@@ -129,6 +129,62 @@ impl CheckProduct {
     }
 }
 
+/// One tripwire of a checked request, placed in its source (`docs/laws.md`,
+/// "Tripwire reach"). `test_source` marks a site in a test source file: the
+/// law's own check, which no package's reach counts.
+#[derive(Clone, Debug)]
+pub struct TripwireRow {
+    pub key: String,
+    pub kind: &'static str,
+    pub definition: DefPath,
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+    pub test_source: bool,
+}
+
+impl CheckProduct {
+    /// Every tripwire of the request in dense index order, so a row's index is
+    /// the site's index in an observed run's reach table.
+    pub fn tripwire_rows(&self) -> io::Result<Vec<TripwireRow>> {
+        let definitions: Vec<&DefPath> = self.tripwires.sites().map(|(path, _)| path).collect();
+        let rows = self.source_rows(&definitions)?;
+        let mut tests: BTreeSet<SourceId> = self
+            .files
+            .iter()
+            .filter(|file| file.test_source)
+            .map(|file| file.file)
+            .collect();
+        if let Some(image) = &self.image {
+            tests.extend(image.directory()?.test_sources.iter().copied());
+        }
+        let test_source: BTreeMap<&DefPath, bool> = rows
+            .iter()
+            .map(|row| (row.path, tests.contains(&row.source)))
+            .collect();
+        let map = self.source_map(&rows)?;
+        let positions = map.positions();
+        self.tripwires
+            .sites()
+            .zip(self.tripwires.keys())
+            .map(|((definition, site), key)| {
+                let (file, line, col) = positions
+                    .position(definition, site.start)
+                    .ok_or_else(|| io::Error::other(format!("tripwire {key} has no source")))?;
+                Ok(TripwireRow {
+                    kind: site.kind.word(),
+                    definition: definition.clone(),
+                    file: file.path.clone(),
+                    line,
+                    col,
+                    test_source: test_source[definition],
+                    key,
+                })
+            })
+            .collect()
+    }
+}
+
 /// One native item's place in the source snapshot.
 pub(crate) struct SourceRow<'p> {
     pub(crate) path: &'p DefPath,

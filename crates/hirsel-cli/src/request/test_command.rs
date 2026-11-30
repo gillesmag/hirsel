@@ -105,6 +105,7 @@ impl Request<'_> {
                 tests,
                 refusals,
                 owner,
+                narrowed: filter.is_some() || !exact.is_empty(),
                 explain: test_explain,
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {

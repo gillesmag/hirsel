@@ -65,6 +65,7 @@ impl Reporter for Output {
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&Report>,
+        reach: Option<&(String, serde_json::Value)>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if json {
             let mut report =
@@ -72,11 +73,17 @@ impl Reporter for Output {
             if let Some(coverage) = coverage {
                 report["coverage"] = coverage.document.clone();
             }
+            if let Some((_, reach)) = reach {
+                report["reach"] = reach.clone();
+            }
             hirsel_core_driver::meter::law_report::finish(&report)
                 .map_err(|error| format!("write test report: {error}"))?;
         } else {
             if let Some(coverage) = coverage {
                 print!("{}", coverage.text);
+            }
+            if let Some((text, _)) = reach {
+                print!("{text}");
             }
             write_terminal(summary, &mut io::stdout().lock(), rows)
                 .map_err(|error| format!("write test summary: {error}"))?;

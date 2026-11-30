@@ -96,13 +96,22 @@ pub enum LawReport {
     #[default]
     Unobserved,
     Foreign,
-    Observed(Vec<LawRow>),
+    Observed(Observation),
+}
+
+/// What one observed run reported: its rows, and each tripwire site of the
+/// build by key with its `[hits, fails]`, a site the run never reached
+/// included (`docs/laws.md`, "Tripwire reach"). A reused pass keeps both.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Observation {
+    pub rows: Vec<LawRow>,
+    pub reach: BTreeMap<String, [u64; 2]>,
 }
 
 impl LawReport {
     pub(crate) fn rows(&self) -> &[LawRow] {
         match self {
-            Self::Observed(rows) => rows,
+            Self::Observed(observed) => &observed.rows,
             _ => &[],
         }
     }
@@ -118,7 +127,8 @@ impl LawReport {
         match self {
             Self::Unobserved => "unobserved",
             Self::Foreign => "unobserved (FFI-8)",
-            Self::Observed(rows) => rows
+            Self::Observed(observed) => observed
+                .rows
                 .iter()
                 .filter(|row| row.callee != "sometimes")
                 .min_by(|a, b| a.strength().cmp(&b.strength()))
@@ -127,7 +137,9 @@ impl LawReport {
     }
 
     pub(crate) fn print(&self) {
-        let Self::Observed(rows) = self else { return };
+        let Self::Observed(Observation { rows, .. }) = self else {
+            return;
+        };
         let mut witnessed = false;
         for row in rows {
             if row.callee == "sometimes" {
@@ -146,7 +158,7 @@ impl LawReport {
             }
         }
         if !witnessed {
-            println!("  no reach declared");
+            println!("  no witness declared");
         }
     }
 }
@@ -196,14 +208,24 @@ impl LawCapture {
     }
 }
 
-fn parse(summary: &str, places: &Sites) -> Option<Vec<LawRow>> {
+fn parse(summary: &str, places: &Sites) -> Option<Observation> {
     let body = summary
-        .strip_prefix("hirsel-laws-observation 2\n")?
+        .strip_prefix("hirsel-laws-observation 3\n")?
         .strip_suffix("end\n")?;
     let mut rows = BTreeMap::<(String, String), LawRow>::new();
+    let mut reach = BTreeMap::new();
     for line in body.lines() {
         let mut fields = line.split('\t');
         let row = match fields.next()? {
+            "reach" => {
+                let key = fields.next()?.to_owned();
+                let mut count = || fields.next()?.parse::<u64>().ok();
+                let counts = [count()?, count()?];
+                if fields.next().is_some() || reach.insert(key, counts).is_some() {
+                    return None;
+                }
+                continue;
+            }
             "witness" => {
                 let count = fields.next()?.parse::<u64>().ok()?;
                 let label = unhex(fields.next()?)?;
@@ -227,7 +249,10 @@ fn parse(summary: &str, places: &Sites) -> Option<Vec<LawRow>> {
         }
         combine(&mut rows, row)?;
     }
-    Some(rows.into_values().collect())
+    Some(Observation {
+        rows: rows.into_values().collect(),
+        reach,
+    })
 }
 
 fn combine(rows: &mut BTreeMap<(String, String), LawRow>, mut row: LawRow) -> Option<()> {
