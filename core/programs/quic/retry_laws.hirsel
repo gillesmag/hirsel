@@ -10,12 +10,12 @@ fn retry_server(seed: u64, member: u16, members: u16) -> quic.Endpoint {
     config.retry = quic.retry_defaults(Always)
     config.member = member
     config.members = members
-    result.unwrap(quic.endpoint(provide.random(seed), take config, Some((p256_identity(false),
-        transport_config(None)))))
+    result.unwrap(quic.endpoint(provide.random(seed), take config, serving(p256_identity(false),
+        transport_config(None))))
 }
 
 fn seeded_client(seed: u64) -> quic.Endpoint {
-    result.unwrap(quic.endpoint(provide.random(seed), endpoint_config(), None))
+    result.unwrap(quic.endpoint(provide.random(seed), endpoint_config(), list.new()))
 }
 
 /// A long header's DCID and SCID, read by hand from RFC 9000 §17.2: first octet,
@@ -172,8 +172,8 @@ fn limits_precede_retry(connections: u32, unvalidated: u32, fill: bool) {
     config.retry = quic.retry_defaults(Always)
     config.limits.connections = connections
     config.limits.unvalidated = unvalidated
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, Some((
-        p256_identity(false), transport_config(None)))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, serving(
+        p256_identity(false), transport_config(None))))
     if fill {
         let mut existing = get_retry(mut server, 41)
         handshake_completes(mut server, mut existing.client, 3)
@@ -231,22 +231,22 @@ fn retry_with_settings() {
     let mut bad_life = endpoint_config()
     bad_life.retry = quic.Retry(life_ns: 0, policy: Always)
     if let Error(RetrySetting(RetryLife)) = quic.endpoint(provide.random(18), take bad_life,
-        None) {} else {
+        list.new()) {} else {
         fail("a zero Retry lifetime must refuse before creating the endpoint")
     }
     let mut bad_threshold = endpoint_config()
     bad_threshold.retry = quic.Retry(life_ns: TEN_S, policy: Above(
         bad_threshold.limits.unvalidated))
     if let Error(RetrySetting(RetryThreshold)) = quic.endpoint(provide.random(18),
-        take bad_threshold, None) {} else {
+        take bad_threshold, list.new()) {} else {
         fail("a Retry threshold that cannot trigger before admission fills must refuse")
     }
     let settings = result.unwrap(quic.read_retry_settings(
         b"quic.RetrySettings(retry_life: Some(2000000), retry_policy: Some(Always))", limits))
     let mut custom = endpoint_config()
     custom.retry = result.unwrap(quic.bind_retry(settings, custom.limits.unvalidated))
-    let mut server = result.unwrap(quic.endpoint(provide.random(18), take custom, Some((
-        p256_identity(false), transport_config(None)))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(18), take custom, serving(
+        p256_identity(false), transport_config(None))))
     token_lifetime(mut server, 2000000)
 }
 

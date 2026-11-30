@@ -89,14 +89,15 @@ fn web_session(mut io: moq.LinkIo[moq.MixedDriver], s: webtransport.SessionHandl
 
 fn native_server(seed: u64, limits: moq.Limits) -> Peer {
     let t = moq.transport_config(limits)
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
-        moq_identity(), take t))))
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: moq_identity(), transport: take t))
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), take profiles))
     Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn native_client(seed: u64) -> Peer {
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), list.new()))
     Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
@@ -104,15 +105,16 @@ fn native_client(seed: u64) -> Peer {
 fn wt_server(seed: u64) -> Peer {
     let wt = wt_endpoint()
     let t = webtransport.transport(wt)
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
-        moq_identity(), take t))))
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: moq_identity(), transport: take t))
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), take profiles))
     Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn wt_client(seed: u64) -> Peer {
     let wt = wt_endpoint()
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), list.new()))
     Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }

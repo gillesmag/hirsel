@@ -681,20 +681,22 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
     let mlim = m12_moq_limits()
     let b_cfg = bridge.BridgeConfig(unit: 3, window: 128, max_wait_us: 15000, max_frame_bytes: 750,
         mode: StreamsAndDatagrams)
-    let (transport, take server_w, take client_w) = if web {
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(2)
+    let (take server_w, take client_w) = if web {
         let server = m12_web_endpoint()
-        let mut wire = webtransport.transport(server)
-        list.push(mut wire.alpn, moq.ALPN)
+        list.push(mut profiles, quic.ListenerProfile(identity: m12_identity(),
+            transport: webtransport.transport(server)))
         let client = m12_web_endpoint()
-        (take wire, Some(take server), Some(take client))
+        (Some(take server), Some(take client))
     } else {
-        (moq.transport_config(mlim), None, None)
+        (None, None)
     }
-    let b_quic = result.unwrap(quic.endpoint(provide.random(8803), m12_ep_cfg(), Some((
-        m12_identity(), take transport))))
+    list.push(mut profiles, quic.ListenerProfile(identity: m12_identity(),
+        transport: moq.transport_config(mlim)))
+    let b_quic = result.unwrap(quic.endpoint(provide.random(8803), m12_ep_cfg(), take profiles))
     let br = result.unwrap(bridge.bridge(clock, b_cfg, take b_quic, take server_w, 1200, mlim, 4,
         "sfu.bridge", "/room"))
-    let sub_q = result.unwrap(quic.endpoint(provide.random(8805), m12_ep_cfg(), None))
+    let sub_q = result.unwrap(quic.endpoint(provide.random(8805), m12_ep_cfg(), list.new()))
     let mut sub_io = moq.mixed_driver(take sub_q, take client_w, 1)
     let web_session = if let Some(mut endpoint) = sub_io.driver.w {
         let mut protocols: List[String] = list.new()

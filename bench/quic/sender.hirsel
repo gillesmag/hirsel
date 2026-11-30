@@ -69,7 +69,7 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
     if total == 0 || total % CHUNK != 0 {
         fail("BYTES must be a positive multiple of CHUNK")
     }
-    let mut e = result.unwrap(quic.endpoint(r, config(r), None))
+    let mut e = result.unwrap(quic.endpoint(r, config(r), list.new()))
     let mut socket = match host.udp_bind(n, std.net.localhost(0), UdpOptions(slots: 64,
         slot_bytes: 2048)) {
         Ok((take socket, _)) => take socket,

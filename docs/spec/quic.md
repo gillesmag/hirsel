@@ -137,6 +137,10 @@ pub type DatagramTag: key {
 pub opaque type PayloadSlice: send + cross
 pub opaque type FramedSlice: send + cross
 pub const FRAMED_PREFIX_MAX: u64 = 64
+pub type ListenerProfile {
+    identity: handshake.Identity,
+    transport: TransportConfig
+}
 pub type PeerParams {
     max_idle_ms: u64,
     max_udp_payload: u64,
@@ -152,7 +156,7 @@ pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(PathError) | Capacity(Capacity) | CidSetting(CidError) | CidExhausted | ReceiveWindow | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
 
-pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity, TransportConfig)]) -> Result[Endpoint, QuicError]
+pub fn endpoint(r: Random, take c: EndpointConfig, take profiles: List[ListenerProfile]) -> Result[Endpoint, QuicError]
 pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[ConnectionHandle, QuicError]
 pub fn receive_datagram(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at: u64, len: u64, mut events: List[Event])
 pub fn timeout(mut e: Endpoint, now: u64, mut events: List[Event])
@@ -172,8 +176,8 @@ pub fn drop_owner_datagrams(mut e: Endpoint, c: ConnectionHandle, owner: u64) ->
 pub fn payload_bytes_copied(e: Endpoint, c: ConnectionHandle) -> u64
 pub fn priority(mut e: Endpoint, c: ConnectionHandle, s: StreamId, p: Priority) -> Result[(), QuicError]
 pub fn close(mut e: Endpoint, id: ConnectionHandle, code: u64, take reason: Bytes)
-pub fn set_identity(mut e: Endpoint, take id: handshake.Identity)
-pub fn set_client_pins(mut e: Endpoint, take pins: Option[List[handshake.Pin]])
+pub fn set_identity(mut e: Endpoint, alpn: String, take id: handshake.Identity) -> Result[(), QuicError]
+pub fn set_client_pins(mut e: Endpoint, alpn: String, take pins: Option[List[handshake.Pin]]) -> Result[(), QuicError]
 pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin]
 pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams]
 pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError]
@@ -269,7 +273,9 @@ selects how streams tied on every priority field share the current packet.
 
 `Acked` means every send-side byte and the FIN have been acknowledged (RFC 9000 §3.1).
 `received` gives the largest received offset, including unread data. `set_identity`
-and `set_client_pins` affect new server connections only. `peer_params` exposes the
+and `set_client_pins` replace the identity and client pins of the QUIC-3 listener
+profile that serves `alpn`, for connections that select it afterwards. They return
+`Config` when no profile serves `alpn`. `peer_params` exposes the
 peer's parameters once received. `pto_ns` gives the current PTO (RFC 9002 §6.2.1).
 
 ## QUIC-2: Packets and frames
@@ -346,6 +352,25 @@ the server requests a client certificate and applies the same pin rule. An empty
 Certificate gives `certificate_required` (`0x0174`), a pin mismatch `bad_certificate`
 (`0x012a`). The server verifies CertificateVerify and Finished before `Connected`,
 acceptance of 1-RTT frames or HANDSHAKE_DONE.
+
+### Listener profiles
+
+A listening endpoint holds one `ListenerProfile` per ALPN protocol ID it serves. The
+ID is the single entry of the profile's `transport.alpn`. A profile owns its transport
+parameters, receive windows, `client_pins` and server identity. `endpoint` returns
+`Config` for a profile whose `alpn` does not hold exactly one ID of 1 to 255 bytes
+(RFC 7301 §3.1) and for an ID that two profiles share. An endpoint without profiles
+only connects out. A client offers exactly the `alpn` list `connect` receives.
+
+The server selects the profile that serves the first ID in the client's ALPN list
+served by any profile (RFC 7301 §3.2, RFC 9001 §8.1). Nothing a profile owns applies
+before the complete ClientHello selects it. The server sends the selected profile's
+transport parameters in EncryptedExtensions, signs with its identity, requests a client
+certificate only when it has `client_pins` and matches the certificate against those
+pins alone. A leaf pinned only by another profile gives `bad_certificate`.
+
+Until selection a server connection idles out at the shortest idle timeout any profile
+sets, or never when none sets one, and advertises no credit. QUIC-9 bounds what it holds.
 
 RFC 9000 §§7.3 and 18 govern parameter validation and `TRANSPORT_PARAMETER_ERROR`.
 The endpoint advertises `max_mtu` as `max_udp_payload_size` and advertises
@@ -533,15 +558,22 @@ per encryption level. Exceeding it gives `CRYPTO_BUFFER_EXCEEDED`.
 Table allocation can raise the local `Capacity` failure defined by [MEM-21](budgets.md)
 at each of these points. QUIC sends no CONNECTION_CLOSE for that failure.
 
-- At admission the connection reserves its recovery and CID tables, receive page bytes
-  and free-page index. The pool has `w + min(w, 2 × (max_gaps + 2))` pages of 1,024
+- A connection reserves its recovery and CID tables, receive page bytes and free-page
+  index before it sends its first handshake flight. The pool has
+  `w + min(w, 2 × (max_gaps + 2))` pages of 1,024
   bytes, where `w` is the connection receive window rounded up to pages. Receive
   windows must fit QUIC varints and pool page numbers must fit the usable u32 range.
   An unrepresentable window gives `ReceiveWindow`. The client reserves before starting
-  TLS. The server checks the Initial's protection, token and admission limits before
-  reserving, then starts TLS. On insufficient backing the client returns `Capacity`
-  without sending an Initial. The server counts `ReceiveBuffer` and publishes no
-  connection or reply.
+  TLS. On insufficient backing it returns `Capacity` without sending an Initial.
+- The server checks the Initial's protection, token and admission limits, then reserves
+  the CID tables. It reserves the receive pool and in-flight tables when the ClientHello
+  selects a QUIC-3 listener profile, sized by that profile. Until selection the
+  connection holds only tables that `EndpointConfig` and the CRYPTO receive limit bound,
+  which are the same under every profile. No connection therefore holds more than its
+  own profile's bound, and an unvalidated handshake holds no profile's receive pool
+  before its ClientHello is complete. On insufficient backing the server counts
+  `ReceiveBuffer` and sends no reply. It publishes no connection when the first Initial
+  completes the ClientHello. A connection published by an earlier Initial drains.
 - Application-key installation enables the reserved receive pool and initializes the
   tables for in-flight application data. If those tables cannot be funded, the handshake
   stops before `Connected` and the endpoint sends no 1-RTT packets.

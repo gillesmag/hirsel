@@ -445,7 +445,7 @@ fn k9_raw_task(take cfg: K9RawPlan) -> u64 waits {
         home_pin: hpin, script: take script, seed: seed) = take cfg
     let mut sock = take given
     let mut ep = result.unwrap(quic.endpoint(provide.random(seed), cascade.cascade_endpoint_config(
-        provide.random(seed + 1), 2), None))
+        provide.random(seed + 1), 2), list.new()))
     let h = result.unwrap(quic.connect(mut ep, host.mono_ns(clock), haddr, "cascade", single_pin(
         hpin), Some(rebuild_id(take k, take c)), cascade.cascade_transport(
         cascade.default_link_limits(), None)))

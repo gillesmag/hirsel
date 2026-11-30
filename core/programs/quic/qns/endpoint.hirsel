@@ -212,8 +212,10 @@ fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
 fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testcase: String,
     count: u64) -> Result[(), Exit] waits {
     let id = identity(hq, count)
-    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"), Some((
-        take id, transport(true)))))
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: take id, transport: transport(true)))
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"),
+        take profiles))
     let mut socket = bind(n, out, 443)
     say(out, "listening 443")
     let mut exchanges: List[Exchange] = list.new()
@@ -374,7 +376,7 @@ fn client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir,
     let to = Addr(ip: ip, port: port)
     let server = argument(a, 4)
     let pin = argument(a, 5)
-    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), None))
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
     let mut socket = bind(n, out, 0)
     let mut names: List[String] = list.new()
     for i in 6u64 .. args.len(a) {

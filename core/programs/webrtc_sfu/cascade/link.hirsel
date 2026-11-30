@@ -251,7 +251,10 @@ pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits,
     let mtu: u64 = int.widen(cfg.max_mtu)
     let flat_pins = flatten_peer_pins(bindings)
     let transport = cascade_transport(limits, Some(take flat_pins))
-    let ep = quic.endpoint(r, take cfg, Some((take identity, take transport))) ?=> |e| Quic(e)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: take identity,
+        transport: take transport))
+    let ep = quic.endpoint(r, take cfg, take profiles) ?=> |e| Quic(e)
     let send = LinkSendBatch(wire: list.with_capacity(batch * mtu), tx: list.with_capacity(batch),
         outputs: list.with_capacity(batch))
     Ok(LinkHub(node: local_node, limits: limits, ep: take ep, peer_pins: take bindings,
@@ -264,7 +267,8 @@ pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits,
 /// Update the accepting side's allowed `(NodeId, pins)` bindings (e.g. from `directory.peer_pins`).
 pub fn set_peer_pins(mut hub: LinkHub, take bindings: List[PeerPins]) {
     let flat_pins = flatten_peer_pins(bindings)
-    quic.set_client_pins(mut hub.ep, Some(take flat_pins))
+    // The hub listens with the ALPN profile, so the profile exists.
+    result.unwrap(quic.set_client_pins(mut hub.ep, ALPN, Some(take flat_pins)))
     hub.peer_pins = take bindings
 }
 

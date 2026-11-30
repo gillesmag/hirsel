@@ -73,6 +73,13 @@ pub type TransportConfig {
     client_pins: Option[List[handshake.Pin]]
 }
 
+/// One protocol a listening endpoint serves. `transport.alpn` holds exactly the
+/// protocol ID that selects the profile.
+pub type ListenerProfile {
+    identity: handshake.Identity,
+    transport: TransportConfig
+}
+
 pub type PeerParams {
     max_idle_ms: u64,
     max_udp_payload: u64,
@@ -197,7 +204,6 @@ pub opaque type Connection {
     local_ack_delay_ms: u64,
     tls: Option[handshake.Handshake],
     transport: TransportConfig,
-    server_id: Option[handshake.Identity],
     params: Option[handshake.TransportParameters],
     peer_pin: Option[handshake.Pin],
     handshake_done: bool,
@@ -257,10 +263,25 @@ fn protocols(t: TransportConfig) -> List[Bytes] {
     take out
 }
 
+fn controller(flow: FlowPolicy) -> recovery.Algorithm {
+    match flow.congestion_controller {
+        NewReno => Reno,
+        Cubic => CubicHystart,
+    }
+}
+
+/// What a server connection holds as its transport before its ClientHello selects a
+/// listener profile: the listener's idle timeout and no credit of any kind.
+fn unselected(idle_ms: u32) -> TransportConfig {
+    TransportConfig(max_idle_ms: idle_ms, initial_max_data: 0, initial_max_stream_data: 0,
+        max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: 0,
+        flow: flow_defaults(), alpn: list.new(), client_pins: None)
+}
+
 fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, take local_id: Bytes,
     take initial_id: Bytes, take original_id: Bytes, take peer_id: Bytes,
-    take transport: TransportConfig, take server_id: Option[handshake.Identity], mtu: u16,
-    ack: AckPolicy, path: PathPolicy, now: u64) -> Result[Connection, QuicError] {
+    take transport: TransportConfig, mtu: u16, ack: AckPolicy, path: PathPolicy, now: u64) ->
+    Result[Connection, QuicError] {
     let ranges: u64 = int.widen(ack.ack_ranges)
     let mut initial = new_space(ranges) ?=> Capacity
     let encrypted = new_space(ranges) ?=> Capacity
@@ -278,10 +299,7 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
     if !install_keys(mut initial, mut keys, Initial) {
         return Error(Config)
     }
-    let algorithm: recovery.Algorithm = match transport.flow.congestion_controller {
-        NewReno => Reno,
-        Cubic => CubicHystart,
-    }
+    let algorithm = controller(transport.flow)
     let server = match side {
         Server => true,
         Client => false,
@@ -293,15 +311,14 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
         initial_id: take initial_id, original_id: take original_id, retry_source: None,
         peer_id: take peer_id, authenticated: false, initial: take initial,
         encrypted: take encrypted, application: take application, ack_wait_ns: wait_ns,
-        local_ack_delay_ms: ms, tls: None, transport: take transport, server_id: take server_id,
-        params: None, peer_pin: None, handshake_done: false, done_acked: false, life: Open,
-        deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(
-        path.stream_tie_order), reset: b"", peer_reset: None, validated: !server, path_received: 0,
-        path_sent: 0, keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0,
-        mtu: base_mtu(), path: path, datagram_due: None, release_due: None,
-        tx_payload: list.with_capacity(order.max(int.widen(mtu), BASE_MTU)),
-        rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(order.min(cap, 128)),
-        ack_lost: list.with_capacity(16))
+        local_ack_delay_ms: ms, tls: None, transport: take transport, params: None, peer_pin: None,
+        handshake_done: false, done_acked: false, life: Open, deadline: None, idle_rearmed: false,
+        recovery: take rec, wake: None, streams: no_streams(path.stream_tie_order), reset: b"",
+        peer_reset: None, validated: !server, path_received: 0, path_sent: 0, keys: no_key_update(),
+        probe: None, probing_only: false, stream_packets: 0, mtu: base_mtu(), path: path,
+        datagram_due: None, release_due: None, tx_payload: list.with_capacity(order.max(int.widen(
+        mtu), BASE_MTU)), rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(
+        order.min(cap, 128)), ack_lost: list.with_capacity(16))
     refresh_idle(mut c, now)
     Ok(take c)
 }

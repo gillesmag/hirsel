@@ -74,8 +74,8 @@ fn negotiation(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byt
 }
 
 fn receive_known(mut c: Connection, now: u64, from: Addr, datagram_len: u64, mut credit: u64,
-    h: codec.Header, mut wire: Bytes, mut plain: Bytes, random: Random, mtu: u16, ecn: u8,
-    mut events: List[Event]) -> Result[(), DropReason] {
+    h: codec.Header, mut wire: Bytes, mut plain: Bytes, profiles: List[Listener], random: Random,
+    mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(), DropReason] {
     let moved = from != c.peer
     if moved && !may_migrate(c, h.kind) {
         return Error(WrongPath)
@@ -100,7 +100,7 @@ fn receive_known(mut c: Connection, now: u64, from: Addr, datagram_len: u64, mut
         commit_receive_update(mut c, now, opened.number)
     }
     let number = opened.number
-    accept_packet(mut c, now, h, opened, wire, plain, random, mtu, ecn, mut events)?
+    accept_packet(mut c, now, h, opened, wire, plain, profiles, random, mtu, ecn, mut events)?
     let newest = match largest {
         Some(l) => number > l,
         None => true,
@@ -128,7 +128,7 @@ fn receive_existing(mut e: Endpoint, i: u64, now: u64, from: Addr, ecn: u8, data
         }
         c.streams.datagram_room = e.datagram_room
         let outcome = receive_known(mut c, now, from, datagram_len, mut credit, h, mut wire,
-            mut e.plain, e.random, e.config.max_mtu, ecn, mut events)
+            mut e.plain, e.profiles, e.random, e.config.max_mtu, ecn, mut events)
         e.datagram_room = c.streams.datagram_room
         dropped_many(mut e.drops, DatagramBuffer, replace(mut c.streams.datagrams_refused, 0))
         released = replace(mut c.streams.cids.released, list.new())
@@ -212,12 +212,9 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
     if let Error(_) = check_cid_space(mut e) {
         return
     }
-    let (id, t, pages): (handshake.Identity, TransportConfig, u64) = match e.server {
-        Some(s) => (share_identity(s.id), clone(s.transport), s.receive_pages),
-        None => {
-            dropped(mut e.drops, UnknownConnection)
-            return
-        },
+    if list.len(e.profiles) == 0 {
+        dropped(mut e.drops, UnknownConnection)
+        return
     }
     let dcid = span(wire, h.destination)
     let verdict = check_token(e, now, from, span(wire, h.token), dcid)
@@ -250,8 +247,8 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
         }
     }
     let mut c = match new_connection(ConnectionHandle(0), Server, from, b"", clone(dcid),
-        take original, span(wire, h.source), take t, Some(take id), e.config.max_mtu, e.config.ack,
-        e.config.path, now) {
+        take original, span(wire, h.source), unselected(e.listen_idle_ms), e.config.max_mtu,
+        e.config.ack, e.config.path, now) {
         Ok(take c) => take c,
         Error(Capacity(_)) => {
             dropped(mut e.drops, ReceiveBuffer)
@@ -271,7 +268,7 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
                 refuse_initial(mut e, mut c, 0x02)
                 return
             }
-            if let Error(_) = reserve_receive(mut c.streams, pages, e.config.cid.active_cids) {
+            if let Error(_) = reserve_cids(mut c.streams, e.config.cid.active_cids) {
                 dropped(mut e.drops, ReceiveBuffer)
                 return
             }
@@ -283,8 +280,12 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
             c.validated = retried
             c.path_received = credit
             credit = 0
-            let _ = accept_packet(mut c, now, h, opened, wire, e.plain, e.random, e.config.max_mtu,
-                ecn, mut events)
+            // A selected profile whose receive pool cannot be funded publishes nothing.
+            if let Error(ReceiveBuffer) = accept_packet(mut c, now, h, opened, wire, e.plain,
+                e.profiles, e.random, e.config.max_mtu, ecn, mut events) {
+                dropped(mut e.drops, ReceiveBuffer)
+                return
+            }
             add_connection(mut e, take c)
         },
     }
@@ -351,10 +352,7 @@ fn receive_in(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at
     let end = at + len
     let mut next = at
     let mut credit = len
-    let server = match e.server {
-        Some(_) => true,
-        None => false
-    }
+    let server = list.len(e.profiles) > 0
     let first = match codec.read_first_header(buf, mut next, end, e.config.cid.cid_len, server) {
         Ok(take h) => take h,
         Error(err) => {

@@ -12,8 +12,8 @@ fn stream_transport(window: u64, stream_window: u64, send_bytes: u64) -> quic.Tr
 }
 
 fn stream_server(take t: quic.TransportConfig) -> quic.Endpoint {
-    result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false),
-        take t))))
+    result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(p256_identity(false),
+        take t)))
 }
 
 fn pattern(n: u64, seed: u64) -> Bytes {
@@ -80,26 +80,26 @@ fn application_ack_settings(tasks: Tasks) -> Result[(), ()] waits {
     let mut zero = endpoint_config()
     zero.ack.ack_every = 0
     if let Error(AckSetting(AckEvery)) = quic.endpoint(provide.random(22), take zero,
-        None) {} else {
+        list.new()) {} else {
         fail("ack_every zero must refuse")
     }
     let mut too_many = endpoint_config()
     too_many.ack.ack_every = 3
     if let Error(AckSetting(AckEvery)) = quic.endpoint(provide.random(22), take too_many,
-        None) {} else {
+        list.new()) {} else {
         fail("ack_every above two must refuse")
     }
     let mut bad_delay = endpoint_config()
     bad_delay.ack.max_ack_delay = 16384
     if let Error(AckSetting(AckDelay)) = quic.endpoint(provide.random(22), take bad_delay,
-        None) {} else {
+        list.new()) {} else {
         fail("an advertised max_ack_delay of 2^14 ms must refuse")
     }
     for ranges in[0u8, 65u8] {
         let mut bad_ranges = endpoint_config()
         bad_ranges.ack.ack_ranges = ranges
         if let Error(AckSetting(AckRanges)) = quic.endpoint(provide.random(22), take bad_ranges,
-            None) {} else {
+            list.new()) {} else {
             fail("ACK ranges must fit the funded history")
         }
     }
@@ -115,8 +115,8 @@ fn application_ack_settings(tasks: Tasks) -> Result[(), ()] waits {
         limits))
     let mut cfg = endpoint_config()
     cfg.ack = result.unwrap(quic.bind_ack(settings))
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), take cfg, Some((p256_identity(
-        false), stream_transport(65536, 4096, 65536)))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take cfg, serving(
+        p256_identity(false), stream_transport(65536, 4096, 65536))))
     let mut client = qs3_client()
     let (id, _) = handshake_pair(mut client, mut server, stream_transport(65536, 4096, 65536))
     let peer = option.unwrap(quic.peer_params(client, id))
@@ -719,11 +719,14 @@ fn unfunded_connection(take window: u64) -> bool {
 
 fn unfunded_listener(take window: u64) -> bool {
     let mut server = stream_server(stream_transport(window, 4096, 65536))
-    let mut wire = fixture_initial(b"12345678", b"abcdefgh", 0, b"\x01", 1200, Client)
+    let mut client = qs3_client()
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, stream_transport(4096, 4096, 65536)))
+    let hello = drain(mut client, 0)
     let mut events: List[quic.Event] = list.new()
-    quic.receive_datagram(mut server, 1, CLIENT_ADDR, 0, mut wire, 0, 1200, mut events)
-    return quic.live_connections(server) == 0 && quic.drop_count(server, ReceiveBuffer) == 1 &&
-        list.len(events) == 0 && list.len(drain(mut server, 2)) == 0
+    deliver(mut server, 1, CLIENT_ADDR, hello[0], mut events)
+    return list.len(hello) == 1 && quic.live_connections(server) == 0 && quic.drop_count(server,
+        ReceiveBuffer) == 1 && list.len(events) == 0 && list.len(drain(mut server, 2)) == 0
 }
 
 /// bug: receive pages first charge the task after the peer completes TLS.
@@ -744,7 +747,7 @@ fn receive_reservation_precedes_tls(tasks: Tasks) -> Result[(), ()] waits {
 fn route_reservation_refuses(take count: u32) -> bool {
     let mut config = endpoint_config()
     config.limits.connections = count
-    if let Error(Capacity(short)) = quic.endpoint(provide.random(17), take config, None) {
+    if let Error(Capacity(short)) = quic.endpoint(provide.random(17), take config, list.new()) {
         return short.requested > short.available
     }
     false
@@ -759,7 +762,7 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
     for mtu in[1199u16, 65528u16] {
         let mut cfg = endpoint_config()
         cfg.max_mtu = mtu
-        if let Error(Config) = quic.endpoint(provide.random(17), take cfg, None) {} else {
+        if let Error(Config) = quic.endpoint(provide.random(17), take cfg, list.new()) {} else {
             fail("the controller requires a valid QUIC UDP payload ceiling")
         }
     }
@@ -767,7 +770,7 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
         let mut cfg = endpoint_config()
         cfg.cid.cid_len = len
         if let Error(CidSetting(CidLength)) = quic.endpoint(provide.random(17), take cfg,
-            None) {} else {
+            list.new()) {} else {
             fail("unsupported member CID length")
         }
     }
@@ -775,7 +778,7 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
         let mut cfg = endpoint_config()
         cfg.cid.active_cids = active
         if let Error(CidSetting(ActiveCids)) = quic.endpoint(provide.random(17), take cfg,
-            None) {} else {
+            list.new()) {} else {
             fail("the advertised limit must fit a QUIC varint and allow at least two CIDs")
         }
     }
@@ -784,14 +787,14 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
     overflow.cid.active_cids = (1u64 << 62) - 1
     overflow.limits.connections = 5
     if let Error(CidSetting(CidPopulation)) = quic.endpoint(provide.random(17), take overflow,
-        None) {} else {
+        list.new()) {} else {
         fail("the live route reservation exceeded u64")
     }
     let mut crowded = endpoint_config()
     crowded.cid.cid_len = 3
     crowded.limits.connections = 33
     if let Error(CidSetting(CidPopulation)) = quic.endpoint(provide.random(17), take crowded,
-        None) {} else {
+        list.new()) {} else {
         fail("264 routes cannot fit in 256 CID values")
     }
     let routes = task.spawn(tasks, bytes 262144, 65536u32, route_reservation_refuses)
@@ -809,8 +812,8 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
         fail("unknown congestion controller")
     }
     let oversized = stream_transport(1u64 << 42, 4096, 4096)
-    if let Error(ReceiveWindow) = quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), take oversized))) {} else {
+    if let Error(ReceiveWindow) = quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), take oversized)) {} else {
         fail("receive pages must fit the pool's u32 page numbers")
     }
     let mut client = qs3_client()
@@ -833,8 +836,8 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
     let mut transport = stream_transport(65536, 4096, 65536)
     transport.flow = quic.bind_flow(result.unwrap(quic.read_flow_settings(
         b"quic.FlowSettings(max_gaps: Some(0), congestion_controller: Some(NewReno))", limits)))
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), take server_config, Some((
-        p256_identity(false), take transport))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take server_config, serving(
+        p256_identity(false), take transport)))
     let (c, _) = handshake_pair(mut client, mut server, stream_transport(65536, 4096, 65536))
     if option.unwrap(quic.peer_params(client, c)).active_cid_limit != 2 || list.len(quic.peer_cid(
         client, c)) != 4 {

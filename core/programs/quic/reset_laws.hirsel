@@ -142,7 +142,7 @@ fn stateless_reset_redraws_rejected_length() -> Result[(), ()] {
     list.fill(mut draws, 7, 0)
     list.fill(mut draws, 28, 0)
     let mut sampled = result.unwrap(quic.endpoint(provide.random_tape(take draws),
-        endpoint_config(), None))
+        endpoint_config(), list.new()))
     let mut sampled_events: List[quic.Event] = list.new()
     deliver(mut sampled, 1, CLIENT_ADDR, short_trigger(46), mut sampled_events)
     let sampled_replies = drain(mut sampled, 1)

@@ -59,7 +59,8 @@ fn steer_config(member: u64) -> quic.EndpointConfig {
 fn steer_client(take plan: SteerEnd) -> SteerClient waits {
     let SteerEnd(clock, socket: take given, index) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(40 + index), endpoint_config(), None))
+    let mut e = result.unwrap(quic.endpoint(provide.random(40 + index), endpoint_config(),
+        list.new()))
     let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
         steer_transport()))
     let mut data = pattern(STEER_BYTES, 30 + index)
@@ -125,8 +126,8 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
 fn steer_server(take plan: SteerEnd) -> SteerServer waits {
     let SteerEnd(clock, socket: take given, index: member) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17 + member), steer_config(member), Some(
-        (p256_identity(false), steer_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17 + member), steer_config(member),
+        serving(p256_identity(false), steer_transport())))
     let mut echoes: List[Echo] = list.new()
     let mut trace = SteerServer(member: member, served: list.new(), unknown: 0, moved: 0)
     let mut events: List[quic.Event] = list.new()
@@ -292,8 +293,8 @@ fn steer_reaches_owner(tasks: Tasks) -> Result[(), ()] waits {
 fn retired_cids_exhaust_member_space() -> Result[(), ()] {
     let mut config = endpoint_config()
     config.cid.cid_len = 3
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, Some((
-        p256_identity(false), transport_config(None)))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, serving(
+        p256_identity(false), transport_config(None))))
     let mut client = qs3_client()
     let (c, _) = handshake_pair(mut client, mut server, transport_config(None))
     let mut seen: Map[Bytes, bool] = map.new()

@@ -187,8 +187,10 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
         max_mtu: policy.max_mtu, retry: policy.retry, ack: quic.ack_defaults(),
         path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(take reset, "mac")),
         token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
-    let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(policy, Some(
-        pins(members, local)))))) ?=> |e| Transport(e)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id), transport: transport(
+        policy, Some(pins(members, local)))))
+    let ep = quic.endpoint(random, take config, take profiles) ?=> |e| Transport(e)
     let mut links: List[Option[Link]] = list.with_capacity(
         fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
     let mut retry: List[u64] = list.with_capacity(fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
@@ -269,7 +271,8 @@ pub fn install(mut h: HostLinks, m: fleet_kernel.roster.Member) -> Result[(),
             forget(mut h, slot)
         }
     }
-    quic.set_client_pins(mut h.ep, Some(pins(h.members, h.local.node)))
+    // `host` listens with the ALPN profile, so the profile exists.
+    result.unwrap(quic.set_client_pins(mut h.ep, ALPN, Some(pins(h.members, h.local.node))))
     Ok(())
 }
 

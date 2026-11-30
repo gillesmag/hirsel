@@ -8,7 +8,7 @@ pub type ClientConfig {
 }
 
 pub type ServerConfig {
-    protocols: List[Bytes],
+    protocol: Bytes,
     suites: List[schedule.Suite13],
     identity: Identity,
     client_pins: Option[List[Pin]],
@@ -117,16 +117,23 @@ fn send(mut log: Transcript, mut out: Bytes, wire: Bytes) {
     list.append(mut out, wire)
 }
 
-/// Start a server from a complete Initial ClientHello. The server uses an offered share.
-pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionIds, wire: Bytes) ->
-    Result[(Handshake, Flight), Error] {
+/// Parse a complete Initial ClientHello, so the caller can select by its ALPN list
+/// before it builds the ServerConfig.
+pub fn read_offer(wire: Bytes) -> Result[ClientOffer, Error] {
     let message = only_message(wire)?
     if message.kind != CLIENT_HELLO {
         return Error(UnexpectedMessage)
     }
-    let offer = read_client_hello(message.body)?
+    read_client_hello(message.body)
+}
+
+/// Start a server from a complete Initial ClientHello and its parsed `offer`.
+/// `config.protocol` is the protocol the caller selected from `offer.alpn`. The server
+/// uses an offered share.
+pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionIds, wire: Bytes,
+    offer: ClientOffer) -> Result[(Handshake, Flight), Error] {
     let peer_parameters = read_parameters(offer.parameters, Client, ids)?
-    let alpn = choose_alpn(config.protocols, offer.alpn)?
+    let alpn: Bytes = clone(config.protocol)
     let suite = choose_suite(config.suites, offer.suites)?
     let (group, peer) = choose_share(offer)?
     let (chain, alg) = match config.identity {

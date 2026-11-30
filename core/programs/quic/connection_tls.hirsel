@@ -29,11 +29,35 @@ fn start_client(mut c: Connection, random: Random, mtu: u16, take name: String, 
     }
 }
 
-fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerConnectionIds,
-    wire: Bytes) -> Result[(), handshake.Error] {
-    let Some(take identity) = replace(mut c.server_id, None) else {
-        return Error(LocalFailure)
+/// RFC 7301 §3.2 with the client's order as the preference: the first offered
+/// protocol that a profile serves selects that profile.
+fn select_profile(profiles: List[Listener], offered: List[Bytes]) -> Option[u64] {
+    for name in offered {
+        for i in 0u64 .. list.len(profiles) {
+            if profiles[i].alpn == name {
+                return Some(i)
+            }
+        }
     }
+    None
+}
+
+/// The complete ClientHello selects the listener profile. Its transport, receive pool,
+/// client pins and identity apply from here on. Nothing of a profile applies earlier.
+fn accept_tls(mut c: Connection, now: u64, profiles: List[Listener], random: Random, mtu: u16,
+    ids: handshake.PeerConnectionIds, wire: Bytes) -> Result[(), ConnectionFailure] {
+    let offer = handshake.read_offer(wire) ?=> Tls
+    let Some(chosen) = select_profile(profiles, offer.alpn) else {
+        return Error(Tls(NoApplicationProtocol))
+    }
+    let profile = profiles[chosen]
+    if let Error(_) = reserve_pool(mut c.streams, profile.receive_pages) {
+        start_draining(mut c, now)
+        return Error(Lost(ReceiveBuffer))
+    }
+    c.transport = clone(profile.transport)
+    recovery.set_algorithm(mut c.recovery, controller(c.transport.flow))
+    recovery.reserve_application(mut c.recovery, inflight_capacity(c.transport.send_bytes))
     let mut p = parameters(c.transport, clone(c.local_id), mtu, c.local_ack_delay_ms,
         c.streams.cids.limit)
     p.original_destination = Some(clone(c.original_id))
@@ -41,20 +65,21 @@ fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerCo
     if list.len(c.reset) == 16 {
         p.stateless_reset_token = Some(clone(c.reset))
     }
-    let config = handshake.ServerConfig(protocols: protocols(c.transport), suites: suites(),
-        identity: take identity, client_pins: clone(c.transport.client_pins), parameters: take p)
-    let (initial_state, flight) = handshake.accept_client(random, config, ids, wire)?
+    let config = handshake.ServerConfig(protocol: clone(profile.alpn), suites: suites(),
+        identity: share_identity(profile.id), client_pins: clone(c.transport.client_pins),
+        parameters: take p)
+    let (initial_state, flight) = handshake.accept_client(random, config, ids, wire, offer) ?=> Tls
     let mut h = take initial_state
     if !install_handshake(mut c.encrypted, mut h) {
-        return Error(LocalFailure)
+        return Error(Tls(LocalFailure))
     }
     c.tls = Some(take h)
     queue_flight(mut c, take flight)
     Ok(())
 }
 
-fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space,
-    wire: Bytes, mut events: List[Event]) -> Result[(), handshake.Error] {
+fn advance_tls(mut c: Connection, now: u64, profiles: List[Listener], random: Random, mtu: u16,
+    level: packet.Space, wire: Bytes, mut events: List[Event]) -> Result[(), ConnectionFailure] {
     let (original, retry): (Option[Bytes], Option[Bytes]) = match c.side {
         Client => (Some(clone(c.original_id)), clone(c.retry_source)),
         Server => (None, None),
@@ -62,10 +87,10 @@ fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: pac
     let ids = handshake.PeerConnectionIds(initial_source: clone(c.peer_id),
         original_destination: take original, retry_source: take retry)
     let Some(take state) = replace(mut c.tls, None) else {
-        return accept_tls(mut c, random, mtu, ids, wire)
+        return accept_tls(mut c, now, profiles, random, mtu, ids, wire)
     }
     let mut h = take state
-    let f = handshake.receive(mut h, level, ids, wire)?
+    let f = handshake.receive(mut h, level, ids, wire) ?=> Tls
     queue_flight(mut c, take f)
     if let Initial = level {
         let _ = install_handshake(mut c.encrypted, mut h)
@@ -73,13 +98,13 @@ fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: pac
     if let None = c.params {
         if let Some((take protocol, take params)) = handshake.negotiated(h) {
             let Ok(take alpn) = string.from_utf8(take protocol) else {
-                return Error(NoApplicationProtocol)
+                return Error(Tls(NoApplicationProtocol))
             }
             let Some(take application_schedule) = handshake.take_keys(mut h) else {
-                return Error(LocalFailure)
+                return Error(Tls(LocalFailure))
             }
             if !install_application(mut c, take application_schedule) {
-                return Error(LocalFailure)
+                return Error(Tls(LocalFailure))
             }
             recovery.set_max_ack_delay(mut c.recovery, now, int.saturating_mul(
                 params.max_ack_delay_ms, 1000000))
@@ -113,16 +138,14 @@ fn next_tls(mut c: Connection, level: packet.Space) -> Result[Option[Bytes], u64
     }
 }
 
-fn drain_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space,
-    mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn drain_tls(mut c: Connection, now: u64, profiles: List[Listener], random: Random, mtu: u16,
+    level: packet.Space, mut events: List[Event]) -> Result[(), ConnectionFailure] {
     while true {
         match next_tls(mut c, level) {
             Error(code) => return Error(Wire(code, 0x06)),
             Ok(None) => return Ok(()),
             Ok(Some(wire)) => {
-                if let Error(e) = advance_tls(mut c, now, random, mtu, level, wire, mut events) {
-                    return Error(Tls(e))
-                }
+                advance_tls(mut c, now, profiles, random, mtu, level, wire, mut events)?
             },
         }
     }

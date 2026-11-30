@@ -297,13 +297,13 @@ fn long_idle() -> quic.TransportConfig {
 
 fn sim_endpoint(client: bool) -> quic.Endpoint {
     if client {
-        let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+        let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
         let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()),
             None, long_idle()))
         take e
     } else {
-        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(
-            false), long_idle()))))
+        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(p256_identity(
+            false), long_idle())))
     }
 }
 
@@ -508,9 +508,9 @@ fn connected(events: List[quic.Event]) -> bool {
 /// RFC 9000 §13.3 (HANDSHAKE_DONE is sent again until acknowledged).
 @test
 fn handshake_done_is_retransmitted() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), long_idle()))))
-    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), long_idle())))
+    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
     let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
         None, long_idle()))
     let mut path: List[Datagram] = list.new()
@@ -671,7 +671,8 @@ fn q9_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64, case: u64, mu
 fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
     let Q9Plan(clock, socket: take given, case) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(50 + case), endpoint_config(), None))
+    let mut e = result.unwrap(quic.endpoint(provide.random(50 + case), endpoint_config(),
+        list.new()))
     let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
         q9_transport()))
     let burst = match case {
@@ -761,8 +762,8 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
 fn q9_server(take plan: Q9Plan) -> u64 waits {
     let Q9Plan(clock, socket: take given, ..) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), q9_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), q9_transport())))
     let mut opened = 0u64
     let mut events: List[quic.Event] = list.new()
     while host.mono_ns(clock) < Q9_END {

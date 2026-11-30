@@ -303,7 +303,7 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         hash: std.sha256.start(), count: 0, received: false, sending: client, sent: 0, done: false)
     let mut e = if client {
         let port: u16 = result.unwrap(int.parse(argument(a, 1)))
-        let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), None))
+        let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
         let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
             "localhost", pins(argument(a, 2)), None, transport(None, transfer)))
         if transfer {
@@ -323,8 +323,10 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
             Some(v) => string.from(v) == "retry",
             None => false,
         }
-        result.unwrap(quic.endpoint(r, endpoint_config(r, retry), Some((take id, transport(
-            take client_pins, transfer)))))
+        let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+        list.push(mut profiles, quic.ListenerProfile(identity: take id, transport: transport(
+            take client_pins, transfer)))
+        result.unwrap(quic.endpoint(r, endpoint_config(r, retry), take profiles))
     }
     let mut data: Bytes = list.with_capacity(16 * 2048)
     let mut packets: List[UdpPacket] = list.with_capacity(16)

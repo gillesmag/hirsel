@@ -138,7 +138,9 @@ fn heap_pop_due(mut h: DeadlineHeap, now: u64, mut out: List[u64]) {
     }
 }
 
+/// One listener profile, keyed by its ALPN protocol ID.
 type Listener {
+    alpn: Bytes,
     id: handshake.Identity,
     transport: TransportConfig,
     receive_pages: u64,
@@ -148,7 +150,8 @@ pub opaque type Endpoint {
     random: Random,
     issuer: CidIssuer,
     config: EndpointConfig,
-    server: Option[Listener],
+    profiles: List[Listener],
+    listen_idle_ms: u32,
     connections: List[Option[Connection]],
     handle_slots: Map[ConnectionHandle, u64],
     free_slots: List[u64],
@@ -184,8 +187,56 @@ pub opaque type Endpoint {
     slot_visits: u64
 }
 
-pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity,
-    TransportConfig)]) -> Result[Endpoint, QuicError] {
+/// The listener profiles of `profiles`, refusing a profile without exactly one ALPN
+/// protocol ID of 1 to 255 bytes and a protocol ID that two profiles share.
+fn listeners(profiles: List[ListenerProfile]) -> Result[List[Listener], QuicError] {
+    let mut out: List[Listener] = list.with_capacity(list.len(profiles))
+    for p in profiles {
+        if list.len(p.transport.alpn) != 1 {
+            return Error(Config)
+        }
+        let alpn: Bytes = clone(string.as_bytes(p.transport.alpn[0]))
+        if list.len(alpn) == 0 || list.len(alpn) > 255 {
+            return Error(Config)
+        }
+        for other in out {
+            if other.alpn == alpn {
+                return Error(Config)
+            }
+        }
+        let pages = receive_pages(p.transport)?
+        list.push(mut out, Listener(alpn: take alpn, id: share_identity(p.identity),
+            transport: clone(p.transport), receive_pages: pages))
+    }
+    Ok(take out)
+}
+
+/// The idle timeout of a connection that has selected no profile: the shortest one any
+/// profile sets, zero when none sets one.
+fn listen_idle_ms(profiles: List[Listener]) -> u32 {
+    let mut idle = 0u32
+    for p in profiles {
+        let ms = p.transport.max_idle_ms
+        if ms != 0 && (idle == 0 || ms < idle) {
+            idle = ms
+        }
+    }
+    idle
+}
+
+fn profile_at(e: Endpoint, alpn: String) -> Result[u64, QuicError] {
+    for i in 0u64 .. list.len(e.profiles) {
+        if e.profiles[i].alpn == string.as_bytes(alpn) {
+            return Ok(i)
+        }
+    }
+    Error(Config)
+}
+
+/// An endpoint that listens with `profiles`, one per ALPN protocol ID, or only connects
+/// out when `profiles` is empty.
+pub fn endpoint(r: Random, take c: EndpointConfig, take profiles: List[ListenerProfile]) -> Result[
+    Endpoint, QuicError] {
     if c.members == 0 || c.member >= c.members || c.max_mtu < 1200 || c.max_mtu > 65527 {
         return Error(Config)
     }
@@ -196,25 +247,20 @@ pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshak
     check_ack_settings(c.ack) ?=> AckSetting
     check_path_settings(c.path) ?=> PathSetting
     let routes = cid_routes(c.cid, c.limits.connections) ?=> CidSetting
-    let listener = match take server {
-        Some((take id, take t)) => {
-            let pages = receive_pages(t)?
-            Some(Listener(id: take id, transport: take t, receive_pages: pages))
-        },
-        None => None,
-    }
+    let served = listeners(profiles)?
+    let idle = listen_idle_ms(served)
     let mut cids: Map[CidKey, u64] = map.new()
     map.try_reserve(mut cids, routes) ?=> Capacity
     let mut initial_cids: Map[(Addr, CidKey), u64] = map.new()
-    if let Some(_) = listener {
+    if list.len(served) > 0 {
         map.try_reserve(mut initial_cids, int.widen(c.limits.unvalidated)) ?=> Capacity
     }
     let issuer = cid_issuer(r, c.cid.cid_len)?
-    Ok(Endpoint(random: r, issuer: take issuer, config: take c, server: take listener,
-        connections: list.new(), handle_slots: map.new(), free_slots: list.new(),
-        ready_head: NO_SLOT, ready_tail: NO_SLOT, ready_len: 0, ready_prev: list.new(),
-        ready_next: list.new(), in_ready: list.new(), timeout_heap: new_heap(),
-        wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH),
+    Ok(Endpoint(random: r, issuer: take issuer, config: take c, profiles: take served,
+        listen_idle_ms: idle, connections: list.new(), handle_slots: map.new(),
+        free_slots: list.new(), ready_head: NO_SLOT, ready_tail: NO_SLOT, ready_len: 0,
+        ready_prev: list.new(), ready_next: list.new(), in_ready: list.new(),
+        timeout_heap: new_heap(), wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH),
         limit_hit_slots: list.new(), in_limit_hit: list.new(), cids: take cids,
         initial_cids: take initial_cids, next_handle: 0, unconfirmed: 0, live: 0,
         stateless: list.new(), staged: list.with_capacity(DRIVE_BATCH),
@@ -446,9 +492,10 @@ pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins
     let pages = receive_pages(t)?
     let original = random_id(e.random, 8)
     let mut c = new_connection(handle, Client, to, next_local_id(e.issuer, e.config.member), clone(
-        original), clone(original), take original, take t, None, e.config.max_mtu, e.config.ack,
+        original), clone(original), take original, take t, e.config.max_mtu, e.config.ack,
         e.config.path, now)?
-    reserve_receive(mut c.streams, pages, e.config.cid.active_cids) ?=> Capacity
+    reserve_cids(mut c.streams, e.config.cid.active_cids) ?=> Capacity
+    reserve_pool(mut c.streams, pages) ?=> Capacity
     start_client(mut c, e.random, e.config.max_mtu, take name, take pins, take identity)?
     add_connection(mut e, take c)
     Ok(handle)
@@ -469,16 +516,20 @@ fn slot_at(e: Endpoint, id: ConnectionHandle) -> Option[u64] {
     None
 }
 
-pub fn set_identity(mut e: Endpoint, take id: handshake.Identity) {
-    if let Some(mut listener) = e.server {
-        listener.id = take id
-    }
+/// Replace the identity of the profile `alpn` selects. `Config` if no profile has it.
+pub fn set_identity(mut e: Endpoint, alpn: String, take id: handshake.Identity) -> Result[(),
+    QuicError] {
+    let i = profile_at(e, alpn)?
+    e.profiles[i].id = take id
+    Ok(())
 }
 
-pub fn set_client_pins(mut e: Endpoint, take pins: Option[List[handshake.Pin]]) {
-    if let Some(mut listener) = e.server {
-        listener.transport.client_pins = take pins
-    }
+/// Replace the client pins of the profile `alpn` selects. `Config` if no profile has it.
+pub fn set_client_pins(mut e: Endpoint, alpn: String, take pins: Option[List[handshake.Pin]]) ->
+    Result[(), QuicError] {
+    let i = profile_at(e, alpn)?
+    e.profiles[i].transport.client_pins = take pins
+    Ok(())
 }
 
 pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin] {

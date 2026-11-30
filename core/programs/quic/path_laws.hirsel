@@ -220,7 +220,7 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
     let mut socket = take given
     let mut spare = take other
     let mut on_spare = false
-    let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+    let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
     let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
         rebind_transport()))
     let data = pattern(REBIND_BYTES, 11)
@@ -278,8 +278,8 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
 fn rebind_server(take plan: RebindEnd) -> RebindServer waits {
     let RebindEnd(clock, socket: take given) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), rebind_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), rebind_transport())))
     let mut conn: Option[quic.ConnectionHandle] = None
     let mut stream: Option[quic.StreamId] = None
     let mut pending: Bytes = list.new()

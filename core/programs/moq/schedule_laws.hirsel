@@ -435,8 +435,10 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
 fn subscribed_with_send_budget(send_bytes: u64, lim: moq.Limits) -> (Peer, Peer, codec.TrackName) {
     let mut transport = moq.transport_config(lim)
     transport.send_bytes = send_bytes
-    let q = result.unwrap(quic.endpoint(provide.random(9382), moq_endpoint_config(), Some((
-        moq_identity(), take transport))))
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: moq_identity(),
+        transport: take transport))
+    let q = result.unwrap(quic.endpoint(provide.random(9382), moq_endpoint_config(), take profiles))
     let mut server = Peer(io: moq.mixed_driver(take q, None, 1), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
     let mut client = native_client(9381)

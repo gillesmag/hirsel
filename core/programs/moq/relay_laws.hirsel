@@ -146,8 +146,10 @@ fn relay_transport_config(lim: moq.Limits) -> quic.TransportConfig {
 
 fn new_relay_rig(seed: u64, lim: moq.Limits, rlim: moq.RelayLimits, max_conns: u32) -> RelayRig {
     let t = relay_transport_config(lim)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: moq_identity(), transport: take t))
     let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(max_conns),
-        Some((moq_identity(), take t))))
+        take profiles))
     RelayRig(io: moq.mixed_driver(take q, None, int.widen(max_conns)), r: moq.relay(rlim),
         events: list.new(), raw: list.new(), wt_events: list.new(), peers: list.new(),
         peer_addrs: list.new(), peer_rids: list.new(), limits: lim)
@@ -260,7 +262,7 @@ fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Sc
     lim: moq.Limits, now: u64) -> u64 {
     let idx = list.len(rig.peers)
     let pa = peer_addr(int.narrow(idx))
-    let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(4), None))
+    let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(4), list.new()))
     let mut p = Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
     let cc = result.unwrap(quic.connect(mut p.io.driver.q, now, RELAY_ADDR, "server", moq_pins(),

@@ -28,9 +28,9 @@ fn drain_datagrams(mut e: quic.Endpoint, now: u64) -> List[Bytes] {
 /// sends two probes per space from the second consecutive PTO onward.
 @test
 fn server_pto_probes_initial_and_handshake_together() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), long_idle()))))
-    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), long_idle())))
+    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
     let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
         None, long_idle()))
     let mut at_server: List[quic.Event] = list.new()
@@ -92,9 +92,9 @@ fn server_pto_probes_initial_and_handshake_together() -> Result[(), ()] {
 /// (Application PTO retransmits unacknowledged STREAM data).
 @test
 fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), q9_transport()))))
-    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), q9_transport())))
+    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
     let ch = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(
         old_digest()), None, q9_transport()))
     let mut at_client: List[quic.Event] = list.new()
@@ -197,9 +197,9 @@ fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), (
 /// waiting for its own PTO.
 @test
 fn server_resends_initial_crypto_on_duplicate_client_initial() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
-        p256_identity(false), long_idle()))))
-    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), serving(
+        p256_identity(false), long_idle())))
+    let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), list.new()))
     let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
         None, long_idle()))
     let mut at_client: List[quic.Event] = list.new()

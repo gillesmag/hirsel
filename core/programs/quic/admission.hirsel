@@ -171,8 +171,8 @@ fn receive_page_count(data: u64, stream_data: u64, flow: FlowPolicy) -> Result[u
     Ok(pages)
 }
 
-/// Both backing allocations are fallible and belong to this admission until publication.
-fn reserve_receive(mut st: Streams, pages: u64, active: u64) -> Result[(), Capacity] {
+/// The receive pool's page bytes and free-page index. Both allocations are fallible.
+fn reserve_pool(mut st: Streams, pages: u64) -> Result[(), Capacity] {
     list.try_reserve(mut st.pool.data, pages * PAGE)?
     list.try_reserve(mut st.pool.free, pages)?
     list.fill(mut st.pool.data, pages * PAGE, 0)
@@ -181,6 +181,11 @@ fn reserve_receive(mut st: Streams, pages: u64, active: u64) -> Result[(), Capac
         i -= 1
         list.push(mut st.pool.free, int.narrow(i))
     }
+    Ok(())
+}
+
+/// The CID tables of one admission. They belong to it until publication.
+fn reserve_cids(mut st: Streams, active: u64) -> Result[(), Capacity] {
     st.cids.limit = active
     // The closed retirement allowance follows RFC 9000 §5.1.2. Validation of active
     // above (2 through 2^62 - 1) makes this at least active and representable as u64.

@@ -78,7 +78,9 @@ pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConf
         return Error(State)
     }
     let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = take current
-    let server = match quic.endpoint(r, take config, Some((take identity, transport(w)))) {
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: take identity, transport: transport(w)))
+    let server = match quic.endpoint(r, take config, take profiles) {
         Ok(take q) => take q,
         Error(err) => return Error(Quic(err)),
     }
@@ -95,7 +97,7 @@ pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity)
         }
         let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = replace(
             mut pair.next, take next)
-        quic.set_identity(mut e, take identity)
+        quic.set_identity(mut e, "h3", take identity) ?=> |refused| Quic(refused)
         pair.current = digest
         pair.rotate_at = due
         return Ok(())

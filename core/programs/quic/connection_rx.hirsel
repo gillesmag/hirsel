@@ -177,12 +177,12 @@ fn codec_failure(e: codec.CodecError) -> ConnectionFailure {
 }
 
 fn apply_packet(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes,
-    opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(),
-    ConnectionFailure] {
+    opened: OpenedPacket, profiles: List[Listener], random: Random, mtu: u16, ecn: u8,
+    mut events: List[Event]) -> Result[(), ConnectionFailure] {
     let mut ack_ranges = replace(mut c.rx_ack_ranges, list.new())
     let mut acked = replace(mut c.ack_acked, list.new())
     let mut lost = replace(mut c.ack_lost, list.new())
-    let outcome = apply_packet_with(mut c, now, kind, input, opened, random, mtu, ecn,
+    let outcome = apply_packet_with(mut c, now, kind, input, opened, profiles, random, mtu, ecn,
         mut ack_ranges, mut acked, mut lost, mut events)
     c.rx_ack_ranges = take ack_ranges
     c.ack_acked = take acked
@@ -191,9 +191,9 @@ fn apply_packet(mut c: Connection, now: u64, kind: codec.PacketKind, input: Byte
 }
 
 fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes,
-    opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut ack_ranges: List[codec.AckRange],
-    mut acked: List[u64], mut lost: List[u64], mut events: List[Event]) -> Result[(),
-    ConnectionFailure] {
+    opened: OpenedPacket, profiles: List[Listener], random: Random, mtu: u16, ecn: u8,
+    mut ack_ranges: List[codec.AckRange], mut acked: List[u64], mut lost: List[u64],
+    mut events: List[Event]) -> Result[(), ConnectionFailure] {
     if let Error(_) = codec.check_reserved_bits(kind, opened.first) {
         return Error(Wire(0x0a, 0))
     }
@@ -235,7 +235,7 @@ fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input:
         }
     }
     let level = packet_level(kind)
-    drain_tls(mut c, now, random, mtu, level, mut events)?
+    drain_tls(mut c, now, profiles, random, mtu, level, mut events)?
     note_receive(mut c, now, level, opened.number, ack, ecn)
     if dup_initial_crypto {
         if let Server = c.side {
@@ -278,8 +278,8 @@ fn open_for_connection(c: Connection, h: codec.Header, mut wire: Bytes, mut plai
 }
 
 fn accept_packet(mut c: Connection, now: u64, h: codec.Header, opened: OpenedPacket, wire: Bytes,
-    plain: Bytes, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(),
-    DropReason] {
+    plain: Bytes, profiles: List[Listener], random: Random, mtu: u16, ecn: u8, mut events: List[
+    Event]) -> Result[(), DropReason] {
     if let Closing(mut reply) = c.life {
         reply.pending = true
         reply.max_bytes = h.packet.len
@@ -297,7 +297,7 @@ fn accept_packet(mut c: Connection, now: u64, h: codec.Header, opened: OpenedPac
         }
         c.authenticated = true
     }
-    match apply_packet(mut c, now, h.kind, plain, opened, random, mtu, ecn, mut events) {
+    match apply_packet(mut c, now, h.kind, plain, opened, profiles, random, mtu, ecn, mut events) {
         Ok(()) => (),
         Error(Wire(code, frame)) => refuse(mut c, now, code, frame, Transport(code: code,
             frame: frame), mut events),

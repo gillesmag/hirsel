@@ -93,8 +93,10 @@ fn flush(mut from: quic.Endpoint, mut to: quic.Endpoint, addr: Addr, now: u64, m
 pub fn main(a: Args, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let rounds: u64 = result.unwrap(int.parse(argument(a, 0)))
     let (id, der) = identity(r)
-    let mut server = result.unwrap(quic.endpoint(r, config(r), Some((take id, transport()))))
-    let mut client = result.unwrap(quic.endpoint(r, config(r), None))
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: take id, transport: transport()))
+    let mut server = result.unwrap(quic.endpoint(r, config(r), take profiles))
+    let mut client = result.unwrap(quic.endpoint(r, config(r), list.new()))
     let mut pins: List[quic.handshake.Pin] = list.with_capacity(1)
     list.push(mut pins, Cert(std.sha256.hash(der)))
     let c = result.unwrap(quic.connect(mut client, 0, SERVER, "localhost", take pins, None,

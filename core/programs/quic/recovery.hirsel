@@ -144,6 +144,11 @@ pub fn new(algorithm: Algorithm, mss: u64, server: bool) -> Recovery {
         lost_buf: list.new())
 }
 
+/// Choose the congestion controller before any packet is in flight.
+pub fn set_algorithm(mut r: Recovery, algorithm: Algorithm) {
+    r.algorithm = algorithm
+}
+
 /// Pre-size the Application space's sent list and reusable ACK/loss scratch buffers so
 /// steady-state send and ACK processing allocates nothing (QUIC-9).
 pub fn reserve_application(mut r: Recovery, packets: u64) {
