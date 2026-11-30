@@ -1,0 +1,238 @@
+// The provider holds the first HTTPS reply after the request reached it. A new
+// producer opens the same directory and its lookup receives the real A receipt.
+type AttemptLink: send {
+    net: Net,
+    clock: Clock,
+    tasks: Tasks,
+    finished: Sender[bool]
+}
+
+fn worker_mint(link: AttemptLink, _h: Producer, ctx: runner.TriggerContext) -> Result[Seed,
+    Capacity] {
+    Ok(Seed(context: runner.share_trigger_context(ctx), link: AttemptLink(net: link.net,
+        clock: link.clock, tasks: link.tasks, finished: channel.sender(link.finished))))
+}
+
+type ProducerHost: send {
+    config: runner.HttpPlaceConfig[Seed, Producer, AttemptLink],
+    stop: Receiver[()]
+}
+
+fn serve_producer(take host: ProducerHost) -> Result[(), runner.HttpPlaceError] waits {
+    let ProducerHost(config: take cfg, stop: take stop) = take host
+    runner.operate_http(take cfg, take stop)
+}
+
+type ProducerHostRun {
+    stop: Sender[()],
+    finished: Receiver[bool],
+    run: Task[Result[(), runner.HttpPlaceError]],
+    route_list: Receiver[List[(String, String)]],
+    exchanges: Sender[std.http_front.Exchange]
+}
+
+fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, outside: Net) ->
+    ProducerHostRun {
+    let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(2)
+    let auth = runner.Mint(seed: AttemptLink(net: outside, clock: c, tasks,
+        finished: take finished), mint: worker_mint, mint_bytes: 65536,
+        mint_steps: runner.DEFAULT_STEPS)
+    let mut entries = runner.triggers.empty_entries()
+    result.unwrap(delivery.allow(mut entries, targets()))
+    let drive = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0,
+        subject: b"supervisor"))
+    let (routes, route_list): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
+        channel.new(1)
+    let (exchanges, incoming): (Sender[std.http_front.Exchange], Receiver[
+        std.http_front.Exchange]) = channel.new(1)
+    let cfg: runner.HttpPlaceConfig[Seed, Producer, AttemptLink] = runner.HttpPlaceConfig(
+        backing: runner.disk_backing(dir), options: settings(), selection: Reopen,
+        place: code.describe(producer_register), schema: code.describe(producer_schema),
+        on_migrate: None, front: std.http_front.Front(routes: take routes,
+        exchanges: take incoming), raw: std.router.builder(), managed: list.new(),
+        http: http_config(), relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
+        arg_max: 4096), grants: None, triggers: Some(runner.HttpTriggers(drive: take drive,
+        attempt: take auth)), clock: c, tasks, random, n_place: 4194304,
+        allowances: runner.HttpAllowances(publisher_bytes: Some(8388608), server_bytes: Some(
+        25165824), state_bytes: Some(4194304), request_bytes: Some(1048576), frame_bytes: Some(
+        65536), stream_queue: Some(4)))
+    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
+    let run = task.spawn(tasks, bytes 134217728, ProducerHost(config: take cfg, stop: take ending),
+        serve_producer)
+    ProducerHostRun(stop: take stop, finished: take seen, run: take run,
+        route_list: take route_list, exchanges: take exchanges)
+}
+
+type HeldReply: send {
+    port: Served[NetOp],
+    seen: Sender[Bytes],
+    reply: Receiver[Bytes]
+}
+
+fn serve_reply(take job: HeldReply) waits {
+    let HeldReply(port: take incoming, seen: take seen, reply: take reply) = take job
+    let mut port = take incoming
+    let mut headers: Bytes = list.with_capacity(4096)
+    let mut response: Option[Bytes] = None
+    let mut offset = 0u64
+    while let Some(take call) = provide.next(mut port) {
+        let mut request = take call
+        let answer: NetReply = match provide.net_op(request) {
+            Resolve(..) => {
+                let mut ip: Bytes = list.with_capacity(17)
+                list.fill(mut ip, 13, 0u8)
+                list.put_word_be(mut ip, 0x7f000001u32)
+                let _ = provide.fill(mut port, mut request, ip)
+                Count(1)
+            },
+            Connect(addr, ..) => Socket(8, addr),
+            Handshake(..) => Secured(Handshake(protocol: Some(0), peer: (0, 0, 0, 0))),
+            SendSecret(secrets: 1, ..) => {
+                provide.payload(request, 1, mut headers);
+                Done
+            },
+            Send(prefix, tail, ..) => Count(prefix + tail),
+            Recv(room: room, max: limit, ..) => {
+                if let None = response {
+                    result.unwrap(channel.send(seen, (clone(headers) : Bytes)))
+                    let Ok(take data) = channel.receive(reply) else {
+                        return ()
+                    }
+                    response = Some(take data)
+                }
+                let Some(data) = view response else {
+                    fail("missing peer response")
+                }
+                let end = offset + order.min(list.len(data) - offset, order.min(room, limit))
+                let n = provide.fill(mut port, mut request, list.slice(data, offset, end))
+                offset = offset + n
+                Count(n)
+            },
+            Released(..) => Done,
+            _ => fail("unexpected recovery peer operation"),
+        }
+        let _ = provide.reply(mut port, take request, provide.net_reply(answer))
+        if let Some(data) = view response {
+            if offset == list.len(data) {
+                return ()
+            }
+        }
+    }
+}
+
+fn request_at(c: Clock, from: Receiver[Bytes], path: String) -> bool waits {
+    let Ok(take raw) = channel.receive_until(from, At(c, std.clock.deadline_after_ms(host.mono_ns(
+        c), 4000))) else {
+        return false
+    }
+    let head = result.unwrap(string.from_utf8(take raw))
+    require(std.string.find(head, 0, path) != None, "wrong recovery endpoint")
+    true
+}
+
+fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: delivery.Proof) ->
+    Result[(), store.Error] waits {
+    let dir = directory(root)
+    let mut db = store.open(tasks, dir, c, r, settings())?
+    let h = store.bind_declaration(mut db, Migrate, producer_schema)?
+    let change = store.run(mut db, None, h, fn(mut tx, t) -> Result[(), delivery.Error] {
+        let mut m = notice_message()
+        list.clear(mut m.targets)
+        list.push(mut m.targets, notice_target(b"A"))
+        m.budget.backoff_ms = 60000
+        fanout.stage(mut tx, t.messages, t.workers, targets(), m, 1)
+    })
+    committed(mut db, take change)
+    let original = work(db, h, Target(b"A"))
+    store.close(take db)?
+    for boundary in 0u64 .. 2u64 {
+        let (net, port) = provide.net(bytes 65536)
+        let (notify, arrived): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
+        let (reply, receive_reply): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
+        let peer = task.spawn(tasks, bytes 1048576, HeldReply(port: take port, seen: take notify,
+            reply: take receive_reply), serve_reply)
+        let host = start_producer(dir, c, r, tasks, net)
+        let ProducerHostRun(stop: take stop, finished: take completed, run: take run,
+            route_list: take routes, exchanges: take exchanges) = take host
+        if !request_at(c, arrived, if boundary == 0 {
+            "POST /receive "
+        } else {
+            "POST /lookup "
+        }) {
+            let _ = channel.try_send(stop, ())
+            match task.join(take run) {
+                Ok(Error(PlaceStart(problem))) => fail(runner.start_text(problem)),
+                Ok(Error(_)) => fail("producer HTTP startup"),
+                Error(_) => fail("producer task fault"),
+                _ => (),
+            }
+            let mut idle_db = store.open(tasks, dir, c, r, settings())?
+            let handles = store.bind_declaration(mut idle_db, Open, producer_schema)?
+            let outcome = runner.triggers.outcome(store.reader(idle_db, 0)?, store.snapshot(
+                idle_db), handles.triggers, original.run)?
+            match outcome {
+                Some(OutOfBytes(need, room)) => {
+                    let mut detail = string.from("worker needed ")
+                    string.push_u64(mut detail, need)
+                    string.push(mut detail, " available ")
+                    string.push_u64(mut detail, room)
+                    fail(take detail)
+                },
+                Some(OutOfTime(_)) => fail("worker exceeded steps"),
+                Some(Raised(kind)) => {
+                    let mut detail = string.from("worker raised ")
+                    string.push_u64(mut detail, int.widen(kind))
+                    fail(take detail)
+                },
+                Some(Returned(_)) => fail("worker finished without request"),
+                Some(_) => fail("worker stopped before request"),
+                None => fail("pending worker never reached receiver"),
+            }
+        }
+        if boundary == 0 {
+            let _ = task.cancel_join(take run)
+            let _ = take reply
+            let _ = task.cancel_join(take peer)
+        } else {
+            let mut body: Bytes = list.new()
+            let mut scratch: Bytes = list.new()
+            let _ = result.unwrap(std.json.push_typed((result.unwrap(
+                std.json.typed()) : std.json.Format[delivery.Proof]), verified, mut body,
+                mut scratch))
+            let mut response = string.from(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ")
+            string.push_u64(mut response, list.len(body))
+            string.push(mut response, "\r\n\r\n")
+            let mut bytes_out = string.into_bytes(take response)
+            list.append(mut bytes_out, body)
+            result.unwrap(channel.send(reply, take bytes_out))
+            require(result.unwrap(channel.receive(completed)), "recorded worker fold failed")
+            result.unwrap(channel.send(stop, ()))
+            result.unwrap(result.unwrap(task.join(take run)))
+            result.unwrap(task.join(take peer))
+        }
+        let _ = take routes
+        let _ = take exchanges
+        let mut inspected = store.open(tasks, dir, c, r, settings())?
+        let schema = store.bind_declaration(mut inspected, Open, producer_schema)?
+        let observed = work(inspected, schema, Target(b"A"))
+        let recorded: Option[Result[delivery.Proof, ()]] = runner.steps.recorded(inspected,
+            schema.steps, runner.steps.StepId(run: original.run, index: 0))?
+        let folded: Option[Result[(), ()]] = runner.steps.recorded(inspected, schema.steps,
+            runner.steps.StepId(run: original.run, index: 1))?
+        require(observed.run == original.run && observed.wire_key == original.wire_key,
+            "durable worker identity changed")
+        if boundary == 0 {
+            require(recorded == None && folded == None && observed.disposition == Open,
+                "in-flight send crossed acknowledgement cut")
+        } else {
+            require(recorded == Some(Ok((clone(verified) : delivery.Proof))),
+                "lookup journal lacks the receiver proof")
+            require(folded == Some(Ok(())), "missing committed fold")
+            require(observed.disposition == Confirmed(clone(verified)),
+                "obligation lacks the receiver proof")
+        }
+        store.close(take inspected)?
+    }
+    Ok(())
+}

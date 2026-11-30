@@ -1,0 +1,276 @@
+type Producer: shareable + send {
+    triggers: runner.triggers.Tables,
+    steps: runner.steps.Tables,
+    workers: delivery.Tables,
+    messages: fanout.Tables,
+    publications: outbox.Tables,
+    orders: coordination.reservation.Orders
+}
+
+fn producer_schema(mut d: store.Declare) -> Result[Producer, store.Error] {
+    let triggers = runner.triggers.declare_tables(mut d)?
+    let steps = runner.steps.declare_tables(mut d, clone(triggers))?
+    let workers = delivery.declare_tables(mut d, triggers, steps)?
+    Ok(Producer(triggers: take triggers, steps: take steps, workers: take workers,
+        messages: fanout.declare_tables(mut d)?, publications: outbox.declare_tables(mut d)?,
+        orders: coordination.reservation.declare_orders(mut d)?))
+}
+
+type Seed: send {
+    context: runner.TriggerContext,
+    link: AttemptLink
+}
+
+fn targets() -> delivery.Targets {
+    result.unwrap(delivery.targets(code.describe(worker), code.describe(supervisor)))
+}
+
+fn address(place: Bytes, op: String) -> effect.place.PlaceRef {
+    effect.place.PlaceRef(place: result.unwrap(string.from_utf8(clone(place))),
+        operation: string.from(op))
+}
+
+fn worker(g: Seed, _caller: runner.Caller, take job: delivery.Job) -> Result[(), Capacity] waits {
+    let mut limits = std.http_client.limits(4096)
+    limits.redirects = Return
+    limits.conns_max = 1
+    limits.waiters_max = 1
+    let pool = result.unwrap(std.http_client.pool(g.link.net, g.link.clock, g.link.tasks, System,
+        limits))
+    let client = std.http_client.handle(pool)
+    let credential = result.unwrap(secret.seal(clone(string.as_bytes(SESSION_TWO)),
+        "tls_send(kit.test)"))
+    let mut resolver = effect.place.resolver(g.link.clock, 4000)
+    effect.place.grant(mut resolver, clone(job.target), result.unwrap(std.http_client.endpoint(
+        client, "https://kit.test")), "/receive", secret.share(credential))
+    effect.place.grant(mut resolver, clone(job.lookup), result.unwrap(std.http_client.endpoint(
+        client, "https://kit.test")), "/lookup", secret.share(credential))
+    let result = delivery.run_worker(g.context, take resolver, 32768, take job, work_body)
+    let ok = match result {
+        Ok(()) => true,
+        Error(_) => false
+    }
+    let _ = channel.send(g.link.finished, ok)
+    Ok(())
+}
+
+fn work_body(mut ctx: runner.steps.Ctx[delivery.Grant], take job: delivery.Job) -> Result[(),
+    runner.steps.StepError[()]] waits {
+    delivery.drive(mut ctx, take job, code.describe(fold))
+}
+
+fn fold(mut tx: store.Tx, h: Producer, ack: delivery.Ack) -> Result[(), ()] {
+    match ack.job.op {
+        Notify(_) => fanout.acknowledge(mut tx, h.messages, h.workers, ack) ?=> |_| (),
+        Publish(_) => outbox.acknowledge(mut tx, h.publications, h.workers, targets(),
+            ack) ?=> |_| (),
+        Participant(_) => coordination.reservation.acknowledge(mut tx, h.orders, h.workers,
+            targets(), ack) ?=> |_| (),
+    }
+    Ok(())
+}
+
+fn supervisor(mut tx: store.Tx, h: Producer, caller: runner.Caller, take wake: delivery.Wake) ->
+    Result[(), ()] {
+    if caller.issuer != 0 || caller.subject != b"supervisor" {
+        return Error(())
+    }
+    delivery.supervise(mut tx, h.workers, targets(), wake, scoped fn(t: store.Tx, row: delivery.Row,
+        now: u64) -> Result[bool, store.Error] {
+        fanout.exhausted(t, h.messages, row, now)
+    }) ?=> |_| ()
+    Ok(())
+}
+
+fn expiration(mut tx: store.Tx, h: Producer, caller: runner.Caller,
+    take id: coordination.reservation.OrderId) -> Result[(), ()] {
+    if caller.issuer != 0 || caller.subject != b"supervisor" {
+        return Error(())
+    }
+    coordination.reservation.deadline(mut tx, h.orders, h.workers, targets(), id) ?=> |_| ()
+    Ok(())
+}
+
+fn producer_register(mut reg: runner.Registry[Seed, Producer]) -> Result[(), runner.RegisterError] {
+    delivery.register(mut reg, fn(h: Producer) -> runner.triggers.Tables {
+        clone(h.triggers)
+    }, fn(h: Producer) -> runner.steps.Tables {
+        clone(h.steps)
+    }, fn(h: Producer) -> Producer {
+        clone(h)
+    }, code.describe(worker), code.describe(supervisor), code.describe(fold), 262144,
+        runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(expiration), 262144, runner.DEFAULT_STEPS)
+}
+
+fn notice_target(id: Bytes) -> fanout.Target {
+    fanout.Target(id: clone(id), send_to: address(id, "receive"), lookup: address(id, "lookup"))
+}
+
+fn notice_message() -> fanout.Message {
+    let mut items: List[fanout.Target] = list.new()
+    for id in[b"B", b"A", b"C", b"A"] {
+        list.push(mut items, notice_target(id))
+    }
+    fanout.Message(producer: b"checkout", id: b"news", targets: take items, payload: b"payload",
+        budget: fanout.Budget(attempts: 1, elapsed_ms: 60000, backoff_ms: 10))
+}
+
+fn publish_route() -> outbox.Route {
+    outbox.Route(send_to: address(b"sink", "receive"), lookup: address(b"sink", "lookup"),
+        backoff_ms: 10)
+}
+
+type Action: codec + send = StageNotice | Redrive(Bytes, u64) | Acknowledge(delivery.Ack)
+    | StageValue(Option[Bytes]) | FailFold(delivery.Ack)
+
+fn action(mut tx: store.Tx, env: (Producer, Action)) -> Result[(), ()] {
+    let h = view env.0
+    match env.1 {
+        StageNotice => fanout.stage(mut tx, h.messages, h.workers, targets(), notice_message(),
+            3) ?=> |_| (),
+        Redrive(id, gen) => {
+            let _ = fanout.redrive(mut tx, h.workers, targets(), b"checkout", b"news", id, gen,
+                store.Caller(issuer: 9, subject: b"checkout"), fn(c: runner.Caller, who: Bytes) ->
+                bool {
+                c.issuer == 9 && c.subject == who
+            }) ?=> |_| ()
+        },
+        Acknowledge(ack) => fold(mut tx, h, ack)?,
+        FailFold(ack) => {
+            fold(mut tx, h, ack)?;
+            return Error(())
+        },
+        StageValue(v) => {
+            let _ = outbox.stage(mut tx, h.publications, h.workers, targets(), b"checkout",
+                b"statement", v, publish_route()) ?=> |_| ()
+        },
+    }
+    Ok(())
+}
+
+fn act(mut db: store.Db, h: Producer, take cmd: Action) waits {
+    let performed = store.run(mut db, None, ((clone(h) : Producer), take cmd), action)
+    committed(mut db, take performed)
+}
+
+type ReadWork: codec + send = Target(Bytes) | Version(u64)
+
+fn work(db: store.Db, h: Producer, take which: ReadWork) -> delivery.Row waits {
+    let looked = result.unwrap(store.look(result.unwrap(store.reader(db, 0)), store.snapshot(db),
+        None, ((clone(h) : Producer), take which), fn(tx: store.Tx, env: (Producer, ReadWork)) ->
+        Result[Option[delivery.Row], store.Error] {
+        match env.1 {
+            Target(id) => fanout.target_status(tx, env.0 .workers, b"checkout", b"news", id),
+            Version(v) => outbox.delivery_row(tx, env.0 .workers, b"checkout", b"statement", v),
+        }
+    }))
+    let Seen(store.Seen(value: Ok(Some(take row)), ..)) = take looked else {
+        fail("missing obligation")
+    }
+    take row
+}
+
+fn evidence(row: delivery.Row, observation: delivery.Proof) -> delivery.Ack {
+    delivery.Ack(job: clone(row.job), run: row.run, proof: clone(observation))
+}
+
+fn summary(db: store.Db, h: Producer) -> (fanout.Status, outbox.State) waits {
+    let observed = result.unwrap(store.look(result.unwrap(store.reader(db, 0)), store.snapshot(db),
+        None, h, fn(tx: store.Tx, v: Producer) -> Result[(fanout.Status, outbox.State),
+        store.Error] {
+        Ok((fanout.status(tx, v.messages, v.workers, b"checkout", b"news")?, option.unwrap(
+            outbox.state(tx, v.publications, b"checkout", b"statement")?)))
+    }))
+    let Seen(store.Seen(value: Ok(take result), ..)) = take observed else {
+        fail("missing producer state")
+    }
+    take result
+}
+
+/// bug: retries repeat a frozen recipient's business write, a stale ack clears a successor, or an out-of-order external write revives an older value.
+/// oracle: receiver account counts and sink version/content, compared to the independent frozen target and publication history across writer reopen.
+@test
+fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) -> Result[(),
+    store.Error] waits {
+    let producer_dir = directory(root)
+    let sink_dir = directory(root)
+    let (auth_time, take auth_hand) = provide.clock(0, 1500000)
+    let valid = verifier(net, auth_time, r, tasks)
+    let server = start_receiver(sink_dir, c, r, tasks, net, jwtbind.grant(valid))
+    let mut db = store.open(tasks, producer_dir, c, r, settings())?
+    let h = store.bind_declaration(mut db, Migrate, producer_schema)?
+    act(mut db, h, StageNotice)
+    act(mut db, h, StageNotice)
+    let a = work(db, h, Target(b"A"))
+    let b = work(db, h, Target(b"B"))
+    let z = work(db, h, Target(b"C"))
+    let pa = send_proof(net, c, server, SESSION_ONE, a.wire_key, a.job.op)
+    let pb = send_proof(net, c, server, SESSION_ONE, b.wire_key, b.job.op)
+    let pz = send_proof(net, c, server, SESSION_ONE, z.wire_key, z.job.op)
+    act(mut db, h, Acknowledge(evidence(a, pa)))
+    act(mut db, h, Acknowledge(evidence(b, NoProof)))
+    let rolled = store.run(mut db, None, ((clone(h) : Producer), (FailFold(evidence(z,
+        pz)) : Action)), action)?
+    if let Aborted(_) = rolled {} else {
+        fail("DLQ failure published")
+    }
+    act(mut db, h, StageValue(Some(b"one")))
+    let v1 = work(db, h, Version(1))
+    act(mut db, h, StageValue(Some(b"two")))
+    act(mut db, h, StageValue(Some(b"three")))
+    act(mut db, h, Acknowledge(evidence(v1, NoProof)))
+    let v3 = work(db, h, Version(3))
+    let p3 = send_proof(net, c, server, SESSION_ONE, v3.wire_key, v3.job.op)
+    store.close(take db)?
+    let mut reopened = store.open(tasks, producer_dir, c, r, settings())?
+    let again = store.bind_declaration(mut reopened, Open, producer_schema)?
+    act(mut reopened, again, Acknowledge(evidence(z, pz)))
+    act(mut reopened, again, Redrive(b"B", 0))
+    let replacement = work(reopened, again, Target(b"B"))
+    act(mut reopened, again, Redrive(b"B", 0))
+    act(mut reopened, again, Acknowledge(evidence(b, pb)))
+    require(work(reopened, again, Target(b"B")).disposition == Open && replacement.job.generation ==
+        1 && replacement.wire_key == b.wire_key && work(reopened, again, Target(b"A")).run == a.run,
+        "redrive fence or changed receiver key")
+    let status = post(net, c, server.addr, "/lookup", SESSION_TWO, b"b-status", replacement.job.op)
+    require(status.proof == Some((clone(pb) : delivery.Proof)),
+        "unknown delivery did not reconcile")
+    act(mut reopened, again, Acknowledge(evidence(replacement, pb)))
+    require(send_proof(net, c, server, SESSION_TWO, v1.wire_key, v1.job.op) == p3,
+        "older arrival overwrote v3")
+    require(send_proof(net, c, server, SESSION_TWO, b"equal", v3.job.op) == p3, "equal arrival")
+    let conflict = delivery.Publication(writer: b"checkout", key: b"statement", version: 3,
+        value: Some(b"conflict"))
+    require(post(net, c, server.addr, "/receive", SESSION_TWO, b"conflict", Publish(
+        take conflict)).status == 409, "equal version changed content")
+    act(mut reopened, again, Acknowledge(evidence(v3, p3)))
+    let (finished, clean) = summary(reopened, again)
+    require(finished == (DeadLetters : fanout.Status) && clean.drain == None &&
+        clean.latest.version == 3, "fanout or outbox not settled")
+    act(mut reopened, again, StageValue(None))
+    let tombstone = work(reopened, again, Version(4))
+    let deleted = send_proof(net, c, server, SESSION_TWO, tombstone.wire_key, tombstone.job.op)
+    act(mut reopened, again, Acknowledge(evidence(tombstone, deleted)))
+    act(mut reopened, again, StageValue(Some(b"recreated")))
+    let current = work(reopened, again, Version(5))
+    let receipt = send_proof(net, c, server, SESSION_TWO, current.wire_key, current.job.op)
+    act(mut reopened, again, Acknowledge(evidence(current, receipt)))
+    let (_, last) = summary(reopened, again)
+    require(last.drain == None && last.latest.version == 5 && last.latest.value == Some(
+        b"recreated"), "wrong high-water after recreation")
+    require(post(net, c, server.addr, "/lookup", SESSION_TWO, b"read-sink", current.job.op).proof ==
+        Some(Published(clone(last.latest))), "remote differs from producer")
+    store.close(take reopened)?
+    stop_receiver(take server)
+    let mut sink = store.open(tasks, sink_dir, c, r, settings())?
+    let rs = store.bind_declaration(mut sink, Open, receiver_schema)?
+    let reader = store.reader(sink, 0)?
+    let snap = store.snapshot(sink)
+    require(store.get(reader, snap, rs.effects, b"A")? == Some(1u64) && store.get(reader, snap,
+        rs.effects, b"B")? == Some(1u64) && store.get(reader, snap, rs.effects, b"C")? == None,
+        "recipient effects differ from frozen obligations")
+    let _ = take auth_hand
+    store.close(take sink)?
+    worker_recovery(root, c, r, tasks, pa)
+}

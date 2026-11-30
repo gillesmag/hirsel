@@ -6,6 +6,7 @@ pkg_v1.Workspace(
         "checkbox_rules",
         "cli",
         "compute",
+        "coordination",
         "doc",
         "dtls",
         "effect",

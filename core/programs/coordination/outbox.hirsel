@@ -1,0 +1,151 @@
+pub type Route: codec + key + send {
+    send_to: effect.place.PlaceRef,
+    lookup: effect.place.PlaceRef,
+    backoff_ms: u64
+}
+
+pub type State: codec + key + send {
+    latest: delivery.Publication,
+    route: Route,
+    drain: Option[u64]
+}
+
+pub opaque type Tables: shareable + send {
+    producer: store.Table[(Bytes, Bytes), State],
+    sink: store.Table[(Bytes, Bytes), delivery.Publication]
+}
+
+pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
+    let key: std.codec.Key[(Bytes, Bytes)] = std.codec.key_of()
+    let staged = store.declare_table(mut d, "outbox_producer", key,
+        (std.codec.of() : std.codec.Codec[State]))?
+    let producer = store.finish(mut d, take staged)?
+    let sink = store.declare_table(mut d, "outbox_sink", key, (std.codec.of() : std.codec.Codec[
+        delivery.Publication]))?
+    Ok(Tables(producer: take producer, sink: store.finish(mut d, take sink)?))
+}
+
+fn identity(writer: Bytes, key: Bytes) -> (Bytes, Bytes) {
+    (clone(writer), clone(key))
+}
+
+pub fn state(tx: store.Tx, tables: Tables, writer: Bytes, key: Bytes) -> Result[Option[State],
+    store.Error] {
+    store.fetch(tx, tables.producer, identity(writer, key))
+}
+
+pub fn delivery_row(tx: store.Tx, workers: delivery.Tables, writer: Bytes, key: Bytes,
+    version: u64) -> Result[Option[delivery.Row], store.Error] {
+    let id: (Bytes, Bytes, Bytes, u64) = (b"outbox", clone(writer), clone(key), version)
+    delivery.row(tx, workers, delivery.encode_key(id)?)
+}
+
+fn start(mut tx: store.Tx, workers: delivery.Tables, entries: delivery.Targets, next: State) ->
+    Result[(), delivery.Error] {
+    let item = view next.latest
+    let id: (Bytes, Bytes, Bytes, u64) = (b"outbox", clone(item.writer), clone(item.key),
+        item.version)
+    let slot = delivery.encode_key(id) ?=> Store
+    let _ = delivery.stage(mut tx, workers, entries, slot, next.route.send_to, next.route.lookup,
+        Publish(clone(item)), next.route.backoff_ms)?
+    Ok(())
+}
+
+pub fn stage(mut tx: store.Tx, tables: Tables, workers: delivery.Tables, entries: delivery.Targets,
+    writer: Bytes, key: Bytes, value: Option[Bytes], route: Route) -> Result[u64, delivery.Error] {
+    if list.len(writer) == 0 || list.len(key) == 0 || route.backoff_ms == 0 {
+        return Error(Invalid)
+    }
+    delivery.owning_writer(mut tx, workers, writer)?
+    let before = state(tx, tables, writer, key) ?=> Store
+    let (last, armed) = match before {
+        Some(saved) => {
+            if saved.route != route {
+                return Error(Conflict)
+            }
+            (saved.latest.version, saved.drain)
+        },
+        None => (0u64, (None : Option[u64])),
+    }
+    let Some(version) = int.checked_add(last, 1u64) else {
+        return Error(Exhausted)
+    }
+    let next = State(latest: delivery.Publication(writer: clone(writer), key: clone(key), version,
+        value: clone(value)), route: clone(route), drain: match armed {
+        Some(active) => Some(active),
+        None => Some(version)
+    })
+    if let None = armed {
+        start(mut tx, workers, entries, next)?
+    }
+    store.put(mut tx, tables.producer, identity(writer, key), next) ?=> Store
+    Ok(version)
+}
+
+pub fn acknowledge(mut tx: store.Tx, tables: Tables, workers: delivery.Tables,
+    entries: delivery.Targets, ack: delivery.Ack) -> Result[(), delivery.Error] {
+    let Some(saved) = delivery.current(mut tx, workers, ack) ?=> Store else {
+        return Ok(())
+    }
+    let Publish(sent) = view saved.job.op else {
+        return Error(Invalid)
+    }
+    let Some(previous) = state(tx, tables, sent.writer, sent.key) ?=> Store else {
+        return Error(Invalid)
+    }
+    let mut producer: State = take previous
+    if producer.drain != Some(sent.version) || producer.latest.version < sent.version {
+        return Error(Conflict)
+    }
+    if let Published(observed) = view ack.proof {
+        if observed.writer != sent.writer || observed.key != sent.key || observed.version <
+            sent.version || observed.version > producer.latest.version || (observed.version ==
+            sent.version && observed != sent) || (observed.version == producer.latest.version &&
+            observed != producer.latest) {
+            return Error(Conflict)
+        }
+    } else if ack.proof != NoProof {
+        return Error(Invalid)
+    }
+    if producer.latest.version == sent.version {
+        if ack.proof == NoProof {
+            return Ok(())
+        }
+        producer.drain = None
+    } else {
+        producer.drain = Some(producer.latest.version)
+        start(mut tx, workers, entries, producer)?
+    }
+    store.put(mut tx, tables.producer, identity(sent.writer, sent.key), producer) ?=> Store
+    delivery.finish(mut tx, workers, saved, if ack.proof == NoProof {
+        Superseded
+    } else {
+        Confirmed(clone(ack.proof))
+    }) ?=> Store
+    Ok(())
+}
+
+pub fn lookup(tx: store.Tx, tables: Tables, proof: inbox.Verified, item: delivery.Publication) ->
+    Result[delivery.Proof, delivery.Error] {
+    if inbox.subject(proof) != item.writer || list.len(item.key) == 0 || item.version == 0 {
+        return Error(Invalid)
+    }
+    match store.fetch(tx, tables.sink, identity(item.writer, item.key)) ?=> Store {
+        Some(take receipt) => Ok(Published(take receipt)),
+        None => Ok(NoProof),
+    }
+}
+
+pub fn publish(mut tx: store.Tx, tables: Tables, proof: inbox.Verified,
+    item: delivery.Publication) -> Result[delivery.Proof, delivery.Error] {
+    if let Published(current) = lookup(tx, tables, proof, item)? {
+        if current.version > item.version || current == item {
+            return Ok(Published(clone(current)))
+        }
+        if current.version == item.version {
+            return Error(Conflict)
+        }
+    }
+    store.put(mut tx, tables.sink, identity(item.writer, item.key), item) ?=> Store
+    Ok(Published(clone(item)))
+}

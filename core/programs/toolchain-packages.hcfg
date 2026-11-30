@@ -10,6 +10,7 @@ toolchain_v1.Packages(
         "lease_directory",
         "effect",
         "inbox",
+        "coordination",
         "auth",
         "media_bits",
         "sframe",

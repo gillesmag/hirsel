@@ -658,6 +658,13 @@ pub fn outcome(read_handle: store.Reader, s: store.Snapshot, t: Tables, id: Id) 
     store.get(read_handle, s, t.outcomes, id)
 }
 
+pub fn fetch_pending(tx: store.Tx, t: Tables, id: Id) -> Result[Option[Pending], store.Error] {
+    match store.fetch(tx, t.rows, id)? {
+        Some(take row) => Ok(Some(Pending(id: id, row: take row))),
+        None => Ok(None),
+    }
+}
+
 pub fn fetch_outcome(tx: store.Tx, t: Tables, id: Id) -> Result[Option[Terminal], store.Error] {
     store.fetch(tx, t.outcomes, id)
 }

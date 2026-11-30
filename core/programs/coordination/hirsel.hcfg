@@ -1,0 +1,40 @@
+pkg_v1.Package(
+    name: "coordination",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [
+        ("delivery.hirsel", "delivery"),
+        ("reservation.hirsel", "coordination.reservation"),
+        ("quota.hirsel", "coordination.quota"),
+        ("fanout.hirsel", "fanout"),
+        ("outbox.hirsel", "outbox"),
+        ("rollup.hirsel", "rollup"),
+    ],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("reservation", Path(package: "reservation", major: 1, path: "../reservation", authority: [])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
+        ("runner", Path(
+            package: "runner",
+            major: 1,
+            path: "../runner",
+            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+        )),
+        ("jwtbind", Path(package: "jwtbind", major: 1, path: "../jwtbind", authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred])),
+        ("effect", Path(package: "effect", major: 1, path: "../effect", authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred])),
+        ("inbox", Path(package: "inbox", major: 1, path: "../inbox", authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred])),
+    ],
+    tests: Some(Tests(
+        sources: [("laws.hirsel", "laws"), ("receiver-laws.hirsel", "laws"), ("producer-laws.hirsel", "laws"), ("checkout-laws.hirsel", "laws"), ("worker-laws.hirsel", "laws")],
+        root_limit: Some(268435456),
+        grants: [
+            Dir("."),
+            Clock,
+            Random,
+            Tasks,
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+        ],
+        runs: [],
+    )),
+)

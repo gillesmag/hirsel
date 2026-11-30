@@ -14,6 +14,12 @@ source = "member:cli"
 edges = ["std@1"]
 
 [[package]]
+id = "coordination@1"
+version = "1.0.0"
+source = "member:coordination"
+edges = ["effect@1", "inbox@1", "jwtbind@1", "reservation@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
 id = "doc@1"
 version = "1.0.0"
 source = "member:doc"

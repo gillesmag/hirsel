@@ -1,0 +1,354 @@
+type ReceiverTables: shareable + send {
+    accounts: store.Table[Bytes, reservation.Account],
+    effects: store.Table[Bytes, u64],
+    reservations: coordination.reservation.Tables,
+    messages: fanout.Tables,
+    publications: outbox.Tables
+}
+
+fn receiver_schema(mut d: store.Declare) -> Result[ReceiverTables, store.Error] {
+    let accounts = store.declare_table(mut d, "accounts", std.codec.key_bytes(),
+        (std.codec.of() : std.codec.Codec[reservation.Account]))?
+    let balance = store.finish(mut d, take accounts)?
+    let effects = store.declare_table(mut d, "effects", std.codec.key_bytes(), std.codec.of_u64())?
+    Ok(ReceiverTables(accounts: take balance, effects: store.finish(mut d, take effects)?,
+        reservations: coordination.reservation.declare_tables(mut d)?,
+        messages: fanout.declare_tables(mut d)?, publications: outbox.declare_tables(mut d)?))
+}
+
+fn authorized(caller: runner.Caller, op: delivery.Operation) -> bool {
+    if caller.issuer != 9 || caller.subject != b"checkout" {
+        return false
+    }
+    match op {
+        Participant(req) => caller.subject == req.terms.id.coordinator && req.terms.participant ==
+            b"merchant" && req.terms.unit == b"USD" && req.terms.resource_key == b"cash",
+        Notify(req) => caller.subject == req.producer && (req.target == b"A" || req.target ==
+            b"B" || req.target == b"C"),
+        Publish(req) => caller.subject == req.writer && req.key == b"statement",
+    }
+}
+
+fn claim(g: jwtbind.Grant, request: runner.ClaimRequest) -> Result[runner.Claimed, ()] {
+    delivery.claim(g, request, 262144, authorized)
+}
+
+fn verify(_tx: store.Tx, _h: ReceiverTables, caller: runner.Caller, request: delivery.Wire) ->
+    Result[(), ()] {
+    if authorized(caller, request.operation) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+fn effect_count(mut tx: store.Tx, h: ReceiverTables, key: Bytes) -> Result[(), store.Error] {
+    let count = match store.fetch(tx, h.effects, key)? {
+        Some(n) => n,
+        None => 0u64
+    }
+    store.put(mut tx, h.effects, key, count + 1)
+}
+
+fn receive(mut tx: store.Tx, h: ReceiverTables, proof: inbox.Verified, take req: delivery.Wire) ->
+    Result[delivery.Proof, ()] {
+    match req.operation {
+        Participant(cmd) => {
+            let receipt = coordination.reservation.accept(mut tx, h.reservations, proof,
+                b"merchant", cmd, scoped fn(t: store.Tx, terms: reservation.Terms) -> Result[
+                reservation.Account, store.Error] {
+                match store.fetch(t, h.accounts, terms.resource_key)? {
+                    Some(take a) => Ok(take a),
+                    None => Ok(reservation.Account(available: 10, pending_debits: 0,
+                        pending_credits: 0, limit: 20)),
+                }
+            }, scoped fn(mut t: store.Tx, account: reservation.Account, row: reservation.Row,
+                _receipt: reservation.Receipt) -> Result[(), store.Error] {
+                store.put(mut t, h.accounts, row.terms.resource_key, account)?
+                effect_count(mut t, h, b"postings")
+            }) ?=> |_| ()
+            Ok(Phase(take receipt))
+        },
+        Notify(notice) => Ok(fanout.receive(mut tx, h.messages, proof, notice.target, notice,
+            scoped fn(mut t: store.Tx, n: delivery.Notice) -> Result[Option[Bytes], store.Error] {
+            if n.target == b"C" {
+                return Ok(Some(b"refused"))
+            }
+            effect_count(mut t, h, n.target)?
+            Ok(None)
+        }) ?=> |_| ()),
+        Publish(item) => Ok(outbox.publish(mut tx, h.publications, proof, item) ?=> |_| ()),
+    }
+}
+
+fn lookup(mut tx: store.Tx, h: ReceiverTables, proof: inbox.Verified, take req: delivery.Wire) ->
+    Result[delivery.Proof, ()] {
+    match req.operation {
+        Participant(cmd) => Ok(coordination.reservation.lookup(tx, h.reservations, proof,
+            b"merchant", cmd) ?=> |_| ()),
+        Notify(n) => Ok(fanout.lookup(tx, h.messages, proof, n.target, n) ?=> |_| ()),
+        Publish(item) => Ok(outbox.lookup(tx, h.publications, proof, item) ?=> |_| ()),
+    }
+}
+
+fn endpoint(op: String, path: String) -> delivery.EndpointPolicy {
+    delivery.EndpointPolicy(op: string.from(op), path: string.from(path), body_max: 16384,
+        arg_max: 262144, deadline_ms: 1000, steps: runner.DEFAULT_STEPS, retention_ms: 1500,
+        keys_max: 256, principal_keys_max: 256, claim_bytes: 524288,
+        claim_steps: runner.DEFAULT_STEPS)
+}
+
+fn receiver_register(mut reg: runner.Registry[jwtbind.Grant, ReceiverTables]) -> Result[(),
+    runner.RegisterError] {
+    delivery.bind(mut reg, endpoint("receive", "/receive"), code.describe(claim), code.describe(
+        verify), code.describe(receive))?
+    delivery.bind(mut reg, endpoint("lookup", "/lookup"), code.describe(claim), code.describe(
+        verify), code.describe(lookup))
+}
+
+fn mint(seed: jwtbind.Grant, _h: ReceiverTables, _in: ()) -> Result[jwtbind.Grant, Capacity] {
+    Ok(jwtbind.share(seed))
+}
+
+type ReceiverServer: send {
+    config: runner.HttpPlaceConfig[jwtbind.Grant, ReceiverTables, jwtbind.Grant],
+    stop: Receiver[()]
+}
+
+fn serve(take job: ReceiverServer) -> Result[(), runner.HttpPlaceError] waits {
+    let ReceiverServer(config: take config, stop: take stop) = take job
+    runner.operate_http(take config, take stop)
+}
+
+type Server {
+    addr: Addr,
+    stop: Sender[()],
+    head: Task[Result[(), runner.HttpPlaceError]],
+    front: runner.LocalHttpFront
+}
+
+fn http_config() -> std.http.Config {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
+    std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64, upgrades_max: 0u64,
+        conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64, refuse_ms: 1000u64,
+        inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64, pipeline_max: 8192u64,
+        body_inline: 16384u64, body_max: 16384, out_cap: 1024u64, handler_bytes: 1048576u64,
+        budget_log, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64, body_ms: 1000u64,
+        handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
+        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
+        lease: std.stream.DEFAULT_LEASE)
+}
+
+fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbind.Grant) ->
+    Server waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
+        8))
+    let http = http_config()
+    let (take session_front, take front_owner) = result.unwrap(runner.local_http_front(
+        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
+        group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
+        service_bytes: 262144u64)))
+    let grants = runner.HttpGrants(check: runner.wire(code.describe(jwtbind.bind), 524288,
+        runner.DEFAULT_STEPS), bind: runner.Mint(seed: jwtbind.share(g), mint: mint,
+        mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS), claim: Some(runner.Mint(
+        seed: jwtbind.share(g), mint: mint, mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)))
+    let mut opening = settings()
+    // Each open keyed claim reserves enough resident pages for its terminal write.
+    opening.settings.resident_limit = Some(16777216)
+    let config = runner.HttpPlaceConfig(backing: runner.disk_backing(dir), options: take opening,
+        selection: Reopen, place: code.describe(receiver_register), schema: code.describe(
+        receiver_schema), on_migrate: None, front: take session_front, raw: std.router.builder(),
+        managed: list.new(), http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2,
+        positions_max: 2, arg_max: 262144), grants: Some(take grants), triggers: None, clock: c,
+        tasks, random: r, n_place: 4194304, allowances: runner.HttpAllowances(publisher_bytes: Some(
+        8388608), server_bytes: Some(25165824), state_bytes: Some(4194304), request_bytes: Some(
+        1048576), frame_bytes: Some(65536), stream_queue: Some(4)))
+    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
+    let head = task.spawn(tasks, bytes 134217728, ReceiverServer(config: take config,
+        stop: take ending), serve)
+    Server(addr, stop: take stop, head: take head, front: take front_owner)
+}
+
+fn stop_receiver(take server: Server) waits {
+    let Server(stop: take stop, head: take head, front: take owner, ..) = take server
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(result.unwrap(task.join(take head)))
+    let _ = take owner
+}
+
+const PUBLIC_KEYS: String =
+    "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"fixture\",\"alg\":\"EdDSA\",\"x\":\"8u_uoBuRlTNxB_N7aJnV_6IP7WuPREMnNWmjFprehiQ\"}]}"
+
+const SESSION_ONE: String =
+    "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJraXQudGVzdCIsImF1ZCI6Im1lcmNoYW50Iiwic3ViIjoiY2hlY2tvdXQiLCJleHAiOjIwMDAsImp0aSI6ImZpcnN0In0.pnx-y3TwtLkoKsJHP1t8F-cwAvC8BCrsNP_eCNkPjqaMhyD9wyX5g5Faomyq2fEpc3F9JJchCVi0F8x1vxm0Bg"
+
+const SESSION_TWO: String =
+    "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJraXQudGVzdCIsImF1ZCI6Im1lcmNoYW50Iiwic3ViIjoiY2hlY2tvdXQiLCJleHAiOjIwMDAsImp0aSI6InNlY29uZCJ9.sTuNN56GoSql6BX0UUT-mX_IcXYNELfw9_aRMk-_EEYr8w2Ifdrhwr2awiJM7G7ruy_QjzMtlrcABUs8gm2ABw"
+
+fn verifier(net: Net, c: Clock, r: Random, tasks: Tasks) -> jwtbind.Verifier waits {
+    let issuer = jwtbind.issuer_defaults("kit.test", "merchant", 9, std.jwt.allow(EdDsa))
+    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), net, System, c, r,
+        tasks))
+}
+
+type Reply {
+    status: u16,
+    proof: Option[delivery.Proof],
+    replayed: bool,
+    detail: Bytes
+}
+
+fn post(n: Net, c: Clock, addr: Addr, path: String, token: String, key: Bytes,
+    op: delivery.Operation) -> Reply waits {
+    let mut headers: List[std.http_client.Header] = list.new()
+    result.unwrap(std.http_client.idempotency_key(mut headers, key))
+    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
+        b"application/json")))
+    let mut bearer = string.from("Bearer ")
+    string.push(mut bearer, token)
+    list.push(mut headers, std.http_client.Header(name: "Authorization", value: Public(
+        string.into_bytes(take bearer))))
+    let mut body: Bytes = list.new()
+    let mut scratch: Bytes = list.new()
+    let wire = delivery.Wire(operation: clone(op))
+    let _ = result.unwrap(std.json.push_typed((result.unwrap(std.json.typed()) : std.json.Format[
+        delivery.Wire]), wire, mut body, mut scratch))
+    let req = std.http_client.Request(method: "POST", target: string.from(path),
+        headers: take headers, body: Fixed(list.len(body)))
+    let mut client = match std.http_client.dial(n, addr, "kit.test", c, req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000)) {
+        Ok(take connection) => take connection,
+        Error(Deadline) => fail("dial deadline"),
+        Error(Connect(Refused)) => fail("dial refused"),
+        Error(Connect(TimedOut)) => fail("dial timed out"),
+        Error(Write(Reset)) => fail("dial write reset"),
+        Error(_) => fail("receiver dial"),
+    }
+    match std.http_client.write(mut client, body) {
+        Ok(()) => (),
+        Error(Deadline) => fail("request write deadline"),
+        Error(Write(Reset)) => fail("request write reset"),
+        Error(Write(TimedOut)) => fail("request write timed out"),
+        Error(Write(Aborted)) => fail("request write aborted"),
+        Error(_) => fail("receiver request write"),
+    }
+    result.unwrap(std.http_client.finish_request(mut client, 8192))
+    let status = std.http_client.status(std.http_client.head(client))
+    let mut replayed = false
+    for i in 0u64 .. std.http_client.field_count(std.http_client.head(client)) {
+        let (name, value) = option.unwrap(std.http_client.field_at(std.http_client.head(client), i))
+        if std.http1.equal_ascii(name, b"Idempotent-Replayed") && value == b"true" {
+            replayed = true
+        }
+    }
+    let mut raw: Bytes = list.with_capacity(16384)
+    while result.unwrap(std.http_client.read(mut client, mut raw)) != 0 {}
+    let detail: Bytes = if status == 200 {
+        list.new()
+    } else {
+        clone(raw)
+    }
+    let proof: Option[delivery.Proof] = if status == 200 {
+        Some(result.unwrap(std.json.decode_typed(result.unwrap(std.json.typed()), take raw,
+            262144)))
+    } else {
+        None
+    }
+    Reply(status, proof: take proof, replayed, detail: take detail)
+}
+
+fn reservation_op(id: u64, phase: reservation.Phase) -> delivery.Operation {
+    Participant(coordination.reservation.Command(terms: reservation.Terms(
+        id: reservation.ReservationId(coordinator: b"checkout", order_id: id, leg: 0),
+        participant: b"merchant", resource_key: b"cash", unit: b"USD", side: Debit, amount: 3,
+        expires_at: 18446744073709551615u64), phase))
+}
+
+fn send_proof(net: Net, c: Clock, server: Server, token: String, key: Bytes,
+    op: delivery.Operation) -> delivery.Proof waits {
+    let reply = post(net, c, server.addr, "/receive", token, key, op)
+    if reply.status != 200 {
+        let mut msg = string.from("receiver status ")
+        string.push_u64(mut msg, int.widen(reply.status))
+        string.push(mut msg, " ")
+        string.push(mut msg, result.unwrap(string.from_utf8(clone(reply.detail))))
+        fail(take msg)
+    }
+    let Reply(proof: take receipt, ..) = take reply
+    option.unwrap(take receipt)
+}
+
+fn phase_result(proof: delivery.Proof, outcome: reservation.Outcome) {
+    let Phase(receipt) = view proof else {
+        fail("expected phase receipt")
+    }
+    require(receipt.outcome == outcome, "unexpected business receipt")
+}
+
+/// bug: transport eviction or reopening the participant loses a prepare, repeats settlement or revives a voided leg.
+/// oracle: the independently expected original receipts, number of account writes, final spendable balance and outstanding holds.
+@test
+fn participant_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) -> Result[(),
+    store.Error] waits {
+    let dir = directory(root)
+    let (auth_time, take auth_hand) = provide.clock(0, 1500000)
+    let verifier_state = verifier(net, auth_time, r, tasks)
+    let g = jwtbind.grant(verifier_state)
+    let first = start_receiver(dir, c, r, tasks, net, g)
+    let prepare = reservation_op(1, Reserve)
+    let identity = jwtbind.bind(g, string.as_bytes(SESSION_ONE))
+    let Ok(person) = identity else {
+        fail("signed fixture did not bind")
+    }
+    require(authorized(person.caller, prepare), "fixture issuer, target or coordinator differs")
+    let format: std.json.Format[delivery.Wire] = result.unwrap(std.json.typed())
+    let input = delivery.Wire(operation: clone(prepare))
+    let mut body: Bytes = list.new()
+    let mut scratch: Bytes = list.new()
+    let _ = result.unwrap(std.json.push_typed(format, input, mut body, mut scratch))
+    let parsed = result.unwrap(std.json.decode_typed(format, (clone(body) : Bytes), 262144))
+    require(parsed.operation == prepare, "wire request changed in JSON")
+    let mut headers: List[(String, Bytes)] = list.new()
+    list.push(mut headers, ("idempotency-key", b"\"70726570617265\""))
+    list.push(mut headers, ("authorization", clone(string.as_bytes(SESSION_ONE))))
+    if let Error(_) = delivery.claim(g, runner.ClaimRequest(headers: take headers, body: take body),
+        262144, authorized) {
+        fail("valid claim refused before HTTP")
+    }
+    let bad = post(net, c, first.addr, "/receive", "unauthenticated", b"prepare", prepare)
+    require(bad.status == 401, "unauthenticated reserve")
+    let held = send_proof(net, c, first, SESSION_ONE, b"prepare", prepare)
+    phase_result(held, Held)
+    let duplicate = post(net, c, first.addr, "/receive", SESSION_ONE, b"prepare", prepare)
+    require(duplicate.replayed && duplicate.proof == Some((clone(held) : delivery.Proof)),
+        "transport replay")
+    let voided = send_proof(net, c, first, SESSION_ONE, b"void-first", reservation_op(2, Void(
+        Deadline)))
+    phase_result(voided, Released(Deadline))
+    stop_receiver(take first)
+    host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1501))
+    let second = start_receiver(dir, c, r, tasks, net, g)
+    let replay = post(net, c, second.addr, "/receive", SESSION_TWO, b"prepare", prepare)
+    require(!replay.replayed && replay.proof == Some((clone(held) : delivery.Proof)),
+        "business replay after transport expiry")
+    let terminal = send_proof(net, c, second, SESSION_TWO, b"commit", reservation_op(1, Commit))
+    phase_result(terminal, Posted)
+    require(send_proof(net, c, second, SESSION_TWO, b"late-prepare", prepare) == held,
+        "original reserve receipt after commit")
+    phase_result(send_proof(net, c, second, SESSION_TWO, b"after-void", reservation_op(2, Reserve)),
+        Declined(Aborted(Deadline)))
+    let found = post(net, c, second.addr, "/lookup", SESSION_TWO, b"fresh-status", reservation_op(1,
+        Commit))
+    require(found.proof == Some((clone(terminal) : delivery.Proof)), "lost reply did not resolve")
+    stop_receiver(take second)
+    let mut db = store.open(tasks, dir, c, r, settings())?
+    let h = store.bind_declaration(mut db, Open, receiver_schema)?
+    let rd = store.reader(db, 0)?
+    let snap = store.snapshot(db)
+    let cash = option.unwrap(store.get(rd, snap, h.accounts, b"cash")?)
+    require(cash.available == 7 && cash.pending_debits == 0 && cash.pending_credits == 0,
+        "participant ledger after reopen")
+    require(store.get(rd, snap, h.effects, b"postings")? == Some(4u64), "participant write count")
+    let _ = take auth_hand
+    store.close(take db)
+}

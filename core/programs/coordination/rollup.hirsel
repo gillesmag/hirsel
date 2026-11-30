@@ -1,0 +1,202 @@
+pub opaque type Tables[V]: shareable + send {
+    images: store.Table[(String, u32, Bytes), Option[V]]
+}
+
+pub opaque type Source[V]: shareable + send {
+    name: String,
+    projection: store.ProjectionDecl,
+    expected: store.Binding,
+    tables: Tables[V]
+}
+
+pub type Position: codec + key {
+    name: String,
+    binding: store.Binding,
+    position: u64
+}
+
+pub type Image[V] {
+    at: Position,
+    rows: Map[Bytes, V]
+}
+
+pub type Read[V] = CatchingUp | Ready(List[Image[V]])
+
+type Fold[V]: shareable + send {
+    namespace: String,
+    tables: Tables[V]
+}
+
+pub fn declare_tables[V: codec](mut d: store.Declare, name: String) -> Result[Tables[V],
+    store.Error] {
+    let key: std.codec.Key[(String, u32, Bytes)] = std.codec.key_of()
+    let value: std.codec.Codec[Option[V]] = std.codec.of()
+    let images = store.declare_table(mut d, name, key, value)?
+    Ok(Tables(images: store.finish(mut d, take images)?))
+}
+
+fn image_key(name: String, generation: u32, key: Bytes) -> (String, u32, Bytes) {
+    (string.from(name), generation, clone(key))
+}
+
+fn apply[V](mut tx: store.Tx, fold: Fold[V], delta: store.Delta[Bytes, V]) -> Result[(),
+    store.Error] {
+    store.put(mut tx, fold.tables.images, image_key(fold.namespace, delta.generation, delta.key),
+        delta.value)
+}
+
+fn after[V](tx: store.Tx, fold: Fold[V], generation: u32, last: Option[Bytes]) -> Result[Option[(
+    Bytes, Option[V])], store.Error] {
+    let lower: store.Bound[(String, u32, Bytes)] = match last {
+        None => Included(image_key(fold.namespace, generation, b"")),
+        Some(k) => Excluded(image_key(fold.namespace, generation, k)),
+    }
+    let mut cursor = store.range(tx, fold.tables.images, lower, Unbounded)?
+    if let Some(((ns, gen, take k), take value)) = store.next_in(tx, mut cursor)? {
+        if gen == generation && ns == fold.namespace {
+            return Ok(Some((take k, take value)))
+        }
+    }
+    Ok(None)
+}
+
+// Inputs are ordered oldest first. On equal keys the later input wins.
+fn next_mention[V](tx: store.Tx, fold: Fold[V], inputs: List[u32], last: Option[Bytes]) -> Result[
+    Option[(Bytes, Option[V])], store.Error] {
+    let mut result: Option[(Bytes, Option[V])] = None
+    for generation in inputs {
+        if let Some((take key, take value)) = after(tx, fold, generation, last)? {
+            let keep = match result {
+                None => true,
+                Some(prior) => order.compare(key, prior.0) != Greater,
+            }
+            if keep {
+                result = Some((take key, take value))
+            }
+        }
+    }
+    Ok(take result)
+}
+
+fn row_size[V: codec](name: String, generation: u32, key: Bytes, value: Option[V]) -> Result[u64,
+    store.Error] {
+    let mut encoded: Bytes = list.new()
+    std.codec.encode_key((std.codec.key_of() : std.codec.Key[(String, u32, Bytes)]), image_key(name,
+        generation, key), mut encoded)
+    std.codec.encode((std.codec.of() : std.codec.Codec[Option[V]]), value,
+        mut encoded) ?=> |_| Limit(Value)
+    Ok(list.len(encoded))
+}
+
+fn merge[V: codec](mut tx: store.Tx, fold: Fold[V], task: store.Merge, limits: store.Limits) ->
+    Result[Option[Bytes], store.Error] {
+    if limits.rows == 0 {
+        return Error(Limit(Transaction))
+    }
+    let mut last: Option[Bytes] = clone(task.resume)
+    let mut left = limits.byte_limit
+    for i in 0u64 .. limits.rows {
+        let Some((take key, take value)) = next_mention(tx, fold, task.inputs, last)? else {
+            return Ok(None)
+        }
+        let size = row_size(fold.namespace, task.into, key, value)?
+        if size > left {
+            if i == 0 {
+                return Error(Limit(Value))
+            }
+            break
+        }
+        left -= size
+        let present = match value {
+            Some(_) => true,
+            None => false
+        }
+        if task.masks || present {
+            store.put(mut tx, fold.tables.images, image_key(fold.namespace, task.into, key), value)?
+        }
+        last = Some(take key)
+    }
+    Ok(take last)
+}
+
+fn drop_rows[V: codec](mut tx: store.Tx, fold: Fold[V], generation: u32, limits: store.Limits) ->
+    Result[bool, store.Error] {
+    if limits.rows == 0 {
+        return Error(Limit(Transaction))
+    }
+    let mut left = limits.byte_limit
+    for i in 0u64 .. limits.rows {
+        let Some((take key, take value)) = after(tx, fold, generation, None)? else {
+            return Ok(false)
+        }
+        let size = row_size(fold.namespace, generation, key, value)?
+        if size > left {
+            if i == 0 {
+                return Error(Limit(Value))
+            }
+            return Ok(true)
+        }
+        left -= size
+        let _ = store.delete(mut tx, fold.tables.images, image_key(fold.namespace, generation,
+            key))?
+    }
+    Ok(true)
+}
+
+pub fn register[V: codec](mut d: store.Declare, tables: Tables[V], name: String,
+    expected: store.StoreId, source: store.Table[Bytes, V], take follower: store.Follower,
+    cadence: store.Cadence, steps: u64) -> Result[Source[V], store.Error] {
+    let Some(branch) = store.follower_branch(follower, "main") else {
+        return Error(Foreign)
+    }
+    let binding = store.binding(source, branch)
+    if binding.store != expected || binding.branch != 0 || branch.store != expected {
+        return Error(Foreign)
+    }
+    let projection = store.projection(mut d, name)?
+    let fold: store.Fold[Fold[V], Bytes, V, store.Error] = store.Fold(env: Fold(
+        namespace: string.from(name), tables: clone(tables)), apply: code.describe(apply),
+        merge: code.describe(merge), drop: code.describe(drop_rows))
+    store.projector(mut d, projection, source, Follower(take follower), fold, cadence, steps)?
+    Ok(Source(name: string.from(name), projection: take projection, expected: take binding,
+        tables: clone(tables)))
+}
+
+pub fn read[V](tx: store.Tx, sources: List[Source[V]]) -> Result[Read[V], store.Error] {
+    let mut images: List[Image[V]] = list.new()
+    for source in sources {
+        let Some(live) = store.live(store.projection_row(tx, source.projection)?,
+            source.expected) else {
+            return Ok(CatchingUp)
+        }
+        let mut rows: Map[Bytes, V] = map.new()
+        let mut inputs: List[u32] = list.new()
+        for gen in live.generations {
+            list.push(mut inputs, gen.id)
+        }
+        let fold = Fold(namespace: string.from(source.name), tables: (clone(source.tables) : Tables[
+            V]))
+        let mut last: Option[Bytes] = None
+        loop {
+            let Some((take key, take value)) = next_mention(tx, fold, inputs, last)? else {
+                break
+            }
+            last = Some(clone(key))
+            if let Some(take v) = take value {
+                map.insert(mut rows, take key, take v)
+            }
+        }
+        list.push(mut images, Image(at: Position(name: string.from(source.name), binding: clone(
+            source.expected), position: live.position), rows: take rows))
+    }
+    Ok(Ready(take images))
+}
+
+pub fn position[V](tx: store.Tx, source: Source[V]) -> Result[Option[Position], store.Error] {
+    let Some(live) = store.live(store.projection_row(tx, source.projection)?,
+        source.expected) else {
+        return Ok(None)
+    }
+    Ok(Some(Position(name: string.from(source.name), binding: clone(source.expected),
+        position: live.position)))
+}

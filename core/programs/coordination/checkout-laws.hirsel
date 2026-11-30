@@ -1,0 +1,279 @@
+fn split_plan(id: u64, expires: u64) -> reservation.order.Plan {
+    let mut legs: List[reservation.Terms] = list.new()
+    for i in 0u32 .. 3u32 {
+        list.push(mut legs, reservation.Terms(id: reservation.ReservationId(
+            coordinator: b"checkout", order_id: id, leg: i), participant: b"merchant",
+            resource_key: b"cash", unit: b"USD", side: if i == 0 {
+            Debit
+        } else {
+            Credit
+        }, amount: if i == 0 {
+            3u64
+        } else if i == 1 {
+            2u64
+        } else {
+            1u64
+        }, expires_at: expires))
+    }
+    reservation.order.Plan(coordinator: b"checkout", order_id: id, request_id: result.unwrap(
+        delivery.encode_key(id)), expires_at: expires, legs: take legs)
+}
+
+fn buyer() -> runner.Caller {
+    store.Caller(issuer: 9, subject: b"buyer")
+}
+
+fn submit(mut tx: store.Tx, h: Producer, p: reservation.order.Plan) -> Result[
+    coordination.reservation.Checkout, delivery.Error] {
+    let mut routes: List[reservation.order.Route] = list.new()
+    list.push(mut routes, reservation.order.Route(participant: b"merchant", resource_key: b"cash",
+        unit: b"USD"))
+    let timer = result.unwrap(runner.triggers.transact(code.describe(expiration)))
+    let mut entries = runner.triggers.empty_entries()
+    runner.triggers.allow(mut entries, timer) ?=> Trigger
+    coordination.reservation.submit(mut tx, h.orders, h.workers, targets(), h.triggers, entries,
+        timer, b"checkout", buyer(), p, routes, 3, 1, fn(place: Bytes) -> Option[
+        coordination.reservation.Address] {
+        Some(coordination.reservation.Address(send_to: address(place, "receive"), lookup: address(
+            place, "lookup")))
+    })
+}
+
+fn order_id(id: u64) -> coordination.reservation.OrderId {
+    coordination.reservation.OrderId(coordinator: b"checkout", order_id: id)
+}
+
+fn submit_call(mut db: store.Db, h: Producer, p: reservation.order.Plan, rollback: bool) ->
+    bool waits {
+    let args: (Producer, reservation.order.Plan, bool) = (clone(h), clone(p), rollback)
+    let outcome = result.unwrap(store.run(mut db, None, args, fn(mut tx, payload) -> Result[(),
+        ()] {
+        let _ = submit(mut tx, payload.0, payload.1) ?=> |_| ()
+        if payload.2 {
+            Error(())
+        } else {
+            Ok(())
+        }
+    }))
+    match outcome {
+        Committed(done) => {
+            result.unwrap(store.durable(mut db, done.ticket));
+            true
+        },
+        Aborted(_) => false,
+        _ => fail("unexpected submit disposition"),
+    }
+}
+
+fn inspect_order(db: store.Db, h: Producer, id: u64) -> Option[
+    coordination.reservation.Checkout] waits {
+    let got = result.unwrap(store.look(result.unwrap(store.reader(db, 0)), store.snapshot(db), None,
+        ((clone(h) : Producer), id), fn(tx, env) -> Result[Option[
+        coordination.reservation.Checkout], store.Error] {
+        coordination.reservation.checkout(tx, env.0 .orders, order_id(env.1))
+    }))
+    let Seen(store.Seen(value: Ok(take saved), ..)) = take got else {
+        fail("order snapshot")
+    }
+    take saved
+}
+
+fn phase_work(db: store.Db, h: Producer, terms: reservation.Terms, phase: reservation.Phase) ->
+    Option[delivery.Row] waits {
+    let args: (Producer, reservation.Terms, reservation.Phase) = (clone(h), clone(terms), phase)
+    let got = result.unwrap(store.look(result.unwrap(store.reader(db, 0)), store.snapshot(db), None,
+        args, fn(tx, env) -> Result[Option[delivery.Row], store.Error] {
+        coordination.reservation.work_row(tx, env.0 .workers, env.1, env.2)
+    }))
+    let Seen(store.Seen(value: Ok(take saved), ..)) = take got else {
+        fail("work snapshot")
+    }
+    take saved
+}
+
+fn observe(mut db: store.Db, h: Producer, row: delivery.Row, receipt: delivery.Proof) waits {
+    act(mut db, h, Acknowledge(evidence(row, receipt)))
+}
+
+type Mark: codec + send = Doubt | Fingerprint | Revision
+
+fn park(mut db: store.Db, h: Producer, row: delivery.Row, mark: Mark) waits {
+    let args: (Producer, runner.triggers.Id, Mark) = (clone(h), row.run, mark)
+    let done = store.run(mut db, None, args, fn(mut tx, env) -> Result[(), runner.triggers.Error] {
+        let t = view env.0 .triggers
+        let p = option.unwrap(runner.triggers.fetch_pending(tx, t, env.1) ?=> Store)
+        let Body(a) = runner.triggers.start(mut tx, t, p, b"original")? else {
+            fail("expected first attempt")
+        }
+        match env.2 {
+            Doubt => {
+                let now = store.info(mut tx).at;
+                runner.triggers.park_doubt(mut tx, t, a, 0, now)?
+            },
+            Fingerprint => runner.triggers.hold(mut tx, t, a, 0, b"saved", b"other")?,
+            Revision => {
+                let same = option.unwrap(runner.triggers.fetch_pending(tx, t, env.1) ?=> Store)
+                let Held = runner.triggers.start(mut tx, t, same, b"changed")? else {
+                    fail("revision drift dispatched")
+                }
+            },
+        }
+        Ok(())
+    })
+    committed(mut db, take done)
+}
+
+fn check_park(db: store.Db, h: Producer, id: runner.triggers.Id, take expected: Option[
+    Mark]) waits {
+    let result = result.unwrap(store.look(result.unwrap(store.reader(db, 0)), store.snapshot(db),
+        None, ((clone(h) : Producer), id), fn(tx, env) -> Result[Option[runner.triggers.Hold],
+        store.Error] {
+        let p = option.unwrap(runner.triggers.fetch_pending(tx, env.0 .triggers, env.1)?)
+        Ok(runner.triggers.parked_by(p))
+    }))
+    let Seen(store.Seen(value: Ok(take held), ..)) = take result else {
+        fail("pending state")
+    }
+    match (take expected, take held) {
+        (None, None) => (),
+        (Some(Doubt), Some(InDoubt(..))) => (),
+        (Some(Fingerprint), Some(Request(..))) => (),
+        (Some(Revision), Some(Revision(..))) => (),
+        _ => fail("supervisor released the wrong parked obligation"),
+    }
+}
+
+fn supervise_row(mut db: store.Db, h: Producer, row: delivery.Row) waits {
+    let wake = delivery.Wake(slot: clone(row.job.slot), generation: row.job.generation,
+        run: row.run, due_ms: row.due_ms)
+    let args: (Producer, delivery.Wake) = (clone(h), take wake)
+    let edit = store.run(mut db, None, args, fn(mut tx, env) -> Result[(), ()] {
+        supervisor(mut tx, env.0, store.Caller(issuer: 0, subject: b"supervisor"), (clone(
+            env.1) : delivery.Wake))
+    })
+    committed(mut db, take edit)
+}
+
+/// bug: admission, deadline or the last acknowledgement commits without its obligations, or a restored writer dispatches a parent's payment.
+/// oracle: exact obligations per cut, the receiver's phase receipts, a fixed three-leg independent posting schedule and retained trigger holds.
+@test
+fn checkout_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) -> Result[(),
+    store.Error] waits {
+    let dir = directory(root)
+    let receiver = directory(root)
+    let (auth_time, take auth_hand) = provide.clock(0, 1500000)
+    let valid = verifier(net, auth_time, r, tasks)
+    let g = jwtbind.grant(valid)
+    let server = start_receiver(receiver, c, r, tasks, net, g)
+    let epoch = host.wall_ms(c)
+    let (time, take hand) = provide.clock(0, epoch)
+    let mut ticks = take hand
+    let mut db = store.open(tasks, dir, time, r, settings())?
+    let h = store.bind_declaration(mut db, Migrate, producer_schema)?
+    let p = split_plan(1, epoch + 120000)
+    require(!submit_call(mut db, h, p, true) && inspect_order(db, h, 1) == None,
+        "admission rollback left an order")
+    require(submit_call(mut db, h, p, false) && submit_call(mut db, h, p, false),
+        "submission replay")
+    let mut frozen: List[delivery.Row] = list.new()
+    for i in 0u64 .. 3u64 {
+        list.push(mut frozen, option.unwrap(phase_work(db, h, p.legs[i], Reserve)))
+    }
+    let mut changed: reservation.order.Plan = clone(p)
+    changed.legs[0].amount = 4
+    require(!submit_call(mut db, h, changed, false), "changed original plan")
+    store.close(take db)?
+    let mut writer = store.open(tasks, dir, time, r, settings())?
+    let heads = store.bind_declaration(mut writer, Open, producer_schema)?
+    let marks: Inline[Mark, 3] =[Doubt, Fingerprint, Revision]
+    for i in 0u64 .. 3u64 {
+        park(mut writer, heads, frozen[i], marks[i])
+    }
+    clock.set_wall(mut ticks, epoch + 100)
+    for i in 0u64 .. 3u64 {
+        supervise_row(mut writer, heads, frozen[i])
+    }
+    check_park(writer, heads, frozen[0].run, None)
+    check_park(writer, heads, frozen[1].run, Some(Fingerprint))
+    check_park(writer, heads, frozen[2].run, Some(Revision))
+    // Independent admin repair after verifying the saved request and revision.
+    for i in 1u64 .. 3u64 {
+        let params: (Producer, runner.triggers.Id) = (clone(heads), frozen[i].run)
+        let edit = store.run(mut writer, None, params, fn(mut tx, env) -> Result[(),
+            runner.triggers.Error] {
+            runner.triggers.release(mut tx, env.0 .triggers, env.1, Some(b"original"))
+        })
+        committed(mut writer, take edit)
+    }
+    for row in frozen {
+        let receipt = send_proof(net, c, server, SESSION_ONE, row.wire_key, row.job.op)
+        phase_result(receipt, Held)
+        observe(mut writer, heads, row, receipt)
+    }
+    let decided = option.unwrap(inspect_order(writer, heads, 1))
+    require(decided.order.decision == CommitDecided && phase_work(writer, heads, p.legs[1],
+        Commit) == None, "credit eligible at decision")
+    store.close(take writer)?
+    clock.set_wall(mut ticks, epoch + 121000)
+    let mut checkout = store.open(tasks, dir, time, r, settings())?
+    let tables = store.bind_declaration(mut checkout, Open, producer_schema)?
+    for i in 0u64 .. 3u64 {
+        let row = option.unwrap(phase_work(checkout, tables, p.legs[i], Commit))
+        let receipt = send_proof(net, c, server, SESSION_TWO, row.wire_key, row.job.op)
+        phase_result(receipt, Posted)
+        let lookup_reply = post(net, c, server.addr, "/lookup", SESSION_TWO, row.wire_key,
+            row.job.op)
+        require(lookup_reply.proof == Some((clone(receipt) : delivery.Proof)),
+            "lost terminal reply")
+        observe(mut checkout, tables, row, receipt)
+        observe(mut checkout, tables, row, receipt)
+        let current = option.unwrap(inspect_order(checkout, tables, 1))
+        require(reservation.order.complete(current.order) == (i == 2), "completion cut")
+    }
+    let late = split_plan(2, epoch + 180000)
+    require(submit_call(mut checkout, tables, late, false), "deadline admission")
+    let last = option.unwrap(phase_work(checkout, tables, late.legs[2], Reserve))
+    clock.set_wall(mut ticks, epoch + 180000)
+    let advance = store.run(mut checkout, None, tables, fn(mut tx, selected) -> Result[(),
+        delivery.Error] {
+        coordination.reservation.deadline(mut tx, selected.orders, selected.workers, targets(),
+            order_id(2))
+    })
+    committed(mut checkout, take advance)
+    for leg in late.legs {
+        let row = option.unwrap(phase_work(checkout, tables, leg, Void(Deadline)))
+        let receipt = send_proof(net, c, server, SESSION_TWO, row.wire_key, row.job.op)
+        phase_result(receipt, Released(Deadline))
+        observe(mut checkout, tables, row, receipt)
+    }
+    let delayed = send_proof(net, c, server, SESSION_TWO, last.wire_key, last.job.op)
+    phase_result(delayed, Declined(Aborted(Deadline)))
+    observe(mut checkout, tables, last, delayed)
+    let aborted = option.unwrap(inspect_order(checkout, tables, 2))
+    require(aborted.order.decision == AbortDecided(Deadline) && reservation.order.complete(
+        aborted.order), "deadline cut")
+    let backup = directory(root)
+    let child = directory(root)
+    let mut attempt: Bytes = list.with_capacity(16)
+    host.random(r, mut attempt)
+    let export = result.unwrap(store.begin_backup(mut checkout, backup, clone(attempt)))
+    let _ = result.unwrap(store.export_copy(take export))
+    store.release_export(mut checkout, attempt)
+    store.close(take checkout)?
+    let _ = result.unwrap(store.restore(tasks, backup, child, time, r, settings(), Latest,
+        store.restore_attempt(r)))
+    let mut restored = store.open(tasks, child, time, r, settings())?
+    let inherited = store.bind_declaration(mut restored, Open, producer_schema)?
+    require(!submit_call(mut restored, inherited, split_plan(3, epoch + 240000), false),
+        "restored coordinator admitted original namespace")
+    if let Some(_) = runner.triggers.next_pending(store.reader(restored, 0)?, store.snapshot(
+        restored), inherited.triggers, scoped fn(_id: runner.triggers.Id) -> bool {
+        false
+    })? {
+        fail("foreign trigger is live")
+    }
+    store.close(take restored)?
+    stop_receiver(take server)
+    let _ = take auth_hand
+    Ok(())
+}

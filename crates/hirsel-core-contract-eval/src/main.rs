@@ -63,12 +63,14 @@ fn evaluate(
     let revision = units.revision(&root).unwrap();
     // PROG-9: the revisions a native link of this walk gives its carriers, so a
     // described item has the same revision here as on every other engine.
-    let revisions: eval::Revisions = units
+    let mut revisions: eval::Revisions = units
         .revisions()
         .ok_or("a records-free walk retains every reached unit")?
         .into_iter()
         .map(|(identity, revision)| (identity.digest(), revision))
         .collect();
+    // A law entry need not be described by any other reached function.
+    revisions.insert(root.digest(), revision);
     let joined = hirsel_core_materialize::join(&units.modules().map_err(|e| e.to_string())?, &root);
     let (module, function) = match joined {
         Ok(joined) => joined,
