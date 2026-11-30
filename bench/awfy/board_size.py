@@ -1,4 +1,5 @@
 """Validate nightly size rows and diagnose archived ELF growth."""
+import argparse
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,8 @@ import elf_census
 
 SIZE_ROW = "AWFY original-14 harness"
 SIZE_IDENTITY = ("strip_version", "strip_flags", "verified_workloads", "pins")
+# DECISIONS.md#2026-11-30-runtime-crate-split-size-cap
+RUNTIME_SPLIT_SIZE_CAP = 513_520
 # Checkbox release text plus the larger of 1 KiB and 0.5% per module.
 STORE_TEXT_BUDGETS = {
     "capture": 14_140,
@@ -66,7 +69,7 @@ def build_checkbox(checkbox, compiler, out, *, prefix, flags, env):
     return binary
 
 
-def size_changes(reference, candidate):
+def size_changes(reference, candidate, *, sides=None):
     previous_measurement = reference.get("size_measurement", {})
     current_measurement = candidate.get("size_measurement", {})
     for field in SIZE_IDENTITY:
@@ -75,7 +78,7 @@ def size_changes(reference, candidate):
             raise ValueError(f"size identity differs: {field}")
     left, right = (rows_by_label(report)["Size", SIZE_ROW] for report in (reference, candidate))
     changes = []
-    for side in awfy_measure.SIDES:
+    for side in awfy_measure.SIDES if sides is None else sides:
         previous, current = (row["samples"][side] for row in (left, right))
         for sample in (previous, current):
             if (sample["status"] != "ok" or type(sample["bytes"]) is not int or sample["bytes"] <= 0
@@ -87,6 +90,21 @@ def size_changes(reference, candidate):
             raise ValueError(f"{side} has inconsistent byte counts for the same stripped image")
         changes.append((side, before, after))
     return changes
+
+
+def check_runtime_split(reference, candidate):
+    for field in ("flags", "manifest_sha256", "workload_sources_sha256", "std_sha256", "clang_sha256"):
+        before = reference.get("provenance", {}).get(field)
+        if not before or before != candidate.get("provenance", {}).get(field):
+            raise ValueError(f"split size provenance differs: {field}")
+    [(_, before, after)] = size_changes(reference, candidate, sides=("hirsel",))
+    verified = candidate["size_measurement"]["verified_workloads"]
+    if sorted(verified) != sorted(awfy_measure.EXPECTED["AWFY original"]):
+        raise ValueError("split size receipt must verify all 14 original AWFY workloads")
+    summary = f"AWFY stripped: {before:,} -> {after:,} B ({after - before:+,} B)"
+    if after > before or after > RUNTIME_SPLIT_SIZE_CAP:
+        raise ValueError(f"{summary}. Candidate must be at most its parent and {RUNTIME_SPLIT_SIZE_CAP:,} B.")
+    return summary
 
 
 def size_census(baseline, candidate, reference, report, side):
@@ -117,3 +135,14 @@ def census_markdown(census):
     lines += [f"- `{row['symbol']}` in `{row['section']}` {row['bytes']:+,} B"
               for row in census["symbols"]]
     return lines
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check a matched pair of AWFY runtime split size receipts.")
+    parser.add_argument("parent", type=Path)
+    parser.add_argument("candidate", type=Path)
+    args = parser.parse_args()
+    try:
+        print(check_runtime_split(json.loads(args.parent.read_text()), json.loads(args.candidate.read_text())))
+    except (ValueError, KeyError, OSError) as error:
+        parser.exit(1, f"{error}\n")
