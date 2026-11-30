@@ -19,7 +19,7 @@ use hirsel_compiler::{Caps, Refusal, Request, Service};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::run_stop::Execution;
 use hirsel_core_rt::run_stop::run_contained_worker;
-use hirsel_mod::{Backend, Class, Mask, Module};
+use hirsel_mod::{Backend, Mask, Module};
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop::EndReason;
@@ -544,11 +544,7 @@ fn main() {
         [flag, mode] if flag == "--sabotage" => mode.as_str(),
         _ => "",
     };
-    let mask = if provider {
-        Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider])
-    } else {
-        Mask::PURE
-    };
+    let mask = if provider { Mask::PROVIDER } else { Mask::PURE };
     let backend = if engine == "llvm" {
         Backend::Llvm
     } else {

@@ -51,9 +51,15 @@ def build(backend, kind, output, base, packages):
             if not target.is_file():
                 raise RuntimeError("mixed Place caller compilation produced no module")
         elif kind == "place":
-            subprocess.run([driver, "build", *options, "--locked", "--entry",
-                            "local/mixed@1/main/main", "--code-store", output / "release",
-                            "-o", output / "place.mod"], check=True, cwd=work, env=env)
+            with (output / "place.json").open("wb") as audit:
+                subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
+                                "local/mixed@1/main/main", "--code-store", output / "release",
+                                "-o", output / "place.mod"], check=True, cwd=work, env=env,
+                               stdout=audit)
+            with (output / "program.json").open("wb") as audit:
+                subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
+                                "local/mixed@1/main/program", "-o", output / "program.mod"],
+                               check=True, cwd=work, env=env, stdout=audit)
         else:
             raise ValueError(kind)
 

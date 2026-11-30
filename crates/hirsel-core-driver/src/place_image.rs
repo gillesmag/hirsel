@@ -214,7 +214,8 @@ impl VerifiedRelease {
         let image = module_link::link(header, &inputs, &roots, sites, Some(table))
             .map_err(NativeStop::Module)?
             .encode();
-        hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
+        let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
+        let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
         let identity = hirsel_mod::digest(&image);
         counters.source_map_rebased = u64::from(bindings.rebased);
         let product = BuildProduct {
@@ -224,6 +225,7 @@ impl VerifiedRelease {
             address: placement.activation.address,
             recipe: Some(publication.root),
             assembly: None,
+            placement: Some(summary),
             revision: hirsel_core_ir::code_revision(placement.activation.address),
             compiled: objects.len(),
             linked: true,

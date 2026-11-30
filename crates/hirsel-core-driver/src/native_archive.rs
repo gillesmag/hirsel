@@ -583,6 +583,7 @@ pub(super) fn pack(
         address,
         recipe: assembly.map(|identity| identity.recipe),
         assembly: None,
+        placement: None,
         revision,
         compiled,
         linked,

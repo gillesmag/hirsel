@@ -478,6 +478,13 @@ needs no module provenance. A Loader grant cannot issue this authority.
 A kind 1 import binds only when the host image holds that instance digest under the
 module's `abi` and policy; otherwise the load is refused `Unbound(instance)`.
 
+A module build reports its root roles and PACK-7 import admission for the pure,
+provider, and launcher serving pools. The provider pool adds `provider` to the
+pure mask. The serving installer uses that same mask with access to Runner-only
+rows. For a refusal the report lists all blocking runtime imports and their
+classes. The concrete host binds row addresses and instance digests when it loads
+the module.
+
 ## PACK-8: Fetching and sharing
 
 - A module is stored and fetched by its digest. A host that lacks one asks its content

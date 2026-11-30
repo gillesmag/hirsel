@@ -42,7 +42,7 @@ pub use object_product::ObjectProduct;
 use table::Table;
 mod options;
 pub use options::BuildProduct;
-pub use options::{Link, NativeOptions, ReplayPlan};
+pub use options::{Link, NativeOptions, ReplayPlan, placement};
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 

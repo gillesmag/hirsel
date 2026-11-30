@@ -211,12 +211,17 @@ pub(super) fn pack(
             let image = link::link(header, &inputs, &roots, site_bytes, None)
                 .map_err(NativeStop::Module)?;
             let bytes = image.encode();
-            hirsel_mod::Module::parse(&bytes)
-                .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;
-            store.put_keyed(key, &bytes)?;
             (bytes, true)
         }
     };
+    let module = hirsel_mod::Module::parse(&bytes)
+        .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;
+    let placement = exports
+        .is_empty()
+        .then(|| super::placement::ModulePlacement::program(&module, entry.identity()));
+    if linked {
+        store.put_keyed(key, &bytes)?;
+    }
     let product = BuildProduct {
         private_variants: objects.iter().map(|o| o.private_variants).sum(),
         executable: options.output.clone(),
@@ -224,6 +229,7 @@ pub(super) fn pack(
         address,
         recipe: None,
         assembly: None,
+        placement,
         revision,
         compiled,
         linked,

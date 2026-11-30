@@ -1612,6 +1612,7 @@ dependencies = [
  "hirsel-guard",
  "hirsel-mod",
  "hirsel-rt-kernel",
+ "serde_json",
  "tempfile",
 ]
 

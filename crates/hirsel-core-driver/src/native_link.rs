@@ -61,6 +61,7 @@ pub(super) fn deliver(
                 options.recording,
             )
         }),
+        placement: None,
         revision: hirsel_core_ir::code_revision(address),
         compiled: work.compiled,
         linked: work.linked,

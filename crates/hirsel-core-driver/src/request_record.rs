@@ -614,6 +614,7 @@ impl Hit {
             address: n.address,
             recipe: None,
             assembly: None,
+            placement: None,
             revision: hirsel_core_ir::code_revision(n.address),
             compiled: 0,
             linked: false,

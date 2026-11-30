@@ -129,6 +129,7 @@ impl Loader {
         slab: &mut Slab,
         module: &Module<'_>,
         digest: ContentHash,
+        serving: Option<&super::ServingInstaller>,
         private_runner_row: Option<u32>,
     ) -> Result<Arc<Image>, Refusal> {
         let shared = &*self.0;
@@ -142,11 +143,10 @@ impl Loader {
                     if cause_owner_row == Some(row) {
                         cause_owner_slots.push(slot_index);
                     }
-                    hirsel_mod::ROWS
-                        .get(row as usize)
-                        .filter(|(_, class)| config.mask.admits(*class))
-                        .and_then(|_| (config.row)(row))
-                        .ok_or(Refusal::Import(row))?
+                    if !config.mask.admits_row(row, serving.is_some()) {
+                        return Err(Refusal::Import(row));
+                    }
+                    (config.row)(row).ok_or(Refusal::Import(row))?
                 }
                 Import::Instance(instance) => {
                     (config.instance)(&instance).ok_or(Refusal::Unbound(instance))?

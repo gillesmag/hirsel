@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "placement.rs"]
+pub mod placement;
+
 /// Where a native link's link editor and its argv come from.
 #[derive(Clone, Debug)]
 pub enum Link {
@@ -205,6 +208,8 @@ pub struct BuildProduct {
     pub recipe: Option<ContentHash>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assembly: Option<recipe_build::AssemblyRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement: Option<placement::ModulePlacement>,
     /// The entry's PROG-9 revision.
     pub revision: ContentHash,
     pub compiled: usize,

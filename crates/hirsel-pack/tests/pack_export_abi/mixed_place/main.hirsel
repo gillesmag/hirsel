@@ -116,6 +116,10 @@ fn serve(_a: Args, c: Clock, random: Random) -> Result[(), Exit] waits {
     Error(Exit(status: 71u8))
 }
 
+pub fn program() -> Result[(), Exit] {
+    Ok(())
+}
+
 pub fn main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
     let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
         code.describe(serve))? else {

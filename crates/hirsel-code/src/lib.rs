@@ -154,11 +154,7 @@ pub struct Prelinked {
 impl Prelinked {
     fn check_imports(&self, mask: Mask) -> Result<(), Refusal> {
         for row in self.imports {
-            if hirsel_mod::private_runner_row(*row)
-                || !hirsel_mod::ROWS
-                    .get(*row as usize)
-                    .is_some_and(|&(_, class)| mask.admits(class))
-            {
+            if !mask.admits_row(*row, false) {
                 return Err(Refusal::Import(*row));
             }
         }
@@ -669,7 +665,7 @@ impl Loader {
         let held = slab.images.get(&digest).and_then(|held| held.1.upgrade());
         let image = match held {
             Some(held) => held,
-            None => self.install(&mut slab, &module, digest, private_runner_row)?,
+            None => self.install(&mut slab, &module, digest, serving, private_runner_row)?,
         };
         shared.settled(slab, image, flush)
     }

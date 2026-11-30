@@ -60,6 +60,9 @@ pub struct Mask(u8);
 impl Mask {
     /// The mask of a pure-Hirsel pool.
     pub const PURE: Self = Self::of(&[Class::Pure, Class::Metered, Class::Task]);
+    /// The mask of a pool with virtual providers.
+    pub const PROVIDER: Self =
+        Self::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
     pub const fn of(classes: &[Class]) -> Self {
         let mut bits = 0;
         let mut i = 0;
@@ -71,6 +74,14 @@ impl Mask {
     }
     pub const fn admits(self, class: Class) -> bool {
         self.0 & (1 << class as u8) != 0
+    }
+
+    /// PACK-7 admission for a runtime row, before the host binds its address.
+    /// Only the launcher's serving installer can install Runner-only rows.
+    pub fn admits_row(self, row: u32, serving: bool) -> bool {
+        ROWS.get(row as usize)
+            .is_some_and(|&(_, class)| self.admits(class))
+            && (serving || !private_runner_row(row))
     }
 }
 

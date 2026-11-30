@@ -3,6 +3,8 @@ use hirsel_mod::{Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
 #[path = "mixed_place/density.rs"]
 mod density;
+#[path = "mixed_place/placement.rs"]
+mod placement;
 #[path = "mixed_place/serving.rs"]
 mod serving;
 use serving::{caller_entry, checked_schema, exercise_checkout};
@@ -114,6 +116,7 @@ fn public_place(
         .arg(fixture)
         .args([
             "--locked",
+            "--json",
             "--backend",
             backend,
             "--emit",
@@ -133,10 +136,10 @@ fn public_place(
         "{backend}: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    read_place(&output, &code)
+    read_place(&output, &code, &build.stdout)
 }
 
-fn read_place(output: &Path, code: &Path) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
+fn read_place(output: &Path, code: &Path, audit: &[u8]) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
     use hirsel_core_driver::code_admission::{
         NativeSemantics, admit_local, limits::local_admission_limits,
     };
@@ -150,17 +153,30 @@ fn read_place(output: &Path, code: &Path) -> (Vec<u8>, hirsel_mod::ServingRecipe
         &NativeSemantics,
     )
     .unwrap();
-    (bytes, release.serving_recipe().unwrap().unwrap())
+    let recipe = release.serving_recipe().unwrap().unwrap();
+    let definition = |descriptor: hirsel_mod::Descriptor<'_>| {
+        hirsel_compiler::ExportSelection::from_descriptor(descriptor.identity)
+            .unwrap()
+            .definition
+            .to_string()
+    };
+    placement::assert_placement(
+        &bytes,
+        audit,
+        [
+            ("registration", definition(recipe.registration.descriptor())),
+            ("serving_factory", definition(recipe.factory.descriptor())),
+        ],
+    );
+    (bytes, recipe)
 }
 
 fn place_installer() -> &'static hirsel_code::ServingInstaller {
     static LOADER: OnceLock<&'static hirsel_code::ServingInstaller> = OnceLock::new();
     LOADER.get_or_init(|| {
-        let mask =
-            hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
         hirsel_pack::start_serving(hirsel_pack::config(
             0,
-            mask,
+            Mask::PROVIDER,
             256 << 20,
             256 << 20,
             hirsel_compiler::DEFAULT_RETIRED_BYTES,
@@ -267,15 +283,23 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
     for backend in ["cranelift", "llvm"] {
         let artifact = |kind| input(&format!("HIRSEL_MIXED_{}_{kind}", backend.to_uppercase()));
         let place = artifact("PLACE");
-        let (bytes, recipe) = read_place(&place.join("place.mod"), &place.join("release"));
+        let read = |name| std::fs::read(place.join(name)).unwrap();
+        placement::assert_placement(
+            &read("program.mod"),
+            &read("program.json"),
+            [("program", "local/mixed@1/main/program".into())],
+        );
+        let (bytes, recipe) = read_place(
+            &place.join("place.mod"),
+            &place.join("release"),
+            &read("place.json"),
+        );
         let module = Module::parse(&bytes).unwrap();
-        let mask =
-            hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
         for import in module.imports() {
             if let Import::Row(i) = import {
                 let (symbol, class) = ROWS[i as usize];
                 assert!(
-                    mask.admits(class),
+                    Mask::PROVIDER.admits(class),
                     "{backend} linked {symbol} outside the PACK-7 pool mask"
                 );
             }

@@ -532,6 +532,10 @@ impl Plan<'_> {
         &self.symbol
     }
 
+    pub(crate) fn identity(&self) -> &str {
+        &self.identity
+    }
+
     /// The digest of the entry's lowered signature: its result's layout, where an
     /// `Exit` status sits in it, and its provider parameters.
     pub(crate) fn signature(&self) -> std::io::Result<hirsel_core_ids::ContentHash> {
