@@ -367,7 +367,6 @@ struct Domain {
     /// only when the domain has none queued. Emitted Arc events read it
     /// through the payer's slot and skip their hook while it is clear.
     pending: AtomicBool,
-    pooled: bool,
     retire: Mutex<()>,
     // The scheduler publishes its trait object once; each Domain holds one word.
     operations: &'static &'static dyn Operations,
@@ -378,6 +377,8 @@ struct Domain {
     run_owned: AtomicU64,
     mail: Mailbox,
     extra: std::cell::OnceCell<Box<Expanded>>,
+    // Present only for domains allocated in a helper pool page.
+    release_pool_slot: Option<unsafe fn(NonNull<Domain>)>,
     inbox: Inbox,
     first: UnsafeCell<Slot>,
 }
@@ -439,7 +440,9 @@ impl Funding {
     /// The scheduler serializes access to this domain and its derived handles.
     /// Callbacks may switch tasks only at the indicated commit or poll points.
     pub unsafe fn root(capacity: u64, operations: &'static &'static dyn Operations) -> Self {
-        Domain::allocate(capacity, operations, None)
+        let domain = Box::new(Domain::new(capacity, operations, None));
+        // SAFETY: the box pins the freshly constructed domain through its last refund.
+        unsafe { Domain::publish(NonNull::from(Box::leak(domain))) }
     }
     pub fn native(&self) {
         // SAFETY: context_new calls this before publishing the fresh native context.

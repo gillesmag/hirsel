@@ -201,7 +201,7 @@ fn whole_destructure_refunds_container_cell_and_unused_grant_only() {
     unsafe {
         let resource = causes::resource_new(&ctx, 16, 256, 16, 8).unwrap();
         assert_eq!(ctx.available(), 696);
-        causes::resource_free(resource, 16);
+        hirsel_rt_kernel::object_abi::hirsel_core_free_value(&ctx, resource, 16 + 32 + 256);
     }
     assert_eq!(ctx.available(), 1000);
     drop(field);

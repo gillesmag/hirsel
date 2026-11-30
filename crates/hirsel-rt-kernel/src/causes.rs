@@ -724,6 +724,7 @@ pub struct Resource {
     ))]
     observer: &'static dyn crate::funding::Operations,
     pub cell: Option<OwnedCell>,
+    free_unused: unsafe fn(std::ptr::NonNull<u8>, *mut Resource, u64),
     grant: Option<Funding>,
     creator: u64,
     previous: Option<Funding>,
@@ -767,6 +768,7 @@ pub unsafe fn resource_new(
         ))]
         observer: payer.operations(),
         cell: Some(Cell::prepaid(payer)),
+        free_unused: free_unused_resource,
         grant: Some(payer.prepaid(grant)),
         creator: crate::tasks::running::current_id(),
         previous: None,
@@ -925,7 +927,7 @@ pub unsafe fn free_value(context: &Context, pointer: std::ptr::NonNull<u8>, char
         if crate::task_heap::Page::kind(page) == block::RESOURCE {
             let resource = block::resource_state(pointer);
             if !resource.is_null() {
-                free_unused_resource(pointer, resource, charge);
+                ((*resource).free_unused)(pointer, resource, charge);
                 return;
             }
         }

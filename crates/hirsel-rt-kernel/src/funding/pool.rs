@@ -45,10 +45,12 @@ impl DomainPool {
         capacity: u64,
         operations: &'static &'static dyn Operations,
     ) -> Funding {
-        Domain::allocate(capacity, operations, Some(self))
+        let domain = Domain::new(capacity, operations, Some(Self::release));
+        // SAFETY: the occupied page slot pins the new domain through its last refund.
+        unsafe { Domain::publish(self.allocate(domain)) }
     }
 
-    pub(super) fn allocate(self: &Arc<Self>, domain: Domain) -> NonNull<Domain> {
+    fn allocate(self: &Arc<Self>, domain: Domain) -> NonNull<Domain> {
         let mut available = self.available.lock().unwrap();
         let page = match available.0.last() {
             Some(&page) => page,
@@ -90,7 +92,7 @@ impl DomainPool {
         }
     }
 
-    pub(super) unsafe fn release(domain: NonNull<Domain>) {
+    unsafe fn release(domain: NonNull<Domain>) {
         // SAFETY: allocate derived this pointer from the entire aligned page
         // allocation. This slot's occupied bit pins that page and its pool.
         unsafe {

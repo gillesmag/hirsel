@@ -122,14 +122,13 @@ impl Domain {
         }
     }
 
-    pub(super) fn allocate(
+    pub(super) fn new(
         capacity: u64,
         operations: &'static &'static dyn Operations,
-        pool: Option<&std::sync::Arc<DomainPool>>,
-    ) -> Funding {
-        let root = Domain {
+        release_pool_slot: Option<unsafe fn(NonNull<Domain>)>,
+    ) -> Self {
+        Self {
             pending: AtomicBool::new(false),
-            pooled: pool.is_some(),
             retire: Mutex::new(()),
             operations,
             owner: crate::unit::funding_owner(),
@@ -138,13 +137,15 @@ impl Domain {
             run_owned: AtomicU64::new(0),
             mail: Mailbox::default(),
             extra: std::cell::OnceCell::new(),
+            release_pool_slot,
             inbox: Inbox::new(crate::tasks::running::current_id(), 1, false),
             first: UnsafeCell::new(Slot::new(NonNull::dangling(), capacity)),
-        };
-        let domain = match pool {
-            Some(pool) => pool.allocate(root),
-            None => NonNull::from(Box::leak(Box::new(root))),
-        };
+        }
+    }
+
+    /// # Safety
+    /// The domain is freshly initialized in storage pinned through its last refund.
+    pub(super) unsafe fn publish(domain: NonNull<Domain>) -> Funding {
         // SAFETY: install the back pointer in final storage before publication.
         unsafe {
             let first = domain.as_ref().first.get();
@@ -158,8 +159,8 @@ impl Domain {
     /// The last handle and every charge, zero pin and poster have retired.
     pub(super) unsafe fn dispose(domain: NonNull<Domain>) {
         unsafe {
-            if domain.as_ref().pooled {
-                DomainPool::release(domain);
+            if let Some(release) = domain.as_ref().release_pool_slot {
+                release(domain);
             } else {
                 drop(Box::from_raw(domain.as_ptr()));
             }
