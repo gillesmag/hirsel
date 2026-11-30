@@ -215,6 +215,7 @@ pub enum DeployOption {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObserveOption {
     Context(String),
+    FleetKey(String),
     GroupName(String),
     After(String),
     Ready,

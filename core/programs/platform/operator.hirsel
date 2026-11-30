@@ -171,8 +171,9 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
     | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition)
 // Node: this host's fleet identity and place-slot ledger (RUNNER-SPEC §14.12). Does no work.
     | NodeAsk
-// Enroll(node): record the `NodeId` fleet@1 enrolled this host as, then answer as Node.
-    | EnrollAsk(u64)
+// Enroll(node, key): record the `NodeId` fleet@1 enrolled this host as and pin the Fleet's
+// 32-byte Ed25519 public key, then answer as Node.
+    | EnrollAsk(u64, Bytes)
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
@@ -190,7 +191,8 @@ pub type NodeAssignment: codec + send {
 }
 
 // A host as fleet@1 sees it. `places` counts the §14.2 slots running places hold and
-// `reserved` the slots its reservations hold; the two share `max_places`.
+// `reserved` the slots its reservations hold; the two share `max_places`. `fleet_key` is
+// the Fleet key pinned at enrollment.
 pub type Node: codec + send {
     enrolled: Option[u64],
     incarnation: u64,
@@ -198,7 +200,8 @@ pub type Node: codec + send {
     places: u64,
     reserved: u64,
     reservations: List[NodeReservation],
-    assignments: List[NodeAssignment]
+    assignments: List[NodeAssignment],
+    fleet_key: Option[Bytes]
 }
 
 pub type Health: codec + send = ServingHealth | StartingHealth | ColdHealth | FailedHealth

@@ -150,6 +150,7 @@ flags! {
     FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der, identity/cert.der and the operator socket fleet.sock.";
     FleetNode ["--node"] "N" => "The controller's own node number in the roster.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
+    FleetKey ["--fleet-key"] "HEX" => "The Fleet's Ed25519 public key as 64 hex digits, as `fleet invite` prints it.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";
     FleetPlaces ["--places"] "P" => "Number of simulated durable Places.";

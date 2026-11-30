@@ -1,11 +1,18 @@
 // Fleet seams on the platform host (RUNNER-SPEC §14.12): what fleet@1 tells this node, checked
 // against the node's own durable identity and capacity.
-// The node this host runs as (RUNNER-SPEC §14.12.1): the `NodeId` fleet@1 enrolled it
-// as, and its incarnation, one more on every open of the catalog. A host that lost its
-// catalog has no enrollment and starts again at incarnation 1, so fleet@1 must enroll it
-// under a fresh `NodeId`: the pair (node, incarnation) never repeats.
+// A host's enrollment (RUNNER-SPEC §14.12.1): the `NodeId` fleet@1 gave it and the Fleet's
+// Ed25519 public key, 32 bytes, which every assignment and reservation must verify under.
+type Enrollment: codec + send {
+    node: u64,
+    key: Bytes
+}
+
+// The node this host runs as (RUNNER-SPEC §14.12.1): its enrollment, and its incarnation,
+// one more on every open of the catalog. A host that lost its catalog has no enrollment
+// and starts again at incarnation 1, so fleet@1 must enroll it under a fresh `NodeId`:
+// the pair (node, incarnation) never repeats.
 type NodeRow: codec + send {
-    enrolled: Option[u64],
+    enrolled: Option[Enrollment],
     incarnation: u64
 }
 
@@ -45,10 +52,10 @@ pub type Assignment: send {
 // so it is durable before the host answers anything.
 fn next_node(mut tx: store.Tx, t: Tables) -> Result[NodeRow, Refused] {
     let node = match st(store.fetch(tx, t.node, 0u64))? {
-        Some(n) => NodeRow(enrolled: n.enrolled, incarnation: n.incarnation + 1u64),
+        Some(n) => NodeRow(enrolled: clone(n.enrolled), incarnation: n.incarnation + 1u64),
         None => NodeRow(enrolled: None, incarnation: 1u64),
     }
-    st(store.put(mut tx, t.node, 0u64, node))?
+    st(store.put(mut tx, t.node, 0u64, clone(node)))?
     // A reservation is held for one process: a restart releases every earlier one.
     drop_reservations(mut tx, t)?
     Ok(node)
@@ -61,41 +68,68 @@ pub fn host_incarnation(h: Host) -> u64 {
 
 // The `NodeId` fleet@1 enrolled this host as, or None before enrollment.
 pub fn enrolled(h: Host) -> Option[u64] {
-    h.node.enrolled
+    match h.node.enrolled {
+        Some(e) => Some(e.node),
+        None => None,
+    }
 }
 
-// Records the `NodeId` fleet@1 enrolled this host as. An enrollment is for the life of the
-// catalog: the same id again is a no-op, a different one is `Denied`, and id 0 is no id.
-pub fn enroll(mut h: Host, node: u64) -> Result[(), Refused] waits {
-    let done = enroll_turn(mut h, node)
+// The Fleet key this host pinned at enrollment, or None before enrollment.
+pub fn pinned_fleet_key(h: Host) -> Option[Bytes] {
+    match h.node.enrolled {
+        Some(e) => Some(clone(e.key)),
+        None => None,
+    }
+}
+
+// Records the `NodeId` fleet@1 enrolled this host as and pins the Fleet's Ed25519 public
+// key. An enrollment is for the life of the catalog: the same id and key again is a no-op,
+// another id or another key is `Denied`, id 0 is no id, and a key is 32 bytes.
+pub fn enroll(mut h: Host, node: u64, key: Bytes) -> Result[(), Refused] waits {
+    let done = enroll_turn(mut h, node, key)
     turned_result(mut h, take done)
 }
 
-fn enroll_turn(mut h: Host, node: u64) -> Result[(), Refused] waits {
+fn enroll_turn(mut h: Host, node: u64, key: Bytes) -> Result[(), Refused] waits {
     if node == 0u64 {
         return Error(Missing("node"))
     }
-    if let Some(n) = h.node.enrolled {
-        return if n == node {
-            Ok(())
-        } else {
-            Error(Denied("enrolled as another node"))
-        }
+    if list.len(key) != 32u64 {
+        return Error(Missing("fleet key"))
     }
-    let row = NodeRow(enrolled: Some(node), incarnation: h.node.incarnation)
+    if let Some(e) = h.node.enrolled {
+        if e.node != node {
+            return Error(Denied("enrolled as another node"))
+        }
+        if list.compare_bytes(e.key, key) != Equal {
+            return Error(Denied("enrolled under another fleet key"))
+        }
+        return Ok(())
+    }
+    let row = NodeRow(enrolled: Some(Enrollment(node: node, key: clone(key))),
+        incarnation: h.node.incarnation)
     let r = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(row), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[(), Refused] {
-            st(store.put(mut tx, call_env.1 .node, 0u64, call_env.0))?
+            st(store.put(mut tx, call_env.1 .node, 0u64, clone(call_env.0)))?
             Ok(())
         })
     }
     let done = decided(mut h, take r)
     if let Ok(()) = done {
-        h.node = row
+        h.node = take row
     }
     done
+}
+
+// True when `sig` is the Fleet's signature over `message` under the key this host pinned.
+// An unenrolled host has no key, so nothing verifies.
+fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
+    match h.node.enrolled {
+        Some(e) => list.len(sig) == 64u64 && ed25519.verify(e.key, message, sig),
+        None => false,
+    }
 }
 
 // This host's fleet identity and slot ledger (§14.12), read at one snapshot: the answer to
@@ -125,9 +159,10 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         list.push(mut assignments, operator.NodeAssignment(group: string.from(name),
             incarnation: a.incarnation, generation: a.generation))
     }
-    Ok(NodeAnswer(operator.Node(enrolled: h.node.enrolled, incarnation: h.node.incarnation,
+    Ok(NodeAnswer(operator.Node(enrolled: enrolled(h), incarnation: h.node.incarnation,
         max_places: c.max_places, places: meta.dirty, reserved: slots,
-        reservations: take reservations, assignments: take assignments)))
+        reservations: take reservations, assignments: take assignments, fleet_key: pinned_fleet_key(
+        h))))
 }
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"
@@ -155,24 +190,23 @@ pub fn assignment_message(a: Assignment) -> Bytes {
     b
 }
 
-// A signed assignment from fleet@1 (§14.12.2), a wake source: verified against the fleet's
-// pinned Ed25519 key, bound to this node and this incarnation, and above the group's last
+// A signed assignment from fleet@1 (§14.12.2), a wake source: verified against the Fleet
+// key this host pinned at enrollment, bound to this node and this incarnation, and above the group's last
 // generation. The assignment row and the group's turn to `Dirty` commit together, so a
 // restart finds the place `Dirty` and probes it (§14.5); a full host commits neither. The
 // same generation again is a no-op.
-pub fn assign(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request],
+pub fn assign(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.Request],
     Refused] waits {
-    let r = assign_turn(mut h, a, sig, key)
+    let r = assign_turn(mut h, a, sig)
     turned_result(mut h, take r)
 }
 
-fn assign_turn(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request],
+fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.Request],
     Refused] waits {
-    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, assignment_message(
-        a), sig) {
+    if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
-    if h.node.enrolled != Some(a.node) {
+    if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
     }
     if a.incarnation != h.node.incarnation {
@@ -279,17 +313,16 @@ pub fn reservation_message(r: Reservation) -> Bytes {
 // held for the move of `group` at `generation`, by this incarnation, before the move's
 // assignment consumes them. A later generation for the same group replaces the earlier one,
 // so a move retried under a new generation never holds its slots twice.
-pub fn reserve(mut h: Host, r: Reservation, sig: Bytes, key: Bytes) -> Result[(), Refused] waits {
-    let done = reserve_turn(mut h, r, sig, key)
+pub fn reserve(mut h: Host, r: Reservation, sig: Bytes) -> Result[(), Refused] waits {
+    let done = reserve_turn(mut h, r, sig)
     turned_result(mut h, take done)
 }
 
-fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes, key: Bytes) -> Result[(), Refused] waits {
-    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, reservation_message(
-        r), sig) {
+fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes) -> Result[(), Refused] waits {
+    if !fleet_signed(h, reservation_message(r), sig) {
         return Error(Denied("reservation signature"))
     }
-    if h.node.enrolled != Some(r.node) {
+    if enrolled(h) != Some(r.node) {
         return Error(Denied("reservation for another node"))
     }
     if r.incarnation != h.node.incarnation {

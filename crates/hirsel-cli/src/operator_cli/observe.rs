@@ -151,11 +151,12 @@ fn observe(
     env: &mut Envelope<'_>,
     stream: Option<&mut Stream<'_>>,
 ) -> Result<(), Failure> {
-    let (mut context, mut group, mut after) = (None, None, None);
+    let (mut context, mut group, mut after, mut fleet_key) = (None, None, None, None);
     let (mut ready, mut follow) = (false, false);
     for option in req.options {
         match option {
             O::Context(value) => context = Some(value),
+            O::FleetKey(value) => fleet_key = Some(value),
             O::GroupName(value) => group = Some(value),
             O::After(value) => after = Some(value),
             O::Ready => ready = true,
@@ -167,7 +168,12 @@ fn observe(
         env.contract = "wait";
     }
     if matches!(env.command, "host show" | "host enroll") {
-        return node(context.as_deref(), req.positional.as_deref(), env);
+        return node(
+            context.as_deref(),
+            req.positional.as_deref(),
+            fleet_key.as_deref(),
+            env,
+        );
     }
     if context.as_deref() == Some("dev") {
         if env.command != "status" || group.is_some() {
@@ -263,6 +269,7 @@ fn observe(
 fn node(
     context: Option<&str>,
     positional: Option<&str>,
+    fleet_key: Option<&str>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let ask = if env.command == "host enroll" {
@@ -270,8 +277,12 @@ fn node(
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|id| *id != 0)
             .ok_or_else(|| Failure::input("node", "NODE is a positive integer"))?;
+        let key = fleet_key
+            .and_then(hex::decode)
+            .filter(|key| key.len() == 32)
+            .ok_or_else(|| Failure::input("fleet-key", "--fleet-key is 64 hex digits"))?;
         env.contract = "submit";
-        Ask::Enroll(id)
+        Ask::Enroll(id, key)
     } else {
         Ask::Node
     };
@@ -283,6 +294,7 @@ fn node(
     };
     env.result = json!({
         "node":node.enrolled.map(|id| id.to_string()),
+        "fleet_key":node.fleet_key.as_deref().map(hex::encode),
         "incarnation":node.incarnation.to_string(),
         "max_places":node.max_places,
         "places":node.places,
