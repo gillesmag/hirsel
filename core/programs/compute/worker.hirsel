@@ -67,7 +67,8 @@ type Slot: codec {
 
 type Owner[H: key + shareable]: codec {
     desk: DeskOwner[H],
-    epoch: u64
+    epoch: u64,
+    send_blocked: bool
 }
 
 pub type Session: codec + key + send {
@@ -109,8 +110,9 @@ pub type Event[H: key + shareable, R: key + shareable]: codec + send = Restart(R
     | LauncherFenced(R, u64) | CustodyEmpty(R, u64) | Serve(R, bool) | OpenSession(R, Session)
     | RetireAttempts(R, Session, u64) | FreezeDecrease(R, u64, u64, u64, u64) | DecreaseCommitted(R,
     u64, u64, u64) | IncreaseCommitted(R, u64, u64, u64, u64) | Warm(R, u64) | Evict(R, u64) | Mint(
-    R, u64) | OfferExpired(protocol.Credit[H, R]) | Withdraw(protocol.Credit[H, R]) | Handoff(R,
-    u64, DeskOwner[H], u64, DeskOwner[H]) | Redeem(protocol.Credit[H, R], protocol.Attempt,
+    R, u64) | OfferExpired(protocol.Credit[H, R]) | Withdraw(protocol.Credit[H, R])
+    | OfferSendRefused(protocol.Credit[H, R]) | OfferSendRoom(R, u64, DeskOwner[H], u64) | Handoff(
+    R, u64, DeskOwner[H], u64, DeskOwner[H]) | Redeem(protocol.Credit[H, R], protocol.Attempt,
     protocol.RetryClass, protocol.Authorization) | InertExpire(protocol.Checkout[H, R]) | Kill(
     protocol.Checkout[H, R], u64, bool) | StartFailed(protocol.Checkout[H, R]) | Started(
     protocol.Checkout[H, R]) | Retire(protocol.Checkout[H, R]) | CheckHandle(protocol.Checkout[H,
@@ -153,6 +155,12 @@ pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key
         },
         Withdraw(credit) => {
             list.push(mut out, SlotKey(credit.slot))
+        },
+        OfferSendRefused(credit) => {
+            list.push(mut out, SlotKey(credit.slot))
+        },
+        OfferSendRoom(_, shard, _, _) => {
+            list.push(mut out, Shard(shard))
         },
         Handoff(_, shard, _, _, _) => {
             list.push(mut out, Shard(shard))
@@ -212,7 +220,7 @@ pub fn init[H: key + shareable, R: key + shareable](take cfg: Config[H], take ru
     }
     let mut owners: List[Owner[H]] = list.with_capacity(list.len(cfg.owners))
     for desk in cfg.owners {
-        list.push(mut owners, Owner(desk: clone(desk), epoch: 1))
+        list.push(mut owners, Owner(desk: clone(desk), epoch: 1, send_blocked: false))
     }
     let mut windows: List[u64] = list.with_capacity(list.len(cfg.classes))
     for profile in cfg.classes {
@@ -260,6 +268,9 @@ pub fn class_capacity[H: key + shareable, R: key + shareable](s: State[H, R], cl
         return 0
     }
     let profile = s.config.classes[class_id]
+    if s.owners[profile.shard].send_blocked {
+        return 0
+    }
     let mut warm = 0u64
     let mut fresh = 0u64
     for slot in 0u64 .. list.len(s.slots) {
@@ -424,6 +435,9 @@ fn mint[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, m
     }
     let class_id = s.config.slot_classes[slot]
     let profile = s.config.classes[class_id]
+    if s.owners[profile.shard].send_blocked {
+        return
+    }
     let warm = s.slots[slot].warm
     let cost = hold_cost(profile, warm)
     let generation = s.slots[slot].generation
@@ -465,12 +479,17 @@ fn withdraw[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u6
     if let Offered = s.slots[slot].phase {
         let class_id = s.config.slot_classes[slot]
         let profile = s.config.classes[class_id]
-        let owner = s.owners[profile.shard]
-        list.push(mut out, DropOffer(clone(owner.desk.member), credit_at(s, slot)))
-        s.slots[slot].phase = Free
-        s.available = resources.refund(s.available, hold_cost(profile, s.slots[slot].warm))
-        s.windows[class_id] -= 1
+        list.push(mut out, DropOffer(clone(s.owners[profile.shard].desk.member), credit_at(s,
+            slot)))
+        release_offer(mut s, slot, class_id, profile)
     }
+}
+
+fn release_offer[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64,
+    class_id: u64, profile: Class) {
+    s.slots[slot].phase = Free
+    s.available = resources.refund(s.available, hold_cost(profile, s.slots[slot].warm))
+    s.windows[class_id] -= 1
 }
 
 fn prior_admission[H: key + shareable, R: key + shareable](s: State[H, R], session: Session,
@@ -673,7 +692,7 @@ fn handoff[H: key + shareable, R: key + shareable](mut s: State[H, R], shard: u6
         }
     }
     list.push(mut out, AssumeOwner(clone(to), clone(s.config.host), clone(s.run), shard, epoch + 1))
-    s.owners[shard] = Owner(desk: take to, epoch: epoch + 1)
+    s.owners[shard] = Owner(desk: take to, epoch: epoch + 1, send_blocked: false)
     for slot in withdrawn {
         let id: u64 = slot
         mint(mut s, id, mut out)
@@ -708,7 +727,7 @@ fn reset_after_reap[H: key + shareable, R: key + shareable](mut s: State[H, R], 
     for shard in 0u64 .. list.len(s.owners) {
         let desk: DeskOwner[H] = clone(s.config.owners[shard])
         list.push(mut out, AssumeOwner(clone(desk), clone(s.config.host), clone(s.run), shard, 1))
-        s.owners[shard] = Owner(desk: take desk, epoch: 1)
+        s.owners[shard] = Owner(desk: take desk, epoch: 1, send_blocked: false)
     }
 }
 
@@ -813,6 +832,23 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
                 if credit.owner_epoch == s.owners[shard].epoch {
                     withdraw(mut s, credit.slot, mut out)
                 }
+            }
+        },
+        OfferSendRefused(credit) => {
+            if current(s, credit) {
+                if let Offered = s.slots[credit.slot].phase {
+                    let class_id = s.config.slot_classes[credit.slot]
+                    let profile = s.config.classes[class_id]
+                    s.owners[profile.shard].send_blocked = true
+                    // Nothing was published to the desk. Do not send another frame.
+                    release_offer(mut s, credit.slot, class_id, profile)
+                }
+            }
+        },
+        OfferSendRoom(run, shard, desk, epoch) => {
+            if run == s.run && shard < list.len(s.owners) && s.owners[shard].epoch == epoch &&
+                s.owners[shard].desk == desk {
+                s.owners[shard].send_blocked = false
             }
         },
         Handoff(run, shard, from, epoch, to) => {

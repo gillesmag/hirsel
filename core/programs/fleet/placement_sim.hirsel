@@ -166,6 +166,116 @@ fn attempt(seq: u64) -> compute.protocol.Attempt {
         session: SESSION.id, seq: seq, digest: (seq, 0))
 }
 
+/// Drive the same admission results that a full link send budget reports to the reducers.
+pub fn check_transport_backpressure() {
+    let mut world = new_world(1, 2, 1, false, None)
+    let first = option.unwrap(pop(mut world, PRIMARY, 1, 0, 1))
+    let mut desk = option.unwrap(map.remove(mut world.desks, PRIMARY))
+    let ask = compute.desk.Ask(connection: 1, class_id: 0, principal: PRINCIPAL, version: 2,
+        count: 1)
+    let (take demanded, _) = compute.desk.step(take desk, Demand(ask))
+    desk = take demanded
+    let mut room = false
+    let blocked = compute.desk.try_pop(mut desk, 0, PRINCIPAL, mut room, fn(mut available, _ask,
+        _credit) {
+        available
+    })
+    if let Some(_) = blocked {
+        fail("desk consumed a grant refused by the transport")
+    }
+    room = true
+    let Some(Grant(granted, second)) = compute.desk.try_pop(mut desk, 0, PRINCIPAL, mut room, fn(
+        mut available, _ask, _credit) {
+        available
+    }) else {
+        fail("desk lost the offer or demand on refusal")
+    }
+    if granted != ask || second == first {
+        fail("desk did not retry the same waiting request against the remaining offer")
+    }
+    map.insert(mut world.desks, PRIMARY, take desk)
+    let _ = worker_event(mut world, 0, Withdraw(first))
+    let actions = worker_event(mut world, 0, Mint(RUN, first.slot))
+    let Offer(_, rejected) = actions[0] else {
+        fail("fixture did not mint an offer to refuse")
+    }
+    let _ = worker_event(mut world, 0, OfferSendRefused(rejected.credit))
+    let available = compute.worker.available(option.unwrap(map.get(world.workers, 0u64)))
+    if available != all_resources(1) {
+        fail("refused offer leaked its hold")
+    }
+    let wrong = compute.worker.DeskOwner(member: PRIMARY, session: 2)
+    let _ = worker_event(mut world, 0, OfferSendRoom(RUN, 0, wrong, 1))
+    let no_offer = worker_event(mut world, 0, Mint(RUN, first.slot))
+    if list.len(no_offer) != 0 {
+        fail("worker minted before the current desk session reported room")
+    }
+    let owner = compute.worker.DeskOwner(member: PRIMARY, session: 1)
+    let _ = worker_event(mut world, 0, OfferSendRoom(RUN, 0, owner, 1))
+    let offered = worker_event(mut world, 0, Mint(RUN, first.slot))
+    let Offer(_, restored) = offered[0] else {
+        fail("room did not restore minting on the refunded slot")
+    }
+    if restored.credit.slot != rejected.credit.slot || restored.credit.serial <=
+        rejected.credit.serial {
+        fail("worker did not reoffer the refunded slot with a fresh credit")
+    }
+    check_refused_exchanges(restored.credit, false)
+    check_refused_exchanges(restored.credit, true)
+}
+
+fn check_refused_exchanges(credit: compute.protocol.Credit[u64, u64], ambiguous: bool) {
+    let policy = compute.dispatcher.ReleasePolicy(no_grants: false, deterministic: false,
+        tolerates_duplicates: false, sinks_deduplicate: false, single_handle: true, has_net: false)
+    let initial: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0, attempt(
+        1), policy, false)
+    let (take locating, _) = compute.dispatcher.step(take initial, Begin)
+    let mut state = take locating
+    let mut req = credit
+    for exchange in 1u64 .. 4 {
+        req.serial = credit.serial + exchange
+        let (take sent, sends) = compute.dispatcher.step(take state, Placed(exchange, req))
+        let Send(id, target, _, _) = sends[0] else {
+            fail("placement did not spend one worker exchange")
+        }
+        if id != exchange || target != req {
+            fail("wrong exchange or target")
+        }
+        if ambiguous {
+            let (take pinned, retry) = compute.dispatcher.step(take sent, ExchangeTimeout(id))
+            let Recover(2, original, _) = retry[0] else {
+                fail("ambiguous create was not pinned to its original worker")
+            }
+            let (take last, recover) = compute.dispatcher.step(take pinned, ExchangeSendRefused(2))
+            let Recover(3, unchanged, _) = recover[0] else {
+                fail("local recovery refusal unlocked an ambiguous create")
+            }
+            let (_, done) = compute.dispatcher.step(take last, ExchangeSendRefused(3))
+            if let Finish(Undecided) = done[0] {
+                if unchanged == original && original == req {
+                    return
+                }
+            }
+            fail("refused recoveries downgraded ambiguity or changed the target")
+        }
+        let (take next, replies) = compute.dispatcher.step(take sent, ExchangeSendRefused(id))
+        if exchange == 3 {
+            if let Finish(RefusedCapacity) = replies[0] {
+                return
+            }
+            fail("three refused sends did not end in Refused(Capacity)")
+        }
+        let Find(_, probe, _, _, _) = replies[0] else {
+            fail("a locally refused send became ambiguous or cut off retry")
+        }
+        if probe != exchange + 1 {
+            fail("local refusal consumed more than one exchange")
+        }
+        state = take next
+    }
+    fail("refused invocation did not finish")
+}
+
 fn redeem(mut world: World, credit: compute.protocol.Credit[u64, u64],
     req: compute.protocol.Attempt) -> compute.protocol.Consumption[u64, u64] {
     let actions = worker_event(mut world, credit.host, Redeem(credit, req, Pure, Authenticated(

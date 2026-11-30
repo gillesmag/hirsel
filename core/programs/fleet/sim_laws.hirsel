@@ -49,6 +49,14 @@ fn compute_rate_refusal() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: Charge a grant the transport refused, leak a refused offer's hold, keep minting on a blocked shard, or treat a locally refused exchange as sent.
+/// oracle: The same grant can be admitted later; the offer's hold returns immediately, with no new credit until writable; three unsent exchanges end in RefusedCapacity without clearing any earlier ambiguity.
+@test
+fn compute_transport_backpressure() -> Result[(), ()] {
+    placement_sim.check_transport_backpressure()
+    Ok(())
+}
+
 type SimClockDriver: send {
     clocks: std.sim.world.Clocks,
     tasks: Tasks

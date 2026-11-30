@@ -386,13 +386,13 @@ fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64
     choice
 }
 
-fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, mut out: List[Action[
-    H, R]]) {
+fn grant_slot[H: key + shareable, R: key + shareable](s: State[H, R], ask: Ask) -> u64 {
+    let ready = option.unwrap(map.get(s.ready, (ask.class_id, ask.principal)))
+    ready[list.len(ready) - 1]
+}
+
+fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, id: u64) {
     let bucket = (ask.class_id, ask.principal)
-    let id: u64 = {
-        let ready = option.unwrap(map.get(s.ready, bucket))
-        ready[list.len(ready) - 1]
-    }
     let mut entry = option.unwrap(list.set(mut s.entries, id, None))
     retire(mut s, id, mut entry)
     let mut conn = option.unwrap(map.remove(mut s.connections, ask.connection))
@@ -407,7 +407,6 @@ fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, m
     let count: u64 = grant_count(s.outstanding, ask.principal)
     map.insert(mut s.outstanding, ask.principal, count + 1)
     entry.granted = Some(GrantOwner(connection: ask.connection, principal: ask.principal))
-    list.push(mut out, Grant(ask, clone(entry.credit)))
     s.entries[id] = Some(take entry)
 }
 
@@ -459,9 +458,22 @@ fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option
     best
 }
 
-fn pop[H: key + shareable, R: key + shareable](mut s: State[H, R], class_id: u64, principal: u64,
-    mut out: List[Action[H, R]]) {
+/// Offer one grant to a nonblocking transport before charging demand or consuming the credit.
+/// None means the grant was not admitted; the offer and its fairness tag are unchanged.
+pub fn try_pop[H: key + shareable, R: key + shareable, T](mut s: State[H, R], class_id: u64,
+    principal: u64, mut transport: T, send: fn(mut T, Ask, protocol.Credit[H, R]) -> bool) ->
+    Option[Action[H, R]] {
     if let Some((ask, tag)) = select_head(s) {
+        let id = grant_slot(s, ask)
+        let credit: protocol.Credit[H, R] = {
+            let Some(entry) = s.entries[id] else {
+                fail("ready grant has no offer")
+            }
+            clone(entry.credit)
+        }
+        if !send(mut transport, ask, credit) {
+            return None
+        }
         let _ = map.remove(mut s.head_tags, ask.principal)
         if map.len(s.head_tags) != 0 {
             let mut advanced: Map[u64, u64] = map.new()
@@ -470,12 +482,24 @@ fn pop[H: key + shareable, R: key + shareable](mut s: State[H, R], class_id: u64
             }
             s.head_tags = take advanced
         }
-        grant(mut s, ask, mut out)
+        grant(mut s, ask, id)
+        update_tags(mut s)
+        Some(Grant(ask, take credit))
     } else if class_id < list.len(s.ready_count) && s.ready_count[class_id] != 0 && !map.contains(
         s.ready, (class_id, principal)) {
-        list.push(mut out, NoRight(class_id, principal))
+        Some(NoRight(class_id, principal))
     } else {
-        list.push(mut out, NoCredit(class_id))
+        Some(NoCredit(class_id))
+    }
+}
+
+fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
+    if s.waiting_count == 0 {
+        if map.len(s.head_tags) != 0 {
+            s.head_tags = map.new()
+        }
+    } else {
+        refresh_tags(mut s)
     }
 }
 
@@ -557,7 +581,15 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
         },
         Demand(ask) => set_demand(mut s, ask, false, mut out),
         Cancel(ask) => set_demand(mut s, ask, true, mut out),
-        Pop(class_id, principal) => pop(mut s, class_id, principal, mut out),
+        Pop(class_id, principal) => {
+            let mut local = ()
+            let action = option.unwrap(try_pop(mut s, class_id, principal, mut local, fn(mut _local,
+                _ask, _credit) {
+                true
+            }))
+            list.push(mut out, take action)
+            return (take s, take out)
+        },
         Settle(conn, credit) => {
             if let Some(id) = entry_index(s, credit.host, credit.slot) {
                 let stream: Option[u64] = match s.entries[id] {
@@ -595,12 +627,6 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
         },
         BoundExhausted => list.push(mut out, Refused((BoundExhausted : protocol.Refusal))),
     }
-    if s.waiting_count == 0 {
-        if map.len(s.head_tags) != 0 {
-            s.head_tags = map.new()
-        }
-    } else {
-        refresh_tags(mut s)
-    }
+    update_tags(mut s)
     (take s, take out)
 }

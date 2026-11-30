@@ -47,7 +47,7 @@ pub type Miss: codec + key + send = NoCredit | NoRight
 pub type Event[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send = Begin
     | Placed(u64, protocol.Credit[H, R]) | PlacementMiss(u64, Miss, Option[C]) | PlacementTimeout(
     u64, Option[C]) | WorkerReply(u64, Reply[H, R]) | WorkerRestarted(H, R) | ExchangeTimeout(u64)
-    | Deadline | Crash | BoundExhausted
+    | ExchangeSendRefused(u64) | Deadline | Crash | BoundExhausted
 
 pub type Action[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send = Find(C,
     u64, u64, u64, bool) | Send(u64, protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass)
@@ -259,6 +259,18 @@ pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](take sta
                         finish(mut s, Undecided, mut out)
                     } else {
                         unanswered(mut s, take target, mut out)
+                    }
+                }
+            }
+        },
+        ExchangeSendRefused(exchange) => {
+            // The transport admitted nothing. The action already spent an exchange.
+            if let Some((take target, pinned)) = waiting(s) {
+                if exchange == s.exchanges {
+                    if pinned {
+                        unanswered(mut s, take target, mut out)
+                    } else {
+                        retry_after_refusal(mut s, false, mut out)
                     }
                 }
             }
