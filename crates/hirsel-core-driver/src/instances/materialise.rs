@@ -64,6 +64,7 @@ pub(crate) struct Materialised {
 pub(super) fn materialise(
     key: &Identity,
     product: Option<&DefinitionProduct>,
+    placement: Option<&crate::PackExportDecl>,
     arguments: &[&hirsel_core_ir::Closure],
     observe: &mut impl FnMut(&Identity, &'static str),
     compact_recipe: bool,
@@ -74,12 +75,15 @@ pub(super) fn materialise(
         definition: key.definition.clone(),
         message,
     };
-    let mut built = match product {
-        None => {
+    let mut built = match (product, placement) {
+        (_, Some(decl)) => {
+            hirsel_core_materialize::retain_checked(&decl.module, decl.adapter, target.into())
+        }
+        (None, None) => {
             observe(key, "load");
             hirsel_core_materialize::materialize_glue(key, arguments, target).map_err(input)?
         }
-        Some(product) => {
+        (Some(product), None) => {
             // Decoded for this materialization only: holding every reached
             // body's module would add the whole program's IR to reach.
             let module = product.transient_ir().map_err(|e| input(e.to_string()))?;
@@ -204,4 +208,20 @@ pub(super) fn materialise(
         unsupported,
         values: bindings,
     })
+}
+
+impl CheckProduct {
+    pub(super) fn instance_constants(
+        &self,
+        key: &Identity,
+        product: Option<&DefinitionProduct>,
+        target: hirsel_core_layout::BuildTarget,
+    ) -> Result<Vec<(DefPath, Arc<crate::comptime::Value>)>, InstanceStop> {
+        match product {
+            Some(p) if !p.check.computed.is_empty() => {
+                self.constant_values(&key.definition, &p.check.computed, target)
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
 }

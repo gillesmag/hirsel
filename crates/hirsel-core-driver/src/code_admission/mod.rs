@@ -256,6 +256,7 @@ pub struct VerifiedRelease {
     groups: Vec<Group>,
     bodies: Vec<Body>,
     export_groups: Vec<Vec<usize>>,
+    place_groups: Option<Vec<usize>>,
     pub(crate) link_archives: crate::foreign_archive::LinkArchives,
 }
 
@@ -273,18 +274,6 @@ impl VerifiedRelease {
     ) -> impl Iterator<Item = &crate::foreign_archive::late_load::ArchiveAudit> {
         self.link_archives.closure_audits()
     }
-    pub fn root(&self) -> ContentHash {
-        self.root
-    }
-
-    pub fn recipe_bytes(&self) -> &[u8] {
-        &self.recipe_bytes
-    }
-
-    pub fn recipe(&self) -> &Recipe {
-        &self.recipe
-    }
-
     /// Resolve a Loader parameter of this admitted release in the pack host's
     /// approved pools for this launch. Pool handles have process-local identity.
     pub fn resolve_loader(
@@ -599,7 +588,8 @@ fn verify_release(
         recipe,
         groups,
         bodies,
-        export_groups,
+        export_groups: export_groups.exports,
+        place_groups: export_groups.place,
         link_archives,
     })
 }

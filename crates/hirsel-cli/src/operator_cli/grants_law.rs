@@ -9,6 +9,7 @@ fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
             Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
             ContentHash::default(),
             ContentHash::default(),
+            hirsel_core_ir::release_recipe::Serve::Program,
         )],
         groups: vec![],
         bodies: vec![],

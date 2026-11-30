@@ -1082,33 +1082,7 @@ fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: S
     if !launch.describe {
         return start_server()
     }
-    match describe_response(launch, place, clock, schema) {
-        Ok(take payload) => if launch_emit(payload) {
-            Ok(())
-        } else {
-            Error(Exit(status: 1u8))
-        },
-        Error(take e) => {
-            let error: DescribeError = match take e {
-                Full(c) => PlaceCapacity(capacity_room(c)),
-                GrantFull(short) => PlaceCapacity(capacity_room(start_room(short))),
-                AlreadyRegistered(take key) => AlreadyRegistered(take key),
-                InvalidBinding(take problem) => BadHttpBinding(take problem),
-                Bounds => Bounds,
-                RoomBounds => Bounds,
-                Diverged(_) => Bounds,
-            }
-            let codec: std.codec.Codec[DescribeError] = std.codec.of()
-            let mut out: Bytes = list.new()
-            match std.codec.encode(codec, error, mut out) {
-                Ok(()) => {
-                    let _ = launch_emit(out)
-                },
-                Error(_) => (),
-            }
-            Error(Exit(status: 2u8))
-        },
-    }
+    describe_launch(launch, place, clock, schema)
 }
 
 // A compute call in the caller's task, under the entry's n. A key that names no compute

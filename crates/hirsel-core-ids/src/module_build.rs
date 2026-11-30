@@ -21,15 +21,6 @@ pub struct ExportSelection {
     pub dictionaries: Vec<String>,
 }
 
-/// The two private roots of a packed serving image and their checked Store schema.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlaceSelection {
-    pub registration: ExportSelection,
-    pub factory: ExportSelection,
-    pub schema: ExportSelection,
-}
-
 impl ExportSelection {
     pub fn plain(definition: crate::DefPath) -> Self {
         Self {

@@ -11,9 +11,9 @@ use std::io;
 use std::sync::Arc;
 
 #[path = "native_module/activation.rs"]
-mod activation;
+pub(in crate::native) mod activation;
 
-fn baseline_fma(target: Target) -> Option<&'static [u8]> {
+pub(in crate::native) fn baseline_fma(target: Target) -> Option<&'static [u8]> {
     match target.arch() {
         Arch::X86_64 => Some(include_bytes!(concat!(env!("OUT_DIR"), "/baseline-fma.o"))),
         Arch::Aarch64 => None,
@@ -289,15 +289,6 @@ impl CheckProduct {
         exports: &[crate::ExportSelection],
         options: &NativeOptions,
     ) -> Result<Vec<u8>, NativeStop> {
-        self.build_pack_module_with_schema(exports, false, options)
-    }
-
-    pub fn build_pack_module_with_schema(
-        &self,
-        exports: &[crate::ExportSelection],
-        serving: bool,
-        options: &NativeOptions,
-    ) -> Result<Vec<u8>, NativeStop> {
         if exports.is_empty() {
             return Err(NativeStop::Entry(
                 "build_pack_module requires at least one export".into(),
@@ -356,56 +347,6 @@ impl CheckProduct {
         let support =
             crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
                 .map_err(build_error)?;
-        let factory = if serving {
-            let [registration, factory] = exports else {
-                return Err(NativeStop::Entry(
-                    "a serving module requires its registration and factory".into(),
-                ));
-            };
-            if !self.pack_exports[factory].serving_factory {
-                return Err(NativeStop::Entry(
-                    "the serving factory must take the Serve entry's grants and return its result"
-                        .into(),
-                ));
-            }
-            let schema = activation::schema(self, target, options)?;
-            let place = binding
-                .as_mut()
-                .filter(|_| self.pack_exports[registration].activation.is_some())
-                .ok_or_else(|| {
-                    NativeStop::Entry("a packed Place requires a registration root".into())
-                })?;
-            place.schema = Some(schema);
-            address_parts.push(schema);
-            let entry = &self
-                .native_entry
-                .as_ref()
-                .expect("checked factory has a Serve entry")
-                .0;
-            let decl = self.entry_decl(entry)?;
-            let (abi, cleanup) = self
-                .entry_abi(&factory.definition, decl)?
-                .map_err(NativeStop::Entry)?;
-            if !decl.exit || cleanup.is_some() {
-                return Err(NativeStop::Entry(
-                    "a serving factory returns Result[(), Exit]".into(),
-                ));
-            }
-            let identity = Identity::plain(factory.definition.clone());
-            let plan = crate::native_entry::Plan::new(
-                identity.symbol(),
-                identity.definition.to_string(),
-                &abi,
-                None,
-                false,
-                options,
-            )?;
-            adapter_objects.push(plan.emit_serving_factory(target).map_err(build_error)?);
-            address_parts.push(plan.signature()?);
-            Some(&factory.definition)
-        } else {
-            None
-        };
         let coreir = ContentHash::of_parts(
             "hirsel.pack-module-coreir.v1",
             address_parts.iter().map(|h| h.0.as_slice()),
@@ -427,17 +368,7 @@ impl CheckProduct {
         inputs.extend(baseline_fma(target));
         inputs.extend(adapter_objects.iter().map(|b| b.as_slice()));
         inputs.extend(seen_instances.values().map(AsRef::as_ref));
-        let roots: Vec<_> = decls
-            .iter()
-            .map(|decl| {
-                let mut root = decl.link_root();
-                if factory == Some(&decl.path) {
-                    root.role = hirsel_mod::EntryRole::ServingFactory;
-                    root.symbol = hirsel_mod::SERVING_FACTORY;
-                }
-                root
-            })
-            .collect();
+        let roots: Vec<_> = decls.iter().map(|decl| decl.link_root()).collect();
         let site_bytes =
             crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
         let image =

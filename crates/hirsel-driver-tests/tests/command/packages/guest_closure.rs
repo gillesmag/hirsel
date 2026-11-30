@@ -91,9 +91,98 @@ fn check_guest(name: &str, bytes: &[u8], source: &str, assertion: &str, test_bod
     .unwrap();
 }
 
+fn check_serving_archive(law: &PackageLaw) {
+    use hirsel_core_driver::code_admission::{
+        NativeSemantics, admit_local, limits::control_limits,
+    };
+    use hirsel_core_driver::{Link, NativeOptions, code_store::CodeStore};
+    use hirsel_core_ir::release_recipe::{Role, Serve};
+    use hirsel_pkg::installed::InstalledPackages;
+    use std::path::Path;
+
+    law.manifest(
+        "place",
+        "fixture.test/placed",
+        "1.0.0",
+        r#"
+        sources: [("main.hirsel", "main")],
+        dependencies: [
+            ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+            ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ],"#,
+    );
+    law.write(
+        "place/main.hirsel",
+        r#"
+fn register(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] { Ok(()) }
+fn schema(mut d: store.Declare) -> Result[(), store.Error] { Ok(()) }
+fn serve(_clock: Clock) -> Result[(), Exit] { Ok(()) }
+pub fn main(clock: Clock) -> Result[(), Exit] {
+    let Some(factory) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
+        code.describe(serve))? else { return Ok(()) }
+    let start = code.callable(factory)
+    start(clock)
+}"#,
+    );
+    law.fixture("place", "place.hpkg");
+    PackageLaw::pass(prepare(law, "place.hpkg", "place.closure", "8192", "1"));
+    assert_eq!(
+        fs::read(law.path("place.hpkg")).unwrap(),
+        fs::read(law.path("place.closure")).unwrap()
+    );
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let packages = workspace.join(std::env::var_os("HIRSEL_PLACE_TEST_PACKAGES").unwrap());
+    let mut options = NativeOptions::development(
+        hirsel_compiler_id::IDENTITY,
+        hirsel_core_driver::reachability::default_target()
+            .triple()
+            .to_owned(),
+        workspace.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap()),
+        Link::Driver("clang".into()),
+        law.path("program"),
+    );
+    options.cas = law.path("cas");
+    let publish = |name: &str| {
+        let archive = PackageArchive::open(&law.path(name), false).unwrap();
+        let app =
+            PackageDir::from_archive(&archive, || Ok(Some(InstalledPackages(packages.clone()))))
+                .unwrap();
+        let request = CheckRequest::from_app(
+            app,
+            Some(&law.libraries),
+            &law.path(&format!("{name}-check")),
+        )
+        .unwrap();
+        let entry = request.entry.clone().unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let reached = product.reachable_recipe(&entry, &options).unwrap();
+        let store = CodeStore::new(law.path(&format!("{name}-objects")));
+        let release = product
+            .publish_release(&entry, &reached, &options, &store, 65536)
+            .unwrap();
+        let verified =
+            admit_local(&store, release.root(), &control_limits(), &NativeSemantics).unwrap();
+        let export = verified
+            .recipe()
+            .exports
+            .iter()
+            .find(|export| export.is_serve())
+            .unwrap();
+        let Role::Serve(Serve::Place(binding)) = &export.role else {
+            panic!("archive lost its Place binding")
+        };
+        (export.identity.clone(), binding.clone())
+    };
+    assert_eq!(publish("place.hpkg"), publish("place.closure"));
+}
+
 #[test]
 fn verified_archive_is_the_guest_compiler_closure() {
     let law = PackageLaw::new();
+    check_serving_archive(&law);
     graph(&law);
     for name in ["leaf", "chain", "diamond"] {
         law.fixture(&format!("work/{name}"), &format!("{name}.hpkg"));

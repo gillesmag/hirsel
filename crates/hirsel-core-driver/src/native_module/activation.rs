@@ -13,11 +13,12 @@ pub(super) struct Dependencies {
 
 /// The Runner functions whose closed adapters a binding row can name, with the
 /// registration kind each serves.
-const CANDIDATES: [(&str, hirsel_mod::RegistrationKind); 5] = [
+const CANDIDATES: [(&str, hirsel_mod::RegistrationKind); 6] = [
     ("bound_compute", hirsel_mod::RegistrationKind::Compute),
     ("bound_granted", hirsel_mod::RegistrationKind::Granted),
     ("bound_transact", hirsel_mod::RegistrationKind::Transact),
     ("bound_query", hirsel_mod::RegistrationKind::Query),
+    ("bound_event", hirsel_mod::RegistrationKind::Query),
     ("bound_fenced", hirsel_mod::RegistrationKind::FencedAttempt),
 ];
 const ACCESSORS: [&str; 3] = ["bound_fact", "bound_key", "bound_release"];
@@ -71,45 +72,52 @@ fn binding(
 ) -> Result<link::Binding, NativeStop> {
     let mut found = link::Binding::default();
     for id in ids {
-        let module = materialized.get(id).ir()?;
-        for (i, function) in module.functions.iter().enumerate() {
-            if !function.pack_export || function.body.is_none() {
-                continue;
-            }
-            let definition = &module.instances[function.instance.index()].definition.0;
-            if !definition.package.is_toolchain_runner(true) || definition.modules != ["runner"] {
-                continue;
-            }
-            let Some((source, _)) = definition.name.split_once("$pack_export") else {
-                continue;
-            };
-            let row = hirsel_core_ir::FuncId(i as u32);
-            let identity = module.code_identity(row);
-            if let Some(at) = ACCESSORS.iter().position(|name| *name == source) {
-                found.accessors[at] = Some(identity);
-                if at == 0 {
-                    let layout = first_place(module, row)?;
-                    found.table = (layout.size, layout.align);
-                }
-            } else if let Some((_, kind)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
-                let PlaceLayout { size, align, plain } = first_place(module, row)?;
-                found.candidates.push(hirsel_mod::BindingCandidate {
-                    identity,
-                    signature: hirsel_core_ir::normal::signature(module, row),
-                    kind: *kind,
-                    waits: matches!(
-                        kind,
-                        hirsel_mod::RegistrationKind::Granted | hirsel_mod::RegistrationKind::Query
-                    ),
-                    plain,
-                    adapter: 0,
-                    size,
-                    align,
-                });
-            }
-        }
+        collect_bindings(materialized.get(id).ir()?, &mut found)?;
     }
     Ok(found)
+}
+
+pub(in crate::native) fn collect_bindings(
+    module: &hirsel_core_ir::Module,
+    found: &mut link::Binding,
+) -> Result<(), NativeStop> {
+    for (i, function) in module.functions.iter().enumerate() {
+        if !function.pack_export || function.body.is_none() {
+            continue;
+        }
+        let definition = &module.instances[function.instance.index()].definition.0;
+        if !definition.package.is_toolchain_runner(true) || definition.modules != ["runner"] {
+            continue;
+        }
+        let Some((source, _)) = definition.name.split_once("$pack_export") else {
+            continue;
+        };
+        let row = hirsel_core_ir::FuncId(i as u32);
+        let identity = module.code_identity(row);
+        if let Some(at) = ACCESSORS.iter().position(|name| *name == source) {
+            found.accessors[at] = Some(identity);
+            if at == 0 {
+                let layout = first_place(module, row)?;
+                found.table = (layout.size, layout.align);
+            }
+        } else if let Some((_, kind)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
+            let PlaceLayout { size, align, plain } = first_place(module, row)?;
+            found.candidates.push(hirsel_mod::BindingCandidate {
+                identity,
+                signature: hirsel_core_ir::normal::signature(module, row),
+                kind: *kind,
+                waits: matches!(
+                    kind,
+                    hirsel_mod::RegistrationKind::Granted | hirsel_mod::RegistrationKind::Query
+                ),
+                plain,
+                adapter: 0,
+                size,
+                align,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Seed the ordinary instance walk with the closed arguments the checked
@@ -190,36 +198,4 @@ pub(super) fn dependencies(
         addresses,
         binding,
     })
-}
-
-/// The schema's revision includes its dependencies. Walk those bodies for their
-/// PROG-10 addresses without emitting them into the registration-only image.
-pub(super) fn schema(
-    product: &CheckProduct,
-    target: Target,
-    options: &NativeOptions,
-) -> Result<ContentHash, NativeStop> {
-    let (schema, name) = product.pack_schema.as_ref().ok_or_else(|| {
-        NativeStop::Entry("Store schema does not match the closed Place registration".into())
-    })?;
-    let mut resolver = Resolver::default();
-    resolver.add(std::slice::from_ref(schema));
-    let mut instances = crate::instances::InstanceSet::default().for_target(Some(target));
-    let ids = crate::instance_walk::collect_instances(
-        [schema.identity.clone()],
-        options.instance_limit,
-        |id| product.instance_step(id, &mut instances, None, &mut resolver, &mut |_, _| {}),
-    )
-    .map_err(NativeStop::Instances)?;
-    let address = instances
-        .addresses(&ids, None)
-        .and_then(|a| a.get(&schema.identity).copied())
-        .ok_or_else(|| build_error("Store schema lacks a code address"))?;
-    let revision = hirsel_core_ir::code_revision(address);
-    Ok(hirsel_mod::Descriptor {
-        identity: name,
-        revision: Some(&revision.0),
-    }
-    .schema_fingerprint()
-    .expect("closed schema has a revision"))
 }

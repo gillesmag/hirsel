@@ -1,7 +1,5 @@
-//! One compiler request, from its arguments to its output and exit status:
-//! the `hirsel` executable's whole behaviour after process setup. It lives in
-//! the library so that a test process can run a request exactly as the
-//! executable does (request_sequences.rs compares their outputs).
+//! Run one compiler request after process setup. Request sequence tests use the same
+//! entry point as the executable.
 use crate::{definition_path, operator_cli};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::code_store::CodeStore;
@@ -152,6 +150,7 @@ fn run_compiler_request(
         mut grants,
         json,
     } = flags;
+    use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_driver::installation::{Flavour, Observation};
     let law_baseline = law_baseline
         .as_deref()
@@ -832,11 +831,7 @@ fn run_compiler_request(
         let use_product = !source_core
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
-        let roots = if output_kind == OutputKind::Module {
-            module::exports()?
-        } else {
-            module::Roots::default()
-        };
+        let roots = module::exports(output_kind)?;
         let request = if use_product {
             let root = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
             Driver::prepare_package_product(
@@ -844,12 +839,12 @@ fn run_compiler_request(
                 request,
                 &root,
                 &mut meter,
-                (native_command && roots.exports.is_empty(), libraries),
+                (native_command && roots.is_empty(), libraries),
             )
         } else {
             Ok(request)
         };
-        if !roots.exports.is_empty() {
+        if !roots.is_empty() {
             let options = prepared.expect("module worker has native options")?;
             return module::build(
                 &mut driver,
@@ -898,10 +893,12 @@ fn run_compiler_request(
         return packages::answer_check(&product, &sources);
     }
     let grant_lines = command == "run" && !grants.foreign.is_empty();
-    let use_recipe = output_kind != OutputKind::Module
-        && (recipe_command
-            || grant_lines
-            || matches!(&prepared, Some(Ok(options)) if options.llvm_release()));
+    let place_module = output_kind == OutputKind::Module && product.has_placement();
+    let use_recipe = place_module
+        || output_kind != OutputKind::Module
+            && (recipe_command
+                || grant_lines
+                || matches!(&prepared, Some(Ok(options)) if options.llvm_release()));
     let mut reach = None;
     if foreign_replay {
         let entry = selected_entry.as_ref().ok_or("replay requires an entry")?;
@@ -1026,7 +1023,7 @@ fn run_compiler_request(
             .ok_or("build/run requires an entry")?;
         let reached = reach.as_mut().unwrap();
         let assembled = if use_recipe {
-            let local_code = (!recipe_command && !grant_lines)
+            let local_code = (!recipe_command && !grant_lines && !place_module)
                 .then(|| CodeStore::cache(&options.cas, "code"))
                 .transpose()?;
             match product.publish_release(
@@ -1036,6 +1033,9 @@ fn run_compiler_request(
                 local_code.as_ref().unwrap_or(&code_store),
                 n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
             ) {
+                Ok(publication) if place_module => {
+                    publication.assemble_place(&code_store, options, reached.finish())
+                }
                 Ok(publication) => {
                     if command == "build" && !emit_recipe && output_kind == OutputKind::Executable {
                         release::warn_ungranted(&publication.ungranted());

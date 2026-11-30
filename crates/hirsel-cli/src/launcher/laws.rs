@@ -294,6 +294,7 @@ int main(int argc, char **argv) {
             Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
             ContentHash([0; 32]),
             ContentHash::default(),
+            hirsel_core_ir::release_recipe::Serve::Program,
         )],
         groups: vec![],
         bodies: vec![],

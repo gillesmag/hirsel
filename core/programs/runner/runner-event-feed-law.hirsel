@@ -16,6 +16,10 @@ fn event_law_occurrence(group: OwedGroup, order: u32, payload: Bytes) -> bool {
         events[0u64].payload == payload
 }
 
+fn event_feed_registration(mut r: Registry[(), ()]) -> Result[(), RegisterError] {
+    event(mut r, event_law_feed(), slots(), 65536u64, 1000000u64)
+}
+
 @test
 fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
@@ -37,6 +41,15 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
             return Error("wrong result placed")
         }
         entry_key(row.described.identity, row.args_fp, row.result_fp, None)
+    }
+    let packed = bound_place(code.describe(event_feed_registration), 1048576u64)
+    if bound_fact(packed, 0u64, 0u64) != 0u64 || list.len(packed.rows) != 1u64 {
+        return Error("event registration lacks its bound query")
+    }
+    let query_row = view packed.rows[0u64]
+    if query_row.kind != 3u64 || query_row.key != key || query_row.adapter == 0u64 || none(
+        query_row.declarations) {
+        return Error("event query binding")
     }
     let mut topics = publication_topics(registered, 1048576u64)
     let mut b = Board(r: take registered, h: arc.new(()), read_handle: result.unwrap(store.reader(

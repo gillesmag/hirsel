@@ -10,7 +10,7 @@ use hirsel_core_layout::Target;
 mod binding;
 pub use binding::{ACTIVATOR, BindingCandidate, BindingTable, RegistrationKind};
 mod descriptor;
-pub use descriptor::Descriptor;
+pub use descriptor::{Descriptor, PinnedDescriptor, ServingRecipe};
 
 /// Why bytes are not a well-formed version 1 module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

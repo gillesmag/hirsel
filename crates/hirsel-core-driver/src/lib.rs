@@ -131,6 +131,7 @@ pub struct ResourceRefusal {
 pub use body::DefinitionProduct;
 mod body;
 pub mod compute;
+mod placement;
 mod program_exports;
 pub use program_exports::PackExportDecl;
 use program_exports::{ProgramExport, ProgramExportRole};
@@ -163,6 +164,7 @@ pub struct CheckProduct {
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<ExportSelection, PackExportDecl>,
+    serving_selection: Option<crate::program_exports::PlaceSelection>,
     pack_schema: Option<(hirsel_core_materialize::Child, Vec<u8>)>,
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
@@ -208,6 +210,7 @@ impl CheckProduct {
             test_entries: BTreeMap::new(),
             pack_exports: BTreeMap::new(),
             pack_schema: None,
+            serving_selection: None,
             export_declarations: BTreeMap::new(),
             program_exports: None,
             headers: Arc::default(),
@@ -274,7 +277,7 @@ impl Driver {
         meter: &mut Meter,
         record: Option<&request_record::Request>,
         report_authority: bool,
-        pack: (&[ExportSelection], Option<&ExportSelection>),
+        pack: &[ExportSelection],
         mut compute: Option<&mut compute::Selection<'_>>,
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
@@ -884,21 +887,16 @@ impl Driver {
                 let refusals = result.constant_refusals(&computed);
                 result.diagnostics.extend(refusals);
             }
-            program_exports::bind_entries(
-                &mut result,
-                &mut p,
-                request.entry.as_ref(),
-                program_exports.as_ref(),
-                pack,
-            );
             let test_sources = modules
                 .iter()
                 .zip(&sources)
                 .filter_map(|(module, source)| source.5.then_some(module.source));
             if let Err(error) = program_exports::check(
                 program_exports.as_ref(),
-                &p,
+                &mut p,
                 &mut result,
+                request.entry.as_ref(),
+                pack,
                 test_sources.clone(),
             ) {
                 return Err(checked::RejectedCheck::with_product(result, error));

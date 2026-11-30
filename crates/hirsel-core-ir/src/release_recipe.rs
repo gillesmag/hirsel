@@ -8,9 +8,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x07\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x08\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v7";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v8";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -138,19 +138,112 @@ pub struct Export {
     pub signature: ContentHash,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
+/// The closed member's PROG-10 address fixes its transitive code revision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberBinding {
+    pub identity: Identity,
+    pub address: ContentHash,
+}
+
+impl MemberBinding {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&encode_identity(&self.identity));
+        bytes.extend_from_slice(&self.address.0);
+    }
+
+    fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self {
+            identity: Wire::read(input)?,
+            address: Wire::read(input)?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Placement {
+    pub registration: MemberBinding,
+    pub schema: MemberBinding,
+    pub factory: MemberBinding,
+    pub activation: MemberBinding,
+}
+
+impl Placement {
+    pub fn members(&self) -> [&MemberBinding; 4] {
+        [
+            &self.registration,
+            &self.schema,
+            &self.factory,
+            &self.activation,
+        ]
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Serve {
+    Program,
+    Place(Box<Placement>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Role {
-    Serve = 0,
-    Replay = 1,
-    Publish = 2,
+    Serve(Serve),
+    Replay,
+    Publish,
+}
+
+impl Role {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        match self {
+            Self::Serve(Serve::Program) => bytes.extend_from_slice(&[0, 0]),
+            Self::Serve(Serve::Place(binding)) => {
+                bytes.extend_from_slice(&[0, 1]);
+                for member in binding.members() {
+                    member.encode(bytes);
+                }
+            }
+            Self::Replay => bytes.push(1),
+            Self::Publish => bytes.push(2),
+        }
+    }
+
+    fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+        match u8::read(input)? {
+            0 => Ok(Self::Serve(match u8::read(input)? {
+                0 => Serve::Program,
+                1 => {
+                    input
+                        .budget
+                        .charge_bytes(std::mem::size_of::<Placement>())?;
+                    Serve::Place(Box::new(Placement {
+                        registration: MemberBinding::decode(input)?,
+                        schema: MemberBinding::decode(input)?,
+                        factory: MemberBinding::decode(input)?,
+                        activation: MemberBinding::decode(input)?,
+                    }))
+                }
+                _ => return Err(DecodeError::Unsupported("Serve variant")),
+            })),
+            1 => Ok(Self::Replay),
+            2 => Ok(Self::Publish),
+            _ => Err(DecodeError::Unsupported("export role")),
+        }
+    }
 }
 
 impl Export {
-    pub fn serve(identity: Identity, address: ContentHash, signature: ContentHash) -> Self {
+    pub fn is_serve(&self) -> bool {
+        matches!(self.role, Role::Serve(_))
+    }
+
+    pub fn serve(
+        identity: Identity,
+        address: ContentHash,
+        signature: ContentHash,
+        serve: Serve,
+    ) -> Self {
         Self {
             name: "main".into(),
-            role: Role::Serve,
+            role: Role::Serve(serve),
             identity,
             address,
             signature,
@@ -350,7 +443,7 @@ impl Recipe {
     pub fn serve(&self) -> Option<&Export> {
         self.exports
             .iter()
-            .find(|export| export.role == Role::Serve && export.name == "main")
+            .find(|export| export.is_serve() && export.name == "main")
     }
 
     /// Identify obsolete objects by their old domain only to return Unsupported.
@@ -359,6 +452,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x04\x00") => "hirsel.release-recipe.v4",
             Some(b"HIRRECIP\0\x05\x00") => "hirsel.release-recipe.v5",
             Some(b"HIRRECIP\0\x06\x00") => "hirsel.release-recipe.v6",
+            Some(b"HIRRECIP\0\x07\x00") => "hirsel.release-recipe.v7",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -382,7 +476,7 @@ impl Recipe {
         uleb(&mut bytes, self.exports.len() as u64);
         for export in &self.exports {
             text(&mut bytes, &export.name);
-            bytes.push(export.role as u8);
+            export.role.encode(&mut bytes);
             bytes.extend_from_slice(&encode_identity(&export.identity));
             bytes.extend_from_slice(&export.address.0);
             bytes.extend_from_slice(&export.signature.0);
@@ -466,12 +560,7 @@ impl Recipe {
             if previous.replace(bytes).is_some_and(|prev| prev > bytes) {
                 return Err(invalid("unordered exports"));
             }
-            let role = match u8::read(input)? {
-                0 => Role::Serve,
-                1 => Role::Replay,
-                2 => Role::Publish,
-                _ => return Err(DecodeError::Unsupported("export role")),
-            };
+            let role = Role::decode(input)?;
             Ok(Export {
                 name,
                 role,
@@ -626,6 +715,7 @@ mod tests {
                 Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
                 ContentHash([1; 32]),
                 ContentHash([11; 32]),
+                Serve::Program,
             )],
             groups: vec![ObjectRef {
                 hash: ContentHash([2; 32]),
@@ -720,7 +810,7 @@ mod tests {
             },
         };
         // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x07\0\x05\0\x01\x04main\0\x0fapp@1/main/main\0\0".to_vec();
+        let mut bytes = b"HIRRECIP\0\x08\0\x05\0\x01\x04main\0\0\x0fapp@1/main/main\0\0".to_vec();
         bytes.extend_from_slice(&[1; 32]);
         bytes.extend_from_slice(&[11; 32]);
         bytes.push(1);
@@ -753,6 +843,42 @@ mod tests {
         assert_eq!(recipe.encode(), bytes);
         assert_eq!(decode(&bytes), Ok(recipe.clone()));
 
+        // Change only the Serve role data. Independently encode each private
+        // member to catch field reordering as well as a dropped address.
+        let mut placed = recipe.clone();
+        let member = |name, value| MemberBinding {
+            identity: Identity::plain(DefPath::from_full(name).unwrap()),
+            address: ContentHash([value; 32]),
+        };
+        placed.exports[0].role = Role::Serve(Serve::Place(Box::new(Placement {
+            registration: member("app@1/main/register", 21),
+            schema: member("app@1/main/schema", 22),
+            factory: member("app@1/main/factory", 23),
+            activation: member("app@1/main/register$pack_place_bind", 24),
+        })));
+        let mut placement = vec![1];
+        for (path, address) in [
+            ("app@1/main/register", 21),
+            ("app@1/main/schema", 22),
+            ("app@1/main/factory", 23),
+            ("app@1/main/register%24pack_place_bind", 24),
+        ] {
+            placement.push(path.len() as u8);
+            placement.extend_from_slice(path.as_bytes());
+            placement.extend_from_slice(&[0, 0]);
+            placement.extend_from_slice(&[address; 32]);
+        }
+        let tag = b"HIRRECIP\0\x08\0\x05\0\x01\x04main\0".len();
+        let mut placed_bytes = bytes.clone();
+        placed_bytes.splice(tag..=tag, placement);
+        assert_eq!(placed.encode(), placed_bytes);
+        assert_eq!(decode(&placed_bytes), Ok(placed));
+        placed_bytes[tag] = 2;
+        assert_eq!(
+            decode(&placed_bytes),
+            Err(DecodeError::Unsupported("Serve variant"))
+        );
+
         // FFI-16: a contained leaf holds its module row in place of the table.
         let mut contained = recipe.clone();
         contained.foreign_modules[0].code = ForeignCode::Wasm(ObjectRef {
@@ -768,7 +894,7 @@ mod tests {
         wasm[at] = 2;
         assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-        for obsolete in [4, 5, 6] {
+        for obsolete in [4, 5, 6, 7] {
             let mut retired = bytes.clone();
             retired[9] = obsolete;
             assert_eq!(

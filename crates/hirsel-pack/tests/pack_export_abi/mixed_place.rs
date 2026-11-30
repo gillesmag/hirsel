@@ -54,6 +54,18 @@ fn fixture(dir: &Path) -> PathBuf {
         std::fs::write(fixture.join(name), contents).unwrap();
     }
 
+    let driver = dir.join("toolchain/hirsel");
+    let locked = Command::new(&driver)
+        .arg("lock")
+        .arg(&fixture)
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
     fixture
 }
 
@@ -62,23 +74,12 @@ fn compile(
     fixture: &std::path::Path,
     backend: &str,
     selections: &[hirsel_core_driver::ExportSelection],
-    schema: Option<&hirsel_core_driver::ExportSelection>,
 ) -> Result<Vec<u8>, (String, String)> {
     let driver = dir.join("toolchain/hirsel");
     let request = dir.join("selection");
     let out = std::fs::File::create(&request).unwrap();
-    if let Some(schema) = schema {
-        let [registration] = selections else {
-            panic!("expected one registration")
-        };
-        let factory = hirsel_compiler::ExportSelection::plain(
-            DefPath::from_full("local/mixed@1/main/serve").unwrap(),
-        );
-        hirsel_compiler::write_place_selection(out, registration, &factory, schema).unwrap();
-    } else {
-        for selection in selections {
-            hirsel_compiler::write_export_selection(&out, selection).unwrap();
-        }
+    for selection in selections {
+        hirsel_compiler::write_export_selection(&out, selection).unwrap();
     }
     let path = dir.join("image.mod");
     let built = Command::new(&driver)
@@ -98,6 +99,58 @@ fn compile(
             String::from_utf8_lossy(&built.stderr).into_owned(),
         ))
     }
+}
+
+fn public_place(
+    dir: &Path,
+    fixture: &Path,
+    backend: &str,
+    entry: &str,
+) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
+    let output = dir.join("place.mod");
+    let code = dir.join("release");
+    let build = Command::new(dir.join("toolchain/hirsel"))
+        .arg("build")
+        .arg(fixture)
+        .args([
+            "--locked",
+            "--backend",
+            backend,
+            "--emit",
+            "module",
+            "--entry",
+        ])
+        .arg(format!("local/mixed@1/main/{entry}"))
+        .arg("--code-store")
+        .arg(&code)
+        .arg("-o")
+        .arg(&output)
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{backend}: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    read_place(&output, &code)
+}
+
+fn read_place(output: &Path, code: &Path) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
+    use hirsel_core_driver::code_admission::{
+        NativeSemantics, admit_local, limits::local_admission_limits,
+    };
+    use hirsel_core_driver::code_store::CodeStore;
+    let bytes = std::fs::read(output).unwrap();
+    let root = Module::parse(&bytes).unwrap().header.coreir;
+    let release = admit_local(
+        &CodeStore::new(code),
+        root,
+        &local_admission_limits(),
+        &NativeSemantics,
+    )
+    .unwrap();
+    (bytes, release.serving_recipe().unwrap().unwrap())
 }
 
 fn place_installer() -> &'static hirsel_code::ServingInstaller {
@@ -137,7 +190,6 @@ fn closed_generic_registration_keys() {
                 &fixture,
                 backend,
                 std::slice::from_ref(&selected),
-                None,
             )
             .unwrap();
             let module = Module::parse(&bytes).unwrap();
@@ -177,7 +229,6 @@ fn closed_generic_registration_keys() {
             &fixture,
             backend,
             std::slice::from_ref(&generic),
-            None,
         )
         .unwrap_err();
         assert!(reply.contains("Unsupported"), "{reply} {diagnostic}");
@@ -208,26 +259,27 @@ fn mixed_place_registration_uses_its_activation_budget() {
 
 fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
     let _alone = alone();
-    let dir = tempfile::tempdir().unwrap();
-    let fixture = fixture(dir.path());
     let root = hirsel_core_driver::ExportSelection::plain(
         DefPath::from_full("local/mixed@1/main/place").unwrap(),
-    );
-    let schema = hirsel_core_driver::ExportSelection::plain(
-        DefPath::from_full("local/mixed@1/main/schema").unwrap(),
     );
     let mut directories = Vec::new();
     let mut tables = Vec::new();
     for backend in ["cranelift", "llvm"] {
-        let bytes = compile(
-            dir.path(),
-            &fixture,
-            backend,
-            std::slice::from_ref(&root),
-            Some(&schema),
-        )
-        .unwrap();
+        let artifact = |kind| input(&format!("HIRSEL_MIXED_{}_{kind}", backend.to_uppercase()));
+        let place = artifact("PLACE");
+        let (bytes, recipe) = read_place(&place.join("place.mod"), &place.join("release"));
         let module = Module::parse(&bytes).unwrap();
+        let mask =
+            hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
+        for import in module.imports() {
+            if let Import::Row(i) = import {
+                let (symbol, class) = ROWS[i as usize];
+                assert!(
+                    mask.admits(class),
+                    "{backend} linked {symbol} outside the PACK-7 pool mask"
+                );
+            }
+        }
         assert_eq!(
             module.entries().len(),
             2,
@@ -242,12 +294,6 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
                 .name,
             "serve"
         );
-        for import in module.imports() {
-            if let Import::Row(i) = import {
-                let (symbol, class) = ROWS[i as usize];
-                assert_ne!(class, Class::Launch, "{backend} linked {symbol}");
-            }
-        }
         let candidates = module
             .binding_candidates()
             .unwrap()
@@ -277,45 +323,29 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
 
         let image = hirsel_pack::packed_place::PackedImage::open(
             place_installer(),
+            &recipe,
             &bytes,
             hirsel_mod::digest(&bytes),
         )
         .unwrap();
         assert_eq!(image.registration(), &root);
         let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();
-        // The registration has a checked descriptor too, but it is not the
-        // Store schema. Even a registration that would refuse must not run.
-        let other = module.registration().unwrap().unwrap();
-        let mismatch = hirsel_core_rt::run_stop::ContainedWorker::scope(|worker| {
-            slot.install(worker, 0, &image, other, 1, 16 << 20).err()
-        })
-        .unwrap();
+        // Reject a different schema revision before registration, even when that
+        // registration would refuse for its own reason.
+        let mut stale = recipe.clone();
+        stale.schema.0[0] ^= 1;
+        let mismatch = hirsel_pack::packed_place::PackedImage::open(
+            place_installer(),
+            &stale,
+            &bytes,
+            hirsel_mod::digest(&bytes),
+        )
+        .err();
         assert_eq!(
             mismatch,
-            Some(hirsel_pack::packed_place::PackedError::Entry(
-                hirsel_code::Refusal::Mismatch("Store schema")
-            ))
+            Some(hirsel_code::Refusal::Mismatch("Store schema"))
         );
-        let caller = compile(
-            dir.path(),
-            &fixture,
-            backend,
-            &[
-                "schema_word",
-                "exercise_compute",
-                "exercise_granted",
-                "exercise_transact",
-                "exercise_fenced",
-                "exercise_query",
-            ]
-            .map(|name| {
-                hirsel_core_driver::ExportSelection::plain(
-                    DefPath::from_full(&format!("local/mixed@1/main/{name}")).unwrap(),
-                )
-            }),
-            None,
-        )
-        .unwrap();
+        let caller = std::fs::read(artifact("CALLERS").join("callers.mod")).unwrap();
         loader.admit_module(&caller).unwrap();
         let schema_word = caller_entry(loader, &caller, "schema_word");
         let probes = [
@@ -331,8 +361,9 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             identity: &identity,
             revision: Some(&revision),
         };
-        serving::exercise_factory(pool, loader, &image, schema_descriptor);
-        exercise_checkout(loader, &slot, &image, schema_descriptor, &probes);
+        assert_eq!(schema_descriptor.schema_fingerprint(), Some(recipe.schema));
+        serving::exercise_factory(pool, loader, &image);
+        exercise_checkout(loader, &slot, &image, &probes);
 
         // The serving install does not create an ordinary Loader admission.
         loader.admit_module(&bytes).unwrap();
@@ -361,12 +392,12 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
         for (n_place, order, steps) in [
             (
                 262144u64,
-                [Transact, FencedAttempt, Query, Granted, Compute],
+                [Transact, FencedAttempt, Query, Granted, Compute, Query],
                 719u64,
             ),
             (
                 4194304,
-                [Compute, Transact, FencedAttempt, Query, Granted],
+                [Compute, Transact, FencedAttempt, Query, Granted, Query],
                 917,
             ),
         ] {
@@ -422,7 +453,11 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
                 assert_eq!(a.capture % a.candidate.align as usize, 0);
             }
             let keys: std::collections::BTreeSet<_> = before.iter().map(|r| &r.key).collect();
-            assert_eq!(keys.len(), 5, "{backend} at {n_place}: entry keys collide");
+            assert_eq!(
+                keys.len(),
+                order.len(),
+                "{backend} at {n_place}: entry keys collide"
+            );
             budgets.push(
                 before
                     .into_iter()

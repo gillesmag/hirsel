@@ -5,7 +5,7 @@ use hirsel_core_driver::code_admission::{NativeSemantics, admit_bundle};
 use hirsel_core_driver::test_fixtures::native_options;
 use hirsel_core_driver::{Backend, CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ir::{FuncId, address::Group, release_recipe::Role};
+use hirsel_core_ir::{FuncId, address::Group};
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_core_rt::{
     process,
@@ -397,7 +397,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     let main = recipe
         .exports
         .iter()
-        .find(|export| export.role == Role::Serve)
+        .find(|export| export.is_serve())
         .unwrap();
     let serve_request = PublishRequest {
         name: main.name.clone(),

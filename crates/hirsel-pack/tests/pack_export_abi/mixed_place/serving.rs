@@ -1,7 +1,6 @@
 use super::*;
 use hirsel_code::RawCode;
 use hirsel_core_rt::run_stop::ContainedWorker;
-use hirsel_mod::Descriptor;
 use hirsel_pack::packed_place::{
     PackedError, PackedImage, PackedPlace, PackedSlot, RunnerCall, RunnerOperands,
 };
@@ -212,13 +211,10 @@ pub(super) fn exercise_factory(
     pool: &hirsel_core_rt::HostPool,
     loader: &Loader,
     image: &PackedImage,
-    schema: Descriptor<'_>,
 ) {
     ContainedWorker::scope(|runtime| {
         let slot = PackedSlot::new(loader).unwrap();
-        let place = slot
-            .install(runtime, 0, image, schema, 64 << 20, 262144)
-            .unwrap();
+        let place = slot.install(runtime, 0, image, 64 << 20, 262144).unwrap();
         let (ended, receive) = std::sync::mpsc::channel();
         let grants = FactoryGrants {
             os: os_provider(),
@@ -254,16 +250,18 @@ pub(super) fn served(
     runtime: &mut ContainedWorker,
     worker: &mut hirsel_code::Worker,
     place: &mut PackedPlace,
-    kind: RegistrationKind,
+    registration: (RegistrationKind, usize),
     probe: &RawCode,
     input: u64,
     pool: u64,
 ) -> Result<i64, PackedError> {
     use RegistrationKind::*;
+    let (kind, ordinal) = registration;
     let key = place
         .entries()
         .iter()
-        .find(|entry| entry.candidate.kind == kind)
+        .filter(|entry| entry.candidate.kind == kind)
+        .nth(ordinal)
         .unwrap()
         .key
         .clone();
@@ -358,16 +356,25 @@ fn exercise_budget(
     pool: u64,
 ) {
     use RegistrationKind::*;
-    for (i, kind, input, expected) in [
-        (0, Compute, 7, 7),
-        (1, Granted, 7, 7),
-        (2, Transact, 7, if large { 931 } else { -733 }),
-        (3, FencedAttempt, 7, if large { 931 } else { 733 }),
-        (4, Query, 7, if large { 0 } else { 7 }),
-        (4, Query, 8, if large { 8 } else { 0 }),
+    for (i, kind, ordinal, input, expected) in [
+        (0, Compute, 0, 7, 7),
+        (1, Granted, 0, 7, 7),
+        (2, Transact, 0, 7, if large { 931 } else { -733 }),
+        (3, FencedAttempt, 0, 7, if large { 931 } else { 733 }),
+        (4, Query, 0, 7, if large { 0 } else { 7 }),
+        (4, Query, 0, 8, if large { 8 } else { 0 }),
+        (4, Query, 1, 9, 109),
     ] {
         assert_eq!(
-            served(runtime, worker, place, kind, &probes[i], input, pool),
+            served(
+                runtime,
+                worker,
+                place,
+                (kind, ordinal),
+                &probes[i],
+                input,
+                pool
+            ),
             Ok(expected),
             "{kind:?}, large={large}, input={input}"
         );
@@ -378,30 +385,14 @@ pub(super) fn exercise_checkout(
     loader: &Loader,
     slot: &PackedSlot,
     image: &PackedImage,
-    schema: Descriptor<'_>,
     probes: &[RawCode; 5],
 ) {
     ContainedWorker::scope(|runtime| {
         let mut worker = loader.worker();
         let pool = hirsel_pack::loader_handle(loader).unwrap();
-        let mut small = slot
-            .install(runtime, 0, image, schema, 64 << 20, 262144)
-            .unwrap();
-        let mut stale = *schema.revision.unwrap();
-        stale[0] ^= 1;
-        let prior_schema = Descriptor {
-            identity: schema.identity,
-            revision: Some(&stale),
-        };
-        assert_eq!(
-            slot.install(runtime, small.version(), image, prior_schema, 1, 16 << 20)
-                .err(),
-            Some(PackedError::Entry(hirsel_code::Refusal::Mismatch(
-                "Store schema"
-            )))
-        );
+        let mut small = slot.install(runtime, 0, image, 64 << 20, 262144).unwrap();
         let refused = slot
-            .install(runtime, small.version(), image, schema, 64 << 20, 16 << 20)
+            .install(runtime, small.version(), image, 64 << 20, 16 << 20)
             .err();
         assert_eq!(
             refused,
@@ -413,14 +404,14 @@ pub(super) fn exercise_checkout(
         );
         exercise_budget(runtime, &mut worker, &mut small, probes, false, pool);
         let mut large = slot
-            .install(runtime, small.version(), image, schema, 64 << 20, 4194304)
+            .install(runtime, small.version(), image, 64 << 20, 4194304)
             .unwrap();
         assert_eq!(
             served(
                 runtime,
                 &mut worker,
                 &mut small,
-                RegistrationKind::Compute,
+                (RegistrationKind::Compute, 0),
                 &probes[0],
                 7,
                 pool

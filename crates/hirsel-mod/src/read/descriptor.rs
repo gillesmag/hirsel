@@ -9,6 +9,30 @@ pub struct Descriptor<'a> {
     pub revision: Option<&'a [u8; 32]>,
 }
 
+/// The private members of a serving image, pinned by the admitted recipe.
+#[derive(Clone, Debug)]
+pub struct ServingRecipe {
+    pub root: hirsel_core_ids::ContentHash,
+    pub registration: PinnedDescriptor,
+    pub factory: PinnedDescriptor,
+    pub schema: hirsel_core_ids::ContentHash,
+}
+
+#[derive(Clone, Debug)]
+pub struct PinnedDescriptor {
+    pub identity: Vec<u8>,
+    pub revision: hirsel_core_ids::ContentHash,
+}
+
+impl PinnedDescriptor {
+    pub fn descriptor(&self) -> Descriptor<'_> {
+        Descriptor {
+            identity: &self.identity,
+            revision: Some(&self.revision.0),
+        }
+    }
+}
+
 impl Descriptor<'_> {
     /// Fingerprint the full checked identity and the implementation selected by
     /// a Store schema StaticFn. A revisionless descriptor cannot bind a schema.

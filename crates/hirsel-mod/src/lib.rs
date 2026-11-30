@@ -12,7 +12,8 @@ mod rows;
 mod write;
 
 pub use read::{
-    ACTIVATOR, BindingCandidate, BindingTable, Descriptor, Malformed, Module, RegistrationKind,
+    ACTIVATOR, BindingCandidate, BindingTable, Descriptor, Malformed, Module, PinnedDescriptor,
+    RegistrationKind, ServingRecipe,
 };
 pub use rows::{ROWS, private_runner_row};
 

@@ -97,11 +97,11 @@ pub fn materialize(
         if !identity.closures.is_empty() || !identity.dictionaries.is_empty() {
             return Err("a non-generic body has no type or dictionary arguments".into());
         }
-        return Ok(retained(own.module, own.function, target.into()));
+        return Ok(retain_checked(own.module, own.function, target.into()));
     };
     let (module, function) =
         hirsel_core_front::materialize(own.module, own.function, template, identity, arguments)?;
-    Ok(retained(&module, function, target.into()))
+    Ok(retain_checked(&module, function, target.into()))
 }
 
 /// The instance `identity` of a glue operation ([`hirsel_core_front::is_glue`]).
@@ -111,11 +111,11 @@ pub fn materialize_glue(
     target: impl Into<Target>,
 ) -> Result<Materialized, String> {
     let (module, function) = hirsel_core_front::materialize_glue(identity, arguments)?;
-    Ok(retained(&module, function, target.into()))
+    Ok(retain_checked(&module, function, target.into()))
 }
 
 /// The retained code of `function` for `target` (PROG-10).
-fn retained(module: &Module, function: FuncId, target: Target) -> Materialized {
+pub fn retain_checked(module: &Module, function: FuncId, target: Target) -> Materialized {
     let module = hirsel_core_ir::select_target(module, target);
     let selected_target = matches!(module, std::borrow::Cow::Owned(_));
     let (code, module) = hirsel_core_ir::normal::retain(&module, function);

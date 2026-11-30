@@ -41,6 +41,11 @@ fn fenced(mut _tx: store.Tx, _h: Handles, _a: runner.triggers.Attempt, take x: u
     Ok(x)
 }
 
+fn admit_feed(_tx: store.Tx, _handles: Handles, _caller: runner.Caller, take topic: u64) -> Result[
+    runner.Access[u64], Capacity] {
+    Ok(Allow(runner.Answer(value: topic + 100u64, covers: runner.covers())))
+}
+
 fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
     let large = match (bound bytes 1048576u64 {
         ()
@@ -87,6 +92,8 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
     if !large {
         runner.compute(mut r, code.describe(compute), n, s)?
     }
+    runner.event(mut r, runner.feed(code.describe(admit_feed), std.codec.of_u64()), runner.slots(),
+        n, s)?
     let duplicate = bound bytes 8388608u64 {
         ()
     }
@@ -110,10 +117,21 @@ fn serve(_a: Args, c: Clock, random: Random) -> Result[(), Exit] waits {
 }
 
 pub fn main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    runner.launch_server(args, clock, code.describe(place), code.describe(schema), scoped fn() ->
-        Result[(), Exit] waits {
-        serve(args, clock, random)
-    })
+    let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    let start = code.callable(factory)
+    start(args, clock, random)
+}
+
+pub fn dispatch_main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
+    let Some(factory) = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(
+        schema), code.describe(serve))? else {
+        return Ok(())
+    }
+    let start = code.callable(factory)
+    start(args, clock, random)
 }
 
 fn dispatch_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
@@ -273,8 +291,11 @@ pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Han
         result.unwrap(code.dispatch(slot, binding, operands))
     }))
     match queried {
-        Covered(seen) if list.len(seen.covers) == 1u64 => result.unwrap(std.codec.decode(
-            std.codec.of_u64(), seen.value)),
+        Covered(seen) if list.len(seen.covers) == (if input == 9u64 {
+            0u64
+        } else {
+            1u64
+        }) => result.unwrap(std.codec.decode(std.codec.of_u64(), seen.value)),
         Faulted(Failed(Raised(_)), _) => 0u64,
         _ => fail("packed query did not project its slot"),
     }

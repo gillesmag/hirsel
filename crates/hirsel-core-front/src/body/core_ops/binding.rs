@@ -611,3 +611,51 @@ pub(in crate::body) fn simd_call(row: Option<u16>) -> Option<SimdCall> {
         _ => None,
     }
 }
+
+impl Cx<'_, '_, '_> {
+    pub(in crate::body) fn core_operation(
+        &mut self,
+        f: usize,
+        types: &[TyId],
+        vals: &[Option<ValueId>],
+        result: TyId,
+        n: NodeId,
+    ) -> Option<Option<ValueId>> {
+        if !self.check_placement_reference(f, vals, n) {
+            return Some(None);
+        }
+        let binding = self.p.core_operations[f]?;
+        if (u16::MAX - 5..=u16::MAX - 3).contains(&binding) {
+            return self.startup_handle(binding, result, n);
+        }
+        if binding == u16::MAX - 2 {
+            return Some(
+                self.runtime_row(RtOp::DescribeEmit, &[Arg::Value(vals[0]?)], n)
+                    .map(|v| v[0]),
+            );
+        }
+        if binding == u16::MAX - 1 {
+            let view = self.runtime_type(result, n)?;
+            let output = self.new_slot(PlaceTy::Declared(view), n);
+            self.runtime_row(RtOp::LaunchTarget { view }, &[Arg::Address(output)], n)?;
+            return Some(Some(self.pointer(output, n)));
+        }
+        if binding == u16::MAX {
+            return Some(
+                self.runtime_row(
+                    RtOp::LaunchWord,
+                    &[Arg::Value(vals[0]?), Arg::Value(vals[1]?)],
+                    n,
+                )
+                .map(|v| v[0]),
+            );
+        }
+        let entry = &OPERATIONS[binding as usize];
+        match entry.lane {
+            Lane::Charge(price) => Some(self.charge_value(price, vals, result, n)),
+            Lane::Runtime(kernel) => Some(self.runtime_kernel(kernel, f, types, vals, result, n)),
+            Lane::PendingCode => self.pending_code(entry, f, types, vals, result, n),
+            _ => None,
+        }
+    }
+}

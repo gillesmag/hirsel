@@ -177,24 +177,6 @@ pub fn write_export_selection(
     out.write_all(b"\n")
 }
 
-/// Write the private serving roots and their checked schema to the compiler worker.
-pub fn write_place_selection(
-    mut out: impl Write,
-    registration: &ExportSelection,
-    factory: &ExportSelection,
-    schema: &ExportSelection,
-) -> std::io::Result<()> {
-    serde_json::to_writer(
-        &mut out,
-        &hirsel_core_ids::module_build::PlaceSelection {
-            registration: registration.clone(),
-            factory: factory.clone(),
-            schema: schema.clone(),
-        },
-    )?;
-    out.write_all(b"\n")
-}
-
 /// Measure the wire input using the same encoder that will write it to the worker.
 struct InputBudget(u64);
 
@@ -294,72 +276,11 @@ impl Service {
         request: &Request<'_>,
         exports: &[ExportSelection],
     ) -> Result<Built, Refusal> {
-        self.compile_selected(request, exports, None)
-    }
-
-    /// Assemble the private serving roots selected by the host.
-    pub fn compile_place(
-        &self,
-        request: &Request<'_>,
-        registration: hirsel_mod::Descriptor<'_>,
-        factory: hirsel_mod::Descriptor<'_>,
-        schema: hirsel_mod::Descriptor<'_>,
-    ) -> Result<Built, Refusal> {
-        let root = ExportSelection::from_descriptor(registration.identity)
-            .ok_or_else(|| Refusal::Rejected("invalid registration descriptor".into()))?;
-        let expected = schema
-            .schema_fingerprint()
-            .ok_or_else(|| Refusal::Rejected("Store schema has no code revision".into()))?;
-        let schema = ExportSelection::from_descriptor(schema.identity)
-            .ok_or_else(|| Refusal::Rejected("invalid Store schema descriptor".into()))?;
-        let server = ExportSelection::from_descriptor(factory.identity)
-            .ok_or_else(|| Refusal::Rejected("invalid serving factory descriptor".into()))?;
-        let built = self.compile_selected(request, &[root, server], Some(&schema))?;
-        let module =
-            Module::parse(&built.bytes).map_err(|error| Refusal::Internal(format!("{error:?}")))?;
-        if module
-            .registration()
-            .map_err(|error| Refusal::Internal(format!("{error:?}")))?
-            != Some(registration)
-        {
-            return Err(Refusal::Rejected(
-                "assembly selected a different registration revision".into(),
-            ));
-        }
-        let assembled = module
-            .serving_factory()
-            .map_err(|error| Refusal::Internal(format!("{error:?}")))?;
-        if assembled != Some(factory) {
-            return Err(Refusal::Rejected(
-                "serving factory revision differs from the assembled image".into(),
-            ));
-        }
-        let table = module
-            .binding_table()
-            .map_err(|error| Refusal::Internal(format!("{error:?}")))?;
-        if table.and_then(|t| t.schema) != Some(expected) {
-            return Err(Refusal::Rejected(
-                "Store schema revision differs from the assembled image".into(),
-            ));
-        }
-        Ok(built)
-    }
-
-    fn compile_selected(
-        &self,
-        request: &Request<'_>,
-        exports: &[ExportSelection],
-        schema: Option<&ExportSelection>,
-    ) -> Result<Built, Refusal> {
         let write_selections = |out: &mut dyn Write| -> std::io::Result<()> {
-            if let Some(schema) = schema {
-                write_place_selection(out, &exports[0], &exports[1], schema)
-            } else {
-                for export in exports {
-                    write_export_selection(&mut *out, export)?;
-                }
-                Ok(())
+            for export in exports {
+                write_export_selection(&mut *out, export)?;
             }
+            Ok(())
         };
         let mut input = InputBudget(self.caps.input_bytes);
         for (name, bytes) in request.files {

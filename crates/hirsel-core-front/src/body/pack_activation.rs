@@ -116,17 +116,10 @@ impl Emitter {
         c.generated = true;
         c.entry = false;
         let n = c.header;
-        let result_ty = subst(&mut c.t, p.fns[helper].result, &args);
-        let output = c.e.type_row(p, &mut c.t, result_ty)?;
-        let sig = Signature::new(
-            vec![Param::Value(Ty::Scalar(Scalar::U64))],
-            vec![],
-            Some(output),
-        );
-        let mut path = fd.path.clone();
-        path.0.name.push_str("$pack_place_bind");
-        let row = c.e.function(&path, sig);
-        c.e.module.functions[row.index()].pack_export = true;
+        let (raw, row, result_ty, output) = c.activation_declaration(item, types, &args, helper)?;
+        let path = c.e.module.instances[c.e.module.functions[row.index()].instance.index()]
+            .definition
+            .clone();
         c.func = Some(row);
         let mut generated = fd.clone();
         generated.path = path;
@@ -138,7 +131,6 @@ impl Emitter {
         let first = c.new_block(&[Ty::Ptr, Ty::Scalar(Scalar::U64)]);
         c.start(first);
         let incoming = c.block_params(first);
-        let (raw, _) = c.instance_row(item, types, n).ok()?;
         let callable = c.item_descriptor_adapter(raw, item, types, callable_ty, n, false)?;
         let identity = c.code_identity_recipe(item, raw, types)?.render(&[])?;
         let data = c.e.static_bytes(&identity);
@@ -182,5 +174,97 @@ impl Emitter {
             waits: false,
         };
         Some((meta, PackActivation { activator, output }))
+    }
+}
+
+impl Cx<'_, '_, '_> {
+    fn activation_declaration(
+        &mut self,
+        item: usize,
+        types: &[TyId],
+        registry: &[TyId; 2],
+        helper: usize,
+    ) -> Option<(FuncId, FuncId, TyId, TypeId)> {
+        let result = subst(&mut self.t, self.p.fns[helper].result, registry);
+        let output = self.e.type_row(self.p, &mut self.t, result)?;
+        let (raw, _) = self.instance_row(item, types, self.header).ok()?;
+        let mut key =
+            self.e.module.instances[self.e.module.functions[raw.index()].instance.index()].clone();
+        key.definition.0.name.push_str("$pack_place_bind");
+        let sig = Signature::new(
+            vec![Param::Value(Ty::Scalar(Scalar::U64))],
+            vec![],
+            Some(output),
+        );
+        let row = self.e.add_function(key, sig);
+        self.e.module.functions[row.index()].pack_export = true;
+        Some((raw, row, result, output))
+    }
+
+    pub(in crate::body) fn check_placement_reference(
+        &mut self,
+        f: usize,
+        vals: &[Option<ValueId>],
+        n: NodeId,
+    ) -> bool {
+        let path = &self.p.fns[f].path.0;
+        if path.name != "launch_factory"
+            || path.modules != ["runner"]
+            || !path
+                .package
+                .is_toolchain_runner(self.p.index.supplied_by_toolchain(&path.package))
+        {
+            return true;
+        }
+        if self.reference_placement(vals, n).is_some() {
+            return true;
+        }
+        self.refuse(
+            "PACK-17",
+            n,
+            "Serve requires a named checked Place registration and factory",
+        );
+        false
+    }
+
+    fn selected_item(&mut self, value: ValueId) -> Option<(usize, Vec<TyId>)> {
+        let (_, name, _) = *self.static_fns.get(&value)?;
+        let selected = hirsel_core_ids::module_build::ExportSelection::from_descriptor(
+            self.e.module.statics[name.index()].literal_bytes()?,
+        )?;
+        let item = self.p.function_id(&selected.definition)?;
+        Some((item, self.e.pack_selection(self.p, item, &selected)?))
+    }
+
+    /// The two references pin the private entry bodies through ordinary PROG-10
+    /// slots. Neither registration nor serving runs during describe.
+    fn reference_placement(&mut self, vals: &[Option<ValueId>], n: NodeId) -> Option<()> {
+        let [_, Some(registration), _, Some(factory)] = vals else {
+            return None;
+        };
+        let (item, types) = self.selected_item(*registration)?;
+        let callable = subst(&mut self.t, self.p.fns[item].callable, &types);
+        let registry = registration_types(self.p, &self.t, callable)?;
+        let helper = self
+            .p
+            .function_id(&DefPath::from_full("runner@1/runner/bound_place")?)?;
+        let (_, activation, _, _) = self.activation_declaration(item, &types, &registry, helper)?;
+
+        let (item, types) = self.selected_item(*factory)?;
+        let callable = subst(&mut self.t, self.p.fns[item].callable, &types);
+        let (sig, _, _) = self
+            .e
+            .pack_export_signature(self.p, &mut self.t, callable)?;
+        let (raw, _) = self.instance_row(item, &types, n).ok()?;
+        let mut key =
+            self.e.module.instances[self.e.module.functions[raw.index()].instance.index()].clone();
+        key.definition.0.name.push_str("$pack_export");
+        let server = self.e.add_function(key, sig);
+        self.e.module.functions[server.index()].pack_export = true;
+        for function in [activation, server] {
+            let result = self.value(Ty::Ptr);
+            self.inst(Inst::FunctionRef { result, function }, n);
+        }
+        Some(())
     }
 }

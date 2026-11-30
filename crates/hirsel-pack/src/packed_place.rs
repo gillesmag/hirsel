@@ -8,7 +8,7 @@ use crate::{
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_core_rt::run_stop::{ContainedWorker, DormantExecution, Execution};
-use hirsel_mod::{BindingCandidate, Descriptor, RegistrationKind};
+use hirsel_mod::{BindingCandidate, Module, RegistrationKind, ServingRecipe};
 use std::sync::{Arc, Mutex, Weak};
 
 /// A checked registration root and its private candidates, shared by every
@@ -21,14 +21,34 @@ pub struct PackedImage {
 impl PackedImage {
     pub fn open(
         installer: &hirsel_code::ServingInstaller,
+        recipe: &ServingRecipe,
         bytes: &[u8],
         assembly_digest: hirsel_core_ids::ContentHash,
     ) -> Result<Self, Refusal> {
-        let installed = installer.install(bytes, assembly_digest)?;
-        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
-        if bindings.schema.is_none() {
+        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        if module.header.coreir != recipe.root {
+            return Err(Refusal::Mismatch("release recipe"));
+        }
+        if module.registration().map_err(Refusal::Malformed)?
+            != Some(recipe.registration.descriptor())
+        {
+            return Err(Refusal::Mismatch("registration"));
+        }
+        if module.serving_factory().map_err(Refusal::Malformed)?
+            != Some(recipe.factory.descriptor())
+        {
+            return Err(Refusal::Mismatch("serving factory"));
+        }
+        if module
+            .binding_table()
+            .map_err(Refusal::Malformed)?
+            .and_then(|table| table.schema)
+            != Some(recipe.schema)
+        {
             return Err(Refusal::Mismatch("Store schema"));
         }
+        let installed = installer.install(bytes, assembly_digest)?;
+        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
         Ok(Self {
             bindings: Arc::new(bindings),
             routes: Mutex::default(),
@@ -170,13 +190,9 @@ impl PackedSlot {
         worker: &mut ContainedWorker,
         expected: u64,
         image: &PackedImage,
-        schema: Descriptor<'_>,
         root_limit: u64,
         n_place: u64,
     ) -> Result<PackedPlace, PackedError> {
-        if schema.schema_fingerprint() != image.bindings.schema {
-            return Err(PackedError::Entry(Refusal::Mismatch("Store schema")));
-        }
         if !self.slot.accepts(&image.bindings) {
             return Err(PackedError::Slot(hirsel_code::Stop::WrongPool));
         }

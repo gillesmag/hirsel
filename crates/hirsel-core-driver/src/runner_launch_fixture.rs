@@ -4,6 +4,20 @@ pub(super) fn runner_launch_fixture(
     directory: &Path,
     runner_override: Option<&Path>,
 ) -> Arc<CheckProduct> {
+    let request = runner_request(directory, runner_override);
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    product
+}
+
+fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut request =
         CheckRequest::libraries(&root.join("core"), &directory.join("store")).unwrap();
@@ -56,16 +70,7 @@ pub(super) fn runner_launch_fixture(
         signatures: false,
     });
     request.inputs.packages.push(runner);
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request, &mut Meter::new(false))
-        .unwrap();
-    assert!(
-        product.accepted(),
-        "{:?} {:?}",
-        product.diagnostics,
-        product.incomplete
-    );
-    product
+    request
 }
 
 pub(super) fn run_runner_launch(
@@ -138,4 +143,176 @@ fn runner_describe_capture_matches_reply_schema() {
     assert_eq!(compute.result_fp, U64_FP);
     assert_eq!(transact.result, [3, 0, 0, 0, 0, 17, 6, 1]); // Result[u64, bool].
     assert_eq!(transact.result_fp, 0xebc2239a2dc21ea8);
+}
+
+#[test]
+fn admission_derives_serving_placement_from_the_checked_root() {
+    use crate::code_admission::{NativeSemantics, admit_local, limits::control_limits};
+    use crate::code_store::{CodeStore, ObjectKind};
+    use hirsel_core_ir::release_recipe::{Role, Serve};
+
+    let work = tempfile::tempdir().unwrap();
+    let directory = work.path();
+    let code = CodeStore::new(directory.join("objects"));
+    let mut options = crate::test_fixtures::native_options(
+        hirsel_compiler_id::IDENTITY,
+        Backend::Cranelift,
+        directory,
+    );
+    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    let recipe = |request: CheckRequest, size| -> Result<_, String> {
+        let entry = request.entry.clone().unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .map_err(|error| error.to_string())?;
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let reached = product
+            .reachable_recipe(&entry, &options)
+            .map_err(|e| e.to_string())?;
+        Ok(product
+            .publish_release(&entry, &reached, &options, &code, size)
+            .map_err(|e| e.to_string())?
+            .recipe()
+            .clone())
+    };
+    let publish = |name, source: &str, size| {
+        let path = directory.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("main.hirsel"), source).unwrap();
+        let mut request = runner_request(directory, None);
+        std::fs::write(path.join("hirsel.hcfg"), format!(
+            r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#
+        )).unwrap();
+        let mut app = hirsel_pkg::package_resolve::open_directory(&path, || Ok(None))
+            .unwrap()
+            .package;
+        app.dependencies
+            .extend(["std", "runner", "store"].map(package));
+        let entry = DefPath::from_full(&format!("fixture.test/{name}@1/main/main")).unwrap();
+        request.entry = Some(entry.clone());
+        request.inputs.packages.push(app);
+        recipe(request, size)
+    };
+    let plain = publish(
+        "plain",
+        include_str!("../../../core/programs/m2b/static_mut/generic.hirsel"),
+        0,
+    )
+    .unwrap();
+    let place_source = r#"
+fn registration(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    Ok(())
+}
+fn schema(mut d: store.Declare) -> Result[(), store.Error] { Ok(()) }
+fn serve(_c: Clock) -> Result[(), Exit] { Ok(()) }
+pub fn main(c: Clock) -> Result[(), Exit] {
+    let Some(factory) = runner.launch_factory(c, code.describe(registration), code.describe(schema),
+        code.describe(serve))? else { return Ok(()) }
+    let start = code.callable(factory)
+    start(c)
+}
+"#;
+    let place = publish("placed", place_source, 65536).unwrap();
+    let nested_source = place_source.replace("pub fn main(", "fn start_place(")
+        + "pub fn main(c: Clock) -> Result[(), Exit] { start_place(c) }";
+    let refusal = publish("nested", &nested_source, 65536).unwrap_err();
+    assert!(refusal.contains("use Place(binding)"), "{refusal}");
+    assert_eq!(plain.exports[0].role, Role::Serve(Serve::Program));
+    let Role::Serve(Serve::Place(binding)) = &place.exports[0].role else {
+        panic!("the checked Place was published as Program")
+    };
+    let invalid = place_source
+        .replace("fn serve(_c: Clock)", "fn serve(_c: u64)")
+        .replace("start(c)", "start(42u64)");
+    let refusal = publish("invalid", &invalid, 65536).unwrap_err();
+    assert!(
+        refusal.contains("do not form a typed placement"),
+        "{refusal}"
+    );
+    let mut wrong_activation = binding.clone();
+    wrong_activation.activation.address = binding.factory.address;
+    let mut wrong = binding.clone();
+    std::mem::swap(&mut wrong.schema, &mut wrong.factory);
+    let cases = [
+        (&plain, plain.exports[0].role.clone(), None),
+        (&place, place.exports[0].role.clone(), None),
+        (
+            &place,
+            Role::Serve(Serve::Place(wrong_activation)),
+            Some("Binding(Place identities differ from Serve root)"),
+        ),
+        (
+            &plain,
+            place.exports[0].role.clone(),
+            Some("Binding(Program root carries a placement)"),
+        ),
+        (
+            &place,
+            Role::Serve(Serve::Program),
+            Some("Binding(Place root recorded as Program)"),
+        ),
+        (
+            &place,
+            Role::Serve(Serve::Place(wrong)),
+            Some("Binding(Place identities differ from Serve root)"),
+        ),
+    ];
+    let mut results = Vec::new();
+    for (recipe, role, expected) in cases {
+        let mut recipe = recipe.clone();
+        recipe.exports[0].role = role;
+        let root = code.put(ObjectKind::Recipe, &recipe.encode()).unwrap().hash;
+        let error = admit_local(&code, root, &control_limits(), &NativeSemantics)
+            .err()
+            .map(|e| e.to_string());
+        results.push((error, expected.map(str::to_owned)));
+    }
+    assert!(
+        results.iter().all(|(got, expected)| got == expected),
+        "{results:?}"
+    );
+
+    let crash = recipe(crash_request(directory), 524288).unwrap();
+    let root = code.put(ObjectKind::Recipe, &crash.encode()).unwrap().hash;
+    let verified = admit_local(&code, root, &control_limits(), &NativeSemantics).unwrap();
+    assert_eq!(
+        verified.recipe().serve().unwrap().role,
+        Role::Serve(Serve::Program)
+    );
+}
+
+// Stage the crash program and its path dependencies with their real manifests.
+// The outer repository workspace also includes packages unrelated to this law.
+fn crash_request(directory: &Path) -> CheckRequest {
+    use hirsel_pkg::package_manifest::Manifest;
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    let staged = directory.join("programs");
+    std::fs::create_dir(&staged).unwrap();
+    let packages = ["store", "runner", "jwtbind", "platform", "store-crash"];
+    std::fs::write(
+        staged.join("hirsel.hcfg"),
+        format!("pkg_v1.Workspace(members: {packages:?})"),
+    )
+    .unwrap();
+    for name in packages {
+        let original = core.join("programs").join(name);
+        let target = staged.join(name);
+        std::fs::create_dir(&target).unwrap();
+        let manifest = original.join("hirsel.hcfg");
+        let raw = std::fs::read(&manifest).unwrap();
+        let package = Manifest::parse(&raw, &manifest).unwrap().package.unwrap();
+        std::fs::write(target.join("hirsel.hcfg"), raw).unwrap();
+        for file in package.sources.keys().chain(package.test_sources.keys()) {
+            let destination = target.join(file);
+            std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            std::fs::copy(original.join(file), destination).unwrap();
+        }
+    }
+    let mut app = hirsel_pkg::package_resolve::open_directory(
+        &staged.join("store-crash"),
+        crate::installation::installed_packages,
+    )
+    .unwrap();
+    app.trust_library_root(directory);
+    CheckRequest::from_app(app, Some(&core), &directory.join("store")).unwrap()
 }

@@ -45,6 +45,7 @@ impl Fixture {
                     identity(entry),
                     ContentHash::default(),
                     ContentHash::default(),
+                    hirsel_core_ir::release_recipe::Serve::Program,
                 )],
                 groups: vec![],
                 bodies: vec![],

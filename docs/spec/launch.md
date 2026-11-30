@@ -391,9 +391,6 @@ version and these parts:
 - the **toolchain packages**: each package of the closure the installed toolchain supplied
   (above), as its name and version, in strictly ascending order; the recipe link sets the
   `place` bit from this part alone;
-- the packed Place binding, when present: the closed registration and Store schema
-  descriptors of the Serve export. Each descriptor carries its PROG-9 identity and
-  transitive code revision. The binding confers no invocation authority;
 - the launch inputs: the backend (Cranelift or LLVM release), the target, the root limit,
   `n_place`, and the **grant bindings**.
 
@@ -458,8 +455,12 @@ nothing is assembled or launched from them.
 Its root is `R = H("hirsel.release-recipe.v8", recipe)`. The header is `HIRRECIP`, a zero
 byte, the 16-bit little-endian version 8 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
-length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the member's
-PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve records the
+length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the role data, the
+member's PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve
+has a one-byte variant tag. Program (0) has no payload. Place (1) carries the closed
+registration, Store schema, named serving factory and activation, in that order. Each is
+its CoreIR identity followed by its 32-byte PROG-10 member address. The address fixes its
+transitive revision through `code_revision(address)`. Replay and Publish have no role data. Serve records the
 member's closed CoreIR ABI signature digest. A Replay or Publish row records
 `H("hirsel.release-export-signature.v1", abi_digest, adapter_digest)` with two framed parts.
 The member's annex supplies `adapter_digest`, the closed source and ABI digest
@@ -480,6 +481,20 @@ A Publish export's compiler-generated PACK-15 adapter is a separate member in th
 closure. Its identity appends `$pack_export` to the exported member's name. Admission
 includes the adapter in the Publish closure and verifies its call binds the declared member.
 The adapter is never itself an export row.
+
+Publication derives a Place's binding from its Serve root and checks that the registration
+and schema use the same Store handle type and that the serving factory takes the entry's
+grants and returns its result. The checked activation and its binding adapters are ordinary
+body, annex and group objects in the recipe inventory. Exact-closure admission roots them
+under Serve, verifies the identities derived from the Serve code and walks their dependencies.
+Admission refuses a Program root recorded with a placement, a Place root recorded as Program,
+and a Place binding whose identities or addresses differ from the checked members.
+A Program may start Places internally with Runner's operate or place_head_selected.
+If its Serve closure reaches a named serving factory, admission requires a
+`Place(binding)` root. Each registered dispatch slot has one of the five PACK-15 adapter kinds. The emitting
+and participating writer hooks move to the writer task with their captures. Admission
+checks the five kinds in the registration table.
+Native assembly and evaluator installation consume this projection of the verified release.
 
 The host checks both version fields on admission and when restoring an assembly record.
 It refuses an unsupported version as `Unsupported`. If a version check fails during

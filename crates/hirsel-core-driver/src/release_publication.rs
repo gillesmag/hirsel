@@ -38,6 +38,10 @@ use binding::{Bindings, bind_module, source_bindings};
 mod unit;
 pub(super) use unit::prepare_std_unit;
 use unit::{instance_builtins, prepare_unit};
+#[path = "place_image.rs"]
+mod place_image;
+#[path = "release_placement.rs"]
+mod placement;
 #[derive(Debug, Serialize)]
 pub struct AssemblyRecord {
     pub identity: ContentHash,
@@ -238,7 +242,7 @@ impl CheckProduct {
             mut units,
             mut memos,
             groups,
-            addresses,
+            mut addresses,
         } = self.release_units(
             &entry,
             reached,
@@ -278,13 +282,20 @@ impl CheckProduct {
         store_values(
             store,
             &mut values,
-            reached,
+            &reached.materialized,
             units.keys().chain(memos.keys()),
         )?;
+        let serve = if let Some(selection) = &self.serving_selection {
+            let binding = self.placement_binding(selection, &addresses)?;
+            wire::Serve::Place(Box::new(binding))
+        } else {
+            wire::Serve::Program
+        };
         let mut exports = vec![Export::serve(
             entry.clone(),
             addresses[&entry],
             reached.materialized.get(&entry).signatures.own,
+            serve,
         )];
         self.walk_program_exports(
             &entry.definition,
@@ -308,7 +319,7 @@ impl CheckProduct {
                 )?;
                 exports.push(Export {
                     name: name.into(),
-                    role,
+                    role: role.clone(),
                     address: released.addresses[&identity],
                     signature: Export::signature(
                         reached.materialized.get(&identity).signatures.own,
@@ -317,13 +328,13 @@ impl CheckProduct {
                     identity: identity.clone(),
                 });
                 if role == Role::Publish {
-                    let (group, body) = publish_adapter(
+                    let (group, adapter) = publish_adapter(
                         &self.pack_exports[&crate::ExportSelection::plain(declared.path.clone())],
                         store,
                         &released.addresses,
                     )?;
                     groups.insert(group.hash, group);
-                    bodies.insert(body.body.hash, body);
+                    bodies.insert(adapter.code.body.hash, adapter.code);
                 }
                 toolchain.extend(
                     released
@@ -335,7 +346,12 @@ impl CheckProduct {
                 );
                 groups.extend(released.groups.into_iter().map(|row| (row.hash, row)));
                 foreign_functions.extend(reached.materialized.foreign.iter().cloned());
-                store_values(store, &mut values, reached, released.units.keys())?;
+                store_values(
+                    store,
+                    &mut values,
+                    &reached.materialized,
+                    released.units.keys(),
+                )?;
                 for unit in released.units.values() {
                     bodies.entry(unit.code.body.hash).or_insert(unit.code);
                 }
@@ -403,11 +419,35 @@ impl CheckProduct {
         defer_modules: bool,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
     ) -> Result<Released, NativeStop> {
+        self.release_instance_units(
+            std::slice::from_ref(entry),
+            reached.require()?,
+            &reached.materialized,
+            store,
+            root_annex,
+            index,
+            defer_modules,
+            coverage,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn release_instance_units(
+        &self,
+        roots: &[Identity],
+        instances: &[Identity],
+        materialized: &crate::instances::InstanceSet,
+        store: &CodeStore,
+        root_annex: Option<RootAnnex<'_>>,
+        index: Option<&Memos>,
+        defer_modules: bool,
+        coverage: Option<&hirsel_core_ir::coverage::Scope>,
+    ) -> Result<Released, NativeStop> {
         let _phase = crate::meter::trace::span("release units");
-        let instances = reached.require()?;
+        let entry = &roots[0];
         let anchored = instances
             .iter()
-            .map(|i| reached.materialized.get(i).anchored_items())
+            .map(|i| materialized.get(i).anchored_items())
             .collect::<io::Result<Vec<_>>>()?;
         let items = anchored.iter().flatten().cloned().collect::<Vec<_>>();
         let map = self.native_sources(&items)?;
@@ -417,9 +457,14 @@ impl CheckProduct {
         let mut units = BTreeMap::new();
         let mut memos = BTreeMap::new();
         for (identity, anchored) in instances.iter().zip(&anchored) {
-            let instance = reached.materialized.get(identity);
+            let instance = materialized.get(identity);
+            let factory = self
+                .serving_selection
+                .as_ref()
+                .filter(|place| identity.definition == place.factory.definition)
+                .map(|place| &self.export_declarations[&place.factory.definition]);
             let memo = match (index, &files) {
-                (Some(index), Some(files)) if identity != entry => {
+                (Some(index), Some(files)) if identity != entry && factory.is_none() => {
                     let key = memo_key(identity, instance, anchored, &map, files)?;
                     if let Some(memo) = index.read.units.get(&key)
                         && store.contains(ObjectKind::Body, memo.code().body)?
@@ -455,6 +500,9 @@ impl CheckProduct {
                 let (annex, module) = instance.prepare_assembly(&sources)?;
                 (annex, UnitModule::Decoded(Box::new(module)))
             };
+            if let Some(declaration) = factory {
+                annex.3 = Some(declaration.clone());
+            }
             if identity == entry {
                 match &root_annex {
                     Some(RootAnnex::Serve(parameters, error)) => {
@@ -489,10 +537,10 @@ impl CheckProduct {
             let mut remembered = remembered.lock().unwrap();
             if !remembered
                 .as_mut()
-                .is_some_and(|groups| groups.update(instances, &reached.materialized))
+                .is_some_and(|groups| groups.update(instances, materialized))
             {
                 *remembered = Some(
-                    super::recipe_groups::Groups::new(entry, instances, &reached.materialized)
+                    super::recipe_groups::Groups::new(entry, instances, materialized)
                         .ok_or_else(invalid)?,
                 );
             }
@@ -504,13 +552,12 @@ impl CheckProduct {
             (groups, plan.addresses())
         } else {
             let mut pending = Vec::new();
-            let addresses = reached
-                .materialized
+            let addresses = materialized
                 .groups(
                     instances,
                     None,
-                    [entry.clone()],
-                    &reached.materialized.foreign_addresses,
+                    roots.iter().cloned(),
+                    &materialized.foreign_addresses,
                     |hash, bytes| pending.push((hash, bytes)),
                 )
                 .ok_or_else(invalid)?;
@@ -536,16 +583,11 @@ fn publish_adapter(
     export: &crate::PackExportDecl,
     store: &CodeStore,
     addresses: &BTreeMap<Identity, ContentHash>,
-) -> Result<(ObjectRef, BodyRef), NativeStop> {
+) -> Result<(ObjectRef, Unit), NativeStop> {
     let module = &export.module;
-    let root = module
-        .functions
-        .iter()
-        .position(|function| function.pack_export)
-        .expect("a checked PackExportDecl has an adapter");
+    let root = export.adapter;
     let sources = SourceMap::default();
-    let (body, annex) =
-        normal::encode_with_annex(module, FuncId(root as u32), &sources.positions());
+    let (body, annex) = normal::encode_with_annex(module, root, &sources.positions());
     let code = BodyRef {
         body: store.put(ObjectKind::Body, &body.bytes)?,
         annex: store.put(ObjectKind::Annex, &annex.encode())?,
@@ -563,27 +605,43 @@ fn publish_adapter(
                 .copied()
                 .map(Binding::External)
                 .ok_or_else(|| {
-                    NativeStop::Entry(format!("Publish adapter missing {}", identity.definition))
+                    NativeStop::Entry(format!("checked adapter missing {}", identity.definition))
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let builtins = slots
+        .iter()
+        .filter_map(|binding| match binding {
+            Binding::Builtin(number) => Some(*number),
+            _ => None,
+        })
+        .collect();
     let group = Group {
         members: vec![Member {
             body: code.body.hash,
             slots,
         }],
     };
-    Ok((store.put(ObjectKind::Group, &group.encode())?, code))
+    let unit = Unit {
+        code,
+        module: UnitModule::Encoded(body.bytes.into(), None),
+        values: None,
+        annex,
+        builtins,
+        memo: None,
+        coverage: None,
+    };
+    Ok((store.put(ObjectKind::Group, &group.encode())?, unit))
 }
 
 fn store_values<'a>(
     store: &CodeStore,
     values: &mut BTreeMap<ContentHash, ObjectRef>,
-    reached: &Reachable<'_>,
+    materialized: &crate::instances::InstanceSet,
     identities: impl Iterator<Item = &'a Identity>,
 ) -> io::Result<()> {
     for identity in identities {
-        let instance = reached.materialized.get(identity);
+        let instance = materialized.get(identity);
         let bound = instance.values.as_deref().unwrap_or_default();
         for ((_, value), &hash) in bound.iter().zip(&instance.signatures.values) {
             if let std::collections::btree_map::Entry::Vacant(row) = values.entry(hash) {

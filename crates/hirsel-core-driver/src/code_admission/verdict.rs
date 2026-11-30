@@ -1,7 +1,7 @@
 //! Only the launcher that verified these objects can supply their decoded facts.
 use super::*;
 use hirsel_core_ir::address::Binding;
-use hirsel_core_ir::release_recipe::{BodyRef, Role};
+use hirsel_core_ir::release_recipe::BodyRef;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -20,12 +20,24 @@ pub(crate) struct ExportClosure<M> {
 }
 
 impl VerifiedRelease {
+    pub fn root(&self) -> ContentHash {
+        self.root
+    }
+
+    pub fn recipe_bytes(&self) -> &[u8] {
+        &self.recipe_bytes
+    }
+
+    pub fn recipe(&self) -> &Recipe {
+        &self.recipe
+    }
+
     pub(crate) fn serving(&mut self) -> ExportClosure<()> {
         let main = self
             .recipe
             .exports
             .iter()
-            .position(|e| e.role == Role::Serve)
+            .position(|e| e.is_serve())
             .expect("verified Serve");
         self.project(main, |_| ())
     }
@@ -33,6 +45,33 @@ impl VerifiedRelease {
     pub(crate) fn project<M>(
         &mut self,
         export: usize,
+        module: impl FnMut(DecodedBody) -> M,
+    ) -> ExportClosure<M> {
+        let groups = std::mem::take(&mut self.export_groups[export]);
+        self.project_groups(groups, module)
+    }
+
+    pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {
+        let id = &self.recipe.serve().expect("admitted Serve").identity;
+        let body = self
+            .bodies
+            .iter()
+            .find(|b| &b.identity == id)
+            .expect("admitted Serve body");
+        (&body.decoded, &body.annex)
+    }
+
+    pub(crate) fn place_image<M>(
+        &mut self,
+        module: impl FnMut(DecodedBody) -> M,
+    ) -> Option<ExportClosure<M>> {
+        let groups = self.place_groups.take()?;
+        Some(self.project_groups(groups, module))
+    }
+
+    fn project_groups<M>(
+        &mut self,
+        groups: Vec<usize>,
         mut module: impl FnMut(DecodedBody) -> M,
     ) -> ExportClosure<M> {
         let mut bodies: BTreeMap<_, _> = self
@@ -45,7 +84,7 @@ impl VerifiedRelease {
             .collect();
         let mut addresses = BTreeMap::new();
         let mut units = BTreeMap::new();
-        for &index in &self.export_groups[export] {
+        for index in groups {
             let group = &self.groups[index];
             for (i, member) in group.members.iter().enumerate() {
                 let (code, mut body) = bodies.remove(&member.body).expect("admitted member");

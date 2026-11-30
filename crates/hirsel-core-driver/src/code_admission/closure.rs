@@ -40,6 +40,13 @@ pub fn read_stored_recipe(
     Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
 }
 
+#[path = "placement.rs"]
+mod placement;
+#[path = "projection.rs"]
+mod projection;
+pub(super) use projection::CheckedGroups;
+use projection::export_groups;
+
 #[derive(Clone, Copy)]
 struct MemberIndex {
     group: usize,
@@ -160,29 +167,40 @@ pub(super) fn check_bindings(
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
     closure: &mut ExactClosure<ObjectKey>,
-) -> Result<Vec<Vec<usize>>, AdmissionError> {
+) -> Result<CheckedGroups, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
-    let GroupIndex { members, addresses } = index(recipe, groups, budget)?;
+    let index = index(recipe, groups, budget)?;
+    let GroupIndex { members, addresses } = &index;
     let mut main = None;
     let mut previous = None;
     charge_rows::<MemberIndex>(budget, recipe.exports.len())?;
     let mut roots = Vec::with_capacity(recipe.exports.len());
-    for export in &recipe.exports {
+    for (row, export) in recipe.exports.iter().enumerate() {
         budget.check()?;
         let conflict = || AdmissionError::Conflict(Box::new(export.identity.clone()));
         if previous.replace(export.name.as_str()) == Some(export.name.as_str())
-            || (export.name == "main") != (export.role == Role::Serve)
+            || (export.name == "main") != (export.is_serve())
         {
             return Err(conflict());
         }
         let member = *addresses.get(&export.address).ok_or_else(conflict)?;
-        if export.role == Role::Serve {
-            main = Some(member);
+        if export.is_serve() {
+            main = Some((row, member));
         }
         roots.push(member);
     }
-    let entry = main.ok_or(AdmissionError::Binding("missing Serve export named main"))?;
+    let (serve_row, entry) =
+        main.ok_or(AdmissionError::Binding("missing Serve export named main"))?;
+    let activation = placement::activation(
+        recipe,
+        &recipe.exports[serve_row],
+        entry,
+        groups,
+        &index,
+        bodies,
+        budget,
+    )?;
     let mut adapters = BTreeMap::new();
     if recipe
         .exports
@@ -442,7 +460,34 @@ pub(super) fn check_bindings(
     for body in bodies {
         check_engine_tags(body, recipe, backend, semantics, budget)?;
     }
-    export_groups(dispatch_roots, &out, retained)
+    let mut secondary = Vec::new();
+    if let Some((activation, factory)) = activation {
+        budget.reserve(&mut secondary, 1)?;
+        secondary.push((dispatch_roots.len(), factory.group));
+        budget.reserve(&mut dispatch_roots, 1)?;
+        dispatch_roots.push(activation);
+    }
+    let mut projections = export_groups(dispatch_roots, &secondary, &out, retained)?;
+    let place = activation.map(|_| projections.pop().expect("checked Place roots"));
+    if activation.is_none() {
+        for &group in &projections[serve_row] {
+            for member in &members[group] {
+                budget.check()?;
+                let body = &bodies[member.body.expect("walked serving member")];
+                let path = &body.identity.definition;
+                let trusted = recipe.toolchain.binary_search(&path.0.package).is_ok();
+                if crate::placement::runner_member(path, "launch_factory", trusted) {
+                    return Err(AdmissionError::Binding(
+                        "Program reaches a named serving factory; use Place(binding)",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(CheckedGroups {
+        exports: projections,
+        place,
+    })
 }
 
 fn check_adapter(
@@ -481,7 +526,7 @@ fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), Adm
     {
         return Err(AdmissionError::Binding("export differs from its member"));
     }
-    if export.role == Role::Serve {
+    if export.is_serve() {
         return if declaration.is_none() {
             Ok(())
         } else {
@@ -513,7 +558,7 @@ fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), Adm
                 && recipe.foreign_modules.is_empty()
         }
         Role::Publish => declaration.capability_kinds == 0,
-        Role::Serve => unreachable!(),
+        Role::Serve(_) => unreachable!(),
     };
     if !allowed || body.annex.1.is_some() {
         return Err(AdmissionError::Binding(
@@ -521,40 +566,6 @@ fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), Adm
         ));
     }
     Ok(())
-}
-
-fn export_groups(
-    roots: Vec<MemberIndex>,
-    out: &[Vec<usize>],
-    retained: &Debit<'_>,
-) -> Result<Vec<Vec<usize>>, AdmissionError> {
-    let budget = retained.scratch();
-    charge_rows::<usize>(&budget, out.len())?;
-    let mut marked = vec![usize::MAX; out.len()];
-    charge_rows::<Vec<usize>>(retained, roots.len())?;
-    let mut exports = Vec::with_capacity(roots.len());
-    for (row, root) in roots.into_iter().enumerate() {
-        let mut reached = Vec::new();
-        marked[root.group] = row;
-        retained.reserve(&mut reached, 1)?;
-        reached.push(root.group);
-        let mut cursor = 0;
-        while let Some(&group) = reached.get(cursor) {
-            budget.check()?;
-            for &child in &out[group] {
-                budget.check()?;
-                if marked[child] != row {
-                    marked[child] = row;
-                    retained.reserve(&mut reached, 1)?;
-                    reached.push(child);
-                }
-            }
-            cursor += 1;
-        }
-        reached.sort_unstable();
-        exports.push(reached);
-    }
-    Ok(exports)
 }
 
 fn index(

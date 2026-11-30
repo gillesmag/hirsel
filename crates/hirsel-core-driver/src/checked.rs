@@ -130,23 +130,13 @@ impl Driver {
         exports: &[crate::ExportSelection],
         meter: &mut Meter,
     ) -> io::Result<Arc<CheckProduct>> {
-        self.check_packed(request, exports, None, meter)
-    }
-
-    pub fn check_packed(
-        &mut self,
-        request: CheckRequest,
-        exports: &[crate::ExportSelection],
-        schema: Option<&crate::ExportSelection>,
-        meter: &mut Meter,
-    ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
             self.check_inner::<false>(
                 request,
                 meter,
                 None,
                 false,
-                (exports, schema),
+                exports,
                 None,
                 CheckReuse::Ordinary,
             )?
@@ -197,11 +187,11 @@ impl Driver {
     ) -> io::Result<Checked> {
         if meter.enabled() {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<true>(request, meter, record, false, (&[], None), None, reuse)
+                self.check_inner::<true>(request, meter, record, false, &[], None, reuse)
             })
         } else {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<false>(request, meter, record, false, (&[], None), None, reuse)
+                self.check_inner::<false>(request, meter, record, false, &[], None, reuse)
             })
         }
     }
@@ -212,7 +202,7 @@ impl Driver {
                 &mut Meter::new(false),
                 None,
                 true,
-                (&[], None),
+                &[],
                 None,
                 CheckReuse::Ordinary,
             )?
@@ -232,7 +222,7 @@ impl Driver {
                 &mut Meter::new(false),
                 None,
                 true,
-                (&[], None),
+                &[],
                 None,
                 CheckReuse::Editor(cache, editor),
             )?

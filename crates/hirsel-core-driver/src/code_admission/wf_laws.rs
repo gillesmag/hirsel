@@ -130,6 +130,7 @@ impl ReleaseFixture {
                 identity(entry_path),
                 Group::member_address(entry_group_ref.hash, 0),
                 entry_signature.unwrap(),
+                hirsel_core_ir::release_recipe::Serve::Program,
             )],
             groups,
             bodies: sorted_bodies,

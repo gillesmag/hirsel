@@ -6,6 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
+/// The two private roots of a packed serving image and their checked Store schema.
+#[derive(Clone, Debug)]
+pub(crate) struct PlaceSelection {
+    pub registration: ExportSelection,
+    pub factory: ExportSelection,
+    pub schema: ExportSelection,
+}
+
 pub(crate) use hirsel_core_resolve::{ProgramExport, ProgramExportRole};
 
 pub(crate) fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
@@ -25,24 +33,31 @@ pub struct PackExportDecl {
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
     pub waits: bool,
-    pub(crate) serving_factory: bool,
     pub module: Arc<hirsel_core_ir::Module>,
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
 }
 
 impl PackExportDecl {
+    pub(crate) fn adapter_hash(&self) -> ContentHash {
+        hirsel_core_ir::normal::encode(&self.module, self.adapter).hash()
+    }
+
     pub fn is_callable(&self) -> bool {
         self.activation.is_none()
     }
 }
 
-pub(crate) fn bind_entries(
+fn bind_entries(
     result: &mut CheckProduct,
     p: &mut Program,
     entry: Option<&DefPath>,
     exports: Option<&BTreeMap<String, ProgramExport>>,
-    pack: (&[ExportSelection], Option<&ExportSelection>),
-) {
+    pack: &[ExportSelection],
+) -> io::Result<()> {
+    let selection = entry
+        .map(|path| placement(result, path))
+        .transpose()?
+        .flatten();
     result.native_entry = entry.map(|e| crate::native::bind_entry(p, e));
     for f in p.fns.base_len()..p.fns.len() {
         if p.fns[f].is_test {
@@ -50,30 +65,106 @@ pub(crate) fn bind_entries(
             let (path, decl) = crate::native::bind_entry(p, &path);
             result.test_entries.insert(path, decl);
         }
-        bind(result, p, f, entry, exports, pack);
+        bind(result, p, f, entry, exports, pack, None);
     }
-    if let ([registration, factory], Some(schema)) = pack {
-        if let Some(main) = entry.and_then(|path| p.function(path))
-            && let Some(server) = p.function(&factory.definition)
-            && main.path.0.package == server.path.0.package
-            && server.callable == main.callable
-            && server.generics.is_empty()
-            && factory.arguments.is_empty()
-            && factory.dictionaries.is_empty()
-            && let Some(export) = result.pack_exports.get_mut(factory)
-        {
-            export.serving_factory = true;
-        }
-        let mut emitter = Emitter::new();
-        if let Some((function, name)) = emitter.pack_schema(p, registration, schema) {
-            emitter.seal();
-            let mut rows = hirsel_core_materialize::children_for_slots(
-                &emitter.module,
-                &[hirsel_core_ir::normal::Slot::External(function)],
+    if let Some(place) = &selection {
+        let invalid = || {
+            io::Error::other("Serve registration, schema and factory do not form a typed placement")
+        };
+        let roots = [place.registration.clone(), place.factory.clone()];
+        for root in &roots {
+            let f = p.function_id(&root.definition).ok_or_else(invalid)?;
+            bind(
+                result,
+                p,
+                f,
+                entry,
+                exports,
+                &roots,
+                Some(&place.registration),
             );
-            result.pack_schema = rows.pop().map(|row| (row, name));
         }
+        let main = entry
+            .and_then(|path| p.function(path))
+            .ok_or_else(invalid)?;
+        let factory = p.function(&place.factory.definition).ok_or_else(invalid)?;
+        let declaration = result
+            .pack_exports
+            .get(&place.factory)
+            .ok_or_else(invalid)?;
+        if main.path.0.package != factory.path.0.package
+            || main.callable != factory.callable
+            || !factory.generics.is_empty()
+            || !place.factory.arguments.is_empty()
+            || !place.factory.dictionaries.is_empty()
+            || declaration.activation.is_some()
+            || result
+                .pack_exports
+                .get(&place.registration)
+                .and_then(|d| d.activation)
+                .is_none()
+        {
+            return Err(invalid());
+        }
+        result.export_declarations.insert(
+            factory.path.clone(),
+            hirsel_core_ir::normal::ExportDeclaration {
+                public: factory.visibility.is_public(),
+                waits: factory.waits,
+                parameters: u32::try_from(factory.params.len()).map_err(|_| invalid())?,
+                capability_kinds: factory.params.iter().fold(0, |mask, param| {
+                    mask | crate::reachability::authority::held_capabilities(p, param.ty)
+                }),
+                adapter: declaration.signature,
+            },
+        );
+        let mut emitter = Emitter::new();
+        let (function, name) = emitter
+            .pack_schema(p, &place.registration, &place.schema)
+            .ok_or_else(invalid)?;
+        emitter.seal();
+        let mut rows = hirsel_core_materialize::children_for_slots(
+            &emitter.module,
+            &[hirsel_core_ir::normal::Slot::External(function)],
+        );
+        result.pack_schema = Some((rows.pop().ok_or_else(invalid)?, name));
     }
+    result.serving_selection = selection;
+    Ok(())
+}
+
+fn placement(product: &CheckProduct, entry: &DefPath) -> io::Result<Option<PlaceSelection>> {
+    let Some(definition) = product.definitions.get(entry) else {
+        return Ok(None);
+    };
+    let Some(root) = definition.check.function else {
+        return Ok(None);
+    };
+    let module = definition.ir()?;
+    let descriptors = crate::placement::from_root(
+        module,
+        root,
+        |p| product.index.supplied_by_toolchain(p),
+        &hirsel_core_ir::decode::Debit::unlimited(),
+    )
+    .map_err(|reason| io::Error::other(format!("Serve placement: {reason:?}")))?;
+    let Some([registration, schema, factory]) = descriptors else {
+        return Ok(None);
+    };
+    let named = |descriptor: crate::placement::Descriptor<'_>| {
+        ExportSelection::from_descriptor(descriptor.name)
+            .filter(|selection| {
+                module.instances[module.functions[descriptor.source.index()].instance.index()]
+                    .definition
+                    == selection.definition
+            })
+            .ok_or_else(|| io::Error::other("Serve descriptor differs from the checked member"))
+    };
+    Ok(Some(PlaceSelection {
+        registration: named(registration)?,
+        schema: named(schema)?,
+        factory: named(factory)?,
+    }))
 }
 
 fn bind(
@@ -82,9 +173,9 @@ fn bind(
     f: usize,
     entry: Option<&DefPath>,
     program_exports: Option<&BTreeMap<String, ProgramExport>>,
-    pack: (&[ExportSelection], Option<&ExportSelection>),
+    pack_exports: &[ExportSelection],
+    registration: Option<&ExportSelection>,
 ) {
-    let (pack_exports, schema) = pack;
     let fd = &p.fns[f];
     if fd.body.is_none() || fd.is_test || fd.drop_of.is_some() || fd.clone_of.is_some() {
         return;
@@ -105,7 +196,7 @@ fn bind(
             continue;
         };
         let activation = (pack_exports == std::slice::from_ref(selection)
-            || (schema.is_some() && pack_exports.first() == Some(selection)))
+            || registration == Some(selection))
         .then(|| em.emit_pack_activation(p, f, &args))
         .flatten();
         let emitted = match activation {
@@ -125,7 +216,6 @@ fn bind(
                     descriptor_symbol: meta.descriptor_symbol,
                     signature: meta.signature,
                     waits: meta.waits,
-                    serving_factory: false,
                     module: Arc::new(em.module),
                     activation,
                 },
@@ -151,10 +241,13 @@ pub(crate) fn declared(request: &crate::CheckRequest) -> Option<BTreeMap<String,
 
 pub(crate) fn check(
     exports: Option<&BTreeMap<String, ProgramExport>>,
-    program: &Program<'_>,
+    program: &mut Program<'_>,
     product: &mut CheckProduct,
+    entry: Option<&DefPath>,
+    pack: &[ExportSelection],
     test_sources: impl Iterator<Item = SourceId>,
 ) -> io::Result<()> {
+    bind_entries(product, program, entry, exports, pack)?;
     let Some(exports) = exports else {
         return Ok(());
     };
@@ -246,6 +339,35 @@ pub(crate) fn check(
 }
 
 impl CheckProduct {
+    pub(crate) fn placement_adapter(
+        &self,
+        key: &hirsel_core_ir::Identity,
+    ) -> Result<Option<&PackExportDecl>, crate::instances::InstanceStop> {
+        let activation = key.definition.0.name.ends_with("$pack_place_bind");
+        if !activation && !key.definition.0.name.ends_with("$pack_export") {
+            return Ok(None);
+        }
+        let found = self.serving_selection.as_ref().and_then(|place| {
+            let selected = if activation {
+                &place.registration
+            } else {
+                &place.factory
+            };
+            let decl = self.pack_exports.get(selected)?;
+            (decl
+                .module
+                .identity(decl.module.functions[decl.adapter.index()].instance)
+                == *key)
+                .then_some(decl)
+        });
+        if activation && found.is_none() {
+            return Err(crate::instances::InstanceStop::Input {
+                definition: key.definition.clone(),
+                message: "Program reaches a named serving factory; use Place(binding)".into(),
+            });
+        }
+        Ok(found)
+    }
     pub(crate) fn walk_program_exports(
         &self,
         entry: &DefPath,

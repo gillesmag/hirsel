@@ -772,10 +772,10 @@ impl CheckProduct {
                 definition: key.definition.clone(),
                 message,
             };
+            let placement = self.placement_adapter(key)?;
             let glue = hirsel_core_front::is_glue(&key.definition);
-            // A glue instance has no definition; an image definition's
-            // instance is the image's.
-            let product = if glue {
+            // Glue and placement adapters have no separate source definition.
+            let product = if glue || placement.is_some() {
                 None
             } else {
                 let installed = self
@@ -857,17 +857,16 @@ impl CheckProduct {
                 .unwrap_or_else(|| crate::reachability::default_target().into());
             // The values of the constants the body reads, on this target: a
             // changed value changes the instance's record, its memo and its group.
-            let values = match product.as_deref() {
-                Some(p) if !p.check.computed.is_empty() => {
-                    self.constant_values(&key.definition, &p.check.computed, target)?
-                }
-                _ => Vec::new(),
-            };
+            let values = self.instance_constants(key, product.as_deref(), target)?;
             let own = product
                 .as_ref()
-                .map(|p| crate::comptime::own_with_values(p.record, &values));
+                .map(|p| crate::comptime::own_with_values(p.record, &values))
+                .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
             if let Some((records, expand)) = records {
-                let location = if glue || self.definitions.contains_key(&key.definition) {
+                let location = if glue
+                    || placement.is_some()
+                    || self.definitions.contains_key(&key.definition)
+                {
                     Location::Request
                 } else {
                     Location::Library
@@ -905,6 +904,7 @@ impl CheckProduct {
                 materialise(
                     key,
                     product.as_deref(),
+                    placement,
                     &arguments,
                     observe,
                     instances.compact_recipe,

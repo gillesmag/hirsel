@@ -9,7 +9,7 @@ pub struct ExportDeclaration {
     /// Includes parameters that lower to no words.
     pub parameters: u32,
     /// The capabilities carried by the parameter types, in GrantKind bit order.
-    pub capability_kinds: u16,
+    pub capability_kinds: u32,
     /// PACK-15 closed source signature and adapter.
     pub adapter: ContentHash,
 }

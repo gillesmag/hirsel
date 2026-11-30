@@ -996,8 +996,10 @@ its first call reaches the same execution that a concurrent first call would
 enter. A sibling checkout has its own stop domain.
 
 The launcher supplies the admitted release recipe
-([launch](launch.md#release-recipe-and-host-assembly)). Assembly checks the recipe's
-registration and schema as a pair. The schema takes `mut store.Declare` and returns
+([launch](launch.md#release-recipe-and-host-assembly)). Publication derives the closed registration, schema and named factory from Serve.
+The private activation has the registration’s closed instance identity with
+`$pack_place_bind` appended to its definition name. Assembly reads the checked
+bodies from the recipe’s Serve closure. The schema takes `mut store.Declare` and returns
 `Result[H, store.Error]` for the registration's handle type `H`. Before activation,
 the pack host compares the registration descriptor and the schema fingerprint in
 the image with the recipe's bindings. A mismatch refuses the installation and

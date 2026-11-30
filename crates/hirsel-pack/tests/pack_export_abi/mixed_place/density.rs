@@ -14,36 +14,29 @@ fn dormant_dispatch_places() {
             DefPath::from_full(&format!("local/mixed@1/main/{name}")).unwrap(),
         )
     };
-    let bytes = compile(
-        dir.path(),
-        &package,
-        "cranelift",
-        &[selection("dispatch_place")],
-        Some(&selection("schema")),
-    )
-    .unwrap();
+    let (bytes, recipe) = public_place(dir.path(), &package, "cranelift", "dispatch_main");
     let caller = compile(
         dir.path(),
         &package,
         "cranelift",
-        &[selection("schema_word"), selection("exercise_compute")],
-        None,
+        &[selection("exercise_compute")],
     )
     .unwrap();
     let loader = place_installer().loader();
 
     loader.admit_module(&caller).unwrap();
-    let (identity, revision) = checked_schema(&caller_entry(loader, &caller, "schema_word"));
     let compute = caller_entry(loader, &caller, "exercise_compute");
-    let schema = hirsel_mod::Descriptor {
-        identity: &identity,
-        revision: Some(&revision),
-    };
-    let image = PackedImage::open(place_installer(), &bytes, hirsel_mod::digest(&bytes)).unwrap();
+    let image = PackedImage::open(
+        place_installer(),
+        &recipe,
+        &bytes,
+        hirsel_mod::digest(&bytes),
+    )
+    .unwrap();
     ContainedWorker::scope(|worker| {
         let install = |worker: &mut ContainedWorker| {
             let slot = PackedSlot::new(loader).unwrap();
-            slot.install(worker, 0, &image, schema, 16 << 20, 1 << 20)
+            slot.install(worker, 0, &image, 16 << 20, 1 << 20)
                 .map(|place| {
                     let stop = place.stop_handle();
                     assert_eq!(stop.end_reason(), None);
@@ -94,7 +87,7 @@ fn dormant_dispatch_places() {
                 worker,
                 &mut loader.worker(),
                 &mut places[0].1,
-                RegistrationKind::Compute,
+                (RegistrationKind::Compute, 0),
                 &compute,
                 7,
                 hirsel_pack::loader_handle(loader).unwrap(),

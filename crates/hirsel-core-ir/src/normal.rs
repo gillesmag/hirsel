@@ -55,8 +55,8 @@ pub(crate) fn decoded_closure_hash(
 pub const VERSION: u16 = 6;
 const BODY_MAGIC: &[u8] = b"HIRBODY\0\x06\x00";
 pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v6";
-pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v6";
-const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x06\x00";
+pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v7";
+const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x07\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod plan;
