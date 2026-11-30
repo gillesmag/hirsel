@@ -158,14 +158,15 @@ pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | 
 
 pub fn endpoint(r: Random, take c: EndpointConfig, take profiles: List[ListenerProfile]) -> Result[Endpoint, QuicError]
 pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[ConnectionHandle, QuicError]
-pub fn receive_datagram(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at: u64, len: u64, mut events: List[Event])
-pub fn timeout(mut e: Endpoint, now: u64, mut events: List[Event])
-pub fn poll(mut e: Endpoint, now: u64, mut out: Bytes, mut tx: List[Output]) -> Option[u64]
+pub fn receive_datagram(mut e: Endpoint, mut events: List[Event], now: u64, from: Addr, ecn: u8, mut buf: Bytes, at: u64, len: u64)
+pub fn drop_truncated(mut e: Endpoint)
+pub fn timeout(mut e: Endpoint, mut events: List[Event], now: u64)
+pub fn poll(mut e: Endpoint, mut out: Bytes, mut tx: List[Output], now: u64) -> Option[u64]
 pub fn committed(mut e: Endpoint, now: u64, k: u64)
 pub fn open(mut e: Endpoint, c: ConnectionHandle, bidi: bool) -> Result[StreamId, QuicError]
 pub fn write(mut e: Endpoint, c: ConnectionHandle, s: StreamId, data: Bytes, fin: bool) -> Result[u64, QuicError]
 pub fn write_shared(mut e: Endpoint, c: ConnectionHandle, s: StreamId, take data: PayloadSlice, fin: bool) -> Result[bool, QuicError]
-pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut into: Bytes) -> Result[(u64, bool), QuicError]
+pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut out: Bytes) -> Result[bool, QuicError]
 pub fn received(e: Endpoint, c: ConnectionHandle, s: StreamId) -> u64
 pub fn reset(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64, reliable: u64) -> Result[(), QuicError]
 pub fn stop(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64) -> Result[(), QuicError]
@@ -197,7 +198,8 @@ A destination CID selects the connection. The caller uses its handle. `receive_d
 takes the NET-16 peer, ECN and borrowed range `buf[at, at + len)` and needs no local
 address. It removes header protection inside that range, opens the ciphertext directly
 into endpoint-owned scratch and keeps no reference to the buffer. Pass only complete
-datagrams. `timeout` runs timers due at `now`. `poll` returns the next deadline and
+datagrams: a host that reads a truncated datagram calls `drop_truncated` instead, which
+counts it as `Truncated` (QUIC-10). `timeout` runs timers due at `now`. `poll` returns the next deadline and
 appends one ordered `Transmit` per datagram in `out`. Its `at` and `len` select the bytes,
 and `send_at` is the earliest send time. QUIC-10 describes NET-16 batching.
 
@@ -600,15 +602,15 @@ A charge follows the piece or datagram through staging and requeue. It settles o
 ## QUIC-10: The driver
 
 ```hirsel signatures quic/quic
-pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut events: List[Event]) -> Result[(), NetError] waits
+pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, mut events: List[Event], until: u64) -> Result[(), NetError] waits
 ```
 
 `drive` runs due timers, polls, then hands the batch of `UdpTx(to, at, len, ecn)`
 records to one NET-16 `udp_send` after waiting for the first future `send_at`. It
 reports the committed prefix under QUIC-1 before taking the next deadline. It then
 receives one batch until that deadline or `until`, whichever comes first. Queued output
-therefore leaves before a receive wait. It counts a truncated `UdpPacket` as `Truncated`
-and drops it. A too-small socket slot is observable through that counter. NET-16 exposes
+therefore leaves before a receive wait. It passes a truncated `UdpPacket` to `drop_truncated`,
+which counts it as `Truncated`. A too-small socket slot is observable through that counter. NET-16 exposes
 no slot-size query to the driver.
 
 Packets that fill to the limit are padded to that limit. Consecutive equal-length

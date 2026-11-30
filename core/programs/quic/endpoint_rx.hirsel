@@ -341,6 +341,12 @@ pub fn receive_datagram(mut e: Endpoint, mut events: List[Event], now: u64, from
     receive_in(mut e, now, from, ecn, mut buf, at, len, mut events)
 }
 
+/// Counts one datagram the host read truncated as `Truncated` and drops it. A host that
+/// runs its own receive loop calls this instead of receive_datagram for such a datagram.
+pub fn drop_truncated(mut e: Endpoint) {
+    dropped(mut e.drops, Truncated)
+}
+
 /// receive_datagram with `e.datagram_room` already the room `events` leaves: each
 /// admitted datagram takes its length from it, so a batch scans `events` once.
 fn receive_in(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at: u64, len: u64,

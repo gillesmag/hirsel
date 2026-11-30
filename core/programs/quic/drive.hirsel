@@ -111,7 +111,7 @@ fn receive_batch(mut e: Endpoint, at: u64, packets: List[UdpPacket], mut buf: By
     for p in packets {
         let UdpPacket(peer, at: start, len, truncated, ecn) = p
         if truncated {
-            dropped(mut e.drops, Truncated)
+            drop_truncated(mut e)
         } else {
             receive_in(mut e, at, peer, ecn, mut buf, start, len, mut events)
         }
