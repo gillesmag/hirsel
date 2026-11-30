@@ -653,8 +653,21 @@ the oldest content and instances before starting a frame. A WebSocket event writ
 with only the public FIN/binary octet offered to the transport. After that octet is accepted,
 the owner checks the effective fence and instance generations again. It completes the frame
 as the authorized Batch or as an uncounted Reset carrying the owed outcomes. Both frames
-use the same first octet. Each synchronized owner gets
-one indivisible Batch containing its due outcomes, query deltas and visible events.
+use the same first octet. Octet acceptance followed by the suffix decision is the minimal
+commit rule on every transport:
+
+- In `event_blocked_writer`, the subscriber's one-slot inbox stays full until a second
+  connection receives the revoking round's answer. Once the slot opens, the subscriber
+  must receive Reset with its owed outcome.
+- In `event_expiry_before_octet`, the peer frees space only after the binding expires.
+  The writer may finish its pending public octet. It must end the stream before releasing
+  a private suffix.
+- In `event_expiry_at_frame_boundary`, the binding expires while a suffix is in flight
+  and a second event is queued. When that suffix completes its frame, the next frame
+  starts with Close 4401. Appending the next event's binary octet would break this boundary.
+
+Each synchronized owner gets one indivisible Batch containing its due outcomes, query deltas
+and visible events.
 Give each distinct visible emission its zero-based order for that session. Two subscriptions
 receiving the same emission share that number.
 

@@ -5,19 +5,26 @@ type BlockedEvent {
     out: std.wsock.Outbound
 }
 
-fn block_event_packet(clock: Clock, tasks: Tasks, config: WireConfig, take check: WireCheck,
-    take generations: List[(u32, u64)], private_frame: Frame) -> Result[BlockedEvent,
-    String] waits {
-    let (back, peer): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(1u64,
+fn event_law_dial(clock: Clock, config: WireConfig, item_room: u64, fill: bool) -> (
+    std.wsock.Upgraded, Inbox[Bytes], std.wsock.Accepted) waits {
+    let (back, peer): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(item_room,
         bytes 8192u64))
-    result.unwrap(conn.try_send(back, b"held"))
+    if fill {
+        result.unwrap(conn.try_send(back, b"held"))
+    }
     let (accept, answer): (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]) =
         result.unwrap(conn.new(1u64, bytes 4096u64))
     let pending_slots = result.unwrap(std.wsock.pending(config.socket))
     let upgraded = result.unwrap(std.wsock.local_server(std.wsock.Dial(back: take back,
         accept: take accept), option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))),
         config.socket, clock))
-    let _ = result.unwrap(conn.receive(answer))
+    (take upgraded, take peer, result.unwrap(conn.receive(answer)))
+}
+
+fn block_event_packet(clock: Clock, tasks: Tasks, config: WireConfig, take check: WireCheck,
+    take generations: List[(u32, u64)], private_frame: Frame) -> Result[BlockedEvent,
+    String] waits {
+    let (take upgraded, take peer, _) = event_law_dial(clock, config, 1u64, true)
     let std.wsock.Upgraded(writer: take writable, ..) = take upgraded
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let (to, completed): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
@@ -106,6 +113,8 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         if arm == 1u64 {
             latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 8u64)))
             latest.publish(register, arc.new(std.http.ReleaseRound(at: 8u64)))
+            event_observe_answer(clock, config, 8u64, store.StreamId(t: 1u64, n: 1u64), Returned(
+                b"ok"))?
         }
         if arm == 2u64 {
             let _ = list.set(mut service.context.subs, 0u64, (1u32, 5u64))
@@ -126,6 +135,199 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         }
     }
     Ok(())
+}
+
+// Connection B must receive the answer before the test frees a slot on A.
+fn event_observe_answer(time: Clock, config: WireConfig, at: u64, id: StreamId,
+    take answer: Outcome) -> Result[(), String] waits {
+    let (take responding, take observer, _) = event_law_dial(time, config, 1u64, false)
+    let std.wsock.Upgraded(writer: take output, ..) = take responding
+    let mut writer = take output
+    let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
+    let mut done: List[Done] = list.new()
+    list.push(mut done, Done(stream: id, p: 0u64, outcome: take answer))
+    let ack = result.unwrap(encode_published_frame(out, Batch(at, list.new(), take done,
+        list.new()), list.new()))
+    let mut pos = 0u64
+    if !result.unwrap(std.wsock.flush_bytes(mut writer, ack, mut pos, Never)) || result.unwrap(
+        conn.receive(observer)) != ack {
+        return Error("observer did not receive the round answer")
+    }
+    Ok(())
+}
+
+type EventLawBacklog: send {
+    owner: WireOwner[WireSession[()]],
+    round: Latest[RoundAt],
+    fence: Latest[Fence],
+}
+
+// Queue both events before the owner starts writing.
+fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
+    let EventLawBacklog(owner: take owner, round: take register, fence: take fence) = take seed
+    let window = operator.call_window(operator.defaults())
+    let places: Registry[(), ()] = registry()
+    let allocate = allocate_event_wire(take places, owner.config.n_service)
+    let (take pool, take returns, take pooling) = result.unwrap(start_wire_pool(owner.tasks,
+        owner.config, owner.clock, wire_connection_pool_bytes(owner.config, window),
+        WIRE_SESSION_SLOTS, window, take allocate))
+    let (take initial, take app) = result.unwrap(wire_owner_setup(take owner, pool, take returns,
+        WIRE_OWNER_INBOX))
+    let mut st = take initial
+    let mut service = take app
+    st.work.state.round = Some(take register)
+    st.work.state.fence = Some(take fence)
+    st.hello_seen = true
+    service.context.joined = Some(7u64)
+    list.push(mut service.context.subs, (1u32, 4u64))
+    map.insert(mut service.context.local_inflight, 22u64, None)
+    st.auth_end = Some(10u64)
+    st.auth_alarm = std.stream_watch.guard_alarm(st.tasks, st.clock, st.auth_end, None, st.to,
+        wire_event(AuthExpired))
+    for i in 0u64 .. 2u64 {
+        let owed = if i == 1u64 {
+            Some(22u64)
+        } else {
+            None
+        }
+        result.unwrap(wire_update(mut service.context, mut st.work, event_budget_update(1u32, 4u64,
+            6u64 + i, owed)))
+    }
+    st.done = Some(wire_event(JoinReady))
+    let _ = wire_owner_run(WireSteady(ingress: (), st: take st, service: take service,
+        pool: take pool, tail: Pooled(take pooling)))
+}
+
+// Each scripted draw takes the largest legal fragment. The pipe capacity
+// alone determines how many bytes the first write can transfer.
+const EVENT_PIPE: u64 = 4096u64
+
+fn event_law_net(take args: (Served[NetOp], Clock)) waits {
+    let (take port, time) = take args
+    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: EVENT_PIPE,
+        fragment_bytes: EVENT_PIPE, latency_ns: 0u64))
+    let mut words: List[u64] = list.with_capacity(128u64)
+    list.fill(mut words, 128u64, 18446744073709551615u64)
+    let mut streams: List[List[u64]] = list.new()
+    list.push(mut streams, take words)
+    let mut plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0u64,
+        streams: take streams), 0u64)
+    let _ = std.sim.net.serve(network, mut plan, time, take port)
+}
+
+fn event_stream_pair(link: Net, time: Clock, config: std.wsock.Config, space: u64) -> (
+    std.wsock.Upgraded, ReadHalf, WriteHalf) waits {
+    let (take listening, addr) = result.unwrap(host.listen(link, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 1u16))
+    let mut listener = take listening
+    let (take input, take output) = net.split(result.unwrap(host.connect(link, addr, Never)))
+    let mut reader = take input
+    let mut writer = take output
+    let request = result.unwrap(std.websocket.request(b"localhost", b"the sample nonce", true))
+    if result.unwrap(host.send_pair(mut writer, request, b"", Never)) != list.len(request) {
+        fail("short test handshake")
+    }
+    let (take socket, remote) = result.unwrap(host.accept(mut listener, Never))
+    let pool = result.unwrap(std.wsock.pending(config))
+    let mut up = result.unwrap(std.wsock.server(take socket, option.unwrap(result.unwrap(
+        std.wsock.acquire(pool))), remote.ip, list.new(), config, time, 0u64))
+    let mut response: Bytes = list.with_capacity(EVENT_PIPE)
+    let _ = result.unwrap(host.recv_bounded(mut reader, mut response, EVENT_PIPE, Never))
+    let Ready(end, true) = std.websocket.client(response, b"dGhlIHNhbXBsZSBub25jZQ==", true) else {
+        fail("missing test upgrade")
+    }
+    if end != list.len(response) {
+        fail("unexpected bytes after upgrade")
+    }
+    let mut filler: Bytes = list.with_capacity(EVENT_PIPE - space)
+    list.fill(mut filler, EVENT_PIPE - space, 0u8)
+    let mut cursor = 0u64
+    if !result.unwrap(std.wsock.flush_bytes(mut up.writer, filler, mut cursor, Never)) {
+        fail("short pipe prefill")
+    }
+    (take up, take reader, take writer)
+}
+
+// Encode the expected Batch from its domain values.
+fn event_law_packet() -> Bytes {
+    let mut groups: List[Group] = list.new()
+    let mut payload: Bytes = list.with_capacity(128u64)
+    list.fill(mut payload, 128u64, 65u8)
+    list.push(mut groups, Delta(1u32, Some(take payload), list.new(), list.new()))
+    let frame: Frame = Batch(6u64, take groups, list.new(), list.new())
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, frame, mut raw))
+    let mut encoder = std.websocket.encoder(Server, EVENT_PIPE)
+    let mut packet: Bytes = list.new()
+    result.unwrap(std.websocket.encode(mut encoder, true, 2u8, raw,[0u8; 4], mut packet))
+    take packet
+}
+
+// A full pipe holds the first octet. With one byte free, the first
+// octet fits and its suffix waits while a second event is already queued.
+fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
+    let (time, take control) = provide.clock(0u64, 0u64)
+    let mut timer = take control
+    let (link, take port) = provide.net(bytes 65536u64)
+    let network = task.spawn(tasks, bytes 4194304u64, (take port, time), event_law_net)
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    let (take up, take input, take _output) = event_stream_pair(link, time, config.socket, space)
+    let mut peer = take input
+    let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let (pub_to, _rounds) = publisher_channel(4u64, WithEvents)
+    let mut service: Service[WireSession[()]] = wire_service_seed(provide.random(1u64), no_wire(),
+        head, time, tasks, config, string.new())
+    enable_event_wire(mut service)
+    let register = latest.new(arc.new(std.http.ReleaseRound(at: 7u64)))
+    let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
+    let owner = WireOwner(upgraded: take up, service: box.new(take service), publisher: take pub_to,
+        config, reclaim_ns: 0u64, clock: time, tasks, managed: None, allocate: None)
+    let running = task.spawn(tasks, bytes 16777216u64, EventLawBacklog(owner: take owner,
+        round: take register, fence: take fence), event_law_backlog_owner)
+    // Only the event write uses the binding's remaining 10 ms as a monotonic
+    // deadline. The wall alarm waits separately.
+    if clock.idle(mut timer) != Some(10000000u64) {
+        return Error("event write did not block before expiry")
+    }
+    clock.set_wall(mut timer, 10u64)
+    let mut received: Bytes = list.with_capacity(EVENT_PIPE)
+    let fill = EVENT_PIPE - space
+    if result.unwrap(host.recv_bounded(mut peer, mut received, fill, Never)) != fill {
+        return Error("pipe prefill did not drain")
+    }
+    list.clear(mut received)
+    if space == 0u64 {
+        while result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) != 0u64 {}
+        if received != b"\x82" {
+            return Error("expected only the public octet before EOF")
+        }
+    } else {
+        let mut expected = event_law_packet()
+        list.append(mut expected, b"\x88\x02\x11\x31")
+        while list.len(received) < list.len(expected) {
+            if result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) == 0u64 {
+                return Error("EOF before Close 4401")
+            }
+        }
+        if received != expected {
+            return Error("expected exactly the first Batch followed by Close 4401")
+        }
+    }
+    let _ = std.task.cancel_join(take running)
+    let _ = std.task.cancel_join(take network)
+    Ok(())
+}
+
+@test
+fn event_expiry_before_octet(tasks: Tasks) -> Result[(), String] waits {
+    event_expiry_trial(tasks, 0u64)
+}
+
+@test
+fn event_expiry_at_frame_boundary(tasks: Tasks) -> Result[(), String] waits {
+    event_expiry_trial(tasks, 1u64)
 }
 
 fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u64]) -> Update {

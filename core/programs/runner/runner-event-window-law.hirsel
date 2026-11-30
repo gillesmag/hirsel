@@ -413,6 +413,20 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
             return Error("wrong snapshot, emission, order or number of H1 outcomes")
         }
         window_round(mut audience, take boundary, initial, n, revoked)?
+        if n == 2u64 {
+            let Ok(take single) = channel.try_receive(direct) else {
+                return Error("second caller missing reply")
+            }
+            let Some(KeyedDone(stream, p, outcome: take answer)) = head_outcome(take single) else {
+                return Error("second caller needs exactly one reply")
+            }
+            if stream != wire_stream(law_caller(1u64), second) || p != 0u64 {
+                return Error("second call reply misrouted")
+            }
+            if revoked {
+                event_observe_answer(c, config, initial + n, second, take answer)?
+            }
+        }
         let slow = gap_law_receive(audience.slow.from)
         if list.len(slow.outcomes) != (if n == 1u64 {
             1u64
@@ -461,15 +475,6 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
                 }
             }
         }
-    }
-    let Ok(take single) = channel.try_receive(direct) else {
-        return Error("second caller missing reply")
-    }
-    let Some(reply) = head_outcome(take single) else {
-        return Error("second caller needs exactly one reply")
-    }
-    if reply.stream != wire_stream(law_caller(1u64), second) || reply.p != 0u64 {
-        return Error("second call reply misrouted")
     }
     if let Error(Empty) = channel.try_receive(direct) {} else {
         return Error("repeated direct reply")
