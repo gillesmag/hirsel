@@ -311,6 +311,10 @@ impl BindingSlot {
         }
     }
 
+    pub fn owns(&self, checkout: &Checkout) -> bool {
+        Arc::ptr_eq(&self.lease, &checkout.lease)
+    }
+
     pub fn accepts(&self, bindings: &super::Bindings) -> bool {
         Arc::ptr_eq(&self.lease.0.shared, &bindings.image().0.shared)
     }

@@ -1209,6 +1209,9 @@ Rules:
      (rule 6a). No install runs. A refusal is `Broken(start)`, and dev reopens OLD as in rule 7;
    - another identity: rule 6. An install always migrates and writes a new activation, so dev
      never installs an identity the store already holds.
+   When staging a packed replacement, the launcher selects the checkout of the head
+   that owns the Store. Staging leaves OLD callable. The staged registration alone
+   supplies no proof of a Store activation.
 6. **Swap.** Record OLD's and the candidate's immutable paths in `gen/` and `state.json` before
    the cut. Send OLD SIGTERM, poll at [`host.dev.poll`](../launch-settings.md#host-dev-poll)
    for up to [`host.dev.stop_grace`](../launch-settings.md#host-dev-stop-grace), send SIGKILL, and reap it. Then install NEW

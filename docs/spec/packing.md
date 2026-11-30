@@ -1004,6 +1004,12 @@ factory runs on that Place’s Execution and the pin covers its return or contai
 stop. The endpoint retires its registration before reporting its end. A
 process-hosted Place enters through the Serve root.
 
+The installer stages registration under the candidate's allowance before it publishes
+a checkout. A replacement stages in the resident head's Execution and retains its
+typed captures there. While registration runs, workers can still call the current
+checkout. Publication compares the slot version with the staged predecessor. A
+stale candidate releases its captures and leaves the current checkout callable.
+
 The launcher keeps a stop handle for each installed Place. For a registration
 whose captures freeze into host storage, that handle names the dormant successor.
 Taking the handle or checking for a stop leaves the Place dormant. A Kill before

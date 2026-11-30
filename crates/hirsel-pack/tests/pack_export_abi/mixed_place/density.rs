@@ -36,12 +36,12 @@ fn dormant_dispatch_places() {
     ContainedWorker::scope(|worker| {
         let install = |worker: &mut ContainedWorker| {
             let slot = PackedSlot::new(loader).unwrap();
-            slot.install(worker, 0, &image, 16 << 20, 1 << 20)
-                .map(|place| {
-                    let stop = place.stop_handle();
-                    assert_eq!(stop.end_reason(), None);
-                    (slot, place, stop)
-                })
+            let staged = slot.stage(worker, 0, &image, 16 << 20, 1 << 20)?;
+            staged.publish(worker).map(|place| {
+                let stop = place.stop_handle();
+                assert_eq!(stop.end_reason(), None);
+                (slot, place, stop)
+            })
         };
         let (warm, place, warm_stop) = install(worker).unwrap();
         assert_eq!(place.entries().len(), 1);

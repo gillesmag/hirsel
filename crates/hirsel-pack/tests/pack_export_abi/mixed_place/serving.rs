@@ -203,7 +203,8 @@ pub(super) fn exercise_factory(
 ) {
     ContainedWorker::scope(|runtime| {
         let slot = PackedSlot::new(loader).unwrap();
-        let place = slot.install(runtime, 0, image, 64 << 20, 262144).unwrap();
+        let staged = slot.stage(runtime, 0, image, 64 << 20, 262144).unwrap();
+        let place = staged.publish(runtime).unwrap();
         let (ended, receive) = std::sync::mpsc::channel();
         let grants = FactoryGrants {
             os: os_provider(),
@@ -422,9 +423,20 @@ pub(super) fn exercise_checkout(
     ContainedWorker::scope(|runtime| {
         let mut worker = loader.worker();
         let pool = hirsel_pack::loader_handle(loader).unwrap();
-        let mut small = slot.install(runtime, 0, image, 64 << 20, 262144).unwrap();
+        let initial = slot.stage(runtime, 0, image, 64 << 20, 262144).unwrap();
+        let mut small = initial.publish(runtime).unwrap();
+        let head = small.head_checkout();
+        let other = PackedSlot::new(loader).unwrap();
+        assert_eq!(
+            other
+                .stage_replacement(runtime, &head, image, 64 << 20, 262144)
+                .err(),
+            Some(PackedError::Entry(hirsel_code::Refusal::Mismatch(
+                "resident head slot"
+            )))
+        );
         let refused = slot
-            .install(runtime, small.version(), image, 64 << 20, 16 << 20)
+            .stage_replacement(runtime, &head, image, 64 << 20, 16 << 20)
             .err();
         assert_eq!(
             refused,
@@ -434,10 +446,19 @@ pub(super) fn exercise_checkout(
                 )
             ))
         );
-        exercise_budget(runtime, &mut worker, &mut small, probes, false, pool);
-        let mut large = slot
-            .install(runtime, small.version(), image, 64 << 20, 4194304)
+        let staged = slot
+            .stage_replacement(runtime, &head, image, 64 << 20, 4194304)
             .unwrap();
+        let competing = slot
+            .stage(runtime, small.version(), image, 64 << 20, 262144)
+            .unwrap();
+        exercise_budget(runtime, &mut worker, &mut small, probes, false, pool);
+        let mut large = staged.publish(runtime).unwrap();
+        assert!(std::ptr::eq(small.execution(), large.execution()));
+        assert_eq!(
+            competing.publish(runtime).err(),
+            Some(PackedError::Slot(hirsel_code::Stop::Stale(large.version())))
+        );
         assert_eq!(
             served(
                 runtime,

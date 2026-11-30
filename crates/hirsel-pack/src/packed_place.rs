@@ -185,21 +185,61 @@ impl PackedSlot {
         })
     }
 
-    pub fn install(
+    /// Register under the candidate allowance while the current checkout remains callable.
+    pub fn stage(
         &self,
         worker: &mut ContainedWorker,
         expected: u64,
         image: &PackedImage,
         root_limit: u64,
         n_place: u64,
-    ) -> Result<PackedPlace, PackedError> {
+    ) -> Result<StagedPlace<'_>, PackedError> {
+        self.register(worker, expected, image, root_limit, n_place, None)
+    }
+
+    /// Stage a replacement on the same Execution that owns the typed Store.
+    pub fn stage_replacement(
+        &self,
+        worker: &mut ContainedWorker,
+        head: &HeadCheckout,
+        image: &PackedImage,
+        root_limit: u64,
+        n_place: u64,
+    ) -> Result<StagedPlace<'_>, PackedError> {
+        if !self.slot.owns(&head.checkout) {
+            return Err(PackedError::Entry(Refusal::Mismatch("resident head slot")));
+        }
+        self.register(
+            worker,
+            head.checkout.version(),
+            image,
+            root_limit,
+            n_place,
+            Some(&head.execution),
+        )
+    }
+
+    fn register(
+        &self,
+        worker: &mut ContainedWorker,
+        expected: u64,
+        image: &PackedImage,
+        root_limit: u64,
+        n_place: u64,
+        resident: Option<&Arc<Execution>>,
+    ) -> Result<StagedPlace<'_>, PackedError> {
         if !self.slot.accepts(&image.bindings) {
             return Err(PackedError::Slot(hirsel_code::Stop::WrongPool));
         }
-        let execution =
-            Execution::in_pool(self.pool).ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?;
+        let execution = match resident {
+            Some(execution) => execution.clone(),
+            None => Arc::new(
+                Execution::in_pool(self.pool)
+                    .ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?,
+            ),
+        };
         let mut activation = Activation {
-            execution: Arc::new(execution),
+            execution,
             storage: Storage::new(image.bindings.clone()).map_err(PackedError::Activation)?,
             limit: root_limit,
         };
@@ -210,7 +250,7 @@ impl PackedSlot {
             unsafe {
                 activation.storage.initialize(ctx, n_place)?;
                 activation.storage.read_rows(ctx, &mut rows)?;
-                if !activation.storage.keeps_registry(ctx)? {
+                if resident.is_none() && !activation.storage.keeps_registry(ctx)? {
                     frozen = FrozenCaptures::from_rows(&rows)?;
                 }
                 if frozen.is_some() {
@@ -226,34 +266,66 @@ impl PackedSlot {
             return Err(error);
         }
         let (routes, captures) = image.routes(rows, frozen.is_some());
-        let mut instance = match frozen {
+        let instance = match frozen {
             Some(data) => Instance::Frozen {
                 execution: Arc::new(activation.execution.dormant_successor()),
                 captures: data,
             },
             None => {
-                Arc::get_mut(&mut activation.execution)
-                    .expect("activation is private until installation publishes")
-                    .park();
+                if resident.is_none() {
+                    Arc::get_mut(&mut activation.execution)
+                        .expect("cold registration owns its execution")
+                        .park();
+                }
                 Instance::Guest {
                     activation: Box::new(activation),
                     captures,
                 }
             }
         };
-        let checkout = match self.slot.publish(expected, &image.bindings) {
+        Ok(StagedPlace {
+            slot: &self.slot,
+            expected,
+            routes,
+            instance,
+        })
+    }
+}
+
+/// The result of one registration. Dropping it abandons the candidate and releases its captures.
+pub struct StagedPlace<'a> {
+    slot: &'a BindingSlot,
+    expected: u64,
+    routes: Arc<Routes>,
+    instance: Instance,
+}
+
+impl StagedPlace<'_> {
+    pub fn entries(&self) -> &[Entry] {
+        &self.routes.entries
+    }
+
+    /// Make this registration callable only if its predecessor is still current.
+    pub fn publish(mut self, worker: &mut ContainedWorker) -> Result<PackedPlace, PackedError> {
+        let checkout = match self.slot.publish(self.expected, &self.routes.image) {
             Ok(checkout) => checkout,
             Err(error) => {
-                instance.close(worker)?;
+                self.instance.close(worker)?;
                 return Err(PackedError::Slot(error));
             }
         };
         Ok(PackedPlace {
-            instance,
-            routes,
+            instance: self.instance,
+            routes: self.routes,
             checkout,
         })
     }
+}
+
+/// Identifies the dispatch version and execution of a resident Runner head.
+pub struct HeadCheckout {
+    checkout: Checkout,
+    execution: Arc<Execution>,
 }
 
 enum Instance {
@@ -295,6 +367,13 @@ impl PlaceStop {
 }
 
 impl Instance {
+    fn share_execution(&self) -> Arc<Execution> {
+        match self {
+            Self::Frozen { execution, .. } => execution.share_execution(),
+            Self::Guest { activation, .. } => activation.execution.clone(),
+        }
+    }
+
     fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
         match self {
             Self::Guest { activation, .. } => activation.close(worker),
@@ -318,6 +397,13 @@ impl PackedPlace {
     pub fn entries(&self) -> &[Entry] {
         &self.routes.entries
     }
+    pub fn head_checkout(&self) -> HeadCheckout {
+        HeadCheckout {
+            checkout: self.checkout.clone(),
+            execution: self.instance.share_execution(),
+        }
+    }
+
     pub fn stop_handle(&self) -> PlaceStop {
         PlaceStop(match &self.instance {
             Instance::Frozen { execution, .. } => StopDomain::Frozen(execution.clone()),
@@ -352,10 +438,7 @@ impl PackedPlace {
             .image
             .serving_factory
             .ok_or(PackedError::Entry(Refusal::NoEntry))?;
-        let execution = match &self.instance {
-            Instance::Frozen { execution, .. } => execution.share_execution(),
-            Instance::Guest { activation, .. } => activation.execution.clone(),
-        };
+        let execution = self.instance.share_execution();
         let checkout = self.checkout.clone();
         worker
             .with_checkout(&checkout, move || {
