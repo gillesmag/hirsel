@@ -6,7 +6,7 @@ struct RegistrationFile {
     version: u32,
     source_targets: Vec<SourceTarget>,
     products: BTreeMap<String, PathBuf>,
-    prepared: BTreeMap<String, PreparedSelection>,
+    prepared: BTreeMap<String, Vec<PreparedSelection>>,
     runtimes: Vec<RuntimeRow>,
     exec_helpers: BTreeMap<String, PathBuf>,
     links: BTreeMap<String, PathBuf>,

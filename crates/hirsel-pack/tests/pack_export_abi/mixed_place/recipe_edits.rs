@@ -54,6 +54,33 @@ fn run(sources: bool) {
     );
     let fixture = package_fixture(work, &prefix);
     let driver = prefix.join("hirsel");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core")
+        .canonicalize()
+        .unwrap();
+    let prepare = Command::new(&driver)
+        .arg("prepare-libraries")
+        .arg(&prefix)
+        .arg("x86_64-unknown-linux-gnu")
+        .arg(if sources {
+            core.as_path()
+        } else {
+            Path::new("installed")
+        })
+        .args(["runner", "store"])
+        .env("XDG_CACHE_HOME", work.join("install-cache"))
+        .output()
+        .unwrap();
+    assert!(
+        prepare.status.success(),
+        "host library preparation {}: {}",
+        prepare.status,
+        String::from_utf8_lossy(&prepare.stderr)
+    );
+    let prepared = hirsel_core_driver::native::recipe_build::parse_root(
+        std::str::from_utf8(&prepare.stdout).unwrap().trim(),
+    )
+    .unwrap();
     let installed = Installed::at(&prefix).unwrap().unwrap();
     let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
     let args = |code: Option<&Path>, output: &Path| {
@@ -132,10 +159,7 @@ fn run(sources: bool) {
             &installed,
         )
         .unwrap();
-        assert!(
-            !release.recipe().prepared.is_empty(),
-            "selected library record"
-        );
+        assert_eq!(release.recipe().prepared.as_slice(), &[prepared]);
         let recipe = release.serving_recipe().unwrap().unwrap();
         references.push((text, expected_path, clean_reads, recipe));
     }

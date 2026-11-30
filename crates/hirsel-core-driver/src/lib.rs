@@ -223,7 +223,7 @@ impl Driver {
             LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(Arc::clone(i)),
             _ => None,
         };
-        let prepared_image = request.prepared_image()?;
+        let prepared_image = self.take_prepared_library(image.as_deref());
         let image_directory = image.as_ref().map(|i| i.directory()).transpose()?;
 
         let resolution_inputs =

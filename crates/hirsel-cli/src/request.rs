@@ -659,6 +659,10 @@ fn run_compiler_request(
     }
     let selected_entry = request.entry.clone();
     request.capture_sources()?;
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    if recipe_command && let Some(install) = &installed {
+        driver.select_prepared_library(install, &target, &mut request)?;
+    }
     let law_files = (static_laws || test_write_laws)
         .then(|| hirsel_test_runner::law_lock::test_files(&request));
     let law_directory = &vector
@@ -809,7 +813,6 @@ fn run_compiler_request(
         _ => None,
     };
     let record = request_key.as_ref().filter(|_| recordable);
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     driver.schema_limits = schema_limits.unwrap_or_default();
     let (checked, image) = if command == "image" {
         let (product, image) = driver.produce_image(request, &mut meter)?;
@@ -825,17 +828,11 @@ fn run_compiler_request(
         let roots = module::exports(output_kind)?;
         let product_root = use_product
             .then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
-        let source_install = installed
-            .as_ref()
-            .filter(|_| source_libraries && recipe_command);
-        let request = output::library_request(
-            request,
-            product_root,
-            (native_command && roots.is_empty(), libraries),
-            &mut meter,
-            source_install,
-            dev.as_deref_mut(),
-        );
+        let request = if let Some(root) = product_root {
+            Driver::prepare_package_product(hirsel_compiler_id::IDENTITY, request, &root, &mut meter, (native_command && roots.is_empty(), libraries))
+        } else {
+            Ok(request)
+        };
         if !roots.is_empty() {
             let options = prepared.expect("module worker has native options")?;
             return module::build(

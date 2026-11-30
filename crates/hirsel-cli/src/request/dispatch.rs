@@ -30,6 +30,19 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
     if let Some(worker) = compiler_worker(&args) {
         return conclude(Outcome::Exit(worker()));
     }
+    if let [command, root, target, source, packages @ ..] = args.as_slice()
+        && command == "prepare-libraries"
+    {
+        let source = (source != "installed").then(|| Path::new(source));
+        let digest = hirsel_core_driver::installation::Installed::prepare_libraries(
+            Path::new(root),
+            target,
+            source,
+            packages,
+        )?;
+        println!("{digest}");
+        return conclude(Outcome::Exit(0));
+    }
     if let [worker, directory, libraries @ ..] = args.as_slice()
         && worker == "--stage-toolchain-package"
         && libraries.len() <= 1

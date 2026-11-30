@@ -254,37 +254,6 @@ pub(super) fn flavour(
     }
 }
 
-pub(super) fn library_request(
-    mut request: CheckRequest,
-    product_root: Option<PathBuf>,
-    selection: (bool, super::ProductLibraries),
-    meter: &mut Meter,
-    installed: Option<&hirsel_core_driver::installation::Installed>,
-    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
-) -> std::io::Result<CheckRequest> {
-    if let Some(root) = product_root {
-        return super::Driver::prepare_package_product(
-            hirsel_compiler_id::IDENTITY,
-            request,
-            &root,
-            meter,
-            selection,
-        );
-    }
-    if let Some(install) = installed
-        && matches!(request.library, LibraryInput::Sources)
-    {
-        let image = match dev {
-            Some(build) => build.installed_product(install, hirsel_compiler_id::IDENTITY, "std")?,
-            None => install.product(hirsel_compiler_id::IDENTITY, "std")?,
-        };
-        if let Some(image) = image {
-            request.library = LibraryInput::SourcesWithInstallation(image);
-        }
-    }
-    Ok(request)
-}
-
 pub(super) fn installed_std_image(
     meter: &mut hirsel_core_driver::Meter,
     source_libraries: bool,

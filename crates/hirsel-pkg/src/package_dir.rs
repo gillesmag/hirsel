@@ -366,7 +366,7 @@ impl PackageDir {
         let manifest = |content: &Content, root| {
             Self::manifest_from_content(
                 content,
-                &head.id,
+                Some(&head.id),
                 Some(root),
                 content_bindings(content),
                 None,
@@ -399,16 +399,7 @@ impl PackageDir {
                     "{id} is bound both to the toolchain and to a published library"
                 )));
             }
-            let supplied = crate::installed::InstalledPackages::read(&id, &installed)?;
-            let mut package = Self::manifest_from_content(
-                &supplied,
-                &head.id,
-                None,
-                content_bindings(&supplied),
-                None,
-            );
-            package.toolchain = true;
-            dependencies.push(package);
+            dependencies.push(Self::toolchain_dependency(&id, &installed)?);
         }
         Ok(Self {
             package: manifest(head, archive.head),
@@ -422,10 +413,22 @@ impl PackageDir {
         })
     }
 
+    /// Capture a host-supplied dependency with its package-relative source names.
+    pub fn toolchain_dependency(
+        id: &Id,
+        installed: impl FnOnce() -> io::Result<Option<crate::installed::InstalledPackages>>,
+    ) -> io::Result<PackageManifest> {
+        let content = crate::installed::InstalledPackages::read(id, installed)?;
+        let mut package =
+            Self::manifest_from_content(&content, None, None, content_bindings(&content), None);
+        package.toolchain = true;
+        Ok(package)
+    }
+
     /// `bindings` are `(alias, identity, pin)`, with a pin for each published binding.
     fn manifest_from_content<'a>(
         content: &Content,
-        selected: &Id,
+        selected: Option<&Id>,
         root: Option<Root>,
         bindings: impl IntoIterator<Item = (&'a str, &'a Id, Option<Root>)>,
         tests: Option<&BTreeMap<String, Source>>,
@@ -443,7 +446,7 @@ impl PackageDir {
                     .flat_map(|tests| tests.iter().map(|row| (row, true))),
             )
             .map(|((file, source), test)| {
-                let logical = if content.id == *selected {
+                let logical = if selected == Some(&content.id) {
                     file.clone()
                 } else {
                     format!("{}/{file}", content.id)
@@ -617,7 +620,7 @@ impl crate::package_resolve::Resolution {
                 None
             };
             let mut package =
-                PackageDir::manifest_from_content(content, selected, root, bindings, tests);
+                PackageDir::manifest_from_content(content, Some(selected), root, bindings, tests);
             package.toolchain = supplied;
             if let Some(rows) = ceilings.remove(&id) {
                 package.namespace.as_mut().unwrap().authority = rows;

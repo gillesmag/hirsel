@@ -156,7 +156,9 @@ impl Installed {
         self.registration
             .prepared
             .get(target)
-            .filter(|s| s.image == image)
+            .into_iter()
+            .flatten()
+            .find(|s| s.image == image)
             .map(|selection| selection.record)
     }
 
@@ -170,7 +172,9 @@ impl Installed {
             .registration
             .prepared
             .get(target)
-            .filter(|selection| selection.record == expected)
+            .into_iter()
+            .flatten()
+            .find(|selection| selection.record == expected)
             .ok_or(AdmissionError::Binding("prepared library digest"))?;
         let mut file = std::fs::File::open(path(&self.root, expected))?;
         let len = usize::try_from(file.metadata()?.len())

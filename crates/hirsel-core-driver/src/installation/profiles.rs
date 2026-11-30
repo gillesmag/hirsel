@@ -1,0 +1,183 @@
+//! Host installation of a closed selection of toolchain libraries.
+use super::*;
+use crate::image::ImageInput;
+use crate::instances::{InstanceSet, InstanceStop};
+use crate::{CheckRequest, Driver};
+use hirsel_core_ir::Identity;
+use hirsel_pkg::package_content::{Id, toolchain_closure, toolchain_major};
+use std::collections::BTreeSet;
+use std::fs::File;
+
+pub(super) fn lock(root: &Path) -> io::Result<File> {
+    std::fs::create_dir_all(root)?;
+    let directory = File::open(root)?;
+    directory.lock()?;
+    Ok(directory)
+}
+
+impl Registration {
+    pub(super) fn select(&mut self, target: &str, selection: PreparedSelection) {
+        let rows = self.prepared.entry(target.to_owned()).or_default();
+        match rows.binary_search_by_key(&selection.image, |s| s.image) {
+            Ok(at) => rows[at] = selection,
+            Err(at) => rows.insert(at, selection),
+        }
+    }
+}
+
+impl Installed {
+    /// Prepare a host-selected library tree and installed toolchain archives; no
+    /// application sources, entry, grants, or requests take part in this installation.
+    pub fn prepare_libraries(
+        root: &Path,
+        triple: &str,
+        sources: Option<&Path>,
+        packages: &[String],
+    ) -> io::Result<ContentHash> {
+        let compiler = hirsel_compiler_id::IDENTITY;
+        let root = crate::product::normalized(root);
+        let _lock = lock(&root)?;
+        let mut installed = Self::at(&root)?
+            .ok_or_else(|| io::Error::other("prepare-libraries requires an installed prefix"))?;
+        let target = Target::from_triple(triple)
+            .ok_or_else(|| io::Error::other(format!("unsupported library target {triple}")))?;
+        let archive = installed
+            .runtime(triple, Flavour::PLAIN)
+            .ok_or_else(|| io::Error::other("no registered runtime for the library target"))?;
+        if !archive.is_file() {
+            return Err(io::Error::other("registered runtime is missing"));
+        }
+        let cache = installed.cache();
+        let mut request = CheckRequest::library_request(sources, &cache)?;
+        let roots = packages
+            .iter()
+            .map(|name| {
+                let major = toolchain_major(name)
+                    .ok_or_else(|| io::Error::other(format!("unknown toolchain library {name}")))?;
+                Ok(Id {
+                    name: name.clone(),
+                    major,
+                })
+            })
+            .collect::<io::Result<BTreeSet<_>>>()?;
+        for id in toolchain_closure(&roots) {
+            request.inputs.packages.push(
+                hirsel_pkg::package_dir::PackageDir::toolchain_dependency(&id, || {
+                    Ok(Some(hirsel_pkg::installed::InstalledPackages(
+                        cache.clone(),
+                    )))
+                })?,
+            );
+        }
+        if sources.is_none() {
+            let std = installed
+                .product(compiler, "std")?
+                .ok_or_else(|| io::Error::other("installed std product missing"))?;
+            request.capture_sources()?;
+            request.inputs.normalise(None);
+            if !request.includes_packages(&std)? {
+                return Err(io::Error::other(
+                    "installed std differs from compiler libraries",
+                ));
+            }
+        }
+        let mut input = ImageInput::prepare(request, true)?;
+        let stamp = input.digest()?;
+        let directory = Path::new("core-packages/library-inputs")
+            .join(compiler.0.to_string())
+            .join(stamp.to_string());
+        input.set_store(root.join(&directory));
+        let (checked, image) =
+            Driver::new(compiler).produce_package(input, &mut Meter::new(false), true, stamp)?;
+        let image = image.ok_or_else(|| {
+            io::Error::other(format!(
+                "library selection refused: {:?}, {:?}, {:?}",
+                checked.diagnostics.first(),
+                checked.incomplete.first(),
+                checked.resources.first(),
+            ))
+        })?;
+        let mut library = PreparedLibrary::new(compiler.0, image.identity, triple);
+        let mut resolver = hirsel_core_materialize::Resolver::default();
+        let mut verified = BTreeSet::new();
+        for definition in image.directory()?.definitions.keys() {
+            let body = checked.demand_body(definition)?;
+            if body.check.function.is_none() || body.check.template.is_some() {
+                continue;
+            }
+            let root_id = Identity::plain(definition.clone());
+            if verified.contains(&root_id) {
+                continue;
+            }
+            let mut set = InstanceSet::default().for_target(Some(target));
+            let reached = crate::instance_walk::collect_instances(
+                [root_id],
+                crate::native::DEFAULT_INSTANCE_LIMIT,
+                |id| checked.instance_step(id, &mut set, None, &mut resolver, &mut |_, _| {}),
+            );
+            let reached = match reached {
+                Ok(ids) => ids,
+                Err(InstanceStop::Incomplete { .. } | InstanceStop::Unsupported(_)) => continue,
+                Err(stop) => return Err(io::Error::other(stop.to_string())),
+            };
+            for identity in reached {
+                if verified.insert(identity.clone()) {
+                    library
+                        .verify_body(&set.get(&identity).code)
+                        .map_err(io::Error::other)?;
+                }
+            }
+        }
+        let record = library.publish(&root)?;
+        installed.registration.select(
+            triple,
+            PreparedSelection {
+                image: image.identity,
+                record,
+                directory,
+            },
+        );
+        installed.registration.write(&root)?;
+        Ok(record)
+    }
+}
+
+impl Driver {
+    pub(crate) fn take_prepared_library(&mut self, image: Option<&CoreImage>) -> Option<ContentHash> {
+        self.prepared_image.take().or_else(|| image.map(|i| i.identity))
+    }
+
+    /// Prefer the largest registered input set matching this request's captured
+    /// packages. The application checker retains its own sources and authority.
+    pub fn select_prepared_library(
+        &mut self,
+        install: &Installed,
+        target: &str,
+        request: &mut CheckRequest,
+    ) -> io::Result<()> {
+        self.prepared_image = None;
+        request.inputs.normalise(request.manifest.as_deref());
+        let mut selected = None;
+        for row in install
+            .registration
+            .prepared
+            .get(target)
+            .into_iter()
+            .flatten()
+        {
+            let image = CoreImage::open(self.compiler, &install.root.join(&row.directory))?
+                .filter(|image| image.identity == row.image)
+                .ok_or_else(|| {
+                    io::Error::other("registered prepared library image missing or damaged")
+                })?;
+            let rank = (image.directory()?.inputs.packages.len(), row.image);
+            if selected.is_none_or(|previous| rank > previous)
+                && request.includes_packages(&image)?
+            {
+                selected = Some(rank);
+            }
+        }
+        self.prepared_image = selected.map(|(_, image)| image);
+        Ok(())
+    }
+}

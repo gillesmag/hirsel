@@ -529,6 +529,7 @@ impl Driver {
 }
 
 pub struct Driver {
+    pub(crate) prepared_image: Option<ContentHash>,
     pub compiler: hirsel_core_ids::CompilerIdentity,
     pub schema_limits: hirsel_data::SchemaLimits,
     pub(crate) package_check: bool,
@@ -550,6 +551,7 @@ impl Driver {
         Self {
             compiler,
             schema_limits: Default::default(),
+            prepared_image: None,
             package_check: false,
             #[cfg(test)]
             layers: Default::default(),

@@ -59,20 +59,8 @@ impl CheckRequest {
         Ok(true)
     }
 
-    pub(crate) fn prepared_image(&self) -> io::Result<Option<ContentHash>> {
-        Ok(match &self.library {
-            LibraryInput::SourcesWithInstallation(installed)
-                if self.includes_packages(installed)? =>
-            {
-                Some(installed.identity)
-            }
-            LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(i.identity),
-            _ => None,
-        })
-    }
-
     /// Match the normalized captured sources without changing checker provenance.
-    fn includes_packages(&self, image: &CoreImage) -> io::Result<bool> {
+    pub(crate) fn includes_packages(&self, image: &CoreImage) -> io::Result<bool> {
         let directory = image.directory()?;
         for in_image in &directory.inputs.packages {
             let Some(requested) = self
@@ -115,8 +103,6 @@ impl CheckRequest {
 pub enum LibraryInput {
     #[default]
     Sources,
-    /// Check the sources and match their stamps to an installed verification record.
-    SourcesWithInstallation(Arc<CoreImage>),
     Image(Arc<CoreImage>),
     ReachableImage(Arc<CoreImage>),
     Produce,
@@ -238,8 +224,13 @@ impl ImageInput {
             .packages
             .iter()
             .map(|package| {
-                stamp(package, request.manifest.as_deref(), None, canonical_names)
-                    .map(|stamp| (package.package.clone(), stamp))
+                stamp(
+                    package,
+                    request.manifest.as_deref(),
+                    None,
+                    canonical_names && package.namespace.is_none(),
+                )
+                .map(|stamp| (package.package.clone(), stamp))
             })
             .collect::<io::Result<_>>()?;
         Ok(Self { request, stamps })

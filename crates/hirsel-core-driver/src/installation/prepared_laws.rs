@@ -25,9 +25,10 @@ fn installed_record_checks_the_selected_digest_and_body() {
         .unwrap();
     let digest = record.publish(prefix.path()).unwrap();
     let mut registration = Registration::default();
-    registration.prepared.insert(
-        TARGET.to_owned(),
+    registration.select(
+        TARGET,
         PreparedSelection {
+            directory: PathBuf::from("checked"),
             image,
             record: digest,
         },
@@ -136,9 +137,10 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
     }
     let digest = library.publish(dir.path()).unwrap();
     let mut registration = Registration::default();
-    registration.prepared.insert(
-        TARGET.into(),
+    registration.select(
+        TARGET,
         PreparedSelection {
+            directory: PathBuf::from("checked"),
             image,
             record: digest,
         },

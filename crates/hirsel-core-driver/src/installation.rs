@@ -40,10 +40,11 @@ mod exec_helper;
 mod prepared;
 #[cfg(test)]
 mod prepared_laws;
+mod profiles;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
 const FILE: &str = "hirsel-core-toolchain.json";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
@@ -102,15 +103,16 @@ impl Flavour {
     };
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PreparedSelection {
+    directory: PathBuf,
     image: ContentHash,
     record: ContentHash,
 }
 
 #[derive(Default)]
 struct Registration {
-    prepared: BTreeMap<String, PreparedSelection>,
+    prepared: BTreeMap<String, Vec<PreparedSelection>>,
     products: BTreeMap<String, PathBuf>,
     runtimes: BTreeMap<(Flavour, String), PathBuf>,
     exec_helpers: BTreeMap<String, PathBuf>,
@@ -261,6 +263,7 @@ pub fn register<'a>(
     runtimes: impl IntoIterator<Item = (Flavour, (&'a [u8], &'a str))>,
     link: Option<(&str, &Path)>,
 ) -> io::Result<()> {
+    let _lock = profiles::lock(root)?;
     stage_product(root, name, image, runtimes, link, None)?
         .registration
         .write(root)
@@ -278,10 +281,10 @@ fn stage_product<'a>(
     std::fs::create_dir_all(&root)?;
     let mut registration = Registration::read(&root)?.unwrap_or_default();
     let image_path = crate::product::normalized(&image.store_root());
-    if name == "std" {
-        registration
-            .prepared
-            .retain(|_, selection| selection.image == image.identity);
+    if let Some(previous) = registration.products.get(name) {
+        for selections in registration.prepared.values_mut() {
+            selections.retain(|s| &s.directory != previous || s.image == image.identity);
+        }
     }
     registration.products.insert(
         name.to_owned(),
@@ -648,6 +651,7 @@ pub fn publish_product(
         }
         (None, None) => None,
     };
+    let _lock = profiles::lock(&root)?;
     // Refuse an incompatible registration before replacing the installed compiler.
     Registration::read(&root)?;
     std::fs::create_dir_all(&root)?;
@@ -710,9 +714,10 @@ pub fn publish_product(
         if std {
             let prepared = prebuild(compiler, &product.image, target, &archive, recipe, meter)?;
             let digest = prepared.publish(&root)?;
-            installed.registration.prepared.insert(
-                target.to_owned(),
+            installed.registration.select(
+                target,
                 PreparedSelection {
+                    directory: installed.registration.products["std"].clone(),
                     image: product.image.identity,
                     record: digest,
                 },
