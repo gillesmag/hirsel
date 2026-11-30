@@ -604,7 +604,7 @@ fn run_compiler_request(
     }
     let test_runs = if test_command {
         request.entry = None;
-        Some(test_command::runs(manifest_runs, &grants, root_limit, test_command)?)
+        Some(test_command::runs(manifest_runs, &grants, root_limit)?)
     } else {
         None
     };

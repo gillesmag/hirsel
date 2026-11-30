@@ -135,9 +135,12 @@ impl Visibility {
         argv.extend(["--package-store".into(), path("packages")]);
         let libraries = law.libraries.to_str().unwrap().to_owned();
         match args[0] {
-            "inspect" | "check" => {
-                argv.extend(["--libraries".into(), libraries, "--store".into(), path("checks")])
-            }
+            "inspect" | "check" => argv.extend([
+                "--libraries".into(),
+                libraries,
+                "--store".into(),
+                path("checks"),
+            ]),
             "pack" => argv.extend(["--libraries".into(), libraries]),
             _ => {}
         }
@@ -215,7 +218,10 @@ fn formatter_keeps_pkg_and_refuses_misplaced_modifiers() {
     let (status, formatted, stderr) =
         fmt("@compact(u32)\npkg type Point {x:u64}\npkg cold fn pkg()->u64{pkg.member()}");
     assert_eq!(status, Some(0), "{stderr}");
-    assert!(formatted.contains("pkg cold fn pkg() -> u64"), "{formatted}");
+    assert!(
+        formatted.contains("pkg cold fn pkg() -> u64"),
+        "{formatted}"
+    );
     assert!(formatted.contains("pkg.member()"), "{formatted}");
     assert_eq!(fmt(&formatted).1, formatted);
     for invalid in [
@@ -478,10 +484,9 @@ fn package_visibility_survives_archives_and_authority_cards() {
         } else {
             assert_ne!(old_root, root);
             let previous = previous.as_ref().unwrap();
-            let plan: serde_json::Value = serde_json::from_str(&v.pass_at(
-                "installed",
-                &["update", "first", "--plan", "--json"],
-            ))
+            let plan: serde_json::Value = serde_json::from_str(
+                &v.pass_at("installed", &["update", "first", "--plan", "--json"]),
+            )
             .unwrap();
             assert_eq!(
                 plan["result"]["plan"]["exports"][format!("{PROVIDER}@1")],
@@ -494,10 +499,7 @@ fn package_visibility_survives_archives_and_authority_cards() {
         select(&root, "");
         v.pass_at("installed", &["check", "."]);
         assert_eq!(source, interface("installed", "first", &[]));
-        assert_eq!(
-            card("", "workspace/consumer"),
-            card("installed", ".")
-        );
+        assert_eq!(card("", "workspace/consumer"), card("installed", "."));
     }
 
     let before = card("installed", ".");
@@ -505,17 +507,17 @@ fn package_visibility_survives_archives_and_authority_cards() {
         before["reached"]["scope/observe"]["kinds"],
         serde_json::json!([])
     );
-    let helpers = v.read(HELPERS_FILE).replace(
-        "let _ = channel.receive(rx); Ok(())",
-        "host.sync_dir(d)",
-    );
+    let helpers = v
+        .read(HELPERS_FILE)
+        .replace("let _ = channel.receive(rx); Ok(())", "host.sync_dir(d)");
     v.law.write(HELPERS_FILE, helpers);
     v.fail("", &["check", "workspace/consumer"], "reaches Dir");
     v.consumer_manifest(
         &ALIAS.replace("authority: []", "authority: [Dir]"),
         "workspace/consumer",
     );
-    v.law.write(READER, "pub fn accepted() -> u64 { first.answer() }\n");
+    v.law
+        .write(READER, "pub fn accepted() -> u64 { first.answer() }\n");
     let changed = pack();
     assert_ne!(root, changed);
     assert_eq!(source, interface("", &archive, &[]));

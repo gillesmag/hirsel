@@ -295,7 +295,10 @@ fn refusal_cases_keep_their_corpus_rules() {
     let law = PackageLaw::new();
     let programs = law.libraries.join("programs");
     for package in ["store", "runner"] {
-        copy_tree(&programs.join(package), &law.path(&format!("work/{package}")));
+        copy_tree(
+            &programs.join(package),
+            &law.path(&format!("work/{package}")),
+        );
     }
     law.write(
         "work/hirsel.hcfg",
@@ -340,7 +343,9 @@ fn refusal_cases_keep_their_corpus_rules() {
     assert_eq!(rows(Some(0)), all(true));
     let originals: Vec<String> = cases
         .iter()
-        .map(|(path, ..)| std::fs::read_to_string(law.path(&format!("work/runner/{path}"))).unwrap())
+        .map(|(path, ..)| {
+            std::fs::read_to_string(law.path(&format!("work/runner/{path}"))).unwrap()
+        })
         .collect();
     let edit = |change: &dyn Fn(&str, &str) -> String| {
         for ((path, rule, at), source) in cases.iter().zip(&originals) {

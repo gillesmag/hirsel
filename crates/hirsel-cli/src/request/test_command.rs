@@ -171,7 +171,11 @@ impl Request<'_> {
 /// with the corpus's matcher, before any test runs.
 pub(super) fn refusal_rows(
     driver: &mut hirsel_core_driver::Driver,
-    cases: Option<(hirsel_core_driver::CheckRequest, Option<PathBuf>, Vec<RefusalCase>)>,
+    cases: Option<(
+        hirsel_core_driver::CheckRequest,
+        Option<PathBuf>,
+        Vec<RefusalCase>,
+    )>,
     libraries: impl Fn() -> hirsel_core_driver::product::ProductLibraries,
     owner: &Option<PackageId>,
     json: bool,
@@ -218,7 +222,6 @@ pub(super) fn runs(
     manifest: Option<TestRuns>,
     grants: &Grants,
     root_limit: Option<u64>,
-    test_command: bool,
 ) -> Result<TestRuns, Box<dyn std::error::Error>> {
     use crate::launch_settings as settings;
     Ok(match manifest {
@@ -232,10 +235,13 @@ pub(super) fn runs(
             runs
         }
         None => {
-            if test_command && root_limit.is_none() {
+            if root_limit.is_none() {
                 settings::root_limit(root_limit, settings::RootLimit::AdHocTest)?;
             }
-            TestRuns::given(root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT), grants.clone())
+            TestRuns::given(
+                root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT),
+                grants.clone(),
+            )
         }
     })
 }

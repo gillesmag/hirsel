@@ -393,8 +393,9 @@ impl Manifest {
             .and_then(|t| t.refusals.take())
             .unwrap_or_default();
         for path in &refusal_cases {
-            path_rule(path, ".hirsel")
-                .map_err(|rule| format!("tests.refusals: {path:?} breaks the path rules: {rule}"))?;
+            path_rule(path, ".hirsel").map_err(|rule| {
+                format!("tests.refusals: {path:?} breaks the path rules: {rule}")
+            })?;
         }
         let mut prefixes = BTreeSet::new();
         let mut archive_paths = BTreeSet::new();

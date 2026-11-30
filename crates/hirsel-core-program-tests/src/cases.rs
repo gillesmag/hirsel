@@ -14,13 +14,13 @@ use std::{borrow::Cow, collections::HashMap};
 
 #[path = "../../../core/front/support/cases.rs"]
 mod case_source;
-#[path = "../../../core/front/support/refusals.rs"]
-#[allow(dead_code)]
-mod refusal_match;
 mod engines;
 mod inference;
 mod numeric_cost;
 mod ordered_cost;
+#[path = "../../../core/front/support/refusals.rs"]
+#[allow(dead_code)]
+mod refusal_match;
 mod targets;
 use case_source::DiagnosticExpectation;
 
