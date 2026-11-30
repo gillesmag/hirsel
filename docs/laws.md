@@ -234,6 +234,8 @@ Fields:
   contributes its full path and its source bytes without doc comments, in path order.
 - **`sig`.** The same, over the PROG-5 identity and checked signature digest of each
   production definition those definitions name directly, in path order.
+  A contextual constructor contributes the type selected by checking its use.
+  A constructor that cannot be resolved refuses the lock calculation.
 - **`run`.** The same, over the test's effective run configuration from `hirsel.hcfg`:
   root limit, grants, directories and environment values.
 - **`bug` and `oracle`.** The same, over the text of the test's `/// bug:` and

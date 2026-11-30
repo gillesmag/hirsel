@@ -1,9 +1,9 @@
 hirsel.laws 1
-doc@1/projector_laws/projector_shreds_order_lines src=0bdd9e27f07e2c23 sig=65ca61c2d6189ef6 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-doc@1/store_laws/d10_historical_hybrid src=d939f23debbc74b5 sig=dc12da040f780c2d run=b1818af2b24835d3 bug=- oracle=- rows=pending
-doc@1/store_laws/d8_generated_pairs_match_scan src=fd6638bfdad32f00 sig=c720428377c121e5 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-doc@1/store_laws/d8_index_recheck src=8d2cfc775d4c99cf sig=d0d5c9b7a1386169 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-doc@1/store_laws/d8_ranges_match_scan src=939c4ac9893d789d sig=44264c76feba4eff run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/projector_laws/projector_shreds_order_lines src=0bdd9e27f07e2c23 sig=2f84ff075fd29b49 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/store_laws/d10_historical_hybrid src=d939f23debbc74b5 sig=928749008ad22ea0 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/store_laws/d8_generated_pairs_match_scan src=fd6638bfdad32f00 sig=94998468b8bb5a99 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/store_laws/d8_index_recheck src=8d2cfc775d4c99cf sig=0bef769c1a13f764 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/store_laws/d8_ranges_match_scan src=939c4ac9893d789d sig=721702974027d9bf run=b1818af2b24835d3 bug=- oracle=- rows=pending
 doc@1/tests/d10_open_current_payload src=6b075b9c4c49c1f0 sig=701f46dd19be129c run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 doc@1/tests/d11_json_grammar_and_number_classes src=d2a1d72a66cd239c sig=b56878ab18cffea5 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 doc@1/tests/d11_nonfinite_offset src=618996f5aad38b31 sig=3f66347a93193829 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
@@ -48,4 +48,4 @@ doc@1/tests/d6_dictionary_65537_from_0 src=064ceb07ce26c9a3 sig=c8491b7ac82ce322
 doc@1/tests/d6_dictionary_65537_from_32769 src=f49a99777313e45e sig=c8491b7ac82ce322 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 doc@1/tests/d7_numeric_key_order src=e149fbecd4c6328f sig=72e290667e444d9a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 doc@1/tests/d9_encoded_term_budgets src=ba5caa30ecc5cd55 sig=0cfd4ac1b2824dcc run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-doc@1/tests/d9_store_put_100000_paths src=dedd449888ccd5fa sig=ccc5645206bcc27d run=b1818af2b24835d3 bug=- oracle=- rows=pending
+doc@1/tests/d9_store_put_100000_paths src=dedd449888ccd5fa sig=6ea6ca7eaad58f07 run=b1818af2b24835d3 bug=- oracle=- rows=pending

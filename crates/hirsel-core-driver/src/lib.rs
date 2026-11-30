@@ -167,6 +167,7 @@ pub struct CheckProduct {
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
+    constant_constructor_types: BTreeMap<DefPath, BTreeSet<DefPath>>,
     /// Each computed constant's evaluation, by path and target (LANG-20).
     constant_values: Arc<comptime::Values>,
 }
@@ -180,13 +181,6 @@ impl CheckProduct {
     pub fn authority_refusal(&self) -> Option<&str> {
         self.authority_refusal.as_deref()
     }
-    pub fn definition_reads(&self, id: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {
-        self.headers
-            .row(id)
-            .into_iter()
-            .flat_map(|row| row.reads.iter().chain(&row.body_reads).copied())
-    }
-
     fn empty(compiler: hirsel_core_ids::CompilerIdentity, index: Arc<NameIndex>) -> Self {
         Self {
             compiler,
@@ -217,6 +211,7 @@ impl CheckProduct {
             export_declarations: BTreeMap::new(),
             program_exports: None,
             headers: Arc::default(),
+            constant_constructor_types: BTreeMap::new(),
             constant_values: Arc::default(),
         }
     }
@@ -902,6 +897,7 @@ impl Driver {
             if let Some((_, editor)) = &mut editor {
                 editor.declarations(&p);
             }
+            result.capture_constant_constructor_types(&p);
             if produce && declarations_accepted {
                 result.library = Some(Arc::new(p.into_library()));
             } else {

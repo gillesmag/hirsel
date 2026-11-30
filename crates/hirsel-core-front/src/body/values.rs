@@ -692,7 +692,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 _ => {
                     let from = p.modules[self.at.module as usize].id;
-                    self.out.constructor_candidates = true;
                     let (d, case) = match p.bare_constructor(from, name) {
                         Ok(found) => found,
                         Err(message) => {
@@ -700,6 +699,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             return (ERROR, None);
                         }
                     };
+                    self.out
+                        .constructor_types
+                        .insert(p.decls[d.index()].path.clone());
                     let (fields, labelled) = match (&p.decls[d.index()].body, case) {
                         (DeclBody::Record(fs), None) => (fs, true),
                         (DeclBody::Variant(cs), Some(i)) => {
@@ -737,22 +739,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         // FAIL-11, T1.2: a resource literal is itself the `Result`, so under an expected
         // `Result` its name is the resource type's, as with no expected type.
-        self.out.constructor_types.insert(decl.path.clone());
-        if found.is_none() && is_core_prelude(&decl.path, &["Result"]) {
-            self.out.constructor_candidates = true;
-            let resource = p.index.constructor_candidates(from, name).find_map(|id| {
-                let Some(Def::Type(r)) = p.by_definition[id.0 as usize] else {
-                    return None;
-                };
-                let rd = &p.decls[r.index()];
-                match &rd.body {
-                    DeclBody::Record(fs) if matches!(rd.repr, Repr::Resource) => Some((r, fs)),
-                    _ => None,
-                }
-            });
-            if let Some((r, fields)) = resource {
-                return self.construct(n, r, None, fields, true, args, want);
-            }
+        if found.is_none()
+            && is_core_prelude(&decl.path, &["Result"])
+            && let Some((r, fields)) = p.resource_constructor(from, name)
+        {
+            self.out
+                .constructor_types
+                .insert(p.decls[r.index()].path.clone());
+            return self.construct(n, r, None, fields, true, args, want);
         }
         let Some((case, fields, labelled)) = found else {
             let a = self.shown(want.map_or(ERROR, |w| w.ty));
@@ -772,6 +766,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         };
+        self.out.constructor_types.insert(decl.path.clone());
         self.construct(n, d, case, fields, labelled, args, want)
     }
     /// Resolve the label against the field and return the ordinary operand.

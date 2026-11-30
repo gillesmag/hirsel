@@ -1087,8 +1087,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut frame = child.capture_frame.take().unwrap();
         frame.callback_paths = std::mem::take(&mut child.descriptors.paths);
         self.descriptors = std::mem::take(&mut frame.outer_descriptors);
-        let out = child.finish();
-        self.out.columns.extend(out.columns);
+        let mut out = child.finish();
+        self.out.inherit_nested_facts(&mut out);
         self.out.flow.violations.extend(out.flow.violations);
         self.out.flow.stages.extend(out.flow.stages);
         if out.flow.waits {
@@ -1100,7 +1100,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let refused = self.out.merge_refusals(out.refusals, out.resource_refusal);
         self.out.gaps.extend(out.gaps);
         self.out.counts += out.counts;
-        self.out.computed.extend(out.computed);
         if out.function.is_none() {
             self.halt();
             return (if refused { ERROR } else { ty }, None);

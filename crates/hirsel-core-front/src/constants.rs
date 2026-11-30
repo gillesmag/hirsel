@@ -11,7 +11,7 @@ use hirsel_core_ir::Ty;
 use hirsel_core_layout::Scalar;
 use hirsel_core_syntax::{NodeId, NodeKind, TokenKind};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 pub use lengths::LengthWhy;
 
@@ -30,6 +30,8 @@ pub struct Constant {
     pub computed: bool,
     /// Whether an `Inline` length may name it, and why not (SEM-9).
     pub length: Result<(), LengthWhy>,
+    /// Types selected by contextual constructors in the initializer.
+    pub constructor_types: BTreeSet<DefPath>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct ConstValue {
@@ -91,6 +93,7 @@ impl Program<'_> {
                     expr,
                     computed: false,
                     length,
+                    constructor_types: BTreeSet::new(),
                 });
             }
         }
@@ -230,6 +233,7 @@ struct ConstCx<'p, 'a> {
     /// A length constant evaluated before constants are registered: a name reads
     /// another length constant (SEM-9).
     early: bool,
+    constructor_types: Option<&'p mut BTreeSet<DefPath>>,
 }
 impl ConstCx<'_, '_> {
     fn fail(&mut self, n: NodeId, message: &str) -> Option<ConstValue> {
@@ -664,6 +668,11 @@ impl ConstCx<'_, '_> {
         let ty = ty.unwrap_or_else(|| self.p.types.mk(TyKind::Adt(d, args)));
         if self.p.kind(ty) != Kind::Plain {
             return self.fail(n, "a constant constructor must be plain");
+        }
+        if matches!(target, Target::ContextualConstructor { .. })
+            && let Some(types) = &mut self.constructor_types
+        {
+            types.insert(self.p.decls[d.index()].path.clone());
         }
         Some(ConstValue { ty, ..value })
     }

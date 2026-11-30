@@ -187,11 +187,11 @@ pub struct Header {
     source: ContentHash,
     // Publication preserves definition IDs, and requests append to that index.
     // Signature dependencies are already resolved by the producing request.
-    pub reads: Vec<DefinitionId>,
-    pub body_reads: Vec<DefinitionId>,
-    /// The `body_reads` that only a contextual constructor's candidate set
-    /// put there: no body name resolves to them directly.
-    pub body_candidates: Vec<DefinitionId>,
+    pub(crate) reads: Vec<DefinitionId>,
+    pub(crate) body_reads: Vec<DefinitionId>,
+    /// Present when the item has contextual constructors. These candidates
+    /// occur in `reads` or `body_reads` only as possible bindings.
+    pub(crate) contextual_candidates: Option<Vec<DefinitionId>>,
     pub(crate) has_body: bool,
     pub(crate) header_end: u32,
     pub(crate) site: Site,
@@ -574,7 +574,8 @@ impl Keys {
         let mut makers = vec![];
         let mut reads = Vec::new();
         let mut body_reads = Vec::new();
-        let mut body_candidates = Vec::new();
+        let mut direct = Vec::new();
+        let mut candidates = Vec::new();
         for ((m, rows), digests) in modules.iter().zip(resolutions).zip(shape.headers) {
             for (ordinal, ((item, resolution), (end, digest))) in
                 m.syntax.items().zip(rows).zip(digests).enumerate()
@@ -608,20 +609,22 @@ impl Keys {
                 let path = index.definition_path(definition);
                 reads.clear();
                 body_reads.clear();
-                body_candidates.clear();
+                direct.clear();
+                candidates.clear();
+                let mut contextual = false;
                 for name in &resolution.names {
                     let header = (item.tree.node(name.node).origin.span.start as usize) < end;
                     let into = if header { &mut reads } else { &mut body_reads };
                     match name.target {
                         Target::Definition(id) => {
+                            direct.push(id);
                             into.push(id);
                         }
                         Target::ContextualConstructor { name } => {
-                            let candidates = keys.constructors(index, m.id, name);
-                            if !header {
-                                body_candidates.extend(candidates.iter().copied());
-                            }
-                            into.extend(candidates.iter().copied());
+                            contextual = true;
+                            let possible = keys.constructors(index, m.id, name);
+                            candidates.extend(possible.iter().copied());
+                            into.extend(possible.iter().copied());
                         }
                         _ => {}
                     }
@@ -630,15 +633,10 @@ impl Keys {
                 reads.dedup();
                 body_reads.sort_unstable();
                 body_reads.dedup();
-                body_candidates.sort_unstable();
-                body_candidates.dedup();
-                for name in &resolution.names {
-                    if let Target::Definition(id) = name.target
-                        && (item.tree.node(name.node).origin.span.start as usize) >= end
-                    {
-                        body_candidates.retain(|&c| c != id);
-                    }
-                }
+                direct.sort_unstable();
+                candidates.sort_unstable();
+                candidates.dedup();
+                candidates.retain(|id| direct.binary_search(id).is_err());
                 if index.get(definition).kind == DefinitionKind::Clone {
                     hooks.push((definition, reads.clone()));
                 }
@@ -660,7 +658,7 @@ impl Keys {
                     header_end: end as u32,
                     site: index.get(definition).site,
                     body_reads: body_reads.clone(),
-                    body_candidates: body_candidates.clone(),
+                    contextual_candidates: contextual.then(|| candidates.clone()),
                     reads: reads.clone(),
                     anchor: (m.id, m.source, ordinal as u32),
                 });

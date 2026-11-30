@@ -1,4 +1,4 @@
 hirsel.laws 1
-reservation@1/laws/checkout_schedules src=ed4476cda746c0e4 sig=0407547682b4223d run=5ffc56bae06a36d7 bug=e01b994e3336768b oracle=e0ae6956c574fcc0 rows=pending
-reservation@1/laws/participant_phases src=7bfa14fa99ac4872 sig=48aeca546be243e6 run=5ffc56bae06a36d7 bug=7b0f044a0aa0d457 oracle=f77bb15d48434db6 rows=pending
-reservation@1/laws/quota_phases src=b6edb4ec99d69b9a sig=69e89f44a9e29789 run=5ffc56bae06a36d7 bug=c91e51ac89cd44ee oracle=c1dc8ebff8e4fd73 rows=pending
+reservation@1/laws/checkout_schedules src=ed4476cda746c0e4 sig=00cadaaff3fd106a run=5ffc56bae06a36d7 bug=e01b994e3336768b oracle=e0ae6956c574fcc0 rows=pending
+reservation@1/laws/participant_phases src=7bfa14fa99ac4872 sig=83bb38906b18ba13 run=5ffc56bae06a36d7 bug=7b0f044a0aa0d457 oracle=f77bb15d48434db6 rows=pending
+reservation@1/laws/quota_phases src=b6edb4ec99d69b9a sig=e9992950cde25b3e run=5ffc56bae06a36d7 bug=c91e51ac89cd44ee oracle=c1dc8ebff8e4fd73 rows=pending

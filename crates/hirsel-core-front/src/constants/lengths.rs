@@ -200,6 +200,7 @@ impl Program<'_> {
             target: None,
             targeted: false,
             early: true,
+            constructor_types: None,
         };
         let value = cx.expr(expr, Some(ty), true);
         // The constant's own evaluation reports any refusal, once.

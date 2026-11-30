@@ -1,12 +1,21 @@
 use crate::dev_build::Build as DevBuild;
 use crate::product::ProductLibraries;
 use crate::{
-    CheckProduct, CheckRequest, ContentHash, CorpusManifest, Meter, ModuleInput, Site,
-    reachability, request_record,
+    CheckProduct, CheckRequest, ContentHash, CorpusManifest, DefinitionId, Meter, ModuleInput,
+    Site, reachability, request_record,
 };
 use hirsel_core_ids::DefPath;
 use std::io;
 use std::sync::Arc;
+
+impl CheckProduct {
+    pub fn definition_reads(&self, id: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {
+        self.headers
+            .row(id)
+            .into_iter()
+            .flat_map(|row| row.reads.iter().chain(&row.body_reads).copied())
+    }
+}
 
 pub(super) enum CheckReuse<'a, 'cache> {
     Ordinary,

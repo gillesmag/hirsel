@@ -456,6 +456,23 @@ impl<'a> Program<'a> {
         Err(format!("no visible type declares `{text}`"))
     }
 
+    fn resource_constructor(&self, from: ModuleId, name: Symbol) -> Option<(DeclId, &[FieldDecl])> {
+        self.index
+            .constructor_candidates(from, name)
+            .find_map(|id| {
+                let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
+                    return None;
+                };
+                let decl = &self.decls[d.index()];
+                match &decl.body {
+                    DeclBody::Record(fields) if decl.repr == Repr::Resource => {
+                        Some((d, fields.as_slice()))
+                    }
+                    _ => None,
+                }
+            })
+    }
+
     /// The core prelude type named `name`, when the program has core. `name` is
     /// one of [`PRELUDE`].
     pub(crate) fn core_decl(&self, name: &str) -> Option<DeclId> {

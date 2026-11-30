@@ -51,7 +51,6 @@ struct DiskCheckRef<'a> {
     flow: hirsel_core_front::FlowFacts,
     function: Option<u32>,
     constructor_types: &'a std::collections::BTreeSet<DefPath>,
-    constructor_candidates: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     computed: &'a BTreeSet<DefPath>,
     #[serde(skip)]
@@ -113,7 +112,6 @@ impl<'a> DiskCheckRef<'a> {
             flow,
             function: d.check.function.map(|f| f.0),
             constructor_types: &d.check.constructor_types,
-            constructor_candidates: d.check.constructor_candidates,
             computed: &d.check.computed,
             columns,
         })
@@ -132,7 +130,6 @@ pub(crate) struct DiskCheck {
     flow: hirsel_core_front::FlowFacts,
     pub(super) function: Option<u32>,
     constructor_types: std::collections::BTreeSet<DefPath>,
-    constructor_candidates: bool,
 }
 
 pub(crate) fn visit_head_sites(
@@ -287,7 +284,6 @@ impl DefinitionProduct {
                 flow: disk.flow,
                 columns,
                 constructor_types: disk.constructor_types,
-                constructor_candidates: disk.constructor_candidates,
                 computed,
                 counts: hirsel_core_front::Counts {
                     nodes,

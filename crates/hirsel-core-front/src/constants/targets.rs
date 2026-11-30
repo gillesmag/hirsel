@@ -87,18 +87,29 @@ impl Program<'_> {
             return;
         }
         let (refusals, parts) = (self.refusals.len(), self.constant_parts.len());
-        let (value, targeted) = self.evaluate_at(at, expr, ty, string, None);
+        let mut constructor_types = BTreeSet::new();
+        let (value, targeted) =
+            self.evaluate_at(at, expr, ty, string, None, &mut constructor_types);
         if !targeted {
             self.constants[i].value = value;
+            self.constants[i].constructor_types = constructor_types;
             return;
         }
         self.refusals.truncate(refusals);
         self.constant_parts.truncate(parts);
+        constructor_types.clear();
         let mut values = [None; Target::ALL.len()];
         for target in Target::ALL {
             let mark = self.refusals.len();
             values[target.index()] = self
-                .evaluate_at(at, expr, ty, string, Some(target.index()))
+                .evaluate_at(
+                    at,
+                    expr,
+                    ty,
+                    string,
+                    Some(target.index()),
+                    &mut constructor_types,
+                )
                 .0;
             for r in &mut self.refusals[mark..] {
                 r.message = format!("{}, for target {}", r.message, target.triple());
@@ -108,6 +119,7 @@ impl Program<'_> {
             }
         }
         self.constants[i].targets = Some(values.map(Option::unwrap));
+        self.constants[i].constructor_types = constructor_types;
     }
 
     fn evaluate_at(
@@ -117,6 +129,7 @@ impl Program<'_> {
         ty: TyId,
         string: Option<TyId>,
         target: Option<usize>,
+        constructor_types: &mut BTreeSet<DefPath>,
     ) -> (Option<ConstValue>, bool) {
         let mut cx = ConstCx {
             p: self,
@@ -125,6 +138,7 @@ impl Program<'_> {
             target,
             targeted: false,
             early: false,
+            constructor_types: Some(constructor_types),
         };
         let value = if Some(ty) == string {
             cx.static_string(expr, ty)
@@ -199,6 +213,7 @@ impl Program<'_> {
             target: None,
             targeted: false,
             early: false,
+            constructor_types: None,
         };
         let value = cx.expr(n, want, true);
         let values = if cx.targeted {

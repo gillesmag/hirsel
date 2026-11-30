@@ -1,5 +1,190 @@
 use super::PackageLaw;
-use hirsel_driver_fixtures::PROP_LAW_PACKAGE;
+use hirsel_driver_fixtures::{PACKAGE_MAIN, PROP_LAW_PACKAGE};
+
+#[test]
+fn law_lock_names_types_and_constructors_by_resolved_identity() {
+    let law = PackageLaw::new();
+    law.write(
+        "work/hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "selected", "decoy"])"#,
+    );
+    law.manifest(
+        "work/app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")],
+        dependencies: [
+            ("selected", Path(package: "fixture.test/selected", major: 1, path: "../selected", authority: [])),
+            ("decoy", Path(package: "fixture.test/decoy", major: 1, path: "../decoy", authority: [])),
+        ],
+        tests: Some(Tests(sources: [("laws.hirsel", "laws")], root_limit: Some(67108864), grants: [], runs: []))"#,
+    );
+    law.write("work/app/main.hirsel", PACKAGE_MAIN);
+    let selected = r#"
+pub type Shape = Hit(u64) | Miss
+pub fn shape() -> Shape { Hit(1u64) }
+pub fn accepts(s: Shape) -> bool { match s { Hit(1u64) => true, _ => false } }
+pub type Record { code: u64 }
+@compact(u32)
+pub type Written = Leaf(u64) | Empty
+"#;
+    law.library(
+        "work/selected",
+        "fixture.test/selected",
+        "1.0.0",
+        selected,
+        "",
+    );
+    let decoy = r#"
+pub type Shape = Outcome(u64) | Hit(u64) | LocalHit(u64) | Handle(u64) | Leaf(u64)
+pub type Record { code: u64 }
+"#;
+    let decoy_path = "work/decoy/decoy.hirsel";
+    law.library("work/decoy", "fixture.test/decoy", "1.0.0", decoy, "");
+    let source = r#"
+type Outcome { code: u64 }
+type Local = LocalHit(u64)
+resource type Handle { code: u64 } drop(h) { let _ = h.code }
+const SAMPLE: selected.Shape = Hit(1u64)
+
+@test
+fn inferred_record() -> Result[(), ()] {
+    let observed = Outcome(code: 1u64)
+    if observed.code == 1 { Ok(()) } else { Error(()) }
+}
+
+@test
+fn inferred_variant() -> Result[(), ()] {
+    let observed = LocalHit(1u64)
+    match observed { LocalHit(1u64) => Ok(()), _ => Error(()) }
+}
+
+@test
+fn resource_literal() -> Result[(), ()] {
+    let opened: Result[Handle, (Capacity, u64)] = Handle(code: 1u64)
+    let _ = opened
+    Ok(())
+}
+
+@test
+fn expected_variant() -> Result[(), ()] {
+    if selected.accepts(Hit(1u64)) { Ok(()) } else { Error(()) }
+}
+
+@test
+fn variant_pattern() -> Result[(), ()] {
+    match selected.shape() { Hit(1u64) => Ok(()), _ => Error(()) }
+}
+
+@test
+fn closure_pattern() -> Result[(), ()] {
+    let choose = fn() -> bool { match selected.shape() { Hit(1u64) => true, _ => false } }
+    if choose() { Ok(()) } else { Error(()) }
+}
+
+@test
+fn constant_initialiser() -> Result[(), ()] {
+    let _ = SAMPLE
+    Ok(())
+}
+
+fn signature_type(s: selected.Record) -> u64 { s.code }
+
+@test
+fn qualified_constructor() -> Result[(), ()] {
+    let record = selected.Record(code: 1u64)
+    if record.code == 1 { Ok(()) } else { Error(()) }
+}
+
+@test
+fn type_in_signature() -> Result[(), ()] {
+    let _ = signature_type
+    Ok(())
+}
+
+@test
+fn type_in_body() -> Result[(), ()] {
+    let _ = fn(s: selected.Record) -> u64 { s.code }
+    Ok(())
+}
+
+@test
+fn writer_literal() -> Result[(), ()] {
+    region r {
+        let _ = build_in(r, bytes 64, fn(mut d: Dest[selected.Written]) -> Result[Child[selected.Written], BuildError] {
+            dest.put(mut d, Leaf(1u64))
+        })
+    }
+    Ok(())
+}
+"#;
+    law.write("work/app/laws.hirsel", source);
+    let lock = "work/app/hirsel.laws";
+    PackageLaw::pass(law.run(&["laws", "write", "work/app"]));
+    let before = std::fs::read_to_string(law.path(lock)).unwrap();
+
+    // Reproduce DTLS: the inferred local record shares its name with a
+    // variant of an unrelated package already in the dependency graph.
+    let edited_decoy = decoy.replace("Leaf(u64)", "Leaf(u64) | Extra");
+    law.write(decoy_path, &edited_decoy);
+    PackageLaw::pass(law.run(&["laws", "write", "work/app"]));
+    let after = std::fs::read_to_string(law.path(lock)).unwrap();
+    let inferred = |lock: &str| {
+        lock.lines()
+            .find(|line| line.starts_with("local/app@1/laws/inferred_record "))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(inferred(&after), inferred(&before));
+
+    // Cover every form in the fixture, including qualified references to a
+    // record type declared by both packages.
+    law.write(decoy_path, edited_decoy.replace("code: u64", "code: bool"));
+    PackageLaw::pass(law.run(&["laws", "check", "work/app"]));
+    assert_eq!(after, before);
+
+    // Change only the selected type signatures. The public function
+    // signatures and all law sources stay byte-identical.
+    law.write(
+        "work/selected/selected.hirsel",
+        selected
+            .replace("| Miss", "| Miss | Other")
+            .replace("type Record {", "type Record: send {")
+            .replace("| Empty", "| Empty | More"),
+    );
+    let (status, stdout, stderr) = law.run(&["laws", "check", "work/app"]);
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    let changed: Vec<_> = stdout
+        .lines()
+        .map(|line| line.split_once(": sig ").unwrap().0)
+        .map(|path| path.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            "closure_pattern",
+            "constant_initialiser",
+            "expected_variant",
+            "qualified_constructor",
+            "type_in_body",
+            "type_in_signature",
+            "variant_pattern",
+            "writer_literal",
+        ],
+    );
+
+    law.write(
+        "work/app/laws.hirsel",
+        format!("{source}\ntype AlsoLocal = LocalHit(u64)\n"),
+    );
+    let (status, stdout, stderr) = law.run(&["laws", "write", "work/app"]);
+    assert_ne!(status, Some(0), "{stdout}\n{stderr}");
+    assert!(
+        format!("{stdout}\n{stderr}").contains("two visible types declare the variant `LocalHit`"),
+        "{stdout}\n{stderr}",
+    );
+    assert_eq!(std::fs::read_to_string(law.path(lock)).unwrap(), before);
+}
 
 fn model_law_package(tests: &str) -> PackageLaw {
     let law = PackageLaw::new();

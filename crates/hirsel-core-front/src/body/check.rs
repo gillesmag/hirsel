@@ -41,17 +41,21 @@ pub struct CoreCheck {
     pub template: Option<GenericTemplate>,
     pub flow: flow::Facts,
     pub columns: crate::ColumnsChecks,
-    /// The types this body's contextual constructors resolved to.
+    /// The types this body's contextual constructors resolved to, including
+    /// those in nested functions.
     pub constructor_types: std::collections::BTreeSet<DefPath>,
-    /// A contextual constructor resolved by searching its whole candidate set
-    /// (no expected type), so every candidate of that name took part.
-    pub constructor_candidates: bool,
     /// The computed constants this body reads (LANG-20): their values enter its
     /// instances' record keys and its groups' constant slots, never its body.
     pub computed: std::collections::BTreeSet<DefPath>,
 }
 
 impl CoreCheck {
+    pub(super) fn inherit_nested_facts(&mut self, child: &mut Self) {
+        self.columns.extend(std::mem::take(&mut child.columns));
+        self.constructor_types.append(&mut child.constructor_types);
+        self.computed.append(&mut child.computed);
+    }
+
     pub(super) fn merge_refusals(
         &mut self,
         refusals: Vec<Refusal>,
