@@ -93,6 +93,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ReserveSteps
         | RtOp::Spawn { .. }
         | RtOp::Join { .. }
+        | RtOp::TryJoin { .. }
         | RtOp::Cancel
         | RtOp::CheckCancel
         | RtOp::ChannelNew { .. }

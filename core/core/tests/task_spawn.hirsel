@@ -27,3 +27,75 @@ fn refused_spawn_drops_its_input(tasks: Tasks) -> bool waits {
     }
     false
 }
+
+// task.try_join (CONC-6). `settle` is not `waits`: try_join never waits, so a
+// loop that must not wait can poll a child until it ends.
+fn settle(take h: Task[u64]) -> Result[u64, JoinError] {
+    let mut pending = h
+    loop {
+        match task.try_join(take pending) {
+            Ok(take outcome) => return outcome,
+            Error(take back) => {
+                pending = back
+            },
+        }
+    }
+}
+
+fn add_seven(take x: u64) -> u64 {
+    x + 7
+}
+
+// Catches a try_join that loses or misplaces the ended child's result.
+// expect: run try_join_ended_child_gives_its_result(tasks) = true
+fn try_join_ended_child_gives_its_result(tasks: Tasks) -> bool {
+    let child = task.spawn(tasks, bytes 1024, 35u64, add_seven)
+    match settle(take child) {
+        Ok(v) => v == 42,
+        _ => false
+    }
+}
+
+fn echo(take from: Receiver[u64]) -> u64 waits {
+    match channel.receive(from) {
+        Ok(v) => v,
+        Error(_) => 0
+    }
+}
+
+// Catches a try_join that consumes, retires or waits on a running child: the
+// child is parked on a receive only the parent can satisfy, so it cannot have
+// ended, and the handle given back must still join to its result.
+// expect: run try_join_running_child_gives_the_handle_back(tasks) = true
+fn try_join_running_child_gives_the_handle_back(tasks: Tasks) -> bool waits {
+    let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let child = task.spawn(tasks, bytes 1024, take from, echo)
+    let back = match task.try_join(take child) {
+        Error(take back) => back,
+        Ok(_) => return false
+    }
+    let _ = channel.send(to, 41)
+    match task.join(take back) {
+        Ok(v) => v == 41,
+        _ => false
+    }
+}
+
+fn boom(take x: u64) -> u64 {
+    fail("boom")
+}
+
+// Catches a try_join that reports a failed child as Cancelled or drops its chain.
+// expect: run try_join_failed_child_gives_its_causes(tasks) = true
+fn try_join_failed_child_gives_its_causes(tasks: Tasks) -> bool {
+    let child = task.spawn(tasks, bytes 1024, 0u64, boom)
+    if let Error(Failed(causes)) = settle(take child) {
+        for cause in causes {
+            return match cause.kind {
+                Fail(message) => message == "boom",
+                _ => false
+            }
+        }
+    }
+    false
+}

@@ -882,6 +882,11 @@ impl FunctionEmitter<'_> {
                     &[ptr(CONTEXT), p(&args[0]), p(&args[1]), u(&at)],
                 ),
             },
+            RtOp::TryJoin { .. } => self.native_call(
+                hirsel_core_try_join,
+                &[K, P],
+                &[ptr(CONTEXT), p(&args[0]), p(&args[1])],
+            ),
             RtOp::Cancel => self.native_call(hirsel_core_cancel, &[], &[ptr(CONTEXT), p(&args[0])]),
             RtOp::CheckCancel => {
                 self.native_call(hirsel_core_check_cancel, &[K], &[ptr(CONTEXT), u(&at)])

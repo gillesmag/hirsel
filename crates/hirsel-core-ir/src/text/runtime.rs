@@ -159,6 +159,7 @@ pub(super) fn rt(op: RtOp) -> String {
     match op {
         RtOp::Spawn { x, r } => format!("rt.spawn[t{}, t{}]", x.0, r.0),
         RtOp::Join { r } => format!("rt.join[t{}]", r.0),
+        RtOp::TryJoin { r } => format!("rt.try_join[t{}]", r.0),
         RtOp::Cancel => "rt.cancel".into(),
         RtOp::CheckCancel => "rt.check_cancel".into(),
         RtOp::DataDecode {

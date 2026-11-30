@@ -234,27 +234,17 @@ impl Machine<'_> {
                     }
                     self.park_task(t, Condition::Join(i));
                 }
-                let status = self.host.children[i].status;
-                let mut moved = 0;
-                if status == 0 {
-                    if let Some(item) = self.host.children[i].crossed_result.take() {
-                        let payer = self.host.children[i].limit.as_ref().unwrap().clone();
-                        self.cross_put(a[1], &item, &self.cross_owners(TypeRef(r.0)), &payer);
-                        moved = item.charge;
-                    } else {
-                        let n = self.held(TypeRef(r.0)) as usize;
-                        let bytes = self.get(self.host.children[i].result, n).to_vec();
-                        self.put(a[1], &bytes);
-                    }
+                self.joined(i, r, a[1])
+            }
+            RtOp::TryJoin { r } => {
+                let i = self.child(a[0]);
+                // Never waits and observes no cancellation; a running child is a poll.
+                if !self.child_end_taken(i) {
+                    let id = self.host.sched.tasks[i + 1].id;
+                    self.event(JOIN, id, JOIN_RUNNING);
+                    return Ok(vec![JOIN_RUNNING, 0]);
                 }
-                self.event(JOIN, id, u64::from(status != 0));
-                let cells = self.settle_child(i, moved);
-                if status == 0 {
-                    vec![0, 0]
-                } else {
-                    let chain = std::mem::take(&mut self.host.children[i].chain);
-                    vec![u64::from(status), self.deliver(chain, cells)]
-                }
+                self.joined(i, r, a[1])
             }
             RtOp::Cancel => {
                 let i = self.child(a[0]);
@@ -745,6 +735,32 @@ impl Machine<'_> {
         self.host.world.tls_hellos.remove(&key);
         if !self.port_socket_part(key, false) && !(PORT_KEYS..2 * PORT_KEYS).contains(&key) {
             self.host.world.network.sockets.release(key);
+        }
+    }
+
+    /// Join ended child `i`: its result to `to`, or its chain; `[status, causes]`.
+    fn joined(&mut self, i: usize, r: TypeId, to: u64) -> Vec<u64> {
+        let id = self.host.sched.tasks[i + 1].id;
+        let status = self.host.children[i].status;
+        let mut moved = 0;
+        if status == 0 {
+            if let Some(item) = self.host.children[i].crossed_result.take() {
+                let payer = self.host.children[i].limit.as_ref().unwrap().clone();
+                self.cross_put(to, &item, &self.cross_owners(TypeRef(r.0)), &payer);
+                moved = item.charge;
+            } else {
+                let n = self.held(TypeRef(r.0)) as usize;
+                let bytes = self.get(self.host.children[i].result, n).to_vec();
+                self.put(to, &bytes);
+            }
+        }
+        self.event(JOIN, id, u64::from(status != 0));
+        let cells = self.settle_child(i, moved);
+        if status == 0 {
+            vec![0, 0]
+        } else {
+            let chain = std::mem::take(&mut self.host.children[i].chain);
+            vec![u64::from(status), self.deliver(chain, cells)]
         }
     }
 

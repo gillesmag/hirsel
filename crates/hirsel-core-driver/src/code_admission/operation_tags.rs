@@ -14,6 +14,7 @@ fn runtime_probes() -> Module {
     let operations = [
         RtOp::Spawn { x: ITEM, r: ITEM },
         RtOp::Join { r: ITEM },
+        RtOp::TryJoin { r: ITEM },
         RtOp::Cancel,
         RtOp::CheckCancel,
         RtOp::ChannelNew { item: ITEM },

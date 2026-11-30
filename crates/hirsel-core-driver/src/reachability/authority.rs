@@ -54,9 +54,11 @@ impl Node {
             }
             RtOp::Returnable(wait) => return self.runtime(wait.row()),
             RtOp::ArgsLen | RtOp::ArgsGet => &[GrantKind::Args],
-            RtOp::Spawn { .. } | RtOp::SpawnUnit { .. } | RtOp::Join { .. } | RtOp::Cancel => {
-                &[GrantKind::Tasks]
-            }
+            RtOp::Spawn { .. }
+            | RtOp::SpawnUnit { .. }
+            | RtOp::Join { .. }
+            | RtOp::TryJoin { .. }
+            | RtOp::Cancel => &[GrantKind::Tasks],
             RtOp::CodeLoad | RtOp::CodeSlotNew => &[GrantKind::Loader],
             RtOp::SecretShare => &[GrantKind::Secret],
             RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {

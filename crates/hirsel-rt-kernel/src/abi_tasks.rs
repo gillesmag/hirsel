@@ -98,7 +98,7 @@ pub use crate::shared::{
 };
 pub use crate::tasks::{
     hirsel_core_cancel, hirsel_core_check_cancel, hirsel_core_join, hirsel_core_spawn,
-    hirsel_core_task_drop,
+    hirsel_core_task_drop, hirsel_core_try_join,
 };
 
 /// Poll events: CHECK_CANCEL and CAPACITY. A Capacity

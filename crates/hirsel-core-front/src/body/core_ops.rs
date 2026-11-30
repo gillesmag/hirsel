@@ -14,6 +14,7 @@ mod declarations;
 mod flow;
 mod held;
 mod host;
+mod join;
 mod media;
 mod net_addr;
 mod net_class;
@@ -67,6 +68,7 @@ pub(crate) enum Kernel {
     CheckCancel,
     Cancel,
     Join,
+    TryJoin,
     ChannelNew,
     SpawnUnit,
     ConnNew,
@@ -504,6 +506,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.runtime_receive_error(types[0], vals[0]?, until, result, n)
             }
             Kernel::Join => self.runtime_join(types[0], vals[0]?, result, n),
+            Kernel::TryJoin => self.runtime_try_join(types[0], vals[0]?, result, n),
             Kernel::RootLimit => self
                 .runtime_row(RtOp::ByteGrant { current: false }, &[], n)
                 .map(|v| v[1]),
@@ -1017,67 +1020,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None
             }
         }
-    }
-
-    fn runtime_join(
-        &mut self,
-        item: TyId,
-        task: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let handle = self.runtime_handle(task, n);
-        let id = self.runtime_type(item, n)?;
-        let output = self.new_slot(PlaceTy::Declared(id), n);
-        let [status, causes, ..] = self.runtime_row(
-            RtOp::Join { r: id },
-            &[Arg::Value(handle), Arg::Address(output)],
-            n,
-        )?;
-        self.consume(Some(task), n);
-        let ok = self.runtime_compare(Ty::Scalar(Scalar::U8), status, 0, n)?;
-        self.runtime_result(
-            result,
-            ok,
-            n,
-            |cx, to, ty| {
-                let value = cx.runtime_read(output, ty, n);
-                cx.runtime_case_payload(to, 0, ty, value, n);
-            },
-            |cx, to, error| {
-                let TyKind::Adt(decl, _) = cx.t.kind(error).clone() else {
-                    return;
-                };
-                let DeclBody::Variant(cases) = &cx.p.decls[decl.index()].body else {
-                    return;
-                };
-                let cause_ty = cases[0].fields[0].ty;
-                if let Some(to) =
-                    cx.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], error, n)
-                {
-                    if let Some(failed) = cx.runtime_compare(Ty::Scalar(Scalar::U8), status, 1, n) {
-                        let yes = cx.new_block(&[]);
-                        let no = cx.new_block(&[]);
-                        let join = cx.new_block(&[]);
-                        cx.runtime_branch(failed, yes, no, n);
-                        for (block, case) in [(yes, 0), (no, 1)] {
-                            cx.start(block);
-                            cx.inst(Inst::SetCase { address: to, case }, n);
-                            if let Some(field) = cx.runtime_field(
-                                to,
-                                &[Step::CaseField { case, field: 0 }],
-                                cause_ty,
-                                n,
-                            ) {
-                                cx.runtime_store(field, &[Step::Field(0)], Ty::Ptr, causes, n);
-                            }
-                            cx.jump(join, &[], n);
-                        }
-                        cx.start(join);
-                    }
-                }
-            },
-        )
     }
 }
 

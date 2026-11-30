@@ -412,6 +412,7 @@ const BUILTIN_SEMANTICS: &[(&str, &str, u32)] = &[
     ("task", "check_cancel", 1),
     ("task", "join", 1),
     ("task", "spawn", 2),
+    ("task", "try_join", 1),
     ("task", "try_spawn", 1),
     ("text", "as_string", 1),
     ("text", "copy_in", 2),

@@ -387,6 +387,7 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         | RtOp::Spawn { .. }
         | RtOp::SpawnUnit { .. }
         | RtOp::Join { .. }
+        | RtOp::TryJoin { .. }
         | RtOp::Cancel
         | RtOp::CodeLoad
         | RtOp::CodeSlotNew

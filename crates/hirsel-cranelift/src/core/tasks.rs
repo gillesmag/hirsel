@@ -4,6 +4,7 @@ mod conn;
 mod entry_input;
 mod glue;
 mod host;
+mod join;
 mod map_placement;
 mod pack_code;
 mod signature;
@@ -732,16 +733,8 @@ impl Function<'_, '_, '_> {
                 outputs[..3].copy_from_slice(&self.conn_receive(op, &args, site, call.fail)?);
                 3
             }
-            RtOp::Join { .. } => {
-                let values = self.c_call(
-                    hirsel_core_join,
-                    &[P, P, P, U],
-                    &[K, P, K],
-                    &[self.context, args[0], args[1], site],
-                )?;
-                self.call_failure(values[2], call.fail)?;
-                outputs[0] = values[0];
-                outputs[1] = values[1];
+            RtOp::Join { .. } | RtOp::TryJoin { .. } => {
+                outputs[..2].copy_from_slice(&self.task_join(op, &args, site, call.fail)?);
                 2
             }
             RtOp::Cancel => {

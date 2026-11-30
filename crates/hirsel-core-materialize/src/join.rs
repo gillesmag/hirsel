@@ -120,7 +120,7 @@ impl Remap {
                         *bytes = self.types[bytes.index()];
                         *output = self.types[output.index()];
                     }
-                    RtOp::Join { r } => *r = self.types[r.index()],
+                    RtOp::Join { r } | RtOp::TryJoin { r } => *r = self.types[r.index()],
                     RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => {
                         *view = self.types[view.index()]
                     }

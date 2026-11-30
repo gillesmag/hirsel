@@ -90,6 +90,7 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
             | Kernel::CheckCancel
             | Kernel::Cancel
             | Kernel::Join
+            | Kernel::TryJoin
             | Kernel::ChannelNew
             | Kernel::SpawnUnit
             | Kernel::ConnNew

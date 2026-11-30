@@ -1,4 +1,9 @@
 // Module `task` (CONC-1 to CONC-8).
+// `bytes n` is both a reservation and a cap (CONC-3, MEM-19): spawn debits n, plus the
+// task record, cause cell and result, from the spawner's current limit at once, and the
+// child's own limit is n. The spawner cannot spend those bytes until the child ends and
+// the unused part is refunded. It is a budget reservation, not memory: no pages are
+// allocated for n, so a large n costs the spawner's limit, not resident memory.
 pub fn spawn[X: send, R: send](tasks: Tasks, bytes n: u64, take x: X, f: fn(take X) -> R waits) ->
     Task[R]
 
@@ -10,6 +15,9 @@ pub fn spawn_unit[X: cross, R: cross](tasks: Tasks, bytes n: u64, take x: X, f: 
     R waits) -> Result[Task[R], (Capacity, X)]
 
 pub fn join[R: send](take h: Task[R]) -> Result[R, JoinError] waits
+
+// Never waits: Ok with join's outcome once the child has ended, else the handle back.
+pub fn try_join[R: send](take h: Task[R]) -> Result[Result[R, JoinError], Task[R]]
 
 pub fn cancel[R: send](mut h: Task[R])
 

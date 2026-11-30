@@ -12,6 +12,11 @@ pub enum RtOp {
     Join {
         r: TypeId,
     },
+    /// `task.try_join`: `Join`'s row that never waits; kind 3 is a running
+    /// child, whose handle stays with the caller.
+    TryJoin {
+        r: TypeId,
+    },
     Cancel,
     CheckCancel,
     ChannelNew {
@@ -453,6 +458,7 @@ impl RtOp {
     /// | `send[T]` | sender `ptr`, `&T` | `bool`: published (false: `Closed`, the item stays) |
     /// | `try_send[T]` | sender `ptr`, `&T` | status `u8`: 0 published, 1 `Full`, 2 `Closed` |
     /// | `receive[T]` | receiver `ptr`, `&T` | `bool`: received (false: `Closed`) |
+    /// | `try_join[R]` | task `ptr`, `&R` | kind `u8`: `join`'s status, or 3 running (handle kept); `Causes` `ptr` |
     /// | `try_receive[T]` | receiver `ptr`, `&T` | status `u8`: 0 received, 1 `Empty`, 2 `Closed` |
     /// | `dest_id` | | `u64`: a destination identity no other call of the run returns (MEM-4) |
     /// | `compare_bytes` | `a: ptr`, `a_len: u64`, `b: ptr`, `b_len: u64` | `i8`: -1, 0 or 1 as `a` orders before, equal to or after `b` |
@@ -533,7 +539,7 @@ impl RtOp {
         let p = Ty::Ptr;
         let (params, results) = match self {
             RtOp::Spawn { x, .. } => (vec![V(u64_), take(x), V(p), V(u64_)], vec![p, u64_]),
-            RtOp::Join { r } => (vec![V(p), out(r)], vec![u8_, p]),
+            RtOp::Join { r } | RtOp::TryJoin { r } => (vec![V(p), out(r)], vec![u8_, p]),
             RtOp::Cancel => (vec![V(p)], vec![]),
             RtOp::CheckCancel => (vec![], vec![]),
             RtOp::ChannelNew { .. } => (vec![V(u64_)], vec![p, p, u64_]),
@@ -823,7 +829,7 @@ impl RtOp {
             } => vec![output, draft, indexes, input],
             RtOp::Returnable(wait) => wait.row().types(),
             RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } | RtOp::Transfer { x, r } => vec![x, r],
-            RtOp::Join { r } => vec![r],
+            RtOp::Join { r } | RtOp::TryJoin { r } => vec![r],
             RtOp::ConnNew { item }
             | RtOp::ConnSend { item }
             | RtOp::ConnTrySend { item }

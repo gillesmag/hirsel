@@ -43,6 +43,7 @@ impl Substitution<'_> {
                 output: self.ty(output),
             },
             RtOp::Join { r } => RtOp::Join { r: self.ty(r) },
+            RtOp::TryJoin { r } => RtOp::TryJoin { r: self.ty(r) },
             RtOp::HeldNew { item } => RtOp::HeldNew {
                 item: self.ty(item),
             },

@@ -340,6 +340,7 @@ macro_rules! native_imports {
             hirsel_core_tls_connect Provider,
             hirsel_core_tls_server_name Provider,
             hirsel_core_transfer Metered,
+            hirsel_core_try_join Task,
             hirsel_core_try_receive Task,
             hirsel_core_try_send Task,
             hirsel_core_try_unwrap Metered,

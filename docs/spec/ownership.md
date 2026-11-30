@@ -1230,6 +1230,7 @@ after a failure ([FAIL-7](failure.md#fail-7-one-owner-per-survivor)).
 | T7.3 | cancelled before publication | | `Cancelled` | the sender's cleanup drops `x` |
 | T7.4 | `receive(rx)` | the receiver owns the item | `Closed` | |
 | T7.5 | `join(take h)` | `Ok(r)`: the joiner owns `r` | `Failed(causes)` or `Cancelled(causes)` | the joiner owns the cause chain |
+| T7.5a | `try_join(take h)` | child ended: as T7.5, inside `Ok` | child running | the value `Error(h)` owns `h` |
 | T7.6 | handle dropped unjoined | child cancelled; shielded wait; its result or chain dropped | | recorded |
 | T7.7 | queue dropped with items | items dropped, last published first | an item's finalizer fails | `cause+=e`; continue |
 

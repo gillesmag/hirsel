@@ -1590,11 +1590,9 @@ impl BodyParser {
         } else if let Some(name) = t.strip_prefix("rt.") {
             let mut tys = |n| runtime::type_args(l, t, n);
             Callee::Runtime(match name {
-                "spawn" => {
-                    let ts = tys(2)?;
-                    RtOp::Spawn { x: ts[0], r: ts[1] }
-                }
+                "spawn" => tys(2).map(|ts| RtOp::Spawn { x: ts[0], r: ts[1] })?,
                 "join" => RtOp::Join { r: tys(1)?[0] },
+                "try_join" => RtOp::TryJoin { r: tys(1)?[0] },
                 "cancel" => RtOp::Cancel,
                 "check_cancel" => RtOp::CheckCancel,
                 "channel_new" => RtOp::ChannelNew { item: tys(1)?[0] },

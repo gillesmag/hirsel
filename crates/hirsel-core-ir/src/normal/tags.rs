@@ -499,6 +499,7 @@ tags!(RtOp {
     127 => RefundSteps,
     128 => AdoptBindings { output },
     129 => ReleaseBindings,
+    130 => TryJoin { r },
 });
 
 tags!(Wait {

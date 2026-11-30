@@ -2997,22 +2997,7 @@ unsafe fn join<const REC: bool>(
                 (Reason::Join, (*task).running.id),
             );
         };
-        let failed = (*task).failed != 0;
-        let causes = std::mem::take(&mut (*(*task).running.context).causes);
-        let cancelled = causes
-            .iter()
-            .next()
-            .is_some_and(|cause| cause.kind() == cause::CANCELLED);
-        if !failed {
-            ptr::copy_nonoverlapping((*task).result, result, (*task).layout.result.bytes);
-        }
-        event(JOIN, (*task).running.id, u64::from(failed));
-        retire(TaskHandle::mounted(handle));
-        Some(Join {
-            kind: if cancelled { 2 } else { u8::from(failed) },
-            causes: causes.into_raw(),
-            status: 0,
-        })
+        Some(joined(task, handle, result))
     }
 }
 /// Cancel the task and wait for it to end, under shielding; its result (if it
@@ -3119,6 +3104,9 @@ pub unsafe extern "C" fn hirsel_core_task_release(
 }
 
 pub mod channel_clock;
+mod try_join;
+use try_join::joined;
+pub use try_join::{TryJoin, hirsel_core_try_join};
 pub mod event;
 pub use event::{Event, SchedulerProvider};
 pub mod layout;

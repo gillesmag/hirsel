@@ -957,6 +957,35 @@ pub(crate) unsafe fn join<const REC: bool>(
     }
 }
 
+/// `task.try_join` on a helper's handle: take what has reached the unit, then
+/// join an ended helper as `join` does, or record a JOIN poll and keep the handle.
+/// # Safety
+/// As `hirsel_core_try_join`.
+pub(crate) unsafe fn try_join(
+    context: *mut Context,
+    task: *mut tasks::TaskHandle,
+    result: *mut u8,
+) -> tasks::TryJoin {
+    let h = helper_of(task);
+    // SAFETY: as `hirsel_core_try_join`; the owner pins the handle.
+    unsafe {
+        let u = unit();
+        if matches!((*h).state, JoinState::Running(_)) {
+            u.reach();
+            pump(u);
+        }
+        if !matches!((*h).state, JoinState::Ended(_)) {
+            return tasks::TryJoin::running(0);
+        }
+        let (failed, chain) = consume(context, h, Some(result));
+        let cancelled = chain.iter().next().is_some_and(|c| c.kind() == CANCELLED);
+        tasks::TryJoin {
+            kind: if cancelled { 2 } else { u8::from(failed) },
+            causes: chain.into_raw(),
+        }
+    }
+}
+
 #[doc(hidden)]
 #[path = "units_lang_cause.rs"]
 pub mod cause;

@@ -512,6 +512,7 @@ operations! {
     ("task", "spawn_unit", Lane::Runtime(Kernel::SpawnUnit), "B", "mc-units-lang", false),
     ("task", "try_spawn", Lane::Runtime(Kernel::TrySpawn), "B", "core-ops-914", false),
     ("task", "join", Lane::Runtime(Kernel::Join), "B", "core-ops-914", false),
+    ("task", "try_join", Lane::Runtime(Kernel::TryJoin), "B", "std-task-try-join-6248", false),
     ("task", "cancel", Lane::Runtime(Kernel::Cancel), "B", "core-ops-914", false),
     ("task", "check_cancel", Lane::Runtime(Kernel::CheckCancel), "B", "core-ops-914", false),
     ("text", "len", Lane::Language, "A", "core-check-895", false),

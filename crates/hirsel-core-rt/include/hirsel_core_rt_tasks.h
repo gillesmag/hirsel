@@ -23,6 +23,10 @@ typedef struct { uint8_t kind; HirselCoreCauseCell *causes; uint8_t status; } Hi
 /* kind: 0 result, 1 Failed(chain), 2 Cancelled(chain).
    status 1 means the joiner failed, still owns the handle for cleanup. */
 HirselCoreJoin hirsel_core_join(HirselCoreContext *, HirselCoreTask *, void *result, uint64_t site);
+/* Never waits and never fails: kind as join's, or 3 while the child runs, a poll
+   that leaves the handle with the caller. Not a cancellation point. */
+typedef struct { uint8_t kind; HirselCoreCauseCell *causes; } HirselCoreTryJoin;
+HirselCoreTryJoin hirsel_core_try_join(HirselCoreContext *, HirselCoreTask *, void *result);
 /* Result finalizer failure belongs to the abandoning task: returns status 1. */
 uint8_t hirsel_core_task_drop(HirselCoreContext *, HirselCoreTask *);
 /* Inside a running drain, the holder's cleanup is handed over at point:

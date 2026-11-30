@@ -64,7 +64,12 @@ that runs `f(take x)`, where `x: X`, `X` and `R` are `send`, and `f: fn(take X) 
 is a plain callable, which captures nothing ([LANG-13](language.md#lang-13-callables)).
 Everything the child owns arrives as `x`. Spawn admits the task charge
 ([MEM-24](budgets.md#mem-24-logical-charges)), which includes `n`, against the spawner's
-current limit, and the child's root limit is `n` ([MEM-19](budgets.md#mem-19-limits)). A child spawned while a step bound is current shares
+current limit, and the child's root limit is `n` ([MEM-19](budgets.md#mem-19-limits)). So `n`
+both reserves and caps: the spawner's limit is debited by all of `n` at spawn whether or not the
+child uses it, until the child ends and the unused part is refunded
+([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)), and the child is refused past `n`.
+The reservation is a charge, not memory: spawn allocates nothing of size `n`, and the child's
+storage is allocated as it is made ([MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)). A child spawned while a step bound is current shares
 that bound with the spawner: its steps and theirs use one count, and which of them spends the
 bound's last step follows the event order ([MEM-30](budgets.md#mem-30-step-bounds)). A spawner
 that keeps computing while its child runs therefore needs a bound that covers both. Admission is the
@@ -156,6 +161,12 @@ is `Cancelled`, with any causes its cleanup added. `join` is a
 cancellation point: if the joiner observes cancellation while waiting, `h` is dropped by
 the joiner's cleanup (CONC-8).
 
+`task.try_join(take h: Task[R]) -> Result[Result[R, JoinError], Task[R]]` never waits. If the
+child has ended it joins it as `join` does and returns `Ok` with the outcome `join` would
+give; if the child is still running it returns `Error(h)`, the same handle, which a later
+`try_join`, `join` or cleaning takes as usual. It is not a cancellation point, and a
+running child makes it a poll (CONC-10).
+
 ```hirsel
 fn total(tasks: Tasks, take a: List[String]) -> Result[u64, JoinError] waits {
   let h = match task.try_spawn(tasks, bytes 4096, take a, fn(take w: List[String]) -> u64 { list.len(w) }) {
@@ -228,7 +239,7 @@ Each unit ([CONC-15](#conc-15-units)) has one total order of **events**, over th
 that unit; a program that never calls `task.spawn_unit` is one unit, so its run has one
 order. The events are: spawn, task end, cancellation requests and their
 observation, every `task.check_cancel()`, publication by `send`, every `try_send` decision, delivery by `receive`, every `try_receive` decision, the `Closed` outcome of a blocking `send` or `receive`, every
-change of a channel's sender count, `join`, channel close, every `latest.publish` and
+change of a channel's sender count, `join`, every `try_join` decision, channel close, every `latest.publish` and
 `latest.read` and every change of a `Latest` root's handle count (CONC-13), every slice end ([MEM-30](budgets.md#mem-30-step-bounds)), every refund or hand-over that
 crosses tasks ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)), every `Arc`
 creation, share, release, `try_unwrap` and `with_unique` test, and every refused admission
@@ -271,7 +282,7 @@ is ended by its provider (CONC-7).
 
 A **poll** is a non-waiting operation that returns without effect because of another
 task's state: a `try_send` that returns `Full`, a `try_receive` that returns `Empty`, a `task.check_cancel()` that finds no
-request, a `try_unwrap` that returns the `Arc`, a `with_unique` that returns `None`, and a refused admission;
+request, a `try_join` that finds the child running, a `try_unwrap` that returns the `Arc`, a `with_unique` that returns `None`, and a refused admission;
 any later operation of that kind is a poll too. Every event is a point where the scheduler
 may run another task, and every scheduler provider is fair: no task performs unboundedly
 many polls while another task that is not waiting performs no event, unless that other
