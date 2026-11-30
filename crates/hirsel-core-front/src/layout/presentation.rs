@@ -50,9 +50,20 @@ impl<T: TyRead> Shapes<'_, T> {
         if matches!(presentation.value, Hint::Fixed(_)) {
             return presentation;
         }
+        // A generic row keeps one hint per field, so its substitution can tell
+        // it from a row that states none (a role type, a mismatched body) and
+        // writes each instance as the row built here for the instance's type.
+        let generic = has_param(&*self.types, ty);
+        let mut state = |fields: Vec<Hint>| {
+            if generic {
+                presentation.fields = fields;
+            } else {
+                presentation.fields(fields);
+            }
+        };
         match self.types.kind(ty).clone() {
             TyKind::Tuple(items) => {
-                presentation.fields(items.into_iter().map(|item| self.hint(item)).collect());
+                state(items.into_iter().map(|item| self.hint(item)).collect());
             }
             TyKind::Adt(decl, arguments) if self.decls[decl.index()].role.is_none() => {
                 let (fields, declarations) = match (body, &self.decls[decl.index()].body) {
@@ -73,7 +84,7 @@ impl<T: TyRead> Shapes<'_, T> {
                             self.hint(item)
                         })
                         .collect();
-                    presentation.fields(hints);
+                    state(hints);
                 }
             }
             _ => {}

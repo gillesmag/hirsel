@@ -516,3 +516,33 @@ fn a_copied_row_closure_is_the_fresh_build() {
         );
     }
 }
+
+/// One instance, two callers. Law: an instance's module is a function of its
+/// identity, so `keep` at `List[String]` is one IR whether its argument row was
+/// substituted from a generic caller's `List[T]` or built for a caller that names
+/// `List[String]`. Oracle: both programs argue `keep` with the same type.
+#[test]
+fn a_substituted_argument_row_is_the_row_built_for_its_type() {
+    const KEEP: &str = "fn keep[C](x: C) -> u64 { 1u64 }\n";
+    let keep = DefPath::from_full("local/app@1/main/keep").unwrap();
+    let instance = |caller: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let product = check(
+            &format!("{KEEP}{caller}"),
+            dir.path(),
+            &mut Driver::new(hirsel_compiler_id::IDENTITY),
+        );
+        let mut kept: Vec<_> = snapshot(&product, "local/app@1/main/root")
+            .into_iter()
+            .filter(|(k, _)| k.definition == keep)
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        kept.pop().unwrap()
+    };
+    let substituted = instance(
+        "fn via[T](xs: List[T]) -> u64 { keep(xs) }\n\
+fn root(xs: List[String]) -> u64 { via(xs) }\n",
+    );
+    let built = instance("fn root(xs: List[String]) -> u64 { keep(xs) }\n");
+    assert_eq!(substituted, built);
+}

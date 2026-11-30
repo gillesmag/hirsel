@@ -111,6 +111,9 @@ impl Substitution<'_> {
         shape.held = shape.held.take().map(|held| self.field(&held, false));
         std::sync::Arc::make_mut(&mut self.module.types[row.index()]).held = shape.held.clone();
         let compact = matches!(shape.repr, hirsel_core_layout::Repr::Compact(_));
+        // The generic row states a hint per field, or none: then no instance
+        // of it states one either (`Shapes::presentation`).
+        let stated = !shape.presentation.fields.is_empty();
         let mut position = 0;
         let mut hints = Vec::new();
         let mut fields = |fields: &mut Vec<hirsel_core_layout::Field>, s: &mut Self| {
@@ -121,7 +124,9 @@ impl Substitution<'_> {
                     .fields
                     .get(position)
                     .unwrap_or(&Hint::Layout);
-                hints.push(s.presentation_hint(&x.ty, hint));
+                if stated {
+                    hints.push(s.presentation_hint(&x.ty, hint));
+                }
                 position += 1;
                 x.ty = s.field(&x.ty, compact);
             }
