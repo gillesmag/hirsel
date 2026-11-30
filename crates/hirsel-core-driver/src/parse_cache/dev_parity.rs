@@ -57,6 +57,10 @@ fn dev_workspace_edits_match_clean_checks() {
     fs::write(dep.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/lib", version: "1.0.0", charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [])"#).unwrap();
     let mut session = Session::default();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let request_key =
+        crate::request_record::Request::new("check", (false, false, false), None).unwrap();
+    let mut active = None;
+    let mut active_answer = None;
     let pure = "pub fn value(c: Clock) -> u64 { 1u64 }";
     let clock = "pub fn value(c: Clock) -> u64 { let n = host.wall_ms(c); n }";
     let monotonic = "pub fn value(c: Clock) -> u64 { host.mono_ns(c) }";
@@ -71,6 +75,8 @@ fn dev_workspace_edits_match_clean_checks() {
         ),
         (clock, "lib", "", false),
         (monotonic, "lib", "", false),
+        (clock, "lib", "Clock", true),
+        (clock, "lib", "", false),
         (clock, "lib", "Clock", true),
         (
             "fn stamp(c: Clock) -> u64 { host.wall_ms(c) }\npub fn value(c: Clock) -> u64 { 1u64 }",
@@ -91,7 +97,9 @@ fn dev_workspace_edits_match_clean_checks() {
             false,
         ),
         (signature, "lib", "Clock", false),
+        (pure, "lib", "Clock", true),
         (pure, "other", "Clock", false),
+        (pure, "lib", "Clock", true),
         (pure, "lib", "", true),
     ] {
         fs::write(app.join("hirsel.hcfg"), format!(r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("{alias}", Path(package: "local/lib", major: 1, path: "../dep", authority: [{grant}]))])"#)).unwrap();
@@ -101,17 +109,26 @@ fn dev_workspace_edits_match_clean_checks() {
         )
         .unwrap();
         fs::write(dep.join("lib.hirsel"), source).unwrap();
-        let mut build = Build::new(&mut session, None);
+        let mut build = Build::new(&mut session, active);
         let warm = request(
             build.discover_workspace(&app).unwrap().unwrap(),
             root,
             &root.join("warm"),
         );
-        let warm = answer(
-            driver
-                .check_for_dev(warm, &mut Meter::new(false), &mut build, None, None)
-                .and_then(|checked| checked.product()),
-        );
+        let warm = match driver.check_for_dev(
+            warm,
+            &mut Meter::new(false),
+            &mut build,
+            Some(&request_key),
+            None,
+        ) {
+            Ok(crate::checked::Checked::Unchanged) => active_answer.clone().unwrap(),
+            checked => answer(checked.and_then(|checked| checked.product())),
+        };
+        if warm["product"]["accepted"] == true && warm["error"].is_null() {
+            active = build.candidate();
+            active_answer = Some(warm.clone());
+        }
         let cold_store = tempfile::tempdir().unwrap();
         let cold = request(
             Workspace::discover(&app).unwrap().unwrap(),
