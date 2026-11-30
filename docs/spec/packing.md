@@ -509,6 +509,11 @@ the module.
   processes by the page cache.
 - Sharing below a whole release (a package or partition group across different releases)
   is not in version 1.
+- A package image ([packages §10](packages.md#package-images)) is the checker's
+  result for one package, shared between a user's builds. It holds no native
+  code, a pack host never opens one, and it changes nothing above: the
+  `Compiler` service lowers a release's CoreIR into one module however that
+  CoreIR was checked.
 
 ## PACK-9: Frame information and the PC table
 

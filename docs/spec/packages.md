@@ -379,6 +379,9 @@ match the requested set exactly, including the toolchain, package identities and
 bindings, each published root and each member's image stamp (§10). Ignore an
 unsuitable implicit image. For an explicit one, refuse with
 `hirsel: --image <path> does not hold exactly this request's packages`.
+This rule governs the toolchain image and an explicit `--image`. A published
+dependency outside that set is supplied by its own package image, selected by
+key (§10).
 
 ## 6. Publishing a library
 
@@ -1058,6 +1061,91 @@ the same capture for site names and the stamp. A rename changes the stamp even
 when the module and bytes match. A warm build must report the same site names
 and produce the same R as a fresh build.
 
+### Package images
+
+A **package image** is the checker's complete, accepted result for one published
+package in one environment: its declarations, summaries and layout recipes,
+checked generic templates, non-generic CoreIR, constants, and source and site
+tables. It is a cache artifact. It can always be rebuilt from the package's `C`
+and its children, and deleting one loses nothing.
+
+**Which packages.** Every package with a published root has its own image. The
+toolchain packages (`core`, and `std` when the closure selects it) form one
+toolchain image, as they do today. A workspace member without a root has no
+image; a request checks it from its captured source over the images of its
+closure.
+
+**The key.**
+
+```text
+image key = SHA-256("hirsel.package-image-key.v1",
+                    compiler, format, stamp, toolchain, children)
+```
+
+`compiler` is the compiler identity. `format` is the image format version.
+`stamp` is the package's image stamp above. `toolchain` is the root of the
+toolchain image. `children` lists, in alias order, each effective binding's
+alias and the image key of the package it selects. The hash is the
+repository's framed hash. The key is recursive: a changed selection anywhere
+below a package changes that package's key and the key of every package above
+it, and changes no other key.
+
+The key names no target, host, store path, workspace, source locator, signer
+or authority ceiling. One image serves every supported target: it holds each
+target-dependent constant for all of them and the complete foreign table of
+the foreign stamp. A request selects its target when it lowers and links.
+
+**The producer's namespace.** The producer checks the package in the namespace
+its key names and no other: its own files, the toolchain image and the images
+of its effective bindings. No other package of the requesting workspace is
+visible, so a lookup, a missing name or an ambiguity inside the package
+resolves the same way in every workspace that selects the same key. A
+reference to a child is stored by the child's definition identity (PROG-1).
+Ordinals, page numbers and reader indexes are private to one image and never
+cross from one to another.
+
+**Generic instances.** An image holds its package's templates and the instances
+its own non-generic code reaches, including instances of a child's template.
+An instance a later consumer needs is checked and lowered in that consumer: in
+its image if it is a published package, otherwise in the request. Equal
+instances in two images have equal code addresses (PROG-10) and assemble once.
+
+**Composition.** A request resolves its closure (§5), computes each key from
+the leaves up and opens each image by key. A miss produces the image, children
+first, and publishes it before use. Only a complete accepted check publishes;
+a package with a diagnostic or a resource stop has no image and the request
+reports the refusal from source. A request that composes images gives the same
+diagnostics, site names, descriptors, authority verdicts and R as the same
+request checked entirely from source.
+
+**Authority.** An image records the kinds each definition's own code reaches.
+It records no ceiling. Each request applies its own dependency rows to those
+facts (§11), so two workspaces with different ceilings share one image and
+each gets its own verdict.
+
+**Storage.** Images live in the user's content store
+([CLI, native build options](cli.md#native-build-options)), shared by every workspace of the
+user. A record under the image key names the image root; the root names every
+page by its digest. The **image digest** is the digest of the root. Publication
+is atomic. Two producers of one key publish the same bytes, so either may win.
+A missing or damaged page, a root of another format or a root stored under
+another key is a miss, and the image is produced again. No workspace keeps a
+dependency image of its own, and no image is keyed by a workspace's whole
+dependency set.
+
+**Determinism.** For one key, the image bytes are equal on every supported
+host. A request that holds an image for a key and is offered another with a
+different digest keeps its own, refuses the other and reports both digests.
+
+**Received images.** A build or test request may take a package image from a
+remote cache under the trust rules of
+[CLI, remote cache](cli.md#remote-cache). A received image is kept apart from
+the images this host checked. Every result derived from one (an image above
+it, a body check, a request record, an object, a link) records the builders
+whose images it rests on, and is used only while each of them is still
+trusted for checking. The launcher, the runner host, a pack host and the
+`Compiler` service open no remote and use only images their own host checked.
+
 ## 11. Dependency authority
 
 Each dependency row's `authority` bounds the kinds its package may reach.
@@ -1435,6 +1523,12 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
 | L43 | §7 | [Fresh checkout checks offline across a displaced floor][laws_selection] |
 | L44 | §7 | [Exported store contains exactly the effective workspace roots][laws_selection] |
+| L45 | §10 | [A second workspace selecting the same roots checks no dependency body][test_run_native] |
+| L46 | §10 | [A displaced child rechecks its consumers and every package above them, and nothing else][laws_selection] |
+| L47 | §10 | [Composed and source checks agree on diagnostics, sites, descriptors, authority and R][test_run_native] |
+| L48 | §10 | [A name outside a package's bindings never changes its image][test_run_native] |
+| L49 | §10 | [Equal image bytes for one key on Linux x86-64, Linux arm64 and macOS arm64][test_run_native] |
+| L50 | §10, [CLI](cli.md#remote-cache) | [Received images: purpose trust, contributors and withdrawal][test_run_native] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs

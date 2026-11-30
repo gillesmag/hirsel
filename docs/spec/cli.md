@@ -382,6 +382,7 @@ user_v1.Config(
     contexts: [],
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
+        trusted_checkers: ["<64 hex digits>"],
         signing_key: Some("/path/to/builder.pk8"),
         settings: Some(RemoteSettings(record_bytes: Some(268435456),
             blob_bytes: Some(1073741824), work_bytes: Some(2147483648))))),
@@ -408,11 +409,28 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   so a remote with no listed key is never read. A received record is kept in
   the local store's `signed/<key id>/` and checked again on every read; removing a
   key from `trusted` withdraws every record it signed.
-- Only three kinds travel: release std sides (one manifest record and one
+- Only four kinds travel: release std sides (one manifest record and one
   pack of their blobs), object records (release program parts and the unit
-  objects of a development build), and Cranelift development instances. No kind exists for an executable, a test verdict or coverage;
+  objects of a development build), Cranelift development instances, and
+  package images. No kind exists for an executable, a test verdict, coverage
+  or a `.hirsel-mod` ([PACK-1](packing.md#pack-1-trust));
   a coverage build and a program with foreign grants (FFI-8) neither read nor
   write the remote.
+- A package image record ([packages §10](packages.md#package-images)) is keyed
+  by the image key. Its payload is the image root and the list of
+  **contributors**: the builder of every received image the signer's own check
+  rested on. Its blobs are the image's pages. The signature says that the
+  signer's checker accepted the package in the environment the key names. A
+  checker that lies can make refused source build, so this is a separate
+  trust: the record is used only when its signer and every contributor are in
+  `trusted_checkers`, which is empty by default. A key in `trusted` alone
+  grants nothing for images, and a key in `trusted_checkers` alone grants
+  nothing for the other kinds. Every page is checked against its digest and
+  the root against the format before the image is opened. Removing a key from
+  `trusted_checkers` withdraws every image it signed or contributed to and
+  every local result derived from one.
+- A builder signs only images its own checker produced. An image checked over
+  a received image names that image's builder and contributors among its own.
 - Without `signing_key` the remote is read-only. With it, the request uploads
   what it built itself in the background (blobs first, then the record signed
   with that key) and waits for the uploads before it exits. A received record
@@ -436,7 +454,7 @@ A frozen request skips both endpoints.
 
 `hirsel cache info --json` reports the file endpoint location, bundle format,
 signed-record version, compiler identity, host, record kinds, transfer limits,
-trusted builder IDs and export builder ID. `can_import` requires a configured
+trusted builder IDs, trusted checker IDs and export builder ID. `can_import` requires a configured
 file endpoint and at least one trusted Ed25519 builder. `can_export` requires
 a file endpoint and a builder signing key. The release and catalog keys have
 separate roles.
@@ -464,7 +482,7 @@ Use the `export_key` returned by `hirsel -C DIR cache info --json` verbatim
 as the Actions cache key. The command discovers the workspace containing DIR.
 It returns null when the workspace, its lock, or builder identity is absent.
 The lowercase SHA-256 digest binds the bundle format, signed-record version,
-sorted builder IDs (trusted keys plus the export signer), compiler identity,
+sorted builder IDs (trusted keys plus the export signer), sorted trusted checker IDs, compiler identity,
 host triple, installed receipt's archive SHA-256 (null for a local compiler),
 sorted target set, build-settings fingerprint, and SHA-256 of the exact
 workspace lock bytes. The default target is the host. Pass repeatable
