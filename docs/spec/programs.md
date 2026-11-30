@@ -227,6 +227,47 @@ overrides. The `test` command accepts `--grant` and `--dir` when the package
 has no manifest test configuration. A relative path passed to `--dir` resolves
 against the invoking process's current directory.
 
+#### Refusal cases
+
+A package tests that misuse of its API is refused with refusal cases. A refusal case is a
+source file its test configuration lists in [`tests.refusals`](hcfg.md#tests). A case is
+not a module of the package and not a test source, and no check of the package, build or
+archive reads it. `hirsel test` reads each listed case. It checks the case as the only
+module, `main`, of a dependent package `app@1`. That package depends on `core`, on the package
+under test and, when the package under test depends on `std`, on `std`. The case names the
+package under test by the last component of its name (`runner` for `runner`, `widgets` for
+`acme/widgets`), as a dependent without an alias does. It sees only what such a dependent sees:
+the package's `pub` items, and none of its `pkg` or private items and none of its test
+sources. A case therefore tests visibility from outside the package.
+
+A case states what it expects in lines of the form the compiler corpus uses. Each line is
+a comment whose text starts with `expect:`:
+
+- `// expect: refuse RULE at LINE:COL` names a refusal of `RULE` whose primary site is at
+  that line and column of the case file, both counted from 1 and the column in characters.
+- `// expect: cause RULE at LINE:COL from SITE ...` names that refusal's causal sites in
+  order. A site in the case file is its `LINE:COL`; any other site is the file or module
+  that holds it, named as `hirsel check --json` names it.
+- `// expect: compared RULE at LINE:COL | DECLARED | REQUIRED` names the two facts that
+  refusal compares ([PROG-7](diagnostics.md#prog-7-one-rule-one-site)), with `-` for an absent one.
+- `// expect: message RULE at LINE:COL | TEXT` names text that the refusal's message
+  contains.
+
+A case passes when the check's refusals are exactly its `refuse` lines and each of its
+other lines holds. A case does not have to state every cause or compared fact. A case fails
+in any of these situations:
+
+- a refusal no line names;
+- a `refuse` line with no refusal;
+- a line that does not hold;
+- a line that is not one of these four forms;
+- a case with no `refuse` line;
+- an unbuilt construct or a resource refusal ([PROG-6](#prog-6-one-meaning)).
+
+A refusal case runs on every `hirsel test` of its package, whatever tests are selected. It
+reports a row beside the test rows ([CLI](cli.md#test-rounds-and-explanation)). The
+package's own sources must be accepted first. A refused package runs no case.
+
 ```hirsel
 @test
 fn adds() -> Result[(), ()] { if 1u64 + 1 == 2 { Ok(()) } else { fail("arithmetic") } }

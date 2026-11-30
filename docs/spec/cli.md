@@ -887,6 +887,18 @@ seeded run. Use those arguments with the original package and run settings.
 `--json` includes the same counts under `summary`, with keys `passed`,
 `failed`, `timed_out`, and `cached`.
 
+The package's [refusal cases](programs.md#refusal-cases) run before its tests.
+They run in every round and are not affected by test selection. `--explain` and
+`--link-only` run no case. The terminal prints `pass checked refusal PATH` or
+`fail checked refusal PATH` for each case, followed by one indented line per
+failure, and the summary names each failed case as `refusal case PATH`. A case
+counts once as passed or failed. Under `--json` each case is a row of `tests`
+with keys `definition` (the case's path as `tests.refusals` lists it),
+`refusal: true`, `passed`, `source: "checked"` and `failures`, a list of
+strings. `hirsel test` exits 0 when every selected test and every case passes,
+1 when any fails, and 2 when the package has neither a selected test nor a
+refusal case.
+
 ## Registry publication and routing
 
 Phase 1 routes each scoped package by longest whole-component prefix in the invoking user's

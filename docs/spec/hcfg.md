@@ -431,6 +431,7 @@ the following fields.
 | `root_limit` | `Option[u64]` | [Root allowance for each test child](../launch-settings.md#tests-root-limit). |
 | `grants` | `List[Grant]` | [Execution grants](#grants) for the suite. |
 | `runs` | `Map[String, TestRun]` | Overrides keyed by full test definition path, such as `local/app@1/tests/test_twice`. An unknown test is refused. |
+| `refusals` | `Option[List[String]]` | [Refusal case](programs.md#refusal-cases) files, each a `.hirsel` path under the path rules that no other field of the manifest lists. A case is not a module of the package, and checks, builds and archives of the package do not read it. |
 
 `TestRun.root_limit: Option[u64]` supplies [the allowance for one test](../launch-settings.md#tests-runs-root-limit).
 `TestRun.grant_change: Option[GrantChange]` inherits the suite's grants when omitted.
