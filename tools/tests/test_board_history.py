@@ -27,6 +27,93 @@ def board_history():
 
 
 class BoardHistoryTest(unittest.TestCase):
+    def test_store_runner_contract_matrix_reaches_the_receiver(self):
+        from perf_board import wire
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+
+        sys.path.insert(0, str(SCRIPT.parents[1] / "bench/awfy"))
+        from perf_sr import envelope
+        from sr_perf_fixture import DIGEST, PINS, REVISION, contract_matrix, documents, expected_values, records, slot
+
+        metric_specs = {
+            "instructions": ("instructions:u", True), "cycles": ("cycles:u", True),
+            "kernel_instructions": ("instructions:k", True), "instructions_per_commit": ("instructions/commit", False),
+            "wall_seconds": ("s", False), "place_cpu_per_ack": ("us/ack", False),
+            "tps": ("transactions/s", False), "toggles_per_second": ("toggles/s", False),
+            "rss_per_session": ("B/session", False), "p50": ("ms", False), "p99": ("ms", False),
+        }
+        catalog_document = {"hosts": {}, "suites": {}}
+        values = expected_values()
+        for (row, engine), data in records().items():
+            suite, shard = slot(row)
+            host = data["host"]
+            catalog_document["hosts"][host["class"]] = {"core_kind": host["core_kind"], "cpu_model": host["cpu_model"]}
+            shards = catalog_document["suites"].setdefault(suite, {"owner": "store-runner", "shards": {}})["shards"]
+            declaration = shards.setdefault(shard, {"hosts": [host["class"]], "rows": {}})
+            declared_row = declaration["rows"].setdefault(row, {
+                "contract": DIGEST, "engines": {}, "rounds": 3 if suite == "keynote2" else 1, "metrics": {},
+            })
+            declared_row["engines"][engine] = PINS
+            for name in values[row, engine]:
+                unit, integer = metric_specs[name]
+                direction = "rate" if unit in ("transactions/s", "toggles/s") else "cost"
+                declared_row["metrics"][name] = dict(unit=unit, integer=integer, direction=direction,
+                                                    zero=False, aggregation="single")
+        catalog = Catalog(catalog_document)
+
+        def collect(change, rows, expected):
+            with tempfile.TemporaryDirectory() as temporary:
+                store = Store(Path(temporary), clock=lambda: "2026-11-30T08:04:00Z")
+                owner = "store-runner"
+                tickets = {}
+                for suite, details in catalog.suites.items():
+                    for shard, config in details["shards"].items():
+                        host_class, = config["hosts"]
+                        store.schedule(catalog, suite, shard, REVISION, host_class, 1, "01:00Z")
+                        tickets[suite, shard] = store.claim(catalog, owner, suite, shard, REVISION)
+                received = {key: [] for key in tickets}
+                events = documents(rows, tickets)
+                for (row, engine), event in events.items():
+                    if change == "CPU class" and event["host"]["core_kind"] == "e-core":
+                        with self.assertRaisesRegex(ValueError, "booked host"):
+                            store.submit(owner, wire.canonical(event))
+                        continue
+                    if change == "reference" and event["row"] == "store/r1/dev":
+                        wrong = event | {"metrics": {"unexpected": {"value": 1, "unit": "instructions:u"}}}
+                        with self.assertRaisesRegex(ValueError, "metric IDs"):
+                            store.submit(owner, wire.canonical(wrong))
+                    raw = wire.canonical(event)
+                    store.submit(owner, raw)
+                    store.submit(owner, raw)
+                    received[slot(row)].append(event["event_id"])
+
+                for key, ticket in tickets.items():
+                    finish = envelope(ticket, "finish", "finish") | {
+                        "finished_at": "2026-11-30T08:03:00Z", "disposition": "ok", "sample_event_ids": received[key],
+                    }
+                    self.assertEqual(store.submit(owner, wire.canonical(finish))["missing_delivery"], [])
+                actual = {key: {} for key in rows}
+                with store.snapshot() as db:
+                    for row in db.execute("SELECT row, engine, metric, value FROM observation"):
+                        actual[row["row"], row["engine"]][row["metric"]] = json.loads(row["value"])
+                    pairs = db.execute("""
+                        SELECT h.row, p.engine, h.metric FROM observation h
+                        JOIN observation p USING(attempt_id, row, metric, unit)
+                        JOIN sample hs ON (h.attempt_id, h.row, h.engine) = (hs.attempt_id, hs.row, hs.engine)
+                        JOIN sample ps ON (p.attempt_id, p.row, p.engine) = (ps.attempt_id, ps.row, ps.engine)
+                        WHERE h.engine='hirsel' AND p.engine!='hirsel'
+                          AND (hs.host_id, hs.cohort, hs.contract) = (ps.host_id, ps.cohort, ps.contract)
+                    """)
+                    actual_pairs = {tuple(pair) for pair in pairs}
+                expected_pairs = {(row, engine, name) for (row, engine), metrics in expected.items()
+                                  if engine != "hirsel"
+                                  for name in metrics if name in expected[row, "hirsel"]}
+                self.assertEqual(actual_pairs, expected_pairs)
+                return actual
+
+        contract_matrix(self, collect)
+
     def test_perf_feed_preserves_the_booked_acquisition_across_reordered_delivery(self):
         from perf_board.catalog import Catalog
         from perf_board.store import Store

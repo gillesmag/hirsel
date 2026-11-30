@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Publish one acquired Store, Checkbox or Metal attempt using the v2 feed."""
+
+import argparse
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import sys
+
+from perf_sr import Attempt, ROOT, SHIPPING_RUNTIME, utc_now
+
+
+def validate_host(host, request):
+    actual = set(os.sched_getaffinity(0))
+    declared = {cpu for role in host["cpus"].values() for cpu in role}
+    affinity = set(request["affinity"])
+    if (not declared or not declared <= affinity <= actual or request["measurement_cpu"] not in affinity
+            or not affinity <= set(request["reserved_cpus"])):
+        raise ValueError("measurement CPUs are outside the worker's reserved allocation")
+    actual_model = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                        if line.startswith("model name"))
+    boat = host["class"].startswith("boat-")
+    if (actual_model != host["cpu_model"] or os.uname().release != host["kernel"]
+            or (not boat and socket.gethostname().split(".")[0] != host["id"].split(".")[0])):
+        raise ValueError("actual machine or kernel differs from the booked host")
+
+
+def prepared_files(assets, request):
+    resolved = {}
+    digests = {}
+    for role, reference in assets.get("files", {}).items():
+        target = reference["target"]
+        artifact = request["artifacts"][target]
+        paths = artifact["paths"]
+        paths = paths.values() if isinstance(paths, dict) else paths
+        path = reference["path"]
+        if path not in paths:
+            raise ValueError(f"{role} is outside the dispatched artifact")
+        resolved[role] = str((Path(request.get("kit_root", ".")) / path).resolve(strict=True))
+        digests[target] = artifact["sha256"]
+    return assets | resolved | {"artifact_sha256": digests}
+
+
+def acquire(row, engine, host, assets, request, out):
+    if row.startswith("store/") and engine == "hirsel":
+        if assets["runtime_archive_profile"] != SHIPPING_RUNTIME:
+            raise ValueError("Store requires the shipping runtime")
+        sys.path.insert(0, str(ROOT / "core/tools"))
+        from store_perf import run
+        validate_host(host, request)
+        return run(row, out, host, assets, request["measurement_cpu"], request["reserved_cpus"])
+    if row.startswith("checkbox/") and engine in {"hirsel", "rust"}:
+        sys.path.insert(0, str(ROOT / "bench/awfy"))
+        from checkbox_perf import run
+        validate_host(host, request)
+        return run(row, engine, out, host, assets, request["reserved_cpus"])
+    if row.startswith("metal/") and engine == "hirsel":
+        sys.path.insert(0, str(ROOT / "bench/store-transfer"))
+        from metal_perf import read_window
+        if assets["window"]["host"] != host:
+            raise ValueError("Metal window does not match the booked host")
+        return read_window(row, assets)
+    raise ValueError(f"no S&R producer for {row}/{engine}")
+
+
+def run_request(request, submit, emitter):
+    ticket = request["ticket"] | {"contracts": request["contracts"]}
+    host = request["host"] | request.get("store_storage", {})
+    out = Path(request["evidence_output"]).resolve()
+    evidence_root = request["evidence_dir"].rstrip("/")
+    attempt = Attempt(ticket, out / "events", submit, emitter=emitter)
+    failure = None
+    try:
+        if (request["sha"] != ticket["commit"] or ticket["host_class"] != host["class"]
+                or (ticket["host_id"] is not None and ticket["host_id"] != host["id"])):
+            raise ValueError("request differs from the claimed selection or host")
+        targets = request["measurements"]
+        identities = {(target["row"], target["engine"]) for target in targets}
+        if len(identities) != len(targets):
+            raise ValueError("measurements repeat an engine and row")
+        metal_acquisitions = set()
+        metal_windows = []
+        for target in targets:
+            row, engine, assets = (target[key] for key in ("row", "engine", "assets"))
+            try:
+                if assets["commit"] != ticket["commit"]:
+                    raise ValueError(f"{row}/{engine} belongs to another selection")
+                if row.startswith("checkbox/") and any(
+                    assets["pins"].get(key) != request["checkbox_protocol"][key] for key in ("client", "sdk")
+                ):
+                    raise ValueError("Checkbox arm differs from the booked shared loader or protocol wants")
+                if row.startswith("metal/"):
+                    acquisition = assets["window"]["acquisition_id"]
+                    identity = {acquisition, *(str(Path(assets[key]).resolve()) for key in ("result", "reopen"))}
+                    if identity & metal_acquisitions:
+                        raise ValueError("Metal Place CPU and TPS require separate acquisitions")
+                acquired = prepared_files(assets, request)
+                raw, evidence = acquire(row, engine, host, acquired, request, out)
+                raw["artifact_sha256"] = acquired["artifact_sha256"]
+                if row.startswith("metal/"):
+                    start, end = (datetime.fromisoformat(raw[key]) for key in ("started_at", "measured_at"))
+                    if (start.tzinfo is None or end.tzinfo is None or start >= end
+                            or any(start < hi and lo < end for lo, hi in metal_windows)):
+                        raise ValueError("Metal Place CPU and TPS require distinct, non-overlapping windows")
+                    metal_windows.append((start, end))
+                    metal_acquisitions.update(identity)
+            except (KeyError, OSError, RuntimeError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                raw = dict(oracle_ok=False, reason=str(error), censored=str(error), started_at=None)
+                evidence = out
+            raw["artifact"] = str(evidence)
+            raw["calibration"] = request.get("calibration")
+            raw["finished_at"] = utc_now()
+            if raw.get("measured_at") is None:
+                raw.setdefault("reason", raw.get("censored") or "measurement did not reach DONE")
+            record = out / (row.replace("/", "-") + "-" + engine + ".json")
+            with record.open("x") as stream:
+                json.dump(raw, stream, indent=2, allow_nan=False)
+            attempt.sample(row, engine, host, assets["pins"], f"{evidence_root}/{record.name}", raw)
+    except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        failure = str(error)
+        print(f"perf-sr: {failure}", file=sys.stderr)
+    return attempt.finish(failure)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "See bench/perf-sr.md for the dispatch request and producer inputs."))
+    parser.add_argument("request", type=Path, help="scheduler request JSON")
+    parser.add_argument("--submit-command", help="restricted submit command (default: local tools/perf-board submit)")
+    args = parser.parse_args()
+    submit = shlex.split(args.submit_command) if args.submit_command else [ROOT / "tools/perf-board", "submit"]
+    return run_request(json.loads(args.request.read_text()), submit, os.environ.get("HIRSEL_PERF_EMIT"))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError) as error:
+        sys.exit(f"perf-sr: {error}")

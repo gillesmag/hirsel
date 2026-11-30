@@ -44,6 +44,8 @@ Its `pins` maps component names to lowercase Git SHAs or SHA-256 digests.
 It has `started_at`, `measured_at`, `rounds`, `failures`, `status`, `evidence`,
 and `metrics`. Evidence is a path relative to the controller artifact root
 or an allowlisted HTTPS URL. Each metric is an object with `value` and `unit`.
+An ok sample includes at least one catalog metric. It omits unavailable
+metrics so validated observations can publish on their own.
 Status is `ok`, `failed`, `refused`, or `not-run`. Supply `reason` and an empty
 metrics map for non-ok status. For an unmeasured sample, use null
 `measured_at` and give a terminal `finished_at`. A sample may carry an

@@ -777,3 +777,14 @@ class PairedSampling(unittest.TestCase):
                 self.assertEqual(result["cycles"]["verdict"], verdict)
         a, b = base["image_sha256"], candidate["image_sha256"]
         self.assertEqual(images[6:], [a, b, b, a, a, b] * 2)
+
+
+class StoreRunnerPerfContract(unittest.TestCase):
+    def test_only_the_affected_measurement_or_pair_is_refused(self):
+        from sr_perf_fixture import contract_matrix
+
+        contract_matrix(self)
+
+
+if __name__ == "__main__":
+    unittest.main()

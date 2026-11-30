@@ -144,7 +144,8 @@ class Catalog:
         require(sample["failures"] <= row.get("failures", 0), "failed operations exceed contract")
         for key, wanted in row["engines"][engine].items():
             require(key in sample["pins"] and (wanted is None or sample["pins"][key] == wanted), f"wrong {key} pin")
-        require(sample["metrics"].keys() == row["metrics"].keys(), "wrong metric IDs for row")
+        require(sample["metrics"] and sample["metrics"].keys() <= row["metrics"].keys(),
+                "wrong metric IDs for row")
         for name, actual in sample["metrics"].items():
             metric = row["metrics"][name]
             require(actual["unit"] == metric["unit"], f"wrong unit for {name}")
