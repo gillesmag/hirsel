@@ -345,10 +345,12 @@ The `rechecked` field counts bodies recomputed on this request.
 
 `hirsel run` uses a temporary executable in the request's store by default.
 Pass `-o PATH` to keep the executable at a specific path. A build stores its
-executable and detached debug file in the user's content store
-(`$XDG_CACHE_HOME/hirsel/cas`) and delivers a reflink of it, or a copy where the
-filesystem has none; a stored executable that fails its check is linked again,
-never run.
+executable and detached debug file in the user's content store and delivers a
+reflink of it, or a copy where the filesystem has none. A stored executable that
+fails its check is linked again. The content store is `hirsel/cas` under an
+absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/cas` if only `$HOME` supplies
+an absolute path. A build that needs the user cache refuses if neither path is
+available.
 
 ### Structured execution
 

@@ -34,8 +34,8 @@ pub fn native_defaults(dir: &Path) -> NativeOptions {
         runtime,
         link,
         dir.join("program"),
+        dir.join("cas"),
     );
-    options.cas = dir.join("cas");
     options.root_limit = 1_048_576;
     options
 }

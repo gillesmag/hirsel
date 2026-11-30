@@ -84,7 +84,7 @@ pub(crate) fn run(
     let workspace = Workspace::discover_for(dir, !options.workspace)?
         .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
     let order = plan::order(&workspace, options.workspace)?;
-    let store = PackageStore::new(options.package_store.take());
+    let store = PackageStore::new(options.package_store.take())?;
     let mut descriptions = BTreeMap::new();
     for id in &order {
         let member = &workspace.members[id];

@@ -173,10 +173,10 @@ fn compile_pack_target(
         PathBuf::new(),
         Link::Driver(PathBuf::new()),
         PathBuf::new(),
+        dir.path().join("cas"),
     );
     opts.backend = backend;
     opts.output_kind = OutputKind::Module;
-    opts.cas = dir.path().join("cas");
     let bytes = product
         .build_pack_module(&exports, &opts)
         .unwrap_or_else(|e| panic!("build_pack_module failed on {backend:?}: {e:?}"));

@@ -80,8 +80,11 @@ pub struct TestCache {
 }
 
 impl TestCache {
-    pub fn default_root() -> PathBuf {
-        hirsel_pkg::user_config::default_cache().join("test-results")
+    pub fn select_root(explicit: Option<&Path>) -> io::Result<PathBuf> {
+        match explicit {
+            Some(path) => Ok(path.to_owned()),
+            None => Ok(hirsel_pkg::user_config::cache_root()?.join("core-packages/test-results")),
+        }
     }
 
     /// A cache that cannot be opened leaves every test to execute.

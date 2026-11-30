@@ -25,7 +25,6 @@ fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
             Opt::Grant("Foreign=fixture.test/demo@1/api/A".into()),
         ],
         false,
-        std::path::PathBuf::new(),
         "run",
     )
     .expect("scoped names are valid definition paths");

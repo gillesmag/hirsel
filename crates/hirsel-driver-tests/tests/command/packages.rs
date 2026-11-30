@@ -6,6 +6,63 @@ use hirsel_driver_fixtures::{
 
 mod archives;
 
+#[test]
+fn package_store_requires_persistent_cache_root() {
+    let law = PackageLaw::new();
+    law.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE, "");
+    std::fs::create_dir_all(law.path("app/vendor")).unwrap();
+    law.fixture("jx", "app/vendor/jx.hpkg");
+    law.app("app", &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"vendor/jx.hpkg\"), authority: []))],"));
+    for tmp in ["first-tmp", "second-tmp"] {
+        std::fs::create_dir(law.path(tmp)).unwrap();
+    }
+    let request = |tmp, extra: &[&str]| {
+        let args: Vec<String> = ["lock", "app"]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        let mut command = crate::hirsel(&args, law.dir.path());
+        command
+            .env_remove("HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env("XDG_CONFIG_HOME", law.path("config"))
+            .env("TMPDIR", law.path(tmp));
+        command
+    };
+    let (status, _, stderr) = PackageLaw::output(request("first-tmp", &[]));
+    assert_eq!(status, Some(2), "{stderr}");
+    for remedy in ["XDG_CACHE_HOME", "or HOME", "--package-store"] {
+        assert!(stderr.contains(remedy), "{stderr}");
+    }
+
+    let xdg = law.path("xdg");
+    for (cache, store) in [
+        (xdg.as_path(), "xdg/hirsel/packages"),
+        (
+            std::path::Path::new("relative"),
+            "home/.cache/hirsel/packages",
+        ),
+    ] {
+        let mut populate = request("first-tmp", &[]);
+        populate
+            .env("XDG_CACHE_HOME", cache)
+            .env("HOME", law.path("home"));
+        PackageLaw::pass(PackageLaw::output(populate));
+        let entry = law.path(&package_entry(store, PACKAGE_X));
+        assert_eq!(std::fs::read(entry).unwrap(), law.encoded(PACKAGE_X));
+    }
+    std::fs::remove_file(law.path("app/vendor/jx.hpkg")).unwrap();
+    let mut offline = request("second-tmp", &["--frozen"]);
+    offline.env("XDG_CACHE_HOME", xdg);
+    PackageLaw::pass(PackageLaw::output(offline));
+
+    PackageLaw::pass(PackageLaw::output(request(
+        "second-tmp",
+        &["--frozen", "--package-store", "xdg/hirsel/packages"],
+    )));
+}
+
 // Package walk laws L4, L5 and L12 (packages.md section 13), split from test_run_native.rs.
 
 #[test]

@@ -42,9 +42,9 @@ pub fn native_options(identity: CompilerIdentity, backend: Backend, dir: &Path) 
         runtime,
         test_link(),
         dir.join("program"),
+        dir.join("cas"),
     );
     options.backend = backend;
-    options.cas = dir.join("cas");
     options.root_limit = 1_048_576;
     options.instance_limit = 256;
     options

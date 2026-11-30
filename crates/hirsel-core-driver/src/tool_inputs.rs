@@ -164,7 +164,7 @@ pub fn link_driver(program: &Path) -> io::Result<PathBuf> {
 /// object a capture compiles is a blob there, which the recipe names by path.
 /// No toolchain tree is written, so a read-only one (a system `/usr/bin/cc`) captures as any other.
 fn recipes() -> io::Result<Store> {
-    Store::cas(&crate::store::collect::user())
+    Store::cas(&crate::store::collect::user()?)
 }
 
 fn record_key(domain: &str, parts: &impl Serialize) -> io::Result<ContentHash> {
@@ -211,7 +211,7 @@ fn recorded(path: &Path, store: &Store) -> io::Result<RecipeFile> {
     Ok(seen)
 }
 fn host_tools() -> io::Result<Store> {
-    Store::new(&hirsel_pkg::user_config::default_cache().join("host-tools"))
+    Store::new(&hirsel_pkg::user_config::cache_root()?.join("core-packages/host-tools"))
 }
 
 #[cfg(test)]

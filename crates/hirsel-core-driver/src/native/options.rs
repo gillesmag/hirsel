@@ -148,6 +148,7 @@ impl NativeOptions {
         runtime: PathBuf,
         link: Link,
         output: PathBuf,
+        cas: PathBuf,
     ) -> Self {
         Self {
             compiler,
@@ -157,7 +158,7 @@ impl NativeOptions {
             target,
             runtime,
             link,
-            cas: crate::store::collect::user(),
+            cas,
             output,
             output_kind: OutputKind::Executable,
             module_exports: vec![],

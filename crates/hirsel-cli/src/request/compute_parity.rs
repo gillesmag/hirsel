@@ -131,8 +131,8 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
         runtime,
         link,
         scratch.path().join("compute"),
+        request.store.clone(),
     );
-    options.cas.clone_from(&request.store);
     use hirsel_core_ir::release_recipe::GrantKind;
     options.grant_mask = (1 << GrantKind::Stdin as u8) | (1 << GrantKind::Stdout as u8);
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);

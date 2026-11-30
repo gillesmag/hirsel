@@ -28,7 +28,8 @@ fn package_member_root_enforces_content_file_limit() {
     }
     wire.push(0); // No foreign modules.
     assert_eq!(wire.len(), 1_114_167);
-    let mut resolution = Resolution::resolve(workspace, PackageStore::new(None), false).unwrap();
+    let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+    let mut resolution = Resolution::resolve(workspace, store, false).unwrap();
     assert_eq!(
         resolution.member_root(&id).unwrap_err(),
         "over the limit of 65536 files and archive rows"

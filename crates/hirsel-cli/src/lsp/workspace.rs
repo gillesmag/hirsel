@@ -272,8 +272,9 @@ impl EditorSession {
                     continue;
                 }
             };
-            let store = PackageStore::with_transport(None, mode.transport());
-            let resolved = Resolution::resolve(workspace, store, mode == Mode::Frozen);
+            let resolved = PackageStore::with_transport(None, mode.transport())
+                .map_err(Box::<dyn std::error::Error>::from)
+                .and_then(|store| Resolution::resolve(workspace, store, mode == Mode::Frozen));
             let resolved = match resolved {
                 Ok(resolved) => resolved,
                 Err(error) => {
@@ -579,8 +580,7 @@ fn member_directory(member: &Member) -> &Path {
 }
 
 fn private_store(inputs: &EditorInputs, workspace: &Path) -> io::Result<tempfile::TempDir> {
-    let cache = hirsel_pkg::user_config::default_cache();
-    let cache = cache.parent().unwrap_or(&cache);
+    let cache = hirsel_pkg::user_config::cache_root().ok();
     for candidate in [
         std::env::temp_dir(),
         PathBuf::from("/tmp"),
@@ -596,7 +596,7 @@ fn private_store(inputs: &EditorInputs, workspace: &Path) -> io::Result<tempfile
                     .is_ok_and(|root| directory.starts_with(root))
         };
         if !contains(workspace)
-            && !contains(cache)
+            && !cache.as_deref().is_some_and(contains)
             && inputs
                 .folders
                 .as_ref()

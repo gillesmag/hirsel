@@ -12,7 +12,7 @@ fn request(workspace: Workspace, base: &Path, store: &Path) -> CheckRequest {
     let member = workspace.selected().unwrap().clone();
     let resolved = Resolution::resolve(
         workspace,
-        PackageStore::new(Some(base.join("packages"))),
+        PackageStore::new(Some(base.join("packages"))).unwrap(),
         false,
     )
     .unwrap();

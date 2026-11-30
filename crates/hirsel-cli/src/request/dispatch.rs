@@ -670,7 +670,7 @@ fn run_compiler(
     let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
     let json = invocation.options.contains(&Opt::Json);
     let result = if matches!(command, "lock" | "fetch" | "pack" | "vendor") {
-        packages::run(invocation, store, package_mode, package_out, remote)
+        packages::run(invocation, store?, package_mode, package_out, remote)
     } else {
         run_compiler_request(
             invocation,

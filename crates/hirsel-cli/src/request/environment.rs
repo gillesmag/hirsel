@@ -26,6 +26,13 @@ pub(super) fn store(explicit: Option<PathBuf>, install: Option<&Path>, dir: &Pat
         .unwrap_or_else(|| hirsel_core_driver::store::default_path(dir))
 }
 
+pub(super) fn core_product(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
+    match explicit {
+        Some(path) => Ok(path),
+        None => Ok(hirsel_pkg::user_config::cache_root()?.join("core-packages")),
+    }
+}
+
 fn label(flavour: Flavour) -> &'static str {
     if flavour.embedded {
         return "embed runtime";

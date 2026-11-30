@@ -4,12 +4,13 @@ use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 
+fn absolute(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
 pub fn path() -> Option<PathBuf> {
-    fn absolute(var: &str) -> Option<PathBuf> {
-        std::env::var_os(var)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    }
     absolute("XDG_CONFIG_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".config")))
         .map(|base| base.join("hirsel/config.hcfg"))
@@ -31,10 +32,14 @@ pub fn load() -> Result<Option<user_v1::Config>, String> {
     }
 }
 
-pub fn default_cache() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("hirsel/core-packages")
+pub fn cache_root() -> io::Result<PathBuf> {
+    absolute("XDG_CACHE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+        .map(|base| base.join("hirsel"))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Hirsel's user cache needs an absolute XDG_CACHE_HOME or HOME",
+            )
+        })
 }

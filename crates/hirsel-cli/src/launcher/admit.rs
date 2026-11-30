@@ -901,6 +901,7 @@ fn assemble<'a>(
         runtime,
         link,
         staging.path().join("image"),
+        hirsel_core_driver::store::collect::user()?,
     );
     native.optimize = launch.backend == hirsel_core_ir::release_recipe::Backend::Llvm;
     native.recording = recording;

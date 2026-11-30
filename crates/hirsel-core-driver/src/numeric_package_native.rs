@@ -23,7 +23,7 @@ fn bounded_numeric_package_artifacts() {
         let member = workspace.selected().unwrap().clone();
         let resolution = Resolution::resolve(
             workspace,
-            PackageStore::new(Some(law.path("packages"))),
+            PackageStore::new(Some(law.path("packages"))).unwrap(),
             false,
         )
         .unwrap();

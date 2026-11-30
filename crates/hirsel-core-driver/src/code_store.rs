@@ -216,7 +216,7 @@ impl CodeStore {
         let mut code = match path {
             Some(path) => Self::new(path),
             None if command == "build" => {
-                Self::cache(&crate::store::collect::user(), "code-store")?
+                Self::cache(&crate::store::collect::user()?, "code-store")?
             }
             None => Self::new(compiler.join("code-store")),
         };

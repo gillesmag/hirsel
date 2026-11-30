@@ -75,7 +75,7 @@ impl Request {
         Ok(Self {
             tuple: encode(&(command, variant, native.as_ref().map(|(_, tuple)| tuple)))?,
             native: native.is_some(),
-            cas: native.map_or_else(crate::store::collect::user, |(cas, _)| cas),
+            cas: native.map_or_else(crate::store::collect::user, |(cas, _)| Ok(cas))?,
         })
     }
     /// The content store the record lives in.

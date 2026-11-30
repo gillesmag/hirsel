@@ -294,7 +294,7 @@ pub(crate) fn execute(
         }
     }
     let target = Target::parse(request.positional.as_deref())?;
-    let store = PackageStore::new(path).bind_registry(settings)?;
+    let store = PackageStore::new(path)?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "update")?;
     receipt.target(

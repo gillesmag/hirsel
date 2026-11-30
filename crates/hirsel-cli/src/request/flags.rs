@@ -65,7 +65,7 @@ pub(super) struct CompilerFlags {
     pub(super) test_rerun: bool,
     pub(super) test_explain: bool,
     pub(super) test_since: Option<String>,
-    pub(super) test_cache: PathBuf,
+    pub(super) test_cache: Option<PathBuf>,
     pub(super) coverage: hirsel_test_runner::test_run::Flags,
     pub(super) seed_base: Option<u64>,
     pub(super) expect_verdict: Option<String>,
@@ -78,7 +78,6 @@ impl CompilerFlags {
     pub(super) fn read(
         options: Vec<Opt>,
         source_core: bool,
-        test_cache: PathBuf,
         command: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         use crate::launch_settings as settings;
@@ -87,7 +86,6 @@ impl CompilerFlags {
             source_core,
             place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
-            test_cache,
             ..Self::default()
         };
         for option in options {
@@ -164,7 +162,7 @@ impl CompilerFlags {
                 Opt::LinkOnly => {}
                 Opt::ExplainTests => flags.test_explain = true,
                 Opt::TestSince(value) => flags.test_since = Some(value),
-                Opt::TestCache(value) => flags.test_cache = PathBuf::from(value),
+                Opt::TestCache(value) => flags.test_cache = Some(PathBuf::from(value)),
                 Opt::Coverage => flags.coverage.on = true,
                 Opt::CoverageOut(value) => flags.coverage.out = Some(PathBuf::from(value)),
                 Opt::CoverageBase(value) => flags.coverage.base = Some(PathBuf::from(value)),

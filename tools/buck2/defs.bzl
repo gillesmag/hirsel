@@ -38,7 +38,10 @@ TEST_TMPDIR = "buck-out/tmp/cargo-target-tmpdir"
 # the worker 431 s to upload. Buck creates the directory empty for each run,
 # locally and on RE, and uploads nothing from it. The prefix sets $scratch;
 # mkdir covers a worker that drops empty input directories.
-SCRATCH_SH = 'mkdir -p "$BUCK_SCRATCH_PATH"; scratch="$(cd "$BUCK_SCRATCH_PATH" && pwd)"; '
+SCRATCH_SH = (
+    'mkdir -p "$BUCK_SCRATCH_PATH"; scratch="$(cd "$BUCK_SCRATCH_PATH" && pwd)"; ' +
+    'export XDG_CACHE_HOME="$scratch/cache"; '
+)
 
 # An integration test's CARGO_BIN_EXE_<name> is compiled in as
 # `<BIN_EXE_DIR>/<harness>/<name>`, which the test launcher links to the

@@ -90,7 +90,8 @@ pub(crate) fn check_with_libraries(
         })
         .map(|(id, root)| (id.compiler_id(), *root))
         .collect();
-    let cache = hirsel_core_driver::store::Store::cas(&hirsel_core_driver::store::collect::user())?;
+    let cache =
+        hirsel_core_driver::store::Store::cas(&hirsel_core_driver::store::collect::user()?)?;
     let store = hirsel_core_driver::store::default_path(&resolved.workspace.directory);
     for id in resolved
         .workspace
@@ -332,7 +333,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
             settings.insert(value)?;
         }
     }
-    let store = PackageStore::with_transport(path, mode.transport()).bind_registry(settings)?;
+    let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, frozen)?;
     let selected = resolution.workspace.member.as_ref();

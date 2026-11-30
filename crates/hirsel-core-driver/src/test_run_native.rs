@@ -964,7 +964,7 @@ fn same_site() -> Result[(), ()] {
         let selected = workspace.selected().unwrap().clone();
         let resolved = hirsel_pkg::package_resolve::Resolution::resolve(
             workspace,
-            hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))),
+            hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))).unwrap(),
             false,
         )
         .unwrap();

@@ -163,6 +163,7 @@ fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
         PathBuf::new(),
         Link::Driver(PathBuf::new()),
         PathBuf::new(),
+        hirsel_core_driver::store::collect::user()?,
     );
     options.backend = Backend::Cranelift;
     options.output_kind = hirsel_core_layout::OutputKind::Module;

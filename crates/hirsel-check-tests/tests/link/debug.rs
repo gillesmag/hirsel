@@ -283,9 +283,9 @@ fn native_fiber_boundary_has_no_caller() {
         runtime,
         Link::Driver(test_cc()),
         app.join("program"),
+        app.join("cas"),
     );
     options.backend = Backend::Llvm;
-    options.cas = app.join("cas");
     options.root_limit = 1_048_576;
     options.instance_limit = 256;
     let built = product.build(&entry, &options).unwrap();

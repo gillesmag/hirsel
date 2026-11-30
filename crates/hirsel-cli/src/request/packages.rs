@@ -48,7 +48,7 @@ pub(super) fn prepare_closure(
 }
 
 pub(super) enum PackageInput {
-    Discover(Mode, PackageStore),
+    Discover(Mode, Result<PackageStore, &'static str>),
     Captured(PackageDir),
 }
 
@@ -184,7 +184,7 @@ fn vendor(resolution: &Resolution, out: &Path) -> Result<(), Box<dyn std::error:
     let parent_path = hirsel_host_tools::fd_path(&parent)?;
     let stage = tempfile::tempdir_in(&parent_path)?;
     let store =
-        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::Frozen.transport());
+        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::Frozen.transport())?;
     // Frozen resolution captured exactly the published content reached after selections
     // and member coalescing. The publisher's tested edges stay in those original bytes.
     for (root, library) in &resolution.libraries {

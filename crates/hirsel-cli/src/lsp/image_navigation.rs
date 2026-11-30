@@ -63,7 +63,7 @@ fn image_definition_requires_available_source() {
     let workspace = Workspace::discover_for(&app, false).unwrap().unwrap();
     let resolved = Resolution::resolve(
         workspace,
-        PackageStore::with_transport(None, mode.transport()),
+        PackageStore::with_transport(None, mode.transport()).unwrap(),
         true,
     )
     .unwrap();

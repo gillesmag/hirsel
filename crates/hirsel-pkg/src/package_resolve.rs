@@ -952,7 +952,8 @@ pub fn open_directory(
         return PackageDir::convention(dir);
     };
     let selected = workspace.selected().map_err(std::io::Error::other)?.clone();
-    let resolution = Resolution::resolve(workspace, PackageStore::new(None), false)
+    let store = PackageStore::new(None).map_err(std::io::Error::other)?;
+    let resolution = Resolution::resolve(workspace, store, false)
         .map_err(|error| std::io::Error::other(error.to_string()))?;
     resolution.package_dir(&selected, false, installed)
 }

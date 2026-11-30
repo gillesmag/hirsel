@@ -22,7 +22,7 @@ pub(crate) fn run(request: Request<RegistryRebindOption>) -> Result<(), Failure>
     let pin = auth::generation_pin(generation.as_deref(), false)?;
     let path = subjects.ok_or("registry rebind requires --subjects FILE")?;
     let subjects = auth::rebind_subjects(&path)?;
-    let store = PackageStore::new(None);
+    let store = PackageStore::new(None)?;
     let client = store.registry_scope(scope)?;
     let origin = client.route().origin().to_string();
     let head = now()

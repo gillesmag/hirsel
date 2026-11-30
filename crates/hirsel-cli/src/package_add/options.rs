@@ -118,7 +118,7 @@ impl Options {
             store: PackageStore::with_transport(
                 store,
                 hirsel_pkg::package_lock::Mode::Update.transport(),
-            )
+            )?
             .bind_registry(settings)?,
             alias,
             workspace,

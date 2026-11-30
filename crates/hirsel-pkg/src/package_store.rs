@@ -33,20 +33,28 @@ pub enum Entry {
 }
 
 impl PackageStore {
-    pub fn new(path: Option<PathBuf>) -> Self {
+    pub fn new(path: Option<PathBuf>) -> Result<Self, &'static str> {
         Self::with_transport(path, Transport::online())
     }
 
-    pub fn with_transport(path: Option<PathBuf>, transport: Transport) -> Self {
-        Self {
+    pub fn with_transport(
+        path: Option<PathBuf>,
+        transport: Transport,
+    ) -> Result<Self, &'static str> {
+        let path = match path {
+            Some(path) => path,
+            None => crate::user_config::cache_root()
+                .map_err(|_| "package store needs an absolute XDG_CACHE_HOME or HOME, or pass --package-store DIR")?
+                .join("packages"),
+        };
+        Ok(Self {
             frame_workers: None,
             transport,
             routes: Arc::new(OnceLock::new()),
             statuses: Default::default(),
-            path: path
-                .unwrap_or_else(|| crate::user_config::default_cache().with_file_name("packages")),
+            path,
             session: crate::package_git::Session::default(),
-        }
+        })
     }
 
     pub fn read(&self, root: Root) -> io::Result<Entry> {

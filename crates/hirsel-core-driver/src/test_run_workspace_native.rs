@@ -723,7 +723,7 @@ fn package_foreign_sources_are_marked_in_both_origins() {
     let selected = workspace.selected().unwrap().clone();
     let library = hirsel_pkg::package_resolve::Resolution::resolve(
         workspace,
-        hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))),
+        hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))).unwrap(),
         false,
     )
     .unwrap();

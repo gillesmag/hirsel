@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from(&args[2]),
             hirsel_core_driver::Link::Driver(PathBuf::from(&args[3])),
             out.join("unused"),
+            hirsel_core_driver::store::collect::user()?,
         );
         options.backend = if args.iter().any(|s| s == "cranelift") {
             Backend::Cranelift

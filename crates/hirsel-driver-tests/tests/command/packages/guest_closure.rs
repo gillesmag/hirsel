@@ -147,7 +147,7 @@ pub fn main(clock: Clock) -> Result[(), Exit] {
         fs::read(law.path("place.hpkg")).unwrap(),
         fs::read(law.path("place.closure")).unwrap()
     );
-    let mut options = NativeOptions::development(
+    let options = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         hirsel_core_driver::reachability::default_target()
             .triple()
@@ -155,8 +155,8 @@ pub fn main(clock: Clock) -> Result[(), Exit] {
         workspace.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap()),
         Link::Driver("clang".into()),
         law.path("program"),
+        law.path("cas"),
     );
-    options.cas = law.path("cas");
     let publish = |name: &str| {
         let archive = PackageArchive::open(&law.path(name), false).unwrap();
         let app =

@@ -53,6 +53,7 @@ impl CheckProduct {
             runtime,
             link,
             scratch.join("program"),
+            crate::store::collect::user()?,
         );
         let image = self
             .image

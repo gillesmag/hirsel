@@ -14,6 +14,7 @@ use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_manifest::name;
+use hirsel_test_runner::test_run::TestCache;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -80,12 +81,7 @@ fn run_compiler_request(
     let recipe_command = command == "build";
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
-    let flags = CompilerFlags::read(
-        invocation.options,
-        inspect_library.is_some(),
-        hirsel_test_runner::test_run::TestCache::default_root(),
-        command,
-    )?;
+    let flags = CompilerFlags::read(invocation.options, inspect_library.is_some(), command)?;
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
     let CompilerFlags {
         compiler_args,
@@ -241,7 +237,7 @@ fn run_compiler_request(
                 let resolved = package_stages.measure("resolution", || {
                     hirsel_pkg::package_resolve::Resolution::resolve(
                         workspace,
-                        package_store,
+                        package_store?,
                         historical || package_mode == Mode::Frozen,
                     )
                 })?;
@@ -367,7 +363,7 @@ fn run_compiler_request(
         }
     }
     if command == "env" {
-        let cache = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
+        let cache = environment::core_product(core_product)?;
         let report = hirsel_core_driver::installation::environment(
             hirsel_compiler_id::IDENTITY,
             &executable,
@@ -438,6 +434,7 @@ fn run_compiler_request(
             select_runtime()?,
             select_link(cc)?,
             output_path.unwrap_or_else(|| output::default_path(output_kind)),
+            hirsel_core_driver::store::collect::user()?,
         );
         options.output_kind = output_kind;
         options.remote = remote.clone();
@@ -670,7 +667,7 @@ fn run_compiler_request(
                 hirsel_compiler_id::IDENTITY,
                 &request,
                 law_directory,
-                &test_cache,
+                &TestCache::select_root(test_cache.as_deref())?,
                 test_runs.as_ref().unwrap(),
                 image
                     .as_ref()
@@ -760,6 +757,7 @@ fn run_compiler_request(
                 archive,
                 link,
                 output_path.unwrap_or(default_output),
+                hirsel_core_driver::store::collect::user()?,
             );
             options.output_kind = output_kind;
             options.remote = remote.clone();
@@ -823,7 +821,8 @@ fn run_compiler_request(
             && (native_command || core_product.is_some());
         let roots = module::exports(output_kind)?;
         let product_root = use_product
-            .then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
+            .then(|| environment::core_product(core_product))
+            .transpose()?;
         let request = if let Some(root) = product_root {
             let mode = (native_command && roots.is_empty(), libraries);
             Driver::prepare_package_product(driver.compiler, request, &root, &mut meter, mode)
@@ -974,7 +973,7 @@ fn run_compiler_request(
             law_directory: law_directory.clone(),
             law_baseline,
             corpus_path,
-            test_cache,
+            test_cache: TestCache::select_root(test_cache.as_deref())?,
             test_sim,
             test_replay,
             test_laws,

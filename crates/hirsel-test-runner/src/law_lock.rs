@@ -71,6 +71,7 @@ impl Inventory {
             Default::default(),
             hirsel_core_driver::Link::Driver(Default::default()),
             Default::default(),
+            hirsel_core_driver::store::collect::user()?,
         );
         let mut result = BTreeMap::new();
         for test in tests {

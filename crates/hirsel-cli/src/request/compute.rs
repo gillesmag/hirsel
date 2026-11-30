@@ -153,7 +153,7 @@ fn prepare(
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
             workspace,
-            PackageStore::with_transport(packages, mode.transport()),
+            PackageStore::with_transport(packages, mode.transport())?,
             mode == Mode::Frozen,
         )?;
         let lock = Lock::compare(&resolution, mode)?;

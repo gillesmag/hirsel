@@ -454,8 +454,11 @@ admits nothing, including content under the root actually received.
 verified entries, each whole. Report the partial write and its cause. Leave the
 manifest and lock untouched.
 
-**Store.** `--package-store DIR` selects the directory. Its default is
-`hirsel/packages` under `$XDG_CACHE_HOME` or, if unset, `$HOME/.cache`.
+**Store.** `--package-store DIR` takes precedence over the environment. Otherwise,
+the store is `hirsel/packages` under an absolute `$XDG_CACHE_HOME`, or
+`$HOME/.cache/hirsel/packages` if only `$HOME` supplies an absolute path.
+If neither supplies one, resolution refuses and asks for `--package-store DIR`
+or an absolute cache base. `TMPDIR` has no role in selecting the store.
 The only entry name for P is `xx/<62 hex>`, splitting its lower-case hex after
 the first two digits. Its bytes are the decompressed `C`. A reader sees a whole
 entry or none. Installing an undamaged entry already present writes nothing.
