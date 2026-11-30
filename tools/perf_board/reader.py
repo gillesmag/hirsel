@@ -79,7 +79,7 @@ def _catalog_scope(catalog):
         for suite, group in catalog.suites.items():
             for shard, policy in group["shards"].items():
                 for host in policy["hosts"]:
-                    yield suite, shard, host
+                    yield (suite, shard, host), policy["kind"]
 
 
 def snapshot(db, catalog, terminal):
@@ -92,18 +92,23 @@ def snapshot(db, catalog, terminal):
         SELECT a.*,i.rule FROM alert a JOIN incident i ON i.id=a.incident_id
         WHERE a.transition='opened' AND i.closed_at IS NULL ORDER BY a.id""")]
     booked = {(row["suite"], row["shard"], row["host_class"]): row for row in db.execute("SELECT * FROM board_scope")}
-    installed = set(_catalog_scope(catalog))
+    installed = dict(_catalog_scope(catalog))
     scopes = []
-    for suite, shard, host in sorted(installed | booked.keys()):
-        scope = booked.get((suite, shard, host))
+    for key in sorted(installed.keys() | booked.keys()):
+        if installed.get(key) == "check":
+            continue
+        suite, shard, host = key
+        scope = booked.get(key)
         attempt = outcome = None
         current, previous, previous_metric = {}, {}, {}
         epoch = scope["epoch"] if scope is not None else 0
-        active_catalog = catalog if (suite, shard, host) in installed else None
+        active_catalog = catalog if key in installed else None
         if scope is not None and scope["attempt_id"] is not None:
             attempt = db.execute("SELECT * FROM attempt WHERE attempt_id=?", (scope["attempt_id"],)).fetchone()
             document = db.execute("SELECT document FROM catalog WHERE revision=?", (attempt["catalog_revision"],)).fetchone()[0]
             active_catalog = Catalog(wire.decode(document))
+            if active_catalog.shard(suite, shard)["kind"] != "perf":
+                continue
             outcome = terminal(db, attempt)
             ticket = {**dict(attempt), "epoch": epoch}
             current, previous, previous_metric = _arms(db, ticket)

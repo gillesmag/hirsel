@@ -87,7 +87,18 @@ class Catalog:
             wire.object_fields(suite, {"owner", "shards"})
             wire.text(suite["owner"], "owner")
             for shard in mapping(suite["shards"], "shards").values():
-                wire.object_fields(shard, {"hosts", "rows"})
+                require(isinstance(shard, dict) and shard.get("kind") in ("perf", "check"),
+                        "expected a perf or check shard kind")
+                if shard["kind"] == "check":
+                    wire.object_fields(shard, {"kind", "hosts", "subjects"})
+                    subjects = shard["subjects"]
+                    require(isinstance(subjects, list) and bool(subjects), "invalid check subjects")
+                    for subject in subjects:
+                        wire.text(subject, "check subject")
+                    require(len(set(subjects)) == len(subjects), "duplicate check subject")
+                    _hosts(shard["hosts"], self.hosts)
+                    continue
+                wire.object_fields(shard, {"kind", "hosts", "rows"})
                 _hosts(shard["hosts"], self.hosts)
                 for row in mapping(shard["rows"], "rows").values():
                     _row(row)
@@ -107,6 +118,15 @@ class Catalog:
         require(suite in self.suites and shard in self.suites[suite]["shards"], "unknown suite or shard")
         return self.suites[suite]["shards"][shard]
 
+    def validate_event_kind(self, event):
+        shard = self.shard(event["suite"], event["shard"])
+        if shard["kind"] == "check":
+            require(event["kind"] == "check", "check shard accepts only check events")
+            require(event["subject"] in shard["subjects"], "check subject is not declared by the shard")
+        else:
+            require(event["kind"] != "check", "perf shard refuses check events")
+        return shard
+
     @staticmethod
     def _url(value):
         parsed = urlsplit(wire.text(value, "evidence URL"))
@@ -125,6 +145,7 @@ class Catalog:
 
     def validate_sample(self, ticket, sample):
         shard = self.shard(ticket["suite"], ticket["shard"])
+        require(shard["kind"] == "perf", "check shard cannot publish measurements")
         row = shard["rows"].get(sample["row"])
         require(row is not None, f"unknown row {sample['row']}")
         require(row["contract"] == sample["contract"], "row contract differs from catalog")

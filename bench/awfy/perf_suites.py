@@ -41,7 +41,7 @@ def registration(hosts, assignments):
     suites = {}
     for suite, config in assignments.items():
         suites[suite] = {"owner": config["owner"],
-                         "shards": {shard: {"hosts": classes, "rows": catalog()[suite]}
+                         "shards": {shard: {"kind": "perf", "hosts": classes, "rows": catalog()[suite]}
                                     for shard, classes in config["shards"].items()}}
     return {"hosts": hosts, "suites": suites}
 

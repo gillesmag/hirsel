@@ -29,11 +29,11 @@ Send a single UTF-8 JSON object to `tools/perf-board submit` on stdin. Keep
 the event UUID and exact bytes until the receiver acknowledges or returns a
 validation error.
 
-Both event kinds require these fields.
+Every event requires these fields.
 
 | Field | Value |
 | --- | --- |
-| `schema`, `kind` | `hirsel.perf/1` and `sample` or `finish` |
+| `schema`, `kind` | `hirsel.perf/1` and `sample`, `finish`, or `check` |
 | `attempt_id`, `event_id` | Ticket UUID and producer-chosen event UUID |
 | `suite`, `shard`, `commit`, `catalog_revision` | Exact values returned by claim |
 
@@ -58,6 +58,13 @@ statuses plus `timed-out`, `deferred`, `deferred-capacity`, `not-ready`, and
 and event and lists `missing_delivery` IDs declared by finish but still
 outstanding. A valid sample publishes independently of finish.
 
+A check carries the declared `subject`, `observed_at`, `started_at`,
+`finished_at`, `checked`, `expected`, `outcome`, `first_error`, `evidence`,
+and `complete`. Its suite is the correctness job. Expected work, first
+error, and start and finish times can be null when unknown or inapplicable.
+Pending and running checks have no finish time. A terminal event for each
+declared subject closes the attempt.
+
 ## Catalog
 
 The catalog revision is the SHA-256 digest of its canonical JSON. A catalog
@@ -65,8 +72,10 @@ has `hosts` keyed by host class and `suites` keyed by suite. The host-class
 objects constrain booked sample host fields. Optionally add
 `evidence_prefixes` containing HTTPS URL prefixes ending in a slash.
 
-Each suite contains its `owner` principal and `shards`. A shard has eligible
-`hosts` and `rows` keyed by row ID. Each row provides a `contract` SHA-256,
+Each suite contains its `owner` principal and `shards`. Each shard specifies
+its `kind` and eligible `hosts`. A `perf` shard accepts sample and finish
+events and declares `rows` keyed by row ID. A `check` shard accepts check
+events for its nonempty list of distinct `subjects`. Each perf row provides a `contract` SHA-256,
 required `rounds`, `engines` and `metrics`. An engine maps required pin names
 to exact digests or null if the pin varies with the acquisition. A metric
 declares its `unit`, `direction` (`cost` or `rate`), `aggregation`, and flags
@@ -78,9 +87,10 @@ oracle.
 ## Publication and alerts
 
 `Store.board_snapshot(catalog=None, *, db=None)` reads one SQLite snapshot. Pass the
-open connection from `Store.snapshot()` to read correctness status in the same
-transaction. A correctness writer can call `Store.enqueue_page(db)` in its transaction. Pass the
-installed catalog to include expected scopes before their first claim. Each
+open connection from `Store.snapshot()` to read `Store.check_status(db=db)` in
+the same transaction. A correctness writer can call `Store.enqueue_page(db)`
+in its transaction. Pass the installed catalog to include expected perf
+scopes before their first claim. Each
 scope gives its attempt, terminal delivery and arm coverage, and rows keyed by
 catalog row. Each row gives its policy and arms keyed by engine. An arm has
 `current` and `last_eligible` records. Those records carry the original

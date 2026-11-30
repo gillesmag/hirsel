@@ -13,6 +13,10 @@ COMMON = {"schema", "kind", "attempt_id", "event_id", "catalog_revision", "suite
 SAMPLE = {"row", "engine", "contract", "cohort", "host", "pins", "started_at", "measured_at",
           "rounds", "failures", "status", "evidence", "metrics"}
 FINISH = {"finished_at", "disposition", "sample_event_ids"}
+CHECK = {"subject", "observed_at", "started_at", "finished_at", "checked", "expected",
+         "outcome", "first_error", "evidence", "complete"}
+CHECK_OUTCOMES = {"pending", "running", "ok", "failed", "partial", "timed-out", "deferred",
+                  "unavailable", "startup-failed", "zero-seeds", "refused"}
 
 
 def require(condition, message):
@@ -121,9 +125,13 @@ def event(raw):
     value = decode(raw)
     require(isinstance(value, dict) and value.get("schema") == SCHEMA, "unsupported result schema")
     kind = value.get("kind")
-    require(kind in ("sample", "finish"), "unknown event kind")
-    fields = SAMPLE if kind == "sample" else FINISH
-    object_fields(value, COMMON | fields, {"reason", "finished_at", "identity"} if kind == "sample" else {"reason"})
+    require(kind in ("sample", "finish", "check"), "unknown event kind")
+    fields, optional = {
+        "sample": (SAMPLE, {"reason", "finished_at", "identity"}),
+        "finish": (FINISH, {"reason"}),
+        "check": (CHECK, set()),
+    }[kind]
+    object_fields(value, COMMON | fields, optional)
     uuid(value["attempt_id"], "attempt ID")
     uuid(value["event_id"], "event ID")
     digest(value["catalog_revision"], "catalog revision")
@@ -132,9 +140,33 @@ def event(raw):
     identifier(value["shard"])
     if kind == "sample":
         _sample(value)
-    else:
+    elif kind == "finish":
         _finish(value)
+    else:
+        check(value)
     return value
+
+
+def check(value):
+    text(value["subject"], "check subject")
+    observed = utc(value["observed_at"])
+    started = utc(value["started_at"]) if value["started_at"] is not None else None
+    finished = utc(value["finished_at"]) if value["finished_at"] is not None else None
+    require(started is None or started <= (finished or observed), "invalid check start")
+    require(finished is None or finished <= observed, "invalid check end")
+    checked = count(value["checked"], "checked")
+    expected = value["expected"]
+    require(expected is None or checked <= count(expected, "expected"), "checked exceeds expected work")
+    outcome = text(value["outcome"], "check outcome")
+    require(outcome in CHECK_OUTCOMES, "unknown check outcome")
+    require((finished is None) == (outcome in ("pending", "running")), "invalid check terminal state")
+    require(type(value["complete"]) is bool and
+            (not value["complete"] or outcome in ("ok", "failed")), "invalid check completeness")
+    require(outcome != "ok" or value["complete"], "successful check must have completed")
+    require(outcome not in ("pending", "zero-seeds") or checked == 0, "unrun check has executed work")
+    if value["first_error"] is not None or outcome not in ("pending", "running", "ok"):
+        text(value["first_error"], "first error")
+    text(value["evidence"], "check evidence")
 
 
 def _status(value, field, allowed):

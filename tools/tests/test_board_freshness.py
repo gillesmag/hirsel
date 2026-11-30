@@ -104,7 +104,7 @@ class PerfScheduleLaw(unittest.TestCase):
             first, = schedule.claim(3600)
             catalog = Path(directory) / "catalog.json"
             catalog.write_text(json.dumps({"hosts": {"04": {}}, "suites": {"checkbox": {"owner": "fixture",
-                "shards": {"main": {"hosts": ["04"], "rows": {"checksum": {"contract": "a" * 64,
+                "shards": {"main": {"kind": "perf", "hosts": ["04"], "rows": {"checksum": {"contract": "a" * 64,
                     "rounds": 1, "engines": {"hirsel": {}}, "metrics": {"count": {"unit": "B", "direction": "cost",
                         "aggregation": "single", "integer": True, "zero": True}}}}}}}}}))
             receiver = Receiver(Path(directory), catalog)

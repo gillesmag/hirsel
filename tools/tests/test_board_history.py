@@ -46,7 +46,7 @@ class PerfFixture:
         self.store = Store(base, clock=lambda: self.now)
         self.catalog = Catalog({
             "hosts": {"boat": {"cpu_model": "EPYC"}},
-            "suites": {"store": {"owner": "store", "shards": {"r1": {"hosts": ["boat"], "rows": rows}}}},
+            "suites": {"store": {"owner": "store", "shards": {"r1": {"kind": "perf", "hosts": ["boat"], "rows": rows}}}},
         })
         self.generation = 0
         self.delivered = {}
@@ -128,7 +128,7 @@ class BoardHistoryTest(unittest.TestCase):
             host = data["host"]
             catalog_document["hosts"][host["class"]] = {"core_kind": host["core_kind"], "cpu_model": host["cpu_model"]}
             shards = catalog_document["suites"].setdefault(suite, {"owner": "store-runner", "shards": {}})["shards"]
-            declaration = shards.setdefault(shard, {"hosts": [host["class"]], "rows": {}})
+            declaration = shards.setdefault(shard, {"kind": "perf", "hosts": [host["class"]], "rows": {}})
             declared_row = declaration["rows"].setdefault(row, {
                 "contract": DIGEST, "engines": {}, "rounds": 3 if suite == "keynote2" else 1, "metrics": {},
             })
@@ -205,7 +205,7 @@ class BoardHistoryTest(unittest.TestCase):
             catalog = Catalog({
                 "hosts": {"boat": {"cpu_model": "EPYC", "core_kind": "physical"}},
                 "suites": {"store": {"owner": "store", "shards": {"r1": {
-                    "hosts": ["boat"], "rows": {"store/r1/dev": {
+                    "kind": "perf", "hosts": ["boat"], "rows": {"store/r1/dev": {
                         "contract": contract, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
                         "metrics": {"instructions": {"unit": "instructions:u", "direction": "cost",
                                                      "aggregation": "single", "integer": True, "zero": False}},
@@ -411,6 +411,60 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
             rendered = fixture.store.board_snapshot(fixture.catalog)
             self.assertEqual((rendered["generation"], rendered["rendered_generation"]),
                              (after["generation"], after["generation"]))
+
+    def test_perf_and_check_shards_refuse_each_others_events(self):
+        from perf_board.catalog import Catalog
+
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = PerfFixture(temporary, {"plain/r1": perf_row("1")})
+            document = json.loads(fixture.catalog.raw)
+            shard = {"kind": "check", "hosts": ["boat"], "subjects": ["store/crash"]}
+            document["suites"]["laws"] = {"owner": "store", "shards": {"nightly": shard}}
+            for invalid in ({"hosts": ["boat"], "rows": {"plain/r1": perf_row("1")}},
+                            {"hosts": ["boat"], "subjects": ["store/crash"]},
+                            dict(shard, subjects=[]), dict(shard, subjects=["store/crash", "store/crash"]),
+                            dict(shard, rows={"plain/r1": perf_row("1")})):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    Catalog({**document, "suites": {**document["suites"],
+                            "laws": {"owner": "store", "shards": {"nightly": invalid}}}})
+            fixture.catalog = Catalog(document)
+            read = fixture.store.board_snapshot(fixture.catalog)
+            self.assertEqual([(scope["suite"], scope["shard"]) for scope in read["scopes"]], [("store", "r1")])
+            fixture.store.evaluate_freshness(fixture.catalog, {
+                ("laws", "nightly", "boat"): {"initial_due": "2026-11-30T08:00:00Z", "stale_after": 600},
+            })
+            self.assertEqual(fixture.store.board_snapshot(fixture.catalog)["generation"], read["generation"])
+            perf = fixture.claim("a" * 40)
+            booking = fixture.store.register_ticket(fixture.catalog, str(uuid4()), "laws", "nightly",
+                                                    "a" * 40, "boat", 1, "night")
+            check = fixture.store.claim(fixture.catalog, "store", "laws", "nightly", "a" * 40,
+                                         attempt_id=booking["attempt_id"])
+
+            def status(ticket, subject):
+                return dict(fixture.event(ticket, "check"), subject=subject, observed_at=fixture.now,
+                            started_at=fixture.now, finished_at=fixture.now, checked=7, expected=7,
+                            outcome="ok", first_error=None, evidence="runs/laws.json", complete=True)
+
+            def submit(event):
+                return fixture.store.submit("store", json.dumps(event).encode())
+
+            with self.assertRaisesRegex(ValueError, "perf shard"):
+                submit(status(perf, "store/crash"))
+            with self.assertRaisesRegex(ValueError, "check shard"):
+                submit(dict(fixture.event(check, "finish"), finished_at=fixture.now, disposition="ok",
+                            sample_event_ids=[]))
+            with self.assertRaisesRegex(ValueError, "subject"):
+                submit(status(check, "store/unlisted"))
+            finished = status(check, "store/crash")
+            submit(finished)
+            terminal = fixture.store.terminal(check["attempt_id"])
+            self.assertEqual((terminal["state"], terminal["received_event_ids"]), ("finished", [finished["event_id"]]))
+            with fixture.store.snapshot() as db:
+                checks = fixture.store.check_status(db=db, job="laws")
+                self.assertEqual([(entry["subject"], entry["checked"], entry["outcome"]) for entry in checks],
+                                 [("store/crash", 7, "ok")])
+                self.assertEqual([scope["suite"] for scope in fixture.store.board_snapshot(fixture.catalog, db=db)["scopes"]],
+                                 ["store"])
 
     def test_flat_series_and_seven_sample_wall_time_trend(self):
         with tempfile.TemporaryDirectory() as temporary:
