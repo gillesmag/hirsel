@@ -19,6 +19,10 @@ HERE = Path(__file__).resolve()
 ROOT = HERE.parents[1]
 UNIT = "hirsel-perf-attempt-"
 CONTROL_SECONDS = 12
+CONTROLLER_TIMING_SUITES = {
+    "counter-multicore-s0", "place-density",
+    "weekly-objstore", "weekly-http", "weekly-game", "weekly-units", "weekly-paired-aa",
+}
 FINISH_OUTCOME = {"ok": "ok", "failed": "failed-oracle", "refused": "unavailable",
                   "not-run": "unavailable", "timed-out": "timeout", "deferred": "deferred-capacity",
                   "deferred-capacity": "deferred-capacity", "not-ready": "unavailable", "lost": "infrastructure",
@@ -124,7 +128,8 @@ class Controller:
 
     def launch(self, request, ancestors):
         allowance = request["seconds"] + RETURN_GRACE + 30
-        if request["pool"] in BOAT_POOLS or request["pool"] in KILN_HOSTS:
+        remote = request["pool"] in BOAT_POOLS or request["pool"] in KILN_HOSTS
+        if remote:
             allowance += BOAT_TRANSFER_SECONDS
         root = self.schedule.root
         work = attempt_dir(root, request["id"])
@@ -144,11 +149,15 @@ class Controller:
             write_json(work / "request.json", request)
             return
         write_json(work / "request.json", request)
+        local_timing = request["phase"] == "measure" and not remote and request["suite"] in CONTROLLER_TIMING_SUITES
+        throttle = [] if local_timing else [
+            "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=600%",
+        ]
         control(["systemd-run", "--user", "--quiet", "--no-block", "--collect",
                  f"--unit={schedule_unit(request['id'])}", "--property=MemoryMax=8G",
                  "--property=MemorySwapMax=0", f"--property=RuntimeMaxSec={allowance}s",
                  "--property=TimeoutStopSec=65s", f"--setenv=PATH={os.environ['PATH']}",
-                 HERE, "--root", root, "--repository", self.repository,
+                 *throttle, HERE, "--root", root, "--repository", self.repository,
                  "--catalog", self.receiver.catalog_path, "worker", request["id"]], check=True)
 
     def tick(self, tip, jobs, distances, *, canary=True):
