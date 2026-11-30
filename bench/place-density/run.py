@@ -32,6 +32,7 @@ PLACES = 64
 SETTLE_SECONDS = 5
 QUIET_SECONDS = 20
 HOST_IDLE_MS = 120_000
+GENESIS_IDLE_MS = 1_000
 CHURN_IDLE_MS = 50
 CHURN_CYCLES = 1000
 CHURN_SAMPLE_CYCLES = (1, 250, 500, 750, 1000)
@@ -261,10 +262,28 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
             raise
     if len(digests) != 1:
         raise RuntimeError("registrations did not serve one image")
-    stop_places(launcher)
-    wait_until(lambda: not served_children(launcher), "genesis Places did not go cold")
-    # Give the host time to commit the launcher's clean exit reports.
-    time.sleep(1)
+    expected = {work.name: "Cold" for work in addresses}
+    observed = {}
+
+    def all_cold():
+        nonlocal observed
+        if served_children(launcher):
+            return False
+        query = [compiler, "ps", "--context", pin, "--json"]
+        observed = {}
+        page = json.loads(checked(query, timeout=10))["result"]
+        while True:
+            observed.update((row["group"], row["health"]) for row in page["groups"] if not row["stale"])
+            after = page["after"]
+            if after is None:
+                return observed == expected
+            page = json.loads(checked([*query, "--after", after], timeout=10))["result"]
+
+    try:
+        wait_until(all_cold, "genesis Places did not go cold")
+    except RuntimeError as error:
+        error.add_note(f"Serving children: {list(served_children(launcher))}. Catalog health: {observed}")
+        raise
     # The two Store ID words immediately follow the manifest seal prefix.
     stores = {(work / "live/MANIFEST").read_bytes()[32:48] for work in addresses}
     if len(stores) != places or any(len(store) != 16 for store in stores):
@@ -335,7 +354,6 @@ def churn(compiler, scratch, *, cycles=CHURN_CYCLES,
     recipe = recipe if recipe is not None else publish(compiler, scratch)
     state = scratch / "host"
     state.mkdir(mode=0o700)
-    # The platform persists its initial idle policy in the catalog at genesis.
     with host(compiler, state, scratch / "register.log", places=1, idle_ms=CHURN_IDLE_MS) as launcher:
         addresses, digest = register_places(compiler, scratch, state, recipe, launcher, places=1)
     work, = addresses
@@ -482,7 +500,9 @@ def setup(compiler, scratch, *, places=PLACES, recipe=None):
     print(f"Registering {places} Places through the launcher", flush=True)
     state = scratch / "host"
     state.mkdir(mode=0o700)
-    with host(compiler, state, scratch / "register.log", places=places) as launcher:
+    # The sampling host reopens the catalog with its longer idle interval.
+    with host(compiler, state, scratch / "register.log", places=places,
+              idle_ms=GENESIS_IDLE_MS) as launcher:
         addresses, digest = register_places(compiler, scratch, state, recipe, launcher, places=places)
     return addresses, digest
 
