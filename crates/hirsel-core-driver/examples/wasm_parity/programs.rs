@@ -187,6 +187,7 @@ pub fn run_packages(
                 captured: Some(CapturedSource {
                     bytes: code.into_bytes().into(),
                     name: Some(fname),
+                    on_disk: true,
                     package_path: None,
                     test: false,
                 }),
