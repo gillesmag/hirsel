@@ -287,7 +287,8 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         })
     } else {
         match wire_slot {
-            Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut db, h, drive.author, drive.tables, p),
+            Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut db, h, drive.author,
+                drive.tables, p),
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery != Participating => {
                 let before = store.snapshot(db)
                 let result = (go.trigger)(mut db, writer_directory(go), h, drive.author,

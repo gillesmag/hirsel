@@ -357,10 +357,10 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
         for count in[280u32, 281u32] {
             let p = reply_law_pending(mut rig.head.db, tables, result.unwrap(triggers.transact(
                 code.describe(reply_law_write))), ReplyLawInput(body: count))
-            let got = match registered_adapter(rig.head.r, key) {
-                Some(Transact(_, _, _, go)) => (go.trigger)(mut rig.head.db, rig.head.h, law_caller(
-                    1), tables, p),
-                Some(Emitting(_, _, go)) => {
+            let got = match registered_entry(rig.head.r, key) {
+                Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut rig.head.db, rig.head.h,
+                    law_caller(1), tables, p),
+                Some(WriterOwned(Emitting(_, _, go))) => {
                     let ran = result.unwrap((go.trigger)(mut rig.head.db, writer_directory(go),
                         rig.head.h, law_caller(1), tables, p))
                     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None

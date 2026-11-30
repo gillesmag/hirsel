@@ -151,13 +151,9 @@ fn reserve_event_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], 
     if hd.r.event_width == 0u64 {
         return Ok(())
     }
-    let entry = match registered_writer(hd.r, key) {
-        Some(Emitting(n, _, _)) => n,
-        _ => return Ok(())
-    }
-    let required = match registered_adapter(hd.r, key) {
-        Some(Emitting(_, _, writer)) => event_reservation(writer.limits.byte_count, entry_reply_max(
-            hd.r, key)),
+    let (entry, required) = match registered_writer(hd.r, key) {
+        Some(Emitting(n, _, writer)) => (n, event_reservation(writer.limits.byte_count,
+            entry_reply_max(hd.r, key))),
         _ => return Ok(()),
     }
     let cap = hd.r.event_width * hd.r.event_bytes

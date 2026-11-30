@@ -178,22 +178,29 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
         Ok(take r) => Ok(take r),
         Error(e) => Error(refusal_code(e)),
     }
-    BoundTable(registered: take registered, fact: descriptor_word(fact), key: descriptor_word(
-        key), release: descriptor_word(release))
+    BoundTable(registered: take registered, fact: descriptor_word(fact), key: descriptor_word(key),
+        release: descriptor_word(release))
 }
 
 // Field 0 is the refusal code and 1 the row count. For a row: 2 its kind, 3 its adapter's
 // descriptor address, 4 its capture's address, 5 its byte bound, 6 its step bound and 7 its
 // key's length. Field 8 lends the query's slot declarations.
-fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, field: u64) -> u64 {
+fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, field: u64) ->
+    u64 {
     let Ok(registered) = view t.registered else {
         if let Error(code) = t.registered {
-            if field == 0u64 { return code }
+            if field == 0u64 {
+                return code
+            }
         }
-        if field == 1u64 { return 0u64 }
+        if field == 1u64 {
+            return 0u64
+        }
         fail("runner: refused registration has no rows")
     }
-    if field == 0u64 { return 0u64 }
+    if field == 0u64 {
+        return 0u64
+    }
     if field == 1u64 {
         return list.len(registered.slots)
     }
@@ -228,7 +235,9 @@ fn declaration_address[H: send](selectors: Slots[H]) -> u64 {
 
 // Up to eight bytes of a row's key from `at`, little-endian.
 fn bound_key[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, at: u64) -> u64 {
-    let Ok(registered) = view t.registered else { fail("runner: refused registration has no rows") }
+    let Ok(registered) = view t.registered else {
+        fail("runner: refused registration has no rows")
+    }
     if row >= list.len(registered.slots) {
         fail("runner: no such binding row")
     }
@@ -251,16 +260,17 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
-        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64,
-        trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000, takeover: None,
-        lifecycle: None)
+        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), event_width: 0u64,
+        event_bytes: 0u64, trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000,
+        takeover: None, lifecycle: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
-        slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
-        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
+        slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64,
+        trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000, takeover: None,
+        lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
