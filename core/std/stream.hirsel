@@ -260,17 +260,42 @@ pub type Offer: send {
     guard: Option[stream_watch.Guard],
 }
 
-pub fn prepare(take s: Spec, head: Bytes, chunked: bool, heartbeat: bool, suppress: bool, at: u64,
-    pre_head: u64) -> Offer {
+/// Frames the HTTP head in the connection buffer before handing it to the stream owner.
+pub fn prepare(mut out: Bytes, take s: Spec, c: Clock, version: u8, suppress: bool, at: u64,
+    pre_head: u64, mut cache: http_writer.DateCache) -> Result[Offer, http.HandlerError] {
+    list.clear(mut out)
+    http_writer.status_line(mut out, version, s.status)?
+    let event_head = sse.head_defaults(s.fields)
+    for (name, value) in s.fields {
+        http_writer.append_head(mut out, name)?
+        http_writer.head_text(mut out, ": ")?
+        http_writer.append_head(mut out, value)?
+        http_writer.head_text(mut out, "\r\n")?
+    }
+    if event_head.cache_control_default {
+        http_writer.head_text(mut out, "Cache-Control: no-store\r\n")?
+    }
+    if event_head.accel_buffering_default {
+        http_writer.head_text(mut out, "X-Accel-Buffering: no\r\n")?
+    }
+    let chunked = s.length == None && version == 1
+    if let Some(n) = s.length {
+        http_writer.content_length(mut out, n)?
+    } else if chunked {
+        http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
+    }
+    http_writer.head_text(mut out, "Connection: close\r\n")?
+    http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
+    http_writer.head_text(mut out, "\r\n")?
     let Spec(status: _, length, fields: _, block: take owned, state_at, room, source: take source,
         expires_at_ms, guard: take guard) = take s
     let mut block = take owned
-    for i in 0u64 .. list.len(head) {
-        block[i] = head[i]
+    for i in 0u64 .. list.len(out) {
+        block[i] = out[i]
     }
-    let beat = heartbeat && length == None && !relayed(source)
-    Offer(block: take block, head_len: list.len(head), state_at, room, source: take source, chunked,
-        length, heartbeat: beat, suppress, at, pre_head, expires_at_ms, guard: take guard)
+    let beat = event_head.event_stream && length == None && !relayed(source)
+    Ok(Offer(block: take block, head_len: list.len(out), state_at, room, source: take source,
+        chunked, length, heartbeat: beat, suppress, at, pre_head, expires_at_ms, guard: take guard))
 }
 
 pub type Delivery: send = Item(Bytes) | Staged(Bytes, u64) | Committed(u64) | Sent(SentUnit)

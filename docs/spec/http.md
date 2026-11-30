@@ -309,11 +309,12 @@ after admission. A refused promotion returns the socket to the connection for a 
 close.
 
 A stream carries status, fields, source bounds and the original handler deadline as its
-pre-head deadline. Encoding the head and a raw producer's `codec + send` state P belongs to
-the handler's scope. Encoded P must fit `state_max` or the handler gets an error before
-commit. The group owns the socket before any head byte is written. The producer decodes P
-under its own limit. Stream promotion discards the connection's pipelined tail. HTTP-15
-accounts for blocks that survive promotion.
+pre-head deadline. The handler encodes a raw producer's `codec + send` state P in the
+handover block. Encoded P must fit `state_max` or the handler gets an error before commit.
+The connection encodes the head in its existing output buffer and copies it into the
+handover block. The group owns the socket before any head byte is written. The producer
+decodes P under its own limit. Stream promotion discards the connection's pipelined tail.
+HTTP-15 accounts for blocks that survive promotion.
 
 **Relaying a response.** The handler uses `std.http_client` to dial, send and read the
 upstream head under the earlier of its own and the handler deadline. It owns the connection

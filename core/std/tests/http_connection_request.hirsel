@@ -794,7 +794,9 @@ fn http_truncated_chunk(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
         let mut cfg = request_config()
         cfg.streams_max = 1
-        cfg.out_cap = 256
+        // The encoded seed and one head buffer fit the handler budget.
+        // Allocating a separate output buffer in the handler would refuse the stream.
+        cfg.out_cap = 3072
         cfg.state_max = 64
         cfg.heartbeat_ms = 10
         let mut routes: router.Builder[()] = router.builder()

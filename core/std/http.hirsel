@@ -1122,37 +1122,6 @@ fn route_response[S: send](routes: router.Router[S], decoded: List[String], opti
     Ok(take reply)
 }
 
-fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, suppress: bool,
-    at: u64, pre_head: u64, mut cache: http_writer.DateCache) -> Result[stream.Offer,
-    HandlerError] {
-    list.clear(mut out)
-    let length = stream.content_length(spec)
-    http_writer.status_line(mut out, version, stream.status(spec))?
-    let event_head = sse.head_defaults(stream.fields(spec))
-    for (name, value) in stream.fields(spec) {
-        http_writer.append_head(mut out, name)?
-        http_writer.head_text(mut out, ": ")?
-        http_writer.append_head(mut out, value)?
-        http_writer.head_text(mut out, "\r\n")?
-    }
-    if event_head.cache_control_default {
-        http_writer.head_text(mut out, "Cache-Control: no-store\r\n")?
-    }
-    if event_head.accel_buffering_default {
-        http_writer.head_text(mut out, "X-Accel-Buffering: no\r\n")?
-    }
-    if let Some(n) = length {
-        http_writer.content_length(mut out, n)?
-    } else if version == 1 {
-        http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
-    }
-    http_writer.head_text(mut out, "Connection: close\r\n")?
-    http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
-    http_writer.head_text(mut out, "\r\n")?
-    Ok(stream.prepare(take spec, out, length == None && version == 1, event_head.event_stream,
-        suppress, at, pre_head))
-}
-
 type Invocation[S: send]: send {
     input: Arc[Bytes],
     head: http1.Head,
@@ -1171,8 +1140,8 @@ type Invocation[S: send]: send {
     replies: Receiver[Pull],
 }
 
-type Answer: send = Ordinary(Response) | Promote(Handover) | Refusal(u16) | Budget(
-    http_diagnostics.HandlerBudget) | Rendered
+type Answer: send = Ordinary(Response) | Switch(upgrade.Offer) | StreamReply(stream.Spec, u64, u64)
+    | Refusal(u16) | Budget(http_diagnostics.HandlerBudget) | Rendered
 
 type Worker[S: send, E: send]: send {
     invocation: Invocation[S],
@@ -1227,8 +1196,8 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
         Upgrade(take spec) => {
             let mut out: Bytes = list.with_capacity(cfg.out_cap)
             let mut cache = http_writer.date_cache()
-            Ok(Promote(ToUpgrade(upgrade.prepare(mut out, req, take spec, entry.route.upgrade_bytes,
-                clock, mut cache)?)))
+            Ok(Switch(upgrade.prepare(mut out, req, take spec, entry.route.upgrade_bytes, clock,
+                mut cache)?))
         },
         Stream(take spec) => {
             if let Some(status) = stream.pre_head_refusal(spec, clock, now, end) {
@@ -1239,15 +1208,7 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
                     b"Stream requires router.Route.stream_bytes. For example, set stream_bytes: Some(32768).\n",
                     true)?))
             }
-            let mut out: Bytes = list.with_capacity(cfg.out_cap)
-            let mut cache = http_writer.date_cache()
-            let offer = encode_stream(mut out, take spec, clock, head.version, part(input,
-                head.method) == b"HEAD", now, deadline, mut cache)?
-            let required = stream.reservation(offer, cfg.out_cap)
-            if required > max {
-                return Ok(Budget(StreamBytes(max, required)))
-            }
-            Ok(Promote(ToStream(take offer)))
+            Ok(StreamReply(take spec, now, max))
         },
     }
 }
@@ -1506,17 +1467,37 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             advance_body_payload(mut b.decoder, remaining)
         }
     }
-    let decision = match take answer {
-        Ok(Ordinary(take reply)) => handle_reply(mut b, mut out, Ok(take reply), head.version,
-            suppress, meta.close, cfg, mut cache, entry.finished, state, notify, None),
-        Ok(Promote(take offer)) => if let Some(e) = b.fault {
-            reject(mut b, e.status)
+    let prepared: Result[Step, HandlerError] = match take answer {
+        Ok(Ordinary(take reply)) => Ok(handle_reply(mut b, mut out, Ok(take reply), head.version,
+            suppress, meta.close, cfg, mut cache, entry.finished, state, notify, None)),
+        Ok(Switch(take offer)) => if let Some(e) = b.fault {
+            Ok(reject(mut b, e.status))
         } else {
-            MoveSocket(index, take offer)
+            Ok(MoveSocket(index, ToUpgrade(take offer)))
         },
-        Ok(Refusal(status)) => reject(mut b, status),
-        Ok(Budget(reason)) => BudgetRefused(reason),
-        Ok(Rendered) => option.unwrap(take rendered),
+        Ok(StreamReply(take spec, at, max)) => if let Some(e) = b.fault {
+            Ok(reject(mut b, e.status))
+        } else {
+            match stream.prepare(mut out, take spec, b.clock, head.version, suppress, at,
+                b.handler_deadline, mut cache) {
+                Ok(take offer) => {
+                    let required = stream.reservation(offer, cfg.out_cap)
+                    Ok(if required > max {
+                        BudgetRefused(StreamBytes(max, required))
+                    } else {
+                        MoveSocket(index, ToStream(take offer))
+                    })
+                },
+                Error(e) => Error(e),
+            }
+        },
+        Ok(Refusal(status)) => Ok(reject(mut b, status)),
+        Ok(Budget(reason)) => Ok(BudgetRefused(reason)),
+        Ok(Rendered) => Ok(option.unwrap(take rendered)),
+        Error(e) => Error(e),
+    }
+    let decision = match take prepared {
+        Ok(take step) => take step,
         Error(e) => {
             let reason: Option[http_diagnostics.HandlerBudget] = match e {
                 HeadTooLarge(n) => Some(OutputBytes(n)),
