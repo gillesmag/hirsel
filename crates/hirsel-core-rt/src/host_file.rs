@@ -599,26 +599,32 @@ pub(crate) unsafe fn files(context: *const Context) -> *mut Files {
 /// # Safety
 /// `context` is the spawning Unit's live context.
 #[unsafe(export_name = "hirsel_rt_unit_files_grants")]
-unsafe fn unit_grants(context: *const Context) -> hirsel_rt_kernel::unit::files::Grants {
-    // SAFETY: by the contract; a context without files grants nothing.
+unsafe fn unit_grants(context: *const Context) -> Option<hirsel_rt_kernel::unit::files::Grants> {
     use hirsel_rt_kernel::unit::files::{Grants, HostFiles};
-    match unsafe { (*context).host_files } {
-        HostFiles::Helper(slot) => unsafe { (*slot).grants.clone() },
-        HostFiles::Installed(handle) => {
-            let run = unsafe { Files::from_handle(handle).as_ref() }
-                .map_or_else(Arc::default, |files| files.registry.run.clone());
-            Grants(run)
-        }
+    // SAFETY: the spawning Unit owns its file slot.
+    let source = unsafe { (*context).host_files };
+    if let HostFiles::Helper(slot) = source
+        && let Some(grants) = unsafe { &(*slot).launch.as_ref().grants }
+    {
+        return Some(grants.clone());
     }
+    // A helper born without grants opens its own run registry when its first
+    // child inherits it. Siblings of that helper keep independent registries.
+    let files = unsafe { Files::from_handle(source.open()).as_ref() }?;
+    Some(Grants(files.registry.run.clone()))
 }
 
 #[unsafe(export_name = "hirsel_rt_unit_files_open")]
-fn unit_open(grants: &hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core_net::Sockets {
-    let run = grants
-        .0
-        .clone()
-        .downcast::<RunGrants>()
-        .expect("host file grants");
+fn unit_open(
+    grants: Option<&hirsel_rt_kernel::unit::files::Grants>,
+) -> *mut hirsel_core_net::Sockets {
+    let run = grants.map_or_else(Arc::default, |grants| {
+        grants
+            .0
+            .clone()
+            .downcast::<RunGrants>()
+            .expect("host file grants")
+    });
     let registry = Registry {
         run,
         owned: Default::default(),
@@ -632,14 +638,20 @@ fn unit_open(grants: &hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core
 /// `files` came from `unit_open` and is not closed.
 #[unsafe(export_name = "hirsel_rt_unit_files_hand_over")]
 unsafe fn unit_hand_over(
-    grants: &hirsel_rt_kernel::unit::files::Grants,
+    slot: &hirsel_rt_kernel::unit::files::UnitFiles,
     payer: hirsel_rt_kernel::funding::Payer,
 ) -> hirsel_rt_kernel::funding::charge::HandedOver {
-    grants
-        .0
-        .downcast_ref::<RunGrants>()
-        .expect("host file grants")
-        .hand_over(payer)
+    if let Some(grants) = &slot.launch.grants {
+        return grants
+            .0
+            .downcast_ref::<RunGrants>()
+            .expect("host file grants")
+            .hand_over(payer);
+    }
+    // SAFETY: handover runs before the helper closes its file registry.
+    let opened = unsafe { hirsel_rt_kernel::unit::files::HostFiles::Helper(slot).existing() };
+    unsafe { Files::from_handle(opened).as_ref() }
+        .map_or_else(Vec::new, |files| files.registry.run.hand_over(payer))
 }
 
 /// # Safety

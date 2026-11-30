@@ -275,15 +275,15 @@ unsafe extern "C" fn mock_place_entry(
         }
 
         let (took, ident) = match unit.take() {
-            Some((t, _)) => (t, unit.took_ident),
+            Some((t, id, _)) => (t, id),
             None => {
                 if matches!(mode, MockMode::HoldTwoCallsThenRelease) && !held_calls.is_empty() {
                     thread::sleep(Duration::from_millis(2));
                     continue;
                 }
                 loop {
-                    if let Some((t, _)) = unit.take() {
-                        break (t, unit.took_ident);
+                    if let Some((t, id, _)) = unit.take() {
+                        break (t, id);
                     }
                     if unit.port.arm() {
                         thread::park();
@@ -699,8 +699,8 @@ unsafe extern "C" fn mock_place_entry(
             if let Some(pair) = pending_takes.pop_front() {
                 break pair;
             }
-            if let Some((t, _)) = unit.take() {
-                break (t, unit.took_ident);
+            if let Some((t, id, _)) = unit.take() {
+                break (t, id);
             }
             if unit.port.arm() {
                 thread::park();

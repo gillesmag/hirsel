@@ -27,14 +27,14 @@ use hirsel_rt_kernel::{
 use std::{
     ptr::{self, NonNull},
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicU64, Ordering, fence},
     },
 };
 
 #[repr(C)]
 struct Header {
-    /// The home unit's port, one `Arc` strong count held by the node; null on
+    /// The home unit's port, one pin held by the node; null on
     /// an uncharged replay stand-in.
     home: *const Port,
     /// The payload's owners table (interned), `rows` entries.
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn hirsel_core_shared_new(
             .as_ptr()
             .cast::<Header>();
         header.write(Header {
-            home: Arc::into_raw(unit.ctx.port.clone()),
+            home: unit.ctx.port.clone().into_raw(),
             owners: intern(rows),
             rows: rows.len() as u64,
             charge,
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn hirsel_core_shared_new(
 /// After all Units leave, return the native port reference without entering guest code.
 unsafe fn abandon(base: NonNull<u8>, charge: u64) {
     unsafe {
-        drop(Arc::from_raw((*base.cast::<Header>().as_ptr()).home));
+        drop(PortRef::from_raw((*base.cast::<Header>().as_ptr()).home));
         block::free(base, charge);
     }
 }
@@ -289,7 +289,7 @@ pub(crate) unsafe fn clean(unit: &mut LangUnit, context: *mut Context, node: *mu
             }
         }
         free(context, header.cast(), charge);
-        drop(Arc::from_raw(home));
+        drop(PortRef::from_raw(home));
         // Home's own node, or a survivor of an ended home helper.
         unit.release_node(node.addr());
     }
@@ -436,6 +436,6 @@ unsafe fn clean_stand_in(node: *mut u8) {
     }
 }
 
-use hirsel_rt_kernel::unit::ledger::Port;
+use hirsel_rt_kernel::unit::ledger::{Port, PortRef};
 
 use hirsel_rt_kernel::unit::packing::{copy_flat, live_rows};

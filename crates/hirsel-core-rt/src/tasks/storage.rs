@@ -31,11 +31,57 @@ pub(crate) struct Storage {
     pub(super) pointer: NonNull<u8>,
     pub(super) layout: Layout,
 }
-/// Input and result addresses supplied to a root body stay aligned and
-/// disjoint while its worker changes. The owner consumes the result in place.
-pub(crate) struct RootHomes {
-    storage: Storage,
-    result_offset: usize,
+/// The ABI sizes and allocated extents can differ for crossing values.
+#[derive(Copy, Clone, Eq, PartialEq)]
+pub(crate) struct RootShape {
+    pub(super) input: usize,
+    pub(super) result: usize,
+    input_extent: usize,
+    result_extent: usize,
+}
+
+impl RootShape {
+    pub(crate) fn new(
+        input: usize,
+        result: usize,
+        crossed_input: usize,
+        crossed_result: usize,
+    ) -> Self {
+        Self {
+            input,
+            result,
+            input_extent: input.max(crossed_input),
+            result_extent: result.max(crossed_result),
+        }
+    }
+
+    fn layout(&self) -> Result<(Layout, usize), hirsel_rt_kernel::run_stop::Stop> {
+        let invalid = |_| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory");
+        let input = Layout::from_size_align(self.input_extent, 16).map_err(invalid)?;
+        let result = Layout::from_size_align(self.result_extent, 16).map_err(invalid)?;
+        input.extend(result).map_err(invalid)
+    }
+}
+
+/// # Safety
+/// Every call must return the same layout for the owner's lifetime. The root
+/// allocates and deallocates its guest buffers using this layout.
+pub(crate) unsafe trait HomeLayout {
+    fn shape(&self) -> &RootShape;
+}
+
+// SAFETY: the stored layout is immutable.
+unsafe impl HomeLayout for RootShape {
+    fn shape(&self) -> &RootShape {
+        self
+    }
+}
+
+/// The spawning Unit shares one shape among sibling helpers. A standalone
+/// run keeps its shape on the worker stack.
+pub(crate) struct RootHomes<L: HomeLayout = RootShape> {
+    pointer: NonNull<u8>,
+    owner: L,
 }
 
 impl RootHomes {
@@ -43,22 +89,63 @@ impl RootHomes {
         input: usize,
         result: usize,
     ) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
-        let invalid = |_| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory");
-        let input = Layout::from_size_align(input, 16).map_err(invalid)?;
-        let result = Layout::from_size_align(result, 16).map_err(invalid)?;
-        let (layout, result_offset) = input.extend(result).map_err(invalid)?;
+        Self::allocate(RootShape::new(input, result, input, result))
+    }
+}
+
+impl<L: HomeLayout> RootHomes<L> {
+    pub(crate) fn allocate(owner: L) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
+        let (layout, _) = owner.shape().layout()?;
+        let storage = std::mem::ManuallyDrop::new(Storage::try_with_layout(layout)?);
         Ok(Self {
-            storage: Storage::try_with_layout(layout)?,
-            result_offset,
+            pointer: storage.pointer,
+            owner,
         })
     }
 
+    pub(crate) fn owner(&self) -> &L {
+        &self.owner
+    }
+
+    pub(crate) fn into_owner(self) -> L {
+        let homes = std::mem::ManuallyDrop::new(self);
+        homes.free();
+        // SAFETY: the allocation has been freed and the suppressed destructor
+        // leaves this as the only move of its layout owner.
+        unsafe { std::ptr::read(&homes.owner) }
+    }
+
+    fn free(&self) {
+        let (layout, _) = self.owner.shape().layout().expect("allocated root homes");
+        drop(Storage {
+            pointer: self.pointer,
+            layout,
+        });
+    }
+
     pub(crate) fn input(&self) -> *mut u8 {
-        self.storage.as_ptr()
+        self.pointer.as_ptr()
     }
 
     pub(crate) fn result(&self) -> *mut u8 {
-        self.storage.as_ptr().wrapping_add(self.result_offset)
+        // allocate verified that both the aligned offset and result extent fit.
+        self.input()
+            .wrapping_add(self.owner.shape().input_extent.next_multiple_of(16))
+    }
+
+    pub(crate) fn clear(&mut self) {
+        let shape = self.owner.shape();
+        // SAFETY: exclusively owned before publication, within the allocated extents.
+        unsafe {
+            self.input().write_bytes(0, shape.input_extent);
+            self.result().write_bytes(0, shape.result_extent);
+        }
+    }
+}
+
+impl<L: HomeLayout> Drop for RootHomes<L> {
+    fn drop(&mut self) {
+        self.free()
     }
 }
 

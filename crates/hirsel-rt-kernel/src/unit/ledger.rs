@@ -256,7 +256,12 @@ fn marker(p: *mut Arrival) -> bool {
 
 /// A unit's inbox: an intrusive stack of arrivals pushed with one
 /// compare-exchange each and taken whole with one swap.
+mod port_owner;
+pub use port_owner::{PooledPort, PortAllocation, PortOwner, PortRecord, PortRef};
+
 pub struct Port {
+    pins: std::sync::atomic::AtomicUsize,
+    release: unsafe fn(NonNull<Port>),
     head: AtomicPtr<Arrival>,
     fwd: AtomicPtr<Port>,
     /// The pool unit to wake when a publish replaces `WAITING`.
@@ -277,6 +282,40 @@ unsafe impl Send for Port {}
 unsafe impl Sync for Port {}
 
 impl Port {
+    /// A helper owns its parent's pin from spawn. Only publishing FORWARD
+    /// lets foreign senders follow it; before that they use the helper's inbox.
+    fn set_parent(&self, parent: PortRef) {
+        let raw = parent.into_raw().cast_mut();
+        if self
+            .fwd
+            .compare_exchange(ptr::null_mut(), raw, Ordering::Release, Ordering::Relaxed)
+            .is_err()
+        {
+            // SAFETY: installation failed, so ownership never left this call.
+            drop(unsafe { PortRef::from_raw(raw) });
+            panic!("helper port already has a parent");
+        }
+    }
+
+    /// The caller owns the helper context through this clone. The end
+    /// publication can then release that context before publish returns.
+    fn parent_pin(&self) -> PortRef {
+        let raw = self.fwd.load(Ordering::Acquire);
+        assert!(!raw.is_null(), "helper parent");
+        // SAFETY: the helper holds the installed pin until its end take or
+        // abandonment. Leave that pin in the port and copy a publisher's pin.
+        let parent = std::mem::ManuallyDrop::new(unsafe { PortRef::from_raw(raw) });
+        PortRef::clone(&parent)
+    }
+
+    fn release_parent(&self) {
+        let raw = self.fwd.swap(ptr::null_mut(), Ordering::AcqRel);
+        if !raw.is_null() {
+            // SAFETY: this swap takes the pin installed by set_parent.
+            drop(unsafe { PortRef::from_raw(raw) });
+        }
+    }
+
     pub fn request_cancel(&self) {
         self.publish(ArrivalRef::boxed(Body::Cancel));
     }
@@ -287,22 +326,28 @@ impl Port {
         self.publish(ArrivalRef::boxed(Body::SharedRelease(address)));
     }
 
-    pub fn new() -> Arc<Port> {
+    pub fn new() -> PortRef {
         Self::install_inbox_drop();
         Self::allocate(std::sync::OnceLock::new())
     }
 
-    pub(crate) fn with_scheduler(wake: crate::readiness::SchedulerWake) -> Arc<Port> {
+    pub(crate) fn with_scheduler(wake: crate::readiness::SchedulerWake) -> PortRef {
         Self::allocate(std::sync::OnceLock::from(PortWake::Scheduler(wake)))
     }
 
-    fn allocate(wake: std::sync::OnceLock<PortWake>) -> Arc<Port> {
-        Arc::new(Port {
+    fn allocate(wake: std::sync::OnceLock<PortWake>) -> PortRef {
+        PortOwner::allocate((), wake).into_port()
+    }
+
+    fn header(wake: std::sync::OnceLock<PortWake>, release: unsafe fn(NonNull<Port>)) -> Port {
+        Port {
+            pins: std::sync::atomic::AtomicUsize::new(1),
+            release,
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
             wake,
             last_waker: AtomicU64::new(crate::unit::UnitKey::NONE.0),
-        })
+        }
     }
 
     pub(crate) fn install_inbox_drop() {
@@ -521,11 +566,7 @@ impl Port {
     fn drop_inbox(&mut self) {
         let mut rest = VecDeque::new();
         self.close_with(DEAD, &mut rest);
-        let f = self.fwd.load(Ordering::Acquire);
-        if !f.is_null() {
-            // SAFETY: stored from Arc::into_raw in `forward_to`.
-            drop(unsafe { Arc::from_raw(f) });
-        }
+        self.release_parent();
     }
 }
 
@@ -763,7 +804,7 @@ impl Arrival {
     }
 }
 
-// The production take needs only its kind and the unit's took_ident; the
+// The production take needs only its kind and the affected identity; the
 // laws also consume the arrival's name and content.
 #[cfg(feature = "unit-check")]
 pub type TakeInfo = Option<Box<Names>>;
@@ -794,7 +835,7 @@ struct Node {
     count: AtomicU64,
     charge: Charge,
     payload: UnsafeCell<(Charges, Vec<Shared>)>,
-    home: Arc<Port>,
+    home: PortRef,
     #[cfg(feature = "unit-check")]
     label: String,
 }
@@ -833,14 +874,6 @@ enum HelperResult {
     Join(Box<dyn JoinResult>),
 }
 
-struct HelperInfo {
-    k: usize,
-    /// A model helper's cell reservation; its root is the helper's funding.
-    #[cfg(feature = "unit-check")]
-    cell_res: Option<Funding>,
-    owner: Arc<Port>,
-}
-
 /// A named balance a snapshot reports (test builds).
 #[cfg(feature = "unit-check")]
 enum Book {
@@ -866,13 +899,14 @@ pub enum Took {
     SharedRelease,
 }
 
-/// One take made inside an owner's own release: what was taken, its
-/// `took_ident`, and its names in test builds.
-pub type Released = (Took, usize, TakeInfo);
+/// The arrival kind, affected identity, and optional checker name.
+pub type LedgerTake = (Took, usize, TakeInfo);
 
 /// Storage surviving a connection cleanup or a resource finalizer.
 #[derive(Default)]
 struct UnitRetention {
+    funding: Option<Funding>,
+    other_connections: std::collections::HashMap<usize, Arc<ConnCore>>,
     settled: Vec<(u32, Value)>,
     helpers: Vec<Option<Handle>>,
     rooms: Vec<Arc<ConnCore>>,
@@ -882,14 +916,12 @@ struct UnitRetention {
 
 /// One unit's runtime state, touched only by the thread running the unit.
 pub struct UnitCtx {
-    pub port: Arc<Port>,
-    /// A model unit's current scope; none for a language unit.
-    funding: Option<Funding>,
+    pub port: PortRef,
     #[cfg(feature = "unit-check")]
     books: Vec<(String, Book)>,
     reached: reached::Queue,
     /// Pins connection slots until all their arrivals have been taken or dropped.
-    connections: registrations::Connections,
+    first_connection: Option<Arc<ConnCore>>,
     /// Test hook: arrivals published to the unit wait here until the harness
     /// names the source whose oldest one reaches the unit next.
     #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
@@ -901,23 +933,26 @@ pub struct UnitCtx {
     /// A parked release was the owner's own: its take point follows.
     #[cfg(feature = "record")]
     pub released_own: bool,
-    helper: Option<HelperInfo>,
+    join: usize,
+    /// Until the end take, this context alone can retire its port's parent pin.
+    helper: bool,
+    #[cfg(feature = "unit-check")]
+    cell_res: Option<Funding>,
     /// The ledger model reserves its own primary cell. Language tasks use Context.
     #[cfg(feature = "unit-check")]
     cell: Option<Charge>,
     retained: Option<Box<UnitRetention>>,
+    #[cfg(feature = "unit-check")]
     next_conn: u32,
+    #[cfg(feature = "unit-check")]
     next_spawn: u32,
+    #[cfg(feature = "unit-check")]
     next_shared: u32,
     #[cfg(feature = "unit-check")]
     next_board: u32,
     next_send: u32,
     #[cfg(feature = "unit-check")]
     next_bound: u32,
-    /// What the last take was about: a settlement's send id, an item's,
-    /// close's, seal answer's or last release's connection (`ConnCore`
-    /// address), or a helper end's helper index; 0 otherwise.
-    pub took_ident: usize,
     #[cfg(feature = "unit-check")]
     pub label: String,
 }

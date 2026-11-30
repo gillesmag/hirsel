@@ -3,38 +3,33 @@ use super::*;
 
 const CHUNK: usize = 256;
 const CHUNKS_PER_GROUP: usize = 256;
-/// The directory owns each record in place. Claims reserve fresh identifiers
-/// under its lock; the bitmap publishes initialized slots to concurrent readers.
-struct Chunk {
-    records: Box<[UnsafeCell<std::mem::MaybeUninit<Unit>>]>,
-    occupied: [AtomicU64; CHUNK / 64],
+/// The index pins the occupant through its last dispatch. A foreign reader
+/// takes a pin under the chunk lock and then checks the generation on the
+/// occupant itself. A reused ID can therefore publish a new record while
+/// old port publishers or directory readers still hold the previous one.
+pub(crate) type UnitRecord = hirsel_rt_kernel::unit::ledger::PortOwner<OnceLock<Unit>>;
+
+#[derive(Clone)]
+pub(crate) struct UnitPin(UnitRecord);
+
+impl std::ops::Deref for UnitPin {
+    type Target = Unit;
+    fn deref(&self) -> &Unit {
+        self.0.get().expect("published Unit")
+    }
 }
+
+struct Chunk(Mutex<[Option<UnitPin>; CHUNK]>);
 
 impl Chunk {
     fn new() -> Self {
-        Self {
-            records: (0..CHUNK)
-                .map(|_| UnsafeCell::new(std::mem::MaybeUninit::uninit()))
-                .collect(),
-            occupied: [const { AtomicU64::new(0) }; CHUNK / 64],
-        }
+        Self(Mutex::new([const { None }; CHUNK]))
     }
-    fn position(&self, id: u32) -> (&AtomicU64, u64) {
-        let index = id as usize % CHUNK;
-        (&self.occupied[index / 64], 1 << (index % 64))
-    }
-    fn get(&self, id: u32, bits: u64) -> Option<&Unit> {
-        let (_, bit) = self.position(id);
-        // SAFETY: only an acquire observation of this slot's published bit is
-        // supplied. The record remains in place for the directory's lifetime.
-        (bits & bit != 0)
-            .then(|| unsafe { (&*self.records[id as usize % CHUNK].get()).assume_init_ref() })
+
+    fn get(&self, id: u32) -> Option<UnitPin> {
+        self.0.lock().unwrap()[id as usize % CHUNK].clone()
     }
 }
-
-// SAFETY: a fresh claim has the only writer until the release publication.
-// Once published a slot is accessed through Unit's own synchronization.
-unsafe impl Sync for Chunk {}
 
 type Group = [OnceLock<Box<Chunk>>; CHUNKS_PER_GROUP];
 
@@ -58,12 +53,7 @@ struct Claims {
     hosted: std::collections::HashMap<usize, RootOwner>,
     admitting: bool,
     next: u32,
-    spare: Vec<UnitPointer<Unit>>,
-}
-
-enum Claim {
-    Fresh(u32),
-    Reuse(UnitPointer<Unit>),
+    spare: Vec<UnitKey>,
 }
 
 impl UnitDirectory {
@@ -107,20 +97,21 @@ impl UnitDirectory {
         pointers[chunk].get().map(Box::as_ref)
     }
 
-    pub(super) fn get(&self, id: u32) -> Option<&Unit> {
-        let chunk = self.chunk(id)?;
-        chunk.get(id, chunk.position(id).0.load(Ordering::Acquire))
+    pub(super) fn get(&self, id: u32) -> Option<UnitPin> {
+        self.chunk(id)?.get(id)
     }
 
     #[cfg(test)]
-    pub(super) fn raw(&self, id: u32) -> Option<&Unit> {
-        let chunk = self.chunk(id)?;
-        chunk.get(id, chunk.position(id).0.raw())
+    pub(super) fn raw(&self, id: u32) -> Option<UnitPin> {
+        self.chunk(id)?
+            .0
+            .peek(|entries| entries[id as usize % CHUNK].clone())
+            .flatten()
     }
 
-    fn install(&self, unit: Unit) -> &Unit {
-        let index = unit.id as usize;
-        let (group, chunk) = self.chunk_position(unit.id);
+    fn install(&self, occupant: UnitPin) {
+        let id = occupant.id;
+        let (group, chunk) = self.chunk_position(id);
         let pointers: &[OnceLock<Box<Chunk>>] = if group == 0 {
             self.first_group
                 .get_or_init(|| (0..self.first_group_len).map(|_| OnceLock::new()).collect())
@@ -130,16 +121,8 @@ impl UnitDirectory {
                 .as_ref()
         };
         let chunk = pointers[chunk].get_or_init(|| Box::new(Chunk::new()));
-        let id = unit.id;
-        let (word, bit) = chunk.position(id);
-        let slot = chunk.records[index % CHUNK].get();
-        // SAFETY: only the directory's fresh claim for this ID reaches
-        // install. Reuse goes through the initialized record in publish_job.
-        unsafe { (*slot).write(unit) };
-        let previous = word.fetch_or(bit, Ordering::Release);
-        debug_assert_eq!(previous & bit, 0);
-        // SAFETY: this caller initialized the record above.
-        unsafe { (*slot).assume_init_ref() }
+        let previous = chunk.0.lock().unwrap()[id as usize % CHUNK].replace(occupant);
+        debug_assert!(previous.is_none());
     }
 
     pub(super) fn open_admission(&self) {
@@ -165,14 +148,14 @@ impl UnitDirectory {
         }
     }
 
-    fn claim_locked(&self, claims: &mut Claims) -> Result<Claim, usize> {
+    fn claim_locked(&self, claims: &mut Claims) -> Result<UnitKey, usize> {
         let live = LIVE.load(Ordering::SeqCst);
         let claim = if let Some(spare) = claims.spare.pop() {
-            Claim::Reuse(spare)
+            spare
         } else if claims.next < self.capacity {
             let id = claims.next;
             claims.next += 1;
-            Claim::Fresh(id)
+            UnitKey::new(id, 0)
         } else {
             return Err(live);
         };
@@ -192,7 +175,7 @@ impl UnitDirectory {
             if let Some(unit) = self.get(id)
                 && unit.execution.load(Ordering::Acquire) == owner
             {
-                wake(unit);
+                wake(&unit);
             }
         }
     }
@@ -215,12 +198,19 @@ impl UnitDirectory {
         } else {
             None
         };
-        // At the last generation the directory leaves this slot permanently retired.
-        if unsafe { &*up.0 }.key().generation() != u32::MAX {
-            claims.spare.push(up);
+        // The retiring dispatch still owns the occupant through the index.
+        let unit = unsafe { &*up.0 };
+        let key = unit.key();
+        let abandoned = unit.job.take();
+        let chunk = self.chunk(key.slot()).expect("retiring Unit");
+        let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
+        if let Some(next) = key.generation().checked_add(1) {
+            claims.spare.push(UnitKey::new(key.slot(), next));
         }
         let stop = LIVE.fetch_sub(1, Ordering::SeqCst) == 1 && !claims.admitting;
         drop(claims);
+        drop(abandoned);
+        drop(occupant);
         if let Some(owner) = owner {
             (owner.ended)();
         }
@@ -306,35 +296,14 @@ pub(crate) fn admit_root(
     Ok(())
 }
 
-fn publish_job(p: &'static Pool, claim: Claim, execution: &crate::run_stop::Execution, job: Job) {
-    match claim {
-        Claim::Reuse(up) => {
-            // SAFETY: this ended record was removed from the free list.
-            // The retired slot cannot be claimed by an old generation.
-            let u = unsafe { &*up.0 };
-            u.execution
-                .store(ptr::from_ref(execution).cast_mut(), Ordering::Release);
-            u.status.store(0, Ordering::Relaxed);
-            u.stop_fd.set(2);
-            if xstats_enabled() {
-                u.first_park.set(false);
-            }
-            u.timer_at.store(u64::MAX, Ordering::Relaxed);
-            u.alone_depth.set(0);
-            u.job.set(Some(job));
-            // SAFETY: only the new owner can access the scheduler-less waiter.
-            unsafe { (*u.alone.get()).take() };
-            let generation = u64::from(u.key().generation()) + 1;
-            u.state.store(generation << 32 | QUEUED, Ordering::Release);
-            bump(S_CREATED);
-            enqueue(p, u);
-        }
-        Claim::Fresh(id) => {
-            let unit = new_unit(id, execution);
-            unit.job.set(Some(job));
-            publish_unit(unit);
-        }
-    }
+fn publish_job(p: &'static Pool, key: UnitKey, execution: &crate::run_stop::Execution, job: Job) {
+    let record = match &job {
+        Job::Helper(helper) => helper.directory_record(),
+        _ => UnitRecord::dormant(OnceLock::new()),
+    };
+    let unit = new_unit(key, execution);
+    unit.job.set(Some(job));
+    publish_unit(p, record, unit);
 }
 
 pub(crate) fn spawn_language_job(job: Job) {
@@ -366,52 +335,53 @@ pub(crate) fn spawn_language_job(job: Job) {
 }
 
 pub(super) fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
-    publish_unit(new_unit(id, execution));
+    publish_unit(
+        pool(),
+        UnitRecord::dormant(OnceLock::new()),
+        new_unit(UnitKey::new(id, 0), execution),
+    );
 }
 
 // A helper's job is set by its spawner before publication. Keeping the job
 // out of the shared constructor also keeps its vtable out of the root path.
-fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Unit {
-    let t0 = if xstats_enabled() { now() } else { 0 };
-    Unit {
-        id,
+fn new_unit(key: UnitKey, execution: &crate::run_stop::Execution) -> Unit {
+    let unit = Unit {
+        id: key.slot(),
         #[cfg(feature = "testing")]
         observed_queue_ns: AtomicU64::new(0),
         #[cfg(feature = "testing")]
         observed_queue_cpu: AtomicU32::new(u32::MAX),
-        sp: UnsafeCell::new(std::ptr::null_mut()),
-        turn: Cell::new(ptr::null()),
         stack: UnsafeCell::new(None),
-        heap: UnsafeCell::new(std::cell::OnceCell::new()),
-        state: AtomicU64::new(QUEUED),
+        extensions: OnceLock::new(),
+        state: AtomicU64::new(u64::from(key.generation()) << 32 | QUEUED),
         inside: AtomicBool::new(false),
-        xready: Mutex::new(None),
-        xpending: AtomicBool::new(false),
-        status: AtomicU8::new(0),
-        stop_fd: Cell::new(2),
-        created_ns: t0,
-        first_park: Cell::new(false),
-        timer_at: AtomicU64::new(u64::MAX),
-        timer_slot: AtomicU32::new(0),
-        timer_next: AtomicU32::new(NONE),
-        alone: UnsafeCell::new(std::cell::OnceCell::new()),
-        alone_depth: Cell::new(0),
         #[cfg(any(test, feature = "charge-observation"))]
         observations: Default::default(),
         execution: AtomicPtr::new(ptr::from_ref(execution).cast_mut()),
         job: Cell::new(None),
         stackful: Cell::new(false),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
+    };
+    if xstats_enabled() {
+        // SAFETY: this fresh Unit is unpublished.
+        unsafe { unit.local() }.created_ns.set(Some(now()));
     }
+    unit
 }
 
-fn publish_unit(unit: Unit) {
-    let unit = pool().units.install(unit);
+fn publish_unit(p: &'static Pool, record: UnitRecord, unit: Unit) {
+    assert!(record.set(unit).is_ok(), "Unit published twice");
+    let unit = UnitPin(record);
+    p.units.install(unit.clone());
     if xstats_enabled() {
         add_stat(S_CREATED, 1);
-        add_stat(S_CREATE_NS, now() - unit.created_ns);
+        // SAFETY: the initial claim has not put this Unit on a worker yet.
+        add_stat(
+            S_CREATE_NS,
+            now() - unsafe { unit.local() }.created_ns.get().unwrap(),
+        );
     }
-    enqueue(pool(), unit);
+    enqueue(p, &unit);
 }
 
 #[cfg(test)]

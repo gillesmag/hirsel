@@ -7,6 +7,7 @@ use crate::{
     tasks::{Join, run_root},
 };
 use hirsel_rt_kernel::tasks::SchedulerProvider;
+use hirsel_rt_kernel::tasks::layout::TaskLayout;
 use hirsel_rt_kernel::tasks::layout::ValueLayout;
 use hirsel_rt_kernel::unit::cross::Cross;
 

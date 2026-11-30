@@ -1,5 +1,5 @@
 use crate::units_lang::{self, LangUnit};
-use hirsel_rt_kernel::unit::ledger::{Released, Took, conn::ConnCore};
+use hirsel_rt_kernel::unit::ledger::{LedgerTake, Took, conn::ConnCore};
 
 /// An effective ledger take at the receiving domain's current position.
 pub(crate) struct UnitArrival(Took, usize);
@@ -17,7 +17,7 @@ impl UnitArrival {
     }
 
     /// Apply the takes through a last-release notice under the owner's commit.
-    pub(crate) unsafe fn released(unit: &mut LangUnit, (took, id, _): Released, wake: bool) {
+    pub(crate) unsafe fn released(unit: &mut LangUnit, (took, id, _): LedgerTake, wake: bool) {
         // SAFETY: the owner pins every handle reached by this release.
         unsafe {
             let arrival = Self::admit(unit, took, id);
@@ -54,8 +54,7 @@ pub(crate) unsafe fn pump_unit(u: &mut LangUnit, receiving: bool) {
     loop {
         #[cfg(feature = "record")]
         let took_replay = unsafe { units_lang::replay::take_one(u) };
-        while let Some((took, _a)) = u.ctx.take() {
-            let id = u.ctx.took_ident;
+        while let Some((took, id, _a)) = u.ctx.take() {
             unsafe {
                 let arrival = UnitArrival::admit(u, took, id);
                 units_lang::on_take(u, arrival, wake_inboxes);

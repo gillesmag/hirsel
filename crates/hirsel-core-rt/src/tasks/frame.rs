@@ -9,6 +9,10 @@ use std::{marker::PhantomData, mem::MaybeUninit, ptr};
 /// settlement. Each allocation retains its original payer on worker migration.
 pub(super) struct FrameRecord {
     wait: Option<Held>,
+    homes: FrameHomes,
+}
+
+pub(super) struct FrameHomes {
     block: ZeroBlock,
     #[cfg(debug_assertions)]
     size: usize,
@@ -64,6 +68,18 @@ enum Held {
 }
 
 impl FrameRecord {
+    pub(super) fn into_idle_homes(self) -> Result<FrameHomes, Self> {
+        if self.wait.is_none() {
+            Ok(self.homes)
+        } else {
+            Err(self)
+        }
+    }
+
+    pub(super) fn from_idle_homes(homes: FrameHomes) -> Self {
+        Self { wait: None, homes }
+    }
+
     fn new(context: &Context, size: usize) -> Self {
         let bytes = size.max(8);
         let base = zero_block(context, bytes);
@@ -75,9 +91,11 @@ impl FrameRecord {
         }
         Self {
             wait: None,
-            block: ZeroBlock { base },
-            #[cfg(debug_assertions)]
-            size,
+            homes: FrameHomes {
+                block: ZeroBlock { base },
+                #[cfg(debug_assertions)]
+                size,
+            },
         }
     }
 
@@ -85,7 +103,7 @@ impl FrameRecord {
     /// The task returned from every represented call and holds no operation.
     pub(super) unsafe fn release(self, context: &Context) {
         debug_assert!(self.wait.is_none());
-        unsafe { self.block.release(context) }
+        unsafe { self.homes.block.release(context) }
     }
 
     pub(super) fn operation(&self) -> *mut Operation {
@@ -120,8 +138,8 @@ pub unsafe extern "C" fn hirsel_core_frame_record(context: *mut Context, size: u
             .frame
             .get_or_insert_with(|| FrameRecord::new(&*context, size));
         #[cfg(debug_assertions)]
-        debug_assert_eq!(frame.size, size);
-        frame.block.base.as_ptr()
+        debug_assert_eq!(frame.homes.size, size);
+        frame.homes.block.base.as_ptr()
     }
 }
 
@@ -185,7 +203,7 @@ fn represented_homes_keep_their_address_and_only_live_operations_hold_storage() 
             let frame = (*crate::tasks::current_task()).frame.as_ref().unwrap();
             assert_eq!(
                 area,
-                frame.block.base.as_ptr(),
+                frame.homes.block.base.as_ptr(),
                 "idle frame has only its represented homes"
             );
             let net = held_network(&*context, true);

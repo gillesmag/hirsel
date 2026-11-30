@@ -18,7 +18,7 @@
 use super::wake_id;
 use super::{FLAG, PARAM, compute_until, draw, now, param, served, wait_flag};
 use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
-use hirsel_rt_kernel::unit::ledger::{NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
+use hirsel_rt_kernel::unit::ledger::{LedgerTake, NAMING, Shared, TakeInfo, Took, UnitCtx, Value};
 use hirsel_rt_kernel::unit::packing::CrossSend;
 use std::sync::atomic::Ordering;
 
@@ -143,7 +143,7 @@ impl Cx {
         self.ev(format!("O {op} {res} | {}", v.join(" ")));
     }
     fn wait(&mut self) -> Took {
-        let (t, a) = self.u.wait();
+        let (t, _, a) = self.u.wait();
         self.took(&a);
         t
     }
@@ -154,7 +154,7 @@ impl Cx {
     }
     /// An owner's release: how many arrivals it took (Rule 6), then each one,
     /// all inputs; whether the peer released first decides the count.
-    fn released(&self, took: &[Released]) {
+    fn released(&self, took: &[LedgerTake]) {
         self.ev(format!("I release_take {}", took.len()));
         for (_, _, a) in took {
             self.took(a);
@@ -488,7 +488,7 @@ pub(super) fn helper_forward(id: u32) -> u8 {
             FLAG[1].store(true, Ordering::SeqCst);
             wake_id(2);
             compute_until(now() + draw(0, param(0)));
-            while let Some((_, a)) = cx.u.take() {
+            while let Some((_, _, a)) = cx.u.take() {
                 cx.took(&a);
             }
             let _ = cx.u.end_helper(None, false);

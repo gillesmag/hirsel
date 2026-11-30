@@ -1,20 +1,11 @@
 //! The directory and run-owned operations that outlive a worker turn.
 use super::*;
 
-pub(super) struct RunState {
-    pub(super) timers: TimerHeap<TaskKey>,
-    pub(super) next: u64,
-    pub(super) readies: Readies,
-    pub(super) probes_left: u32,
-    pub(super) tasks: MountedDirectory,
-    pub(super) parked: WaitArms<TaskKey>,
-    pub(super) lang: *mut crate::units_lang::LangUnit,
-    pub(super) lang_owned: bool,
-    pub(super) operations: Option<Box<RunOperations>>,
-}
-
 #[derive(Default)]
 pub(super) struct RunOperations {
+    pub(super) timers: TimerHeap<TaskKey>,
+    pub(super) parked: WaitArms<TaskKey>,
+    pub(super) counters: RunCounters,
     pub(super) test_chooser: Option<TestChooser>,
     pub(super) provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
@@ -28,6 +19,20 @@ pub(super) struct RunOperations {
     pub(super) shared: hirsel_rt_kernel::tasks::shared_receives::Slot,
 }
 
+pub(super) struct RunCounters {
+    next_task: u64,
+    probes_left: u32,
+}
+
+impl Default for RunCounters {
+    fn default() -> Self {
+        Self {
+            next_task: 1,
+            probes_left: LIVE_PROBE_INTERVAL,
+        }
+    }
+}
+
 impl RunOperations {
     pub(super) fn active(&self) -> bool {
         #[cfg(feature = "record")]
@@ -38,7 +43,11 @@ impl RunOperations {
         if self.script.is_some() {
             return true;
         }
-        !self.net.is_null()
+        self.counters.next_task != 1
+            || self.counters.probes_left != LIVE_PROBE_INTERVAL
+            || self.timers.has_issued_arm()
+            || self.parked.has_issued_arm()
+            || !self.net.is_null()
             || self.shared.0.is_some()
             || !self.cancels.is_empty()
             || self.test_chooser.is_some()
@@ -60,55 +69,57 @@ impl RunOperations {
     }
 }
 
-impl RunState {
+impl RunOperations {
     pub(super) fn mount(
-        mut self,
+        self,
+        bindings: &mut RootBindings<'_>,
+        readies: Readies,
         first: bool,
         vacate: bool,
-    ) -> (Scheduler, Option<Box<RunOperations>>) {
-        let operations = self
-            .operations
-            .as_deref_mut()
-            .map(std::mem::take)
-            .unwrap_or_default();
-        (
-            Scheduler {
-                share_heap: true,
-                runnable: ReadyQueues::new(),
-                stacks: Default::default(),
-                spare_task: None,
-                idle: ptr::null_mut(),
-                mounted: usize::from(first),
-                vacates: vacate,
-                warm: ptr::null_mut(),
-                timers: self.timers,
-                next: self.next,
-                test_chooser: operations.test_chooser,
-                provider: operations.provider,
-                #[cfg(any(test, feature = "testing"))]
-                script: operations.script,
-                readies: self.readies,
-                cancels: operations.cancels,
-                #[cfg(feature = "record")]
-                outside_cancels: operations.outside_cancels,
-                #[cfg(feature = "record")]
-                tape: operations.tape,
-                net: operations.net,
-                shared: operations.shared,
-                probes_left: self.probes_left,
-                tasks: self.tasks,
-                parked: self.parked,
-                lang: self.lang,
-                lang_owned: self.lang_owned,
-            },
-            self.operations,
-        )
+    ) -> Scheduler {
+        let operations = self;
+        Scheduler {
+            share_heap: true,
+            runnable: ReadyQueues::new(),
+            stacks: Default::default(),
+            spare_task: None,
+            idle: ptr::null_mut(),
+            mounted: usize::from(first),
+            vacates: vacate,
+            warm: ptr::null_mut(),
+            timers: operations.timers,
+            next: operations.counters.next_task,
+            test_chooser: operations.test_chooser,
+            provider: operations.provider,
+            #[cfg(any(test, feature = "testing"))]
+            script: operations.script,
+            readies,
+            cancels: operations.cancels,
+            #[cfg(feature = "record")]
+            outside_cancels: operations.outside_cancels,
+            #[cfg(feature = "record")]
+            tape: operations.tape,
+            net: operations.net,
+            shared: operations.shared,
+            probes_left: operations.counters.probes_left,
+            // SAFETY: bindings pin the directory for the whole turn.
+            tasks: unsafe { MountedDirectory::bind(bindings.directory) },
+            parked: operations.parked,
+            lang: bindings.lang(),
+            lang_owned: !bindings.owned.is_null(),
+        }
     }
 
-    pub(super) fn park(mut worker: Scheduler, storage: Option<Box<RunOperations>>) -> Self {
+    pub(super) fn park(mut worker: Scheduler, storage: Option<Box<Self>>) -> Option<Box<Self>> {
         worker.timers.release_inactive();
         worker.parked.release_inactive();
         let operations = RunOperations {
+            timers: worker.timers,
+            parked: worker.parked,
+            counters: RunCounters {
+                next_task: worker.next,
+                probes_left: worker.probes_left,
+            },
             test_chooser: worker.test_chooser,
             provider: worker.provider,
             #[cfg(any(test, feature = "testing"))]
@@ -121,16 +132,6 @@ impl RunState {
             net: worker.net,
             shared: worker.shared,
         };
-        Self {
-            operations: operations.store(storage),
-            timers: worker.timers,
-            next: worker.next,
-            readies: worker.readies,
-            probes_left: worker.probes_left,
-            tasks: worker.tasks,
-            parked: worker.parked,
-            lang: worker.lang,
-            lang_owned: worker.lang_owned,
-        }
+        operations.store(storage)
     }
 }

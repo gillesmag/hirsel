@@ -72,7 +72,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let layout = |key: usize| {
         u.unstarted
             .get(&key)
-            .map(|(_, terms)| (terms.result.bytes, terms.result.owners.clone()))
+            .map(|(_, terms)| (terms.layout.bytes, terms.layout.owners.clone()))
     };
     // SAFETY: the context that bound the recording pins its host files,
     // which live with the unit.
@@ -183,9 +183,9 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let h = std::ptr::with_exposed_provenance::<HelperH>(key);
     // SAFETY: the replay owns the join for this unstarted helper.
     let held_bytes = unsafe { (*h).charge.bytes() };
-    let r_size = terms.r_size;
-    let result_owners = &terms.result.owners;
-    let grant = terms.steps.as_ref().map_or(0, |(_, grant)| *grant);
+    let r_size = terms.layout.logical;
+    let result_owners = &terms.layout.owners;
+    let grant = terms.steps.as_deref().map_or(0, |(_, grant)| *grant);
     // MEM-30: a helper returns at most the grant this owner debited for it.
     if residual > grant {
         tape::diverged_take(
@@ -271,7 +271,6 @@ pub(crate) unsafe fn start_helper(
     ready: hirsel_rt_kernel::unit::spawn::Ready,
 ) {
     let owner = Box::leak(Box::new(UnitCtx::unfunded()));
-    let (_, hctx) = owner.spawn_unit();
     let hirsel_rt_kernel::unit::spawn::Ready {
         helper,
         entry,
@@ -279,15 +278,11 @@ pub(crate) unsafe fn start_helper(
         n,
         steps,
     } = ready;
-    // SAFETY: by the contract.
-    let (run, foreign, map_keys, registry) = unsafe {
-        (
-            (*context).run,
-            (*context).foreign,
-            Arc::new((*context).map_keys()),
-            hirsel_rt_kernel::unit::files::grants(context),
-        )
-    };
+    // SAFETY: the replay root pins its grants through helper startup.
+    let grants = unsafe { hirsel_rt_kernel::unit::files::grants(context) };
+    let layout = helper::SpawnLayout::for_entry(unsafe { &*context }, &entry, n, grants, &mut None);
+    let record = helper::HelperRecord::new(&layout);
+    let (_, hctx) = owner.spawn_unit(record.port());
     // The root starts every replay stream and owns its context during launch.
     let pool = unsafe { (*context).current.payer().helper_pool() };
     let start = helper_job(
@@ -298,24 +293,15 @@ pub(crate) unsafe fn start_helper(
         entry.x.bytes,
         entry.x.owned(),
         JoinTerms {
-            r_size: entry.layout.result.logical as u64,
-            result: ValueOut {
-                bytes: entry.r.bytes,
-                owners: entry.r.owned(),
-            },
+            layout,
             steps: None,
         },
-        run,
-        foreign,
-        map_keys,
-        registry,
+        record,
         entry.bridge,
-        entry.layout,
-        n,
         steps,
         Member::of(hirsel_rt_kernel::readiness::quiescence::RunView::new()),
         Some(helper),
-        Vec::new(),
+        [None, None],
     );
     crate::units::spawn_language_job(start);
 }

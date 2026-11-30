@@ -130,9 +130,10 @@ pub(crate) fn spin() -> bool {
 // then parks on its own handle. A wake hands one parked worker the searching
 // role, so a burst of newly runnable units wakes one worker at a time.
 use hirsel_rt_kernel::unit::atomics::AtomicPtr;
-use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
+use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
 
+pub(crate) use directory::{UnitPin, UnitRecord};
 use hirsel_rt_kernel::unit::{NONE, UnitKey};
 const WAKE_TAG: u64 = u64::MAX;
 const CONNECTION_SPINS: u64 = 16;
@@ -152,7 +153,7 @@ enum After {
     /// Wait with the turn's stack given back: the next entry starts a turn.
     Vacate(Option<u64>),
     Yield,
-    Done,
+    Done(u8),
 }
 
 /// Bound on the worker's host stack from claim until the Unit gives up its turn.
@@ -162,10 +163,42 @@ struct WorkerTurn {
     slice_start: Cell<Option<u64>>,
 }
 
+hirsel_rt_kernel::moved_tls! { static TURN: *const WorkerTurn = ptr::null(); }
+
+/// Owned only by a Unit that opens a heap, waits outside a scheduler, changes
+/// its diagnostic descriptor, or enables creation timing.
+#[derive(Default)]
+pub(crate) struct UnitLocal {
+    heap: std::cell::OnceCell<Arc<hirsel_rt_kernel::task_heap::Heap>>,
+    alone: std::cell::OnceCell<crate::tasks::Alone>,
+    stop_fd: Cell<Option<i32>>,
+    created_ns: Cell<Option<u64>>,
+}
+
 #[derive(Default)]
 struct SocketArrivals {
     queued: Vec<(u64, Ready)>,
     spare: Vec<(u64, Ready)>,
+}
+
+/// Installed when the Unit uses a deadline, socket, or worker-local resource.
+/// Foreign producers use only the socket lock and deadline registration.
+struct UnitExtensions {
+    local: UnsafeCell<UnitLocal>,
+    arrivals: Mutex<SocketArrivals>,
+    pending: AtomicBool,
+    timer_slot: AtomicU32,
+}
+
+impl Default for UnitExtensions {
+    fn default() -> Self {
+        Self {
+            local: UnsafeCell::default(),
+            arrivals: Mutex::new(SocketArrivals::default()),
+            pending: AtomicBool::new(false),
+            timer_slot: AtomicU32::new(NONE),
+        }
+    }
 }
 
 pub(crate) struct Unit {
@@ -174,37 +207,12 @@ pub(crate) struct Unit {
     observed_queue_ns: AtomicU64,
     #[cfg(feature = "testing")]
     observed_queue_cpu: AtomicU32,
-    sp: UnsafeCell<*mut u8>,
-    turn: Cell<*const WorkerTurn>,
     /// The stock stack this unit's turn is on, while one is.
     stack: UnsafeCell<Option<UnitStack>>,
-    /// Only the running unit reads or changes this heap owner.
-    heap: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::task_heap::Heap>>>,
+    extensions: OnceLock<Box<UnitExtensions>>,
     /// High word identifies the occupant. Wake claims both words with one CAS.
     state: AtomicU64,
     inside: AtomicBool,
-    /// Readiness for this unit's keys, as (reactor identity, conditions):
-    /// crossing events and the shared poller's socket edges. The unit's
-    /// scheduler takes them at its next turn, in this order.
-    xready: Mutex<Option<Box<SocketArrivals>>>,
-    /// Set with the lock held whenever `xready` gains an entry, so an empty
-    /// take costs one load.
-    xpending: AtomicBool,
-    status: AtomicU8,
-    stop_fd: Cell<i32>,
-    created_ns: u64,
-    first_park: Cell<bool>,
-    /// The deadline of this unit's one live timer registration, or
-    /// `u64::MAX`. Set when the unit parks with a deadline; cleared, and the
-    /// set entry removed, when the park ends.
-    timer_at: AtomicU64,
-    /// The slot whose timer list holds that registration.
-    timer_slot: AtomicU32,
-    /// The next unit in the slot's list, under that slot's timer lock.
-    timer_next: AtomicU32,
-    /// The unit's scheduler-less waiter (replaces the thread's ALONE).
-    pub(crate) alone: UnsafeCell<std::cell::OnceCell<hirsel_rt_kernel::readiness::Readies>>,
-    pub(crate) alone_depth: Cell<usize>,
     #[cfg(any(test, feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
     /// The execution this unit runs for: its entry, its base configuration
@@ -231,8 +239,26 @@ impl Unit {
     /// resolves it again, since a different worker may resume the Unit.
     fn active_turn(&self) -> &WorkerTurn {
         // SAFETY: run_unit pins the binding through its host-side switch.
-        unsafe { &*self.turn.get() }
+        unsafe { &*TURN.get() }
     }
+    fn extensions(&self) -> &UnitExtensions {
+        self.extensions.get_or_init(Box::default)
+    }
+    /// The caller owns this Unit's current dispatch or its unpublished claim.
+    pub(crate) unsafe fn local(&self) -> &UnitLocal {
+        unsafe { &*self.extensions().local.get() }
+    }
+
+    fn note_park(&self) {
+        if xstats_enabled() {
+            add_stat(S_PARKS, 1);
+            // SAFETY: the worker owns this Unit through its park.
+            if let Some(created) = unsafe { self.local() }.created_ns.take() {
+                add_stat(S_READY_TO_PARK_NS, now() - created);
+            }
+        }
+    }
+
     // Only the worker running this Unit borrows its owner. A pool launch joins
     // its workers before dropping its executions, and retirement clears the slot.
     fn execution(&self) -> &crate::run_stop::Execution {
@@ -256,7 +282,7 @@ impl Job {
             #[cfg(test)]
             Self::Turns(mut body) => match body() {
                 crate::tasks::Turn::Parked(at) => Some((Self::Turns(body), at)),
-                crate::tasks::Turn::Done => None,
+                crate::tasks::Turn::Done(()) => None,
             },
         }
     }
@@ -270,7 +296,7 @@ pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
 unsafe impl Sync for Unit {}
 unsafe impl Send for Unit {}
 
-fn unit_ref(id: u32) -> Option<&'static Unit> {
+fn unit_ref(id: u32) -> Option<UnitPin> {
     POOL.get()?.units.get(id)
 }
 
@@ -333,7 +359,7 @@ struct Slot {
     waker: Option<hirsel_core_net::ready::Waker>,
     /// Live park deadlines on this slot as (deadline, unit id): at most one
     /// per unit.
-    timers: Mutex<u32>,
+    timers: Mutex<Vec<(u64, u32)>>,
     /// The set's minimum, stored under its lock.
     next_timer: AtomicU64,
     /// epoll: when the slot's thread last polled without blocking.
@@ -345,7 +371,7 @@ impl Slot {
             handle: poller.handle(),
             waker: poller.waker(),
             poller,
-            timers: Mutex::new(NONE),
+            timers: Mutex::new(Vec::new()),
             next_timer: AtomicU64::new(u64::MAX),
             last_poll: AtomicU64::new(0),
         }
@@ -379,14 +405,14 @@ unsafe fn start_turn(p: &'static Pool, ix: usize, u: &Unit) {
     let stack = p.memory.take_turn_stack(ix);
     // SAFETY: by the contract; the stock stack is idle and this worker's.
     unsafe {
-        *u.sp.get() = stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
+        *stack.saved_sp() = stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
         u.sanitizer.reset();
         *u.stack.get() = Some(stack);
     }
 }
 
 pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
-    // SAFETY: the record outlives every turn's stack; see create_unit.
+    // SAFETY: the directory pins the record through its terminal switch.
     unsafe {
         let u = &*(a as *const Unit);
         let _ = u.sanitizer.entered();
@@ -396,16 +422,10 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
                     // The run holds nothing on this stack: the worker takes
                     // it back and the next entry calls the job again.
                     u.job.set(Some(job));
-                    if xstats_enabled() {
-                        add_stat(S_PARKS, 1);
-                        if !u.first_park.replace(true) {
-                            add_stat(S_READY_TO_PARK_NS, now() - u.created_ns);
-                        }
-                    }
+                    u.note_park();
                     crate::tasks::check_idle_tls();
                     u.active_turn().after.set(After::Vacate(deadline));
-                    u.sanitizer.switch_exit(u.sp.get(), *u.active_turn().host);
-                    std::process::abort()
+                    u.sanitizer.switch_abandon(*u.active_turn().host)
                 }
                 0
             }
@@ -413,13 +433,15 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
         };
         // The program and all its local tasks have returned. A page with
         // outstanding slots still owns its Arc, even across record reuse.
-        if let Some(heap) = (*u.heap.get()).take() {
+        if let Some(heap) = u
+            .extensions
+            .get()
+            .and_then(|ext| (*ext.local.get()).heap.take())
+        {
             heap.close();
         }
-        u.status.store(status, Ordering::Relaxed);
-        u.active_turn().after.set(After::Done);
-        u.sanitizer.switch_exit(u.sp.get(), *u.active_turn().host);
-        std::process::abort()
+        u.active_turn().after.set(After::Done(status));
+        u.sanitizer.switch_abandon(*u.active_turn().host)
     }
 }
 
@@ -429,7 +451,10 @@ fn leave(u: &Unit, after: After) {
     unsafe {
         crate::tasks::check_idle_tls();
         u.active_turn().after.set(after);
-        let _ = u.sanitizer.switch_out(u.sp.get(), *u.active_turn().host);
+        let _ = u.sanitizer.switch_out(
+            (*u.stack.get()).as_ref().unwrap().saved_sp(),
+            *u.active_turn().host,
+        );
     }
 }
 
@@ -441,12 +466,7 @@ pub(crate) fn park(deadline: Option<u64>) {
 fn park_unit(deadline: Option<u64>) {
     // SAFETY: called on the unit's own stack while it runs.
     let u = unsafe { &*cur() };
-    if xstats_enabled() {
-        add_stat(S_PARKS, 1);
-        if !u.first_park.replace(true) {
-            add_stat(S_READY_TO_PARK_NS, now() - u.created_ns);
-        }
-    }
+    u.note_park();
     // PACK-18: a Unit's first wait on its stack draws on a budget. Past it
     // the Unit's own execution stops by name; no other Unit is refused.
     if !u.stackful.get() {
@@ -462,24 +482,42 @@ fn park_unit(deadline: Option<u64>) {
     leave(u, After::Wait(deadline));
 }
 
-/// The running unit's record, if untied and inside a unit.
-pub(crate) fn running() -> Option<&'static Unit> {
-    if !untied() {
-        return None;
-    }
-    let u = cur();
-    // SAFETY: a live unit record (records are never freed).
-    (!u.is_null()).then(|| unsafe { &*u })
+pub(crate) fn on_unit() -> bool {
+    untied() && !cur().is_null()
+}
+
+/// Pin the current Unit through a lookup that can outlive its dispatch.
+pub(crate) fn running() -> Option<UnitPin> {
+    let key = hirsel_rt_kernel::unit::current_key();
+    (untied() && key != UnitKey::NONE)
+        .then(|| unit_ref(key.slot()))
+        .flatten()
 }
 /// Attach a root context to its running unit's heap.
 pub(crate) fn heap_for_context() -> Option<Arc<hirsel_rt_kernel::task_heap::Heap>> {
-    let unit = running()?;
-    // SAFETY: the caller is inside the unit, whose dispatcher is exclusive.
-    let heap = unsafe { &*unit.heap.get() };
-    Some(heap.get_or_init(crate::task_heap::new_heap).clone())
+    on_unit().then(|| (pool_hooks().heap)())
+}
+
+pub(crate) fn with_alone<R>(visit: impl FnOnce(&crate::tasks::Alone) -> R) -> Option<R> {
+    on_unit().then(|| {
+        // SAFETY: the current dispatch pins its local storage. The callback
+        // borrows the waiter only for this visit.
+        visit(unsafe { &*(pool_hooks().alone)() })
+    })
 }
 
 impl Unit {
+    #[cfg(test)]
+    fn checked_status(&self) -> (&'static str, bool) {
+        let phase = ["PARKED", "QUEUED", "RUNNING", "NOTIFIED", "DONE"]
+            .get(self.state.raw() as u32 as usize)
+            .copied()
+            .unwrap_or("?");
+        (
+            phase,
+            self.extensions.get().is_some_and(|ext| ext.pending.raw()),
+        )
+    }
     #[cfg(test)]
     fn phase(&self) -> u64 {
         self.state.load(Ordering::Acquire) & u64::from(u32::MAX)
@@ -516,7 +554,7 @@ pub(crate) fn spin_connection(key: UnitKey, mut ready: impl FnMut() -> bool) -> 
         word == generation | RUNNING || word == generation | NOTIFIED
     };
     let p = pool();
-    if p.w == 1 || !running() || ptr::eq(peer, cur()) {
+    if p.w == 1 || !running() || ptr::eq(&*peer, cur()) {
         return false;
     }
     let ix = worker_ix();
@@ -578,7 +616,9 @@ fn yield_unit_if_needed() {
 
 #[cold]
 fn requeue_detached() {
-    if let Some(unit) = running() {
+    if on_unit() {
+        // SAFETY: this worker holds the Unit through the switch.
+        let unit = unsafe { &*cur() };
         if !unit.stackful.replace(true) {
             pool().memory.admit_stackful(true);
         }
@@ -610,9 +650,9 @@ pub(crate) fn wake(u: &Unit) {
 
 fn wake_unit(key: UnitKey) {
     if let Some(u) = unit_ref(key.slot())
-        && mark_ready(u, key)
+        && mark_ready(&u, key)
     {
-        enqueue(pool(), u);
+        enqueue(pool(), &u);
     }
 }
 
@@ -755,7 +795,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         let _execution = crate::run_stop::ExecutionScope::enter(u.execution());
         #[cfg(feature = "testing")]
         let entry_ns = if observe::enabled() { now() } else { 0 };
-        if (*u.sp.get()).is_null() {
+        if (*u.stack.get()).is_none() {
             start_turn(p, ix, u);
         }
         // Acquire readiness published while this entry was already queued.
@@ -778,33 +818,37 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         clear_timer(p, u);
         hirsel_rt_kernel::unit::bind(up.0.cast_mut().cast(), key);
         // The worker's host stack does not move threads.
-        let prev_fd = hirsel_rt_kernel::process::set_stop_fd_here(u.stop_fd.get());
+        let stop_fd = u
+            .extensions
+            .get()
+            .and_then(|ext| (*ext.local.get()).stop_fd.get())
+            .unwrap_or(2);
+        let prev_fd = hirsel_rt_kernel::process::set_stop_fd_here(stop_fd);
         let timed = has_poll_sources(p, ix) || work_waiting(p, ix);
         let turn = WorkerTurn {
             host,
             after: Cell::new(After::Run),
             slice_start: Cell::new(timed.then(now)),
         };
-        u.turn.set(&raw const turn);
-        u.sanitizer.switch_in(
-            turn.host,
-            *u.sp.get(),
-            (*u.stack.get()).as_ref().unwrap().sanitizer_bounds(),
-        );
-        u.stop_fd
-            .set(hirsel_rt_kernel::process::set_stop_fd_here(prev_fd));
+        TURN.set_here(&raw const turn);
+        let stack = (*u.stack.get()).as_ref().unwrap();
+        u.sanitizer
+            .switch_in(turn.host, *stack.saved_sp(), stack.sanitizer_bounds());
+        let used_fd = hirsel_rt_kernel::process::set_stop_fd_here(prev_fd);
+        if used_fd != stop_fd {
+            u.local().stop_fd.set((used_fd != 2).then_some(used_fd));
+        }
         hirsel_rt_kernel::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
-        u.turn.set(ptr::null());
+        TURN.set_here(ptr::null());
         let after = turn.after.get();
         let after = match after {
-            After::Run if u.execution().is_ended() => After::Done,
+            After::Run if u.execution().is_ended() => After::Done(0),
             other => other,
         };
-        if matches!(after, After::Done | After::Vacate(_)) {
+        if matches!(after, After::Done(_) | After::Vacate(_)) {
             // The terminal switch of this turn returned to the host stack:
             // nothing can resume the turn's stack, so the stock has it back.
             u.sanitizer.clear();
-            *u.sp.get() = std::ptr::null_mut();
             if u.stackful.replace(false) {
                 p.memory.release_stackful();
             }
@@ -815,10 +859,13 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         // The next worker may finish this execution as soon as we requeue it.
         drop(_execution);
         match after {
-            After::Done => {
-                u.execution()
-                    .worst
-                    .fetch_max(u.status.load(Ordering::Relaxed), Ordering::Relaxed);
+            After::Done(status) => {
+                u.execution().worst.fetch_max(status, Ordering::Relaxed);
+                if let Some(ext) = u.extensions.get() {
+                    // The last dispatch releases its local resources even if a
+                    // foreign publisher still pins the retired inbox.
+                    drop(std::mem::take(&mut *ext.local.get()));
+                }
                 u.state.store(generation | DONE, Ordering::SeqCst);
                 if p.units.retire(up) {
                     host_calls::stop_pool(p);

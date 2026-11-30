@@ -1,0 +1,196 @@
+//! A public port pin outlives its Unit. The dispatch owner alone can access
+//! the record allocated after the inbox, including after worker migration.
+use super::{Port, PortWake};
+use std::{
+    marker::PhantomData,
+    ops::Deref,
+    ptr::NonNull,
+    sync::{
+        OnceLock,
+        atomic::{Ordering, fence},
+    },
+};
+
+#[repr(C)]
+struct Header<H> {
+    port: Port,
+    record: H,
+}
+
+#[repr(C)]
+pub struct PortAllocation<H, T> {
+    header: Header<H>,
+    tail: T,
+}
+
+/// A pin on the published inbox. The generation that created it can finish
+/// and the directory can reuse its Unit key while publishers retain this pin.
+#[repr(transparent)]
+pub struct PortRef(NonNull<Port>);
+
+// SAFETY: constructors require a Send + Sync record. The public pin exposes
+// only the atomic inbox. Its last owner destroys the original allocation.
+unsafe impl Send for PortRef {}
+unsafe impl Sync for PortRef {}
+
+impl Deref for PortRef {
+    type Target = Port;
+    fn deref(&self) -> &Port {
+        // SAFETY: this counted handle owns a live pin.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl Clone for PortRef {
+    fn clone(&self) -> Self {
+        if self.pins.fetch_add(1, Ordering::Relaxed) > isize::MAX as usize {
+            std::process::abort();
+        }
+        Self(self.0)
+    }
+}
+
+impl Drop for PortRef {
+    fn drop(&mut self) {
+        if self.pins.fetch_sub(1, Ordering::Release) == 1 {
+            fence(Ordering::Acquire);
+            // SAFETY: this is the final pin on the allocation whose constructor
+            // installed this destructor. The allocation begins with Port.
+            unsafe { (self.release)(self.0) };
+        }
+    }
+}
+
+impl PortRef {
+    pub fn into_raw(self) -> *const Port {
+        std::mem::ManuallyDrop::new(self).0.as_ptr()
+    }
+
+    /// # Safety
+    /// The caller transfers one pin obtained from into_raw on this port.
+    pub unsafe fn from_raw(port: *const Port) -> Self {
+        Self(unsafe { NonNull::new_unchecked(port.cast_mut()) })
+    }
+}
+
+/// The typed owner of a port's dispatch record.
+pub struct PortOwner<T> {
+    port: PortRef,
+    record: PhantomData<T>,
+}
+
+impl<H> Clone for PortOwner<H> {
+    fn clone(&self) -> Self {
+        Self {
+            port: self.port.clone(),
+            record: PhantomData,
+        }
+    }
+}
+
+impl<H: Send + Sync + 'static> PortOwner<H> {
+    /// A pool job that has no language inbox.
+    pub fn dormant(header: H) -> Self {
+        Self::allocate(header, OnceLock::new())
+    }
+
+    pub(super) fn allocate(record: H, wake: OnceLock<PortWake>) -> Self {
+        unsafe fn release<H>(port: NonNull<Port>) {
+            // SAFETY: the constructor selected this destructor for its header.
+            drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });
+        }
+        let header = Box::new(Header {
+            port: Port::header(wake, release::<H>),
+            record,
+        });
+        Self {
+            port: PortRef(NonNull::from(Box::leak(header)).cast()),
+            record: PhantomData,
+        }
+    }
+
+    pub fn port(&self) -> PortRef {
+        self.port.clone()
+    }
+    pub(super) fn into_port(self) -> PortRef {
+        self.port
+    }
+}
+
+impl<H> Deref for PortOwner<H> {
+    type Target = H;
+    fn deref(&self) -> &H {
+        // SAFETY: every clone pins the allocation whose constructor fixed H.
+        unsafe { &self.port.0.cast::<Header<H>>().as_ref().record }
+    }
+}
+
+/// The language owner can access the tail. Directory pins see only the header.
+pub struct PortRecord<H, T> {
+    header: PortOwner<H>,
+    tail: PhantomData<T>,
+}
+
+/// All live records of this shape use the same page pool. Publishers pin the
+/// complete slot until the last release, independently of directory ID reuse.
+pub trait PooledPort<H: 'static>: Send + Sync + Sized + 'static {
+    const POOL: &'static crate::slot_pool::SlotPool<PortAllocation<H, Self>>;
+
+    fn allocated(_address: *const u8, _bytes: usize) {}
+    fn released(_address: *const u8, _bytes: usize) {}
+}
+
+impl<H: Send + Sync + 'static, T: PooledPort<H>> PortRecord<H, T> {
+    pub fn new(record: H, tail: T) -> Self {
+        unsafe fn release<H: 'static, T: PooledPort<H>>(port: NonNull<Port>) {
+            let slot = port.cast::<PortAllocation<H, T>>();
+            // SAFETY: the last pin owns the slot. Port is its offset-zero
+            // prefix, and the same associated pool allocated every such slot.
+            unsafe {
+                T::released(slot.as_ptr().cast(), size_of::<PortAllocation<H, T>>());
+                std::ptr::drop_in_place(slot.as_ptr());
+                T::POOL.release(slot.cast());
+            }
+        }
+        Port::install_inbox_drop();
+        let slot = T::POOL.reserve().cast::<PortAllocation<H, T>>();
+        let port = Port::header(OnceLock::new(), release::<H, T>);
+        // SAFETY: the pool transferred this vacant slot; no pin exists yet.
+        unsafe {
+            slot.as_ptr().write(PortAllocation {
+                header: Header { port, record },
+                tail,
+            })
+        };
+        T::allocated(slot.as_ptr().cast(), size_of::<PortAllocation<H, T>>());
+        Self {
+            header: PortOwner {
+                port: PortRef(slot.cast()),
+                record: PhantomData,
+            },
+            tail: PhantomData,
+        }
+    }
+    pub fn header(&self) -> &PortOwner<H> {
+        &self.header
+    }
+    pub fn port(&self) -> PortRef {
+        self.header.port()
+    }
+}
+
+impl<H, T> Deref for PortRecord<H, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: the constructor fixes both types and this handle retains a pin.
+        unsafe {
+            &self
+                .header
+                .port
+                .0
+                .cast::<PortAllocation<H, T>>()
+                .as_ref()
+                .tail
+        }
+    }
+}

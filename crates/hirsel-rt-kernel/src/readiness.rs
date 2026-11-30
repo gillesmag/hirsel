@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 /// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
 pub struct SchedulerWake {
     pub posted: posted::PostedReadiness,
-    worker: std::thread::Thread,
-    pub net: Mutex<Option<Arc<hirsel_core_net::Poller>>>,
+    unit: crate::unit::UnitKey,
     /// Host work this waiter depends on whose ready is still to come (a
     /// queued or running sync). It drops only after that ready is pushed, so
     /// a waiter that reads zero and then no pending ready is quiescent. The
@@ -17,15 +16,13 @@ pub struct SchedulerWake {
     /// parked while the count was still one. Through the pool's seam, so the
     /// pool checker schedules that drop against the waiter's park.
     outside: crate::unit::atomics::AtomicUsize,
-    /// mc-units-untied: the unit this waiter belongs to, or units::NONE.
-    unit: crate::unit::UnitKey,
     /// A scheduler's run (tasks/quiet.rs), and whether it idles quiet.
     pub run: Option<Arc<RunView>>,
     pub quiet: quiescence::Quiet,
 }
 /// A scheduler handle pins the same port its Unit's publishers address.
 #[derive(Clone)]
-pub struct Readies(Arc<crate::unit::ledger::Port>);
+pub struct Readies(crate::unit::ledger::PortRef);
 
 impl Readies {
     pub fn for_unit(unit: crate::unit::UnitKey) -> Self {
@@ -39,7 +36,7 @@ impl Readies {
     }
 
     pub fn bind(
-        port: Arc<crate::unit::ledger::Port>,
+        port: crate::unit::ledger::PortRef,
         unit: crate::unit::UnitKey,
         run: Option<Arc<RunView>>,
     ) -> Self {
@@ -63,9 +60,11 @@ impl std::ops::Deref for Readies {
 impl SchedulerWake {
     fn new(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
         Self {
-            posted: Default::default(),
-            worker: std::thread::current(),
-            net: Mutex::new(None),
+            posted: if unit == crate::unit::UnitKey::NONE {
+                posted::PostedReadiness::for_thread()
+            } else {
+                Default::default()
+            },
             outside: crate::unit::atomics::AtomicUsize::new(0),
             unit,
             run,
@@ -103,17 +102,21 @@ impl SchedulerWake {
     }
     pub fn notify(&self) {
         self.wake_member();
-        if self.unit != crate::unit::UnitKey::NONE {
+        if self.unit == crate::unit::UnitKey::NONE {
+            self.posted.notify_thread();
+        } else {
             crate::unit::wake_key(self.unit);
-            return;
         }
-        self.worker.unpark();
-        self.wake_poller();
     }
-    pub fn wake_poller(&self) {
-        if let Some(net) = self.net.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            net.wake();
+
+    pub fn set_thread_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
+        if self.unit == crate::unit::UnitKey::NONE {
+            self.posted.set_thread_poller(poller);
         }
+    }
+
+    pub fn has_thread_poller(&self) -> bool {
+        self.unit == crate::unit::UnitKey::NONE && self.posted.has_thread_poller()
     }
     #[cfg(feature = "unit-check")]
     pub fn has_outside(&self) -> bool {
@@ -135,6 +138,10 @@ struct Registration {
 static WAITERS: Mutex<Vec<Registration>> = Mutex::new(Vec::new());
 pub struct Registered(Readies);
 impl Registered {
+    pub fn waiter(&self) -> &Readies {
+        &self.0
+    }
+
     pub fn new(waiter: Readies) -> Self {
         register(&waiter);
         Self(waiter)
@@ -158,7 +165,7 @@ pub fn unregister(waiter: &Readies) {
     WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|r| !Arc::ptr_eq(&r.waiter.0, &waiter.0));
+        .retain(|r| !std::ptr::eq(&*r.waiter.0, &*waiter.0));
 }
 impl SchedulerWake {
     /// After a ready is published: a quiet member is active again.

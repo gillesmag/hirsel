@@ -1,33 +1,37 @@
 use super::*;
 
 impl UnitCtx {
-    pub(super) fn blank(#[allow(unused)] label: String, port: Arc<Port>) -> UnitCtx {
+    pub(super) fn blank(#[allow(unused)] label: String, port: PortRef) -> UnitCtx {
         UnitCtx {
             port,
-            funding: None,
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
             reached: Default::default(),
-            connections: Default::default(),
+            first_connection: None,
             #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
             held: None,
             #[cfg(feature = "record")]
             parking: false,
             #[cfg(feature = "record")]
             released_own: false,
-            helper: None,
+            join: 0,
+            helper: false,
+            #[cfg(feature = "unit-check")]
+            cell_res: None,
             #[cfg(feature = "unit-check")]
             cell: None,
             retained: None,
+            #[cfg(feature = "unit-check")]
             next_conn: 0,
+            #[cfg(feature = "unit-check")]
             next_spawn: 0,
+            #[cfg(feature = "unit-check")]
             next_shared: 0,
             #[cfg(feature = "unit-check")]
             next_board: 0,
             next_send: 0,
             #[cfg(feature = "unit-check")]
             next_bound: 0,
-            took_ident: 0,
             #[cfg(feature = "unit-check")]
             label,
         }
@@ -49,7 +53,7 @@ impl UnitCtx {
         UnitCtx::blank(String::new(), Port::new())
     }
 
-    pub(crate) fn on_port(port: Arc<Port>) -> Self {
+    pub(crate) fn on_port(port: PortRef) -> Self {
         Port::install_inbox_drop();
         Self::blank(String::new(), port)
     }
@@ -78,14 +82,13 @@ impl UnitCtx {
         let Ok((_, item, _)) = self.intake_one(arrival).into_item() else {
             unreachable!();
         };
-        self.took_ident = ptr::from_ref(c).addr();
         c.side().taken.push_back(c, item);
         true
     }
 
     /// Take the next arrival, parking the pool unit until one is published.
     /// Must run on the bound pool unit.
-    pub fn wait(&mut self) -> (Took, TakeInfo) {
+    pub fn wait(&mut self) -> LedgerTake {
         loop {
             if let Some(t) = self.take() {
                 return t;
@@ -97,8 +100,9 @@ impl UnitCtx {
     }
 
     pub(super) fn funding(&self) -> &Funding {
-        self.funding
+        self.retained
             .as_ref()
+            .and_then(|r| r.funding.as_ref())
             .expect("a language unit admits through its program's limits")
     }
 
@@ -191,38 +195,38 @@ impl UnitCtx {
 
     /// Spawn an owned helper whose bytes the program's limits account for
     /// (units_lang): its handle index and its unit.
-    pub fn spawn_unit(&mut self) -> (usize, Box<UnitCtx>) {
-        self.new_helper(None)
+    pub fn spawn_unit(&mut self, port: PortRef) -> (usize, Box<UnitCtx>) {
+        self.new_helper(None, port)
     }
 
-    pub(super) fn new_helper(&mut self, charges: Option<[Charge; 2]>) -> (usize, Box<UnitCtx>) {
+    pub(super) fn new_helper(
+        &mut self,
+        charges: Option<[Charge; 2]>,
+        port: PortRef,
+    ) -> (usize, Box<UnitCtx>) {
         let helpers = &mut self.retention().helpers;
         let k = helpers.len();
         helpers.push(Some(Handle {
             charges,
             state: HState::Running,
         }));
-        (k, Box::new(self.child_for_join(k)))
+        (k, Box::new(self.child_for_join(k, port)))
     }
 
     /// Create a helper whose parent already owns a stable join slot.
-    pub fn child_for_join(&mut self, k: usize) -> UnitCtx {
-        let spawn = self.next_spawn;
-        self.next_spawn += 1;
+    pub fn child_for_join(&mut self, k: usize, port: PortRef) -> UnitCtx {
         #[cfg(feature = "unit-check")]
-        let label = format!("{}.H{spawn}", self.label);
-        #[cfg(not(feature = "unit-check"))]
         let label = {
-            let _ = spawn;
-            String::new()
+            let spawn = self.next_spawn;
+            self.next_spawn += 1;
+            format!("{}.H{spawn}", self.label)
         };
-        let mut h = UnitCtx::blank(label, Port::new());
-        h.helper = Some(HelperInfo {
-            k,
-            #[cfg(feature = "unit-check")]
-            cell_res: None,
-            owner: self.port.clone(),
-        });
+        #[cfg(not(feature = "unit-check"))]
+        let label = String::new();
+        port.set_parent(self.port.clone());
+        let mut h = UnitCtx::blank(label, port);
+        h.join = k;
+        h.helper = true;
         h
     }
 
@@ -237,7 +241,7 @@ impl UnitCtx {
         ret: Option<Value>,
         #[allow(unused)] with_cell: bool,
     ) -> NonNull<UnitCtx> {
-        assert!(self.helper.is_some(), "only a helper ends this way");
+        assert!(self.helper, "only a helper ends this way");
         #[cfg(feature = "unit-check")]
         let ret = self.settle_cell(ret, with_cell);
         self.publish_end(HelperResult::Ledger(ret))
@@ -271,8 +275,7 @@ impl UnitCtx {
     }
 
     fn publish_end(self, result: HelperResult) -> NonNull<UnitCtx> {
-        let info = self.helper.as_ref().unwrap();
-        let owner = info.owner.clone();
+        let owner = self.port.parent_pin();
         #[cfg(feature = "unit-check")]
         let label = self.label.clone();
         // A publisher that already won the arm retains this generation's wake key.
@@ -305,9 +308,9 @@ impl UnitCtx {
             context: mut h,
             result,
         } = *unsafe { Box::from_raw(p.as_ptr()) };
-        let info = h.helper.take().unwrap();
+        let join = h.join;
         if matches!(result, HelperResult::Ledger(_)) {
-            let hd = self.retained.as_mut().unwrap().helpers[info.k]
+            let hd = self.retained.as_mut().unwrap().helpers[join]
                 .as_ref()
                 .unwrap();
             assert!(
@@ -322,30 +325,33 @@ impl UnitCtx {
         // and its charges are paid there from now on. The union may move
         // the owner's own record, so its handle is brought up to date.
         #[cfg(feature = "unit-check")]
-        if let Some(cell) = info.cell_res {
+        if let Some(cell) = h.cell_res.take() {
             // SAFETY: this owner is closing its live reservation.
             unsafe { cell.end() };
         }
-        if let Some(root) = h.funding.take() {
+        if let Some(root) = h.retained.as_mut().and_then(|r| r.funding.take()) {
             // SAFETY: this owner is closing its live reservation.
             unsafe { root.end() };
         }
-        if let Some(f) = &self.funding {
+        if let Some(f) = self.retained.as_ref().and_then(|r| r.funding.as_ref()) {
             f.normalize();
         }
         if let Some(retained) = &mut h.retained {
             self.retention().rooms.append(&mut retained.rooms);
         }
-        // Forward.
-        let raw = Arc::into_raw(self.port.clone()) as *mut Port;
-        let old = h.port.fwd.swap(raw, Ordering::Release);
-        debug_assert!(old.is_null());
+        // Publication changes the helper's existing parent pin into its
+        // forwarding destination. The port keeps it through the last reader.
+        debug_assert_eq!(
+            h.port.fwd.load(Ordering::Acquire).cast_const(),
+            ptr::from_ref(&*self.port)
+        );
         let mut rest = VecDeque::new();
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
         if let Some(held) = h.held.take() {
             rest.extend(held);
         }
         h.port.close_with(FORWARD, &mut rest);
+        h.helper = false;
         for a in h.reached.drain() {
             #[cfg(feature = "unit-check")]
             let mut a = a;
@@ -369,13 +375,13 @@ impl UnitCtx {
         }
         match result {
             HelperResult::Ledger(value) => {
-                self.retained.as_mut().unwrap().helpers[info.k]
+                self.retained.as_mut().unwrap().helpers[join]
                     .as_mut()
                     .unwrap()
                     .state = HState::Ended(value)
             }
             // SAFETY: end_join transfers this result with its live parent join.
-            HelperResult::Join(result) => unsafe { result.deliver(info.k) },
+            HelperResult::Join(result) => unsafe { result.deliver(join) },
         }
     }
 
@@ -406,17 +412,20 @@ impl UnitCtx {
         payload: Charges,
         nested: Vec<Shared>,
     ) -> Shared {
-        let s = self.next_shared;
-        self.next_shared += 1;
+        #[cfg(feature = "unit-check")]
+        let label = {
+            let s = self.next_shared;
+            self.next_shared += 1;
+            format!("{}.S{s}", self.label)
+        };
         let n = Box::new(Node {
             count: AtomicU64::new(1),
             charge,
             payload: UnsafeCell::new((payload, nested)),
             home: self.port.clone(),
             #[cfg(feature = "unit-check")]
-            label: format!("{}.S{s}", self.label),
+            label,
         });
-        let _ = s;
         Shared(NonNull::from(Box::leak(n)))
     }
 
@@ -501,7 +510,7 @@ impl UnitCtx {
     /// Take the next arrival that has reached the unit and apply it. Inlined
     /// into the language pump, its hot caller; `release_take` is cold.
     #[inline(always)]
-    pub fn take(&mut self) -> Option<(Took, TakeInfo)> {
+    pub fn take(&mut self) -> Option<LedgerTake> {
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
         let hooked = self.held.is_some();
         #[cfg(not(any(feature = "unit-check", feature = "testing", feature = "record")))]
@@ -523,15 +532,14 @@ impl UnitCtx {
                 // SAFETY: as in `intake_one`.
                 let core = unsafe { &*c };
                 core.side().taken.push_back(core, item);
-                self.took_ident = c.addr();
-                Some((Took::Item, info))
+                Some((Took::Item, c.addr(), info))
             }
             Err(notice) => Some(self.take_notice(notice)),
         }
     }
 
     #[cold]
-    pub(super) fn take_notice(&mut self, notice: ArrivalRef) -> (Took, TakeInfo) {
+    pub(super) fn take_notice(&mut self, notice: ArrivalRef) -> LedgerTake {
         let (info, body) = notice.into_notice();
         let (t, ident) = match body {
             Body::Credits(cs) => {
@@ -547,7 +555,7 @@ impl UnitCtx {
             }
             Body::HelperEnd(e) => {
                 // SAFETY: the end arrival owns the ended helper's context.
-                let ident = unsafe { e.0.as_ref() }.context.helper.as_ref().unwrap().k;
+                let ident = unsafe { e.0.as_ref() }.context.join;
                 self.end_take(e);
                 (Took::HelperEnd, ident)
             }
@@ -577,8 +585,7 @@ impl UnitCtx {
             }
             Body::Cancel => (Took::Cancel, 0),
         };
-        self.took_ident = ident;
-        (t, info)
+        (t, ident, info)
     }
 
     /// An owner's own release is a take for its own retirement: take, in
@@ -587,7 +594,7 @@ impl UnitCtx {
     /// for the caller to act on, as if it had taken them itself. A notice
     /// never jumps the queue; a peer's release waits for the next take.
     #[cold]
-    pub(crate) fn release_take(&mut self, conn: usize) -> Vec<Released> {
+    pub(crate) fn release_take(&mut self, conn: usize) -> Vec<LedgerTake> {
         #[cfg(feature = "record")]
         if self.parking {
             // Its notice is taken at its recorded `TAKE`, at this take point.
@@ -598,9 +605,9 @@ impl UnitCtx {
         #[cfg(any(feature = "unit-check", feature = "testing"))]
         self.reach_notice(conn);
         let mut took = Vec::new();
-        while let Some((t, info)) = self.take() {
-            let done = t == Took::LastRelease && self.took_ident == conn;
-            took.push((t, self.took_ident, info));
+        while let Some(arrival) = self.take() {
+            let done = arrival.0 == Took::LastRelease && arrival.1 == conn;
+            took.push(arrival);
             if done {
                 break;
             }
@@ -629,6 +636,11 @@ impl UnitCtx {
     pub(super) fn discard_arrivals(&mut self) {
         if !matches!(self.port.head.load(Ordering::Acquire), DEAD | FORWARD) {
             self.port.close_with(DEAD, &mut VecDeque::new());
+        }
+        if std::mem::take(&mut self.helper) {
+            // The end take never published FORWARD. No foreign publisher
+            // can have borrowed this target, and the context is retiring.
+            self.port.release_parent();
         }
         drop(self.reached.drain());
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]

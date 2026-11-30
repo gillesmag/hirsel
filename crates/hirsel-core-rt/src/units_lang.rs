@@ -28,7 +28,7 @@ use hirsel_core_layout::{
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
 use hirsel_rt_kernel::readiness::quiescence::{Member, RunView};
-use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout};
+use hirsel_rt_kernel::tasks::layout::Body;
 use hirsel_rt_kernel::{
     Context, block,
     cause::{BOUNDS, CANCELLED, Cause},
@@ -36,7 +36,7 @@ use hirsel_rt_kernel::{
     unit::{
         UnitKey,
         ledger::{
-            Released, Took, UnitCtx, Value,
+            LedgerTake, Took, UnitCtx, Value,
             conn::{Client, ConnCore, Inbox},
         },
         sockets::CrossingSockets,
@@ -87,19 +87,26 @@ struct SchedulerHooks {
     drop_root: unsafe fn(*mut LangUnit),
 }
 
-static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
-    bind_readies: |unit, key, run| Readies::bind(unit.ctx.port.clone(), key, run),
-    pump,
-    drop_root: drop_root_unit,
-};
+// Plain task schedulers reach these entry points only after a language Unit
+// installs its inbox. All Units in this image use the same operations.
+static SCHEDULER_HOOKS: std::sync::OnceLock<SchedulerHooks> = std::sync::OnceLock::new();
 
-pub(crate) struct LangUnit {
-    hooks: &'static SchedulerHooks,
-    pub(crate) ctx: UnitCtx,
-    pub(crate) cached_map_keys: Option<Arc<hirsel_rt_kernel::MapKeys>>,
-    pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
+fn scheduler_hooks() -> &'static SchedulerHooks {
+    SCHEDULER_HOOKS.get().expect("language Unit installed")
+}
+
+/// State opened by nested spawns, socket arrivals, waiting sends and surviving charges.
+#[derive(Default)]
+struct UnitOperations {
+    spawn_layout: Option<Arc<helper::SpawnLayout>>,
+    sockets: *mut hirsel_core_net::Sockets,
     sends: Option<Box<Map<u32, *mut SendWait>>>,
     charges: Option<Box<UnitCharges>>,
+}
+
+pub(crate) struct LangUnit {
+    pub(crate) ctx: UnitCtx,
+    operations: Option<Box<UnitOperations>>,
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
     pub(crate) waits: usize,
@@ -126,11 +133,25 @@ pub(crate) struct LangUnit {
 }
 
 impl LangUnit {
+    fn operations(&mut self) -> &mut UnitOperations {
+        self.operations.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn socket_registry(&self) -> *mut hirsel_core_net::Sockets {
+        self.operations
+            .as_ref()
+            .map_or(ptr::null_mut(), |ops| ops.sockets)
+    }
+
     fn take_send(&mut self, id: u32) -> Option<*mut SendWait> {
-        let sends = self.sends.as_mut()?;
+        let ops = self.operations.as_mut()?;
+        let sends = ops.sends.as_mut()?;
         let waiter = sends.remove(&id);
         if sends.is_empty() {
-            self.sends = None;
+            ops.sends = None;
+            if ops.spawn_layout.is_none() && ops.sockets.is_null() && ops.charges.is_none() {
+                self.operations = None;
+            }
         }
         waiter
     }
@@ -140,7 +161,7 @@ impl LangUnit {
     }
 
     pub(crate) fn bind_readies(&self, key: UnitKey, run: Option<Arc<RunView>>) -> Readies {
-        (self.hooks.bind_readies)(self, key, run)
+        (scheduler_hooks().bind_readies)(self, key, run)
     }
 
     pub(crate) fn run_view(&self) -> Option<Arc<RunView>> {
@@ -152,7 +173,7 @@ impl LangUnit {
     pub(crate) unsafe fn pump_ready(&mut self) {
         self.set_pumping(true);
         // SAFETY: forwarded to the installed unit hook.
-        unsafe { (self.hooks.pump)(self) }
+        unsafe { (scheduler_hooks().pump)(self) }
         self.set_pumping(false);
     }
 
@@ -160,17 +181,18 @@ impl LangUnit {
     /// The scheduler owns the root allocated by `root_unit`; no task runs.
     pub(crate) unsafe fn end_root(unit: *mut Self) {
         // SAFETY: forwarded to the installed unit hook.
-        unsafe { ((*unit).hooks.drop_root)(unit) }
+        unsafe { (scheduler_hooks().drop_root)(unit) }
     }
 
     fn new(ctx: UnitCtx, member: Option<Member>) -> Self {
+        SCHEDULER_HOOKS.get_or_init(|| SchedulerHooks {
+            bind_readies: |unit, key, run| Readies::bind(unit.ctx.port.clone(), key, run),
+            pump,
+            drop_root: drop_root_unit,
+        });
         Self {
-            hooks: &SCHEDULER_HOOKS,
             ctx,
-            cached_map_keys: None,
-            socket_registry: ptr::null_mut(),
-            sends: None,
-            charges: None,
+            operations: None,
             waits: 0,
             root: ptr::null_mut(),
             member,
@@ -539,6 +561,7 @@ unsafe fn conn_send<const REC: bool>(
             };
             let unit = tasks::lang_unit_for(task);
             (*unit)
+                .operations()
                 .sends
                 .get_or_insert_with(|| Box::new(map()))
                 .insert(id, &raw mut (*state).frame);
@@ -640,7 +663,7 @@ pub struct HelperH {
 }
 
 enum JoinState {
-    Running(Option<Arc<hirsel_rt_kernel::unit::ledger::Port>>),
+    Running(Option<hirsel_rt_kernel::unit::ledger::PortRef>),
     Ended(Box<JoinOutcome>),
 }
 
@@ -648,14 +671,8 @@ enum JoinState {
 const _: () = assert!(size_of::<HelperH>() == 48);
 
 struct JoinTerms {
-    result: ValueOut,
-    r_size: u64,
-    steps: Option<(Arc<hirsel_rt_kernel::steps::Account>, u64)>,
-}
-
-struct ValueOut {
-    bytes: u64,
-    owners: Vec<[u64; 4]>,
+    layout: Arc<helper::SpawnLayout>,
+    steps: Option<Box<(Arc<hirsel_rt_kernel::steps::Account>, u64)>>,
 }
 
 struct JoinOutcome {
@@ -732,7 +749,6 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let entry = &*entry;
         let (body, layout) = (entry.bridge, entry.layout);
         let x = &entry.x;
-        let rx = &entry.r;
         let refused = |requested, available| SpawnUnit {
             task: ptr::null_mut(),
             requested,
@@ -781,12 +797,14 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let member = tasks::current_member();
         let spawn_payer = held.payer();
         let terms = JoinTerms {
-            r_size,
-            steps: donor.zip(steps),
-            result: ValueOut {
-                bytes: rx.bytes,
-                owners: rx.owned(),
-            },
+            layout: helper::SpawnLayout::for_entry(
+                &*context,
+                entry,
+                n,
+                hirsel_rt_kernel::unit::files::grants(context),
+                &mut u.operations().spawn_layout,
+            ),
+            steps: donor.zip(steps).map(Box::new),
         };
         let h = Box::into_raw(Box::new(HelperH {
             waiters: Waiters::default(),
@@ -794,7 +812,8 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             state: JoinState::Running(None),
         }));
         let k = h.expose_provenance();
-        let hctx = u.ctx.child_for_join(k);
+        let record = helper::HelperRecord::new(&terms.layout);
+        let hctx = u.ctx.child_for_join(k, record.port());
         (*h).state = JoinState::Running(Some(hctx.port.clone()));
         let task = (h as usize | 1) as *mut tasks::TaskHandle;
         #[cfg(feature = "record")]
@@ -813,22 +832,16 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             t.record_spawn(k);
         }
         u.waits += 1;
-        let run = (*context).run;
-        let foreign = (*context).foreign;
-        let map_keys = (*context).share_map_keys(&mut u.cached_map_keys);
-        let registry = hirsel_rt_kernel::unit::files::grants(context);
         // PACK-14: a Unit owns its loaded code generation from spawn through end
         // publication. Pin the bridge and the entry's code word if in the slab.
-        let mut unit_pins = Vec::new();
-        if let Some(pin) = hirsel_rt_kernel::code::pin_pc(body as usize) {
-            unit_pins.push(pin);
-        }
-        if x.bytes >= 8 {
-            let code_word = input.cast::<usize>().read_unaligned();
-            if let Some(pin) = hirsel_rt_kernel::code::pin_pc(code_word) {
-                unit_pins.push(pin);
-            }
-        }
+        let unit_pins = [
+            hirsel_rt_kernel::code::pin_pc(body as usize),
+            if x.bytes >= 8 {
+                hirsel_rt_kernel::code::pin_pc(input.cast::<usize>().read_unaligned())
+            } else {
+                None
+            },
+        ];
         let job = helper_job(
             spawn_payer.helper_pool(),
             hctx,
@@ -837,13 +850,8 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             x.bytes,
             x.owned(),
             terms,
-            run,
-            foreign,
-            map_keys,
-            registry,
+            record,
             body,
-            layout,
-            n,
             steps,
             member,
             tape,
@@ -883,7 +891,8 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
             terms,
             value,
         } = *outcome;
-        if let Some((donor, _)) = terms.steps {
+        if let Some(grant) = terms.steps {
+            let (donor, _) = *grant;
             crate::steps::settle(donor, ended.residual);
         }
         let mut chain = Causes::default();
@@ -892,7 +901,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
             if let Some(dest) = dest
                 && !dest.is_null()
             {
-                let s = live_charge(v.item().as_ptr(), &terms.result.owners);
+                let s = live_charge(v.item().as_ptr(), &terms.layout.owners);
                 let payer = held.partition(s);
                 unpack(
                     context,
@@ -900,15 +909,15 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
                     v.item(),
                     v.item_sockets(),
                     dest,
-                    terms.result.bytes,
-                    &terms.result.owners,
+                    terms.layout.bytes,
+                    &terms.layout.owners,
                 );
             } else {
                 drop_packed_owners(
                     context,
                     u,
                     v.item().as_ptr(),
-                    &terms.result.owners,
+                    &terms.layout.owners,
                     v.item_sockets(),
                 );
             }
@@ -963,7 +972,7 @@ pub mod bench;
 
 #[cfg(test)]
 #[path = "units_lang_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(any(test, feature = "testing"))]
 #[path = "units_lang_hold.rs"]

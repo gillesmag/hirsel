@@ -54,7 +54,7 @@ fn run_directory_case() {
     assert_eq!(plan.max_units, capacity);
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
     let action = || {
-        let owner = running().unwrap();
+        let owner = hirsel_rt_kernel::unit::current_key();
         let remain = Arc::new(AtomicUsize::new(capacity as usize - 1));
         let highest = Arc::new(AtomicU32::new(0));
         let directory = &pool().units;
@@ -69,7 +69,7 @@ fn run_directory_case() {
                 spawn_job(crate::units::one_turn(move || {
                     highest.fetch_max(current(), Ordering::Relaxed);
                     if remain.fetch_sub(1, Ordering::AcqRel) == 1 {
-                        wake(owner);
+                        hirsel_rt_kernel::unit::wake_key(owner);
                     }
                 }))
                 .is_ok()
@@ -103,6 +103,9 @@ fn run_directory_case() {
             .is_ok()
         );
         reply.wait();
+        if capacity > 64 {
+            crate::units_lang::tests::check_published_port_reuse();
+        }
         0
     };
     assert_eq!(

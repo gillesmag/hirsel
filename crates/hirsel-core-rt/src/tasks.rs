@@ -53,7 +53,7 @@ use hirsel_rt_kernel::readiness::{
 };
 pub(crate) use quiet::{current_member, current_run_view, run_tag};
 use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
-pub(crate) use storage::{RootHomes, Storage};
+pub(crate) use storage::{HomeLayout, RootHomes, RootShape, Storage};
 pub use transfer::hirsel_core_transfer;
 use transfer::{Moved, ZeroBlock};
 
@@ -385,7 +385,7 @@ impl Scheduler {
             // SAFETY: the run pins its unit; no task runs.
             unsafe {
                 (*self.lang).pump_ready();
-                let sockets = (*self.lang).socket_registry;
+                let sockets = (*self.lang).socket_registry();
                 if self.net != sockets
                     && let Some(poller) = sockets.as_ref().and_then(|s| s.active_poller())
                 {
@@ -536,7 +536,7 @@ impl Scheduler {
         poller: Arc<hirsel_core_net::Poller>,
     ) {
         self.net = sockets;
-        *self.readies.net.lock().unwrap_or_else(|e| e.into_inner()) = Some(poller);
+        self.readies.set_thread_poller(Some(poller));
     }
 
     fn net_idle_wait(&self, timeout: i32) -> (i32, Option<u64>) {
@@ -637,7 +637,7 @@ impl Scheduler {
                 hirsel_rt_kernel::readiness::quiescence::Decision::Park => {}
             }
         }
-        if crate::units::running().is_some() {
+        if crate::units::on_unit() {
             if vacate && self.mounted == 0 {
                 return Some(deadline);
             }
@@ -1004,61 +1004,54 @@ pub(crate) fn operation_token() -> u64 {
     }
     token
 }
-thread_local! {
-    /// This thread's scheduler-less waiter, in WAITERS only while an
-    /// operation alone waits (`alone`; depth counts nested callers).
-    static ALONE: (Readies, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE), std::cell::Cell::new(0));
+/// A scheduler-less wait belongs to its Unit, or to this thread when tied.
+pub(crate) struct Alone {
+    readies: Readies,
+    depth: std::cell::Cell<usize>,
 }
-/// The scheduler-less waiter's registration for one `alone` operation.
+
+thread_local! {
+    static ALONE: Alone = Alone::new(hirsel_rt_kernel::unit::UnitKey::NONE);
+}
+
+impl Alone {
+    pub(crate) fn new(unit: hirsel_rt_kernel::unit::UnitKey) -> Self {
+        Self {
+            readies: Readies::for_unit(unit),
+            depth: Default::default(),
+        }
+    }
+
+    fn with<R>(visit: impl Fn(&Self) -> R) -> R {
+        crate::units::with_alone(&visit).unwrap_or_else(|| ALONE.with(visit))
+    }
+}
+
 struct AloneWait(Readies);
 impl AloneWait {
     fn enter() -> Self {
-        if let Some(u) = crate::units::running() {
-            let readies = alone_waiter();
-            if u.alone_depth.get() == 0 {
-                hirsel_rt_kernel::readiness::register(&readies);
+        Alone::with(|waiter| {
+            if waiter.depth.get() == 0 {
+                hirsel_rt_kernel::readiness::register(&waiter.readies);
             }
-            u.alone_depth.set(u.alone_depth.get() + 1);
-            return Self(readies);
-        }
-        let readies = ALONE.with(|(readies, depth)| {
-            if depth.get() == 0 {
-                hirsel_rt_kernel::readiness::register(&readies);
-            }
-            depth.set(depth.get() + 1);
-            readies.clone()
-        });
-        Self(readies)
+            waiter.depth.set(waiter.depth.get() + 1);
+            Self(waiter.readies.clone())
+        })
     }
 }
 impl Drop for AloneWait {
     fn drop(&mut self) {
-        if let Some(u) = crate::units::running() {
-            u.alone_depth.set(u.alone_depth.get() - 1);
-            if u.alone_depth.get() == 0 {
+        Alone::with(|waiter| {
+            waiter.depth.set(waiter.depth.get() - 1);
+            if waiter.depth.get() == 0 {
                 hirsel_rt_kernel::readiness::unregister(&self.0);
-            }
-            return;
-        }
-        ALONE.with(|(readies, depth)| {
-            depth.set(depth.get() - 1);
-            if depth.get() == 0 {
-                hirsel_rt_kernel::readiness::unregister(readies);
             }
         });
     }
 }
 
-/// mc-units-untied: the scheduler-less waiter is the running unit's, else
-/// this thread's.
 fn alone_waiter() -> Readies {
-    if let Some(u) = crate::units::running() {
-        // SAFETY: the running worker has exclusive custody of this Unit.
-        return unsafe { &*u.alone.get() }
-            .get_or_init(|| Readies::for_unit(hirsel_rt_kernel::unit::current_key()))
-            .clone();
-    }
-    ALONE.with(|(r, _)| r.clone())
+    Alone::with(|waiter| waiter.readies.clone())
 }
 
 /// Host work whose ready its issuer's waiter still awaits: the running task's
@@ -1601,7 +1594,7 @@ unsafe fn alone(
     struct AloneNet(Readies);
     impl Drop for AloneNet {
         fn drop(&mut self) {
-            self.0.net.lock().unwrap_or_else(|e| e.into_inner()).take();
+            self.0.set_thread_poller(None);
         }
     }
     let _network = AloneNet(readies.clone());
@@ -2116,49 +2109,6 @@ pub(crate) fn current_task() -> *mut Task {
     hirsel_rt_kernel::tasks::running::current().cast()
 }
 
-/// The running task's unit (units_lang), made at its run's first unit
-/// operation.
-/// # Safety
-/// A task is running and holds the commit.
-pub(crate) unsafe fn lang_unit() -> *mut crate::units_lang::LangUnit {
-    // SAFETY: forwarded from the active task or callback.
-    unsafe { lang_unit_for(crate::tasks::current_task()) }
-}
-
-/// # Safety
-/// `task` is the active task, or null in a callback.
-#[inline(always)]
-pub(crate) unsafe fn lang_unit_for(task: *mut Task) -> *mut crate::units_lang::LangUnit {
-    // SAFETY: the running task pins its run.
-    unsafe {
-        if !task.is_null() && !(*(*task).run).lang.is_null() {
-            return (*(*task).run).lang;
-        }
-        lang_unit_slow(task)
-    }
-}
-/// # Safety
-/// As `lang_unit_for`.
-#[cold]
-#[inline(never)]
-unsafe fn lang_unit_slow(mut task: *mut Task) -> *mut crate::units_lang::LangUnit {
-    if task.is_null() {
-        task = CALLBACK_TASK.get();
-    }
-    if task.is_null() {
-        hirsel_rt_kernel::run_stop::stop_static(b"UnitOutsideTask");
-    }
-    // SAFETY: the running task pins its run.
-    unsafe {
-        let run = (*task).run;
-        if (*run).lang.is_null() {
-            (*run).lang = crate::units_lang::root_unit(&(*run).readies);
-            (*run).lang_owned = true;
-        }
-        (*run).lang
-    }
-}
-
 /// units_lang: when the running task is the only thing its run could run
 /// next (no ready task, timer, socket, sync, cancellation or tape), park its
 /// unit right here instead of switching to the scheduler, whose next turn
@@ -2172,7 +2122,7 @@ pub(crate) unsafe fn park_unit_alone(
     returnable: bool,
     spin: impl FnOnce() -> bool,
 ) -> bool {
-    if task.is_null() || crate::units::running().is_none() || !CALLBACK_TASK.get().is_null() {
+    if task.is_null() || !crate::units::on_unit() || !CALLBACK_TASK.get().is_null() {
         return false;
     }
     // SAFETY: the running task pins its run; only this thread uses it.
@@ -2568,11 +2518,7 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
         #[cfg(feature = "prof")]
         prof_state(task, State::Ended, Reason::None, 0);
         (*task).state = State::Ended;
-        Waiters::wake_all(
-            &raw mut (*Task::continuation(task)).waiters,
-            #[cfg(feature = "prof")]
-            (WakeSource::Task, task, (*task).running.id),
-        );
+        Task::wake_joiners(task);
         switch_to_idle_exit(task);
         std::hint::unreachable_unchecked();
     }
@@ -2580,7 +2526,7 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
 
 mod root_run;
 use root_run::Resume;
-pub(crate) use root_run::{OwnThread, RootRun, Turn};
+pub(crate) use root_run::{OwnThread, RootBindings, RootRun, Turn, lang_unit, lang_unit_for};
 
 use root_run::run_root_scheduler;
 
@@ -2632,7 +2578,7 @@ impl RunPtr {
                             && run.cancels.is_empty()
                             && !run.readies.has_pending()
                             && (run.has_outside_wait() || run.lang_waits());
-                        let untied = crate::units::running().is_some();
+                        let untied = crate::units::on_unit();
                         if wait_for_net {
                             trim_run_heap(root);
                         }
@@ -2734,7 +2680,7 @@ impl RunPtr {
                     _ => {}
                 }
             }
-            Turn::Done
+            Turn::Done(())
         }
     }
 }
@@ -3063,14 +3009,14 @@ unsafe fn join<const REC: bool>(
             if REC {
                 park_returning(
                     crate::tasks::current_task(),
-                    &raw mut (*Task::continuation(task)).waiters,
+                    Task::joiners(task),
                     #[cfg(feature = "prof")]
                     (Reason::Join, (*task).running.id),
                 );
                 return None;
             }
             park(
-                &raw mut (*Task::continuation(task)).waiters,
+                Task::joiners(task),
                 #[cfg(feature = "prof")]
                 (Reason::Join, (*task).running.id),
             );
@@ -3110,7 +3056,7 @@ unsafe fn abandon_begin(
                 break task;
             }
             park(
-                &raw mut (*Task::continuation(task)).waiters,
+                Task::joiners(task),
                 #[cfg(feature = "prof")]
                 (Reason::Join, (*task).running.id),
             );

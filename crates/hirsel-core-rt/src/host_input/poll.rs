@@ -4,7 +4,7 @@ use hirsel_rt_kernel::tasks::clock::HostDeadline;
 
 impl Scheduler {
     pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {
-        if !self.net.is_null() && crate::units::running().is_some() {
+        if !self.net.is_null() && crate::units::on_unit() {
             let readies = &self.readies;
             let net = self.net;
             // SAFETY: the run pins its registry; no task runs during polling.
@@ -39,7 +39,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
     loop {
         // SAFETY: the direct ABI caller pins the registry during this wait.
         let files = unsafe { (*context).host_files.existing() };
-        if crate::units::running().is_some() {
+        if crate::units::on_unit() {
             // mc-units-untied: the unit parks; its worker runs other units.
             if !files.is_null() {
                 // SAFETY: the unit's own registry, pinned through this wait.
@@ -70,12 +70,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
         if readies.posted.take_if_pending(token) {
             return true;
         }
-        let network = readies
-            .net
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some();
-        if network {
+        if readies.has_thread_poller() {
             if deadline.is_some_and(HostDeadline::expired) {
                 return false;
             }

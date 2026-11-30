@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 
 pub(super) struct PoolHooks {
     pub(super) memory: fn() -> Option<&'static dyn SharedMemory>,
+    pub(super) heap: fn() -> std::sync::Arc<hirsel_rt_kernel::task_heap::Heap>,
+    pub(super) alone: fn() -> *const crate::tasks::Alone,
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
@@ -22,6 +24,19 @@ static POOL_HOOKS: OnceLock<PoolHooks> = OnceLock::new();
 pub(super) fn install_pool(pool: Pool) -> Result<(), String> {
     let _ = POOL_HOOKS.set(PoolHooks {
         memory: pool_memory,
+        heap: || {
+            // SAFETY: the caller is executing this Unit's turn.
+            unsafe { (*cur()).local() }
+                .heap
+                .get_or_init(crate::task_heap::new_heap)
+                .clone()
+        },
+        alone: || {
+            // SAFETY: the caller holds the running Unit through its callback.
+            unsafe { (*cur()).local() }
+                .alone
+                .get_or_init(|| crate::tasks::Alone::new(hirsel_rt_kernel::unit::current_key()))
+        },
         park: park_unit,
         maybe_yield: yield_unit_if_needed,
         off_slot: run_off_slot,

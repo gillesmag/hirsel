@@ -11,7 +11,7 @@
 //! wait, the service of waiting sends, a withdrawal, the seal, the last client
 //! and the cleaning's end.
 use super::{
-    Account, Arrival, ArrivalRef, Body, Cap, Credit, CrossRoom, Released, Settle, UnitCtx, Value,
+    Account, Arrival, ArrivalRef, Body, Cap, Credit, CrossRoom, LedgerTake, Settle, UnitCtx, Value,
     repay,
 };
 use crate::funding::Payer;
@@ -31,7 +31,7 @@ use crate::unit::room::{BITMAP_CAP, Room, SEALED, WAITERS};
 
 struct Waiter {
     id: u32,
-    sender: Arc<super::Port>,
+    sender: super::PortRef,
     item: Outgoing,
     bytes: u64,
     #[cfg(feature = "unit-check")]
@@ -137,7 +137,7 @@ pub struct ConnCore {
     scalar_stride: u8,
     scalar_element_charge: u8,
     room: Room,
-    owner: Arc<super::Port>,
+    owner: super::PortRef,
     // Published under the slow lock when cleaning transfers the room's survivors.
     cleaned: std::sync::atomic::AtomicBool,
     slow: Mutex<Slow>,
@@ -488,11 +488,12 @@ impl UnitCtx {
         admitting: Option<Payer>,
     ) -> (Inbox, Client) {
         let cap = room.slots();
-        let k = self.next_conn;
-        self.next_conn += 1;
         #[cfg(feature = "unit-check")]
-        let label = format!("{}.C{k}", self.label);
-        let _ = k;
+        let label = {
+            let k = self.next_conn;
+            self.next_conn += 1;
+            format!("{}.C{k}", self.label)
+        };
         let owner = self.port.clone();
         let c = Arc::new(ConnCore {
             guest_payer: Cell::new(None),
@@ -569,7 +570,7 @@ impl UnitCtx {
             #[cfg(feature = "unit-check")]
             label,
         });
-        self.connections.insert(c.clone());
+        self.insert_connection(c.clone());
         (Inbox(c.clone()), Client(c))
     }
 
@@ -782,7 +783,7 @@ impl UnitCtx {
         };
         let Some(i) = waiters
             .iter()
-            .position(|w| w.id == id && Arc::ptr_eq(&w.sender, &self.port))
+            .position(|w| w.id == id && std::ptr::eq(&*w.sender, &*self.port))
         else {
             return false;
         };
@@ -878,7 +879,7 @@ impl UnitCtx {
     /// unused room stay charged until the last-release notice is taken. When
     /// no client is left the cleaning is the owner's own release: it takes
     /// through its notice before returning (`release_take`).
-    pub fn clean(&mut self, inbox: &Inbox) -> (Vec<Value>, Vec<Released>) {
+    pub fn clean(&mut self, inbox: &Inbox) -> (Vec<Value>, Vec<LedgerTake>) {
         let c = &*inbox.0;
         let side = c.side();
         assert!(
@@ -907,7 +908,7 @@ impl UnitCtx {
             c.cleaned.store(true, Ordering::Release);
             s.clients == 0
         };
-        self.connections.remove(Arc::as_ptr(&inbox.0).addr());
+        self.remove_connection(Arc::as_ptr(&inbox.0).addr());
         let took = if last {
             Self::last_release(&inbox.0);
             self.own_release(&inbox.0)
@@ -930,7 +931,7 @@ impl UnitCtx {
     /// cleaned connection.
     /// cleaned connection; when this unit owns it, that is its own release
     /// and it takes through the notice before returning.
-    pub fn drop_client(&mut self, cl: Client) -> Vec<Released> {
+    pub fn drop_client(&mut self, cl: Client) -> Vec<LedgerTake> {
         let c = &*cl.0;
         let (close, last) = {
             let mut s = c.slow.lock().unwrap();
@@ -962,7 +963,7 @@ impl UnitCtx {
     /// (the owner, or a helper whose port now forwards here), this was the
     /// owner's own release and it takes through the notice. A peer's release
     /// takes nothing; its notice waits for the owner's next take.
-    fn own_release(&mut self, c: &Arc<ConnCore>) -> Vec<Released> {
+    fn own_release(&mut self, c: &Arc<ConnCore>) -> Vec<LedgerTake> {
         if !c.owner.leads_to(&self.port) {
             return Vec::new();
         }

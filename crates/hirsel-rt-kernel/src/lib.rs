@@ -65,4 +65,4 @@ pub mod unit;
 pub mod worker_fault;
 pub mod worker_tls;
 
-pub use context::{Context, MapKeys, ParkedContext, map_keys};
+pub use context::{Context, HelperAbi, HelperBindings, MapKeys, map_keys};

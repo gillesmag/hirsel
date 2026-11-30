@@ -1,62 +1,37 @@
-//! The receiving Unit's index of open connections.
+//! The receiving Unit pins a connection until its arrivals have been taken or dropped.
 use super::{ConnCore, UnitCtx};
-use std::{collections::HashMap, ptr::NonNull, sync::Arc};
-
-/// The ledger pins the arrival slots and the language runtime registers the
-/// inbox waiting on those slots. Both use the same owner-local entry.
-struct Registration {
-    core: Arc<ConnCore>,
-}
-
-impl Registration {
-    fn key(&self) -> usize {
-        Arc::as_ptr(&self.core).addr()
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Connections {
-    first: Option<Registration>,
-    others: Option<Box<HashMap<usize, Registration>>>,
-}
-
-impl Connections {
-    pub(super) fn insert(&mut self, core: Arc<ConnCore>) {
-        let entry = Registration { core };
-        if self.first.is_none() {
-            self.first = Some(entry);
-        } else {
-            self.others
-                .get_or_insert_with(Box::default)
-                .insert(entry.key(), entry);
-        }
-    }
-
-    pub(super) fn remove(&mut self, key: usize) {
-        if self.first.as_ref().is_some_and(|entry| entry.key() == key) {
-            self.first = None;
-        } else if let Some(others) = &mut self.others {
-            others.remove(&key);
-            if others.is_empty() {
-                self.others = None;
-            }
-        }
-    }
-}
+use std::{ptr::NonNull, sync::Arc};
 
 impl UnitCtx {
-    pub fn inbox_handle(&self, key: usize) -> Option<NonNull<()>> {
-        let entry = self
-            .connections
-            .first
+    pub(super) fn insert_connection(&mut self, core: Arc<ConnCore>) {
+        if self.first_connection.is_none() {
+            self.first_connection = Some(core);
+        } else {
+            self.retention()
+                .other_connections
+                .insert(Arc::as_ptr(&core).addr(), core);
+        }
+    }
+
+    pub(super) fn remove_connection(&mut self, key: usize) {
+        if self
+            .first_connection
             .as_ref()
-            .filter(|entry| entry.key() == key)
-            .or_else(|| self.connections.others.as_ref()?.get(&key))?;
-        // Only a language connection has a guest handle. Cleaning takes the
-        // charge before retiring the registration and pumping the release.
-        entry
-            .core
-            .has_guest_inbox()
-            .then(|| NonNull::from(&*entry.core).cast())
+            .is_some_and(|core| Arc::as_ptr(core).addr() == key)
+        {
+            self.first_connection = None;
+        } else if let Some(retained) = &mut self.retained {
+            retained.other_connections.remove(&key);
+        }
+    }
+
+    pub fn inbox_handle(&self, key: usize) -> Option<NonNull<()>> {
+        let core = self
+            .first_connection
+            .as_ref()
+            .filter(|core| Arc::as_ptr(core).addr() == key)
+            .or_else(|| self.retained.as_ref()?.other_connections.get(&key))?;
+        core.has_guest_inbox()
+            .then(|| NonNull::from(&**core).cast())
     }
 }

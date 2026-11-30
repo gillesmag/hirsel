@@ -27,7 +27,7 @@ pub(crate) fn attach_net(
         task = CALLBACK_TASK.get();
     }
     if task.is_null() {
-        *alone_waiter().net.lock().unwrap_or_else(|e| e.into_inner()) = Some(poller);
+        alone_waiter().set_thread_poller(Some(poller));
     } else {
         // SAFETY: the callback or task pins the scheduler and its registry.
         unsafe { (*(*task).run).set_net(sockets, poller) };

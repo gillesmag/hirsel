@@ -83,7 +83,7 @@ pub(crate) unsafe fn run_root_with_unit_contained(
     group: UnitGroup,
     #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8) -> u8>,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-    let _children = crate::units::running().is_none().then(UnitThreads::enter);
+    let _children = (!crate::units::on_unit()).then(UnitThreads::enter);
     // SAFETY: forwarded caller contract.
     let ended = unsafe {
         super::run_root_scheduler(

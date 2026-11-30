@@ -123,8 +123,8 @@ fn reclaim_queue_byte_bound_and_sync_fallback() {
     let memory = Memory::new(plan);
     for _ in 0..4 {
         let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
-        assert_eq!(stack.len, MIB);
-        memory.release(stack.len, Reclaim::UnitStack(stack));
+        assert_eq!(stack.len(), MIB);
+        memory.release(stack.len(), Reclaim::UnitStack(stack));
     }
     let work = memory.work.lock().unwrap();
     assert_eq!(work.releases.len(), 2);
@@ -139,7 +139,7 @@ fn reclaim_queue_byte_bound_and_sync_fallback() {
     let memory = Memory::new(plan);
     for _ in 0..2 {
         let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
-        memory.release(stack.len, Reclaim::UnitStack(stack));
+        memory.release(stack.len(), Reclaim::UnitStack(stack));
     }
     let work = memory.work.lock().unwrap();
     assert_eq!((work.pending_slots, work.pending_bytes), (1, MIB));
@@ -158,15 +158,14 @@ fn ready_scratch_uses_byte_bounds() {
         let unit = running().unwrap();
         let mut delivered = Vec::new();
         for token in 0..1_000 {
-            push_arrival(unit, token, Ready::READABLE);
+            push_arrival(&unit, token, Ready::READABLE);
         }
         take_xready(|token, _| delivered.push(token));
         assert_eq!(delivered, (0..1_000).collect::<Vec<_>>());
-        push_arrival(unit, 1_001, Ready::READABLE);
+        push_arrival(&unit, 1_001, Ready::READABLE);
         take_xready(|token, _| assert_eq!(token, 1_001));
         let entry = size_of::<(u64, Ready)>();
-        let arrivals = unit.xready.lock().unwrap();
-        let arrivals = arrivals.as_ref().unwrap();
+        let arrivals = unit.extensions().arrivals.lock().unwrap();
         assert!(arrivals.spare.capacity() * entry <= 4096);
         assert!(arrivals.queued.capacity() * entry <= 4096);
         crate::tasks::check_ready_scratch();
@@ -221,7 +220,7 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
             let job = crate::units::Job::Turns(Box::new(move || {
                 let Some(kept) = live.take_if(|_| !UNIT[i].load(Ordering::Acquire).is_null())
                 else {
-                    let me = std::ptr::from_ref(crate::units::running().unwrap()).cast_mut();
+                    let me = std::ptr::from_ref(&*crate::units::running().unwrap()).cast_mut();
                     UNIT[i].store(me, Ordering::Release);
                     PARKED.fetch_add(1, Ordering::AcqRel);
                     return crate::tasks::Turn::Parked(None);
@@ -229,7 +228,7 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
                 let sum: u64 = kept.iter().map(|&b| u64::from(b)).sum();
                 ANSWER[i].store(SENT[i].load(Ordering::Acquire) + sum, Ordering::Release);
                 ENDED.fetch_add(1, Ordering::AcqRel);
-                crate::tasks::Turn::Done
+                crate::tasks::Turn::Done(())
             }));
             assert!(crate::units::spawn_job(job).is_ok());
         }
@@ -263,7 +262,7 @@ fn reclamation_budget_prioritizes_maps_without_starvation() {
     // Pre-fill reclamation queue to full budget BEFORE starting memory thread.
     for _ in 0..4 {
         let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
-        memory.release(stack.len, Reclaim::UnitStack(stack));
+        memory.release(stack.len(), Reclaim::UnitStack(stack));
     }
     // Queue 4 urgent map jobs while releases are already pending.
     let done = std::sync::Arc::new((Mutex::new(0usize), Condvar::new()));

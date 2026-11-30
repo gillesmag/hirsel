@@ -63,12 +63,12 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
         let unit = (tag >> hirsel_core_net::SHARED_UNIT_SHIFT) as u32;
         if let Some(u) = unit_ref(unit) {
             let ident = tag & ((1 << hirsel_core_net::SHARED_UNIT_SHIFT) - 1);
-            push_arrival(u, ident, e.ready());
-            if mark_ready(u, u.key()) {
+            push_arrival(&u, ident, e.ready());
+            if mark_ready(&u, u.key()) {
                 #[cfg(feature = "testing")]
-                observe::queued(u);
+                observe::queued(&u);
                 // Put arrivals on this slot's queue in event order.
-                p.work.push(Some(ix), UnitPointer(u));
+                p.work.push(Some(ix), UnitPointer(&*u));
                 published += 1;
             }
         }
@@ -144,9 +144,10 @@ pub(super) fn check_slot(p: &Pool, ix: usize) {
 }
 
 pub(super) fn push_arrival(u: &Unit, id: u64, flags: Ready) {
-    let mut q = u.xready.lock().unwrap();
-    q.get_or_insert_with(Box::default).queued.push((id, flags));
-    u.xpending.store(true, Ordering::Release);
+    let ext = u.extensions();
+    let mut q = ext.arrivals.lock().unwrap();
+    q.queued.push((id, flags));
+    ext.pending.store(true, Ordering::Release);
 }
 
 /// Readiness queued for the running unit, as (reactor identity, flags), in
@@ -161,13 +162,16 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
     }
     // SAFETY: called by the running unit's scheduler.
     let u = unsafe { &*cur() };
-    if !u.xpending.load(Ordering::Acquire) {
+    let Some(ext) = u.extensions.get() else {
+        return;
+    };
+    if !ext.pending.load(Ordering::Acquire) {
         return;
     }
     let mut batch = {
-        let mut ready = u.xready.lock().unwrap();
-        let ready = ready.as_mut().expect("pending socket arrivals");
-        u.xpending.store(false, Ordering::Relaxed);
+        let mut arrivals = ext.arrivals.lock().unwrap();
+        let ready = &mut *arrivals;
+        ext.pending.store(false, Ordering::Relaxed);
         std::mem::swap(&mut ready.queued, &mut ready.spare);
         std::mem::take(&mut ready.spare)
     };
@@ -175,6 +179,6 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
         each(id, flags);
     }
     if batch.capacity() <= p.plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
-        u.xready.lock().unwrap().as_mut().unwrap().spare = batch;
+        ext.arrivals.lock().unwrap().spare = batch;
     }
 }

@@ -12,7 +12,7 @@
 use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
 use hirsel_rt_kernel::unit::ledger::model::BoardCore;
 use hirsel_rt_kernel::unit::ledger::{
-    Fin, NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value,
+    Fin, LedgerTake, NAMING, Shared, TakeInfo, Took, UnitCtx, Value,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -438,7 +438,7 @@ impl Run {
                 let uid = u.unwrap();
                 let mut got = Vec::new();
                 for _ in 0..n {
-                    let Some((t, arr)) = ctx(&mut self.units, uid).take() else {
+                    let Some((t, _, arr)) = ctx(&mut self.units, uid).take() else {
                         got.push("<none>".to_string());
                         break;
                     };
@@ -482,7 +482,7 @@ impl Run {
     }
 
     /// Rule 6: the prefix an owner's own release took, `took=0` when none.
-    fn release_took(&mut self, uid: u64, took: Vec<Released>) -> String {
+    fn release_took(&mut self, uid: u64, took: Vec<LedgerTake>) -> String {
         let mut out = format!("took={}", took.len());
         for (t, _, arr) in took {
             out.push(' ');

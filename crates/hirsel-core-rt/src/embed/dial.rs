@@ -151,7 +151,7 @@ impl Transport {
 
 fn push_released(
     pending: &mut VecDeque<(Took, usize)>,
-    released: Vec<hirsel_rt_kernel::unit::ledger::Released>,
+    released: Vec<hirsel_rt_kernel::unit::ledger::LedgerTake>,
 ) {
     for (took, ident, _) in released {
         pending.push_back((took, ident));
@@ -162,7 +162,7 @@ fn next_take(unit: &mut UnitCtx, pending: &mut VecDeque<(Took, usize)>) -> Optio
     if let Some(pair) = pending.pop_front() {
         return Some(pair);
     }
-    unit.take().map(|(t, _)| (t, unit.took_ident))
+    unit.take().map(|(t, id, _)| (t, id))
 }
 
 fn wait_on_thread(unit: &mut UnitCtx, pending: &mut VecDeque<(Took, usize)>) -> (Took, usize) {

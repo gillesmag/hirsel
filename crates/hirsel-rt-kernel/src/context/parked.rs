@@ -4,34 +4,87 @@ use std::{
     cell::{Cell, OnceCell},
     mem::{self, ManuallyDrop},
     ptr,
+    sync::Arc,
 };
 
 /// A stack-free helper owns its funding and live native resources between
 /// worker turns. The next worker installs these in its own aligned Context.
-pub struct ParkedContext(Option<Custody>);
+pub struct HelperAbi {
+    pub files: crate::unit::files::UnitFiles,
+    parked: Cell<Option<Custody>>,
+}
+
+impl HelperAbi {
+    pub fn new(bindings: Arc<HelperBindings>) -> Self {
+        Self {
+            files: crate::unit::files::UnitFiles::new(bindings),
+            parked: Cell::new(None),
+        }
+    }
+
+    /// Return ABI custody to the worker that claimed this Unit.
+    pub fn mount(&self) -> Option<Context> {
+        self.parked.take().map(|owner| owner.mount(&self.files))
+    }
+
+    /// # Safety
+    /// The worker has detached its heap, and the helper pins every foreign
+    /// binding and operation until the mounted context retires. The file slot
+    /// also stays at its address through that context.
+    pub unsafe fn park(&self, context: Context) {
+        let owner = unsafe { context.park(&self.files) };
+        assert!(
+            self.parked.replace(Some(owner)).is_none(),
+            "Unit parked twice"
+        );
+    }
+}
+
+impl Drop for HelperAbi {
+    fn drop(&mut self) {
+        if let Some(mut context) = self.mount() {
+            // SAFETY: the last owner is abandoning this parked Unit. Its
+            // grants and loaded code still pin all registry close callbacks.
+            unsafe { self.files.close(&mut context) };
+        }
+    }
+}
+
+/// The launch bindings shared by sibling helper turns. The execution owns the
+/// pointed-to host configuration through retirement of its last Unit.
+pub struct HelperBindings {
+    pub grants: Option<crate::unit::files::Grants>,
+    pub keys: MapKeys,
+    pub root_limit: u64,
+    pub run: *const crate::process::Config,
+    pub foreign: *const std::ffi::c_void,
+    execution: *const crate::execution::Generation,
+    make_heap: fn() -> Arc<crate::task_heap::Heap>,
+}
+
+// SAFETY: the snapshot only stores immutable words. Reading, comparing and
+// dropping it never accesses the pointees. A dispatcher that installs them
+// holds the execution and its grants through that helper's last guest turn.
+unsafe impl Send for HelperBindings {}
+unsafe impl Sync for HelperBindings {}
 
 struct Custody {
     current: Funding,
-    keys: std::sync::Arc<MapKeys>,
     steps: i64,
-    step_slice_tail: u64,
-    execution: *const crate::execution::Generation,
     site_owner: *const crate::cause_data::CauseData,
     allocation_custody: u8,
-    run: *const crate::process::Config,
-    foreign: *const std::ffi::c_void,
-    host_files: crate::unit::files::HostFiles,
-    make_heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
-    root_limit: u64,
     cancel_requested: bool,
     primary: Option<causes::OwnedCell>,
-    task_record: Option<block::Block>,
+    task_record: Option<causes::RootRecord>,
     scopes: Option<Box<Scopes>>,
 }
 
 /// Only a helper with outstanding scope or cleanup state retains this storage.
 #[derive(Default)]
 struct Scopes {
+    host_files: Option<crate::unit::files::HostFiles>,
+    bindings: Option<Arc<HelperBindings>>,
+    step_slice_tail: Option<u64>,
     cancel_shield: usize,
     finalizing: usize,
     bound_depth: usize,
@@ -51,33 +104,65 @@ struct Scopes {
     scratch: Option<Box<TaskScratch>>,
 }
 
+impl HelperBindings {
+    fn matches(&self, context: &Context, root_limit: u64) -> bool {
+        self.root_limit == root_limit
+            && self.keys == context.map_keys()
+            && self.execution == context.execution
+            && self.run == context.run
+            && self.foreign == context.foreign
+            && std::ptr::fn_addr_eq(self.make_heap, context.make_heap)
+    }
+}
+
 impl Context {
-    /// Siblings normally inherit one set of prepared hash keys. A changed
-    /// host binding starts a new owner while parked siblings retain theirs.
-    pub fn share_map_keys(
+    pub fn helper_bindings(
         &self,
-        cached: &mut Option<std::sync::Arc<MapKeys>>,
-    ) -> std::sync::Arc<MapKeys> {
-        let keys = self.map_keys();
+        root_limit: u64,
+        grants: Option<crate::unit::files::Grants>,
+        cached: Option<&Arc<HelperBindings>>,
+    ) -> Arc<HelperBindings> {
         if let Some(owner) = cached
-            && **owner == keys
+            && match (&grants, &owner.grants) {
+                (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0),
+                (None, None) => true,
+                _ => false,
+            }
+            && owner.matches(self, root_limit)
         {
             return owner.clone();
         }
-        let owner = std::sync::Arc::new(keys);
-        *cached = Some(owner.clone());
-        owner
+        Arc::new(HelperBindings {
+            root_limit,
+            grants,
+            keys: self.map_keys(),
+            execution: self.execution,
+            run: self.run,
+            foreign: self.foreign,
+            make_heap: self.make_heap,
+        })
     }
 
     /// # Safety
     /// Every guest activation has returned, the worker has detached its heap,
     /// and every remaining host operation borrows stable homes outside the ABI.
-    /// The Unit retains the execution, host files and foreign run.
-    pub unsafe fn park(self, cached_keys: &mut Option<std::sync::Arc<MapKeys>>) -> ParkedContext {
+    /// The Unit pins `files`, the execution and any replacement host bindings
+    /// until the returned context is mounted or dropped.
+    unsafe fn park(self, files: &crate::unit::files::UnitFiles) -> Custody {
         debug_assert!(self.events == 0 && !self.owns_heap && self.heap.get().is_none());
         debug_assert!(self.heap_heads.is_null() && !self.executable_entry);
         let mut c = ManuallyDrop::new(self);
-        let has_scopes = c.cancel_shield != 0
+        let host_files = match c.host_files {
+            crate::unit::files::HostFiles::Helper(slot) if ptr::eq(slot, files) => None,
+            other => Some(other),
+        };
+        let bindings = (!files.launch.matches(&c, c.root_limit))
+            .then(|| c.helper_bindings(c.root_limit, files.launch.grants.clone(), None));
+        let step_slice_tail = (c.step_slice_tail != steps::SLICE).then_some(c.step_slice_tail);
+        let has_scopes = host_files.is_some()
+            || bindings.is_some()
+            || step_slice_tail.is_some()
+            || c.cancel_shield != 0
             || c.finalizing != 0
             || c.bound_depth != 0
             || !c.causes.is_empty()
@@ -95,6 +180,9 @@ impl Context {
         let has_scopes = has_scopes || c.step_observation.is_some();
         let scopes = has_scopes.then(|| {
             Box::new(Scopes {
+                host_files,
+                bindings,
+                step_slice_tail,
                 cancel_shield: c.cancel_shield,
                 finalizing: c.finalizing,
                 bound_depth: c.bound_depth,
@@ -116,40 +204,43 @@ impl Context {
         });
         // An emptied nested bounds vector can still own backing.
         drop(mem::take(&mut c.step_bounds));
-        ParkedContext(Some(Custody {
+        Custody {
             // SAFETY: ManuallyDrop suppresses the old owner's retirement.
             // This is the single move of the non-optional funding handle.
             current: unsafe { ptr::read(&c.current) },
-            keys: c.share_map_keys(cached_keys),
             steps: c.steps,
-            step_slice_tail: c.step_slice_tail,
-            execution: c.execution,
             site_owner: c.site_owner,
             allocation_custody: c.allocation_custody,
-            run: c.run,
-            foreign: c.foreign,
-            host_files: c.host_files,
-            make_heap: c.make_heap,
-            root_limit: c.root_limit,
             cancel_requested: *c.cancel_requested.get_mut(),
             primary: c.primary.take(),
             task_record: c.task_record.take(),
             scopes,
-        }))
+        }
     }
 }
 
 impl Custody {
-    fn mount(self) -> Context {
+    fn mount(self, files: &crate::unit::files::UnitFiles) -> Context {
+        let bindings = self
+            .scopes
+            .as_ref()
+            .and_then(|s| s.bindings.as_ref())
+            .unwrap_or(&files.launch);
+        let (map_hash_key, map_fast_salt, map_strong_key) = bindings.keys;
+        let (execution, run, foreign, root_limit, make_heap) = (
+            bindings.execution,
+            bindings.run,
+            bindings.foreign,
+            bindings.root_limit,
+            bindings.make_heap,
+        );
         let scopes = self.scopes.map(|s| *s).unwrap_or_else(|| Scopes {
             // SAFETY: the Unit retains this generation through its last turn.
             frame_lists: crate::frame_list::FrameLists::new(
-                unsafe { self.execution.as_ref() }
-                    .and_then(crate::execution::Generation::frame_charges),
+                unsafe { execution.as_ref() }.and_then(crate::execution::Generation::frame_charges),
             ),
             ..Default::default()
         });
-        let (map_hash_key, map_fast_salt, map_strong_key) = *self.keys;
         Context {
             current: self.current,
             events: 0,
@@ -157,12 +248,12 @@ impl Custody {
             stack_limit: 0,
             map_fast_salt,
             heap_heads: ptr::null(),
-            execution: self.execution,
+            execution,
             map_hash_key,
             map_strong_key,
             site_owner: self.site_owner,
             allocation_custody: self.allocation_custody,
-            run: self.run,
+            run,
             stack_floor: 0,
             cancel_requested: AtomicBool::new(self.cancel_requested),
             owns_heap: false,
@@ -174,40 +265,26 @@ impl Custody {
             causes: scopes.causes,
             task_record: self.task_record,
             active_resource: scopes.active_resource,
-            host_files: self.host_files,
+            host_files: scopes
+                .host_files
+                .unwrap_or(crate::unit::files::HostFiles::Helper(files)),
             step_bounds: scopes.step_bounds,
             step_ids: scopes.step_ids,
             #[cfg(feature = "testing")]
             step_observation: scopes.step_observation,
-            step_slice_tail: self.step_slice_tail,
+            step_slice_tail: scopes.step_slice_tail.unwrap_or(steps::SLICE),
             regions: scopes.regions,
             heap: OnceCell::new(),
             frame_lists: scopes.frame_lists,
             admitting: Cell::new(scopes.admitting),
-            foreign: self.foreign,
+            foreign,
             contained: scopes.contained,
-            root_limit: self.root_limit,
+            root_limit,
             executable_entry: false,
             root_refusal: scopes.root_refusal,
             glue: scopes.glue,
-            make_heap: self.make_heap,
+            make_heap,
             scratch: scopes.scratch,
-        }
-    }
-}
-
-impl ParkedContext {
-    pub fn mount(mut self) -> Context {
-        self.0.take().expect("parked helper context").mount()
-    }
-}
-
-impl Drop for ParkedContext {
-    fn drop(&mut self) {
-        if let Some(owner) = self.0.take() {
-            // The normal Context destructor settles journals, nested limits
-            // and resources in their required order on terminal abandonment.
-            drop(owner.mount());
         }
     }
 }

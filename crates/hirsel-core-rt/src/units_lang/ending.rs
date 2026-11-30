@@ -54,7 +54,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
         .iter()
         .map(|cause| charge::CAUSE_CELL + cause.message_charge)
         .sum::<u64>();
-    let keep = outcome.terms.r_size + ended.result + causes;
+    let keep = outcome.terms.layout.logical + ended.result + causes;
     drop(held.split(held.bytes().saturating_sub(keep)));
 }
 

@@ -131,7 +131,7 @@ fn until(mut ready: impl FnMut() -> bool) {
 }
 
 fn exercise_pool() {
-    let owner = running().unwrap();
+    let owner = hirsel_rt_kernel::unit::current_key();
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let started = Arc::new(AtomicUsize::new(0));
     for _ in 0..4 {
@@ -139,7 +139,7 @@ fn exercise_pool() {
         spawn(move || {
             off_slot(HostCall::Bounded, move || {
                 started.fetch_add(1, Ordering::Release);
-                wake(owner);
+                hirsel_rt_kernel::unit::wake_key(owner);
                 drop(
                     gate.1
                         .wait_while(gate.0.lock().unwrap(), |open| !*open)
@@ -415,7 +415,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
             let job = crate::units::Job::Turns(Box::new(move || {
                 if UNIT[i].load(Ordering::Acquire).is_null() {
                     UNIT[i].store(
-                        std::ptr::from_ref(running().unwrap()).cast_mut(),
+                        std::ptr::from_ref(&*running().unwrap()).cast_mut(),
                         Ordering::Release,
                     );
                     STACKLESS.fetch_add(1, Ordering::AcqRel);
@@ -423,7 +423,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
                 }
                 ANSWER[i].store(SENT[i].load(Ordering::Acquire) + 1, Ordering::Release);
                 STACKLESS.fetch_sub(1, Ordering::AcqRel);
-                crate::tasks::Turn::Done
+                crate::tasks::Turn::Done(())
             }));
             assert!(spawn_job(job).is_ok());
         }
@@ -436,7 +436,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
         assert!(!pool().stop.load(Ordering::Acquire));
         for i in 0..WAITS {
             SENT[i].store(3 * i as u64 + 5, Ordering::Release);
-            // SAFETY: Unit records are never freed.
+            // SAFETY: the helper remains parked until this wake.
             wake(unsafe { &*UNIT[i].load(Ordering::Acquire) });
         }
         until(|| STACKLESS.load(Ordering::Acquire) == 0);

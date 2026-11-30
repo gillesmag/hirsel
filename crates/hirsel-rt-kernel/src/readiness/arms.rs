@@ -60,6 +60,11 @@ impl<T> Default for WaitArms<T> {
 }
 
 impl<T> WaitArms<T> {
+    /// Even after the last arm retires, its identity must not be reused.
+    pub fn has_issued_arm(&self) -> bool {
+        self.next_identity != 0
+    }
+
     pub fn insert(&mut self, token: u64, task: T) {
         let identity = self.next_identity;
         self.next_identity = identity

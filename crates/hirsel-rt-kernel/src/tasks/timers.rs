@@ -48,6 +48,11 @@ pub trait Positions<K> {
 }
 
 impl<K: Copy> TimerHeap<K> {
+    /// Even after the last arm retires, its identity must not be reused.
+    pub fn has_issued_arm(&self) -> bool {
+        self.sequence != 0
+    }
+
     pub fn deadline(&self) -> Option<u64> {
         self.active
             .as_ref()?

@@ -15,14 +15,14 @@ pub struct Grants(pub std::sync::Arc<dyn std::any::Any + Send + Sync>);
 /// A helper has an inherited grant and acquires its own descriptor registry
 /// at its first file operation. All its local tasks borrow this same slot.
 pub struct UnitFiles {
-    pub grants: Grants,
+    pub launch: std::sync::Arc<crate::HelperBindings>,
     opened: std::cell::Cell<*mut Sockets>,
 }
 
 impl UnitFiles {
-    pub fn new(grants: Grants) -> Self {
+    pub fn new(launch: std::sync::Arc<crate::HelperBindings>) -> Self {
         Self {
-            grants,
+            launch,
             opened: std::cell::Cell::new(std::ptr::null_mut()),
         }
     }
@@ -64,7 +64,7 @@ impl HostFiles {
                 let slot = unsafe { &*slot };
                 let files = slot.opened.get();
                 if files.is_null() {
-                    let files = open(&slot.grants);
+                    let files = open(slot.launch.grants.as_ref());
                     slot.opened.set(files);
                     files
                 } else {
@@ -88,15 +88,15 @@ unsafe extern "Rust" {
     /// # Safety
     /// `context` is the spawning Unit's live context.
     #[link_name = "hirsel_rt_unit_files_grants"]
-    pub unsafe fn grants(context: *const Context) -> Grants;
+    pub unsafe fn grants(context: *const Context) -> Option<Grants>;
     /// The files of a helper that inherits `grants`, made on its own thread.
     #[link_name = "hirsel_rt_unit_files_open"]
-    safe fn open(grants: &Grants) -> *mut Sockets;
+    safe fn open(grants: Option<&Grants>) -> *mut Sockets;
     /// The charges `payer` still holds through these files (CONC-15).
     /// # Safety
     /// The Unit owns the grants and the live payer.
     #[link_name = "hirsel_rt_unit_files_hand_over"]
-    pub unsafe fn hand_over(grants: &Grants, payer: Payer) -> HandedOver;
+    pub unsafe fn hand_over(files: &UnitFiles, payer: Payer) -> HandedOver;
     /// Close every resource the files hold and free them.
     /// # Safety
     /// `files` came from `open`; `context` is its Unit's, and neither is used again.

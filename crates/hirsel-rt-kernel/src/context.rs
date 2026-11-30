@@ -1,9 +1,9 @@
 mod parked;
 use crate::funding::Funding;
 use crate::limit::Capacity;
-use crate::{block, causes, data_decode, isolate, region, steps};
+use crate::{causes, data_decode, isolate, region, steps};
 use hirsel_core_layout::abi_layout;
-pub use parked::ParkedContext;
+pub use parked::{HelperAbi, HelperBindings};
 use std::sync::atomic::AtomicBool;
 
 /// The hidden first argument of native functions. A task owns its context;
@@ -55,7 +55,7 @@ pub struct Context {
     unwind_bounds: Option<fn(&mut Self)>,
     pub primary: Option<causes::OwnedCell>,
     pub causes: causes::Causes,
-    pub(crate) task_record: Option<block::Block>,
+    pub(crate) task_record: Option<causes::RootRecord>,
     pub active_resource: *mut causes::Resource,
     /// Directory for this Unit's sockets and host-owned operations.
     pub host_files: crate::unit::files::HostFiles,

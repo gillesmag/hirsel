@@ -24,13 +24,17 @@ impl Default for UnitCharges {
 
 impl LangUnit {
     pub(crate) fn refund_retained(&mut self, id: usize) {
-        if let Some(charges) = &mut self.charges {
+        if let Some(charges) = self
+            .operations
+            .as_mut()
+            .and_then(|ops| ops.charges.as_mut())
+        {
             charges.retained.remove(&id);
         }
     }
 
     pub(super) fn charges(&mut self) -> &mut UnitCharges {
-        self.charges.get_or_insert_with(Box::default)
+        self.operations().charges.get_or_insert_with(Box::default)
     }
 
     pub(crate) fn home_node(&mut self, node: usize, bytes: u64) {
@@ -38,7 +42,11 @@ impl LangUnit {
     }
 
     pub(crate) fn release_node(&mut self, node: usize) {
-        if let Some(charges) = &mut self.charges {
+        if let Some(charges) = self
+            .operations
+            .as_mut()
+            .and_then(|ops| ops.charges.as_mut())
+        {
             charges.homed.remove(&node);
             charges.retained.remove(&node);
         }

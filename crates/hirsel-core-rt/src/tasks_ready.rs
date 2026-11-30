@@ -26,7 +26,5 @@ pub(crate) fn check_ready_scratch() {
 /// iOS builds no Exec helper.
 #[allow(dead_code)]
 pub(crate) fn clear_alone() {
-    super::ALONE.with(|(readies, _)| {
-        readies.posted.clear_alone();
-    });
+    super::ALONE.with(|waiter| waiter.readies.posted.clear_alone());
 }

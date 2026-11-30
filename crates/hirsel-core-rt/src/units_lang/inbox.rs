@@ -108,7 +108,7 @@ impl LangUnit {
     /// rearms the port, so no task parks on work the unit already holds.
     #[cold]
     #[inline(never)]
-    pub(super) fn on_released(&mut self, took: Vec<Released>) {
+    pub(super) fn on_released(&mut self, took: Vec<LedgerTake>) {
         self.reach();
         let wake = self.waits > 0;
         for release in took {

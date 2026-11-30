@@ -2,8 +2,8 @@
 //! `units_ledger_law.rs` and the connection checker drive them; the language
 //! units and the connection benchmark do not use them.
 use super::{
-    Account, ArrivalRef, Body, Book, Cap, Charge, Charges, Credit, Fin, HelperResult, Port, Res,
-    Shared, UnitCtx, Value, ValueExtra, repay,
+    Account, ArrivalRef, Body, Book, Cap, Charge, Charges, Credit, Fin, HelperResult, Port,
+    PortRef, Res, Shared, UnitCtx, Value, ValueExtra, repay,
 };
 use std::{sync::Arc, sync::atomic::Ordering};
 
@@ -29,7 +29,7 @@ impl Shared {
 
 pub struct BoardCore {
     root: Charge,
-    home: Arc<Port>,
+    home: PortRef,
     st: crate::unit::Mutex<BoardSt>,
     label: String,
 }
@@ -47,8 +47,9 @@ impl UnitCtx {
 
     /// The bytes charged to the scope that admits now.
     pub fn current_used(&self) -> u64 {
-        self.funding
+        self.retained
             .as_ref()
+            .and_then(|r| r.funding.as_ref())
             .map_or(0, |f| unsafe { f.payer() }.usage().0)
     }
 
@@ -118,6 +119,9 @@ impl UnitCtx {
 
     pub fn enter_bound(&mut self, size: u64) -> Result<(), Cap> {
         let f = self
+            .retained
+            .as_mut()
+            .unwrap()
             .funding
             .as_mut()
             .expect("a language unit has no bounds here");
@@ -142,7 +146,13 @@ impl UnitCtx {
             .iter()
             .rposition(|(_, b)| matches!(b, Book::Bound(_)));
         self.books.remove(i.expect("cannot exit the root scope"));
-        self.funding.as_mut().unwrap().exit();
+        self.retained
+            .as_mut()
+            .unwrap()
+            .funding
+            .as_mut()
+            .unwrap()
+            .exit();
     }
 
     /// Catch a failure inside an isolate: a replacement cell is admitted;
@@ -191,7 +201,7 @@ impl UnitCtx {
             size,
             payer: Account::limit(payer),
         };
-        let (k, mut h) = self.new_helper(Some([charge(TASK_FIXED), charge(r)]));
+        let (k, mut h) = self.new_helper(Some([charge(TASK_FIXED), charge(r)]), Port::new());
         let root = payer.prepaid(n);
         let cell_res = payer.prepaid(CELL);
         let Ok(cell) = (unsafe { cell_res.unit_charge(CELL) }) else {
@@ -218,8 +228,8 @@ impl UnitCtx {
             }
             v
         });
-        h.helper.as_mut().unwrap().cell_res = Some(cell_res);
-        h.funding = Some(root);
+        h.cell_res = Some(cell_res);
+        h.retention().funding = Some(root);
         Ok((k, h, arg))
     }
 

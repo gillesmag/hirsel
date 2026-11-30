@@ -441,7 +441,7 @@ impl Memory {
     }
 
     pub(super) fn put_unit_stack(&self, stack: UnitStack) {
-        let bytes = stack.len;
+        let bytes = stack.len();
         self.keep(
             |stock| &mut stock.unit_stacks,
             stack,

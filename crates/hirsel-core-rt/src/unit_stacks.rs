@@ -1,10 +1,17 @@
 //! The guarded stack one turn of a pooled Unit runs on (PACK-18).
-use std::ptr::NonNull;
+use std::{cell::UnsafeCell, ptr::NonNull};
 
-pub(crate) struct UnitStack {
-    base: NonNull<u8>,
-    pub(super) len: usize,
+/// The top 16 bytes are outside the guest stack bounds on every target.
+const HEADER_BYTES: usize = 16;
+
+struct Header {
+    len: usize,
+    sp: UnsafeCell<*mut u8>,
 }
+
+const _: () = assert!(size_of::<Header>() <= HEADER_BYTES);
+
+pub(crate) struct UnitStack(NonNull<Header>);
 
 // SAFETY: ownership of the mapping moves with the stack. A worker gives it
 // back only after switching to its host stack for the last time.
@@ -30,23 +37,37 @@ impl UnitStack {
                 }
                 hirsel_rt_kernel::run_stop::stop_static(b"UnitStack");
             }
-            Self {
-                base: NonNull::new_unchecked(raw.cast()),
+            let header = raw.cast::<u8>().add(len - HEADER_BYTES).cast::<Header>();
+            header.write(Header {
                 len,
-            }
+                sp: UnsafeCell::new(std::ptr::null_mut()),
+            });
+            Self(NonNull::new_unchecked(header))
         }
     }
 
-    pub(super) fn top(&self) -> *mut u8 {
-        // SAFETY: the end address is within one mapping, one past its last byte.
-        unsafe { self.base.as_ptr().add(self.len) }
+    pub(super) fn len(&self) -> usize {
+        // SAFETY: the header stays mapped until the sole owner releases it.
+        unsafe { self.0.as_ref().len }
+    }
+
+    fn base(&self) -> *mut u8 {
+        self.0
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_sub(self.len() - HEADER_BYTES)
+    }
+
+    pub(crate) fn saved_sp(&self) -> *mut *mut u8 {
+        // SAFETY: only the current worker can switch this stack.
+        unsafe { self.0.as_ref().sp.get() }
     }
 
     pub(crate) fn sanitizer_bounds(&self) -> hirsel_stack::sanitizer::StackBounds {
         let guard = hirsel_rt_kernel::extent::page_bytes();
         // SAFETY: `guard` lies within this unit stack's mapping.
-        let bottom = unsafe { self.base.as_ptr().add(guard) };
-        hirsel_stack::sanitizer::StackBounds::from_raw(bottom, self.len - guard - 16)
+        let bottom = unsafe { self.base().add(guard) };
+        hirsel_stack::sanitizer::StackBounds::from_raw(bottom, self.len() - guard - HEADER_BYTES)
     }
 
     /// Write an initial entry frame at the top of this unit stack and return its `sp`.
@@ -58,7 +79,7 @@ impl UnitStack {
         unsafe {
             let (bottom, size) = self.sanitizer_bounds().into_raw();
             hirsel_stack::sanitizer::asan_unpoison(bottom, size);
-            let start = self.top().sub(16 + size_of_val(&words));
+            let start = self.0.as_ptr().cast::<u8>().sub(size_of_val(&words));
             std::ptr::copy_nonoverlapping(words.as_ptr().cast::<u8>(), start, size_of_val(&words));
             start
         }
@@ -68,6 +89,6 @@ impl UnitStack {
 impl Drop for UnitStack {
     fn drop(&mut self) {
         // SAFETY: the stack owns this mapping and nobody is running on it.
-        unsafe { libc::munmap(self.base.as_ptr().cast(), self.len) };
+        unsafe { libc::munmap(self.base().cast(), self.len()) };
     }
 }

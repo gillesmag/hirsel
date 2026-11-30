@@ -10,7 +10,7 @@ use super::*;
 pub(crate) unsafe fn run_beside(jobs: &mut [&mut (dyn FnMut() + '_)]) -> bool {
     struct Left {
         count: AtomicUsize,
-        owner: &'static crate::units::Unit,
+        owner: hirsel_rt_kernel::unit::UnitKey,
     }
     struct Job(*mut (dyn FnMut() + 'static), *const Left);
     // SAFETY: by the contract, the job's memory is its own until it returns.
@@ -18,21 +18,21 @@ pub(crate) unsafe fn run_beside(jobs: &mut [&mut (dyn FnMut() + '_)]) -> bool {
     impl Job {
         fn run(self) {
             // SAFETY: the owner stays parked, keeping `Left` and the job
-            // alive, until the count reaches zero. The owner's record is
-            // never freed, so it is read before the last decrement.
+            // alive until the count reaches zero. Copy its key before decrement.
             unsafe {
                 (*self.0)();
                 let left = &*self.1;
                 let owner = left.owner;
                 if left.count.fetch_sub(1, Ordering::AcqRel) == 1 {
-                    crate::units::wake(owner);
+                    hirsel_rt_kernel::unit::wake_key(owner);
                 }
             }
         }
     }
-    let Some(owner) = crate::units::running() else {
+    let owner = hirsel_rt_kernel::unit::current_key();
+    if owner == hirsel_rt_kernel::unit::UnitKey::NONE {
         return false;
-    };
+    }
     if !CALLBACK_TASK.get().is_null() {
         return false;
     }

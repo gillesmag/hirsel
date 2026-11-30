@@ -456,19 +456,24 @@ impl Drop for Causes {
     }
 }
 
+/// The root descriptor lives on its worker between mount and unmount. Its
+/// fixed charge stays with the original payer through task retirement.
+pub(crate) struct RootRecord(Payer);
+
+impl Drop for RootRecord {
+    fn drop(&mut self) {
+        self.0.settle(charge::TASK_RECORD);
+    }
+}
+
 /// Start a task at the root: its record and primary cell are one admission of
 /// 288. Child task providers instead pre-admit the complete spawn and attach
 /// this same storage through their custody integration.
 pub fn task_start(context: &mut Context) -> Result<(), Capacity> {
-    let mut record = Block::new(
-        context,
-        Some(charge::TASK_RECORD + charge::CAUSE_CELL),
-        1,
-        8,
-    )?;
-    let funding = unsafe { record.partition(charge::CAUSE_CELL) };
-    context.primary = Some(Cell::prepaid(funding));
-    context.task_record = Some(record);
+    let payer = context.payer();
+    payer.admit(Some(charge::TASK_RECORD + charge::CAUSE_CELL))?;
+    context.primary = Some(Cell::prepaid(payer));
+    context.task_record = Some(RootRecord(payer));
     Ok(())
 }
 

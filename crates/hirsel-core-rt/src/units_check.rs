@@ -438,7 +438,7 @@ pub(crate) mod seam;
 
 /// A unit record read without a scheduling point, for the checker's own
 /// trace and dumps (which run while the scheduler lock is held).
-fn unit_raw(id: u32) -> Option<&'static super::Unit> {
+fn unit_raw(id: u32) -> Option<super::UnitPin> {
     pool().units.raw(id)
 }
 fn unit_name(addr: usize) -> String {
@@ -447,7 +447,7 @@ fn unit_name(addr: usize) -> String {
     }
     for id in 0..16u32 {
         if let Some(u) = unit_raw(id)
-            && u as *const _ as usize == addr
+            && std::ptr::from_ref(&*u).addr() == addr
         {
             return format!("unit {id}");
         }
@@ -483,7 +483,7 @@ fn pool_state() -> String {
             rel(p.slots[ix].last_poll.raw()),
             p.slots[ix]
                 .timers
-                .peek(|head| super::timers::snapshot(*head, rel))
+                .peek(|entries| super::timers::snapshot(entries, rel))
         );
     }
     let _ = writeln!(
@@ -494,15 +494,8 @@ fn pool_state() -> String {
     );
     for id in 0..16u32 {
         if let Some(u) = unit_raw(id) {
-            let state = ["PARKED", "QUEUED", "RUNNING", "NOTIFIED", "DONE"]
-                .get(u.state.raw() as u32 as usize)
-                .copied()
-                .unwrap_or("?");
-            let _ = writeln!(
-                s,
-                "  unit {id}: {state}, arrivals pending {}",
-                u.xpending.raw()
-            );
+            let (state, pending) = u.checked_status();
+            let _ = writeln!(s, "  unit {id}: {state}, arrivals pending {pending}");
         }
     }
     s
@@ -1185,9 +1178,11 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     for id in 0..case.units {
         let u = unit_raw(id).unwrap();
         n(addr(&u.state), format!("unit {id} state"));
-        n(addr(&u.status), format!("unit {id} exit status"));
-        n(addr(&u.xpending), format!("unit {id} xpending"));
-        n(addr(&u.xready), format!("unit {id} arrivals"));
+        n(addr(&u.extensions().pending), format!("unit {id} xpending"));
+        n(
+            addr(&u.extensions().arrivals),
+            format!("unit {id} arrivals"),
+        );
         n(addr(&u.inside), format!("unit {id} inside"));
     }
     for (i, f) in FLAG.iter().enumerate() {

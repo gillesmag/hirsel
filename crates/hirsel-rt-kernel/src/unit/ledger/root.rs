@@ -20,7 +20,7 @@ impl UnitCtx {
         #[cfg(feature = "unit-check")]
         u.books
             .push((label.into(), Book::Root(unsafe { f.payer() })));
-        u.funding = Some(f);
+        u.retention().funding = Some(f);
         u
     }
 }

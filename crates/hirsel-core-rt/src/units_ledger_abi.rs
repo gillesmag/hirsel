@@ -72,7 +72,7 @@ fn put_value(slot: *mut ValueSlot, v: Value) {
     unsafe { (*slot).write(v) };
 }
 
-fn took_code(u: &UnitCtx, t: &Took, ident: *mut usize) -> u32 {
+fn took_code(id: usize, t: &Took, ident: *mut usize) -> u32 {
     let code = match *t {
         Took::Credits => TOOK_CREDITS,
         Took::LastRelease => TOOK_LAST_RELEASE,
@@ -88,7 +88,7 @@ fn took_code(u: &UnitCtx, t: &Took, ident: *mut usize) -> u32 {
     };
     if !ident.is_null() {
         // SAFETY: a non-null ident out-pointer is writable.
-        unsafe { ident.write(u.took_ident) };
+        unsafe { ident.write(id) };
     }
     code
 }
@@ -118,7 +118,7 @@ pub(crate) unsafe extern "C" fn hirsel_unit_take(u: *mut UnitCtx, ident: *mut us
     // SAFETY: by the contract.
     let u = unsafe { &mut *u };
     match u.take() {
-        Some((t, _arrival)) => took_code(u, &t, ident),
+        Some((t, id, _arrival)) => took_code(id, &t, ident),
         None => TOOK_NONE,
     }
 }
@@ -129,8 +129,8 @@ pub(crate) unsafe extern "C" fn hirsel_unit_take(u: *mut UnitCtx, ident: *mut us
 pub(crate) unsafe extern "C" fn hirsel_unit_wait(u: *mut UnitCtx, ident: *mut usize) -> u32 {
     // SAFETY: by the contract.
     let u = unsafe { &mut *u };
-    let (t, _arrival) = u.wait();
-    took_code(u, &t, ident)
+    let (t, id, _arrival) = u.wait();
+    took_code(id, &t, ident)
 }
 
 // -- values ---------------------------------------------------------------------
