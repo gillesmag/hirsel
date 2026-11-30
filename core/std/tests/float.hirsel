@@ -437,7 +437,11 @@ fn shown_extremes() -> bool {
     string.byte_len(tiny) == 326 && string.ends_with(tiny, "05") && string.starts_with(tiny,
         "0.000") && string.byte_len(big) == 309 && string.starts_with(big, "179769313486231570") &&
         string.ends_with(big, "000") && string.byte_len(normal) == 326 && string.ends_with(normal,
-        "22250738585072014")
+        "22250738585072014") && shown_json(float.from_bits64(1)) == "5e-324" && shown_json(
+        float.from_bits64(2)) == "1e-323" && shown_json(float.from_bits64(0x0010000000000000)) ==
+        "2.2250738585072014e-308" && shown_json(float.from_bits64(0x7FEFFFFFFFFFFFFF)) ==
+        "1.7976931348623157e+308" && shown_json(float.from_bits64(0x44b52d02c7e14af6)) == "1e+23" &&
+        shown_json(float.from_bits64(0x44b52d02c7e14af7)) == "1.0000000000000001e+23"
 }
 
 // expect: run shortest_pairs() = true

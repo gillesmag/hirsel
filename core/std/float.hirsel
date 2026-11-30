@@ -850,7 +850,9 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
     if layout.fractional {
         string.push(mut s, decimal_point(layout.whole))
     }
-    push_zeros(mut s, layout.zeros)
+    write_zeros(mut s, layout.zeros, scoped fn(mut out: String, text: String) {
+        string.push(mut out, text)
+    })
     if layout.fractional {
         string.push_u64(mut s, layout.fraction)
     } else if json && !layout.scientific {
@@ -925,9 +927,9 @@ fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout {
         } else {
             int.narrow(width - point)
         }
-        let scale = POW10_U64[places]
-        whole = c / scale
-        fraction = c % scale
+        let (scale, reciprocal) = DECIMAL[places]
+        whole = decimal_quotient(c, scale, reciprocal)
+        fraction = c - int.wrapping_mul(whole, scale)
     }
     let zeros: u64 = if places != 0 {
         places - decimal_len(fraction)
@@ -964,24 +966,12 @@ fn decimal_len(v: u64) -> u64 {
     // For bit widths 1 through 64 this is floor(bits * log10(2)).
     // Values of one bit width span at most one decimal boundary.
     let digits = (bits * 1233) >> 12
-    if value < POW10_U64[digits] {
+    let (boundary, _) = DECIMAL[digits]
+    if value < boundary {
         digits
     } else {
         digits + 1
     }
-}
-
-fn push_zeros(mut s: String, n: u64) {
-    let zeros = "00000000000000000000000000000000"
-    let mut left = n
-    while left > 32 {
-        string.push(mut s, zeros)
-        left -= 32
-    }
-    if left == 0 {
-        return
-    }
-    string.push(mut s, string.slice(zeros, 0, left))
 }
 
 fn write_zeros[T](mut s: T, n: u64, text: scoped fn(mut T, String)) {
@@ -1468,19 +1458,6 @@ fn integer_powers5() -> Inline[u64, 28] {
     powers
 }
 
-// 10^k for k in 0..=19, the powers below 2^64.
-const POW10_U64: Inline[u64, 20] = integer_powers10()
-
-fn integer_powers10() -> Inline[u64, 20] {
-    let mut powers: Inline[u64, 20] =[1; 20]
-    let mut value: u64 = 1
-    for i in 1u64 .. 20 {
-        value *= 10
-        powers[i] = value
-    }
-    powers
-}
-
 // Binary64 interval scaling and digit removal adapted from Ryū d2s.rs and
 // d2s_intrinsics.rs. Copyright 2018 Ulf Adams, Apache-2.0. See third-party/NOTICES.md.
 fn ryu64(fraction: u64, biased: i64) -> (u64, i64) {
@@ -1552,66 +1529,93 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) {
         }
         q + e
     }
-    // Keep removing digits while the interval still contains a candidate.
-    let mut removed: i64 = 0
-    if !vr_exact && !vm_exact {
-        // The common case: the dropped digits only round, two at a step first.
-        let mut round_up = false
-        if vp / 100 > vm / 100 {
-            let vr100 = vr / 100
-            round_up = vr - 100 * vr100 >= 50
-            vr = vr100
-            vp = vp / 100
-            vm = vm / 100
-            removed = 2
-        }
-        while vp / 10 > vm / 10 {
-            let vr10 = vr / 10
-            round_up = vr - 10 * vr10 >= 5
-            vr = vr10
-            vp = vp / 10
-            vm = vm / 10
-            removed += 1
-        }
-        let c = if vr == vm || round_up {
-            vr + 1
-        } else {
-            vr
-        }
-        return strip(c, scale_power + removed)
-    }
-    let mut last: u64 = 0
-    while vp / 10 > vm / 10 {
-        let vm10 = vm / 10
-        let vr10 = vr / 10
-        vm_exact = vm_exact && vm - 10 * vm10 == 0
-        vr_exact = vr_exact && last == 0
-        last = vr - 10 * vr10
-        vr = vr10
-        vp = vp / 10
-        vm = vm10
-        removed += 1
-    }
-    if vm_exact {
-        while vm % 10 == 0 {
-            let vr10 = vr / 10
-            vr_exact = vr_exact && last == 0
-            last = vr - 10 * vr10
-            vr = vr10
-            vp = vp / 10
-            vm = vm / 10
-            removed += 1
-        }
-    }
-    if vr_exact && last == 5 && vr % 2 == 0 {
-        last = 4
-    }
-    let c = if (vr == vm && !vm_exact) || last >= 5 {
-        vr + 1
+    // An exact lower endpoint belongs to the interval. Move the strict bound
+    // down one so (below, vp] describes both kinds of interval.
+    let below = vm - if vm_exact {
+        1
     } else {
-        vr
+        0
     }
-    strip(c, scale_power + removed)
+    let removed = decimal_interval_places(below, vp)
+    let (scale, reciprocal) = DECIMAL[removed]
+    let center_digits = decimal_quotient(vr, scale, reciprocal)
+    let center_at_scale = int.wrapping_mul(center_digits, scale)
+    let remainder = vr - center_at_scale
+    let halfway = scale >> 1
+    let rounds_up = removed != 0 && (remainder > halfway || (remainder == halfway && (!vr_exact ||
+        center_digits & 1 != 0)))
+    let c = if center_at_scale <= below || rounds_up {
+        center_digits + 1
+    } else {
+        center_digits
+    }
+    (c, scale_power + int.truncate(removed))
+}
+
+const DECIMAL: Inline[(u64, u64), 20] = decimal_reciprocals()
+
+fn decimal_reciprocals() -> Inline[(u64, u64), 20] {
+    let mut table: Inline[(u64, u64), 20] =[(1, 0xffffffffffffffff); 20]
+    let mut scale: u64 = 1
+    for i in 1u64 .. 20 {
+        scale *= 10
+        table[i] = (scale, 0xffffffffffffffffu64 / scale)
+    }
+    table
+}
+
+// The high limb gives floor(n / scale) or one less. The product therefore
+// fits in n, and one remainder comparison corrects the rounded-down reciprocal.
+fn decimal_quotient(n: u64, scale: u64, reciprocal: u64) -> u64 {
+    let (q, _) = int.mul_wide(n, reciprocal)
+    let correction: u64 = if n - int.wrapping_mul(q, scale) >= scale {
+        1
+    } else {
+        0
+    }
+    q + correction
+}
+
+fn decimal_interval_places(below: u64, upper: u64) -> u64 {
+    // Ryū maps each binary unit to fewer than 100 decimal units.
+    // The endpoints span at most four binary units.
+    let span = upper - below
+    let width: u64 = if span < 10 {
+        1
+    } else if span < 100 {
+        2
+    } else {
+        3
+    }
+    let (scale, reciprocal) = DECIMAL[width]
+    let boundary = decimal_quotient(upper, scale, reciprocal)
+    if int.wrapping_mul(boundary, scale) > below {
+        return width + decimal_trailing_places(boundary)
+    }
+    width - 1
+}
+
+// Probe powers of ten in descending groups. When a power divides n,
+// remove it before testing the next group.
+fn decimal_trailing_places(value: u64) -> u64 {
+    let mut n = value
+    let mut places: u64 = 0
+    while n % 100000000 == 0 {
+        n /= 100000000
+        places += 8
+    }
+    if n % 10000 == 0 {
+        n /= 10000
+        places += 4
+    }
+    if n % 100 == 0 {
+        n /= 100
+        places += 2
+    }
+    if n % 10 == 0 {
+        places += 1
+    }
+    places
 }
 
 // The shift is in 118..=125. After dropping the lowest 64 bits, the
@@ -1662,18 +1666,14 @@ fn push_scaled(mut s: String, q: u64, digits: u64) {
     if digits == 0 {
         return string.push_u64(mut s, q)
     }
-    let scale = POW10_U64[digits]
+    let (scale, _) = DECIMAL[digits]
     let places = q % scale
     string.push_u64(mut s, q / scale)
     string.push(mut s, ".")
-    let mut width: u64 = 1
-    while width < digits && places >= POW10_U64[width] {
-        width += 1
-    }
     if places == 0 {
         return string.push(mut s, string.slice("0000000000000000000", 0, digits))
     }
-    string.push(mut s, string.slice("0000000000000000000", 0, digits - width))
+    string.push(mut s, string.slice("0000000000000000000", 0, digits - decimal_len(places)))
     string.push_u64(mut s, places)
 }
 
