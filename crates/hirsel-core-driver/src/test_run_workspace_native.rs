@@ -412,7 +412,7 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     crate::installation::register(&prefix, "std", &std.image, [], None).unwrap();
     let binary = prefix.join("bin/hirsel");
     std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    let harness = std::env::current_exe().unwrap();
+    let harness = hirsel_native_fixtures::process::harness();
     if std::fs::hard_link(&harness, &binary).is_err() {
         std::fs::copy(&harness, &binary).unwrap();
     }
@@ -425,29 +425,12 @@ fn package_l13_explicit_image_uses_only_the_closure() {
         "--store".into(),
         law.path("compiler-store").to_str().unwrap().into(),
     ];
-    let template = hirsel_native_fixtures::process::tape_request_command(&args, law.dir.path());
-    let output = std::process::Command::new(&binary)
-        .args(template.get_args())
-        .envs(
-            template
-                .get_envs()
-                .filter_map(|(name, value)| value.map(|value| (name, value))),
-        )
-        .env("XDG_CACHE_HOME", law.path("cache"))
-        .current_dir(law.dir.path())
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let (_, stdout) = stdout
-        .split_once(hirsel_native_fixtures::process::CHILD_MARK)
-        .unwrap();
-    let installed: serde_json::Value = serde_json::from_str(stdout).unwrap();
+    let mut command =
+        hirsel_native_fixtures::process::request_command_at(&binary, &args, law.dir.path());
+    command.env("XDG_CACHE_HOME", law.path("cache"));
+    let (status, stdout, stderr) = PackageLaw::output(command);
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    let installed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(installed["diagnostics"], result["diagnostics"]);
 }
 
