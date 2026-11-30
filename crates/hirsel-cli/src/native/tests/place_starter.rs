@@ -120,6 +120,44 @@ fn workspace_serves_edits_and_restarts() {
 }
 
 #[test]
+fn generated_place_builds_a_checked_serving_factory() {
+    let law = PackageLaw::new();
+    let driver = installed(&law);
+    let run = |args: &[&str]| {
+        checked(
+            Command::new(&driver)
+                .args(args)
+                .current_dir(law.dir.path())
+                .env("XDG_CACHE_HOME", law.path("cache")),
+        );
+    };
+    run(&["new", "app", "--place"]);
+    run(&[
+        "build",
+        "app",
+        "--locked",
+        "--backend",
+        "cranelift",
+        "--emit",
+        "module",
+        "-o",
+        "app.mod",
+    ]);
+    let bytes = fs::read(law.path("app.mod")).unwrap();
+    let image = hirsel_mod::Module::parse(&bytes).unwrap();
+    let registration = image.registration().unwrap().expect("starter registration");
+    let factory = image.serving_factory().unwrap().expect("starter factory");
+    for (descriptor, expected) in [(registration, "register"), (factory, "serve")] {
+        let selected =
+            hirsel_core_ids::module_build::ExportSelection::from_descriptor(descriptor.identity)
+                .unwrap();
+        assert_eq!(selected.definition.0.name, expected);
+        assert!(descriptor.revision.is_some());
+    }
+    assert!(image.binding_table().unwrap().unwrap().schema.is_some());
+}
+
+#[test]
 fn generated_place_serves_authenticated_rows() {
     let law = PackageLaw::new();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

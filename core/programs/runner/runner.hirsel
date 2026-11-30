@@ -1035,35 +1035,9 @@ pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, er
     Exit] waits {
     let launch = launch_env()
     let serving = scoped fn() -> Result[(), Exit] waits {
-        let full = Exit(status: 1u8)
-        let (to, from): (Sender[()], Receiver[()]) = channel.new(1u64)
-        let seed = HostStop(process: process, to: take to)
-        let mut waiting = task.spawn(tasks, bytes 4096u64, take seed, wait_for_host_stop)
-        let ended = start_server(take from)
-        task.cancel(mut waiting)
-        let _ = task.join(take waiting)
-        match take ended {
-            Ok(Stopped(_)) => Ok(()),
-            Ok(Unstarted) => Ok(()),
-            Ok(Forced(count)) => {
-                let mut line = string.from("place: forced at the drain deadline, ")
-                string.push_u64(mut line, count)
-                string.push(mut line, " sends abandoned\n")
-                let _ = stderr.write(errors, line)
-                Error(full)
-            },
-            Ok(Deposed(pair)) => {
-                let _ = stderr.write(errors, deposed_line(pair))
-                Error(full)
-            },
-            Error(Start(problem)) => {
-                let mut line = start_text(problem)
-                string.push(mut line, "\n")
-                let _ = stderr.write(errors, line)
-                Error(full)
-            },
-            Error(Usage(exit)) => Error(exit),
-        }
+        let (take waiting, take stop) = host_stop(process, tasks)
+        let ended = start_server(take stop)
+        finish_hosted(take waiting, take ended, errors)
     }
     launch_with(launch, place, clock, schema, serving)
 }

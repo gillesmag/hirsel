@@ -817,3 +817,51 @@ fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
         })
     }
 }
+
+fn host_stop(process: Process, tasks: Tasks) -> (Task[()], Receiver[()]) {
+    let (to, from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let seed = HostStop(process: process, to: take to)
+    (task.spawn(tasks, bytes 4096u64, take seed, wait_for_host_stop), take from)
+}
+
+// A named serving factory uses the same process stop, status and exit reporting as main.
+pub fn operate_process[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    let (take waiting, take stop) = host_stop(process, p.tasks)
+    let ended = operate_report(take p, take stop, result.unwrap(status_root()), None, errors)
+    let result: Result[Ended, MainError] = match take ended {
+        Ok(take value) => Ok(take value),
+        Error(take problem) => Error(Start(take problem)),
+    }
+    finish_hosted(take waiting, take result, errors)
+}
+
+fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError],
+    errors: Stderr) -> Result[(), Exit] waits {
+    let mut waiting = take task_handle
+    task.cancel(mut waiting)
+    let _ = task.join(take waiting)
+    let full = Exit(status: 1u8)
+    match take ended {
+        Ok(Stopped(_)) => Ok(()),
+        Ok(Unstarted) => Ok(()),
+        Ok(Forced(count)) => {
+            let mut line = string.from("place: forced at the drain deadline, ")
+            string.push_u64(mut line, count)
+            string.push(mut line, " sends abandoned\n")
+            let _ = stderr.write(errors, line)
+            Error(full)
+        },
+        Ok(Deposed(pair)) => {
+            let _ = stderr.write(errors, deposed_line(pair))
+            Error(full)
+        },
+        Error(Start(problem)) => {
+            let mut line = start_text(problem)
+            string.push(mut line, "\n")
+            let _ = stderr.write(errors, line)
+            Error(full)
+        },
+        Error(Usage(exit)) => Error(exit),
+    }
+}
