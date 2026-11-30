@@ -425,8 +425,10 @@ pub fn link_members(
             if let Target::Place(to, _) = target {
                 pending.push(to);
             }
-            let takes_address =
-                arch == Arch::X86_64 && relocation.rip_load && matches!(target, Target::Place(..));
+            let takes_address = match arch {
+                Arch::X86_64 => relocation.rip_load && matches!(target, Target::Place(..)),
+                Arch::Aarch64 => false,
+            };
             match (kind, band, target) {
                 (Use::Word, Band::Data, Target::Place(..) | Target::Absolute(_)) => {}
                 (Use::Distance, Band::Data, Target::Place(..)) => {}
