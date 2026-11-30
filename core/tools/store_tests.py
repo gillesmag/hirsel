@@ -23,7 +23,7 @@ from case_progress import run_case
 from std_native import ROOT, library_sources
 
 
-BYTE_LAWS = ('refused_reply',
+BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
              'model', 'snapshots', 'reads_ranges', 'call_info', 'resident', 'foreign', 'frames', 'follow', 'node_ids',
              'typed_indexes', 'schema_numbers', 'catalog_invalid', 'index_refusal', 'put_validation',
              'typed_foreign', 'drop_recreate', 'typed_resident', 'typed_model', 'close_follow', 'abort_budget',

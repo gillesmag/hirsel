@@ -8,10 +8,14 @@ type RowGroup[I: plain + shareable + send]: shareable + send {
     marks: Inline[u16, 256]
 }
 
-type Binding: shareable + send = Occupied(Arc[std.page.Page]) | Vacant(u64)
+// The first row's ordinal survives growth above a leaf. A free binding uses
+// its second word as the next number in the bank's leaf free list.
+type Binding: key {
+    first: u64,
+    stamp_or_next: u64
+}
 
-// Leaf bindings hold Arcs. Copy a smaller group when a leaf changes so the
-// private bank needs fewer page shares. Bucket growth still uses SLOT_GROUP.
+// A structural edit copies bindings in groups of 32.
 const LEAF_GROUP: u64 = 32
 
 type LeafGroup: shareable + send {
@@ -39,7 +43,7 @@ fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] {
 fn leaf_group() -> LeafGroup {
     let mut leaves: List[Binding] = list.with_capacity(LEAF_GROUP)
     for _i in 0u64 .. LEAF_GROUP {
-        list.push(mut leaves, Vacant(0))
+        list.push(mut leaves, Binding(first: 0, stamp_or_next: 0))
     }
     LeafGroup(leaves: take leaves, collections: [0; 32])
 }
@@ -69,26 +73,20 @@ fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] {
         leaf_count: 0, free_row: 0, free_leaf: 0, next_row: 1, mask: 0, introduced: 0)
 }
 
-fn block_binding[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> View[Arc[
-    std.page.Page]] in bank {
+fn binding_at[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> (u64, u64) {
     let group = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
-    bound_page(group, n)
-}
-
-fn bound_page(group: LeafGroup, n: u64) -> View[Arc[std.page.Page]] in group {
-    let Occupied(page) = view group.leaves[n % LEAF_GROUP] else {
-        fail("vacant directory binding")
-    }
-    view page
+    let leaf = group.leaves[n % LEAF_GROUP]
+    (leaf.first, leaf.stamp_or_next)
 }
 
 fn bind_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, collection: u32,
-    leaf: Arc[std.page.Page]) {
+    leaf: Arc[std.page.Page], first: u64) {
     if n / LEAF_GROUP == directory_blocks.count(bank.leaves) {
         directory_blocks.push(mut bank.leaves, leaf_group())
     }
     directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % LEAF_GROUP] = Occupied(arc.share(leaf))
+        group.leaves[n % LEAF_GROUP] = Binding(first: first, stamp_or_next: std.page.stamp(
+            std.page.image_of(leaf)))
         group.collections[n % LEAF_GROUP] = collection
     })
 }
@@ -136,9 +134,9 @@ fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Sh
     directory_blocks.raise(mut bank.leaves, leaf_height(capacity))
     bank.mask = int.next_power_of_two(capacity) - 1
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
-    walk_leaves(root, mut stack, scoped fn(leaf, collection, _route) {
+    walk_leaves(root, mut stack, scoped fn(leaf, collection, _route, first) {
         let n = bank.leaf_count
-        bind_block_leaf(mut bank, n, collection, leaf)
+        bind_block_leaf(mut bank, n, collection, leaf, first)
         bank.leaf_count += 1
         let image = std.page.image_of(leaf)
         let mut slot = std.page.count(image)
@@ -157,37 +155,29 @@ fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Sh
     Some(arc.new(take bank))
 }
 
-fn block_probe[I: plain + shareable + send](bank: BlockBank[I], collection: u32, key: Bytes,
-    hash: u64, decode: fn(I) -> u64) -> Option[(u64, u64)] {
+fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[std.page.Page],
+    collection: u32, key: Bytes, hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[
+    std.page.Page]], u64, Location)] in root {
     let bucket = block_bucket(bank, hash)
     let mark = fingerprint(hash)
-    let mut row = decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket %
-        SLOT_GROUP])
+    let mut row = first_row(bank, bucket, decode)
     while row != 0 {
         let at = row - 1
         let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
         let i = at % SLOT_GROUP
         if group.marks[i] == mark {
-            let leaf_number = decode(group.row_leaves[i]) - 1
-            let leaves = directory_blocks.get(bank.leaves, leaf_number / LEAF_GROUP)
-            if leaves.collections[leaf_number % LEAF_GROUP] == collection {
-                let leaf = bound_page(leaves, leaf_number)
+            let n = decode(group.row_leaves[i]) - 1
+            if block_collection(bank, n) == collection {
+                let (_, stamp) = binding_at(bank, n)
                 let slot: u64 = int.widen(group.slots[i])
-                if std.page.leaf_key_matches(std.page.image_of(leaf), slot, key) {
-                    return Some((leaf_number, slot))
+                if let Some(found) = check_slot(root, key, slot, stamp) {
+                    return Some(found)
                 }
             }
         }
         row = decode(group.links[i])
     }
     None
-}
-
-fn block_value[I: plain + shareable + send](bank: BlockBank[I], collection: u32, key: Bytes,
-    hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in bank {
-    let (number, slot) = block_probe(bank, collection, key, hash, decode)?
-    Some((block_binding(bank, number), slot, Location(leaf: number, path: std.page_inline.row_path(
-        0, slot))))
 }
 
 fn release_blocks[I: plain + shareable + send](take counted: Arc[BlockBank[I]]) -> u64 {
@@ -204,13 +194,10 @@ pub fn release(take bank: Bank) -> u64 {
     match take bank {
         NarrowBlocks(take b) => release_blocks(take b),
         WideBlocks(take b) => release_blocks(take b),
-        take other => {
-            let mut flat = take other
-            if exclusive(mut flat) {
-                allocated(flat)
-            } else {
-                0u64
-            }
+        EmptyBank => 0,
+        NarrowBank(take columns) => match arc.try_unwrap(take columns) {
+            Ok(take flat) => option.unwrap(bank_bytes(list.len(flat.buckets), flat.leaf_count)),
+            Error(_) => 0u64,
         },
     }
 }

@@ -9,6 +9,76 @@ fn block_collection[I: plain + shareable + send](bank: BlockBank[I], number: u64
     directory_blocks.get(bank.leaves, number / LEAF_GROUP).collections[number % LEAF_GROUP]
 }
 
+// Structural preparation borrows both trees. A split may move an untouched
+// leaf away from its recorded ordinal. Its stamp still identifies it within this open.
+fn find_stamp(root: Arc[std.page.Page], stamp: u64) -> Option[View[Arc[std.page.Page]]] in root {
+    let image = std.page.image_of(root)
+    if std.page.level(image) == 0 {
+        if std.page.stamp(image) == stamp {
+            return Some(view root)
+        }
+        return None
+    }
+    for slot in 0u64 .. std.page.count(image) {
+        if let Some(HotPage(child)) = std.page.child_slot(root, slot) {
+            if let Some(found) = find_stamp(child, stamp) {
+                return Some(found)
+            }
+        }
+    }
+    None
+}
+
+fn collection_for(root: Arc[std.page.Page], id: u32) -> Option[View[Arc[std.page.Page]]] in root {
+    let mut prefix: Bytes = list.with_capacity(4)
+    list.put_word_be(mut prefix, id)
+    let (edge, residency) = std.page.collection_residency(root, prefix)?
+    let HotPage(tree) = edge else {
+        return None
+    }
+    if residency == 0 {
+        Some(view tree)
+    } else {
+        None
+    }
+}
+
+fn block_page[I: plain + shareable + send](bank: BlockBank[I], n: u64, root: Arc[std.page.Page]) ->
+    Option[View[Arc[std.page.Page]]] in root {
+    let tree = collection_for(root, block_collection(bank, n))?
+    let (first, stamp) = binding_at(bank, n)
+    if let Some(leaf) = ranked_leaf(tree, first) {
+        if std.page.stamp(std.page.image_of(leaf)) == stamp {
+            return Some(leaf)
+        }
+    }
+    find_stamp(tree, stamp)
+}
+
+// None refuses a patch when the base still has the row and its binding has
+// gone stale. Some(None) proves the row is absent.
+fn block_probe[I: plain + shareable + send](bank: BlockBank[I], root: Arc[std.page.Page], id: u32,
+    key: Bytes, hash: u64, decode: fn(I) -> u64) -> Option[Option[u64]] {
+    let Some(tree) = collection_for(root, id) else {
+        return Some(None)
+    }
+    let Some((page, slot, _)) = walk_position(tree, key, 0, 0) else {
+        return Some(None)
+    }
+    let stamp = std.page.stamp(std.page.image_of(page))
+    let bucket = block_bucket(bank, hash)
+    let mut row = first_row(bank, bucket, decode)
+    while row != 0 {
+        let (n, s) = row_position(bank, row, decode)
+        let (_, expected) = binding_at(bank, n)
+        if slot == s && expected == stamp && block_collection(bank, n) == id {
+            return Some(Some(n))
+        }
+        row = block_next(bank, row, decode)
+    }
+    None
+}
+
 fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
     u64 {
     let at = row - 1
@@ -44,8 +114,8 @@ fn row_position[I: plain + shareable + send](bank: BlockBank[I], row: u64, decod
 
 // Split the 256 lower partners into their old and new buckets. Traversal order
 // is preserved on both sides, including collisions in the complete hash.
-fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
-    u64) -> I, decode: fn(I) -> u64) {
+fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], root: Arc[std.page.Page],
+    capacity: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[()] {
     let zero = encode(0)
     while directory_blocks.count(bank.rows) < capacity / SLOT_GROUP {
         let start = directory_blocks.count(bank.rows) * SLOT_GROUP
@@ -60,7 +130,8 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
             while row != 0 {
                 let (n, slot) = row_position(bank, row, decode)
                 let hash = {
-                    let image = std.page.image_of(block_binding(bank, n))
+                    let resolved = block_page(bank, n, root)?
+                    let image = std.page.image_of(resolved)
                     let (prefix, suffix) = std.page_inline.leaf_key_parts(image, slot)
                     key_hash(block_collection(bank, n), prefix, suffix)
                 }
@@ -78,10 +149,12 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
             set_next(mut bank, high_tail, upper, zero)
         }
     }
+    Some(())
 }
 
-fn insert_block_slot[I: plain + shareable + send](mut bank: BlockBank[I], id: u32, leaf: Arc[
-    std.page.Page], number: u64, slot: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) {
+fn insert_block_slot[I: plain + shareable + send](mut bank: BlockBank[I], root: Arc[std.page.Page],
+    id: u32, leaf: Arc[std.page.Page], number: u64, slot: u64, encode: fn(u64) -> I, decode: fn(
+    I) -> u64) -> Option[()] {
     let (prefix, suffix) = std.page_inline.leaf_key_parts(std.page.image_of(leaf), slot)
     let hash = key_hash(id, prefix, suffix)
     let bucket = block_bucket(bank, hash)
@@ -94,7 +167,8 @@ fn insert_block_slot[I: plain + shareable + send](mut bank: BlockBank[I], id: u3
             break
         }
         if other_id == id {
-            let other = std.page.image_of(block_binding(bank, n))
+            let resolved = block_page(bank, n, root)?
+            let other = std.page.image_of(resolved)
             let (p, k) = std.page_inline.leaf_key_parts(other, s)
             if std.page_inline.compare_leaf_suffixes(k, suffix, p, prefix) != Less {
                 break
@@ -113,11 +187,12 @@ fn insert_block_slot[I: plain + shareable + send](mut bank: BlockBank[I], id: u3
         next
     }
     link_block_row(mut bank, assigned, prev, bucket, number, slot, hash, encode)
+    Some(())
 }
 
-fn retire_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, encode: fn(u64) -> I,
-    decode: fn(I) -> u64) {
-    let leaf = arc.share(block_binding(bank, n))
+fn retire_leaf[I: plain + shareable + send](mut bank: BlockBank[I], root: Arc[std.page.Page],
+    n: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[()] {
+    let leaf = block_page(bank, n, root)?
     let image = std.page.image_of(leaf)
     let id = block_collection(bank, n)
     for slot in 0u64 .. std.page.count(image) {
@@ -138,12 +213,14 @@ fn retire_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, enco
     }
     let free = bank.free_leaf
     directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % LEAF_GROUP] = Vacant(free)
+        group.leaves[n % LEAF_GROUP] = Binding(first: 0, stamp_or_next: free)
     })
     bank.free_leaf = n + 1
+    Some(())
 }
 
 type NewLeaf: send {
+    first: u64,
     collection: u32,
     page: Arc[std.page.Page]
 }
@@ -152,10 +229,7 @@ fn take_leaf_number[I: plain + shareable + send](mut bank: BlockBank[I]) -> u64 
     if bank.free_leaf != 0 {
         let n = bank.free_leaf - 1
         let vacant_group = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
-        let Vacant(next) = view vacant_group.leaves[n % LEAF_GROUP] else {
-            fail("occupied free directory binding")
-        }
-        bank.free_leaf = next
+        bank.free_leaf = vacant_group.leaves[n % LEAF_GROUP].stamp_or_next
         n
     } else {
         let n = bank.leaf_count
@@ -164,13 +238,14 @@ fn take_leaf_number[I: plain + shareable + send](mut bank: BlockBank[I]) -> u64 
     }
 }
 
-fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], item: NewLeaf, encode: fn(
-    u64) -> I, decode: fn(I) -> u64) {
+fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], root: Arc[std.page.Page],
+    item: NewLeaf, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[()] {
     let number = take_leaf_number(mut bank)
-    bind_block_leaf(mut bank, number, item.collection, item.page)
+    bind_block_leaf(mut bank, number, item.collection, item.page, item.first)
     for slot in 0u64 .. std.page.count(std.page.image_of(item.page)) {
-        insert_block_slot(mut bank, item.collection, item.page, number, slot, encode, decode)
+        insert_block_slot(mut bank, root, item.collection, item.page, number, slot, encode, decode)?
     }
+    Some(())
 }
 
 // One inserted row at `slot` of the leaf's rows in key order. A split leaf
@@ -179,6 +254,8 @@ type Splice: send {
     number: u64,
     slot: u64,
     split: u64,
+    left_first: u64,
+    right_first: u64,
     collection: u32,
     leaf: Arc[std.page.Page],
     right: Option[Arc[std.page.Page]]
@@ -195,8 +272,8 @@ fn split_key(left: std.page.Image, right: std.page.Image, split: u64, at: u64) -
 // A single insert in each of two different collections is the usual indexed
 // put. It changes one leaf, or splits one leaf in two. If a neighbour changed
 // too, the leaf replacement below handles all its rows.
-fn local_splices[I: plain + shareable + send](base: BlockBank[I], rows: pages.DataRows, fresh: List[
-    NewLeaf], decode: fn(I) -> u64) -> Option[List[Splice]] {
+fn local_splices[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.page.Page],
+    rows: pages.DataRows, fresh: List[NewLeaf], decode: fn(I) -> u64) -> Option[List[Splice]] {
     let count = pages.data_row_count(rows)
     if count > 2 {
         return None
@@ -266,18 +343,20 @@ fn local_splices[I: plain + shareable + send](base: BlockBank[I], rows: pages.Da
         } else {
             size - 1
         })?
-        let (n, _) = block_probe(base, id, low, key_hash(id, low, b""), decode)?
+        let n = block_probe(base, root, id, low, key_hash(id, low, b""), decode)??
         if parts == 2 {
-            let (m, _) = block_probe(base, id, high, key_hash(id, high, b""), decode)?
+            let m = block_probe(base, root, id, high, key_hash(id, high, b""), decode)??
             if m != n {
                 return None
             }
         }
-        if std.page.count(std.page.image_of(block_binding(base, n))) + 1 != size {
+        let previous = block_page(base, n, root)?
+        if std.page.count(std.page.image_of(previous)) + 1 != size {
             return None
         }
-        list.push(mut edits, Splice(number: n, slot: slot, split: split, collection: id,
-            leaf: arc.share(left), right: if parts == 2 {
+        list.push(mut edits, Splice(number: n, slot: slot, split: split,
+            left_first: fresh[first].first, right_first: fresh[first + parts - 1].first,
+            collection: id, leaf: arc.share(left), right: if parts == 2 {
             Some(arc.share(right))
         } else {
             None
@@ -305,14 +384,15 @@ fn move_block_row[I: plain + shareable + send](mut bank: BlockBank[I], collectio
     })
 }
 
-fn splice_leaf[I: plain + shareable + send](mut bank: BlockBank[I], edit: Splice, encode: fn(u64) ->
-    I, decode: fn(I) -> u64) {
-    let old = arc.share(block_binding(bank, edit.number))
+fn splice_leaf[I: plain + shareable + send](mut bank: BlockBank[I], base_root: Arc[std.page.Page],
+    root: Arc[std.page.Page], edit: Splice, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[
+    ()] {
+    let old = block_page(bank, edit.number, base_root)?
     let image = std.page.image_of(old)
     let other = match edit.right {
         Some(right) => {
             let m = take_leaf_number(mut bank)
-            bind_block_leaf(mut bank, m, edit.collection, right)
+            bind_block_leaf(mut bank, m, edit.collection, right, edit.right_first)
             m
         },
         None => edit.number,
@@ -334,17 +414,18 @@ fn splice_leaf[I: plain + shareable + send](mut bank: BlockBank[I], edit: Splice
         }
         move_block_row(mut bank, edit.collection, image, (edit.number, end), to, encode, decode)
     }
-    bind_block_leaf(mut bank, edit.number, edit.collection, edit.leaf)
+    bind_block_leaf(mut bank, edit.number, edit.collection, edit.leaf, edit.left_first)
     if edit.slot < edit.split {
-        insert_block_slot(mut bank, edit.collection, edit.leaf, edit.number, edit.slot, encode,
-            decode)
+        insert_block_slot(mut bank, root, edit.collection, edit.leaf, edit.number, edit.slot,
+            encode, decode)?
     } else {
         let Some(right) = view edit.right else {
             fail("split splice without its right leaf")
         }
-        insert_block_slot(mut bank, edit.collection, right, other, edit.slot - edit.split, encode,
-            decode)
+        insert_block_slot(mut bank, root, edit.collection, right, other, edit.slot - edit.split,
+            encode, decode)?
     }
+    Some(())
 }
 
 fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: BlockBank[I]) -> Arc[
@@ -357,9 +438,9 @@ fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: Bl
     arc.new(take bank)
 }
 
-fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.page.Page],
-    rows: pages.DataRows, first: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[Arc[
-    BlockBank[I]]] {
+fn block_delta[I: plain + shareable + send](base: BlockBank[I], base_root: Arc[std.page.Page],
+    root: Arc[std.page.Page], rows: pages.DataRows, first: u64, encode: fn(u64) -> I, decode: fn(
+    I) -> u64) -> Option[Arc[BlockBank[I]]] {
     let mut fresh: List[NewLeaf] = list.new()
     let mut collections: Map[u32, ()] = map.new()
     let mut old: Map[u64, ()] = map.new()
@@ -385,7 +466,9 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.pa
                 }
                 // Ordinary transaction draws are newer than all published pages.
                 std.page.visit_recent_leaves(tree, first, scoped fn(leaf) {
-                    list.push(mut fresh, NewLeaf(collection: id, page: arc.share(leaf)))
+                    let low = option.unwrap(std.page.key_at(std.page.image_of(leaf), 0))
+                    list.push(mut fresh, NewLeaf(first: std.page.rank(tree, low, false),
+                        collection: id, page: arc.share(leaf)))
                 })
             }
             if ops_count <= 2 {
@@ -397,20 +480,21 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.pa
         // A zero prior establishes absence in this matching base.
         if op.prior != Some(0) {
             let key = list.slice(op.key, 4, list.len(op.key))
-            if let Some((n, _)) = block_probe(base, id, key, key_hash(id, key, b""), decode) {
+            if let Some(n) = block_probe(base, base_root, id, key, key_hash(id, key, b""),
+                decode)? {
                 map.insert(mut old, n, ())
             }
         }
     }
     let before = directory_blocks.count(base.rows) * SLOT_GROUP
     if map.len(old) == 0 {
-        if let Some(take edits) = local_splices(base, rows, fresh, decode) {
+        if let Some(take edits) = local_splices(base, base_root, rows, fresh, decode) {
             let capacity = capacity_for(int.checked_add(base.row_count, list.len(edits))?)?
             if narrow_capacity(before) == narrow_capacity(capacity) {
                 let mut bank = copy_block_bank(base)
-                grow_blocks(mut bank, capacity, encode, decode)
+                grow_blocks(mut bank, base_root, capacity, encode, decode)?
                 for edit in edits {
-                    splice_leaf(mut bank, edit, encode, decode)
+                    splice_leaf(mut bank, base_root, root, edit, encode, decode)?
                 }
                 return Some(finish_blocks(base, take bank))
             }
@@ -422,15 +506,16 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.pa
         added += std.page.count(image)
         for slot in 0u64 .. std.page.count(image) {
             let key = option.unwrap(std.page.key_at(image, slot))
-            if let Some((n, _)) = block_probe(base, item.collection, key, key_hash(item.collection,
-                key, b""), decode) {
+            if let Some(n) = block_probe(base, base_root, item.collection, key, key_hash(
+                item.collection, key, b""), decode)? {
                 map.insert(mut old, n, ())
             }
         }
     }
     let mut removed = 0u64
     for (n, _) in old {
-        removed += std.page.count(std.page.image_of(block_binding(base, n)))
+        let previous = block_page(base, n, base_root)?
+        removed += std.page.count(std.page.image_of(previous))
     }
     let count = int.checked_add(base.row_count - removed, added)?
     let capacity = capacity_for(count)?
@@ -438,22 +523,22 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.pa
         return None
     }
     let mut bank = copy_block_bank(base)
-    grow_blocks(mut bank, capacity, encode, decode)
+    grow_blocks(mut bank, base_root, capacity, encode, decode)?
     for (n, _) in old {
-        retire_leaf(mut bank, n, encode, decode)
+        retire_leaf(mut bank, base_root, n, encode, decode)?
     }
     for item in fresh {
-        add_block_leaf(mut bank, item, encode, decode)
+        add_block_leaf(mut bank, root, item, encode, decode)?
     }
     Some(finish_blocks(base, take bank))
 }
 
-pub fn patch_blocks(bank: Bank, root: Arc[std.page.Page], rows: pages.DataRows, first: u64) ->
-    Option[Bank] {
+pub fn patch_blocks(bank: Bank, base_root: Arc[std.page.Page], root: Arc[std.page.Page],
+    rows: pages.DataRows, first: u64) -> Option[Bank] {
     match bank {
-        NarrowBlocks(b) => Some(NarrowBlocks(block_delta(b, root, rows, first, narrow_index,
-            widen_index)?)),
-        WideBlocks(b) => Some(WideBlocks(block_delta(b, root, rows, first, wide_index,
+        NarrowBlocks(b) => Some(NarrowBlocks(block_delta(b, base_root, root, rows, first,
+            narrow_index, widen_index)?)),
+        WideBlocks(b) => Some(WideBlocks(block_delta(b, base_root, root, rows, first, wide_index,
             wide_index)?)),
         _ => None,
     }

@@ -815,8 +815,11 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
 }
 
 fn journal_bank_value(db: Db, rows: Table[u64, u64], key: u64) -> Result[Option[u64], Error] {
-    let bank = pages.holder_heads(db.holders)[0].bank
-    let Some((leaf, slot, _)) = head_directory.lookup(bank, rows.id, types.key_word(key)) else {
+    let head = pages.holder_heads(db.holders)[0]
+    let root = option.unwrap(std.page.collection_child(head.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?))
+    let Some((leaf, slot, _)) = head_directory.lookup(head.bank, root, rows.id, types.key_word(
+        key)) else {
         return Ok(None)
     }
     let Some(raw) = std.page.value_at(leaf, slot) else {

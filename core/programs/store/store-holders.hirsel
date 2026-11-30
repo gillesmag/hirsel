@@ -182,6 +182,8 @@ pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, take ba
     if let Some(take prepared) = take bank {
         held.heads[slot].roots.collections = take collections
         install_replacement(mut held, slot, take prepared)
+    } else if tree_stamp(held.heads[slot].roots.collections) != tree_stamp(collections) {
+        held.heads[slot].roots.collections = take collections
     }
     install_page_tree(mut held.heads[slot].roots.streams, take streams)
     install_page_tree(mut held.heads[slot].roots.catalog, take catalog)
@@ -290,12 +292,7 @@ fn install_replacement(mut held: HolderTable, slot: u64,
     held.bank_credits += head_directory.reserved(held.heads[slot].bank)
 }
 
-pub fn edit_head_bank[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut head_directory.Bank,
-    mut PageTree) -> R) -> R {
-    edit_bank_parts(mut held.heads[slot], edit)
-}
-
-fn edit_bank_parts[R](mut head: Head, edit: scoped fn(mut head_directory.Bank, mut PageTree) ->
+pub fn edit_inline_collection[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) ->
     R) -> R {
-    edit(mut head.bank, mut head.roots.collections)
+    edit(mut held.heads[slot].roots.collections)
 }

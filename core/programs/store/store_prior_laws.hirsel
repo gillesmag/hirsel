@@ -826,8 +826,89 @@ fn batch_law_3152() -> Result[(), Error] {
     Ok(())
 }
 
+// A stale slot can hide a present row and encode the wrong journal prior.
+// Check the overwrite against a root search and an independent materialization.
+fn directory_overwrite_images() -> Result[(), Error] {
+    let mut base = pages.new_page_tree(CollectionMap, 1024)
+    let mut ids = 1u64
+    failure_result_from_rep(catalog.define_store_collection(mut base, 1, 1, mut ids))?
+    let inner = types.key_word(7)
+    let key = failure_result_from_rep(catalog.logical_key(1, inner))?
+    for k in[3u64, 7u64] {
+        failure_result_from_rep(pages.put_page_row(mut base, failure_result_from_rep(
+            catalog.logical_key(1, types.key_word(k)))?, types.key_word(k), 1, mut ids))?
+    }
+    failure_result_from_rep(pages.canonical_tree(mut base))?
+    let old = pages.share_page_tree(base)
+    let bank = option.unwrap(head_directory.build(old.root))
+    let floor = ids
+    failure_result_from_rep(pages.put_page_row(mut base, failure_result_from_rep(
+        catalog.logical_key(1, types.key_word(1)))?, types.key_word(1), floor, mut ids))?
+    failure_result_from_rep(pages.canonical_tree(mut base))?
+    let first = ids
+    let prefix = failure_result_from_rep(catalog.prefix(1))?
+    let (prior, path) = {
+        let root = option.unwrap(std.page.collection_child(base.root, prefix))
+        let Some((leaf, slot, location)) = head_directory.lookup(bank, root, 1, inner) else {
+            return Error(Missing("S4 throughput: stale slot hid the shifted row"))
+        }
+        if !location.walked || std.page.value_at(leaf, slot) != std.page.lookup(root, inner) {
+            return Error(Missing("S4 throughput: stale leaf stamp did not select the root walk"))
+        }
+        (std.page.slot_prior(std.page.image_of(leaf), slot), location.path)
+    }
+    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 2), at: 10,
+        seed: 0)
+    let raw = types.key_word(99)
+    let mut ops = pages.new_data_rows()
+    pages.push_data_row(mut ops, format.DataOp(key: clone(key), value: Some(pages.stage_value(clone(
+        raw), 1024)), trim: None, prior: Some(prior)))
+    let actual_frame = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view base),
+        Some(pages.tree_stamp(base)), None, mut ops, InOrder, pages.NO_FRAME_TAIL,
+        pages.new_data_rows(), None, 1, 72, FRAME_LIMIT)))?
+    let mut oracle_ops = pages.new_data_rows()
+    pages.push_data_row(mut oracle_ops, format.DataOp(key: clone(key), value: Some(
+        pages.stage_value(clone(raw), 1024)), trim: None, prior: None))
+    let expected_frame = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view base),
+        None, None, mut oracle_ops, InOrder, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, 1,
+        72, FRAME_LIMIT)))?
+    if actual_frame != expected_frame {
+        return Error(Missing("S4 throughput: bound overwrite changed journal bytes"))
+    }
+    let mut rebuilt = pages.share_page_tree(base)
+    let mut drawn = first
+    failure_result_from_rep(txn.materialize_ordered_rows(mut rebuilt, oracle_ops, InOrder, false,
+        first, mut drawn))?
+    failure_result_from_rep(pages.canonical_tree(mut rebuilt))?
+    let mut plan = std.page.inline_plan(0)
+    let mut charge = 0u64
+    if !std.page.plan_inline_row(mut plan, base.root, prefix, inner, raw, base.inline, 0, false,
+        false, Some(path), mut charge) {
+        return Error(Missing("S4 throughput: overwrite requires an inline plan"))
+    }
+    failure_result_from_rep(pages.page_result(std.page.stamp_inline_plan(mut plan, mut ids)))?
+    failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut base, mut plan)))?
+    txn.install_inline_tree(mut base, mut plan, ops, InOrder)
+    let edited = option.unwrap(std.page.collection_child(base.root, prefix))
+    let expected = option.unwrap(std.page.collection_child(rebuilt.root, prefix))
+    if drawn != ids || !source_layout_equal(base.root, rebuilt.root) || !source_layout_equal(edited,
+        expected) || pages.get_page_row(old, key) == Some(view raw) {
+        return Error(Missing("S4 throughput: bound overwrite changed rebuild page bytes or stamps"))
+    }
+    Ok(())
+}
+
+pub fn law_directory_overwrite_images() -> bool {
+    match directory_overwrite_images() {
+        Error(Missing(take reason)) => fail(take reason),
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
 @test
 fn sorted_batch_equivalence() -> Result[(), Error] {
+    directory_overwrite_images()?
     source_layout_witness(false)?
     source_layout_witness(true)?
     source_rightmost_witness()?

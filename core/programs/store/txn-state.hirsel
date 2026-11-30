@@ -568,7 +568,7 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
         }, op.prior, None),
         None => {
             let lookup: (u32, Option[head_directory.Location]) = match tx.bank {
-                Some(bank) => match head_directory.lookup(bank, held.id, inner) {
+                Some(bank) => match head_directory.lookup(bank, held.root, held.id, inner) {
                     Some((leaf, slot, path)) => (std.page.slot_prior(std.page.image_of(leaf), slot),
                         Some(path)),
                     None => (0u32, None),
@@ -636,8 +636,12 @@ pub fn delete_refund[Event: inert + shareable + send](tx: TxState[Event], key: B
                 return Ok(Some(row_refund(tx, key, format.staged_bytes(raw))))
             }
             let id: u32 = list.word_be(key, 0)
-            let Some((leaf, slot, _)) = head_directory.lookup(bank, id, list.slice(key, 4, list.len(
-                key))) else {
+            let Some(root) = std.page.collection_child(tx_roots(tx).collections.root, list.slice(
+                key, 0, 4)) else {
+                return Ok(None)
+            }
+            let Some((leaf, slot, _)) = head_directory.lookup(bank, root, id, list.slice(key, 4,
+                list.len(key))) else {
                 return Ok(None)
             }
             let prior = std.page.slot_prior(std.page.image_of(leaf), slot)

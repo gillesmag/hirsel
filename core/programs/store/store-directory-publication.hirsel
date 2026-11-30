@@ -75,7 +75,8 @@ fn prepare_edited_bank(db: Db, slot: u64, root: Arc[std.page.Page], rows: pages.
     let head = pages.holder_heads(db.holders)[slot]
     if matching_base && !pages.draft_has_chunks(rows) {
         let candidate = disk_allocation(scoped fn() -> Result[Option[head_directory.Bank], Error] {
-            Ok(head_directory.patch_blocks(head.bank, root, rows, first))
+            Ok(head_directory.patch_blocks(head.bank, head.roots.collections.root, root, rows,
+                first))
         })?
         if let Some(take bank) = take candidate {
             let remaining = pages.directory_used(db.holders) - head_directory.reserved(head.bank)

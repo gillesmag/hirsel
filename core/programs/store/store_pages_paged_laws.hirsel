@@ -89,16 +89,16 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         let Some(bank) = head_directory.build(tree.root) else {
             return Error(Missing("head directory"))
         }
-        let Some((leaf, slot, location)) = head_directory.lookup(bank, 7, types.key_word(
-            100)) else {
+        let prefix = failure_result_from_rep(catalog.prefix(7))?
+        let collection = option.unwrap(std.page.collection_child(tree.root, prefix))
+        let Some((leaf, slot, location)) = head_directory.lookup(bank, collection, 7,
+            types.key_word(100)) else {
             return Error(Missing("directory overflow row"))
         }
         if std.page.value_at(leaf, slot) != Some(view large) || std.page.slot_prior(
             std.page.image_of(leaf), slot) != 1026 {
             return Error(Missing("directory overflow value and prior"))
         }
-        let prefix = failure_result_from_rep(catalog.prefix(7))?
-        let collection = option.unwrap(std.page.collection_child(tree.root, prefix))
         let image = std.page.image_of(collection)
         let inner = types.key_word(100)
         let Some(child) = std.page.descend(image, inner) else {
@@ -205,9 +205,11 @@ fn head_directory_collision(_collection: u32, _prefix: Bytes, _suffix: Bytes) ->
     42
 }
 
-fn check_head_directory_value(bank: head_directory.Bank, collection: u32, key: Bytes,
-    expected: Bytes, prior: u32) -> Result[(), Error] {
-    let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, collection, key, 42) else {
+fn check_head_directory_value(tree: pages.PageTree, bank: head_directory.Bank, collection: u32,
+    key: Bytes, expected: Bytes, prior: u32) -> Result[(), Error] {
+    let root = option.unwrap(std.page.collection_child(tree.root, failure_result_from_rep(
+        catalog.prefix(collection))?))
+    let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, root, collection, key, 42) else {
         return Error(Missing("colliding directory key"))
     }
     if std.page.value_at(leaf, slot) != Some(view expected) || std.page.slot_prior(
@@ -242,10 +244,13 @@ fn check_head_directory_collisions() -> Result[(), Error] {
         head_directory_collision) else {
         return Error(Missing("original directory"))
     }
-    check_head_directory_value(old_bank, 7, a, string.as_bytes("a"), 2)?
-    check_head_directory_value(old_bank, 7, b, string.as_bytes("old"), 4)?
-    check_head_directory_value(old_bank, 9, a, string.as_bytes("ccc"), 4)?
-    if let Some(_) = head_directory.lookup_hashed(old_bank, 7, string.as_bytes("prefix-c"), 42) {
+    check_head_directory_value(original, old_bank, 7, a, string.as_bytes("a"), 2)?
+    check_head_directory_value(original, old_bank, 7, b, string.as_bytes("old"), 4)?
+    check_head_directory_value(original, old_bank, 9, a, string.as_bytes("ccc"), 4)?
+    let old_bank_root = option.unwrap(std.page.collection_child(original.root,
+        failure_result_from_rep(catalog.prefix(7))?))
+    if let Some(_) = head_directory.lookup_hashed(old_bank, old_bank_root, 7, string.as_bytes(
+        "prefix-c"), 42) {
         return Error(Missing("absence through colliding directory chain"))
     }
     // The second root and its edited leaf use the same stamps as the first.
@@ -258,9 +263,9 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     let Some(new_bank) = head_directory.build_with_hash(tree.root, head_directory_collision) else {
         return Error(Missing("replacement directory"))
     }
-    check_head_directory_value(new_bank, 7, a, string.as_bytes("a"), 2)?
-    check_head_directory_value(new_bank, 7, b, string.as_bytes("newer"), 6)?
-    check_head_directory_value(old_bank, 7, b, string.as_bytes("old"), 4)?
+    check_head_directory_value(tree, new_bank, 7, a, string.as_bytes("a"), 2)?
+    check_head_directory_value(tree, new_bank, 7, b, string.as_bytes("newer"), 6)?
+    check_head_directory_value(original, old_bank, 7, b, string.as_bytes("old"), 4)?
     let remove_floor = stamps
     if !failure_result_from_rep(pages.remove_page_row(mut tree, first, remove_floor, mut stamps))? {
         return Error(Missing("removed directory key"))
@@ -269,11 +274,13 @@ fn check_head_directory_collisions() -> Result[(), Error] {
         head_directory_collision) else {
         return Error(Missing("directory after deletion"))
     }
-    if let Some(_) = head_directory.lookup_hashed(after_delete, 7, a, 42) {
+    let after_delete_root = option.unwrap(std.page.collection_child(tree.root,
+        failure_result_from_rep(catalog.prefix(7))?))
+    if let Some(_) = head_directory.lookup_hashed(after_delete, after_delete_root, 7, a, 42) {
         return Error(Missing("deleted directory key remained visible"))
     }
-    check_head_directory_value(after_delete, 7, b, string.as_bytes("newer"), 6)?
-    check_head_directory_value(after_delete, 9, a, string.as_bytes("ccc"), 4)
+    check_head_directory_value(tree, after_delete, 7, b, string.as_bytes("newer"), 6)?
+    check_head_directory_value(tree, after_delete, 9, a, string.as_bytes("ccc"), 4)
 }
 
 fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) ->

@@ -18,8 +18,7 @@ pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) 
 pub fn install_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages,
     rows: pages.DataRows) {
     match streams {
-        InlineStreams(mut plan) => install_inline_tree(mut tree, mut plan, rows, InOrder, scoped fn(
-            _leaf) {}),
+        InlineStreams(mut plan) => install_inline_tree(mut tree, mut plan, rows, InOrder),
         MaterializedStreams(root) => {
             tree.root = arc.share(root)
         },
@@ -125,7 +124,7 @@ pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePl
 }
 
 pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan,
-    rows: pages.DataRows, order: format.DataOrder, installed: scoped fn(Arc[std.page.Page])) {
+    rows: pages.DataRows, order: format.DataOrder) {
     let prefix = if pages.tree_domain(tree) == CollectionMap {
         4u64
     } else {
@@ -138,5 +137,5 @@ pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePl
             fail("store: planned inline put has a value")
         }
         visit(list.slice(row.key, prefix, list.len(row.key)), format.staged_bytes(raw))
-    }, installed)
+    })
 }

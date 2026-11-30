@@ -3842,34 +3842,19 @@ pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Erro
     Ok(())
 }
 
-/// Count touched leaves if every planned write preserves its key and slot.
-pub fn inline_binding_count(plan: InlinePlan) -> Option[u64] {
+/// Whether the plan preserves every existing row's key and slot.
+pub fn inline_preserves_slots(plan: InlinePlan) -> bool {
     for write in plan.rows {
         if !write.1 .hit {
-            return None
+            return false
         }
     }
-    if list.len(plan.rows) != 0 {
-        return Some(1u64)
-    }
-    let mut total = 0u64
     for node in plan.children {
-        total = int.checked_add(total, inline_binding_count(node)?)?
-    }
-    Some(total)
-}
-
-/// Visit installed leaf images in plan order with their first staged row number.
-pub fn visit_inline_bindings(root: Arc[Page], plan: InlinePlan, visit: scoped fn(Arc[Page], u64)) {
-    if list.len(plan.rows) != 0 {
-        visit(root, plan.rows[0u64].0)
-    }
-    for node in plan.children {
-        let Some(HotPage(kid)) = child_slot(root, node.slot) else {
-            fail("page: inline path is resident")
+        if !inline_preserves_slots(node) {
+            return false
         }
-        visit_inline_bindings(kid, node, visit)
     }
+    true
 }
 
 pub fn inline_shadow_pages(plan: InlinePlan) -> u64 {
@@ -3929,8 +3914,7 @@ pub fn reserve_inline_plan(mut root: Arc[Page], mut plan: InlinePlan) -> Result[
 
 pub type InlineRows = scoped fn(u64, scoped fn(Bytes, Bytes))
 
-pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: InlineRows,
-    installed: scoped fn(Arc[Page])) {
+pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: InlineRows) {
     if plan.stamp == 0 {
         return ()
     }
@@ -3954,8 +3938,7 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
         for i in 0u64 .. list.len(plan.children) {
             let slot = plan.children[i].slot
             match page.kids[slot] {
-                HotPage(mut kid) => apply_inline_plan(mut kid, mut plan.children[i], source,
-                    installed),
+                HotPage(mut kid) => apply_inline_plan(mut kid, mut plan.children[i], source),
                 ColdPage(_) => fail("page: inline path is resident"),
             }
             if level(page.image) == 0 {
@@ -3966,9 +3949,6 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
         }
         list.set_word_le(mut page.image.raw, 8, plan.stamp)
     }))
-    if list.len(plan.rows) != 0 {
-        installed(root)
-    }
 }
 
 /// Install a prepared tree without allocating. Reuse the Arc of each

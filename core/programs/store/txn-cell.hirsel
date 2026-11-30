@@ -122,7 +122,7 @@ fn base_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: 
         return Some(value)
     }
     if let Some(bank) = tx.bank {
-        let (leaf, slot, _) = head_directory.lookup(bank, id, b"")?
+        let (leaf, slot, _) = head_directory.lookup(bank, root, id, b"")?
         return std.page.value_at(leaf, slot)
     }
     std.page.lookup(root, b"")

@@ -117,13 +117,11 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
             return Error(Missing("rollback inline plan"))
         }
         let mut plan = take raw_plan
-        let numbers = {
-            let parent = pages.holder_heads(db.holders)[0u64]
-            inline_bindings(parent.bank, parent.roots.collections, plan.data, candidate.edits,
-                candidate.order, 1)?
-        }
         match (bound bytes 0u64 {
-            reserve_bound_leaves(mut db.holders, 0, mut plan.data, numbers)
+            pages.edit_inline_collection(mut db.holders, 0, scoped fn(mut tree: pages.PageTree) ->
+                Result[(), Capacity] {
+                txn.reserve_inline_tree(mut tree, mut plan.data)
+            })
         }) {
             Ok(Error(room)) if room.requested > room.available => (),
             _ => return Error(Missing("shared page reservation must refuse")),
@@ -134,18 +132,11 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         return Error(Missing("admit at both boundaries"))
     }
     let planned_data = match ran.inline_plan {
-        Some(plan) => std.page.inline_binding_count(plan.data),
+        Some(plan) => std.page.inline_preserves_slots(plan.data),
         None => return Error(Missing("isolated transfer was not planned inline")),
     }
-    if planned_data != Some(1u64) {
+    if !planned_data {
         return Error(Missing("transfer plan lost its same-shape leaf"))
-    }
-    let exclusive = pages.edit_head_bank(mut db.holders, 0, scoped fn(mut bank: head_directory.Bank,
-        mut _tree: pages.PageTree) -> bool {
-        head_directory.exclusive(mut bank)
-    })
-    if !exclusive {
-        return Error(Missing("unexpected extra writer-bank reference"))
     }
     pages.set_next_node(mut db.holders, high)
     let Ready(take accepted, take publication) = prepare_run_commit(mut db, 0, take ran)? else {
@@ -191,26 +182,32 @@ fn forked_inline_detach(c: Clock) -> Result[(), Error] waits {
     let source = snapshot(db)
     let (sibling, _) = fork(mut db, "shared", source)?
     let base = version(snapshot(db))
+    // Small grants refuse while reserving shadows. A 4 KiB grant funds the
+    // page copies. Dropping either draft must refund the entire reservation.
     for grant in[64u64, 512u64, 4096u64, 8192u64] {
         let DraftedCall(stage: take decided, ..) = inline_transfer(db, complete, 131072, 131072)
         let Ran(take draft) = take decided else {
             return Error(Missing("forked transfer draft"))
         }
-        let refused = bound bytes grant {
+        let refunded = bound bytes grant {
             let Error(before) = (bound bytes grant + 1 {}) else {
                 fail("detach probe exceeded its grant")
             }
-            let denied = match prepare_run_commit(mut db, 0, take draft) {
-                Ok(OverLimit(_, Allocation(room))) => room.requested > room.available,
+            let expected = match prepare_run_commit(mut db, 0, take draft) {
+                Ok(OverLimit(_, Allocation(room))) => grant < 4096 && room.requested >
+                    room.available,
+                Ok(Ready(_, _)) => grant >= 4096,
                 _ => false,
             }
             let Error(after) = (bound bytes grant + 1 {}) else {
                 fail("detach probe exceeded its returned grant")
             }
-            denied && before.available == after.available
+            expected && before.available == after.available
         }
-        if let Ok(true) = refused {} else {
-            return Error(Missing("shared detach refusal or refund"))
+        if let Ok(true) = refunded {} else {
+            let mut detail = string.from("unexpected fork preparation outcome or refund at grant ")
+            string.push_u64(mut detail, grant)
+            return Error(Missing(take detail))
         }
         if version(snapshot(db)) != base || value_at(snapshot(db), 1) != 50 || value_at(snapshot_of(
             db, sibling)?, 2) != 50 {
@@ -257,11 +254,7 @@ fn test_as_if_alone_page_edits(c: Clock) -> Result[(), Error] waits {
         let Ready(take ready, take publication) = prepare_run_commit(mut db, 0, take draft)? else {
             return Error(Missing("prepare first transfer"))
         }
-        if let RebindDirectory(ids) = ready.directory {
-            if ids.count != 1 {
-                return Error(Missing("fresh stream data leaf count"))
-            }
-        } else {
+        if let ReplaceDirectory(_) = ready.directory {
             return Error(Missing("fresh stream rebuilt the data directory"))
         }
         let _ = commit_prepared(mut db, 0, take ready, take publication)
@@ -297,6 +290,10 @@ fn test_as_if_alone_page_edits(c: Clock) -> Result[(), Error] waits {
     }
     let (Committed(_), _) = commit_prepared(mut db, 0, take accepted, take publication) else {
         return Error(Missing("publish followed transfer"))
+    }
+    let head = snapshot(db)
+    if value_at(head, 1) != 49 || value_at(head, 2) != 51 {
+        return Error(Missing("followed transfer did not install its roots in the head"))
     }
     let after = latest.read(feed)
     if value_at(prior, 1) != 50 || value_at(prior, 2) != 50 || value_at(after, 1) != 49 || value_at(

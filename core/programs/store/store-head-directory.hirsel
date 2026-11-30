@@ -7,7 +7,7 @@ type BankColumns[I: plain + shareable + send]: shareable + send {
     row_leaves: List[I],
     row_slots: List[u16],
     fingerprints: List[u16],
-    leaves: List[Option[Arc[std.page.Page]]],
+    bindings: List[(u64, u64)],
     collections: List[u32],
     routes: List[u64],
     row_count: u64,
@@ -70,7 +70,7 @@ pub fn bank_bytes(capacity: u64, leaf_capacity: u64) -> Option[u64] {
     let header = charge.counted(bytes[BankColumns[u32]])?
     let indices = int.checked_mul(charge.seq(width, capacity)?, 3)?
     let row_words = int.checked_mul(charge.seq(bytes[u16], capacity)?, 2)?
-    let leaves = charge.seq(bytes[Option[Arc[std.page.Page]]], leaf_capacity)?
+    let leaves = charge.seq(bytes[(u64, u64)], leaf_capacity)?
     let collections = charge.seq(bytes[u32], leaf_capacity)?
     let routes = charge.seq(bytes[u64], leaf_capacity)?
     let rows = int.checked_add(indices, row_words)?
@@ -164,7 +164,7 @@ fn collection_id(image: std.page.Image, slot: u64) -> u32 {
 }
 
 fn walk_leaves(root: Arc[std.page.Page], mut stack: List[WalkFrame], visit: scoped fn(Arc[
-    std.page.Page], u32, u64) -> Option[()]) -> Option[()] {
+    std.page.Page], u32, u64, u64) -> Option[()]) -> Option[()] {
     push_frame(mut stack, arc.share(root))
     while let Some(take map_leaf) = next_leaf(mut stack, 0) {
         let image = std.page.image_of(map_leaf)
@@ -177,10 +177,13 @@ fn walk_leaves(root: Arc[std.page.Page], mut stack: List[WalkFrame], visit: scop
                 let collection = option.unwrap(std.page.child(map_leaf, slot))
                 let id = collection_id(image, slot)
                 let depth = list.len(stack)
+                let (total, _) = std.page.totals(collection)
+                let mut first = total
                 push_frame(mut stack, take collection)
                 while let Some(take leaf) = next_leaf(mut stack, depth) {
                     if std.page.count(std.page.image_of(leaf)) != 0 {
-                        visit(leaf, id, leaf_route(stack, depth))?
+                        first -= std.page.count(std.page.image_of(leaf))
+                        visit(leaf, id, leaf_route(stack, depth), first)?
                     }
                 }
             }
@@ -190,10 +193,10 @@ fn walk_leaves(root: Arc[std.page.Page], mut stack: List[WalkFrame], visit: scop
 }
 
 fn insert_leaf[I: plain + shareable + send](mut bank: BankColumns[I], leaf: Arc[std.page.Page],
-    collection: u32, route: u64, hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) -> I) ->
-    Option[()] {
+    collection: u32, route: u64, first: u64, hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(
+    u64) -> I) -> Option[()] {
     let leaf_number = int.checked_add(bank.leaf_count, 1)?
-    list.push(mut bank.leaves, Some(arc.share(leaf)))
+    list.push(mut bank.bindings, (first, std.page.stamp(std.page.image_of(leaf))))
     list.push(mut bank.collections, collection)
     list.push(mut bank.routes, route)
     bank.leaf_count = leaf_number
@@ -221,14 +224,14 @@ fn build_columns[I: plain + shareable + send](root: Arc[std.page.Page], mut stac
     let mut bank: BankColumns[I] = BankColumns(buckets: list.with_capacity(capacity),
         links: list.with_capacity(capacity), row_leaves: list.with_capacity(capacity),
         row_slots: list.with_capacity(capacity), fingerprints: list.with_capacity(capacity),
-        leaves: list.with_capacity(leaf_capacity), collections: list.with_capacity(leaf_capacity),
+        bindings: list.with_capacity(leaf_capacity), collections: list.with_capacity(leaf_capacity),
         routes: list.with_capacity(leaf_capacity), row_count: 0, leaf_count: 0, free_row: 0,
         bucket_mask: int.next_power_of_two(capacity) - 1)
     let zero = encode(0)
     list.fill(mut bank.buckets, capacity, zero)
     // Prepending a reverse ordered walk leaves each chain in full-key order.
-    walk_leaves(root, mut stack, scoped fn(leaf, collection, route) {
-        insert_leaf(mut bank, leaf, collection, route, hash_key, encode)
+    walk_leaves(root, mut stack, scoped fn(leaf, collection, route, first) {
+        insert_leaf(mut bank, leaf, collection, route, first, hash_key, encode)
     })?
     if bank.row_count < capacity {
         bank.free_row = int.checked_add(bank.row_count, 1)?
@@ -274,7 +277,7 @@ pub fn measure(root: Arc[std.page.Page]) -> Option[Shape] {
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     let mut rows = 0u64
     let mut leaves = 0u64
-    walk_leaves(root, mut stack, scoped fn(leaf, _collection, _route) {
+    walk_leaves(root, mut stack, scoped fn(leaf, _collection, _route, _first) {
         rows = int.checked_add(rows, std.page.count(std.page.image_of(leaf)))?
         leaves = int.checked_add(leaves, 1)?
         Some(())
@@ -304,116 +307,119 @@ fn build_measured(root: Arc[std.page.Page], shape: Shape, hash_key: fn(u32, Byte
     Some(NarrowBank(build_columns(root, mut stack, capacity, leaves, hash_key, narrow_index)?))
 }
 
-fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes, hash: u64,
-    decode: fn(I) -> u64) -> Option[(u64, u64)] {
-    let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
-    let mark = fingerprint(hash)
-    let mut row = decode(bank.buckets[bucket])
-    while row != 0 {
-        let index = row - 1
-        if bank.fingerprints[index] == mark {
-            let leaf_number = decode(bank.row_leaves[index])
-            let leaf_index = leaf_number - 1
-            if bank.collections[leaf_index] == collection {
-                let Some(leaf) = view bank.leaves[leaf_index] else {
-                    fail("head directory row names a vacant leaf")
-                }
-                let slot: u64 = int.widen(bank.row_slots[index])
-                if std.page.leaf_key_matches(std.page.image_of(leaf), slot, key) {
-                    return Some((leaf_index, slot))
-                }
-            }
+// Resolve an ordinal through the resident subtree counts. A structural edit
+// may have shifted it within its leaf. The caller checks the leaf stamp.
+fn ranked_leaf(root: Arc[std.page.Page], first: u64) -> Option[View[Arc[std.page.Page]]] in root {
+    let image = std.page.image_of(root)
+    if std.page.level(image) == 0 {
+        if first < std.page.count(image) {
+            return Some(view root)
         }
-        row = decode(bank.links[index])
+        return None
+    }
+    let mut rank = first
+    for slot in 0u64 .. std.page.count(image) {
+        let Some(HotPage(child)) = std.page.child_slot(root, slot) else {
+            return None
+        }
+        let (rows, _) = std.page.totals(child)
+        if rank < rows {
+            return ranked_leaf(child, rank)
+        }
+        rank -= rows
     }
     None
 }
 
 pub type Location: key {
-    leaf: u64,
-    path: std.page_inline.RowPath
+    path: std.page_inline.RowPath,
+    walked: bool
 }
 
-fn probe_value[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes,
-    hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in bank {
-    let (number, slot) = probe(bank, collection, key, hash, decode)?
-    let Some(leaf) = view bank.leaves[number] else {
-        fail("head directory vacant leaf")
+// Resolve the key and capture its collection-relative route in the same descent.
+// The transaction's step grant covers this work whether the cached stamp is
+// current or stale. A stale slot cannot change the path passed to the planner.
+fn walk_position(root: Arc[std.page.Page], key: Bytes, route: u64, depth: u64) -> Option[(View[Arc[
+    std.page.Page]], u64, u64)] in root {
+    let image = std.page.image_of(root)
+    if let Some(child) = std.page.descend(image, key) {
+        let Some(HotPage(next)) = std.page.child_slot(root, child) else {
+            return None
+        }
+        let below = if depth < 3 {
+            route | ((child + 1) << (16 * depth))
+        } else {
+            0u64
+        }
+        return walk_position(next, key, below, depth + 1)
     }
-    Some((leaf, slot, Location(leaf: number, path: std.page_inline.row_path(bank.routes[number],
-        slot))))
-}
-
-pub fn binding_number(bank: Bank, collection: u32, key: Bytes) -> Option[u64] {
-    let hash = key_hash(collection, key, list.slice(key, 0, 0))
-    let found: Option[(u64, u64)] = match bank {
-        EmptyBank => None,
-        NarrowBank(columns) => probe(columns, collection, key, hash, widen_index),
-        NarrowBlocks(b) => block_probe(b, collection, key, hash, widen_index),
-        WideBlocks(b) => block_probe(b, collection, key, hash, wide_index),
-    }
-    let (number, _) = found?
-    Some(number)
-}
-
-pub fn exclusive(mut bank: Bank) -> bool {
-    match bank {
-        EmptyBank => true,
-        NarrowBank(mut columns) => arc.with_unique(mut columns, scoped fn(mut _columns) {}) != None,
-        NarrowBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut _b) {}) != None,
-        WideBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut _b) {}) != None,
+    let (slot, hit) = std.page.search(image, key)
+    if hit {
+        Some((view root, slot, if depth < 4 {
+            route | (1u64 << (16 * depth))
+        } else {
+            0u64
+        }))
+    } else {
+        None
     }
 }
 
-pub fn binding_unique(mut bank: Bank, n: u64) -> bool {
-    match bank {
-        NarrowBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u32]) -> bool {
-            directory_blocks.unique(mut held.leaves, n / LEAF_GROUP)
-        }) == Some(true),
-        WideBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u64]) -> bool {
-            directory_blocks.unique(mut held.leaves, n / LEAF_GROUP)
-        }) == Some(true),
-        _ => true,
+// A cached slot in a current leaf still needs the complete key comparison:
+// fingerprints collide. A changed stamp makes the rooted search authoritative.
+fn check_slot(root: Arc[std.page.Page], key: Bytes, hint_slot: u64, stamp: u64) -> Option[(View[Arc[
+    std.page.Page]], u64, Location)] in root {
+    let (leaf, slot, route) = walk_position(root, key, 0, 0)?
+    let changed = std.page.stamp(std.page.image_of(leaf)) != stamp
+    let same_row = hint_slot == slot
+    if !same_row && !changed {
+        return None
     }
+    Some((leaf, slot, Location(path: std.page_inline.row_path(route, slot), walked: changed)))
 }
 
-fn set_block_binding[I: plain + shareable + send](mut b: Arc[BlockBank[I]], n: u64, page: Option[
-    Arc[std.page.Page]]) {
-    let _ = option.unwrap(arc.with_unique(mut b, scoped fn(mut held: BlockBank[I]) {
-        directory_blocks.edit(mut held.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-            group.leaves[n % LEAF_GROUP] = match page {
-                Some(leaf) => Occupied(arc.share(leaf)),
-                None => Vacant(0),
+fn narrow_value(bank: BankColumns[u32], root: Arc[std.page.Page], collection: u32, key: Bytes,
+    hash: u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in root {
+    let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
+    let mark = fingerprint(hash)
+    let mut row = widen_index(bank.buckets[bucket])
+    while row != 0 {
+        let index = row - 1
+        let n = widen_index(bank.row_leaves[index]) - 1
+        if bank.fingerprints[index] == mark && bank.collections[n] == collection {
+            let route = bank.routes[n]
+            let (first, stamp) = bank.bindings[n]
+            let slot: u64 = int.widen(bank.row_slots[index])
+            let expected = if route == 0 {
+                match ranked_leaf(root, first) {
+                    Some(leaf) if std.page.stamp(std.page.image_of(leaf)) == stamp => stamp,
+                    _ => 0u64,
+                }
+            } else {
+                stamp
             }
-        })
-    }))
-}
-
-pub fn set_binding(mut bank: Bank, n: u64, page: Option[Arc[std.page.Page]]) {
-    match bank {
-        EmptyBank => fail("empty directory binding"),
-        NarrowBank(mut b) => option.unwrap(arc.with_unique(mut b, scoped fn(mut held: BankColumns[
-            u32]) {
-            held.leaves[n] = clone(page)
-        })),
-        NarrowBlocks(mut b) => set_block_binding(mut b, n, page),
-        WideBlocks(mut b) => set_block_binding(mut b, n, page),
+            if let Some(found) = check_slot(root, key, slot, expected) {
+                return Some(found)
+            }
+        }
+        row = widen_index(bank.links[index])
     }
+    None
 }
 
-pub fn lookup_hashed(bank: Bank, collection: u32, key: Bytes, hash: u64) -> Option[(View[Arc[
-    std.page.Page]], u64, Location)] in bank {
+pub fn lookup_hashed(bank: Bank, root: Arc[std.page.Page], collection: u32, key: Bytes,
+    hash: u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in root {
     match bank {
         EmptyBank => None,
-        NarrowBank(columns) => probe_value(columns, collection, key, hash, widen_index),
-        NarrowBlocks(b) => block_value(b, collection, key, hash, widen_index),
-        WideBlocks(b) => block_value(b, collection, key, hash, wide_index),
+        NarrowBank(columns) => narrow_value(columns, root, collection, key, hash),
+        NarrowBlocks(b) => block_value(b, root, collection, key, hash, widen_index),
+        WideBlocks(b) => block_value(b, root, collection, key, hash, wide_index),
     }
 }
 
-pub fn lookup(bank: Bank, collection: u32, key: Bytes) -> Option[(View[Arc[std.page.Page]], u64,
-    Location)] in bank {
-    lookup_hashed(bank, collection, key, key_hash(collection, key, list.slice(key, 0, 0)))
+pub fn lookup(bank: Bank, root: Arc[std.page.Page], collection: u32, key: Bytes) -> Option[(View[
+    Arc[std.page.Page]], u64, Location)] in root {
+    lookup_hashed(bank, root, collection, key, key_hash(collection, key, b""))
 }
 
 pub fn empty() -> Bank {

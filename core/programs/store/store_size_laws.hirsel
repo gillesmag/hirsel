@@ -416,9 +416,12 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
         funded.directory_used || value_at(snapshot(db), 16384) != 16385 {
         return Error(Missing("full head credit after growth"))
     }
-    let bank = pages.holder_heads(db.holders)[0].bank
+    let head = pages.holder_heads(db.holders)[0]
+    let bank = head.bank
+    let root = option.unwrap(std.page.collection_child(head.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(1))?))
     for k in 0u64 .. 16385 {
-        let Some((leaf, slot, _)) = head_directory.lookup(bank, 1, types.key_word(k)) else {
+        let Some((leaf, slot, _)) = head_directory.lookup(bank, root, 1, types.key_word(k)) else {
             return Error(Missing("row missing from grown head directory"))
         }
         let expected = types.key_word(k + 1)
@@ -713,10 +716,13 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     }
     let mut inspected = take loaded
     for head in 0u64 .. 2 {
-        let bank = pages.holder_heads(inspected.holders)[head].bank
+        let h = pages.holder_heads(inspected.holders)[head]
+        let bank = h.bank
+        let root = option.unwrap(std.page.collection_child(h.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(1))?))
         for i in 0u64 .. 10230 {
             let key = types.key_word(2 * i)
-            let Some((leaf, slot, _)) = head_directory.lookup(bank, 1, key) else {
+            let Some((leaf, slot, _)) = head_directory.lookup(bank, root, 1, key) else {
                 return Error(Missing("unchanged even key missing"))
             }
             let expected = types.key_word(i + 1)
@@ -726,7 +732,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
         }
         for i in 0u64 .. 64 {
             let key = i * 2 + 1
-            let row = head_directory.lookup(bank, 1, types.key_word(key))
+            let row = head_directory.lookup(bank, root, 1, types.key_word(key))
             if head == 0 {
                 let Some((leaf, slot, _)) = row else {
                     return Error(Missing("inserted odd key"))
@@ -755,11 +761,14 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
         return Error(Missing("move transaction"))
     }
     for head in 0u64 .. 2 {
-        let bank = pages.holder_heads(inspected.holders)[head].bank
+        let h = pages.holder_heads(inspected.holders)[head]
+        let bank = h.bank
+        let root = option.unwrap(std.page.collection_child(h.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(1))?))
         for k in 0u64 .. 96 {
             for key in[k, k + 30000] {
                 let encoded = types.key_word(key)
-                let entry = head_directory.lookup(bank, 1, encoded)
+                let entry = head_directory.lookup(bank, root, 1, encoded)
                 let expected = if key >= 30000 && head == 0 {
                     Some(k + 100)
                 } else if key < 96 && head == 1 && k % 2 == 0 {

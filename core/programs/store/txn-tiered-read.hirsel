@@ -31,8 +31,12 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
         }
     }
     let inner = list.slice(key, 4, list.len(key))
+    let HotPage(root) = edge else {
+        fail("page: cold child requires a resolver")
+    }
     if let Some(bank) = tx.bank {
-        let Some((leaf, slot, _)) = head_directory.lookup(bank, list.word_be(key, 0), inner) else {
+        let Some((leaf, slot, _)) = head_directory.lookup(bank, root, list.word_be(key, 0),
+            inner) else {
             return Ok(None)
         }
         match std.page_inline.read_row(leaf, slot) {
@@ -48,9 +52,6 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
                 return Ok(Some(view resident))
             },
         }
-    }
-    let HotPage(root) = edge else {
-        fail("page: cold child requires a resolver")
     }
     Ok(std.page.lookup(root, inner))
 }

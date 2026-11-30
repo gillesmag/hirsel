@@ -593,8 +593,7 @@ fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, renamed:
 
 // ---- sharing obliviousness on the swarm arm (S4 throughput; AP10) -----------
 // The swarm case runs its drawn workload twice more on fault-free disks:
-// alone, and beside a nemesis that holds head Snapshots, follows heads and
-// holds a head's directory between the workload's steps. The bug this catches
+// alone, and beside a nemesis that holds head Snapshots and follows heads. The bug this catches
 // is the one `twin_scenario` names, on a store with a Tiered table, residency
 // moves and MANIFEST-rename crashes: a commit or cut whose stamp draws,
 // accounts, head versions or journal and MANIFEST bytes depend on who else
@@ -606,14 +605,14 @@ type RandomTwin {
     beside: bool,
     held: List[Arc[Snapshot]],
     feeds: List[(u32, Latest[Snapshot])],
-    banks: List[(u32, head_directory.Bank)],
+    stale_walks: u64,
     lines: List[String],
     met: u64
 }
 
 fn random_twin(seed: u64, watch: bool, beside: bool) -> RandomTwin {
     RandomTwin(g: std.rand.new(seed, 3911), watch, beside, held: list.new(), feeds: list.new(),
-        banks: list.new(), lines: list.new(), met: 0)
+        stale_walks: 0, lines: list.new(), met: 0)
 }
 
 // One seeded nemesis move before a workload step.
@@ -648,12 +647,6 @@ fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] {
                 list.push(mut twin.feeds, (id, take feed))
             },
         }
-    } else if roll == 6 {
-        if list.len(twin.banks) < 2 {
-            list.push(mut twin.banks, (id, clone(pages.holder_heads(db.holders)[slot].bank)))
-        } else {
-            let _ = list.remove(mut twin.banks, 0)
-        }
     }
     Ok(())
 }
@@ -662,7 +655,6 @@ fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] {
 fn random_twin_release(mut twin: RandomTwin) {
     list.clear(mut twin.held)
     list.clear(mut twin.feeds)
-    list.clear(mut twin.banks)
 }
 
 // Counts a commit on a head the nemesis shares at that moment.
@@ -672,11 +664,6 @@ fn random_twin_meets(mut twin: RandomTwin, db: Db, slot: u64) {
     let mut shared = false
     for s in twin.held {
         if s.branch == id && s.head == at {
-            shared = true
-        }
-    }
-    for held in twin.banks {
-        if held.0 == id {
             shared = true
         }
     }
@@ -761,6 +748,13 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             } else {
                 RANDOM_ROWS
             })
+            if twin.beside && twin_walked(pages.holder_heads(db.holders)[slot], if on_marks {
+                marks.id
+            } else {
+                rows.id
+            }, key) {
+                twin.stale_walks += 1
+            }
             let edit: Option[u8] = if op == SWARM_DELETE {
                 None
             } else {

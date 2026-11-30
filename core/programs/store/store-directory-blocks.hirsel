@@ -282,21 +282,3 @@ pub fn release_replaced[T: shareable + send](take blocks: Blocks[T], renewed: Bl
     let header = option.unwrap(charge.counted(bytes[Node[T]]))
     free_replaced_node(take owned, next, header + extra_leaf, header + children_bytes())
 }
-
-fn unique_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u64) -> bool {
-    arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> bool {
-        match held {
-            Block(_) => true,
-            Children(mut kids, _) => unique_node(mut kids[(index >> shift) & (RADIX - 1)],
-                int.saturating_sub(shift, RADIX_BITS), index),
-        }
-    }) == Some(true)
-}
-
-pub fn unique[T: shareable + send](mut blocks: Blocks[T], index: u64) -> bool {
-    if let Some(mut root) = blocks.root {
-        unique_node(mut root, root_shift(blocks.height), index)
-    } else {
-        false
-    }
-}

@@ -984,10 +984,7 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
 //     current image for a Query adapter does;
 //   - a Snapshot taken just before one commit and dropped after it, as a
 //     commit-bound event's pre-event rows are;
-//   - a second holder of a head's directory, the only way a commit finds its
-//     directory shared without a durable fork. A cut holds the Db for its
-//     whole run here, so no commit meets one in flight; this holder stands in
-//     for it.
+// The directory witness reads an edited key after its leaf has been restamped.
 // The twin fails when a seed list never reaches one of these beside an
 // in-place commit, so the comparison cannot pass by copying everything.
 const TWIN_STEPS: u64 = 96
@@ -1008,7 +1005,7 @@ const TW_IMAGE: u64 = 4
 
 const TW_EVENT: u64 = 5
 
-const TW_BANK: u64 = 6
+const TW_STALE: u64 = 6
 
 const TWIN_SEEDS: Inline[u64, 4] =[3910, 3911, 3912, 3913]
 
@@ -1020,7 +1017,7 @@ fn twin_site(k: u64) -> String {
         3 => "a commit on a followed head",
         4 => "a published head image replaced at each commit",
         5 => "a pre-event Snapshot dropped after its commit",
-        _ => "a second holder of the head directory",
+        _ => "a stale binding rejected before a root walk",
     }
 }
 
@@ -1036,7 +1033,6 @@ type TwinNemesis {
     feeds: List[(u32, Latest[Snapshot])],
     publishing: bool,
     published: Option[TwinHeld],
-    banks: List[(u32, head_directory.Bank)],
     reach: Inline[u64, 7]
 }
 
@@ -1147,7 +1143,6 @@ fn twin_release_all(mut n: TwinNemesis, db: Db, rows: Table[u64, Bytes]) -> Resu
     }
     n.publishing = false
     list.clear(mut n.feeds)
-    list.clear(mut n.banks)
     Ok(())
 }
 
@@ -1198,12 +1193,6 @@ fn twin_turn(mut n: TwinNemesis, mut db: Db, rows: Table[u64, Bytes]) -> Result[
             if let Some(take h) = replace(mut n.published, None) {
                 twin_release(db, rows, take h)?
             }
-        }
-    } else if roll == 10 {
-        if list.len(n.banks) < 2 {
-            list.push(mut n.banks, (id, clone(pages.holder_heads(db.holders)[slot].bank)))
-        } else {
-            let _ = list.remove(mut n.banks, 0)
         }
     }
     Ok(())
@@ -1309,6 +1298,23 @@ fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
     Ok(take files)
 }
 
+// Reading a cached slot after its leaf stamp changed must walk the current tree.
+fn twin_walked(head: pages.Head, id: u32, k: u64) -> bool {
+    let key = types.key_word(k)
+    let prefix = result.unwrap(catalog.prefix(id))
+    let Some((HotPage(root), 0)) = std.page.collection_residency(head.roots.collections.root,
+        prefix) else {
+        return false
+    }
+    if let Some((leaf, slot, location)) = head_directory.lookup(head.bank, root, id, key) {
+        if location.walked && std.page.value_at(leaf, slot) != std.page.lookup(root, key) {
+            fail("S4 throughput: stale binding returned a different row from the current head")
+        }
+        return location.walked
+    }
+    false
+}
+
 // One commit of 1 to 3 rows on head `slot`. Both runs first find the exact
 // step and byte grants the call needs, then commit under exactly that step
 // grant, so a charge that depended on a holder shows as a different grant or
@@ -1336,13 +1342,9 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
             before = Some(twin_hold(db, rows, arc.new(head_snapshot(db, slot)), TW_EVENT)?)
         }
     }
-    let root_alone = pages.edit_head_bank(mut db.holders, slot, scoped fn(
-        mut _bank: head_directory.Bank, mut tree: pages.PageTree) -> bool {
+    let root_alone = pages.edit_inline_collection(mut db.holders, slot, scoped fn(
+        mut tree: pages.PageTree) -> bool {
         arc.with_unique(mut tree.root, scoped fn(mut _page) {}) != None
-    })
-    let bank_alone = pages.edit_head_bank(mut db.holders, slot, scoped fn(
-        mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
-        head_directory.exclusive(mut bank)
     })
     let mut pin_holds = false
     for p in 0u64 .. 3 {
@@ -1421,7 +1423,7 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
             if pin_holds {
                 by[TW_PIN] = true
             }
-            for k in TW_SNAPSHOT .. TW_BANK {
+            for k in TW_SNAPSHOT .. TW_STALE {
                 if k != TW_FOLLOW && by[k] && !root_alone {
                     n.reach[k] += 1
                 }
@@ -1429,22 +1431,12 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
             if followed {
                 n.reach[TW_FOLLOW] += 1
             }
-            // The head's directory was shared before the commit and is its own
-            // again after it: the commit built candidate roots and replaced it.
-            let replaced = pages.edit_head_bank(mut db.holders, slot, scoped fn(
-                mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
-                head_directory.exclusive(mut bank)
-            })
-            let mut ours = false
-            for held in n.banks {
-                if held.0 == id {
-                    ours = true
+            for (k, _) in edits {
+                if twin_walked(pages.holder_heads(db.holders)[slot], rows.id, k) {
+                    n.reach[TW_STALE] += 1
                 }
             }
-            if ours && !bank_alone && replaced {
-                n.reach[TW_BANK] += 1
-            }
-            if root_alone && bank_alone && !followed {
+            if root_alone && !followed {
                 n.reach[TW_PLAIN] += 1
             }
         }
@@ -1482,8 +1474,7 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
     let mut g = std.rand.new(seed, 3910)
     let mut nemesis: Option[TwinNemesis] = if beside {
         Some(TwinNemesis(g: std.rand.new(seed, 3911), held: list.new(), feeds: list.new(),
-            publishing: false, published: None, banks: list.new(), reach: [0u64, 0u64, 0u64, 0u64,
-            0u64, 0u64, 0u64]))
+            publishing: false, published: None, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]))
     } else {
         None
     }

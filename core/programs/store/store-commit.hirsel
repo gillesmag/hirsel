@@ -17,161 +17,39 @@ fn candidate_for_admission[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
         return Ok(())
     }
     let mut plan = take inline_plan
+    draft.keep_slots = std.page.inline_preserves_slots(plan.data)
     failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.collections,
         mut plan.data)))?
     failure_result_from_rep(types.capacity(txn.reserve_stream_pages(mut roots.streams,
         mut plan.streams)))?
-    txn.install_inline_tree(mut roots.collections, mut plan.data, draft.edits, draft.order,
-        scoped fn(_leaf) {})
+    txn.install_inline_tree(mut roots.collections, mut plan.data, draft.edits, draft.order)
     txn.install_stream_pages(mut roots.streams, mut plan.streams, draft.replies)
     draft.roots = Some(take roots)
     Ok(())
 }
 
-// The two inline operation slots carry their verified bank locations. A successful
-// inline plan over those hits keeps their slots and visits the leaves in row order.
-fn carried_bindings(rows: pages.DataRows, order: format.DataOrder) -> Option[txn.BindingNumbers] {
-    let row_count = pages.data_row_count(rows)
-    if row_count > 2 {
-        return None
-    }
-    let mut numbers = txn.BindingNumbers(count: 0, first: [0u64, 0u64], more: list.new())
-    for i in 0u64 .. row_count {
-        let location = rows.paths[pager.ordered_slot(order, i)]?
-        if i == 0 || numbers.first[0] != location.leaf {
-            numbers.first[numbers.count] = location.leaf
-            numbers.count += 1
-        }
-    }
-    Some(take numbers)
-}
-
-fn binding_number_at(numbers: txn.BindingNumbers, i: u64) -> u64 {
-    if i < 2 {
-        numbers.first[i]
-    } else {
-        numbers.more[i - 2]
-    }
-}
-
-fn inline_bindings(bank: head_directory.Bank, tree: pages.PageTree, plan: std.page.InlinePlan,
-    rows: pages.DataRows, order: format.DataOrder, touched: u64) -> Result[txn.BindingNumbers,
-    Error] {
-    let trailing = int.saturating_sub(touched, 2u64)
-    failure_result_from_rep(types.capacity(bound bytes option.unwrap(charge.seq(bytes[u64],
-        trailing)) {
-        let mut numbers = txn.BindingNumbers(count: 0, first: [0u64, 0u64],
-            more: list.with_capacity(trailing))
-        std.page.visit_inline_bindings(tree.root, plan, scoped fn(_leaf, operation) {
-            let key = pager.ordered_row(rows, order, operation).key
-            let id: u32 = list.word_be(key, 0)
-            let n = option.unwrap(head_directory.binding_number(bank, id, list.slice(key, 4,
-                list.len(key))))
-            if numbers.count < 2 {
-                numbers.first[numbers.count] = n
-            } else {
-                list.push(mut numbers.more, n)
-            }
-            numbers.count += 1
-        })
-        take numbers
-    }))
-}
-
-fn release_bindings(mut bank: head_directory.Bank, numbers: txn.BindingNumbers) {
-    for i in 0u64 .. numbers.count {
-        head_directory.set_binding(mut bank, binding_number_at(numbers, i), None)
-    }
-}
-
-fn reserve_bound_leaves(mut holders: pages.HolderTable, i: u64, mut plan: std.page.InlinePlan,
-    numbers: txn.BindingNumbers) -> Result[(), Capacity] {
-    pages.edit_head_bank(mut holders, i, scoped fn(mut bank: head_directory.Bank,
-        mut tree: pages.PageTree) -> Result[(), Capacity] {
-        if numbers.count == 0 {
-            return txn.reserve_inline_tree(mut tree, mut plan)
-        }
-        release_bindings(mut bank, numbers)
-        let result = txn.reserve_inline_tree(mut tree, mut plan)
-        let mut at = 0u64
-        std.page.visit_inline_bindings(tree.root, plan, scoped fn(leaf, _operation) {
-            head_directory.set_binding(mut bank, binding_number_at(numbers, at), Some(arc.share(
-                leaf)))
-            at += 1
-        })
-        take result
-    })
-}
-
 fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], matching_base: bool) ->
     Result[(), Error] {
-    let needs_candidate = if let Some(plan) = draft.inline_plan {
-        let carried = carried_bindings(draft.edits, draft.order)
-        let touched = match carried {
-            Some(known) => Some(known.count),
-            None => std.page.inline_binding_count(plan.data),
-        }
-        let edits: Option[txn.BindingNumbers] = if let Some(n) = touched {
-            if n == 0 {
-                Some(txn.BindingNumbers(count: 0, first: [0u64, 0u64], more: list.new()))
-            } else {
-                let ready = pages.edit_head_bank(mut db.holders, i, scoped fn(
-                    mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
-                    // At most one number per occupied leaf. The bank credit already
-                    // prices a u64 route vector for every row capacity slot.
-                    head_directory.exclusive(mut bank)
-                })
-                if ready {
-                    match take carried {
-                        Some(take known) => Some(take known),
-                        None => {
-                            let head = pages.holder_heads(db.holders)[i]
-                            Some(inline_bindings(head.bank, head.roots.collections, plan.data,
-                                draft.edits, draft.order, n)?)
-                        },
-                    }
-                } else {
-                    None
-                }
-            }
-        } else {
-            None
-        }
-        if let Some(take numbers) = take edits {
-            let unique = numbers.count == 0 || pages.edit_head_bank(mut db.holders, i, scoped fn(
-                mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
-                for j in 0u64 .. numbers.count {
-                    if !head_directory.binding_unique(mut bank, binding_number_at(numbers, j)) {
-                        return false
-                    }
-                }
-                true
-            })
-            if unique {
-                draft.directory = RebindDirectory(take numbers)
-            }
-            !unique
-        } else {
-            true
-        }
-    } else {
-        false
+    // Inserts change directory slots even when the row fits in the existing leaf.
+    let insert = match draft.inline_plan {
+        Some(plan) => !std.page.inline_preserves_slots(plan.data),
+        None => false,
     }
-    if needs_candidate {
+    if insert {
         candidate_for_admission(mut db, i, mut draft)?
     }
     if let Some(roots) = draft.roots {
         // The final roots may contain same-stamp relocated bodies.
-        if pages.data_row_count(draft.edits) != 0 {
+        if (!draft.keep_slots || !matching_base) && pages.data_row_count(draft.edits) != 0 {
             draft.directory = ReplaceDirectory(prepare_edited_bank(db, i, roots.collections.root,
                 draft.edits, draft.first_stamp, matching_base)?)
         }
     }
     if let Some(mut plan) = draft.inline_plan {
-        if let RebindDirectory(numbers) = draft.directory {
-            failure_result_from_rep(types.capacity(reserve_bound_leaves(mut db.holders, i,
-                mut plan.data, numbers)))?
-        }
+        failure_result_from_rep(types.capacity(pages.edit_inline_collection(mut db.holders, i,
+            scoped fn(mut tree: pages.PageTree) -> Result[(), Capacity] {
+            txn.reserve_inline_tree(mut tree, mut plan.data)
+        })))?
         failure_result_from_rep(types.capacity(pages.edit_head_streams(mut db.holders, i, scoped fn(
             mut tree: pages.PageTree) -> Result[(), Capacity] {
             txn.reserve_stream_pages(mut tree, mut plan.streams)
@@ -266,21 +144,8 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
     let mut ready = take ran
     if let Some(take inline_plan) = replace(mut ready.inline_plan, None) {
         let mut plan = take inline_plan
-        let RebindDirectory(numbers) = view ready.directory else {
-            fail("missing inline bindings")
-        }
-        pages.edit_head_bank(mut db.holders, i, scoped fn(mut bank: head_directory.Bank,
-            mut tree: pages.PageTree) {
-            if numbers.count != 0 {
-                release_bindings(mut bank, numbers)
-                let mut at = 0u64
-                txn.install_inline_tree(mut tree, mut plan.data, ready.edits, ready.order,
-                    scoped fn(leaf) {
-                    head_directory.set_binding(mut bank, binding_number_at(numbers, at), Some(
-                        arc.share(leaf)))
-                    at += 1
-                })
-            }
+        pages.edit_inline_collection(mut db.holders, i, scoped fn(mut tree: pages.PageTree) {
+            txn.install_inline_tree(mut tree, mut plan.data, ready.edits, ready.order)
         })
         pages.edit_head_streams(mut db.holders, i, scoped fn(mut tree: pages.PageTree) {
             txn.install_stream_pages(mut tree, mut plan.streams, ready.replies)
