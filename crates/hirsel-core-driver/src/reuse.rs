@@ -476,25 +476,6 @@ pub(crate) fn environment(
     ))
 }
 
-/// Signature inputs for lowering that have no explicit source reference.
-pub(crate) fn implicit_reads(
-    index: &NameIndex,
-) -> (Vec<DefinitionId>, BTreeMap<DefinitionId, Vec<DefinitionId>>) {
-    let prelude = prelude(index)
-        .into_iter()
-        .map(|id| DefinitionId(id as u32))
-        .chain(codec_reads(index).flatten())
-        .collect();
-    let (forms, siblings) = forms(index);
-    let mut by_form = BTreeMap::<_, Vec<_>>::new();
-    for (form, row) in forms {
-        by_form
-            .entry(form)
-            .or_default()
-            .extend(siblings[row].inputs(index).flatten());
-    }
-    (prelude, by_form)
-}
 mod shape;
 use shape::ItemDigest;
 pub(crate) use shape::{FileHeaders, Shape};

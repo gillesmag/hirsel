@@ -220,57 +220,6 @@ pub(crate) fn use_after_end(b: &Body) -> Option<(Point, usize)> {
         .expect("unlimited budget never fails")
 }
 
-/// For each slot used on a path where its last `StorageLive` or `StorageDead` is a
-/// `StorageDead`, one such use, as (use point, slot); only the first when `first`.
-fn uses_after_end(b: &Body, slots: &Slots, first: bool) -> Vec<(Point, usize)> {
-    let mut found = vec![];
-    let preds = predecessors(b);
-    let insts = |bi: u32| {
-        b.blocks[bi as usize]
-            .insts
-            .get(&b.insts)
-            .unwrap_or_default()
-    };
-    for s in 0..b.slots.len() {
-        if slots.deads[s].is_empty() {
-            continue;
-        }
-        let slot = SlotId(s as u32);
-        // Walk back from each use to the nearest begin or end on every path.
-        let mut scanned: HashMap<u32, u32> = HashMap::new();
-        'uses: for &(ub, ui) in &slots.uses[s] {
-            let mut work = vec![(ub, ui)];
-            while let Some((bi, upto)) = work.pop() {
-                if scanned.get(&bi).is_some_and(|&u| u >= upto) {
-                    continue;
-                }
-                scanned.insert(bi, upto);
-                let mut open = true;
-                for inst in insts(bi)[..upto as usize].iter().rev() {
-                    match *inst {
-                        Inst::StorageLive { slot: x } if x == slot => {
-                            open = false;
-                            break;
-                        }
-                        Inst::StorageDead { slot: x } if x == slot => {
-                            found.push(((ub, ui), s));
-                            if first {
-                                return found;
-                            }
-                            break 'uses;
-                        }
-                        _ => {}
-                    }
-                }
-                if open {
-                    work.extend(preds[bi as usize].iter().copied());
-                }
-            }
-        }
-    }
-    found
-}
-
 /// Merges slots of one declared type whose needed ranges never meet. A slot is
 /// needed at a point when some path reaches the point from an access of it and
 /// goes on to another (its `StorageLive`, `StorageDead` and uses are accesses;
