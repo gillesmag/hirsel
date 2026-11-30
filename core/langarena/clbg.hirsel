@@ -1,7 +1,7 @@
 // kostya/LangArena 3c9f84d benchmarks/fannkuchredux.rs.
 fn fannkuch(n: u64) -> (i32, i32) {
-    let mut perm1: Inline[i32, 32] =[0i32; 32]
-    let mut perm: Inline[i32, 32] =[0i32; 32]
+    let mut perm1: Inline[u32, 32] =[0u32; 32]
+    let mut perm: Inline[u32, 32] =[0u32; 32]
     let mut count: Inline[i32, 32] =[0i32; 32]
     for i in 0u64 .. 32u64 {
         perm1[i] = int.narrow(i)
@@ -19,12 +19,12 @@ fn fannkuch(n: u64) -> (i32, i32) {
         let mut flips: i32 = 0
         let mut k = perm[0]
         while k != 0 {
-            let half: u64 = int.narrow((k + 1) >> 1i32)
-            for i in 0 .. half {
-                let j: u64 = int.narrow(k)
-                let x = perm[i]
-                perm[i] = perm[j - i]
-                perm[j - i] = x
+            let mut left: u64 = 0
+            let mut right: u64 = int.widen(k)
+            while left < right {
+                inline.swap(mut perm, left, right)
+                left += 1
+                right -= 1
             }
             flips += 1
             k = perm[0]
@@ -43,9 +43,7 @@ fn fannkuch(n: u64) -> (i32, i32) {
             }
             let p0 = perm1[0]
             for i in 0 .. r {
-                let x = perm1[i]
-                perm1[i] = perm1[i + 1]
-                perm1[i + 1] = x
+                inline.swap(mut perm1, i, i + 1)
             }
             perm1[r] = p0
             count[r] -= 1

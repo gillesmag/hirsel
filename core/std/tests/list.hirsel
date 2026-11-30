@@ -1195,7 +1195,10 @@ fn swap_owned_carriers() -> bool {
     list.push(mut xs, string.from("first"))
     list.push(mut xs, string.from("second"))
     list.swap(mut xs, 0, 1)
-    xs[0] == "second" && xs[1] == "first"
+    let mut a: Inline[String, 2] =[string.from("first"), string.from("second")]
+    inline.swap(mut a, 0, 1)
+    inline.swap(mut a, 1, 1)
+    xs[0] == "second" && xs[1] == "first" && a[0] == xs[0] && a[1] == xs[1]
 }
 
 // expect: run swap_zero_sized() = 2

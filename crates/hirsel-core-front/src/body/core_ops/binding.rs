@@ -300,6 +300,7 @@ operations! {
     ("list", "copy_from_slice", Lane::Value, "A", "port-fidelity-1360", false),
     ("list", "fill_slice", Lane::Value, "A", "core-perf-primitives-1606", false),
     ("list", "copy_within", Lane::Value, "A", "core-perf-primitives-1606", false),
+    ("inline", "swap", Lane::Value, "A", "std-kernels-6153", false),
     ("inline", "copy_within", Lane::Value, "A", "core-perf-primitives-1606", false),
     ("list", "prefetch", Lane::Value, "A", "ds-prefetch-2519", false),
     ("inline", "prefetch", Lane::Value, "A", "ds-prefetch-2519", false),

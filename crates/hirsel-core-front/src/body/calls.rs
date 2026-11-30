@@ -1223,10 +1223,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return;
             }
             if missing == 0
-                && path.is_core("inline.copy_from_slice")
                 && !matches!(self.t.kind(t), TyKind::Array(..))
+                && (path.is_core("inline.copy_from_slice") || path.is_core("inline.swap"))
             {
-                self.refuse("LANG-11", n, "inline.copy_from_slice requires Inline[T, N]");
+                self.refuse("LANG-11", n, "the operation requires Inline[T, N]");
                 return;
             }
             if missing != 0 {

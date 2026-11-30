@@ -1,3 +1,6 @@
+// Exchange two elements. Both indices must be in bounds before either moves.
+pub fn swap[A](mut a: A, i: u64, j: u64)
+
 // Overwrite count existing elements starting at at from the start of src.
 // A range outside either Inline array fails with Bounds before any write.
 pub fn copy_from_slice[A: plain](mut dst: A, at: u64, src: A, count: u64)

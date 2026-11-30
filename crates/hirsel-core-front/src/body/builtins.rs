@@ -66,6 +66,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("list" | "inline", "prefetch") | ("order", "compare") => (1, 2),
         ("inline", "word_le" | "word_be") => (2, 2),
         ("inline", "set_word_le" | "set_word_be") => (2, 3),
+        ("inline", "swap") => (1, 3),
         ("inline", "copy_within" | "copy_from_slice") => (1, 4),
         ("check", "xxh3_short") => (0, 1),
         ("check", "xxh3_short_inline") => (0, 2),
@@ -229,6 +230,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         if matches!(module, [m] if m == "list" || m == "inline") && name == "prefetch" {
             self.prefetch(module == ["inline"], types[0], vals[0], vals[1]?, n);
+            return Some(None);
+        }
+        if module == ["inline"] && name == "swap" {
+            self.inline_swap(types[0], vals[0], vals[1]?, vals[2]?, n)?;
             return Some(None);
         }
         if module == ["inline"] && name == "copy_within" {
