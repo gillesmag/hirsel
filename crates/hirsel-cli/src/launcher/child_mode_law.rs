@@ -1,5 +1,5 @@
 /// `child_mode_authority`, launcher half (launch.md "Child modes"): the serving child holds
-/// the listener on 3, its endpoint on 4, its report on 5 and its Front on 7; no other mode holds a
+/// the listener on 3, its endpoint on 4 and its Front on 7; no other mode holds a
 /// descriptor past 2; no child holds the control socket; a prepare child is pointed at its
 /// export directory in the group's scratch; describe and preview answer on standard output.
 #[test]
@@ -118,15 +118,14 @@ print("connected Front stream")
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
     let lines = held("serving");
-    assert_eq!(lines.len(), 8, "{lines:?}");
+    assert_eq!(lines.len(), 7, "{lines:?}");
     assert!(lines[0].starts_with("3 socket:[") && lines[1].starts_with("4 socket:["));
-    assert!(lines[2].starts_with("5 pipe:["));
-    assert!(lines[3].starts_with("7 socket:["));
-    assert_eq!(lines[4], format!("listener {address}"), "control {control}");
-    assert_eq!(lines[5], "connected Unix endpoint", "control {control}");
-    assert_eq!(lines[6], "connected Front stream");
-    assert!(lines[7].starts_with("args --hirsel-wake --hirsel-idle=250 "));
-    assert!(lines[7].ends_with("--hirsel-activation=5 app"));
+    assert!(lines[2].starts_with("7 socket:["));
+    assert_eq!(lines[3], format!("listener {address}"), "control {control}");
+    assert_eq!(lines[4], "connected Unix endpoint", "control {control}");
+    assert_eq!(lines[5], "connected Front stream");
+    assert!(lines[6].starts_with("args --hirsel-wake --hirsel-idle=250 "));
+    assert!(lines[6].ends_with("--hirsel-activation=5 app"));
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }
