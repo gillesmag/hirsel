@@ -287,6 +287,8 @@ export_file(name = "scratch.py", visibility = ["PUBLIC"])
     "bootstrap.py",
     "bootstrap_store.py",
     "bootstrap_llvm.py",
+    "build_script_inputs.py",
+    "compiler_source.py",
     "client.py",
     "llvm-cxx-headers-lock.json",
     "pins.json",

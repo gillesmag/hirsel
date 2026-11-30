@@ -105,8 +105,9 @@ The installer downloads and verifies the pinned LLVM and link inputs, then
 builds and registers the compiler, core and std images, and the base PIC runtime
 for the host target. You can use the prefix outside the checkout for
 `hirsel check`, `hirsel test` and `hirsel build`. It requires neither Buck2 nor
-Debian package tools. Use `buck2 build //:hirsel-toolchain` for the distribution
-bundle with cross-target runtimes and toolchain packages.
+Debian package tools. Use `buck2 build //:hirsel-toolchain` for the host bundle
+with toolchain packages, or `buck2 build //:hirsel-toolchain-dist` for the
+distribution bundle with cross-target runtimes.
 
 ### Compiler identity
 

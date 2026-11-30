@@ -163,11 +163,11 @@ def build(mode, output, options, work, *, fdata=None, local=False, jobs=None):
         try:
             bolt('compiler', mode, options, work, BOLT_COMPILER, '--fdata', fdata)
             shutil.copyfile(BOLT_COMPILER, work / 'bolt/hirsel.bolt')
-            (bundle,) = build_targets(mode, options, '//:hirsel-toolchain', bolt='use')
+            (bundle,) = build_targets(mode, options, '//:hirsel-toolchain-dist', bolt='use')
         finally:
             BOLT_COMPILER.unlink(missing_ok=True)
     else:
-        (bundle,) = build_targets(mode, options, '//:hirsel-toolchain')
+        (bundle,) = build_targets(mode, options, '//:hirsel-toolchain-dist')
     shutil.copytree(bundle, output, dirs_exist_ok=True)
     compute = [ROOT / 'tools/native-toolchain/build-compute-kit', 'x86_64-unknown-linux-gnu',
                ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit']

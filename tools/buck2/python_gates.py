@@ -4,6 +4,18 @@
 def python_gates(out, call, Raw):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
+    sync_test_sources = ["//tools/buck2:" + file for file in (
+        "sync.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
+        "action_sizes_from_log.py", "test_sizes_from_usage.py", "supply_chain.py", "bootstrap_store.py",
+        "bootstrap_llvm.py", "runner_gates.py", "test_inputs.py", "core_gates.py", "distribution_gates.py",
+        "python_gates.py", "apple_records.py", "build_script_inputs.py", "compiler_source.py",
+    )] + product + ["tools/native-toolchain/llvm_lock.py"]
+    out.append("\n" + call("hirsel_script_test", name="test-native-scratch-tools", script="tools/tests/buck2_sync.py",
+                            args=["AtomicScratch", "ProductionFeatures", "CargoUnits", "ExecutorConfiguration", "AppleTargetRecords"],
+                            data=sync_test_sources + ["tools/native-toolchain/apple-targets.json"], files_env=exporter))
+    out.append("\n" + call("hirsel_script_test", name="test-toolchain-std-closure", script="tools/tests/buck2_sync.py",
+                            args=["ToolchainStdClosure.test_only_the_bundle_targets_contribute_release_std"], needs_llvm=False,
+                            data=sync_test_sources + ["BUCK", "//third-party:reindeer.toml"], files_env=exporter))
     out.append("\n" + call("filegroup", name="bench-store-transfer", copy=False, srcs={
         "hirsel.hcfg": "bench/store-transfer/hirsel.hcfg",
         "main.hirsel": "bench/store-transfer/main.hirsel",
@@ -70,7 +82,7 @@ def python_gates(out, call, Raw):
                             packages=[":toolchain-package-store", ":toolchain-package-runner"]))
     out.append("\n" + call("filegroup", name="fast-perf-canary-place-toolchain", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
-        "base.tar": ":hirsel-toolchain-host-base",
+        "base.tar": ":hirsel-toolchain-base",
         "packages": ":fast-perf-canary-place-packages",
     }))
     out.append("\n" + call("filegroup", name="fast-perf-canary-sdk-sources", copy=False,

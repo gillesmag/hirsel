@@ -12,7 +12,7 @@ names the crate from any package directory, locally or on the pool, and so do
 CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 """
 
-load("@root//tools/toolchain-dist:product.bzl", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
+load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
@@ -90,8 +90,7 @@ def _cargo_env(package_name, crate, version):
 # also when a test runs it with a cleared environment. DT_RPATH, unlike
 # DT_RUNPATH, also serves libLLVM's own dependencies. Tests on the pool carry
 # both directories (toolchains//:llvm-libraries).
-HOST_TRIPLE = "x86_64-unknown-linux-gnu"
-LLVM_HOST = HOSTS[HOST_TRIPLE]
+LLVM_HOST = HOSTS[BUCK_HOST]
 LLVM_TREE = "$ORIGIN/../../../../../../tools/buck2/toolchains/llvm-files"
 LLVM_RPATH = [
     "-Clink-arg=-Wl,--disable-new-dtags",
@@ -821,30 +820,27 @@ def _std_release_impl(ctx):
     # core-packages, where `std-product --install` finds the side whole and
     # lowers none of it. The side is a function of the compiler and the target
     # alone, so every bundle of one compiler shares these actions.
-    compiler = _dist_compiler(ctx)
-    views = {}
-    for triple in RUNTIME_TARGETS:
-        archive = ctx.actions.declare_output("std-release/{}.tar".format(triple))
-        ctx.actions.run(
-            cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
-                     'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
-                     '"$1" std-product --store "$scratch/store" --target "$2" > /dev/null; ' +
-                     TAR_SH + '-C "$scratch/store" -cf "$3" ' +
-                     '$(cd "$scratch/store" && echo */release-std)', "sh",
-                     compiler, triple, archive.as_output(),
-                     hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-            # One job each: Buck runs the targets side by side.
-            env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
-            category = "std_release_prebuild",
-            identifier = triple,
-        )
-        views[triple] = [DefaultInfo(default_output = archive)]
-    return [DefaultInfo(default_outputs = [view[0].default_outputs[0] for view in views.values()], sub_targets = views)]
+    triple = ctx.attrs.triple
+    archive = ctx.actions.declare_output("std-release/{}.tar".format(triple))
+    ctx.actions.run(
+        cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
+                 'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
+                 '"$1" std-product --store "$scratch/store" --target "$2" > /dev/null; ' +
+                 TAR_SH + '-C "$scratch/store" -cf "$3" ' +
+                 '$(cd "$scratch/store" && echo */release-std)', "sh",
+                 _dist_compiler(ctx), triple, archive.as_output(),
+                 hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        category = "std_release_prebuild",
+        identifier = triple,
+    )
+    return [DefaultInfo(default_output = archive)]
 
 hirsel_std_release = rule(
     impl = _std_release_impl,
     attrs = {
         "hirsel": attrs.dep(),
+        "triple": attrs.string(),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     } | DIST_COMPILER_ATTRS,
 )
@@ -857,8 +853,8 @@ def _toolchain_base_impl(ctx):
     # itself in; a request from the installation loads nothing outside it. It
     # reads no toolchain package, so it is built beside them.
     base = ctx.actions.declare_output("base.tar")
-    runtime_targets = [HOST_TRIPLE] if ctx.attrs.host_only else RUNTIME_TARGETS.keys()
-    embed_targets = [] if ctx.attrs.host_only else EMBED_RUNTIME_TARGETS.keys()
+    runtime_targets = ctx.attrs.std_release.keys()
+    embed_targets = EMBED_RUNTIME_TARGETS.keys() if ctx.attrs.embed_runtime else []
     foreign_kit = ctx.attrs.foreign_kit[DefaultInfo].default_outputs if ctx.attrs.foreign_kit else []
     compute_kit = ctx.attrs.compute_kit[DefaultInfo].default_outputs if ctx.attrs.compute_kit else []
     script = ctx.actions.write("install.sh", [
@@ -897,7 +893,7 @@ def _toolchain_base_impl(ctx):
     for triple in embed_targets:
         runtimes.append(triple)
         runtimes.append(ctx.attrs.embed_runtime[DefaultInfo].sub_targets[runtime_target_key(triple)][DefaultInfo].default_outputs[0])
-    std_release = [ctx.attrs.std_release[DefaultInfo].sub_targets[triple][DefaultInfo].default_outputs[0] for triple in runtime_targets]
+    std_release = [dep[DefaultInfo].default_outputs[0] for dep in ctx.attrs.std_release.values()]
     ctx.actions.run(
         cmd_args("/bin/sh", script, _dist_compiler(ctx), base.as_output(),
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0], compute_kit, foreign_kit, std_release, runtimes,
@@ -914,9 +910,8 @@ hirsel_toolchain_base = rule(
         "runtimes": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
         "embed_runtime": attrs.option(attrs.dep(), default = None),
         "exec_helpers": attrs.dep(),
-        "host_only": attrs.bool(default = False),
         "foreign_kit": attrs.option(attrs.dep(), default = None),
-        "std_release": attrs.dep(),
+        "std_release": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
         "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
         "compute_kit": attrs.option(attrs.dep(), default = None),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
@@ -1208,7 +1203,7 @@ def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, em
                            visibility = ["PUBLIC"])
     if host_bundle:
         # Selecting a subtarget of the full archive set still configures every runtime.
-        _core_runtime_archives(name = name + "-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]},
+        _core_runtime_archives(name = name + "-host", archives = {BUCK_HOST: archives[BUCK_HOST]},
                                archive_name = archive_name)
     darwin = [triple for triple in platforms if triple.endswith("-apple-darwin")]
     if darwin:
@@ -1323,7 +1318,7 @@ def _hirsel_exec_helpers(archive):
         native.configured_alias(name = name, actual = ":" + archive, platform = platform)
         archives[triple] = ":" + name
     _exec_helpers(name = "hirsel-exec-helpers", archives = archives, visibility = ["PUBLIC"])
-    _exec_helpers(name = "hirsel-exec-helpers-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]})
+    _exec_helpers(name = "hirsel-exec-helpers-host", archives = {BUCK_HOST: archives[BUCK_HOST]})
 
 def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = [], included_pool = []):
     harness = harness or owner + "-unittest"
@@ -1410,7 +1405,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                labels = ["local-execution", "requires-openat2"])
     _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included + included_pool)
 
-def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, host_bundle = False, driver_companion = None):
+def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, driver_companion = None):
     gate = name
     if driver_companion:
         name += "-embed"
@@ -1434,7 +1429,7 @@ def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False,
     if ios:
         files_env["HIRSEL_IOS_RUNTIMES"] = "//:hirsel-core-rt-ios-embed-archives"
     if installed_case:
-        files_env["HIRSEL_TOOLCHAIN_BUNDLE"] = "//:hirsel-toolchain-host" if host_bundle else "//:hirsel-toolchain"
+        files_env["HIRSEL_TOOLCHAIN_BUNDLE"] = "//:hirsel-toolchain"
     _rust_test(
         name = name,
         args = selection,

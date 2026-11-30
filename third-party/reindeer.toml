@@ -54,4 +54,5 @@ load(
 
 # Tests resolve license links at their repository path on remote workers.
 export_file(name = "NOTICES.md", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "reindeer.toml", mode = "reference", visibility = ["PUBLIC"])
 """

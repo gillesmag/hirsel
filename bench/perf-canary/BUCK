@@ -272,7 +272,7 @@ BUNDLE_SOURCES = {
         "omap-bench": ":omap-image",
         "packed-sdk": ":packed-sdk",
         "place-recipe": ":place-recipe",
-        "place-toolchain": "//:hirsel-toolchain-host",
+        "place-toolchain": "//:hirsel-toolchain",
         "probes.py": "probes.py",
         "rows.json": "rows.json",
         "runner-inputs": ":runner-inputs",

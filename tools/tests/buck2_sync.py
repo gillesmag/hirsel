@@ -11,6 +11,7 @@ import unittest
 import json
 import subprocess
 import threading
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
@@ -613,6 +614,50 @@ class GeneratedParts(unittest.TestCase):
         self.edit(crate.relative_to(self.root), crate.read_text() + '\n/// ```\n/// assert!(true);\n/// ```\nfn documented() {}\n')
         self.assertEqual(self.sync('--if-stale'), ['first-party'])
         self.assertIn('doctests = True', self.library(crate.parents[1].name))
+
+
+class ToolchainStdClosure(unittest.TestCase):
+    def test_only_the_bundle_targets_contribute_release_std(self):
+        from cargo_units import calls
+        from distribution_gates import release_product
+
+        platforms = tomllib.loads((sync.ROOT / 'third-party/reindeer.toml').read_text())['platform']
+        hosts = {row['target'] for row in platforms.values() if row['execution-platform']}
+        rules = {
+            ast.literal_eval(fields['name']): (call.func.id, fields)
+            for _, call, fields in calls((sync.ROOT / 'BUCK').read_text())
+            if 'name' in fields
+        }
+
+        def release_std(*roots):
+            pending = list(roots)
+            seen = set()
+            targets = set()
+            while pending:
+                name = pending.pop()
+                if name in seen:
+                    continue
+                seen.add(name)
+                kind, fields = rules[name]
+                if kind == 'hirsel_std_release':
+                    self.assertIn('triple', fields, f'{name} must build std for a single target')
+                    targets.add(ast.literal_eval(fields['triple']))
+                for value in fields.values():
+                    for node in ast.walk(value):
+                        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                            label = node.value.removeprefix('root//').removeprefix('//')
+                            if label.startswith(':') and (dep := label[1:].split('[', 1)[0]) in rules:
+                                pending.append(dep)
+            return targets
+
+        self.assertEqual(release_std('hirsel-toolchain'), hosts)
+        for package_set in ('toolchain-packages', 'place-starter-packages'):
+            with self.subTest(package_set=package_set):
+                self.assertEqual(release_std(package_set), set())
+        runtimes = release_product(sync.generated.Reads(sync.ROOT))['runtime_targets']
+        self.assertEqual(release_std('hirsel-toolchain-dist'), {
+            triple for triple, row in runtimes.items() if 'slots' not in row
+        })
 
 
 class NativePoolRouting(unittest.TestCase):

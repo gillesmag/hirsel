@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import tomllib
 
 from cargo_units import calls
 from compiler_source import TOOLCHAIN_MANIFEST, hcfg, toolchain_packages
@@ -32,6 +33,12 @@ def toolchain_package(reads, package, packages):
 def archive_slots(reads):
     return {name: slot for name, slot in release_product(reads)["runtime_slots"].items()
             if "buck_suffix" in slot}
+
+
+def buck_host_triple(reads):
+    platforms = tomllib.loads(reads.text(reads.root / "third-party/reindeer.toml"))["platform"]
+    (host,) = (row["target"] for row in platforms.values() if row["execution-platform"])
+    return host
 
 
 def compute_kit_gate(out, call, Raw):
@@ -103,6 +110,7 @@ def runtime_product_bzl(reads, starlark, header):
     return (header + f"RUNTIME_TARGETS = {starlark(platforms, 0)}\n"
             + f"EMBED_RUNTIME_TARGETS = {starlark(embed_platforms, 0)}\n"
             + f"EXEC_HELPER_TARGETS = {starlark(exec_helper_platforms, 0)}\n"
+            + f"BUCK_HOST = {starlark(buck_host_triple(reads), 0)}\n"
             + f"HOSTS = {starlark(product['hosts'], 0)}\n"
             # Each helper the installed compiler builds, and whether hirsel embeds it.
             + f"BUILT_HELPERS = {starlark(built_helpers, 0)}\n")
@@ -203,24 +211,30 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "foreign-alloc.h", "foreign-archive.sh", "foreign-cc.sh", "foreign-env.sh",
                                 "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
                             )]))
-    out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-cli-bin-hirsel"))
+    std_release = {}
+    for triple, row in release_product(reads)["runtime_targets"].items():
+        if "slots" in row:
+            continue
+        name = f"std-release-{triple}"
+        std_release[triple] = f"//:{name}"
+        out.append("\n" + call("hirsel_std_release", name=name, triple=triple, hirsel="//:hirsel-cli-bin-hirsel"))
+    host = buck_host_triple(reads)
     compute_kit = compute_kit_gate(out, call, Raw)
-    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-dist-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
                             foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
-                            std_release="//:std-release"))
-    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-host-base", hirsel="//:hirsel-cli-bin-hirsel",
+                            std_release=std_release))
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
                             exec_helpers="//:hirsel-exec-helpers-host",
-                            host_only=True,
                             compute_kit=compute_kit,
-                            std_release="//:std-release"))
-    out.append("\n" + call("hirsel_toolchain_helpers", name="toolchain-helpers", base="//:hirsel-toolchain-host-base",
+                            std_release={host: std_release[host]}))
+    out.append("\n" + call("hirsel_toolchain_helpers", name="toolchain-helpers", base="//:hirsel-toolchain-base",
                             toolchain_packages="//:toolchain-packages",
                             platform_sources=platform_sources))
-    for name in ("hirsel-toolchain", "hirsel-toolchain-host"):
+    for name in ("hirsel-toolchain", "hirsel-toolchain-dist"):
         out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
                                 helpers="//:toolchain-helpers",
                                 retain_helper="//:store-retain",
@@ -230,7 +244,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
                             data=Raw('glob(["core/programs/store/corpus/format-20/directory/*"])'),
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="store-archive-recovery", script="tools/tests/store_archive.py", host=True,
                             data=Raw('glob(["core/programs/store/**/*.hirsel"]) + ' + repr([
                                 "core/programs/store/hirsel.hcfg",
@@ -241,17 +255,17 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                 "tools/tests/fixtures/store-recovery-release/hirsel.hcfg",
                             ])),
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="store-preview", script="tools/tests/store_preview.py", host=True,
                             data=["tools/tests/store_archive_server.py", "tools/tests/fixtures/store-archive-format20.json",
                                   "tools/tests/fixtures/store-preview-child/main.hirsel",
                                   "tools/tests/fixtures/store-preview-child/hirsel.hcfg"],
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="store-host-recovery", script="tools/tests/store_host_recovery.py", host=True,
                             data=["core/tools/operator_fixture.py", "tools/tests/fixtures/host-admission.hcfg",
                                   "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="check-installer", script="//tools/toolchain-dist:check-installer",
                             files_env={"HIRSEL_CONFIG_EXPORTER":"//:hirsel-config-export-bin-hirsel-config-export"},
                             data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
@@ -273,4 +287,4 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
                                        "HIRSEL_DISTRIBUTION_NOTICES": "//tools/toolchain-dist:notices.py",
                                        "HIRSEL_DISTRIBUTION_LLVM": "//tools/buck2/native-toolchain:llvm",
-                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
+                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-dist"}))

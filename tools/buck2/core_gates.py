@@ -34,7 +34,7 @@ def core_gates(out, call, Raw, fixture_deps):
             ])}"""),
             cmd='sh "$SRCDIR/core/tools/edit_latency/checked_arm.sh" '
                 f'{arm} "$OUT" "$SRCDIR/core" '
-                '"$(location :hirsel-toolchain-host-base)" "$(location :place-starter-packages)" '
+                '"$(location :hirsel-toolchain-base)" "$(location :place-starter-packages)" '
                 '"$(location :edit-latency)" "$(location :core-driver-runtime-pic)"',
         ))
 
@@ -52,7 +52,7 @@ def core_gates(out, call, Raw, fixture_deps):
                        for file in ("*.hirsel", "hirsel.hcfg"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-fleet-laws",
         installed_case="archive::installed_fleet_sim_matches_source",
-        host_bundle=True, selection=["--include-ignored"],
+        selection=["--include-ignored"],
         data=Raw(f'glob({fleet_paths!r}, exclude = ["core/core/tests/**", "core/std/tests/**"]) + ["crates/hirsel-check-tests/Cargo.toml"]'),
         harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-ios-archive-laws", ios=True,

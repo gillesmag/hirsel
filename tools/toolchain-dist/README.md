@@ -112,7 +112,7 @@ Release packaging writes `notices/manifest.json`, `notices/crates/`,
 directory**, including `notices/`. The GitHub release workflow archives that
 directory and publishes it with `SHA256SUMS` and `install.sh`. The installer
 puts Hirsel in `~/.hirsel` and exposes a single `hirsel` symlink on `PATH`.
-The bare Buck `hirsel-toolchain` target is a build artifact; use
+The bare Buck `hirsel-toolchain-dist` target is a build artifact; use
 `tools/toolchain-dist/build` for the redistributable output. Packaging recomputes
 the whole inventory, refuses when `NOTICES.md` differs, and refuses a bundle
 `check_bundle` does not cover.

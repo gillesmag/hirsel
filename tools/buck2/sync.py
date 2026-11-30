@@ -441,14 +441,6 @@ def first_party(meta: dict, fixture_deps) -> str:
                             compiler_flags=["-std=c11", "-ffreestanding"], preferred_linkage="static"))
     out.append("\n" + call("export_file", name="reviewed-http1-bundle", src="core/tests/decoder-corpus/http1.json", visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_core_image", name="hirsel-core-image", srcs=Raw('glob(["core/core/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"])')))
-    out.append("\n" + call("hirsel_script_test", name="test-native-scratch-tools", script="tools/tests/buck2_sync.py",
-                           args=["AtomicScratch", "ProductionFeatures", "CargoUnits", "ExecutorConfiguration", "AppleTargetRecords"],
-                           data=["//tools/buck2:sync.py", "//tools/buck2:prepare.py", "//tools/buck2:cargo_units.py", "//tools/buck2:rust_environment.py", "//tools/buck2:generated.py",
-                                 "//tools/buck2:action_sizes_from_log.py", "//tools/buck2:test_sizes_from_usage.py",
-                                 "//tools/buck2:supply_chain.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:runner_gates.py",
-                                 "//tools/buck2:test_inputs.py", "//tools/buck2:core_gates.py", "//tools/buck2:distribution_gates.py", "//tools/buck2:python_gates.py",
-                                 "//tools/toolchain-dist:product.hcfg", "//tools/buck2:apple_records.py",
-                                 "tools/native-toolchain/apple-targets.json"]))
     out.append("\n" + call("hirsel_script_test", name="test-filter", script="tools/tests/test_filter.py",
                            data=["tools/test-filter", "tools/consumers", "//tools/buck2:event_logs.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-consumers", script="tools/tests/consumers.py",
