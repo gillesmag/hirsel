@@ -3,6 +3,8 @@ use crate::{context, host_file};
 
 #[test]
 fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
+    use crate::entry::{hirsel_core_capability_handle, hirsel_core_capability_provider};
+
     let mut files = host_file::Files::default();
     let mut context = context::new(16 << 20);
     context.host_files = files.handle().into();
@@ -26,6 +28,14 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
             };
             for port in ports {
                 assert_ne!(port.value, 0);
+                // SAFETY: these are the live grants just published in this run.
+                let (provider, handle) = unsafe {
+                    (
+                        *hirsel_core_capability_provider(&context, port.value),
+                        hirsel_core_capability_handle(&context, port.value),
+                    )
+                };
+                assert!(grant_live(&provider, handle));
                 current.push((
                     port.value,
                     port.written,
@@ -37,7 +47,10 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
         let cells = Cells::for_run(registry.run_grants());
         assert_eq!(lock(&cells.0).slots.len(), 20);
         for (word, served, provider, generation) in previous.drain(..) {
-            assert!(retired(unsafe { &*registry.grant_provider(word) }));
+            // SAFETY: a retired grant word resolves to the withdrawn provider.
+            assert!(retired(unsafe {
+                &*hirsel_core_capability_provider(&context, word)
+            }));
             assert!(retired(&registry.file_provider(served)));
             assert!(!grant_live(&provider, generation));
             let mut next = empty_request(PORT_NEXT, generation, 0);

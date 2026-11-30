@@ -77,8 +77,8 @@ pub unsafe extern "C" fn hirsel_core_host_io(
             // Providers and the recorder append to this private carrier, starting at byte zero.
             request.buffer.len = 0;
         }
-        let provider = hirsel_core_capability_provider(context, handle);
-        request.handle = hirsel_core_capability_handle(context, handle);
+        let (provider, handle) = capability_provider_and_handle(context, handle);
+        request.handle = handle;
         let result = drive(context, provider, &mut request, None);
         if op == crate::provider::RANDOM && result.status == 0 {
             if result.error != IoError::OK || request.buffer.len != buffer.capacity {
@@ -109,8 +109,7 @@ pub unsafe extern "C" fn hirsel_core_stream_size(
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         let terminal = if handle & DYNAMIC_GRANT != 0 {
-            let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
-            else {
+            let Some(terminal) = host_file::resolve_grant(context, handle).terminal else {
                 return crate::provide::withdrawn(context, site);
             };
             terminal
@@ -619,8 +618,7 @@ pub unsafe extern "C" fn hirsel_core_stream_is_terminal(
     let terminal = unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         if handle & host_file::DYNAMIC_GRANT != 0 {
-            let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
-            else {
+            let Some(terminal) = host_file::resolve_grant(context, handle).terminal else {
                 return crate::provide::withdrawn(context, site);
             };
             terminal != host_file::Terminal::No

@@ -65,6 +65,42 @@ struct DynamicGrant {
     terminal: Terminal,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedGrant {
+    pub(crate) provider: *const Provider,
+    pub(crate) handle: u64,
+    pub(crate) terminal: Option<Terminal>,
+}
+
+const RETIRED_GRANT: ResolvedGrant = ResolvedGrant {
+    provider: &RETIRED.0,
+    handle: crate::provide::PORT_ROOT,
+    terminal: None,
+};
+
+type GrantLookup = unsafe fn(*const Context, u64) -> ResolvedGrant;
+static GRANT_LOOKUP: OnceLock<GrantLookup> = OnceLock::new();
+
+/// Only grant publishers install the resolver. Direct entry grants need no
+/// dependency on virtual providers or the helper's descriptor registry.
+fn install_grant_lookup() {
+    GRANT_LOOKUP.get_or_init(|| {
+        |context, handle| {
+            // SAFETY: a live context owns its file registry or its Unit's slot.
+            unsafe { (*files(context)).registry.resolve_grant(handle) }
+        }
+    });
+}
+
+/// # Safety
+/// The context is live and owns the dynamic grant's registry.
+pub(crate) unsafe fn resolve_grant(context: *const Context, handle: u64) -> ResolvedGrant {
+    GRANT_LOOKUP.get().map_or(RETIRED_GRANT, |lookup| {
+        // SAFETY: the caller supplies the live context.
+        unsafe { lookup(context, handle) }
+    })
+}
+
 // SAFETY: the provider descriptor is immutable and its state is only accessed
 // under the run's provider calling contract.
 unsafe impl Send for DynamicGrant {}
@@ -361,6 +397,7 @@ impl Registry {
 
     #[cfg(feature = "record")]
     pub(crate) fn designate_in_unit(&mut self, word: u64, provider: *const Provider, handle: u64) {
+        install_grant_lookup();
         self.unit_grants.insert(word, (provider as usize, handle));
     }
 
@@ -477,6 +514,7 @@ impl Registry {
         {
             hirsel_rt_kernel::run_stop::raise(stop);
         }
+        install_grant_lookup();
         let mut registry = self.run.designations.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => DYNAMIC_GRANT | id,
@@ -495,34 +533,28 @@ impl Registry {
         );
         id
     }
-    pub(crate) fn grant_terminal(&self, handle: u64) -> Option<Terminal> {
-        let d = self.run.designations.existing()?;
-        d.grants.get(&handle).map(|g| g.terminal)
-    }
-    pub(crate) fn grant_provider(&self, handle: u64) -> *const Provider {
+    pub(crate) fn resolve_grant(&self, handle: u64) -> ResolvedGrant {
+        let designations = self.run.designations.existing();
+        let grant = designations.as_ref().and_then(|d| d.grants.get(&handle));
         #[cfg(feature = "record")]
-        if let Some(&(provider, _)) = self.unit_grants.get(&handle) {
-            return provider as *const Provider;
+        if let Some(&(provider, handle)) = self.unit_grants.get(&handle) {
+            return ResolvedGrant {
+                provider: provider as *const Provider,
+                handle,
+                terminal: grant.map(|grant| grant.terminal),
+            };
         }
-        let d = self.run.designations.existing();
-        let Some(grant) = d.as_ref().and_then(|d| d.grants.get(&handle)) else {
-            return &RETIRED.0;
+        let Some(grant) = grant else {
+            return RETIRED_GRANT;
         };
         // A cell's grant resolves to its slot's provider, so a withdrawal can
         // forget the grant while a wait still holds the provider. Other
         // grants stay pinned until teardown.
-        crate::provide::pinned(&grant.provider).unwrap_or(&raw const grant.provider)
-    }
-    pub(crate) fn grant_handle(&self, handle: u64) -> u64 {
-        #[cfg(feature = "record")]
-        if let Some(&(_, unit)) = self.unit_grants.get(&handle) {
-            return unit;
+        ResolvedGrant {
+            provider: crate::provide::pinned(&grant.provider).unwrap_or(&raw const grant.provider),
+            handle: grant.handle,
+            terminal: Some(grant.terminal),
         }
-        self.run
-            .designations
-            .existing()
-            .and_then(|d| d.grants.get(&handle).map(|g| g.handle))
-            .unwrap_or(crate::provide::PORT_ROOT)
     }
     /// A virtual provider's live resource: a ClockHand or StopTrigger
     /// (CLOSE_CELL, which closes nothing but itself), a `Served` end

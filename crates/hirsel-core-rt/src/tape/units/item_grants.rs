@@ -139,15 +139,16 @@ fn grant(registry: &Registry, word: u64) -> Result<Grant, &'static str> {
     if word & DYNAMIC_GRANT == 0 {
         return Err(UNGRANTED);
     }
+    let grant = registry.resolve_grant(word);
     // SAFETY: a registry's grant provider is pinned for the run.
-    let provider = unsafe { &*registry.grant_provider(word) };
+    let provider = unsafe { &*grant.provider };
     if !dispatch::owns(provider) {
         return Err(VIRTUAL);
     }
     if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
-        return host(provider, registry.grant_handle(word), kind);
+        return host(provider, grant.handle, kind);
     }
-    let h = registry.grant_handle(word);
+    let h = grant.handle;
     let state = cell_of(provider.state).state.lock().unwrap();
     let live = state
         .live

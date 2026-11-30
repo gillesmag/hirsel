@@ -43,6 +43,24 @@ use std::{
 };
 
 /// # Safety
+/// The context and handle meet `hirsel_core_capability_provider`'s contract.
+pub(crate) unsafe fn capability_provider_and_handle(
+    context: *const Context,
+    handle: u64,
+) -> (*const Provider, u64) {
+    // SAFETY: trusted emitted operands designate a dynamic or indexed grant.
+    unsafe {
+        if handle & host_file::DYNAMIC_GRANT != 0 {
+            let grant = host_file::resolve_grant(context, handle);
+            (grant.provider, grant.handle)
+        } else {
+            let grant = &*(*(*context).run).capabilities.add((handle - 1) as usize);
+            (grant.provider, grant.handle)
+        }
+    }
+}
+
+/// # Safety
 /// Context belongs to this run, and handle is a live capability operand from its
 /// Config.grants. Source typing distinguishes capabilities from ordinary u64s.
 #[unsafe(no_mangle)]
@@ -50,14 +68,8 @@ pub unsafe extern "C" fn hirsel_core_capability_provider(
     context: *const Context,
     handle: u64,
 ) -> *const Provider {
-    // SAFETY: trusted emitted operands designate the run's indexed grant metadata.
-    unsafe {
-        if handle & host_file::DYNAMIC_GRANT != 0 {
-            (*host_file::files(context)).registry.grant_provider(handle)
-        } else {
-            (*(*(*context).run).capabilities.add((handle - 1) as usize)).provider
-        }
-    }
+    // SAFETY: the caller supplies the live context and grant.
+    unsafe { capability_provider_and_handle(context, handle).0 }
 }
 /// # Safety
 /// Same as capability_provider. Dir selects a pinned directory; clock/stream/task
@@ -67,14 +79,8 @@ pub unsafe extern "C" fn hirsel_core_capability_handle(
     context: *const Context,
     handle: u64,
 ) -> u64 {
-    // SAFETY: the run owns this immutable capability's provider-local designation.
-    unsafe {
-        if handle & host_file::DYNAMIC_GRANT != 0 {
-            (*host_file::files(context)).registry.grant_handle(handle)
-        } else {
-            (*(*(*context).run).capabilities.add((handle - 1) as usize)).handle
-        }
-    }
+    // SAFETY: the caller supplies the live context and grant.
+    unsafe { capability_provider_and_handle(context, handle).1 }
 }
 pub use crate::host_ops::hirsel_core_stream_is_terminal;
 
