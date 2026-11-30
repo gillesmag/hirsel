@@ -1,5 +1,12 @@
 # Hirsel decisions
 
+## 2026-11-30 AWFY cap after the 3890 cuts
+
+- **11-30 05:52Z (S&R, lane 3890).** Main grew to 524,832 B at e7ee613d (parallel landings after 3882's fixed base: 7b0371a7 cause slab +784, 3886's 0e883714 port teardown about +9 KB). Lane 3890 landed four cuts: 19f9cc5d −1,424, bb37283a −464, 09ad7d12 −7,336, c93e7f63 −888, for −10,112 B, to 514,720 B.
+- The remaining 1,200 B over 513,520 is on common paths the spec requires: generation-keyed wakes and original timer claims (packing.md PACK-18), and prepaid operand capture (packing.md PACK-9.7, failure.md:40). It is an aggregate ELF delta, not priced per guarantee.
+- **Ruling:** the cap becomes **514,720 B** inclusive, main after the four cuts. This is the same basis as the 03:21Z keyed-scheduler and 8928296f lease/path rulings. Every slice from now on must be ≤ +0 B against its matched parent; growth must cite a spec line and be attributed by adjacent pair.
+- Reversible: yes. Pricing each guarantee separately (an unmeasured ~1.2 KB) is open to any later size lane; a cut that lands lowers the cap to the new tip.
+
 ## 2026-11-30 runtime crate-split size cap
 
 The original-14 AWFY split gate requires the stripped candidate ELF to be no

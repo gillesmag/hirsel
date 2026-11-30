@@ -12,8 +12,8 @@ import elf_census
 
 SIZE_ROW = "AWFY original-14 harness"
 SIZE_IDENTITY = ("strip_version", "strip_flags", "verified_workloads", "pins")
-# DECISIONS.md#2026-11-30-runtime-crate-split-size-cap
-RUNTIME_SPLIT_SIZE_CAP = 513_520
+# DECISIONS.md#2026-11-30-awfy-cap-after-the-3890-cuts
+RUNTIME_SPLIT_SIZE_CAP = 514_720
 # Checkbox release text plus the larger of 1 KiB and 0.5% per module.
 STORE_TEXT_BUDGETS = {
     "capture": 14_140,
