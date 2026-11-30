@@ -158,10 +158,8 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
         }
     })
     let made: Result[List[BoundRow], RegisterError] = match take ran {
-        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place,
-            c))),
         Ok(Ok(Ok(take x))) => take x,
-        Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
+        Ok(Ok(Error(c))) => Error(Full(c)),
         Ok(Error(causes)) => {
             let mut full: Option[Capacity] = None
             for cause in causes {
@@ -171,11 +169,11 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
                 break
             }
             match full {
-                Some(c) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c))),
+                Some(c) => Error(Full(c)),
                 None => fail("runner: place registration failed"),
             }
         },
-        Error(c) => Error(GrantFull(hosting_grant(c))),
+        Error(c) => Error(Full(c)),
     }
     let fact: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_fact)
     let key: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_key)

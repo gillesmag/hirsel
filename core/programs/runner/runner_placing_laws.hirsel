@@ -152,6 +152,11 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
         return Error(6u64)
     }
     bound_release(take refused)
+    let full = bound_place(code.describe(placing_law_single), 1u64)
+    if bound_fact(full, 0u64, 0u64) != 1u64 || bound_fact(full, 0u64, 1u64) != 0u64 {
+        return Error(7u64)
+    }
+    bound_release(take full)
     Ok(())
 }
 

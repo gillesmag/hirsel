@@ -141,6 +141,16 @@ fn closed_generic_registration_keys() {
             )
             .unwrap();
             let module = Module::parse(&bytes).unwrap();
+            for import in module.imports() {
+                if let Import::Row(i) = import {
+                    let (name, class) = ROWS[i as usize];
+                    assert_ne!(
+                        class,
+                        Class::Launch,
+                        "{backend}: {ty} activation imports {name}"
+                    );
+                }
+            }
             let entry = module.entries().next().unwrap();
             assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
             let loader = place_installer().loader();
