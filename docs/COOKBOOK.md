@@ -35,11 +35,7 @@ fn load_settings(env: Env, argv: Args) -> Result[Settings, String] {
 
 pub fn main(env: Env, argv: Args, out: Stdout) -> Result[(), String] waits {
   let cfg = load_settings(env, argv)?
-  let mut line = string.new()
-  string.push(mut line, cfg.host)
-  string.push(mut line, ":")
-  string.push_u64(mut line, int.widen(cfg.port))
-  string.push(mut line, "\n")
+  let line = "\(cfg.host):\(cfg.port)\n"
   let _ = stdout.write(out, line)
   Ok(())
 }
@@ -176,13 +172,10 @@ fn user_by_id(
   let mut json_text = string.new()
   std.json.write(mut json_text, false, fn(w, mut text) {
     std.json.object(w, mut text, 0, fn(member, mut object_text, mut items) {
-      std.json.write_member(member, mut object_text, mut items, "id")
-      std.json.write_string_value(member, mut object_text, id)
+      std.json.field_string(member, mut object_text, mut items, "id", id)
     })
   })
-  let mut body: Bytes = list.new()
-  list.append(mut body, string.as_bytes(json_text))
-  Ok(Reply(std.http.response(200, take body, true)?))
+  Ok(Reply(std.http.response(200, string.into_bytes(take json_text), true)?))
 }
 
 type ServerJob: send {

@@ -245,11 +245,6 @@ pub fn walk_check_entry_row(extractor: indexes.RegisteredIndex, entry_key: Bytes
 
 pub fn teardown_fail_corrupt(scope: String, file: String, offset: u64) -> Never {
     let mut msg = string.with_capacity(96)
-    string.push(mut msg, "store trust teardown (")
-    string.push(mut msg, scope)
-    string.push(mut msg, "): Corrupt ")
-    string.push(mut msg, file)
-    string.push(mut msg, " @")
-    string.push_u64(mut msg, offset)
+    string.push(mut msg, "store trust teardown (\(scope)): Corrupt \(file) @\(offset)")
     fail(take msg)
 }

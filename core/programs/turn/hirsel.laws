@@ -2,8 +2,8 @@ hirsel.laws 1
 turn@1/laws/allocate_check_order src=0b65ab1761341e67 sig=4ddf8b19be799f70 run=c2c0c6612d4cbb79 bug=26879e24f8c6890b oracle=e79c38897ab3af11 rows=pending
 turn@1/laws/allocation_password_algorithm src=a02ec9d3d307d6c7 sig=56e6727ab86f051b run=c2c0c6612d4cbb79 bug=5161b5dc12283215 oracle=3e7a378190e29f47 rows=pending
 turn@1/laws/bid_down_refused src=54a95fae565af82e sig=6fcf697c9fac43bb run=c2c0c6612d4cbb79 bug=646b7010630cd718 oracle=c0e9fc271076be06 rows=pending
-turn@1/laws/capacity_sweep_client src=a46493b9a57f580c sig=4cd9ba54c2bc6221 run=c2c0c6612d4cbb79 bug=8b648345ef103011 oracle=d09d620b6c869191 rows=pending
-turn@1/laws/capacity_sweep_relay src=3ff6904d12be74c4 sig=7c2593530490f3ed run=c2c0c6612d4cbb79 bug=87ef4e55b7747daa oracle=3712c260c9c73ce9 rows=pending
+turn@1/laws/capacity_sweep_client src=a87f5864eb55e7fa sig=6632f1fb57541ec1 run=c2c0c6612d4cbb79 bug=8b648345ef103011 oracle=d09d620b6c869191 rows=pending
+turn@1/laws/capacity_sweep_relay src=a264a7804ad64963 sig=c80ef6ef432fb2de run=c2c0c6612d4cbb79 bug=87ef4e55b7747daa oracle=3712c260c9c73ce9 rows=pending
 turn@1/laws/challenge_exchange src=682cb5ed0d0dce62 sig=0b542ca356b5b181 run=c2c0c6612d4cbb79 bug=897c35371728bc96 oracle=287d552963f9d813 rows=pending
 turn@1/laws/channel_rules src=a50f715c69a85c48 sig=20e690a4ad6c1ffc run=c2c0c6612d4cbb79 bug=77dfa4112cee58f6 oracle=d261197281743292 rows=pending
 turn@1/laws/client_settings_before_transaction src=6631dfd41c7ce3ef sig=81e38f300180b89e run=c7b2a52baff70a63 bug=- oracle=- rows=pending

@@ -173,8 +173,7 @@ fn server(take seed: Server) -> () waits {
     let listener = match host.listen(n, std.net.localhost(0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
-            string.push_u64(mut line, int.widen(address.port))
-            string.push(mut line, "\n")
+            string.push(mut line, "\(address.port)\n")
             let _ = stdout.write(out, line)
             take l
         },
@@ -228,8 +227,7 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
     let listener = match host.listen(n, std.net.localhost(0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
-            string.push_u64(mut line, int.widen(address.port))
-            string.push(mut line, "\n")
+            string.push(mut line, "\(address.port)\n")
             let _ = stdout.write(out, line)
             take l
         },

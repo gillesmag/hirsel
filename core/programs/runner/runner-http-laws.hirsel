@@ -421,18 +421,10 @@ fn http_law_request(method: String, n: Net, clock: Clock, addr: Addr, path: Stri
     credential: Bytes, stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32,
     expected: Option[String]) -> HttpLawReply waits {
     let mut head = string.from(method)
-    string.push(mut head, " ")
-    string.push(mut head, path)
-    string.push(mut head, " HTTP/1.1\r\nHost: a\r\nConnection: close\r\nIdempotency-Key: \"")
-    string.push_uint(mut head, stream.t, 16u32, 16u64, '0')
-    string.push_uint(mut head, stream.n, 16u32, 16u64, '0')
-    string.push(mut head, ".")
-    string.push_u64(mut head, p)
-    string.push(mut head, "\"\r\nX-Law-Deadline: ")
-    string.push_u64(mut head, int.widen(deadline_ms))
-    string.push(mut head, "\r\nContent-Length: ")
-    string.push_u64(mut head, list.len(data))
-    string.push(mut head, "\r\nAuthorization: ")
+    string.push(mut head,
+        " \(path) HTTP/1.1\r\nHost: a\r\nConnection: close\r\nIdempotency-Key: \"\(stream.t:016x)\(stream.n:016x).\(p)")
+    string.push(mut head,
+        "\"\r\nX-Law-Deadline: \(deadline_ms)\r\nContent-Length: \(list.len(data))\r\nAuthorization: ")
     let mut request = std.http.copy_bytes(string.as_bytes(head))
     list.append(mut request, credential)
     if let Some(encoded_caller) = expected {

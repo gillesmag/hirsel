@@ -449,8 +449,7 @@ pub fn disk_io[T](take r: Result[T, IoError]) -> Result[T, types.Failure] {
 
 pub fn disk_path(lead: String, seq: u64, suffix: String) -> Result[String, Capacity] {
     let mut path = string.from(lead)
-    string.push_u64(mut path, seq)
-    string.push(mut path, suffix)
+    string.push(mut path, "\(seq)\(suffix)")
     Ok(take path)
 }
 
@@ -506,8 +505,7 @@ pub fn pack_leased(lease: Option[Arc[ExportLease]], seq: u64) -> bool {
 pub fn remove_numbered(d: Dir, prefix_name: String, seq: u64, both: bool, mut name: String) ->
     Result[(), types.Failure] waits {
     string.truncate(mut name, 0)
-    string.push(mut name, prefix_name)
-    string.push_u64(mut name, seq)
+    string.push(mut name, "\(prefix_name)\(seq)")
     let _ = disk_remove_optional(d, name)?
     if both {
         string.push(mut name, ".end")

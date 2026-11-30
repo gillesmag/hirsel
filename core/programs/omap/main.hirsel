@@ -176,11 +176,7 @@ pub fn main(argv: Args, out: Stdout, dir: Dir, clock: Clock) -> Result[(), Exit]
         return Error(Exit(status: 9))
     }
     let mut rendered = string.new()
-    string.push(mut rendered, "DONE ")
-    string.push_u64(mut rendered, sum)
-    string.push(mut rendered, " ")
-    string.push_u64(mut rendered, elapsed)
-    string.push(mut rendered, "\n")
+    string.push(mut rendered, "DONE \(sum) \(elapsed)\n")
     result.unwrap(stdout.write(out, rendered))
     list.clear(mut byte)
     if result.unwrap(host.read(mut gate, mut byte)) != 1 {

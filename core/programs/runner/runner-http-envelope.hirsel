@@ -349,8 +349,7 @@ fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], versi
 fn http_sse_prefix(initial: bool, retry_ms: u64) -> String {
     if initial {
         let mut first = string.from("retry: ")
-        string.push_u64(mut first, retry_ms)
-        string.push(mut first, "\n\nevent: batch\ndata: ")
+        string.push(mut first, "\(retry_ms)\n\nevent: batch\ndata: ")
         take first
     } else {
         "event: batch\ndata: "

@@ -112,8 +112,7 @@ pub fn codec_string(indication: u8, asc: Bytes) -> Result[String, Error] {
     if indication == 0x40 {
         let mut at = 0u64
         let kind = read_object_type(asc, mut at)?
-        string.push_char(mut out, '.')
-        string.push_u64(mut out, int.widen(kind))
+        string.push(mut out, ".\(kind)")
     }
     Ok(take out)
 }

@@ -70,12 +70,7 @@ type CsimState {
 
 fn csim_fail(st: CsimState, what: String) -> String {
     let mut text = string.from("crash sim: ")
-    string.push(mut text, what)
-    string.push(mut text, " at step ")
-    string.push_u64(mut text, st.at)
-    string.push(mut text, "; ")
-    string.push(mut text, st.note)
-    string.push(mut text, "; ran")
+    string.push(mut text, "\(what) at step \(st.at); \(st.note); ran")
     for i in 0u64 .. 20 {
         if st.stats[i] != 0 {
             string.push(mut text, " ")
@@ -1203,12 +1198,7 @@ fn twin_push_mark(mut text: String, t: Ticket) {
     string.push_u64(mut text, t.open)
     match t.mark {
         Journal(n, on, offset) => {
-            string.push(mut text, " journal=")
-            string.push_u64(mut text, n)
-            string.push(mut text, "/")
-            string.push_u64(mut text, int.widen(on))
-            string.push(mut text, "/")
-            string.push_u64(mut text, offset)
+            string.push(mut text, " journal=\(n)/\(on)/\(offset)")
         },
         Cut(n) => {
             string.push(mut text, " cut=")
@@ -1235,26 +1225,15 @@ fn twin_push_rows(mut text: String, label: String, got: Map[u64, u8]) {
 // The store's accounts, its stamp counter and the rows of every head and pin.
 fn twin_push_state(mut text: String, db: Db, rows: Table[u64, Bytes]) -> Result[(), String] waits {
     let a = accounts(db)
-    string.push(mut text, "; directory=")
-    string.push_u64(mut text, a.directory_used)
-    string.push(mut text, "/")
-    string.push_u64(mut text, a.directory_grant)
-    string.push(mut text, " logical=")
-    string.push_u64(mut text, a.logical)
-    string.push(mut text, " tiered=")
-    string.push_u64(mut text, a.tiered)
+    string.push(mut text,
+        "; directory=\(a.directory_used)/\(a.directory_grant) logical=\(a.logical) tiered=\(a.tiered)")
     string.push(mut text, if a.exact {
         " exact"
     } else {
         " settling"
     })
-    string.push(mut text, " frames=")
-    string.push_u64(mut text, a.frames)
-    string.push(mut text, " journal=")
-    string.push_u64(mut text, a.journal)
-    string.push(mut text, " stamps=")
-    string.push_u64(mut text, pages.holder_next_node(db.holders))
-    string.push(mut text, ";")
+    string.push(mut text,
+        " frames=\(a.frames) journal=\(a.journal) stamps=\(pages.holder_next_node(db.holders));")
     let w = csim_observe(db, rows) ?=> |_| "sharing twin: a head or pin could not be read"
     for i in 0u64 .. 4 {
         let name = if i == 0 {
@@ -1366,12 +1345,7 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
             string.push(mut line, " committed")
             twin_push_mark(mut line, done.ticket)
             if let Some(call) = done.info {
-                string.push(mut line, " version=")
-                string.push_u64(mut line, call.id.version)
-                string.push(mut line, " at=")
-                string.push_u64(mut line, call.at)
-                string.push(mut line, " seed=")
-                string.push_u64(mut line, call.seed)
+                string.push(mut line, " version=\(call.id.version) at=\(call.at) seed=\(call.seed)")
             }
             string.push(mut line, " reply=")
             for b in done.value {
@@ -1607,13 +1581,8 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
 
 fn twin_differs(seed: u64, what: String, alone: String, beside: String) -> String {
     let mut text = string.from("sharing twin seed ")
-    string.push_u64(mut text, seed)
-    string.push(mut text, ": ")
-    string.push(mut text, what)
-    string.push(mut text, " depends on who else holds the head's pages. Alone: ")
-    string.push(mut text, alone)
-    string.push(mut text, " | beside the nemesis: ")
-    string.push(mut text, beside)
+    string.push(mut text,
+        "\(seed): \(what) depends on who else holds the head's pages. Alone: \(alone) | beside the nemesis: \(beside)")
     take text
 }
 

@@ -24,12 +24,6 @@ fn class_of(e: Refused) -> operator.Class {
     }
 }
 
-fn joined(head: String, tail: String) -> String {
-    let mut out = string.from(head)
-    string.push(mut out, tail)
-    out
-}
-
 fn refused_text(e: Refused) -> String {
     match e {
         Full(_) => "full",
@@ -37,13 +31,13 @@ fn refused_text(e: Refused) -> String {
         Unknown => "unknown group",
         Exists => "exists",
         Retiring => "retiring",
-        Missing(w) => joined("missing ", w),
+        Missing(w) => "missing \(w)",
         Denied(w) => string.from(w),
         Store(_) => "store error",
-        FrontConfig(NameTaken(name)) => joined("SNI name already registered: ", name),
-        FrontConfig(InvalidName(name)) => joined("invalid SNI name: ", name),
+        FrontConfig(NameTaken(name)) => "SNI name already registered: \(name)",
+        FrontConfig(InvalidName(name)) => "invalid SNI name: \(name)",
         FrontConfig(NoNames) => "a front needs at least one SNI name",
-        FrontConfig(InvalidListener(addr)) => joined("invalid front listener: ", addr),
+        FrontConfig(InvalidListener(addr)) => "invalid front listener: \(addr)",
         FrontConfig(_) => "invalid front configuration",
         WrongIncarnation(_) => "signed for another incarnation of this node",
         Stale(_) => "a stale assignment generation",

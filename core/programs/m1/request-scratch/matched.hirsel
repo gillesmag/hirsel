@@ -116,13 +116,7 @@ fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> 
     let mut checksum: u64 = 0
     let outcome = serve(input, variant, config, tx, mut requests, mut total, mut checksum)
     let mut rendered = string.new()
-    string.push(mut rendered, "requests=")
-    string.push_u64(mut rendered, requests)
-    string.push(mut rendered, " bytes=")
-    string.push_u64(mut rendered, total)
-    string.push(mut rendered, " sum=")
-    string.push_u64(mut rendered, checksum)
-    string.push(mut rendered, "\n")
+    string.push(mut rendered, "requests=\(requests) bytes=\(total) sum=\(checksum)\n")
     m1.support.put(out, rendered)?
     outcome
 }

@@ -190,12 +190,7 @@ fn test_local_tiered_pager_batch_opens(tasks: Tasks, out: Stdout) -> Result[(), 
     drop(take dir)
     let counts = result.unwrap(task.join(take observer))
     let mut message = string.from("local pack opens=")
-    string.push_u64(mut message, counts.opens)
-    string.push(mut message, " closes=")
-    string.push_u64(mut message, counts.closes)
-    string.push(mut message, " peak=")
-    string.push_u64(mut message, counts.peak)
-    string.push(mut message, "\n")
+    string.push(mut message, "\(counts.opens) closes=\(counts.closes) peak=\(counts.peak)\n")
     let _ = stdout.write(out, message)
     if counts.opens != 2 || counts.closes != 2 || counts.peak > 2 {
         fail("local batch: sixteen cold misses must open two packs once each")

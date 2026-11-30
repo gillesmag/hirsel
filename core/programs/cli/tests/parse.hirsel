@@ -15,12 +15,7 @@ fn split_words(line: String) -> List[String] {
 
 fn mismatch(line: String, got: String, want: String) {
     let mut m = string.from("line `")
-    string.push(mut m, line)
-    string.push(mut m, "`: got `")
-    string.push(mut m, got)
-    string.push(mut m, "`, want `")
-    string.push(mut m, want)
-    string.push(mut m, "`")
+    string.push(mut m, "\(line)`: got `\(got)`, want `\(want)`")
     fail(take m)
 }
 

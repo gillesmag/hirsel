@@ -5,8 +5,7 @@ fn push_addr(mut line: String, a: Addr) {
         V4(_, _, _, _) => std.net.push_ip(mut line, a.ip),
         V6(_, _, _, _, _, _, _, _) => string.push(mut line, "v6"),
     }
-    string.push(mut line, ":")
-    string.push_u64(mut line, int.widen(a.port))
+    string.push(mut line, ":\(a.port)")
 }
 
 fn refusal_name(r: std.proxy.Refusal) -> String {

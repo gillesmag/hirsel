@@ -452,27 +452,12 @@ pub fn reference() -> String {
         relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms(),
         upkeep_rows(), upkeep_sweep_bytes(), upkeep_projector_bytes(), upkeep_scrub_bytes(),
         upkeep_rest_ms(), upkeep_project_commits()] {
-        string.push(mut output, "\n<a id=\"")
-        string.push(mut output, setting.anchor)
-        string.push(mut output, "\"></a>\n\n## `")
-        string.push(mut output, setting.key)
-        string.push(mut output, "`\n\n")
+        string.push(mut output, "\n<a id=\"\(setting.anchor)\"></a>\n\n## `\(setting.key)`\n\n")
         string.push(mut output,
             "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `")
-        string.push(mut output, setting.value_type)
-        string.push(mut output, "` in ")
-        string.push(mut output, setting.unit)
-        string.push(mut output, ". The default is ")
-        string.push_u64(mut output, setting.default_value)
-        string.push(mut output, " and the range is ")
-        string.push_u64(mut output, setting.min)
-        string.push(mut output, " through ")
-        string.push_u64(mut output, setting.max)
-        string.push(mut output, ".\n\n")
-        string.push(mut output, setting.effect)
-        string.push(mut output, " ")
-        string.push(mut output, setting.refusal)
-        string.push(mut output, "\n")
+        string.push(mut output,
+            "\(setting.value_type)` in \(setting.unit). The default is \(setting.default_value) and the range is \(setting.min) through \(setting.max)")
+        string.push(mut output, ".\n\n\(setting.effect) \(setting.refusal)\n")
     }
     upkeep_jobs_reference(mut output)
     take output

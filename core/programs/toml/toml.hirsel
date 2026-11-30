@@ -878,9 +878,7 @@ fn write_scalar(mut token: String, atom: Value) {
                 } else {
                     '+'
                 })
-                string.push_uint(mut token, int.widen(offset.minutes / 60), 10, 2, '0')
-                string.push_char(mut token, ':')
-                string.push_uint(mut token, int.widen(offset.minutes % 60), 10, 2, '0')
+                string.push(mut token, "\(offset.minutes / 60:02d):\(offset.minutes % 60:02d)")
             }
         },
         _ => fail("TOML: expected scalar"),
@@ -894,11 +892,7 @@ fn write_datetime(mut token: String, day: std.time.Date, clock: Time) {
 }
 
 fn write_time(mut token: String, clock: Time) {
-    string.push_uint(mut token, int.widen(clock.hour), 10, 2, '0')
-    string.push_char(mut token, ':')
-    string.push_uint(mut token, int.widen(clock.minute), 10, 2, '0')
-    string.push_char(mut token, ':')
-    string.push_uint(mut token, int.widen(clock.second), 10, 2, '0')
+    string.push(mut token, "\(clock.hour:02d):\(clock.minute:02d):\(clock.second:02d)")
     if clock.nanos != 0 {
         string.push_char(mut token, '.')
         let mut frac = clock.nanos

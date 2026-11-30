@@ -64,8 +64,7 @@ fn say(out: Stdout, line: String) waits {
 
 fn say_number(out: Stdout, tag: String, n: u64) waits {
     let mut line = string.from(tag)
-    string.push(mut line, " ")
-    string.push_u64(mut line, n)
+    string.push(mut line, " \(n)")
     say(out, line)
 }
 

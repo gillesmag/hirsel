@@ -191,8 +191,7 @@ pub fn case_rename_refusals(d: Dir) -> u64 waits {
 
 fn line(out: Stdout, v: u64) -> Result[(), Exit] waits {
     let mut s = string.new()
-    string.push_u64(mut s, v)
-    string.push(mut s, "\n")
+    string.push(mut s, "\(v)\n")
     match stdout.write(out, s) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 2)),

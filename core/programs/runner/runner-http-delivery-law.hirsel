@@ -28,12 +28,9 @@ fn l15_timers(tasks: Tasks) waits {
     let expected = 94860u64 + 6u64 * ((longest + 7u64) / 8u64 * 8u64)
     if reserve != expected {
         let mut detail = string.from("L15 relay allowance ")
-        string.push_u64(mut detail, reserve)
-        string.push(mut detail, " differs from hand derivation ")
-        string.push_u64(mut detail, expected)
+        string.push(mut detail, "\(reserve) differs from hand derivation \(expected)")
         for width in[bytes[RelayEvent], bytes[RelayPosition], bytes[Option[RelayTell]]] {
-            string.push(mut detail, " ")
-            string.push_u64(mut detail, width)
+            string.push(mut detail, " \(width)")
         }
         fail(take detail)
     }

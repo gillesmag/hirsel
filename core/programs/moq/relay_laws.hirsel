@@ -1765,15 +1765,8 @@ fn cache_draw_gen() -> std.prop.Gen[CacheDraw] {
             string.push_u64(mut out, o)
             string.push(mut out, " ")
         }
-        string.push(mut out, "from=")
-        string.push_u64(mut out, d.from.group)
-        string.push(mut out, "/")
-        string.push_u64(mut out, d.from.object)
-        string.push(mut out, " to=")
-        string.push_u64(mut out, d.to.group)
-        string.push(mut out, "/")
-        string.push_u64(mut out, d.to.object)
-        string.push(mut out, ")")
+        string.push(mut out,
+            "from=\(d.from.group)/\(d.from.object) to=\(d.to.group)/\(d.to.object))")
     })
 }
 

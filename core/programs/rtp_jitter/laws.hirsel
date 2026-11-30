@@ -49,12 +49,7 @@ fn check_stream(name: String, codec: depack.Codec, packets: List[Bytes], swap: b
                 if low != want.ts || key != want.key || list.len(data) != want.size || digest_hex(
                     data) != want.digest {
                     let mut m = "frame differs from str0m: "
-                    string.push(mut m, name)
-                    string.push(mut m, " ")
-                    string.push_u64(mut m, w)
-                    string.push(mut m, " size ")
-                    string.push_u64(mut m, list.len(data))
-                    string.push(mut m, " key ")
+                    string.push(mut m, "\(name) \(w) size \(list.len(data)) key ")
                     string.push(mut m, if key {
                         "1"
                     } else {

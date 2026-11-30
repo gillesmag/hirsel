@@ -186,6 +186,52 @@ fn f(mut m: Inbox) {
 A function returning a view names its anchor:
 `fn first(xs: List[String]) -> Option[View[String]] in xs`.
 
+### Building and reading text
+
+Use `\(expression)` in a cooked string to format a value as text. Each expression has
+its own type; write `\(7u16)`, not `\(7)`. Braces are ordinary text. Use `:02d` for
+zero-padded decimal, `:016x` for zero-padded lowercase hex, `:.2f` for two decimal
+places, and `:<N`, `:>N` or `:^N` to align text to N Unicode scalars.
+
+```hirsel
+fn endpoint(host: String, port: u16) -> String {
+    "\(host):\(port)"
+}
+
+fn append_clock(mut out: String, hour: u8, minute: u8) {
+    string.push(mut out, "\(hour:02d):\(minute:02d)")
+}
+
+fn write_endpoint(mut w: std.io.Out, host: String, port: u16) -> Result[(), WriteError] waits {
+    std.format.write(mut w, "\(host):\(port)\n")?
+    std.io.flush(mut w)
+}
+
+fn stylesheet() -> String {
+    #|.notice {
+    #|    color: navy;
+    #|}
+    #|
+}
+```
+
+An interpolated value owns its bytes. Passing the literal directly to `string.push`
+appends without making an intermediate string. For buffered output, use
+`std.format.write(mut w, literal)?` and flush explicitly. Each `#|` line preserves
+everything after the marker without interpreting escapes; the empty final marker
+above gives the stylesheet a trailing newline.
+
+Use `std.string.join` for a list of strings, `std.string.join_into` to append
+that list to an existing buffer, or `std.string.join_with` to emit borrowed pieces
+from a scoped producer without building a list. For reading, `std.string.contains`
+checks for a substring, `std.string.rsplit_once` borrows both sides of the last
+match, `std.string.trim` borrows text without outer Unicode whitespace, and
+`std.string.each_line` visits borrowed lines in order. Use the line cursor when
+you need an offset or early exit.
+
+Interpolation does not escape JSON, HTML or URL components. Use the writer for
+the protocol you are producing.
+
 ## 6. Errors and failures
 
 Expected failures are `Result` values. `e?` returns the `Error` unchanged, so error types

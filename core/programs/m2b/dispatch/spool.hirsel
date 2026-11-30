@@ -208,8 +208,7 @@ pub fn parse_reply(b: Bytes) -> Result[Reply, Failure] {
 // "q<seq>" or "r<seq>", with ".tmp" for the name it is written under.
 fn name(kind: String, seq: u64, temporary: bool) -> Result[String, Failure] {
     let mut s = string.new()
-    string.push(mut s, kind)
-    string.push_u64(mut s, seq)
+    string.push(mut s, "\(kind)\(seq)")
     if temporary {
         string.push(mut s, ".tmp")
     }

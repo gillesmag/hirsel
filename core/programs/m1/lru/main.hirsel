@@ -147,13 +147,7 @@ fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> 
     let mut evictions: u64 = 0
     let outcome = operations(mut c, input, variant, mut hits, mut checksum, mut evictions)
     let mut rendered = string.new()
-    string.push(mut rendered, "hits=")
-    string.push_u64(mut rendered, hits)
-    string.push(mut rendered, " sum=")
-    string.push_u64(mut rendered, checksum)
-    string.push(mut rendered, " evictions=")
-    string.push_u64(mut rendered, evictions)
-    string.push(mut rendered, "\norder=")
+    string.push(mut rendered, "hits=\(hits) sum=\(checksum) evictions=\(evictions)\norder=")
     let mut p = c.head
     let mut first = true
     while let Some(h) = p {

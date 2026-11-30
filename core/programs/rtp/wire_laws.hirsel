@@ -475,13 +475,8 @@ fn loss_draw_gen() -> std.prop.Gen[LossDraw] {
         }
         LossDraw(window, retry_ns, tries, max_age_ns, first, first_at, steps: take steps)
     }, fn(d: LossDraw, mut out: String) {
-        string.push(mut out, "LossDraw(w=")
-        string.push_u64(mut out, int.widen(d.window))
-        string.push(mut out, ", first=")
-        string.push_u64(mut out, d.first)
-        string.push(mut out, ", steps=")
-        string.push_u64(mut out, list.len(d.steps))
-        string.push(mut out, ")")
+        string.push(mut out,
+            "LossDraw(w=\(d.window), first=\(d.first), steps=\(list.len(d.steps)))")
     })
 }
 

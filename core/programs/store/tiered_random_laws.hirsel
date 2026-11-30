@@ -683,17 +683,8 @@ fn random_twin_note(mut twin: RandomTwin, db: Db, iteration: u64, op: u64) {
     }
     let a = accounts(db)
     let mut line = string.from("step ")
-    string.push_u64(mut line, iteration)
-    string.push(mut line, " op=")
-    string.push_u64(mut line, op)
-    string.push(mut line, " stamps=")
-    string.push_u64(mut line, pages.holder_next_node(db.holders))
-    string.push(mut line, " logical=")
-    string.push_u64(mut line, a.logical)
-    string.push(mut line, " journal=")
-    string.push_u64(mut line, a.journal)
-    string.push(mut line, " directory=")
-    string.push_u64(mut line, a.directory_used)
+    string.push(mut line,
+        "\(iteration) op=\(op) stamps=\(pages.holder_next_node(db.holders)) logical=\(a.logical) journal=\(a.journal) directory=\(a.directory_used)")
     string.push(mut line, " heads=")
     for h in pages.holder_heads(db.holders) {
         string.push_u64(mut line, int.widen(h.id))

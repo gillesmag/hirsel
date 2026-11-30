@@ -403,10 +403,7 @@ fn shortage_text(short: store.Shortage, cap: Capacity) -> String {
     push_capacity(mut line, cap)
     for i in 0u64 .. list.len(short.parts) {
         let part = view short.parts[i]
-        string.push(mut line, " ")
-        string.push(mut line, part.0)
-        string.push(mut line, "=")
-        string.push_u64(mut line, part.1)
+        string.push(mut line, " \(part.0)=\(part.1)")
     }
     string.push(mut line, "\n")
     take line

@@ -68,8 +68,7 @@ pub fn confirm(mut reader: PromptInput, err: Stderr, question: String, assume_ye
     if !can_prompt(reader.input, no_input) {
         return Ok(false)
     }
-    let mut message = string.from(question)
-    string.push(mut message, " [y/N] ")
+    let message = "\(question) [y/N] "
     match prompt_line(mut reader, err, message, no_input)? {
         Some(take line) => {
             let mut answer = take line

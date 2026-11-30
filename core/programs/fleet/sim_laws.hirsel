@@ -558,8 +558,7 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
     let itf = result.unwrap(std.sim.trace.itf(tape, None))
     // Verify 12 NDJSON lines and valid JSON structure in both NDJSON and ITF exports.
     let mut lines: u64 = 0
-    let mut pos: u64 = 0
-    while let Some((line, next_pos)) = string.next_line(ndjson, pos) {
+    string.each_line(ndjson, scoped fn(line: String) {
         region r {
             let doc = result.unwrap(std.json.parse(r, line))
             let Some(seed_val) = std.json.pointer(doc, "/seed") else {
@@ -576,8 +575,7 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
             }
         }
         lines += 1
-        pos = next_pos
-    }
+    })
     if lines != 12 {
         fail("SM1 NDJSON expected 12 rows")
     }

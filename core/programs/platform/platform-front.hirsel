@@ -66,7 +66,7 @@ fn lower_front_name(name: String) -> String {
 }
 
 fn front_listener_valid(listen: String) -> bool {
-    let endpoint = joined("//", listen)
+    let endpoint = "//\(listen)"
     let Ok(parsed) = std.uri.parse(endpoint) else {
         return false
     }
@@ -161,12 +161,8 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
         }
     }
     let mut config = string.from("defaults\n    timeout connect 5s\n    timeout client ")
-    string.push_u64(mut config, int.widen(idle_ms))
-    string.push(mut config, "ms\n    timeout server ")
-    string.push_u64(mut config, int.widen(idle_ms))
-    string.push(mut config, "ms\n\nfrontend tls_front\n    mode tcp\n    bind :443 ssl crt '")
-    string.push(mut config, certificates)
-    string.push(mut config, "'\n")
+    string.push(mut config,
+        "\(idle_ms)ms\n    timeout server \(idle_ms)ms\n\nfrontend tls_front\n    mode tcp\n    bind :443 ssl crt '\(certificates)'\n")
     let mut names: Map[String, u64] = map.new()
     let mut backends = string.new()
     for i in 0u64 .. list.len(routes) {
@@ -181,15 +177,11 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
                     }
                     continue
                 }
-                string.push(mut config, "    use_backend front_group_")
-                string.push_u64(mut config, i)
-                string.push(mut config, " if { ssl_fc_sni -i -m str ")
-                string.push(mut config, lower)
-                string.push(mut config, " }\n")
+                string.push(mut config,
+                    "    use_backend front_group_\(i) if { ssl_fc_sni -i -m str \(lower) }\n")
                 map.insert(mut names, take lower, i)
             }
-            string.push(mut backends, "\nbackend front_group_")
-            string.push_u64(mut backends, i)
+            string.push(mut backends, "\nbackend front_group_\(i)")
             match f.forward {
                 Http => string.push(mut backends,
                     "\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n"),

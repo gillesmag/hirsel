@@ -8,11 +8,9 @@ fn openapi_write_schema(mut doc: String, plan: std.json.JsonPlan, index: u64, ro
     let mut schema: Bytes = list.new()
     result.unwrap(std.json_schema.write(plan, list.new(), mut schema))
     let document = result.unwrap(string.from_utf8(take schema))
-    string.push(mut doc, "{\"$id\":\"urn:hirsel:http:")
-    string.push_u64(mut doc, index)
-    string.push(mut doc, ":")
-    string.push(mut doc, role)
-    string.push(mut doc, "\",")
+    string.push(mut doc, "{\"$id\":")
+    std.json.push_quoted(mut doc, "urn:hirsel:http:\(index):\(role)")
+    string.push(mut doc, ",")
     string.push(mut doc, string.slice(document, 1u64, string.byte_len(document)))
 }
 

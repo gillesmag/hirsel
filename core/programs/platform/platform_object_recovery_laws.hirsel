@@ -511,15 +511,10 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucke
 fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> String {
     let mut text = string.from(
         "No recovery candidate matches the store at activation 10: its release identity is ")
-    string.push(mut text, std.hex.encode(id))
-    string.push(mut text, " at n_place 524288; candidates: ")
-    string.push(mut text, std.hex.encode(image()))
-    string.push(mut text, " with identity ")
-    string.push(mut text, std.hex.encode(old_binding))
-    string.push(mut text, " at n_place 1048576, ")
-    string.push(mut text, std.hex.encode(image_two()))
-    string.push(mut text, " with identity ")
-    string.push(mut text, std.hex.encode(new_binding))
+    string.push(mut text,
+        "\(std.hex.encode(id)) at n_place 524288; candidates: \(std.hex.encode(image())) with identity \(std.hex.encode(old_binding))")
+    string.push(mut text,
+        " at n_place 1048576, \(std.hex.encode(image_two())) with identity \(std.hex.encode(new_binding))")
     string.push(mut text,
         " at n_place 1048576; last start: NotCurrent: the store's release identity at activation 10 is not that of assembly ")
     string.push(mut text, std.hex.encode(image_two()))
@@ -650,7 +645,7 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
                         Some(text) => string.from(text),
                         None => string.from("no failing row")
                     }
-                    fail(joined("L54-H expected the probe's own cause, found ", found))
+                    fail("L54-H expected the probe's own cause, found \(found)")
                 }
             },
             Error(take issue) => return Error(take issue),

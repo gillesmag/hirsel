@@ -384,11 +384,8 @@ fn follower_heal_failed(time: Clock, healed_ns: u64, wanted: Position, law: Stri
         },
         Error(_) => string.push(mut out, " follower with no applied main branch"),
     }
-    string.push(mut out, " did not reach branch ")
-    string.push_u64(mut out, int.widen(wanted.branch))
-    string.push(mut out, " version ")
-    string.push_u64(mut out, wanted.version)
-    string.push(mut out, " within 10000000 ns of the heal (elapsed ")
+    string.push(mut out,
+        " did not reach branch \(wanted.branch) version \(wanted.version) within 10000000 ns of the heal (elapsed ")
     string.push_u64(mut out, host.mono_ns(time) - healed_ns)
     string.push(mut out, " ns)")
     fail(take out)

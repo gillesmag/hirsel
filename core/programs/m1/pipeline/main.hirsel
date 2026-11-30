@@ -358,18 +358,8 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
         string.push(mut rendered, "release-order=");
         ids(mut rendered, released_ids)
     }
-    string.push(mut rendered, "sent=")
-    string.push_u64(mut rendered, sent)
-    string.push(mut rendered, " transformed=")
-    string.push_u64(mut rendered, completed)
-    string.push(mut rendered, " sink-batches=")
-    string.push_u64(mut rendered, stats.batches)
-    string.push(mut rendered, " rows=")
-    string.push_u64(mut rendered, stats.rows)
-    string.push(mut rendered, " bytes=")
-    string.push_u64(mut rendered, stats.size)
-    string.push(mut rendered, " sum=")
-    string.push_u64(mut rendered, stats.checksum)
+    string.push(mut rendered,
+        "sent=\(sent) transformed=\(completed) sink-batches=\(stats.batches) rows=\(stats.rows) bytes=\(stats.size) sum=\(stats.checksum)")
     string.push(mut rendered, if full {
         "\nbackpressure=true\nreleased="
     } else {

@@ -59,8 +59,7 @@ fn hevc_string(prefix: String, record: Bytes) -> Result[String, Error] {
         3 => string.push_char(mut out, 'C'),
         _ => (),
     }
-    string.push_u64(mut out, int.widen(profile & 31))
-    string.push_char(mut out, '.')
+    string.push(mut out, "\(profile & 31).")
     // ISO/IEC 14496-15 writes flag zero in the low bit of the string's number.
     let mut flags: u32 = list.word_be(record, 2)
     let mut compatibility = 0u32
@@ -109,15 +108,12 @@ fn av1_string(record: Bytes) -> Result[String, Error] {
     }
     // AV1 ISOBMFF §5 permits omitting all fields after bitDepth together.
     let mut out = string.from("av01.")
-    string.push_u64(mut out, int.widen(profile))
-    string.push_char(mut out, '.')
-    string.push_uint(mut out, int.widen(level), 10, 2, '0')
+    string.push(mut out, "\(profile).\(level:02d)")
     string.push_char(mut out, if high_tier {
         'H'
     } else {
         'M'
     })
-    string.push_char(mut out, '.')
-    string.push_uint(mut out, depth, 10, 2, '0')
+    string.push(mut out, ".\(depth:02d)")
     Ok(take out)
 }

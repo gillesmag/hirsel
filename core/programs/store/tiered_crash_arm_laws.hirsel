@@ -325,15 +325,10 @@ fn residency_checkpoint_walk(report: std.sim.s3.Report, store: Bytes, d: Dir, en
     if list.len(located) != map.len(graph.packs) {
         fail("the locator and the MANIFEST name different pack sets")
     }
-    string.push(mut receipt, " MANIFEST=")
-    string.push(mut receipt, history.history_key("m-", residency_wire_ref(entry, mark, true)))
-    string.push(mut receipt, " memory=")
-    string.push_u64(mut receipt, format.read_le(record, 152, 8))
-    string.push(mut receipt, " tiered=")
-    string.push_u64(mut receipt, format.read_le(record, 160, 8))
-    string.push(mut receipt, " deferred_root=")
-    string.push_u64(mut receipt, format.read_le(record, 204, 8))
-    string.push(mut receipt, " packs=")
+    string.push(mut receipt,
+        " MANIFEST=\(history.history_key("m-", residency_wire_ref(entry, mark, true))) memory=\(format.read_le(record, 152, 8))")
+    string.push(mut receipt,
+        " tiered=\(format.read_le(record, 160, 8)) deferred_root=\(format.read_le(record, 204, 8)) packs=")
     for seq in located {
         string.push_u64(mut receipt, seq)
         string.push(mut receipt, ",")

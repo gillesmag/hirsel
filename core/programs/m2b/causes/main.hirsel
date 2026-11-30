@@ -190,8 +190,7 @@ pub fn main(out: Stdout, argv: Args, tasks: Tasks) -> Result[(), Exit] waits {
         return Error(Exit(status: 2))
     }
     let mut s = string.new()
-    string.push_u64(mut s, v)
-    string.push(mut s, "\n")
+    string.push(mut s, "\(v)\n")
     match stdout.write(out, s) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 2)),

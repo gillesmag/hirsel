@@ -46,12 +46,7 @@ fn refusal_red[E](mut reds: String, b: Budget, what: String, end: Option[E], wan
     if string.byte_len(reds) != 0 {
         string.push(mut reds, "\n")
     }
-    string.push(mut reds, "call ")
-    string.push_u64(mut reds, b.call)
-    string.push(mut reds, " budget ")
-    string.push_u64(mut reds, b.limit)
-    string.push(mut reds, ": ")
-    string.push(mut reds, what)
+    string.push(mut reds, "call \(b.call) budget \(b.limit): \(what)")
     if let Some(e) = end {
         string.push(mut reds, " ")
         show_fn(e, mut reds)

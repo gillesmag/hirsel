@@ -331,14 +331,7 @@ fn disk_bench_say(out: Stdout, word: String, value: u64) waits {
 // this line's stdout handoff.
 fn disk_bench_phase(out: Stdout, word: String, value: u64, started: u64, ended: u64) waits {
     let mut line = string.new()
-    string.push(mut line, word)
-    string.push(mut line, " ")
-    string.push_u64(mut line, value)
-    string.push(mut line, " ")
-    string.push_u64(mut line, started)
-    string.push(mut line, " ")
-    string.push_u64(mut line, ended)
-    string.push(mut line, "\n")
+    string.push(mut line, "\(word) \(value) \(started) \(ended)\n")
     result.unwrap(stdout.write(out, line))
 }
 
@@ -606,14 +599,8 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     }
     if let Some(measured) = timing {
         let mut stats = string.new()
-        string.push(mut stats, "CUT ")
-        string.push_u64(mut stats, measured.pause_ns)
-        string.push(mut stats, " REMOVAL ")
-        string.push_u64(mut stats, measured.removal_ns)
-        string.push(mut stats, " REMOVE_ATTEMPTS ")
-        string.push_u64(mut stats, measured.removal_attempts)
-        string.push(mut stats, " DRAIN_GROUP_SYNCS ")
-        string.push_u64(mut stats, measured.drain_groups)
+        string.push(mut stats,
+            "CUT \(measured.pause_ns) REMOVAL \(measured.removal_ns) REMOVE_ATTEMPTS \(measured.removal_attempts) DRAIN_GROUP_SYNCS \(measured.drain_groups)")
         string.push(mut stats, "\n")
         result.unwrap(stdout.write(out, stats))
     }
@@ -673,13 +660,8 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         }
     }
     let mut extra = string.new()
-    string.push(mut extra, "PACK_BYTES ")
-    string.push_u64(mut extra, written)
-    string.push(mut extra, " NEW_PAGES ")
-    string.push_u64(mut extra, pages)
-    string.push(mut extra, " ACCOUNT ")
-    string.push_u64(mut extra, holder[0].accounting.resident)
-    string.push(mut extra, "\n")
+    string.push(mut extra,
+        "PACK_BYTES \(written) NEW_PAGES \(pages) ACCOUNT \(holder[0].accounting.resident)\n")
     result.unwrap(stdout.write(out, extra))
     let mut finished = take holder
     let owned = option.unwrap(list.pop(mut finished))

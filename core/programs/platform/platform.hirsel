@@ -1584,8 +1584,7 @@ fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
     vol_put(mut h, g.name, take v)
     if let Some(adm) = genesis {
         list.push(mut h.later, Release(adm.attempt))
-        fail_request(mut h, adm.request, InvalidClass, joined("the listener could not be bound: ",
-            why))
+        fail_request(mut h, adm.request, InvalidClass, "the listener could not be bound: \(why)")
     }
 }
 
@@ -2855,12 +2854,12 @@ fn helper_done(mut h: Host, c: launcher.Child, succeeded: bool, why: String, mut
                 approved.shown))))
             set_prep(mut h, name, Some(take p))
         } else {
-            prep_fail(mut h, name, take p, joined("prepare: ", why), true, mut out)
+            prep_fail(mut h, name, take p, "prepare: \(why)", true, mut out)
         },
-        Describing => prep_fail(mut h, name, take p, joined("describe ended without an answer: ",
-            why), true, mut out),
-        Previewing(_) => prep_fail(mut h, name, take p, joined("preview ended without an answer: ",
-            why), true, mut out),
+        Describing => prep_fail(mut h, name, take p, "describe ended without an answer: \(why)",
+            true, mut out),
+        Previewing(_) => prep_fail(mut h, name, take p, "preview ended without an answer: \(why)",
+            true, mut out),
         Aborting(_, _) => prep_finish(mut h, name, take p),
         _ => set_prep(mut h, name, Some(take p)),
     }
@@ -2894,8 +2893,7 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
             } else {
                 prep_fail(mut h, name, take q, "export: an invalid export name", true, mut out)
             },
-            PlaceRefused(why) => prep_fail(mut h, name, take q, joined("export: ", why), true,
-                mut out),
+            PlaceRefused(why) => prep_fail(mut h, name, take q, "export: \(why)", true, mut out),
             _ => set_prep(mut h, name, Some(take q)),
         },
         Importing(head) => match reply {
@@ -2909,8 +2907,7 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
                 q.preview.migration = Some(migration_of(migration))
                 prep_pending(mut h, name, take q, head, digest, mut out)
             },
-            PlaceRefused(why) => prep_fail(mut h, name, take q, joined("import: ", why), true,
-                mut out),
+            PlaceRefused(why) => prep_fail(mut h, name, take q, "import: \(why)", true, mut out),
             _ => set_prep(mut h, name, Some(take q)),
         },
         Aborting(_, _) => match reply {

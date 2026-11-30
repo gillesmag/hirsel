@@ -533,13 +533,8 @@ pub fn check[S: key, A](m: Model[S, A], b: Bounds) -> Result[(), ()] {
         },
         ToDepth(stats, limit) => {
             let mut text = string.from("model: to depth ")
-            string.push_u64(mut text, stats.depth)
-            string.push(mut text, " (")
-            string.push(mut text, limit_name(limit))
-            string.push(mut text, "), not closed; states ")
-            string.push_u64(mut text, stats.states)
-            string.push(mut text, ", edges ")
-            string.push_u64(mut text, stats.edges)
+            string.push(mut text,
+                "\(stats.depth) (\(limit_name(limit))), not closed; states \(stats.states), edges \(stats.edges)")
             fail(take text)
         },
     }
@@ -875,12 +870,8 @@ pub fn conforms_check[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: B
         Diverged(i, width, reason) => {
             let entry = view trace[i]
             let mut out = string.from("model: conforms: diverged at entry ")
-            string.push_u64(mut out, i)
-            string.push(mut out, " of ")
-            string.push_u64(mut out, list.len(trace))
-            string.push(mut out, " (")
-            string.push(mut out, display_seen(v, b, entry.hint, entry.seen))
-            string.push(mut out, "): ")
+            string.push(mut out,
+                "\(i) of \(list.len(trace)) (\(display_seen(v, b, entry.hint, entry.seen))): ")
             match reason {
                 NoTransition => string.push(mut out, "no transition"),
                 HintMismatch(hint) => {

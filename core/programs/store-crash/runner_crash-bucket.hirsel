@@ -195,9 +195,7 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     }
     let seen = latest.read(status)
     let mut line = string.from("READY ")
-    string.push_u64(mut line, seen.activation)
-    string.push_char(mut line, ' ')
-    string.push_u64(mut line, seen.n_place)
+    string.push(mut line, "\(seen.activation) \(seen.n_place)")
     say(out, take line)
     if has_flag(argv, "--idle-fence") {
         say_ended(out, take running)
@@ -293,9 +291,7 @@ fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
         None => 0u64
     }
     let mut line = string.from("FOLLOW ")
-    string.push_u64(mut line, store.version(image))
-    string.push_char(mut line, ' ')
-    string.push_u64(mut line, accumulated)
+    string.push(mut line, "\(store.version(image)) \(accumulated)")
     let _ = take mirror
     let _ = take owner
     result.unwrap(store.close_follower_service(take service))

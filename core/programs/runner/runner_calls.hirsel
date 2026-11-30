@@ -385,8 +385,7 @@ fn wsock_text(take prefix: String, e: std.wsock.Error) -> String {
     let mut line = take prefix
     match e {
         Allocation(k) => {
-            string.push(mut line, "allocation requested ")
-            string.push_u64(mut line, k.requested)
+            string.push(mut line, "allocation requested \(k.requested)")
         },
         Network(_) => string.push(mut line, "network"),
         Http(status) => {
@@ -529,10 +528,7 @@ fn cause_text(take prefix: String, cs: Causes) -> String {
             Unwrap => string.push(mut line, "Unwrap"),
             Cancelled => string.push(mut line, "Cancelled"),
             Capacity(k) => {
-                string.push(mut line, "Capacity requested ")
-                string.push_u64(mut line, k.requested)
-                string.push(mut line, " available ")
-                string.push_u64(mut line, k.available)
+                string.push(mut line, "Capacity requested \(k.requested) available \(k.available)")
             },
             OutOfTime => string.push(mut line, "OutOfTime"),
             Stack => string.push(mut line, "Stack"),

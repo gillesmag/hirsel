@@ -109,20 +109,12 @@ fn push_store_error(mut line: String, problem: store.Error) {
             "a Preview cannot serve as a backup, export or archive source"),
         PreviewExpired => string.push(mut line, "the archive no longer holds this Preview"),
         ExportDirectory => string.push(mut line, "an export directory, not a place store"),
-        LimitsDiffer(recorded) => {
-            string.push(mut line, "the store records limits frame ");
-            string.push_u64(mut line, recorded.frame);
-            string.push(mut line, ", value ");
-            string.push_u64(mut line, recorded.value);
-            string.push(mut line, ", meta ");
-            string.push_u64(mut line, recorded.meta);
-            string.push(mut line, "; the config names others")
-        },
+        LimitsDiffer(recorded) => string.push(mut line,
+            "the store records limits frame \(recorded.frame), value \(recorded.value), meta \(recorded.meta); the config names others"),
         Fenced(_) => string.push(mut line, "another writer claimed the bucket store"),
         Lost => string.push(mut line, "the bucket store writer claim was lost"),
         Superseded(actual) => {
-            string.push(mut line, "the bucket store claim was superseded at epoch ")
-            string.push_u64(mut line, actual.epoch)
+            string.push(mut line, "the bucket store claim was superseded at epoch \(actual.epoch)")
         },
         Undecided => string.push(mut line, "the object store head write has an unknown outcome"),
         Declared(_) => string.push(mut line,
@@ -147,18 +139,11 @@ fn push_store_error(mut line: String, problem: store.Error) {
 }
 
 fn push_describe_refusal(mut line: String, found: u32, supported: u32) {
-    string.push(mut line, "UnsupportedDescribeVersion(")
-    string.push_u64(mut line, int.widen(found))
-    string.push(mut line, ", ")
-    string.push_u64(mut line, int.widen(supported))
-    string.push(mut line, ")")
+    string.push(mut line, "UnsupportedDescribeVersion(\(found), \(supported))")
 }
 
 fn push_capacity(mut line: String, cap: Capacity) {
-    string.push_u64(mut line, cap.requested)
-    string.push(mut line, " bytes requested, ")
-    string.push_u64(mut line, cap.available)
-    string.push(mut line, " available")
+    string.push(mut line, "\(cap.requested) bytes requested, \(cap.available) available")
 }
 
 pub type StartGrant: key + shareable + cross = ExecutableRoot | HostingTask | ByteBound
@@ -211,11 +196,7 @@ fn push_start_shortage(mut line: String, short: StartCapacity) {
     string.push(mut line, name)
     string.push(mut line, ": ")
     push_capacity(mut line, start_room(short))
-    string.push(mut line, "; raise ")
-    string.push(mut line, setting)
-    string.push(mut line, " to at least ")
-    string.push_u64(mut line, short.minimum)
-    string.push(mut line, " bytes")
+    string.push(mut line, "; raise \(setting) to at least \(short.minimum) bytes")
 }
 
 // One line naming why a place did not start and what to change (RUNNER-SPEC §12.1).
@@ -235,11 +216,8 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, name)
         },
         Exceeds(over) => {
-            string.push(mut line, over.name)
-            string.push(mut line, " is ")
-            string.push_u64(mut line, over.value)
-            string.push(mut line, ", above the most this place accepts, ")
-            string.push_u64(mut line, over.limit)
+            string.push(mut line,
+                "\(over.name) is \(over.value), above the most this place accepts, \(over.limit)")
         },
         Full(short) => push_start_shortage(mut line, short),
         Listen(_) => string.push(mut line, "could not listen"),
@@ -278,14 +256,12 @@ pub fn start_text(problem: StartError) -> String {
         Open(NotCurrent(Empty)) => string.push(mut line,
             "the store is empty, but --hirsel-activation named a version; start without --hirsel-activation for genesis"),
         Open(NotCurrent(Active(version, description, _))) => {
-            string.push(mut line, "the store is at activation ")
-            string.push_u64(mut line, version)
+            string.push(mut line, "the store is at activation \(version)")
             match decode_description(description) {
                 Ok(take stored) => {
                     string.push(mut line, " of image ")
                     push_hex_prefix(mut line, stored.digest)
-                    string.push(mut line, " with n_place ")
-                    string.push_u64(mut line, stored.n_place)
+                    string.push(mut line, " with n_place \(stored.n_place)")
                 },
                 Error(_) => (),
             }
@@ -307,9 +283,7 @@ pub fn start_text(problem: StartError) -> String {
             "has an unbound live claim"),
         Open(KeyedOpQuotaChanged(name, declared, saved)) => {
             keyed_open_report(mut line, name, "declares keys_max ")
-            string.push_u64(mut line, declared)
-            string.push(mut line, ", stored keys_max ")
-            string.push_u64(mut line, saved)
+            string.push(mut line, "\(declared), stored keys_max \(saved)")
         },
         Open(ReplyBoundOwed(debt)) => string.push(mut line, owed_reply_text(debt)),
         Open(KeyedOpChanged(name, field)) => keyed_open_report(mut line, name, field),
@@ -325,8 +299,7 @@ pub fn start_text(problem: StartError) -> String {
         },
         Open(PredecessorChanged(_)) => string.push(mut line, "the installed predecessor changed"),
         Open(InstallVersion(next)) => {
-            string.push(mut line, "the next install activation is ")
-            string.push_u64(mut line, next)
+            string.push(mut line, "the next install activation is \(next)")
         },
         Open(Unsettled(report)) => fate.push_report(mut line, report),
         Open(Operator(refusal)) => push_operator_refusal(mut line, refusal),

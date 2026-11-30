@@ -205,17 +205,13 @@ type CsimGated: send {
 }
 
 fn csim_show_gated(g: CsimGated, mut out: String) {
-    string.push(mut out, "need=")
-    string.push_u64(mut out, g.need)
-    string.push(mut out, " ")
+    string.push(mut out, "need=\(g.need) ")
     csim_show(g.plan, mut out)
 }
 
 fn csim_unreached(seed: u64, outcome: u64) -> String {
     let mut text = string.from("outcome gate: every check passed and seed ")
-    string.push_u64(mut text, seed)
-    string.push(mut text, " reached no verified ")
-    string.push(mut text, csim_outcome_name(outcome))
+    string.push(mut text, "\(seed) reached no verified \(csim_outcome_name(outcome))")
     take text
 }
 

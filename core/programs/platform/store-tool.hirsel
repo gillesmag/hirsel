@@ -56,11 +56,7 @@ fn refused(err: Stderr, name: String) -> Result[(), Exit] waits {
 
 fn finished(out: Stdout, verb: String, stamp: store.ExportStamp) -> Result[(), Exit] waits {
     let mut line = string.from(verb)
-    string.push(mut line, " ")
-    string.push(mut line, id_hex(stamp.store_hi, stamp.store_lo))
-    string.push(mut line, " head ")
-    string.push_u64(mut line, stamp.head)
-    string.push(mut line, "\n")
+    string.push(mut line, " \(id_hex(stamp.store_hi, stamp.store_lo)) head \(stamp.head)\n")
     match stdout.write(out, line) {
         Ok(_) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),
@@ -87,10 +83,8 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     match store.backup_offline(take selected, clone(attempt)) {
         Ok(Some((take stamp, repeats))) => {
             let mut text = string.from("hirsel store backup needs ")
-            string.push_u64(mut text, budget.total)
-            string.push(mut text, " bytes\nhirsel store backup repeats need ")
-            string.push_u64(mut text, repeats)
-            string.push(mut text, " bytes\n")
+            string.push(mut text,
+                "\(budget.total) bytes\nhirsel store backup repeats need \(repeats) bytes\n")
             let _ = stderr.write(err, text)
             finished(out, "backup", stamp)
         },
@@ -165,27 +159,17 @@ fn describe_entry(entry: store.DescribeEntry, stats: bool) -> String {
             string.push(mut text, std.hex.encode(entry.revision))
         }
     }
-    string.push(mut text, ": ")
-    string.push_u64(mut text, entry.rows)
-    string.push(mut text, " rows")
+    string.push(mut text, ": \(entry.rows) rows")
     if stats {
-        string.push(mut text, ", ")
-        string.push_u64(mut text, entry.charge)
-        string.push(mut text, " bytes")
+        string.push(mut text, ", \(entry.charge) bytes")
     }
     take text
 }
 
 fn format_scrub_round(round: store.ScrubRound) -> String {
     let mut text = string.from("last complete round: versions ")
-    string.push_u64(mut text, round.start_version)
-    string.push(mut text, "..")
-    string.push_u64(mut text, round.end_version)
-    string.push(mut text, ", ")
-    string.push_u64(mut text, round.examined)
-    string.push(mut text, " bytes, ")
-    string.push_u64(mut text, round.faults)
-    string.push(mut text, " errors")
+    string.push(mut text,
+        "\(round.start_version)..\(round.end_version), \(round.examined) bytes, \(round.faults) errors")
     take text
 }
 
@@ -194,35 +178,26 @@ fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr
     let rendered = match fact {
         DescribeHead(id, head) => {
             let mut text = string.from("store ")
-            string.push(mut text, id_hex(id.hi, id.lo))
-            string.push(mut text, " head ")
-            string.push_u64(mut text, head)
+            string.push(mut text, "\(id_hex(id.hi, id.lo)) head \(head)")
             take text
         },
         DescribeCollection(entry) => describe_entry(entry, stats),
         DescribeOpenPacks(held) => {
             let mut text = string.from("hirsel store: ")
-            string.push_u64(mut text, held)
-            string.push(mut text, " open packs\n")
+            string.push(mut text, "\(held) open packs\n")
             let _ = stderr.write(err, text)
             return Ok(())
         },
         _ if !stats => return Ok(()),
         DescribeAccount(generation, amount) => {
             let mut text = string.from("account at cut ")
-            string.push_u64(mut text, generation)
-            string.push(mut text, ": ")
-            string.push_u64(mut text, amount)
+            string.push(mut text, "\(generation): \(amount)")
             take text
         },
         DescribeJournal(summary) => {
             let mut text = string.from("journal: ")
-            string.push_u64(mut text, summary.segments)
-            string.push(mut text, " segments, ")
-            string.push_u64(mut text, summary.journal_bytes)
-            string.push(mut text, " bytes, ")
-            string.push_u64(mut text, summary.frames)
-            string.push(mut text, " frames")
+            string.push(mut text,
+                "\(summary.segments) segments, \(summary.journal_bytes) bytes, \(summary.frames) frames")
             take text
         },
         DescribeScrubRound(round) => format_scrub_round(round),
@@ -233,24 +208,13 @@ fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr
                 2 => "projector ",
                 _ => "import ",
             })
-            string.push(mut text, name)
-            string.push(mut text, " branch ")
-            string.push_u64(mut text, int.widen(branch_id))
-            string.push(mut text, " version ")
-            string.push_u64(mut text, version)
+            string.push(mut text, "\(name) branch \(branch_id) version \(version)")
             take text
         },
         DescribePack(seq, class, frames, live, amount) => {
             let mut text = string.from("p-")
-            string.push_u64(mut text, seq)
-            string.push(mut text, " class ")
-            string.push_u64(mut text, int.widen(class))
-            string.push(mut text, " frames ")
-            string.push_u64(mut text, int.widen(frames))
-            string.push(mut text, " live ")
-            string.push_u64(mut text, live)
-            string.push(mut text, " bytes ")
-            string.push_u64(mut text, amount)
+            string.push(mut text,
+                "\(seq) class \(class) frames \(frames) live \(live) bytes \(amount)")
             take text
         },
     }
@@ -272,10 +236,7 @@ fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Pa
     let _ = stderr.write(err, text)
     for part in parts {
         let mut detail = string.from("  ")
-        string.push(mut detail, part.name)
-        string.push(mut detail, " ")
-        string.push_u64(mut detail, part.amount)
-        string.push(mut detail, "\n")
+        string.push(mut detail, "\(part.name) \(part.amount)\n")
         let _ = stderr.write(err, detail)
     }
     if verb == "verify" {
@@ -321,10 +282,7 @@ fn describe(d: Dir, c: Clock, verb: String, out: Stdout, err: Stderr) -> Result[
             Ok(Error(e)) => return refused(err, store_refusal(e)),
             Ok(Ok(_)) => {
                 let mut text = string.from("hirsel store ")
-                string.push(mut text, verb)
-                string.push(mut text, " needs ")
-                string.push_u64(mut text, budget.total)
-                string.push(mut text, " bytes\n")
+                string.push(mut text, "\(verb) needs \(budget.total) bytes\n")
                 let _ = stderr.write(err, text)
                 return Ok(())
             },
@@ -339,10 +297,7 @@ fn backup_fault(err: Stderr, fault: store.Fault) -> Result[(), Exit] waits {
 
 fn format_fault(prefix: String, fault: store.Fault) -> String {
     let mut text = string.from(prefix)
-    string.push(mut text, fault.file)
-    string.push(mut text, " at ")
-    string.push_u64(mut text, fault.offset)
-    string.push(mut text, " ")
+    string.push(mut text, "\(fault.file) at \(fault.offset) ")
     string.push(mut text, match fault.why {
         Checksum => "Checksum",
         Truncated => "Truncated",
@@ -376,15 +331,11 @@ fn capture_part_shortage(err: Stderr, verb: String, cause: Capacity, name: Strin
 
 fn verify_done(out: Stdout, totals: store.CheckTotals) -> Result[(), Exit] waits {
     let mut text = string.from("verify: scrubbed ")
-    string.push_u64(mut text, totals.scrubbed)
-    string.push(mut text, " bytes, walked ")
-    string.push_u64(mut text, totals.pages)
-    string.push(mut text, " pages, checked ")
-    string.push_u64(mut text, totals.journal)
+    string.push(mut text,
+        "\(totals.scrubbed) bytes, walked \(totals.pages) pages, checked \(totals.journal)")
     string.push(mut text,
         " journal bytes (frames only; priors, trim dropped and uncertain fork keyed surcharge not checked, verify --release checks them), ")
-    string.push_u64(mut text, totals.faults)
-    string.push(mut text, " faults\n")
+    string.push(mut text, "\(totals.faults) faults\n")
     say(out, text)?
     if totals.faults != 0 {
         return Error(Exit(status: 1u8))
@@ -419,10 +370,8 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
         Error(CheckStore(e)) => return refused(err, store_refusal(e)),
     }
     let mut text = string.from("hirsel store verify needs ")
-    string.push_u64(mut text, budget.total)
-    string.push(mut text, " bytes\nhirsel store verify repeats need ")
-    string.push_u64(mut text, totals.repeats)
-    string.push(mut text, " bytes\n")
+    string.push(mut text,
+        "\(budget.total) bytes\nhirsel store verify repeats need \(totals.repeats) bytes\n")
     let _ = stderr.write(err, text)
     verify_done(out, totals)
 }

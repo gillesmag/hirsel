@@ -510,13 +510,7 @@ fn radix_digits_invalid() -> u64 {
 fn number_check(operation: String, row: u64, got: u64, want: u64) {
     if got != want {
         let mut message = string.new()
-        string.push(mut message, operation)
-        string.push(mut message, " row ")
-        string.push_u64(mut message, row)
-        string.push(mut message, " got ")
-        string.push_u64(mut message, got)
-        string.push(mut message, " expected ")
-        string.push_u64(mut message, want)
+        string.push(mut message, "\(operation) row \(row) got \(got) expected \(want)")
         fail(take message)
     }
 }

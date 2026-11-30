@@ -82,18 +82,9 @@ type RelaySweepEnd: key {
 }
 
 fn show_relay_sweep_end(e: RelaySweepEnd, mut out: String) {
-    string.push(mut out, "allocations ")
-    string.push_u64(mut out, e.allocations)
-    string.push(mut out, " permissions ")
-    string.push_u64(mut out, e.permissions)
-    string.push(mut out, " channels ")
-    string.push_u64(mut out, e.channels)
-    string.push(mut out, " pool_free ")
-    string.push_u64(mut out, e.pool_free)
-    string.push(mut out, " revoked ")
-    string.push_u64(mut out, e.revoked)
-    string.push(mut out, " replies ")
-    string.push_u64(mut out, e.replies)
+    string.push(mut out,
+        "allocations \(e.allocations) permissions \(e.permissions) channels \(e.channels) pool_free \(e.pool_free) revoked \(e.revoked)")
+    string.push(mut out, " replies \(e.replies)")
 }
 
 fn swept_relay_flow(mut rl: turn.Relay, rnd: Random, now: turn.Now, o: turn.Origin,

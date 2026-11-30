@@ -146,39 +146,25 @@ fn note(mut sc: Scan, take p: Problem) {
     }
 }
 
-fn joined(a: String, b: String) -> String {
-    let mut t = string.from(a)
-    string.push(mut t, b)
-    t
-}
-
 // A flag as errors and help name it: `--long`, or `--long <VALUE>` when it takes a value.
 fn shown(s: Spec, slot: u64) -> String {
     let f = s.slots[slot]
     if f.kind >= ARG {
-        let mut t = string.from(if f.required {
-            "<"
+        let mut t = if f.required {
+            "<\(f.long)>"
         } else {
-            "["
-        })
-        string.push(mut t, f.long)
-        string.push(mut t, if f.required {
-            ">"
-        } else {
-            "]"
-        })
+            "[\(f.long)]"
+        }
         if f.kind == REST {
             string.push(mut t, "...")
         }
         return t
     }
-    let mut t = joined("--", f.long)
-    if f.kind != SWITCH && f.kind != COUNT {
-        string.push(mut t, " <")
-        string.push(mut t, f.value_name)
-        string.push(mut t, ">")
+    if f.kind == SWITCH || f.kind == COUNT {
+        "--\(f.long)"
+    } else {
+        "--\(f.long) <\(f.value_name)>"
     }
-    t
 }
 
 // Whether flag `slot` may be given while `cmd` is the current command.
@@ -276,13 +262,13 @@ fn read_long(mut sc: Scan, s: Spec, words: List[String], i: u64, t: String) -> u
     }
     let Some((slot, negated)) = find_long(s, sc.cmd, name) else {
         let suggested = best(name, long_names(s, sc.cmd))
-        note(mut sc, Unknown(joined("--", name), suggested))
+        note(mut sc, Unknown("--\(name)", suggested))
         return i
     }
     let kind = s.slots[slot].kind
     if kind == SWITCH || kind == COUNT {
         if let Some(k) = eq {
-            note(mut sc, SwitchValue(joined("--", name), string.from(string.slice(body, k + 1,
+            note(mut sc, SwitchValue("--\(name)", string.from(string.slice(body, k + 1,
                 string.byte_len(body)))))
         } else if kind == SWITCH {
             set_switch(mut sc, s, slot, !negated)
@@ -488,7 +474,7 @@ fn settle(mut sc: Scan, s: Spec, reads: List[EnvRead]) {
                     Set(v) => {
                         if string.byte_len(v) > 0 {
                             sc.given[slot] = 2
-                            let mut from_env = joined("$", variable)
+                            let mut from_env = "$\(variable)"
                             string.push(mut from_env, "=")
                             string.push(mut from_env, v)
                             if f.kind == SWITCH {
@@ -511,7 +497,7 @@ fn settle(mut sc: Scan, s: Spec, reads: List[EnvRead]) {
                     }
                     Unreadable => {
                         sc.given[slot] = 2
-                        note(mut sc, Invalid(shown(s, slot), joined("$", variable), string.from(
+                        note(mut sc, Invalid(shown(s, slot), "$\(variable)", string.from(
                             "the variable is not valid UTF-8")))
                     }
                     Unset => {}

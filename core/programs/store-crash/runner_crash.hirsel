@@ -351,8 +351,7 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
 
 fn ack(out: Stdout, v: u64) waits {
     let mut line = string.with_capacity(32u64)
-    string.push(mut line, "ACK ")
-    string.push_u64(mut line, v)
+    string.push(mut line, "ACK \(v)")
     result.unwrap(stdout.write(out, line))
 }
 

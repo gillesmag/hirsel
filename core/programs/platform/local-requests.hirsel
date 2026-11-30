@@ -16,11 +16,7 @@ fn refused_of(r: platform.Refused) -> Refused {
 }
 
 fn capacity_text(mut s: String, kind: String, c: Capacity) {
-    string.push(mut s, kind)
-    string.push(mut s, " needs ")
-    string.push_u64(mut s, c.requested)
-    string.push(mut s, " bytes, has ")
-    string.push_u64(mut s, c.available)
+    string.push(mut s, "\(kind) needs \(c.requested) bytes, has \(c.available)")
 }
 
 // A store error, named so a refused create or start says which store and which bound or

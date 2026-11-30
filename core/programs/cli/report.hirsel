@@ -143,9 +143,7 @@ fn has_positionals(s: Spec, cmd: u64) -> bool {
 }
 
 fn quoted(mut out: String, t: String) {
-    string.push(mut out, "'")
-    string.push(mut out, sanitize(t))
-    string.push(mut out, "'")
+    string.push(mut out, "'\(sanitize(t))'")
 }
 
 fn tip(mut out: String) {
@@ -170,7 +168,7 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
                 Some(h) => {
                     tip(mut out)
                     string.push(mut out, "a similar argument exists: ")
-                    quoted(mut out, joined("--", h))
+                    quoted(mut out, "--\(h)")
                 }
                 None => {
                     if has_positionals(s, cmd) {
@@ -178,7 +176,7 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
                         string.push(mut out, "to pass ")
                         quoted(mut out, t)
                         string.push(mut out, " as a value, use ")
-                        quoted(mut out, joined("-- ", t))
+                        quoted(mut out, "-- \(t)")
                     }
                 }
             }

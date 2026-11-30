@@ -95,21 +95,18 @@ fn tidy_like() -> Spec {
 fn error_reports() -> Result[(), ()] {
     let s = tidy_like()
     let tail = "\n\nUsage: app [OPTIONS] [FILE]\n\nFor more information, try '--help'.\n"
-    expect("--colr", report_of(s, some_words("--colr", ""), 4), joined(
-        "error: unexpected argument '--colr' found\n\n  tip: a similar argument exists: '--color'",
-        tail))
-    expect("--zzz", report_of(s, some_words("--zzz", ""), 4), joined(
-        "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'",
-        tail))
-    expect("--color allways", report_of(s, some_words("--color", "allways"), 4), joined(
-        "error: invalid value 'allways' for '--color <WHEN>'\n  [possible values: auto, always, never]\n\n  tip: a similar value exists: 'always'",
-        tail))
-    expect("an escape sequence", report_of(s, some_words("x", "\u{1b}]0;owned\u{7}"), 4), joined(
-        "error: unexpected argument '^[]0;owned^G' found", tail))
+    expect("--colr", report_of(s, some_words("--colr", ""), 4),
+        "error: unexpected argument '--colr' found\n\n  tip: a similar argument exists: '--color'\(tail)")
+    expect("--zzz", report_of(s, some_words("--zzz", ""), 4),
+        "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'\(tail)")
+    expect("--color allways", report_of(s, some_words("--color", "allways"), 4),
+        "error: invalid value 'allways' for '--color <WHEN>'\n  [possible values: auto, always, never]\n\n  tip: a similar value exists: 'always'\(tail)")
+    expect("an escape sequence", report_of(s, some_words("x", "\u{1b}]0;owned\u{7}"), 4),
+        "error: unexpected argument '^[]0;owned^G' found\(tail)")
     let mut more = some_words("a", "b")
     list.push(mut more, string.from("c"))
-    expect("more errors", report_of(s, more, 1), joined(
-        "error: unexpected argument 'b' found\nerror: 1 more error was left out", tail))
+    expect("more errors", report_of(s, more, 1),
+        "error: unexpected argument 'b' found\nerror: 1 more error was left out\(tail)")
     let mut g = spec("git", "")
     let top = root(g)
     let _ = sub(mut g, top, "add", "")
@@ -161,10 +158,10 @@ fn help_pages() -> Result[(), ()] {
         "Tidy files\n\nUsage: tidy [OPTIONS] [PATH] [COMMAND]\n\nCommands:\n  check  Check without writing\n\nArguments:\n  [PATH]  The file to tidy\n\nOptions:\n"
     let wide_rows =
         "  -v, --verbose...    More output\n      --color <WHEN>  When to colour the output [possible values: auto, always,\n                      never]\n  -o, --out <FILE>    Where to write [default: -]\n      --[no-]cache    Use the cache\n  -h, --help          Print help\n  -V, --version       Print version\n"
-    expect("width 80", help(s, top, 80), joined(head, wide_rows))
+    expect("width 80", help(s, top, 80), "\(head)\(wide_rows)")
     let narrow_rows =
         "  -v, --verbose...\n          More output\n      --color <WHEN>\n          When to colour the output\n          [possible values: auto,\n          always, never]\n  -o, --out <FILE>\n          Where to write [default: -]\n      --[no-]cache\n          Use the cache\n  -h, --help\n          Print help\n  -V, --version\n          Print version\n"
-    expect("width 40", help(s, top, 40), joined(head, narrow_rows))
+    expect("width 40", help(s, top, 40), "\(head)\(narrow_rows)")
     let Some(check) = sub_of(s, "check") else {
         fail("no check")
     }

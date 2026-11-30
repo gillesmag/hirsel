@@ -840,8 +840,7 @@ pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
         let mut removed_any = false
         for (seq, temporary) in batch {
             string.truncate(mut name, 0)
-            string.push(mut name, "p-")
-            string.push_u64(mut name, seq)
+            string.push(mut name, "p-\(seq)")
             if temporary {
                 string.push(mut name, ".tmp")
             }

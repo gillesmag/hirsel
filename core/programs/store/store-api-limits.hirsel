@@ -25,12 +25,8 @@ pub fn store_limits(db: Db) -> StoreLimits {
 }
 
 fn push_capacity_case(mut line: String, name: String, capacity: Capacity) {
-    string.push(mut line, name)
-    string.push(mut line, "(requested: ")
-    string.push_u64(mut line, capacity.requested)
-    string.push(mut line, ", available: ")
-    string.push_u64(mut line, capacity.available)
-    string.push(mut line, ")")
+    string.push(mut line,
+        "\(name)(requested: \(capacity.requested), available: \(capacity.available))")
 }
 
 pub fn full_refusal(cause: StoreCapacity) -> String {

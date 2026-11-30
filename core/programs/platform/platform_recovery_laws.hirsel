@@ -279,12 +279,12 @@ fn release_recovery_traces(c: Clock, rnd: Random) waits {
     let with_report = trace_replayed(c, rnd, true)
     let prefix =
         "No recovery candidate matches the store at activation 11: its release identity is 0404040404040404040404040404040404040404040404040404040404040404 at n_place 524288; candidates: 0707070707070707070707070707070707070707070707070707070707070707 with identity 0101010101010101010101010101010101010101010101010101010101010101 at n_place 1048576, 0909090909090909090909090909090909090909090909090909090909090909 with identity 0101010101010101010101010101010101010101010101010101010101010101 at n_place 1048576; last start: "
-    expect(failing_cause(with_report, "g") == Some(joined(prefix,
-        "NotCurrent: the store is at activation 11; this start requested 3")),
+    expect(failing_cause(with_report, "g") == Some(
+        "\(prefix)NotCurrent: the store is at activation 11; this start requested 3"),
         "T2: inventory lost the reported refusal")
     let _ = take with_report
     let without_report = trace_replayed(c, rnd, false)
-    expect(failing_cause(without_report, "g") == Some(joined(prefix, "exit status 1")),
+    expect(failing_cause(without_report, "g") == Some("\(prefix)exit status 1"),
         "T2: an unreported end did not supply its exit status")
     let _ = take without_report
     // The bare, wrong-allowance and misordered native installs all report this identity.

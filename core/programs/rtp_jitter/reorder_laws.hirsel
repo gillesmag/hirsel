@@ -358,17 +358,8 @@ fn plan_gen() -> std.prop.Gen[Plan] {
         }
         plan
     }, fn(p: Plan, mut out: String) {
-        string.push(mut out, "Plan(codec: ")
-        string.push_u64(mut out, p.codec)
-        string.push(mut out, ", window: ")
-        string.push_u64(mut out, p.window)
-        string.push(mut out, ", seq0: ")
-        string.push_u64(mut out, int.widen(p.seq0))
-        string.push(mut out, ", ts0: ")
-        string.push_u64(mut out, int.widen(p.ts0))
-        string.push(mut out, ", packets: ")
-        string.push_u64(mut out, list.len(p.packets))
-        string.push(mut out, ", arrivals: [")
+        string.push(mut out,
+            "Plan(codec: \(p.codec), window: \(p.window), seq0: \(p.seq0), ts0: \(p.ts0), packets: \(list.len(p.packets)), arrivals: [")
         for a in p.arrivals {
             string.push_u64(mut out, a)
             string.push(mut out, " ")

@@ -50,8 +50,7 @@ pub fn check_path(filename: String) -> Result[(), String] {
                     string.push(mut message,
                         "contains '..'; use a path within the granted directory")
                 } else {
-                    string.push(mut message, "is invalid at byte ")
-                    string.push_u64(mut message, offset)
+                    string.push(mut message, "is invalid at byte \(offset)")
                     string.push(mut message,
                         "; expected a relative path without empty, '.' or NUL components")
                 }

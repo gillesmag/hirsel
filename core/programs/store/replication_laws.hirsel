@@ -110,12 +110,7 @@ fn replication_mix(previous: Inline[u8, 32], entry_version: u64, value: u64) -> 
 
 fn replication_failure(node: String, seed: u64, entry_version: u64, cause: String) -> Never {
     let mut message = string.from(node)
-    string.push(mut message, " seed ")
-    string.push_u64(mut message, seed)
-    string.push(mut message, " Position(main, ")
-    string.push_u64(mut message, entry_version)
-    string.push(mut message, "): ")
-    string.push(mut message, cause)
+    string.push(mut message, " seed \(seed) Position(main, \(entry_version)): \(cause)")
     fail(take message)
 }
 

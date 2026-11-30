@@ -1167,16 +1167,8 @@ type SweepEnd: key {
 }
 
 fn show_sweep_end(e: SweepEnd, mut out: String) {
-    string.push(mut out, "state ")
-    string.push_u64(mut out, int.widen(e.state))
-    string.push(mut out, " channel ")
-    string.push_u64(mut out, int.widen(e.channel))
-    string.push(mut out, " expires ")
-    string.push_u64(mut out, e.expires_s)
-    string.push(mut out, " s sent ")
-    string.push_u64(mut out, e.sent)
-    string.push(mut out, " waits ")
-    string.push_u64(mut out, e.waits)
+    string.push(mut out,
+        "state \(e.state) channel \(e.channel) expires \(e.expires_s) s sent \(e.sent) waits \(e.waits)")
 }
 
 /// One sweep: its seed, and how many extra permissions are asked for just before the

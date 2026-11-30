@@ -355,13 +355,7 @@ pub fn repro(c: Clocks) -> String {
     string.push_u64(mut out, c.seed)
     for index in 0u64 .. list.len(c.hands) {
         for p in c.hands[index].pauses {
-            string.push(mut out, "; pause clock ")
-            string.push_u64(mut out, index)
-            string.push(mut out, " [")
-            string.push_u64(mut out, p.start)
-            string.push(mut out, ", ")
-            string.push_u64(mut out, p.end)
-            string.push(mut out, ")")
+            string.push(mut out, "; pause clock \(index) [\(p.start), \(p.end))")
         }
     }
     take out

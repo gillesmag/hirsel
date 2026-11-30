@@ -21,12 +21,7 @@ fn push_base64(mut out: String, input: Bytes) {
 pub fn hash(password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[String, PhcError] {
     let digest = tag(password, salt, cost, 32)?
     let mut phc = "$argon2id$v=19$m="
-    string.push_u64(mut phc, int.widen(cost.memory_kib))
-    string.push(mut phc, ",t=")
-    string.push_u64(mut phc, int.widen(cost.passes))
-    string.push(mut phc, ",p=")
-    string.push_u64(mut phc, int.widen(cost.lanes))
-    string.push(mut phc, "$")
+    string.push(mut phc, "\(cost.memory_kib),t=\(cost.passes),p=\(cost.lanes)$")
     push_base64(mut phc, salt)
     string.push(mut phc, "$")
     push_base64(mut phc, digest)

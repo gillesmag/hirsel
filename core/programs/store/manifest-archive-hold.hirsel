@@ -329,8 +329,7 @@ fn cleanup_segments_below(d: Dir, prev_first: u64, mut name: String) -> Result[(
         let mut removed_any = false
         for (seq, is_end) in batch {
             string.truncate(mut name, 0)
-            string.push(mut name, "j-")
-            string.push_u64(mut name, seq)
+            string.push(mut name, "j-\(seq)")
             if is_end {
                 string.push(mut name, ".end")
             }
@@ -400,8 +399,7 @@ pub fn cleanup_page_manifest_with_holds(d: Dir, current: PageManifest,
     let _ = disk_remove_optional(d, "MANIFEST.tmp")?
     for (gen, temporary) in stale_files {
         string.truncate(mut name, 0)
-        string.push(mut name, "m-")
-        string.push_u64(mut name, gen)
+        string.push(mut name, "m-\(gen)")
         if temporary {
             string.push(mut name, ".tmp")
         }

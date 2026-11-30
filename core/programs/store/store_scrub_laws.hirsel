@@ -633,14 +633,8 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
         }
         if status.estimated_bytes != total || status.rate_bps != expected_rate {
             let mut msg = string.with_capacity(128)
-            string.push(mut msg, "paced scrub expected bytes/rate ")
-            string.push_u64(mut msg, total)
-            string.push(mut msg, "/")
-            string.push_u64(mut msg, expected_rate)
-            string.push(mut msg, ", got ")
-            string.push_u64(mut msg, status.estimated_bytes)
-            string.push(mut msg, "/")
-            string.push_u64(mut msg, status.rate_bps)
+            string.push(mut msg,
+                "paced scrub expected bytes/rate \(total)/\(expected_rate), got \(status.estimated_bytes)/\(status.rate_bps)")
             fail(take msg)
         }
         drop(take pacer)

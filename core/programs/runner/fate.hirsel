@@ -277,12 +277,8 @@ pub fn push_report(mut line: String, report: HeldReport) {
             Request(true) => " hold=request(same_code)",
             Request(false) => " hold=request",
         })
-        string.push(mut line, " fate=")
-        string.push(mut line, fate_name(g.fate))
-        string.push(mut line, " count=")
-        string.push_u64(mut line, g.count)
-        string.push(mut line, " earliest_due=")
-        string.push_u64(mut line, g.earliest_due)
+        string.push(mut line,
+            " fate=\(fate_name(g.fate)) count=\(g.count) earliest_due=\(g.earliest_due)")
     }
     for path in report.unmatched {
         string.push(mut line, "\nunmatched ")

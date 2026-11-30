@@ -1043,14 +1043,8 @@ fn ieee64() -> u64 {
 
 fn ieee_mismatch(row: u64, field: u64, got: u64, want: u64) {
     let mut message = string.new()
-    string.push(mut message, "scalar row ")
-    string.push_u64(mut message, row)
-    string.push(mut message, " output ")
-    string.push_u64(mut message, field)
-    string.push(mut message, " got 0x")
-    string.push_uint(mut message, got, 16, 1, '0')
-    string.push(mut message, " expected 0x")
-    string.push_uint(mut message, want, 16, 1, '0')
+    string.push(mut message,
+        "scalar row \(row) output \(field) got 0x\(got:x) expected 0x\(want:x)")
     fail(take message)
 }
 

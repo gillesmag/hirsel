@@ -579,8 +579,7 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     if limited_status != 503u16 || budget_body !=
         b"{\"refused\":\"budget\",\"requested\":\"48\",\"available\":\"0\"}" {
         let mut problem = string.from("L16 oversized initial status ")
-        string.push_u64(mut problem, int.widen(limited_status))
-        string.push(mut problem, " ")
+        string.push(mut problem, "\(limited_status) ")
         string.push(mut problem, result.unwrap(string.from_utf8(take budget_body)))
         fail(take problem)
     }
@@ -1138,8 +1137,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     }
     if status != 200u16 || opening != sse_law_vector(initial, store.version(store.snapshot(db))) {
         let mut detail = string.from("E6 complete unit, status ")
-        string.push_u64(mut detail, int.widen(status))
-        string.push(mut detail, " body ")
+        string.push(mut detail, "\(status) body ")
         string.push(mut detail, result.unwrap(string.from_utf8(take opening)))
         fail(take detail)
     }

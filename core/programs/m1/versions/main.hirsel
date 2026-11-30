@@ -123,10 +123,7 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
     let outcome = updates(input, at, n, m1.support.case_variant(argv), mut current, mut serial,
         mut completed)
     let mut rendered = m1.support.name("updates=", completed, " pinned=")
-    string.push_u64(mut rendered, sum(pin, n))
-    string.push(mut rendered, " current=")
-    string.push_u64(mut rendered, sum(current, n))
-    string.push(mut rendered, " live=")
+    string.push(mut rendered, "\(sum(pin, n)) current=\(sum(current, n)) live=")
     string.push_u64(mut rendered, live(pin, current)?)
     string.push(mut rendered, "\nafter-unpin=")
     let _ = replace(mut pin, None)

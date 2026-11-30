@@ -114,12 +114,7 @@ fn bind_fixture(n: Net) -> (Listener, Addr) waits {
 
 fn reply(status: u16, fields: String, body: Bytes) -> Bytes {
     let mut h = string.from("HTTP/1.1 ")
-    string.push_u64(mut h, int.widen(status))
-    string.push(mut h, "\r\n")
-    string.push(mut h, fields)
-    string.push(mut h, "Content-Length: ")
-    string.push_u64(mut h, list.len(body))
-    string.push(mut h, "\r\n\r\n")
+    string.push(mut h, "\(status)\r\n\(fields)Content-Length: \(list.len(body))\r\n\r\n")
     let mut wire = string.into_bytes(take h)
     list.append(mut wire, body)
     take wire

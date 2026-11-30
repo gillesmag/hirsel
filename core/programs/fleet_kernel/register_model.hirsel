@@ -251,19 +251,13 @@ fn show_reg_action(a: RegAction, mut out: String) {
     match a {
         Init => string.push(mut out, "Init"),
         AuthPermit(node) => {
-            string.push(mut out, "AuthPermit(")
-            string.push_u64(mut out, node)
-            string.push(mut out, ")")
+            string.push(mut out, "AuthPermit(\(node))")
         },
         SpawnContinue(node) => {
-            string.push(mut out, "SpawnContinue(")
-            string.push_u64(mut out, node)
-            string.push(mut out, ")")
+            string.push(mut out, "SpawnContinue(\(node))")
         },
         ExecCas(idx) => {
-            string.push(mut out, "ExecCas(")
-            string.push_u64(mut out, idx)
-            string.push(mut out, ")")
+            string.push(mut out, "ExecCas(\(idx))")
         },
         ReadSettle => string.push(mut out, "ReadSettle"),
     }
@@ -368,13 +362,7 @@ fn show_obs(l: RegLabel, o: RegObs, mut out: String) {
         LSettleWon => "SettleWon",
         LSettleDead => "SettleDead",
     })
-    string.push(mut out, "(epoch=")
-    string.push_u64(mut out, o.epoch)
-    string.push(mut out, ", att=")
-    string.push_u64(mut out, o.attempt)
-    string.push(mut out, ", perm=")
-    string.push_u64(mut out, o.permit_attempt)
-    string.push(mut out, ")")
+    string.push(mut out, "(epoch=\(o.epoch), att=\(o.attempt), perm=\(o.permit_attempt))")
 }
 
 pub fn reg_boundary() -> std.model.Boundary[RegState, RegAction, RegLabel, RegObs] {

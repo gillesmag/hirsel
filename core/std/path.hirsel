@@ -63,36 +63,22 @@ pub fn join(mut out: String, p: String) -> Result[(), Error] {
     Ok(())
 }
 
-fn last_byte(p: String, start: u64, byte: u8) -> Option[u64] {
-    let b = string.as_bytes(p)
-    let mut at = list.len(b)
-    while at > start {
-        at -= 1
-        if b[at] == byte {
-            return Some(at)
-        }
+fn name_parts(base: String) -> Option[(View[String], View[String])] in base {
+    let Some((head, ext)) = string.rsplit_once(base, ".") else {
+        return None
     }
-    None
-}
-
-fn name_start(p: String) -> u64 {
-    match last_byte(p, 0, b'/') {
-        Some(at) => at + 1,
-        None => 0,
+    if head == "" {
+        return None
     }
-}
-
-fn extension_dot(p: String, start: u64) -> Option[u64] {
-    // As in Rust's rsplit_file_at_dot on valid names, a leading dot alone is not a split.
-    last_byte(p, start + 1, b'.')
+    Some((head, ext))
 }
 
 /// The bytes before the last slash, or None if p has no slash.
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `std.path.parent("a/b/c")` gives `a/b`. `c` has no parent.
 pub fn parent(p: String) -> Option[View[String]] in p {
-    match last_byte(p, 0, b'/') {
-        Some(at) => Some(string.slice(p, 0, at)),
+    match string.rsplit_once(p, "/") {
+        Some((head, _)) => Some(head),
         None => None,
     }
 }
@@ -101,7 +87,10 @@ pub fn parent(p: String) -> Option[View[String]] in p {
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `std.path.name("a/b.txt")` gives `b.txt`.
 pub fn name(p: String) -> View[String] in p {
-    string.slice(p, name_start(p), string.byte_len(p))
+    match string.rsplit_once(p, "/") {
+        Some((_, base)) => base,
+        None => string.slice(p, 0, string.byte_len(p)),
+    }
 }
 
 /// The bytes of name(p) after its last dot. Gives None if there is no dot or if the only
@@ -109,8 +98,8 @@ pub fn name(p: String) -> View[String] in p {
 /// Ex: `a.tar.gz` gives `gz`, `.bashrc` gives None, `a.` gives an empty view, and
 /// `.config.toml` gives `toml`.
 pub fn extension(p: String) -> Option[View[String]] in p {
-    match extension_dot(p, name_start(p)) {
-        Some(at) => Some(string.slice(p, at + 1, string.byte_len(p))),
+    match name_parts(name(p)) {
+        Some((_, ext)) => Some(ext),
         None => None,
     }
 }
@@ -119,12 +108,11 @@ pub fn extension(p: String) -> Option[View[String]] in p {
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `a.tar.gz` gives `a.tar`, `.bashrc` gives `.bashrc`, and `a.` gives `a`.
 pub fn stem(p: String) -> View[String] in p {
-    let start = name_start(p)
-    let end = match extension_dot(p, start) {
-        Some(at) => at,
-        None => string.byte_len(p),
+    let base = name(p)
+    match name_parts(base) {
+        Some((head, _)) => head,
+        None => base,
     }
-    string.slice(p, start, end)
 }
 
 /// The suffix after base and one slash, compared by whole components. Gives None if the

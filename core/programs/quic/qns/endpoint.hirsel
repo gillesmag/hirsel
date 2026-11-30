@@ -85,8 +85,7 @@ fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
     let mut chain: List[Bytes] = list.with_capacity(count)
     for i in 0u64 .. count {
         let mut name = string.from("cert-")
-        string.push_u64(mut name, i)
-        string.push(mut name, ".der")
+        string.push(mut name, "\(i).der")
         list.push(mut chain, result.unwrap(std.file.read(hq, name)))
     }
     let key = result.unwrap(secret.seal(result.unwrap(std.file.read(hq, "key.der")), "sign(p256)"))
@@ -202,8 +201,7 @@ fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
                 _ => "other",
             })
             if let Other(code) = err {
-                string.push(mut line, " ")
-                string.push_u64(mut line, int.widen(code))
+                string.push(mut line, " \(code)")
             }
             say(out, line)
             fail("UDP bind failed")

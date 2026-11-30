@@ -158,12 +158,7 @@ fn model_show_tape(tape: List[(u64, u64)], mut out: String) {
     string.push(mut out, "[")
     let mut sep = ""
     for (kind, slot) in tape {
-        string.push(mut out, sep)
-        string.push(mut out, "(")
-        string.push_u64(mut out, kind)
-        string.push(mut out, ", ")
-        string.push_u64(mut out, slot)
-        string.push(mut out, ")")
+        string.push(mut out, "\(sep)(\(kind), \(slot))")
         sep = ", "
     }
     string.push(mut out, "]")
@@ -203,14 +198,8 @@ fn model_run(tape: List[(u64, u64)]) -> Result[(), String] {
 
 fn model_miss(what: String, wall: u64, kind: u64, k: u64) -> String {
     let mut out = string.from("L1: ")
-    string.push(mut out, what)
-    string.push(mut out, " differ from the model after command ")
-    string.push_u64(mut out, wall)
-    string.push(mut out, " (kind ")
-    string.push_u64(mut out, kind)
-    string.push(mut out, ", slot ")
-    string.push_u64(mut out, k)
-    string.push(mut out, ")")
+    string.push(mut out,
+        "\(what) differ from the model after command \(wall) (kind \(kind), slot \(k))")
     out
 }
 

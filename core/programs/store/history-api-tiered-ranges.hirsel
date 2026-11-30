@@ -66,10 +66,7 @@ pub fn tiered_window_cache_key(request: pager.TieredBucketGet) -> Result[(String
     types.capacity(bound bytes 104 {
         let mut path = string.with_capacity(104)
         pager.history_fill_key(mut path, "p-", request.pack_ref)
-        string.push(mut path, "-")
-        string.push_u64(mut path, request.window.lo)
-        string.push(mut path, "-")
-        string.push_u64(mut path, request.window.hi)
+        string.push(mut path, "-\(request.window.lo)-\(request.window.hi)")
         (take path, None)
     })
 }

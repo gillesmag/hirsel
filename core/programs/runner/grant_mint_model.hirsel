@@ -335,8 +335,7 @@ fn show_grant(action: GrantAction, mut out: String) {
         Resolve(t) => ("resolve ", t),
         Finish(i) => ("finish ", i),
     }
-    string.push(mut out, name)
-    string.push_u64(mut out, n)
+    string.push(mut out, "\(name)\(n)")
 }
 
 type Law = Contained | Unblocked

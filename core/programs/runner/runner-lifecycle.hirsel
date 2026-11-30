@@ -835,8 +835,7 @@ fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError
         Ok(Unstarted) => Ok(()),
         Ok(Forced(count)) => {
             let mut line = string.from("place: forced at the drain deadline, ")
-            string.push_u64(mut line, count)
-            string.push(mut line, " sends abandoned\n")
+            string.push(mut line, "\(count) sends abandoned\n")
             let _ = stderr.write(errors, line)
             Error(full)
         },

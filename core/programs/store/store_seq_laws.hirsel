@@ -340,15 +340,8 @@ fn seq_model_rows(r: Reader, s: Snapshot, seq: SeqTable[u64], model: SeqModel) -
     }
     if num_rows != map.len(model.rows) {
         let mut problem = string.from("missing sequence rows for collection ")
-        string.push_u64(mut problem, int.widen(seq.rows.id))
-        string.push(mut problem, " at version ")
-        string.push_u64(mut problem, version(s))
-        string.push(mut problem, " with next ID ")
-        string.push_u64(mut problem, model.next)
-        string.push(mut problem, ", expected ")
-        string.push_u64(mut problem, map.len(model.rows))
-        string.push(mut problem, ", read ")
-        string.push_u64(mut problem, num_rows)
+        string.push(mut problem,
+            "\(seq.rows.id) at version \(version(s)) with next ID \(model.next), expected \(map.len(model.rows)), read \(num_rows)")
         fail(take problem)
     }
     Ok(())

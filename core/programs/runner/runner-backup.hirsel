@@ -4,12 +4,8 @@
 // the lease before replying `PlaceBackedUp(store_hi, store_lo, head, name)`.
 pub fn store_mismatch(expected: (u64, u64), actual: (u64, u64)) -> String {
     let mut msg = string.from("store identity mismatch (expected ")
-    string.push_uint(mut msg, expected.0, 16u32, 16u64, '0')
-    string.push_uint(mut msg, expected.1, 16u32, 16u64, '0')
-    string.push(mut msg, ", found ")
-    string.push_uint(mut msg, actual.0, 16u32, 16u64, '0')
-    string.push_uint(mut msg, actual.1, 16u32, 16u64, '0')
-    string.push(mut msg, ")")
+    string.push(mut msg,
+        "\(expected.0:016x)\(expected.1:016x), found \(actual.0:016x)\(actual.1:016x))")
     take msg
 }
 

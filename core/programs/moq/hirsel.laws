@@ -1,7 +1,7 @@
 hirsel.laws 1
 moq@1/laws/cache_bounded_and_fetch_served src=ebb8399370009078 sig=4fffe7e717bdc264 run=c2c0c6612d4cbb79 bug=46515263443c75fc oracle=05e9ee19c30b43bf rows=pending
 moq@1/laws/cache_fetch_max_group src=7dc28b23580dff96 sig=7db98422c51a9410 run=c2c0c6612d4cbb79 bug=df8804980b24f9d1 oracle=3316de99314891cb rows=pending
-moq@1/laws/cache_fetch_totality_property src=2246ecfb58cc2542 sig=b81dc13819c9db56 run=c2c0c6612d4cbb79 bug=77451c988fb45843 oracle=f82144354db9b967 rows=pending
+moq@1/laws/cache_fetch_totality_property src=8ac24da515dbe163 sig=b81dc13819c9db56 run=c2c0c6612d4cbb79 bug=77451c988fb45843 oracle=f82144354db9b967 rows=pending
 moq@1/laws/cache_group_ends_follow_eviction src=a81b50dbab066b31 sig=04a24ee1ab358bfb run=c2c0c6612d4cbb79 bug=63f3f0d6f35dd4e4 oracle=7be74f6d9e4def1c rows=pending
 moq@1/laws/cancel_frees_state src=4a932f43a4d4a03a sig=f5aed0254fad54d0 run=c2c0c6612d4cbb79 bug=64dfb31361819347 oracle=64fe02dfa54856f7 rows=pending
 moq@1/laws/data_stream_totality_property src=2eec495a2148d9b2 sig=9be8e60a2ff57f2d run=c2c0c6612d4cbb79 bug=699f54fe597a2977 oracle=26852c0b91f7e640 rows=pending

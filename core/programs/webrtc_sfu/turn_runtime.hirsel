@@ -38,8 +38,7 @@ fn say(out: Stdout, line: String) waits {
 
 fn say_number(out: Stdout, tag: String, n: u64) waits {
     let mut line = string.from(tag)
-    string.push(mut line, " ")
-    string.push_u64(mut line, n)
+    string.push(mut line, " \(n)")
     say(out, line)
 }
 
@@ -120,11 +119,7 @@ fn capture(out: Stdout, transport: String, conn: u64, m: Bytes) waits {
         return
     }
     let mut line = string.from("turn ")
-    string.push(mut line, transport)
-    string.push(mut line, " ")
-    string.push_u64(mut line, conn)
-    string.push(mut line, " ")
-    string.push(mut line, std.hex.encode(m))
+    string.push(mut line, "\(transport) \(conn) \(std.hex.encode(m))")
     say(out, line)
 }
 
@@ -338,11 +333,8 @@ fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) waits {
         Ok(k) => k,
         Error(_) => 0,
     }
-    let mut line = string.from("revoked ")
-    string.push(mut line, result.unwrap(string.from_utf8(copy_of(revoke.subject))))
-    string.push(mut line, " ")
-    string.push_u64(mut line, deleted)
-    say(s.out, line)
+    let subject = result.unwrap(string.from_utf8(copy_of(revoke.subject)))
+    say(s.out, "revoked \(subject) \(deleted)")
 }
 
 /// Runs UDP and TCP TURN until the monotonic deadline in Start, returning the count of

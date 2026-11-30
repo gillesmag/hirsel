@@ -221,15 +221,11 @@ fn csim_show_evidence(ev: CsimEvidence, mut text: String) {
             Persisted => " persisted",
             Torn(_) => " torn",
         })
-        string.push(mut text, "@")
-        string.push_u64(mut text, r.site)
+        string.push(mut text, "@\(r.site)")
         if let Torn(t) = r.outcome {
             string.push(mut text, " kept")
             for (at, n) in t.kept {
-                string.push(mut text, " ")
-                string.push_u64(mut text, at)
-                string.push(mut text, "+")
-                string.push_u64(mut text, n)
+                string.push(mut text, " \(at)+\(n)")
             }
         }
     }

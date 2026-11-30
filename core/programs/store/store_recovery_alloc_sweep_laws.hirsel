@@ -72,12 +72,8 @@ fn recovery_attempt(tasks: Tasks, clock: Clock, rng: Random, fixture: RecoveryCu
             for cause in causes {
                 match cause.kind {
                     Capacity(room) => {
-                        string.push(mut reason, " capacity ")
-                        string.push_u64(mut reason, room.requested)
-                        string.push(mut reason, "/")
-                        string.push_u64(mut reason, room.available)
-                        string.push(mut reason, " at site ")
-                        string.push_u64(mut reason, core.site_word(cause.site))
+                        string.push(mut reason,
+                            " capacity \(room.requested)/\(room.available) at site \(core.site_word(cause.site))")
                     },
                     Fail(message) => string.push(mut reason, message),
                     _ => (),
@@ -130,13 +126,8 @@ fn recovery_allocation_sweep(tasks: Tasks, clock: Clock, rng: Random, out: Stdou
         } else {
             "persistent"
         })
-        string.push(mut summary, " unhit ordinal ")
-        string.push_u64(mut summary, ordinal)
-        string.push(mut summary, ", hits ")
-        string.push_u64(mut summary, total)
-        string.push(mut summary, ", refused opens ")
-        string.push_u64(mut summary, refusals)
-        string.push(mut summary, "\n")
+        string.push(mut summary,
+            " unhit ordinal \(ordinal), hits \(total), refused opens \(refusals)\n")
         stdout.write(out, summary) ?=> |_| "write recovery sweep counts"
     }
     Ok(())

@@ -197,10 +197,7 @@ fn csim_show(p: CsimPlan, mut out: String) {
         ("script_permille", p.script_permille),
     ]
     for (name, value) in settings {
-        string.push(mut out, name)
-        string.push(mut out, "=")
-        string.push_u64(mut out, value)
-        string.push(mut out, " ")
+        string.push(mut out, "\(name)=\(value) ")
     }
     string.push(mut out, "steps[")
     let mut first = true
@@ -209,12 +206,7 @@ fn csim_show(p: CsimPlan, mut out: String) {
             string.push(mut out, " ")
         }
         first = false
-        string.push(mut out, csim_op_name(s.op))
-        string.push(mut out, "(")
-        string.push_u64(mut out, s.a)
-        string.push(mut out, ",")
-        string.push_u64(mut out, s.b)
-        string.push(mut out, ")")
+        string.push(mut out, "\(csim_op_name(s.op))(\(s.a),\(s.b))")
     }
     string.push(mut out, "]")
 }
@@ -260,11 +252,9 @@ fn csim_show_rows(rows: Map[u64, u8], mut out: String) {
     string.push(mut out, "{")
     for k in 0u64 .. CSIM_KEYS {
         if let Some(e) = map.get(rows, k) {
-            string.push_u64(mut out, k)
-            string.push(mut out, ":")
+            string.push(mut out, "\(k):")
             let edit: u64 = int.widen(e)
-            string.push_u64(mut out, edit)
-            string.push(mut out, " ")
+            string.push(mut out, "\(edit) ")
         }
     }
     string.push(mut out, "}")
@@ -417,8 +407,7 @@ fn csim_error_name(e: Error) -> String {
         },
         Unsupported(code) => {
             let mut text = string.from("Unsupported(0x")
-            string.push_uint(mut text, code, 16, 4, '0')
-            string.push(mut text, ")")
+            string.push(mut text, "\(code:04x))")
             take text
         },
         Io(io) => csim_io_name("Io", io),
@@ -429,8 +418,7 @@ fn csim_error_name(e: Error) -> String {
         Missing(_) => "Missing",
         Reclaimed(floor) => {
             let mut text = string.from("Reclaimed(")
-            string.push_u64(mut text, floor)
-            string.push(mut text, ")")
+            string.push(mut text, "\(floor))")
             take text
         },
         Tiered(_) => "Tiered",

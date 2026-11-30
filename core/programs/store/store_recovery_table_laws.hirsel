@@ -242,13 +242,8 @@ fn table_mismatch(mut report: String, mut shown: u64, cell: TableCell, expect: T
     string.push(mut report, table_cell_text(cell))
     string.push(mut report, ": expected ")
     table_push_answer(mut report, expect.answer)
-    string.push(mut report, " v")
-    string.push_u64(mut report, expect.version)
-    string.push(mut report, " walks ")
-    string.push_u64(mut report, expect.walks)
-    string.push(mut report, " probes ")
-    string.push_u64(mut report, expect.probes)
-    string.push(mut report, ", saw ")
+    string.push(mut report,
+        " v\(expect.version) walks \(expect.walks) probes \(expect.probes), saw ")
     table_push_seen(mut report, seen)
 }
 

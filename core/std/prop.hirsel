@@ -683,14 +683,8 @@ pub fn report(f: Found, mut out: String) {
     }
     string.push(mut out, "reproduce: prop.replay(cfg, \"")
     token(f, mut out)
-    string.push(mut out, "\"); after ")
-    string.push_u64(mut out, f.cases)
-    string.push(mut out, " cases, ")
-    string.push_u64(mut out, f.shrinks)
-    string.push(mut out, " shrinks: ")
-    string.push(mut out, f.rendered)
-    string.push(mut out, "; law: ")
-    string.push(mut out, f.message)
+    string.push(mut out,
+        "\"); after \(f.cases) cases, \(f.shrinks) shrinks: \(f.rendered); law: \(f.message)")
 }
 
 fn config_bytes(requested: u64) -> Never {

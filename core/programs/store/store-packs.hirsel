@@ -241,8 +241,7 @@ fn write_pack_run(d: Dir, id: types.StoreKey, layout: PackRun, mut known: PageLo
     for pack in layout.packs {
         encode_pack(id, layout, pack, mut known, mut buffers.out)?
         string.truncate(mut buffers.destination, 0)
-        string.push(mut buffers.destination, "p-")
-        string.push_u64(mut buffers.destination, pack.seq)
+        string.push(mut buffers.destination, "p-\(pack.seq)")
         string.truncate(mut buffers.temporary, 0)
         string.push(mut buffers.temporary, buffers.destination)
         string.push(mut buffers.temporary, ".tmp")

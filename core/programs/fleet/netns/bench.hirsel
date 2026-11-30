@@ -63,13 +63,7 @@ fn bench_one[T](take item: T) -> List[T] {
 
 fn bench_line(out: Stdout, key: String, a: u64, b: u64, c: u64) waits {
     let mut s = string.from(key)
-    string.push(mut s, " ")
-    string.push_u64(mut s, a)
-    string.push(mut s, " ")
-    string.push_u64(mut s, b)
-    string.push(mut s, " ")
-    string.push_u64(mut s, c)
-    string.push(mut s, "\n")
+    string.push(mut s, " \(a) \(b) \(c)\n")
     result.unwrap(stdout.write(out, s))
 }
 

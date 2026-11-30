@@ -1,7 +1,7 @@
 hirsel.laws 1
 mcp@1/example/read_tool_catalog src=4baebe3e1e5ab33f sig=d3130a3026e8d76f run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
 mcp@1/laws/jsonrpc_framing src=44ceac1a9b8de357 sig=eb22fe37fbfedcf3 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
-mcp@1/laws/legacy_session_handshake src=6e9e7142e9bd869b sig=96f3b5ef6804486c run=e6d81eebfad6f76c bug=- oracle=- rows=pending
+mcp@1/laws/legacy_session_handshake src=91aebccb399bfbcf sig=96f3b5ef6804486c run=e6d81eebfad6f76c bug=- oracle=- rows=pending
 mcp@1/laws/players_share_one_listener src=aebee888d7f377bb sig=c938310b92d8ede6 run=e6d81eebfad6f76c bug=- oracle=- rows=pending
 mcp@1/laws/revisions_follow_transport src=fc61451496b186ff sig=64a60a7ccd6a6fc6 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
 mcp@1/laws/server_session_and_per_request src=d6725dfa9c83963a sig=d5229bb4ac41ad52 run=e6d81eebfad6f76c bug=- oracle=- rows=pending

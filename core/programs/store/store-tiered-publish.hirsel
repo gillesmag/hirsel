@@ -263,8 +263,7 @@ pub fn write_tiered_cut(d: Dir, id: types.StoreKey, cut_stage: TieredCutStage,
     mut buffers: manifest.PackBuffers) -> Result[(), types.Failure] waits {
     for written in cut_stage.packs {
         string.truncate(mut buffers.destination, 0)
-        string.push(mut buffers.destination, "p-")
-        string.push_u64(mut buffers.destination, written.seq)
+        string.push(mut buffers.destination, "p-\(written.seq)")
         string.truncate(mut buffers.temporary, 0)
         string.push(mut buffers.temporary, buffers.destination)
         string.push(mut buffers.temporary, ".tmp")

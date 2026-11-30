@@ -262,14 +262,8 @@ fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
     if let Some(reason) = place_violation(p) {
         let format: std.json.Format[T] = result.unwrap(std.json.interop())
         let mut msg = "scale_sim invariant: "
-        string.push(mut msg, reason)
-        string.push(mut msg, " seed=")
-        string.push_u64(mut msg, checks.seed)
-        string.push(mut msg, " step=")
-        string.push_u64(mut msg, checks.steps)
-        string.push(mut msg, " place=")
-        string.push_u64(mut msg, p.place_id)
-        string.push(mut msg, " input=")
+        string.push(mut msg,
+            "\(reason) seed=\(checks.seed) step=\(checks.steps) place=\(p.place_id) input=")
         string.push(mut msg, result.unwrap(std.json.to_string(format, input)))
         fail(take msg)
     }
@@ -890,8 +884,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let ndjson = result.unwrap(std.sim.trace.ndjson(tape))
     let itf = result.unwrap(std.sim.trace.itf(tape, None))
     let mut lines: u64 = 0u64
-    let mut pos: u64 = 0u64
-    while let Some((line, next_pos)) = string.next_line(ndjson, pos) {
+    string.each_line(ndjson, scoped fn(line: String) {
         region r_nd {
             let doc = result.unwrap(std.json.parse(r_nd, line))
             let Some(seed_v) = std.json.pointer(doc, "/seed") else {
@@ -908,8 +901,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             }
         }
         lines += 1u64
-        pos = next_pos
-    }
+    })
     if lines == 0 || lines != sm1_count {
         fail("scale_sim SM1 NDJSON row count mismatch")
     }

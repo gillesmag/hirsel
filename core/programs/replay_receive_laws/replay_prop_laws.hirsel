@@ -310,14 +310,8 @@ fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
 }
 
 fn show_replay_case(c: ReplayCase, mut out: String) {
-    string.push(mut out, "width ")
-    string.push_u64(mut out, c.width)
-    string.push(mut out, ", floor ")
-    string.push_u64(mut out, c.floor)
-    string.push(mut out, ", jump ")
-    string.push_u64(mut out, c.jump)
-    string.push(mut out, ", ops ")
-    string.push_u64(mut out, list.len(c.ops))
+    string.push(mut out,
+        "width \(c.width), floor \(c.floor), jump \(c.jump), ops \(list.len(c.ops))")
 }
 
 const WIDTHS: Inline[u64, 9] =[64, 65, 100, 128, 129, 191, 192, 4095, 4096]
@@ -389,14 +383,7 @@ fn sorted(take unsorted: List[u64]) -> List[u64] {
 
 fn miss(path: String, rule: String, at: u64, op: Offer) -> String {
     let mut out = string.from(path)
-    string.push(mut out, ": ")
-    string.push(mut out, rule)
-    string.push(mut out, " at step ")
-    string.push_u64(mut out, at)
-    string.push(mut out, ", context ")
-    string.push_u64(mut out, op.context)
-    string.push(mut out, ", index ")
-    string.push_u64(mut out, op.index)
+    string.push(mut out, ": \(rule) at step \(at), context \(op.context), index \(op.index)")
     string.push(mut out, if op.authentic {
         ""
     } else {

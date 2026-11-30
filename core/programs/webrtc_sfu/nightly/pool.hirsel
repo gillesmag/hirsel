@@ -242,9 +242,7 @@ fn n3_turns(mut pool: List[N3Unit], clock: Clock, wall: Clock, mut slowest: u64)
 }
 
 fn n3_metric(mut line: String, key: String, value: u64) {
-    string.push(mut line, key)
-    string.push_u64(mut line, value)
-    string.push(mut line, "\n")
+    string.push(mut line, "\(key)\(value)\n")
 }
 
 pub fn main(tasks: Tasks, wall: Clock, out: Stdout) -> Result[(), Exit] waits {

@@ -22,13 +22,13 @@ platform@1/platform/assignment_wake src=af29d723a063c440 sig=f197275943a48452 ru
 platform@1/platform/begin_source_limits src=5e0dfe680fd26f93 sig=80ccd429cdc861d1 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/bucket_activation_witness_distinguishes_prepared src=68954a279c6b93d2 sig=32f98a07e929a399 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 platform@1/platform/bucket_hand_install_adopts_at_12 src=ec426c050ba6a510 sig=e8aab1c70719a7cf run=2f2681ca48ebe043 bug=- oracle=- rows=pending
-platform@1/platform/bucket_moved_activation_recovery src=1e19d36495c6ce30 sig=e5a8e0965431e1c4 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
-platform@1/platform/cutover_survives_host_loss src=4d6b694eac93635c sig=3492a49d67b71fd2 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+platform@1/platform/bucket_moved_activation_recovery src=843e89540a6f3eb6 sig=7c58c316498dd186 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
+platform@1/platform/cutover_survives_host_loss src=19a5b8d2bb94209a sig=7cb2aeaf473ee2b8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_admission_policy src=e196a8ace1d497cc sig=de62ff4f4397f10a run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_drift_retry src=880b4912a0ddd4da sig=e53f45aeedece5ed run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_preview src=f158c876953fd143 sig=2a4d47513bf2a7bf run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deposed_parks_assignment_and_stops_retry_duel src=6e6d6553e36da413 sig=6411bf199f1082f6 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-platform@1/platform/front_catalog_routes_sni src=ecb283e4bc22ba75 sig=18bbd12244f49545 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+platform@1/platform/front_catalog_routes_sni src=83671487c7bed46a sig=9dcffc7de3c763a0 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/front_turn_idle_timeout_lifetime src=c256da06e75eae3d sig=871fb391a152f054 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 platform@1/platform/gated_source_admission src=301dc64aef667175 sig=4b940556a828b128 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/host_online_backup_routes_through_serving_place src=996f7c87feb5099a sig=d1205031eea5b034 run=b1818af2b24835d3 bug=- oracle=- rows=pending

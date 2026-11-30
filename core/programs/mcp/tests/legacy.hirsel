@@ -29,15 +29,8 @@ fn sim_field(wire: Bytes, h: std.http1.Head, name: Bytes) -> Option[Bytes] {
 
 fn sim_reply(status: u16, reason: String, fields: String, body: String) -> Bytes {
     let mut h = string.from("HTTP/1.1 ")
-    string.push_u64(mut h, int.widen(status))
-    string.push(mut h, " ")
-    string.push(mut h, reason)
-    string.push(mut h, "\r\nConnection: close\r\n")
-    string.push(mut h, fields)
-    string.push(mut h, "Content-Length: ")
-    string.push_u64(mut h, string.byte_len(body))
-    string.push(mut h, "\r\n\r\n")
-    string.push(mut h, body)
+    string.push(mut h,
+        "\(status) \(reason)\r\nConnection: close\r\n\(fields)Content-Length: \(string.byte_len(body))\r\n\r\n\(body)")
     string.into_bytes(take h)
 }
 

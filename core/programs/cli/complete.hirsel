@@ -11,7 +11,7 @@ fn inert(c: u8) -> bool {
 fn safe_word(t: String, what: String) {
     let b = string.as_bytes(t)
     if string.byte_len(t) == 0 {
-        fail(joined(what, " is empty, so it cannot be completed"))
+        fail("\(what) is empty, so it cannot be completed")
     }
     for i in 0 .. string.byte_len(t) {
         if !inert(b[i]) {
@@ -61,9 +61,9 @@ fn append_flags(mut out: String, s: Spec, cmd: u64) {
         }
         for j in 0 .. list.len(s.slots) {
             if active(s, cmd, j) {
-                accept_item(joined("--", s.slots[j].long))
+                accept_item("--\(s.slots[j].long)")
                 if s.slots[j].negatable {
-                    accept_item(joined("--", negation(s.slots[j].long)))
+                    accept_item("--\(negation(s.slots[j].long))")
                 }
             }
         }
@@ -118,12 +118,8 @@ pub fn bash_completion(s: Spec) -> String {
     string.push(mut out, name)
     string.push(mut out, "\"\n                ;;\n")
     for c in 1 .. list.len(s.commands) {
-        string.push(mut out, "            ")
-        string.push(mut out, cmd_label(s, s.commands[c].parent))
-        string.push(mut out, ",")
-        string.push(mut out, s.commands[c].name)
-        string.push(mut out, ")\n                cmd=\"")
-        string.push(mut out, cmd_label(s, c))
+        string.push(mut out,
+            "            \(cmd_label(s, s.commands[c].parent)),\(s.commands[c].name))\n                cmd=\"\(cmd_label(s, c))")
         string.push(mut out, "\"\n                ;;\n")
     }
     string.push(mut out,

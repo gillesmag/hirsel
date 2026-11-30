@@ -260,8 +260,7 @@ fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: s
 
 fn announce(out: Stdout, port: u16) waits {
     let mut line = string.from("listening ")
-    string.push_u64(mut line, int.widen(port))
-    string.push(mut line, "\n")
+    string.push(mut line, "\(port)\n")
     let _ = stdout.write(out, line)
 }
 

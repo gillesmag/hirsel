@@ -250,13 +250,7 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
             return Error(MigrationFault)
         }
         let got = res?
-        string.push(mut out, "  ")
-        string.push_u64(mut out, g)
-        string.push(mut out, " count=")
-        string.push_u64(mut out, got.count)
-        string.push(mut out, " sum=")
-        string.push_u64(mut out, got.sum)
-        string.push(mut out, "\n")
+        string.push(mut out, "  \(g) count=\(got.count) sum=\(got.sum)\n")
     }
     string.push(mut out, "cell counter=")
     if let Some(v) = cell_get(rd, main_snap, schema.counter)? {

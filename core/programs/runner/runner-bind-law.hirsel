@@ -617,8 +617,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
             let mut detail = string.from("expected one clean disconnect for admission ")
             string.push_u64(mut detail, id)
             if let Some(value) = found {
-                string.push(mut detail, ", observed ")
-                string.push_u64(mut detail, value)
+                string.push(mut detail, ", observed \(value)")
             } else {
                 string.push(mut detail, ", no committed cleanup")
             }
@@ -828,9 +827,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
             let observed = close_packet(mut reader, time, false)
             if observed != expected {
                 let mut text = string.from("wrong close code in case ")
-                string.push_u64(mut text, int.widen(mark))
-                string.push(mut text, ", observed ")
-                string.push_u64(mut text, int.widen(observed))
+                string.push(mut text, "\(mark), observed \(observed)")
                 return Error(take text)
             }
             if mark != 1u8 {

@@ -11,7 +11,7 @@ fn group_with_front(name: String, listen: String, take front: operator.Front) ->
 }
 
 fn refuse_front_registrations(mut r: Rig, name: String) waits {
-    let reason = joined("SNI name already registered: ", name)
+    let reason = "SNI name already registered: \(name)"
     let http: operator.Forward = Http
     let stream: operator.Forward = Stream
     let turn: operator.Forward = Turn(3600u32)

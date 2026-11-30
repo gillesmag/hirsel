@@ -88,11 +88,7 @@ fn arms() -> List[Arm] {
 /// A failure, naming the arm and the held repair it ran with.
 fn say(arm: Arm, held: Held, take what: String) -> String {
     let mut m = string.from("loss ")
-    string.push_uint(mut m, arm.loss, 10, 0, '0')
-    string.push(mut m, " ppm, delay ")
-    string.push_uint(mut m, arm.delay_ns, 10, 0, '0')
-    string.push(mut m, " ns, seed ")
-    string.push_uint(mut m, arm.seed, 10, 0, '0')
+    string.push(mut m, "\(arm.loss:d) ppm, delay \(arm.delay_ns:d) ns, seed \(arm.seed:d)")
     string.push(mut m, if held == Publishing {
         ", held Publishing: "
     } else {

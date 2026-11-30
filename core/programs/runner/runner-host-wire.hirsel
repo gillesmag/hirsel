@@ -23,8 +23,7 @@ fn depose(mut serving: Option[Task[()]], hosting: Option[HostControl], actual: s
 
 fn deposed_line(pair: store.Claim) -> String {
     let mut line = string.from("place: deposed at epoch ")
-    string.push_u64(mut line, pair.epoch)
-    string.push(mut line, "\n")
+    string.push(mut line, "\(pair.epoch)\n")
     line
 }
 

@@ -378,14 +378,10 @@ fn schema_decimal_patterns(limit: String, mut pattern: String) {
         }
         let digit: u64 = int.widen(bound_digits[i] - b'0')
         if digit > low {
-            string.push(mut pattern, string.slice(limit, 0, i))
-            string.push(mut pattern, "[")
-            string.push(mut pattern, string.slice(digits, low, low + 1))
-            string.push(mut pattern, "-")
-            string.push(mut pattern, string.slice(digits, digit - 1, digit))
-            string.push(mut pattern, "][0-9]{")
-            string.push_u64(mut pattern, n - i - 1)
-            string.push(mut pattern, "}|")
+            let prefix = string.slice(limit, 0, i)
+            let lo = string.slice(digits, low, low + 1)
+            let hi = string.slice(digits, digit - 1, digit)
+            string.push(mut pattern, "\(prefix)[\(lo)-\(hi)][0-9]{\(n - i - 1)}|")
         }
     }
     string.push(mut pattern, limit)

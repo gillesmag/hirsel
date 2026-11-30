@@ -114,41 +114,14 @@ fn format_report(rep: scale_sim.SimReport, wall_ms: u64, as_json: bool) -> Strin
         string.push(mut out, "}\n")
         return take out
     }
-    string.push(mut out, "fleet sim OK hosts=")
-    string.push_u64(mut out, rep.hosts)
-    string.push(mut out, " places=")
-    string.push_u64(mut out, rep.places)
-    string.push(mut out, " partitions=")
-    string.push_u64(mut out, rep.partitions)
-    string.push(mut out, " seed=")
-    string.push_u64(mut out, rep.seed)
-    string.push(mut out, " wall_ms=")
-    string.push_u64(mut out, wall_ms)
-    string.push(mut out, " moves=")
-    string.push_u64(mut out, rep.moves_completed)
-    string.push(mut out, " stale_blocked=")
-    string.push_u64(mut out, rep.stale_races_blocked)
-    string.push(mut out, " lost_h=")
-    string.push_u64(mut out, rep.lost_h_settled)
-    string.push(mut out, " ctrl_kills=")
-    string.push_u64(mut out, rep.controller_kills)
-    string.push(mut out, " barrier_blocks=")
-    string.push_u64(mut out, rep.barrier_blocks)
-    string.push(mut out, " freeze_blocks=")
-    string.push_u64(mut out, rep.freeze_blocks)
-    string.push(mut out, " dir_claims=")
-    string.push_u64(mut out, rep.dir_claims)
-    string.push(mut out, " dir_renews=")
-    string.push_u64(mut out, rep.dir_renews)
-    string.push(mut out, " dir_takeovers=")
-    string.push_u64(mut out, rep.dir_takeovers)
-    string.push(mut out, " dir_q_refusals=")
-    string.push_u64(mut out, rep.dir_quarantine_refusals)
-    string.push(mut out, " dir_drift_refusals=")
-    string.push_u64(mut out, rep.dir_drift_refusals)
-    string.push(mut out, " sm1_rows=")
-    string.push_u64(mut out, rep.sm1_rows)
-    string.push(mut out, "\n")
+    string.push(mut out,
+        "fleet sim OK hosts=\(rep.hosts) places=\(rep.places) partitions=\(rep.partitions) seed=\(rep.seed) wall_ms=\(wall_ms) moves=\(rep.moves_completed)")
+    string.push(mut out,
+        " stale_blocked=\(rep.stale_races_blocked) lost_h=\(rep.lost_h_settled) ctrl_kills=\(rep.controller_kills) barrier_blocks=\(rep.barrier_blocks)")
+    string.push(mut out,
+        " freeze_blocks=\(rep.freeze_blocks) dir_claims=\(rep.dir_claims) dir_renews=\(rep.dir_renews) dir_takeovers=\(rep.dir_takeovers)")
+    string.push(mut out,
+        " dir_q_refusals=\(rep.dir_quarantine_refusals) dir_drift_refusals=\(rep.dir_drift_refusals) sm1_rows=\(rep.sm1_rows)\n")
     take out
 }
 

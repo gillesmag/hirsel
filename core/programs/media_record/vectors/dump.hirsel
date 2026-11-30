@@ -17,10 +17,7 @@ fn named(codec: webrtc_sfu.sdp.Codec, suffix: String) -> String {
 
 fn times(mut s: String, label: String, st: Stream) {
     for f in st.frames {
-        string.push(mut s, label)
-        string.push(mut s, " ")
-        string.push_i64(mut s, f.wall - WALL0)
-        string.push(mut s, "\n")
+        string.push(mut s, "\(label) \(f.wall - WALL0)\n")
     }
 }
 

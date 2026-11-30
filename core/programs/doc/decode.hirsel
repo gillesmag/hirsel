@@ -97,8 +97,7 @@ fn named_child(plan: std.json.JsonPlan, item: u64, v: DocView, name: String, mut
 fn array_child(plan: std.json.JsonPlan, item: u64, v: DocView, i: u64, mut s: Shred, depth: u64) ->
     Result[(), ShapeError] {
     let prefix = string.byte_len(s.path)
-    string.push(mut s.path, "/")
-    string.push_u64(mut s.path, i)
+    string.push(mut s.path, "/\(i)")
     take_shape(plan, item, v, mut s, depth)?
     string.truncate(mut s.path, prefix)
     Ok(())
@@ -207,8 +206,7 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                         return Error(wrong(s))
                     }
                     let prefix = string.byte_len(s.path)
-                    string.push(mut s.path, "/")
-                    string.push_u64(mut s.path, i)
+                    string.push(mut s.path, "/\(i)")
                     array_child(plan, k, option.unwrap(at(found, 0)), 0, mut s, depth + 2)?
                     array_child(plan, item, option.unwrap(at(found, 1)), 1, mut s, depth + 2)?
                     string.truncate(mut s.path, prefix)

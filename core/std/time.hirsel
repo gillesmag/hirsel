@@ -437,12 +437,7 @@ pub fn parse_rfc3339(s: String) -> Result[(Timestamp, i32), Error] {
 
 fn write_clock(mut out: String, c: Civil, digits: u64) {
     write_date(mut out, c.date)
-    string.push_char(mut out, 'T')
-    string.push_uint(mut out, int.widen(c.hour), 10, 2, '0')
-    string.push_char(mut out, ':')
-    string.push_uint(mut out, int.widen(c.minute), 10, 2, '0')
-    string.push_char(mut out, ':')
-    string.push_uint(mut out, int.widen(c.second), 10, 2, '0')
+    string.push(mut out, "T\(c.hour:02d):\(c.minute:02d):\(c.second:02d)")
     if digits > 0 {
         let mut f: u64 = int.widen(c.nanos)
         for _ in digits .. 9 {

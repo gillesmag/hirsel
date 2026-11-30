@@ -135,13 +135,7 @@ fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> 
     let mut checksum: u64 = 0
     let outcome = documents(out, input, variant, tx, mut count, mut total, mut checksum)
     let mut rendered = string.new()
-    string.push(mut rendered, "documents=")
-    string.push_u64(mut rendered, count)
-    string.push(mut rendered, " pretty-bytes=")
-    string.push_u64(mut rendered, total)
-    string.push(mut rendered, " sum=")
-    string.push_u64(mut rendered, checksum)
-    string.push(mut rendered, "\n")
+    string.push(mut rendered, "documents=\(count) pretty-bytes=\(total) sum=\(checksum)\n")
     m1.support.put(out, rendered)?
     outcome
 }

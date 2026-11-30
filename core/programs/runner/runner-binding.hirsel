@@ -395,11 +395,8 @@ fn emit_embed_start_error(problem: StartError) {
     }
     let mut text = string.from("")
     if let Some(cap) = shortage {
-        string.push(mut text, "PlaceCapacity(Room { requested: ")
-        string.push_u64(mut text, cap.requested)
-        string.push(mut text, ", available: ")
-        string.push_u64(mut text, cap.available)
-        string.push(mut text, " }): ")
+        string.push(mut text,
+            "PlaceCapacity(Room { requested: \(cap.requested), available: \(cap.available) }): ")
     }
     string.push(mut text, start_text(problem))
     let msg = string.as_bytes(text)

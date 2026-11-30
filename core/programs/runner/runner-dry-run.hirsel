@@ -45,36 +45,22 @@ fn window_setting_source(source: operator.Source) -> String {
 fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
     match refusal {
         Unverified(problems) => {
-            string.push(mut line, "store verify found ")
-            string.push_u64(mut line, problems)
-            string.push(mut line, " problems")
+            string.push(mut line, "store verify found \(problems) problems")
         },
         UnderfundedWindow(budget, from) => {
             string.push(mut line, "place.call_window.calls and place.call_window.item_bytes")
             if let Some(origin) = from {
-                string.push(mut line, " for ")
-                string.push(mut line, origin.place)
-                string.push(mut line, " in ")
-                string.push(mut line, origin.document)
-                string.push(mut line, " (calls: ")
-                string.push(mut line, window_setting_source(origin.calls))
-                string.push(mut line, ", item_bytes: ")
-                string.push(mut line, window_setting_source(origin.item_bytes))
+                string.push(mut line,
+                    " for \(origin.place) in \(origin.document) (calls: \(window_setting_source(origin.calls)), item_bytes: \(window_setting_source(origin.item_bytes))")
                 string.push(mut line, ")")
             } else {
                 string.push(mut line, " (Place defaults)")
             }
             string.push(mut line, " cannot fund one call: ")
             push_capacity(mut line, window_budget_capacity(budget))
-            string.push(mut line, " (service job ")
-            string.push_u64(mut line, budget.service_job)
-            string.push(mut line, ", credit returns ")
-            string.push_u64(mut line, budget.credit_returns)
-            string.push(mut line, ", call backing ")
-            string.push_u64(mut line, budget.call_record)
-            string.push(mut line, ", item buffers ")
-            string.push_u64(mut line, budget.item_buffers)
-            string.push(mut line, ")")
+            string.push(mut line,
+                " (service job \(budget.service_job), credit returns \(budget.credit_returns), call backing \(budget.call_record)")
+            string.push(mut line, ", item buffers \(budget.item_buffers))")
         },
     }
 }
@@ -129,10 +115,7 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
             string.push(mut text, why)
             string.push(mut text, ")")
         }
-        string.push(mut text, ": read ")
-        string.push_u64(mut text, filled.read)
-        string.push(mut text, ", wrote ")
-        string.push_u64(mut text, filled.written)
+        string.push(mut text, ": read \(filled.read), wrote \(filled.written)")
         if let Conflict(keys) = filled.outcome {
             string.push(mut text, ", Conflict: ")
             string.push(mut text, std.hex.encode(keys.first))
@@ -182,10 +165,7 @@ fn dry_run_sizes(input: store.Opening) -> String {
 }
 
 fn dry_run_size(mut text: String, name: String, count: u64) {
-    string.push(mut text, " ")
-    string.push(mut text, name)
-    string.push(mut text, "=")
-    string.push_u64(mut text, count)
+    string.push(mut text, " \(name)=\(count)")
 }
 
 // `hirsel store verify DIR --release EXE` (STORE-SPEC §15.6): the release
@@ -205,11 +185,7 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
             ": this release's revision differs (an open refuses it, a deploy rebuilds it)\n")
     }
     for fault in found.faults {
-        string.push(mut text, "scrub fault ")
-        string.push(mut text, fault.file)
-        string.push(mut text, " at ")
-        string.push_u64(mut text, fault.offset)
-        string.push(mut text, "\n")
+        string.push(mut text, "scrub fault \(fault.file) at \(fault.offset)\n")
     }
     for finding in found.findings {
         string.push(mut text, "finding ")
@@ -235,11 +211,8 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
         string.push(mut text, "\n")
     }
     let problems = list.len(found.changed) + list.len(found.faults) + list.len(found.findings)
-    string.push(mut text, "verify: walked ")
-    string.push_u64(mut text, found.checked)
-    string.push(mut text, " rows and entries, ")
-    string.push_u64(mut text, problems)
-    string.push(mut text, " problems\n")
+    string.push(mut text,
+        "verify: walked \(found.checked) rows and entries, \(problems) problems\n")
     let _ = store.close(take db)
     if !launch_emit(string.as_bytes(text)) {
         return Error(Missing("store report output"))

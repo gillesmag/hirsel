@@ -254,11 +254,8 @@ pub fn message(e: ConfigError) -> String {
         RelaySockets => string.from("invalid TURN relay socket plan"),
         MediaBudget(unit, need, available) => {
             let mut line = string.from("media unit ")
-            string.push_u64(mut line, int.widen(unit))
-            string.push(mut line, " needs ")
-            string.push_u64(mut line, need)
-            string.push(mut line, " bytes for the room plan, --unit-bytes provides ")
-            string.push_u64(mut line, available)
+            string.push(mut line,
+                "\(unit) needs \(need) bytes for the room plan, --unit-bytes provides \(available)")
             take line
         },
     }

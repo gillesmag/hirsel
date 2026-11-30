@@ -352,13 +352,7 @@ fn red_write_gen() -> std.prop.Gen[RedWriteDraw] {
         RedWriteDraw(index, ts, ts1, ts2, distance, since, primary: take primary, prev1: take prev1,
             prev2: take prev2)
     }, fn(d: RedWriteDraw, mut out: String) {
-        string.push(mut out, "RedWrite(idx=")
-        string.push_u64(mut out, d.index)
-        string.push(mut out, ", ts=")
-        string.push_u64(mut out, int.widen(d.ts))
-        string.push(mut out, ", ts1=")
-        string.push_u64(mut out, int.widen(d.ts1))
-        string.push(mut out, ")")
+        string.push(mut out, "RedWrite(idx=\(d.index), ts=\(d.ts), ts1=\(d.ts1))")
     })
 }
 

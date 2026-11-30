@@ -267,8 +267,7 @@ fn write_text(mut output: String, value: String) {
             '\t' => string.push(mut output, "\\t"),
             _ => if cp < 32 || (cp >= 127 && cp <= 159) || cp == 0xfeff || cp == 0xfffe || cp ==
                 0xffff {
-                string.push(mut output, "\\u")
-                string.push_uint(mut output, int.widen(cp), 16, 4, '0')
+                string.push(mut output, "\\u\(cp:04x)")
             } else {
                 string.push_char(mut output, c)
             },

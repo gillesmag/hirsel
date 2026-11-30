@@ -72,12 +72,8 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     } else {
         string.from("Cold mount GETs=0 bytes=0 directory_read_GETs=")
     }
-    string.push_u64(mut msg, reads[0u64])
-    string.push(mut msg, " bucket_read_GETs=")
-    string.push_u64(mut msg, reads[1u64])
-    string.push(mut msg, " child_DELETEs=")
-    string.push_u64(mut msg, child_deletes)
-    string.push(mut msg, "\n")
+    string.push(mut msg,
+        "\(reads[0u64]) bucket_read_GETs=\(reads[1u64]) child_DELETEs=\(child_deletes)\n")
     let _ = stdout.write(out, msg)
     Ok(())
 }
@@ -173,14 +169,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         dir_bytes += deploy_result(archive_hold_file_size(dst, item.name))?
     }
     let mut receipt = string.from("L-A14 mount_ns=")
-    string.push_u64(mut receipt, mounted_ns - start)
-    string.push(mut receipt, " first_open_ns=")
-    string.push_u64(mut receipt, opened_ns - mounted_ns)
-    string.push(mut receipt, " installed_bytes=")
-    string.push_u64(mut receipt, dir_bytes)
-    string.push(mut receipt, " cold_packs=")
-    string.push_u64(mut receipt, list.len(cold))
-    string.push_char(mut receipt, '\n')
+    string.push(mut receipt,
+        "\(mounted_ns - start) first_open_ns=\(opened_ns - mounted_ns) installed_bytes=\(dir_bytes) cold_packs=\(list.len(cold))\n")
     let _ = stdout.write(out, receipt)
     for (seq, _) in cold {
         let path = deploy_result(failure_result_from_rep(manifest.paged_pack_path(seq)))?
@@ -240,12 +230,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         bucket_bytes += entry.size
     }
     let mut object_receipt = string.from("L-A14 bucket_mount_ns=")
-    string.push_u64(mut object_receipt, after_mount - before_mount)
-    string.push(mut object_receipt, " first_open_ns=")
-    string.push_u64(mut object_receipt, after_open - after_mount)
-    string.push(mut object_receipt, " installed_bytes=")
-    string.push_u64(mut object_receipt, bucket_bytes)
-    string.push(mut object_receipt, "\n")
+    string.push(mut object_receipt,
+        "\(after_mount - before_mount) first_open_ns=\(after_open - after_mount) installed_bytes=\(bucket_bytes)\n")
     let _ = stdout.write(out, object_receipt)
     let bt = deploy_result(table(mut bucket_child, "rows", std.codec.key_u64(),
         std.codec.of_bytes()))?

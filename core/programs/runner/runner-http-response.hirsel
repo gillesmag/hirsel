@@ -58,8 +58,7 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
         NotAllowed => http_reply(403u16, "", false, None, false),
         Malformed(detail) => {
             let mut body_text = string.from("{\"refused\":\"malformed\",\"kind\":")
-            string.push_u64(mut body_text, int.widen(detail.kind))
-            string.push(mut body_text, "}")
+            string.push(mut body_text, "\(detail.kind)}")
             http_reply(400u16, take body_text, false, None, false)
         },
         Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
