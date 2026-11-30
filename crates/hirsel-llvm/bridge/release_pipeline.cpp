@@ -800,8 +800,9 @@ class BulkCopyUnrollLimitPass : public OptionalPassInfoMixin<BulkCopyUnrollLimit
                 bytes = Limit + 1;
             each = std::min(Limit + 1, each + bytes);
         }
+        if (!each) return 0;
         uint64_t trips = evolution.getSmallConstantMaxTripCount(&loop);
-        if (!trips || !each) return 0;
+        if (!trips) return 0;
         return each > (Limit + 1) / trips ? Limit + 1 : each * trips;
     }
 
