@@ -44,6 +44,13 @@ Ended and Room units. Add `@hirsel/client/signals` if an application wants
 to preview pending changes. The [subscription example](tests/subscription-cache.ts)
 shows how to read a committed row and project an edit while a call is pending.
 
+A Room subscription samples each peer's state at a playout delay with
+`room.playout(...)` and `room.sample(peer, nowUs)`. A sample is
+`{before, after, fraction, pastUs, stale}`. `pastUs` is how far playout runs
+past the newest state, for extrapolation, and `stale` marks more than
+250,000 µs. [Sampling peer state](../../docs/spec/sdk.md#sampling-peer-state)
+gives the rule.
+
 Build the package with `npm install` and `npm run build`. The output is
 `dist/`. When changing the browser client sources, run `npm run build:browser`
 and include the updated `browser-dist/` files. These are the emitted files

@@ -233,8 +233,8 @@ Call `room.playout({tick: s => s.tick, rate, minDelayUs})` on the TypeScript
 subscription before the first state to sample. The selector reads an application
 tick in the u32 range. The rate is an integer from 1 through 1,000,000 ticks per
 second. The application chooses a minimum delay from 0 through 250,000 µs.
-For example, a game publishing every 100 ms can choose a 100,000 µs minimum
-to keep a full publication interval available for interpolation.
+The delay already covers one publication interval, so the minimum only sets a
+floor.
 
 Each peer keeps its 64 highest distinct ticks in ascending order. A duplicate
 replaces the state at that tick. A late tick inside the retained range is
@@ -245,10 +245,16 @@ drops out. Only a new highest tick contributes a clock observation.
 For each observation, media time is `floor(tick × 1,000,000 / rate)` µs.
 Transit is local monotonic arrival time minus media time. The offset is the
 least of the last 64 observed transits. Subtract that offset from each transit
-and take the nearest-rank 95th percentile. The delay is the upper edge of its
-millisecond bucket, `(floor(percentile / 1000) + 1) × 1000` µs, clamped to
-the application's minimum and 250,000 µs. Hirsel's per-stream estimator lives
-in `std.playout`. It needs only arrivals and ticks.
+and take the nearest-rank 95th percentile. The jitter is the upper edge of its
+millisecond bucket, `(floor(percentile / 1000) + 1) × 1000` µs. The interval
+is the lower median of the media-time gaps between consecutive retained states,
+or 0 with a single state. Interpolating at a media time needs the next state,
+which arrives up to one interval later than the current one, so the delay is
+jitter plus interval, clamped to the application's minimum and 250,000 µs.
+WebRTC NetEq does the same: its buffered span adds the newest packet's duration
+to the arrival-delay quantile it targets. Each observation recomputes the delay
+after the retained states are trimmed. Hirsel's jitter estimator lives in
+`std.playout`. It needs only arrivals and ticks.
 
 `room.sample(peer, nowUs)` uses the same monotonic microsecond clock as
 arrival. In the browser, pass `Math.floor(performance.now() * 1000)`, or use
@@ -263,18 +269,21 @@ previous sample and `q = floor(d / 10)`. Advance the previous media time by
 `d`, then correct toward the current target by at most `q` in either direction.
 An offset change or a change of delay bucket thus adjusts the clock at up to
 10% of real time. A 30 ms correction can take 300 ms, and a 16.667 ms frame
-can absorb at most 1.666 ms. Cap the clock at the newest retained media time
-on every sample, including the first. When states run dry it holds there and
-resumes from that position when another state arrives. Monotonic sampling
-times give a nondecreasing media clock. Inside available history it runs at
-0.9× to 1.1× real time. Repeated samples at the same time spend no correction.
+can absorb at most 1.666 ms. The clock is not capped at the newest state. When
+states run dry it keeps running, so a dry spell never adds its length to the
+delay, and when states resume the same bounded correction applies. Monotonic
+sampling times give a nondecreasing media clock running at 0.9× to 1.1× real
+time. Repeated samples at the same time spend no correction.
 
 At the sampled media time, two neighbouring states produce
-`{before, after, fraction}`, where the fraction is elapsed media time divided
-by their separation. At an exact tick, before the first state, or past the
-last state, both fields hold the corresponding endpoint and the fraction is
-zero. An empty timeline yields no sample. The application interpolates the
-returned states.
+`{before, after, fraction, pastUs, stale}`, where the fraction is elapsed media
+time divided by their separation. At an exact tick or before the first state,
+both fields hold that state and the fraction is zero. Past the newest state,
+both fields hold the newest state, the fraction is zero, and `pastUs` is the
+media time by which the clock leads it, so the application can extrapolate.
+`pastUs` is 0 otherwise. The extrapolation horizon is the 250,000 µs delay
+ceiling: `stale` is true exactly when `pastUs` exceeds it. An empty timeline
+yields no sample. The application interpolates the returned states.
 
 Enabling playout starts empty. Reconfiguring it clears every timeline.
 A joined peer starts empty and a peer's departure or absent state clears
@@ -285,7 +294,8 @@ The configuration survives a new membership on the same subscription.
 
 In Hirsel use `runner.room_client.playout(mut room, rate, min_delay_us, tick)`
 and `runner.room_client.sample(mut room, peer, now_us)`, with
-`host.mono_ns(clock) / 1000`. In Swift,
+`host.mono_ns(clock) / 1000`. The Hirsel `Sample` names the field `past_us`.
+In Swift,
 `try await remote.playout(handle, binding, rate: rate, minDelayUs: delay, tick: { $0.tick })`
 attaches to the existing subscription. Call `try await playout.sample(peer, nowUs: now)`
 with `DispatchTime.now().uptimeNanoseconds / 1000`. The embedded Swift

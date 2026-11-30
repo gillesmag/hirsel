@@ -1,8 +1,9 @@
-// Input is client-room-playout.json. Each sample row names its own two states and fraction.
+// Input is client-room-playout.json. Each sample row names its own two states, fraction,
+// microseconds past the newest state and staleness (0 or 1).
 type Trace: codec {
     name: String,
     arrivals: List[(u32, u32)],
-    samples: List[(u32, u32, u32, f64)],
+    samples: List[(u32, u32, u32, f64, u32, u32)],
     leave: bool,
     minDelayUs: u32,
     rate: u32,
@@ -71,7 +72,7 @@ pub fn replay_room(take input: Bytes) {
         part.kind = Delta
         list.clear(mut part.joined)
         let mut pos = 0u64
-        for (now, before, after, fraction) in trace.samples {
+        for (now, before, after, fraction, past, stale) in trace.samples {
             while pos < list.len(trace.arrivals) && trace.arrivals[pos].1 <= now {
                 let (tick, us) = trace.arrivals[pos]
                 pos += 1
@@ -86,7 +87,8 @@ pub fn replay_room(take input: Bytes) {
                 fail(clone(trace.name))
             }
             if got.before != trace_state(before) || got.after != trace_state(after) ||
-                float.to_bits64(got.fraction) != float.to_bits64(fraction) {
+                float.to_bits64(got.fraction) != float.to_bits64(fraction) || got.past_us !=
+                int.widen(past) || got.stale != (stale == 1u32) {
                 fail(clone(trace.name))
             }
         }

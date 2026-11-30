@@ -35,7 +35,7 @@
  */
 /**
  * @template S
- * @typedef {{ readonly before: S; readonly after: S; readonly fraction: number }} RoomSample
+ * @typedef {{ readonly before: S; readonly after: S; readonly fraction: number; readonly pastUs: number; readonly stale: boolean }} RoomSample
  */
 const history = 64;
 const maxDelayUs = 250_000;
@@ -43,6 +43,24 @@ const maxDelayUs = 250_000;
  * @template S
  * @typedef {{tick: number; mediaUs: number; state: S}} Timed
  */
+// The playout delay covers one publication interval plus the arrival jitter, as NetEq's does:
+// its buffer span counts the newest packet's duration on top of the arrival-delay quantile it
+// targets (webrtc modules/audio_coding/neteq/packet_buffer.cc, PacketBuffer::GetSpanSamples).
+// Jitter is the nearest-rank 95th percentile transit above the least, rounded up to the end of
+// its millisecond; the interval is the lower median gap between retained states' media times.
+/**
+ * @param {readonly number[]} transits
+ * @param {readonly Timed<unknown>[]} states
+ * @param {number} minDelayUs
+ * @returns {number}
+ */
+function delayUs(transits, states, minDelayUs) {
+    const sorted = [...transits].sort((a, b) => a - b);
+    const spread = sorted[Math.ceil(sorted.length * 0.95) - 1] - sorted[0];
+    const gaps = states.slice(1).map((s, i) => s.mediaUs - states[i].mediaUs).sort((a, b) => a - b);
+    const interval = gaps.length ? gaps[Math.ceil(gaps.length / 2) - 1] : 0;
+    return Math.min(maxDelayUs, Math.max(minDelayUs, (Math.floor(spread / 1000) + 1) * 1000 + interval));
+}
 /**
  * @template S
  */
@@ -82,20 +100,19 @@ class PeerPlayout {
                 this.states[i] = point;
             else
                 this.states.splice(i, 0, point);
+            if (this.states.length > history)
+                this.states.shift();
+            return;
         }
-        else {
-            this.states.push(point);
-            this.transits.push(arrivalUs - mediaUs);
-            if (this.transits.length > history)
-                this.transits.shift();
-            const sorted = [...this.transits].sort((a, b) => a - b);
-            const spread = sorted[Math.ceil(sorted.length * 0.95) - 1] - sorted[0];
-            const delay = (Math.floor(spread / 1000) + 1) * 1000;
-            this.originUs = sorted[0] + Math.min(maxDelayUs, Math.max(minDelayUs, delay));
-        }
+        this.states.push(point);
         if (this.states.length > history)
             this.states.shift();
+        this.transits.push(arrivalUs - mediaUs);
+        if (this.transits.length > history)
+            this.transits.shift();
+        this.originUs = Math.min(...this.transits) + delayUs(this.transits, this.states, minDelayUs);
     }
+    // The clock runs on through a dry spell, so a gap never adds its length to the delay.
     /**
      * @param {number} nowUs
      * @returns {RoomSample<S>}
@@ -109,18 +126,22 @@ class PeerPlayout {
             const nominal = this.cursor.media + elapsed;
             at = Math.max(nominal - step, Math.min(at, nominal + step));
         }
-        at = Math.min(at, this.states[this.states.length - 1].mediaUs);
         this.cursor = { now, media: at };
+        const newest = this.states[this.states.length - 1];
+        if (at > newest.mediaUs) {
+            const pastUs = at - newest.mediaUs;
+            return { before: newest.state, after: newest.state, fraction: 0, pastUs, stale: pastUs > maxDelayUs };
+        }
         let previous = this.states[0];
         for (const next of this.states) {
             if (at <= previous.mediaUs)
                 break;
             if (at < next.mediaUs)
                 return { before: previous.state, after: next.state,
-                    fraction: (at - previous.mediaUs) / (next.mediaUs - previous.mediaUs) };
+                    fraction: (at - previous.mediaUs) / (next.mediaUs - previous.mediaUs), pastUs: 0, stale: false };
             previous = next;
         }
-        return { before: previous.state, after: previous.state, fraction: 0 };
+        return { before: previous.state, after: previous.state, fraction: 0, pastUs: 0, stale: false };
     }
 }
 /**

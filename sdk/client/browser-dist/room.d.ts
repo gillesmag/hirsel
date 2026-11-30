@@ -28,6 +28,8 @@ export interface RoomSample<S> {
     readonly before: S;
     readonly after: S;
     readonly fraction: number;
+    readonly pastUs: number;
+    readonly stale: boolean;
 }
 export interface RoomPeersChange {
     readonly incarnation: string;

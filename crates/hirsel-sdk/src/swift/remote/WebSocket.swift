@@ -45,7 +45,8 @@ public struct RoomPlayout<State: WireValue>: Sendable {
 
     public func sample(_ peer: UInt32, nowUs: UInt64) async throws -> RoomSample<State>? {
         guard let raw = await remote.roomSample(handle, id: id, peer: peer, nowUs: nowUs) else { return nil }
-        return try RoomSample(before: codec.decode(raw.before), after: codec.decode(raw.after), fraction: raw.fraction)
+        return try RoomSample(before: codec.decode(raw.before), after: codec.decode(raw.after), fraction: raw.fraction,
+                             pastUs: raw.pastUs)
     }
 }
 

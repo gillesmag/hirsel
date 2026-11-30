@@ -166,7 +166,7 @@ func roomPlayout(_ cases: [PlayoutCase]) throws {
             _ = try peer.input(.received(peer.attempt, delta(tick, left: [])), arrivalUs: us)
             _ = try peer.page()
         }, sample: { now in
-            peer.state.roomSample(handle, id: id, peer: 1, nowUs: now).map { ($0.before, $0.after, $0.fraction) }
+            peer.state.roomSample(handle, id: id, peer: 1, nowUs: now).map { ($0.before, $0.after, $0.fraction, $0.pastUs, $0.stale) }
         }, depart: {
             _ = try peer.input(.received(peer.attempt, delta(nil, left: [1])))
             _ = try peer.page()

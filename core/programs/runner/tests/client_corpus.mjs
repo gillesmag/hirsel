@@ -111,7 +111,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
     };
     await emit({kind:{tag:'Complete',value:{tag:'Some',value:1}},joined:[[1,caller]]});
     let pos=0;
-    for (const [now,before,after,fraction] of test.samples) {
+    for (const [now,before,after,fraction,pastUs,stale] of test.samples) {
       while (pos<test.arrivals.length && test.arrivals[pos][1]<=now) {
         const [tick,us]=test.arrivals[pos++];
         arrivalUs=us;
@@ -119,7 +119,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
       }
       const sample=room.sample(1,now);
       observed.push([test.name,sample]);
-      expected.push([test.name,{before:{tick:before,value:255-before},after:{tick:after,value:255-after},fraction}]);
+      expected.push([test.name,{before:{tick:before,value:255-before},after:{tick:after,value:255-after},fraction,pastUs,stale:stale===1}]);
     }
     if (test.leave) {
       await emit({left:[1]});
