@@ -21,7 +21,10 @@ impl Value {
 
     pub(super) fn charges(&self) -> &[Charge] {
         match &self.data {
-            ValueData::Empty | ValueData::Cross(_) | ValueData::CrossSockets(_) => &[],
+            ValueData::Empty
+            | ValueData::Scalar(_)
+            | ValueData::Cross(_)
+            | ValueData::CrossSockets(_) => &[],
             ValueData::One(charge) => std::slice::from_ref(charge),
             ValueData::Many(charges) => charges,
             ValueData::Extra(extra) => &extra.charges,
@@ -30,7 +33,10 @@ impl Value {
 
     pub(super) fn charges_mut(&mut self) -> &mut [Charge] {
         match &mut self.data {
-            ValueData::Empty | ValueData::Cross(_) | ValueData::CrossSockets(_) => &mut [],
+            ValueData::Empty
+            | ValueData::Scalar(_)
+            | ValueData::Cross(_)
+            | ValueData::CrossSockets(_) => &mut [],
             ValueData::One(charge) => std::slice::from_mut(charge),
             ValueData::Many(charges) => charges,
             ValueData::Extra(extra) => &mut extra.charges,
@@ -54,7 +60,9 @@ impl Value {
             ValueData::One(first) => self.data = ValueData::Many(vec![*first, charge]),
             ValueData::Many(charges) => charges.push(charge),
             ValueData::Extra(extra) => extra.charges.push(charge),
-            ValueData::Cross(_) | ValueData::CrossSockets(_) => unreachable!(),
+            ValueData::Scalar(_) | ValueData::Cross(_) | ValueData::CrossSockets(_) => {
+                unreachable!()
+            }
         }
     }
 
@@ -63,6 +71,21 @@ impl Value {
             || self.charges().iter().map(|c| c.size).sum(),
             Self::cross_bytes,
         )
+    }
+
+    pub(super) fn scalar(word: std::mem::MaybeUninit<u64>) -> Self {
+        Self {
+            data: ValueData::Scalar(word),
+            #[cfg(feature = "unit-check")]
+            tag: 0,
+        }
+    }
+
+    pub(super) fn scalar_ptr(&self) -> *const u8 {
+        let ValueData::Scalar(word) = &self.data else {
+            unreachable!("scalar channel item")
+        };
+        word.as_ptr().cast()
     }
 
     pub(super) fn cross(
@@ -88,6 +111,7 @@ impl Value {
 
     pub(super) fn cross_room(&self) -> Option<&[std::mem::MaybeUninit<u64>]> {
         match &self.data {
+            ValueData::Scalar(_) => Some(&[]),
             ValueData::Cross(room) => Some(room),
             ValueData::CrossSockets(item) => Some(&item.room),
             _ => None,
@@ -147,7 +171,7 @@ impl ValueData {
             Self::One(charge) => Charges::One(charge),
             Self::Many(charges) => Charges::Many(charges),
             Self::Extra(extra) => return *extra,
-            Self::Cross(_) | Self::CrossSockets(_) => unreachable!(),
+            Self::Scalar(_) | Self::Cross(_) | Self::CrossSockets(_) => unreachable!(),
         };
         ValueExtra {
             charges,

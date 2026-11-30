@@ -104,7 +104,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
                 let c = &*ih;
                 let live = hirsel_rt_kernel::unit::packing::unpack_in_place(
                     &mut flat,
-                    c.stride,
+                    c.stride(),
                     c.rows(),
                     c.guarded(),
                 );

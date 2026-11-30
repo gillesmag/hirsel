@@ -480,7 +480,7 @@ impl UnitCtx {
             // SAFETY: an item's connection is held by its owner, this unit.
             let c = unsafe { &*c };
             let side = c.side();
-            side.occupied += 1;
+            let seal_answer = side.intake();
             #[cfg(feature = "unit-check")]
             let seq = {
                 let seq = side.intaken;
@@ -491,11 +491,8 @@ impl UnitCtx {
             if let Some(n) = a.names.as_mut() {
                 n.ident = format!("item:{}#{seq}", c.label);
             }
-            if side.seal_due > 0 {
-                side.seal_due -= 1;
-                if side.seal_due == 0 {
-                    self.seal_answer(c);
-                }
+            if seal_answer {
+                self.seal_answer(c);
             }
         }
         a

@@ -234,6 +234,7 @@ enum ValueData {
     Extra(Box<ValueExtra>),
     // Flat bytes live in the reserved arrival slot. The room allocation is
     // empty or begins with its logical charge followed by native owner bytes.
+    Scalar(std::mem::MaybeUninit<u64>),
     Cross(CrossRoom),
     CrossSockets(Box<SocketItem>),
 }

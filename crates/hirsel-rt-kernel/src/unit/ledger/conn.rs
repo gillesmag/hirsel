@@ -55,25 +55,40 @@ impl Outgoing {
 struct Slow {
     waiters: Option<Box<VecDeque<Waiter>>>,
     clients: u64,
-    cleaned: bool,
-    close_sent: bool,
-    retained: u64,
 }
 
 /// The owner's side, touched only by the owner.
 pub struct Side {
     pub taken: TakenQueue,
+    #[cfg(feature = "record")]
     guest_files: crate::unit::files::HostFiles,
     /// Reached reservations that have not yet been released; bounded by capacity.
-    pub(crate) occupied: u32,
+    reservations: u32,
     #[cfg(feature = "unit-check")]
     pub(crate) intaken: u64,
-    /// Items accepted before the seal that have not come in yet.
-    pub(crate) seal_due: u32,
     pub closed: bool,
     pub seal_taken: bool,
     sealed: bool,
-    cleaned: bool,
+}
+
+impl Side {
+    // Before sealing this counts reached reservations. At the seal the
+    // owner replaces it with the number of accepted items still to arrive.
+    pub(super) fn intake(&mut self) -> bool {
+        if self.sealed {
+            self.reservations -= 1;
+            self.reservations == 0
+        } else {
+            self.reservations += 1;
+            false
+        }
+    }
+
+    fn release(&mut self) {
+        if !self.sealed {
+            self.reservations -= 1;
+        }
+    }
 }
 
 type ArrivalSlot = UnsafeCell<MaybeUninit<Arrival>>;
@@ -82,11 +97,10 @@ type ArrivalSlot = UnsafeCell<MaybeUninit<Arrival>>;
 struct Hot {
     word: AtomicU64,
     first: ArrivalSlot,
-    flat: UnsafeCell<MaybeUninit<[u8; 8]>>,
 }
 
 #[cfg(all(not(feature = "unit-check"), target_arch = "x86_64"))]
-const _: () = assert!(std::mem::size_of::<Hot>() == 64);
+const _: () = assert!(std::mem::size_of::<Hot>() == 56);
 
 struct FreeArrivals {
     returned: Vec<u32>,
@@ -100,6 +114,11 @@ pub use taken::{Taken, TakenQueue};
 /// Storage used by multi-slot channels and non-scalar crossings. A one-slot
 /// channel whose flat value fits in a word holds both value and arrival inline.
 struct ExtraSlots {
+    stride: usize,
+    header: u64,
+    admitting: Option<Payer>,
+    #[cfg(not(feature = "record"))]
+    guest_files: Cell<crate::unit::files::HostFiles>,
     spares: Box<[ArrivalSlot]>,
     flat: Box<[UnsafeCell<MaybeUninit<u8>>]>,
     spare: UnsafeCell<CrossRoom>,
@@ -111,20 +130,16 @@ struct ExtraSlots {
 }
 
 pub struct ConnCore {
-    guest_charge: UnsafeCell<Option<super::charge::Held>>,
+    guest_payer: Cell<Option<Payer>>,
     receive_waiters: UnsafeCell<crate::tasks::wait_queue::WaitQueue>,
     hot: Hot,
     extra: Option<Box<ExtraSlots>>,
-    pub stride: usize,
+    scalar_stride: u8,
+    scalar_element_charge: u8,
     room: Room,
-    h: u64,
     owner: Arc<super::Port>,
-    /// The record a model unit admitted `h + b` from; none when the
-    /// program's limits hold the connection's charge (units_lang).
-    admitting: Option<Payer>,
-    /// Cleared at the clean: the room's survivors are paid by the admitting
-    /// record from then on. Owner only.
-    room_open: Cell<bool>,
+    // Published under the slow lock when cleaning transfers the room's survivors.
+    cleaned: std::sync::atomic::AtomicBool,
     slow: Mutex<Slow>,
     side: UnsafeCell<Side>,
     #[cfg(feature = "unit-check")]
@@ -133,7 +148,7 @@ pub struct ConnCore {
 
 // SAFETY: slots pass from sender to port to taker. Reuse follows the
 // connection word's bitmap, or the free-list lock on larger connections.
-// The owner alone touches `side`, `room_open` and the admitting record.
+// The owner alone touches `side`, `guest_payer` and the guest charge.
 unsafe impl Send for ConnCore {}
 unsafe impl Sync for ConnCore {}
 
@@ -144,28 +159,45 @@ impl ConnCore {
     pub unsafe fn bind_guest(
         &self,
         files: crate::unit::files::HostFiles,
-        charge: super::charge::Held,
+        mut charge: super::charge::Held,
     ) {
-        let side = self.side();
-        side.guest_files = files;
-        unsafe { *self.guest_charge.get() = Some(charge) };
+        #[cfg(feature = "record")]
+        {
+            self.side().guest_files = files;
+        }
+        #[cfg(not(feature = "record"))]
+        if let Some(extra) = &self.extra {
+            extra.guest_files.set(files);
+        }
+        let total = self.header() + self.room.bytes();
+        assert_eq!(charge.bytes(), total);
+        self.guest_payer.set(Some(charge.partition(total)));
     }
 
     /// # Safety
     /// The owning Unit is cleaning this inbox and will retain its charge.
     pub unsafe fn take_guest_charge(&self) -> Option<super::charge::Held> {
-        unsafe { (*self.guest_charge.get()).take() }
+        let payer = self.guest_payer.take()?;
+        // SAFETY: bind_guest transferred exactly header + room to this slot.
+        Some(unsafe { super::charge::Held::from_channel(payer, self.header() + self.room.bytes()) })
     }
 
     /// # Safety
     /// The receiving Unit pins its file binding through the take.
     pub unsafe fn guest_files(&self) -> crate::unit::files::HostFiles {
-        unsafe { (*self.side.get()).guest_files }
+        #[cfg(feature = "record")]
+        return unsafe { (*self.side.get()).guest_files };
+        #[cfg(not(feature = "record"))]
+        self.extra
+            .as_ref()
+            .expect("socket crossing layout")
+            .guest_files
+            .get()
     }
 
     pub(super) fn has_guest_inbox(&self) -> bool {
-        // SAFETY: the owner looks up its own active connection under the dispatcher claim.
-        unsafe { (*self.guest_charge.get()).is_some() }
+        // The owner looks up its active connection under the dispatcher claim.
+        self.guest_payer.get().is_some()
     }
 
     pub fn receive_waiters(&self) -> *mut crate::tasks::wait_queue::WaitQueue {
@@ -176,6 +208,24 @@ impl ConnCore {
     /// writes no frame, so a replay recomputes it.
     pub fn room(&self) -> u64 {
         self.room.bytes()
+    }
+
+    pub fn stride(&self) -> usize {
+        self.extra
+            .as_ref()
+            .map_or(usize::from(self.scalar_stride), |extra| extra.stride)
+    }
+
+    fn header(&self) -> u64 {
+        self.extra
+            .as_ref()
+            .map_or(64 + u64::from(self.scalar_element_charge), |extra| {
+                extra.header
+            })
+    }
+
+    fn admitting(&self) -> Option<Payer> {
+        self.extra.as_ref()?.admitting
     }
 
     pub fn rows(&self) -> &[[u64; 4]] {
@@ -224,17 +274,13 @@ impl ConnCore {
         }
     }
 
-    fn flat_slot(&self, i: u32) -> *mut u8 {
-        if let Some(extra) = &self.extra {
-            extra
-                .flat
-                .as_ptr()
-                .cast_mut()
-                .cast::<u8>()
-                .wrapping_add(i as usize * self.stride)
-        } else {
-            self.hot.flat.get().cast()
-        }
+    fn flat_slot(extra: &ExtraSlots, i: u32) -> *mut u8 {
+        extra
+            .flat
+            .as_ptr()
+            .cast_mut()
+            .cast::<u8>()
+            .wrapping_add(i as usize * extra.stride)
     }
 
     /// The caller owns this connection's published slot.
@@ -271,24 +317,38 @@ impl ConnCore {
     /// A refund to the room: to its word until the clean, then to the
     /// record that admitted the connection.
     pub(super) fn room_repay(&self, n: u64) {
-        if self.room_open.get() {
+        if !self.cleaned.load(Ordering::Relaxed) {
             Room::refund(&self.hot.word, n);
         } else {
-            self.admitting
+            self.admitting()
                 .expect("a room survivor of a connection the program's limits hold")
                 .unit_refund(n);
         }
     }
+    // Once cleaned, the seal excludes new admissions and surviving room
+    // charges refund their payer directly. The occupancy word is final.
+    fn retained_after_clean(&self) -> u64 {
+        self.header() + (self.room.bytes() - Room::used(&self.hot.word))
+    }
+
     /// The header a cleaned connection retains, and all it retains.
     #[cfg(feature = "record")]
     pub fn retained(&self) -> (u64, u64) {
-        (self.h, self.slow.lock().unwrap().retained)
+        let cleaned = self.cleaned.load(Ordering::Acquire);
+        (
+            self.header(),
+            if cleaned {
+                self.retained_after_clean()
+            } else {
+                0
+            },
+        )
     }
 
     /// The last release's take: the retained header and unused room go back
     /// to a model unit's admitting record.
     pub(super) fn retire(&self, retained: u64) {
-        if let Some(p) = self.admitting {
+        if let Some(p) = self.admitting() {
             p.unit_refund(retained);
         }
     }
@@ -316,56 +376,6 @@ impl std::ops::Deref for Inbox {
     }
 }
 
-impl ConnCore {
-    /// The caller owns the inbox and holds this item's reservation.
-    pub fn flat_ptr(&self, t: &Taken) -> *const u8 {
-        self.flat_slot(t.slot)
-    }
-
-    #[cfg(feature = "unit-check")]
-    pub fn front_tag(&self) -> Option<u64> {
-        self.side().taken.front(self).map(|t| t.value.tag)
-    }
-
-    /// Admit and copy the oldest taken item before making its slot reusable.
-    /// If admission fails, the callback leaves the destination and queue alone.
-    pub fn receive_cross<E>(
-        &self,
-        copy: impl FnOnce(
-            u64,
-            *const u8,
-            *const u8,
-            Option<&crate::unit::sockets::CrossingSockets>,
-        ) -> Result<(), E>,
-    ) -> Option<Result<(), E>> {
-        let c = self;
-        let side = c.side();
-        let front = side.taken.front(c)?;
-        let ptr = c.flat_slot(front.slot);
-        #[cfg(feature = "unit-check")]
-        crate::unit::checked_lock::read_arrival(ptr);
-        let (bytes, content) = front.value.cross_parts();
-        if let Err(e) = copy(bytes, ptr, content, front.value.item_sockets()) {
-            return Some(Err(e));
-        }
-        let slot = front.slot;
-        let taken = side.taken.pop_front(c).unwrap();
-        if slot == 0
-            && let Some(extra) = &c.extra
-        {
-            if let Some(room) = taken.value.into_room() {
-                // SAFETY: this taker holds slot 0's reservation until the release.
-                unsafe { *extra.spare.get() = room };
-            }
-        }
-        side.occupied -= 1;
-        let w = c.release_item(slot, bytes);
-        if w & WAITERS != 0 {
-            UnitCtx::serve(c, &mut c.slow.lock().unwrap());
-        }
-        Some(Ok(()))
-    }
-}
 /// One owned send capability, with a strong reference to its channel.
 pub struct Client(pub Arc<ConnCore>);
 
@@ -451,7 +461,7 @@ impl UnitCtx {
         // SAFETY: the assembled connection retains the admitted charge until teardown.
         let payer = unsafe { self.funding().unit_charge(h + b) }
             .map_err(|avail| Cap { req: h + b, avail })?;
-        let (inbox, client) = self.make_conn(cap, elem, b, stride, owners, Some(payer));
+        let (inbox, client) = self.make_conn(room, h, stride, owners, Some(payer));
         #[cfg(feature = "unit-check")]
         self.book_room(&inbox.0);
         Ok((inbox, client))
@@ -466,20 +476,18 @@ impl UnitCtx {
         stride: usize,
         owners: &[[u64; 4]],
     ) -> (Inbox, Client) {
-        self.make_conn(cap, elem, b, stride, owners, None)
+        self.make_conn(Room::new(cap, b), 64 + cap * elem, stride, owners, None)
     }
 
     fn make_conn(
         &mut self,
-        cap: u64,
-        elem: u64,
-        b: u64,
+        room: Room,
+        h: u64,
         stride: usize,
         owners: &[[u64; 4]],
         admitting: Option<Payer>,
     ) -> (Inbox, Client) {
-        let room = Room::new(cap, b);
-        let h = 64 + cap * elem;
+        let cap = room.slots();
         let k = self.next_conn;
         self.next_conn += 1;
         #[cfg(feature = "unit-check")]
@@ -487,18 +495,29 @@ impl UnitCtx {
         let _ = k;
         let owner = self.port.clone();
         let c = Arc::new(ConnCore {
-            guest_charge: UnsafeCell::new(None),
+            guest_payer: Cell::new(None),
             receive_waiters: Default::default(),
             hot: Hot {
                 word: AtomicU64::new(0),
                 first: UnsafeCell::new(MaybeUninit::uninit()),
-                flat: UnsafeCell::new(MaybeUninit::uninit()),
             },
-            extra: (cap != 1 || stride > 8 || !owners.is_empty()).then(|| {
+            extra: (cap != 1
+                || stride > 8
+                || !owners.is_empty()
+                || admitting.is_some()
+                || h - 64 > u64::from(u8::MAX))
+            .then(|| {
                 let bytes = (cap as usize)
                     .checked_mul(stride)
                     .expect("connection slot extent");
                 Box::new(ExtraSlots {
+                    admitting,
+                    header: h,
+                    stride,
+                    #[cfg(not(feature = "record"))]
+                    guest_files: Cell::new(crate::unit::files::HostFiles::Installed(
+                        std::ptr::null_mut(),
+                    )),
                     spares: (1..cap)
                         .map(|_| UnsafeCell::new(MaybeUninit::uninit()))
                         .collect(),
@@ -527,30 +546,25 @@ impl UnitCtx {
                     }),
                 })
             }),
-            stride,
+            scalar_stride: stride as u8,
+            scalar_element_charge: (h - 64) as u8,
             room,
-            h,
             owner,
-            admitting,
-            room_open: Cell::new(true),
+            cleaned: false.into(),
             slow: Mutex::new(Slow {
                 waiters: None,
                 clients: 1,
-                cleaned: false,
-                close_sent: false,
-                retained: 0,
             }),
             side: UnsafeCell::new(Side {
                 taken: TakenQueue::default(),
+                #[cfg(feature = "record")]
                 guest_files: crate::unit::files::HostFiles::Installed(std::ptr::null_mut()),
-                occupied: 0,
+                reservations: 0,
                 #[cfg(feature = "unit-check")]
                 intaken: 0,
-                seal_due: 0,
                 closed: false,
                 seal_taken: false,
                 sealed: false,
-                cleaned: false,
             }),
             #[cfg(feature = "unit-check")]
             label,
@@ -577,17 +591,18 @@ impl UnitCtx {
             Outgoing::Cross(source) => unsafe {
                 #[cfg(feature = "unit-check")]
                 let tag = source.tag;
-                let mut empty = Box::default();
-                let spare = if index == 0
-                    && let Some(extra) = &c.extra
-                {
-                    // SAFETY: this sender holds slot 0's reservation.
-                    &mut *extra.spare.get()
+                let v = if let Some(extra) = &c.extra {
+                    let mut empty = Box::default();
+                    let spare = if index == 0 {
+                        &mut *extra.spare.get()
+                    } else {
+                        &mut empty
+                    };
+                    let room = source.copy_into(ConnCore::flat_slot(extra, index), c, bytes, spare);
+                    Value::cross(room, source.sockets)
                 } else {
-                    &mut empty
+                    Value::scalar(source.copy_scalar(c.stride()))
                 };
-                let room = source.copy_into(c.flat_slot(index), c, bytes, spare);
-                let v = Value::cross(room, source.sockets);
                 #[cfg(feature = "unit-check")]
                 let v = Value { tag, ..v };
                 v
@@ -807,7 +822,7 @@ impl UnitCtx {
         for ch in v.charges_mut() {
             ch.payer = r;
         }
-        side.occupied -= 1;
+        side.release();
         let w = c.release_item(slot, bytes);
         if w & WAITERS != 0 {
             Self::serve(c, &mut c.slow.lock().unwrap());
@@ -839,8 +854,8 @@ impl UnitCtx {
             wt.sender.publish(a);
         }
         drop(s);
-        let due = c.room.occupied(w) as u32 - side.occupied;
-        side.seal_due = due;
+        let due = c.room.occupied(w) as u32 - side.reservations;
+        side.reservations = due;
         if due == 0 {
             self.seal_answer(c);
         }
@@ -867,12 +882,12 @@ impl UnitCtx {
         let c = &*inbox.0;
         let side = c.side();
         assert!(
-            side.seal_taken && !side.cleaned,
+            side.seal_taken && !c.cleaned.load(Ordering::Relaxed),
             "cleaning before the seal answer, or twice"
         );
         let mut causes = Vec::new();
         while let Some(Taken { slot, value, .. }) = side.taken.pop_back(c) {
-            side.occupied -= 1;
+            side.release();
             if let Some(room) = value.cross_room() {
                 c.release_item(slot, Value::cross_bytes(room));
             } else {
@@ -882,23 +897,19 @@ impl UnitCtx {
                 }
             }
         }
-        side.cleaned = true;
-        let retained = c.h + (c.room.bytes() - Room::used(&c.hot.word));
-        c.room_open.set(false);
         #[cfg(feature = "unit-check")]
         self.close_room(c);
-        if c.admitting.is_some() {
+        if c.admitting().is_some() {
             self.retention().rooms.push(inbox.0.clone());
         }
         let last = {
-            let mut s = c.slow.lock().unwrap();
-            s.cleaned = true;
-            s.retained = retained;
+            let s = c.slow.lock().unwrap();
+            c.cleaned.store(true, Ordering::Release);
             s.clients == 0
         };
         self.connections.remove(Arc::as_ptr(&inbox.0).addr());
         let took = if last {
-            Self::last_release(&inbox.0, retained);
+            Self::last_release(&inbox.0);
             self.own_release(&inbox.0)
         } else {
             Vec::new()
@@ -906,9 +917,9 @@ impl UnitCtx {
         (causes, took)
     }
 
-    fn last_release(c: &Arc<ConnCore>, retained: u64) {
+    fn last_release(c: &Arc<ConnCore>) {
         let a = named!(
-            ArrivalRef::boxed(Body::LastRelease(retained, c.clone())),
+            ArrivalRef::boxed(Body::LastRelease(c.retained_after_clean(), c.clone())),
             format!("retire:{}", c.label),
             format!("last_release:{}", c.label)
         );
@@ -928,9 +939,8 @@ impl UnitCtx {
                 return Vec::new();
             }
             let sealed = c.hot.word.load(Ordering::Acquire) & SEALED != 0;
-            let close = !sealed && !s.close_sent;
-            s.close_sent |= close;
-            (close, s.cleaned.then_some(s.retained))
+            // Cloning requires a live client, so this is the sole transition to zero.
+            (!sealed, c.cleaned.load(Ordering::Relaxed))
         };
         if close {
             let a = named!(
@@ -940,12 +950,11 @@ impl UnitCtx {
             );
             c.owner.publish(a);
         }
-        match last {
-            Some(r) => {
-                Self::last_release(&cl.0, r);
-                self.own_release(&cl.0)
-            }
-            None => Vec::new(),
+        if last {
+            Self::last_release(&cl.0);
+            self.own_release(&cl.0)
+        } else {
+            Vec::new()
         }
     }
 

@@ -256,6 +256,16 @@ impl CrossSend {
         }
     }
 
+    /// # Safety
+    /// The sender pins this scalar's initialized layout of at most eight bytes.
+    pub(crate) unsafe fn copy_scalar(&self, stride: usize) -> MaybeUninit<u64> {
+        let mut word = MaybeUninit::<u64>::uninit();
+        if stride != 0 {
+            unsafe { std::ptr::copy_nonoverlapping(self.value, word.as_mut_ptr().cast(), stride) };
+        }
+        word
+    }
+
     /// The connection owns the destination slot. Only the flat bytes go
     /// there; sequence contents occupy the connection's room, in `spare`
     /// when it is large enough (it is then taken).
@@ -269,7 +279,7 @@ impl CrossSend {
         // SAFETY: the reserved slot has the connection's item layout. The
         // sender pins every source buffer through publication.
         unsafe {
-            copy_flat(self.value, slot, 0, conn.stride, conn.rows());
+            copy_flat(self.value, slot, 0, conn.stride(), conn.rows());
             if conn.seqs().is_empty() {
                 return Box::default();
             }

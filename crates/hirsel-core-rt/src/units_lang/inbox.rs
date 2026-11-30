@@ -247,15 +247,15 @@ unsafe fn conn_receive<const REC: bool>(
                 let live = c.live(flat);
                 let seqs = live.as_deref().unwrap_or(c.seqs());
                 if c.seqs().is_empty() {
-                    if c.stride != 0 {
-                        ptr::copy_nonoverlapping(flat, dest, c.stride);
+                    if c.stride() != 0 {
+                        ptr::copy_nonoverlapping(flat, dest, c.stride());
                     }
                 } else {
                     let payer = (*context).current.payer();
                     if bytes != 0 {
                         block::admit_storage(payer, Some(bytes))?;
                     }
-                    ptr::copy_nonoverlapping(flat, dest, c.stride);
+                    ptr::copy_nonoverlapping(flat, dest, c.stride());
                     unpack_owners(context, payer, content, dest, seqs);
                 }
                 match live.as_deref() {

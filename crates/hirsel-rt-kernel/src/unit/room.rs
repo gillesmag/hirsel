@@ -29,7 +29,7 @@ impl Room {
     pub fn bytes(&self) -> u64 {
         self.0 & BYTES
     }
-    fn slots(&self) -> u64 {
+    pub(super) fn slots(&self) -> u64 {
         self.0 >> SLOT_SHIFT
     }
 

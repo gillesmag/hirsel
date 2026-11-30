@@ -9,6 +9,13 @@ pub struct Held {
 }
 
 impl Held {
+    /// The channel transfers its original admission back at cleanup.
+    /// # Safety
+    /// The caller owns exactly these outstanding bytes on this payer.
+    pub(super) unsafe fn from_channel(payer: Payer, bytes: u64) -> Self {
+        Self { payer, bytes }
+    }
+
     pub fn payer(&self) -> Payer {
         self.payer
     }

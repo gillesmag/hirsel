@@ -1,6 +1,6 @@
 //! An arrival slot remains reserved from publication to receipt or cleaning.
 //! After intake its Value and FIFO links live in the same slot.
-use super::{Arrival, ConnCore, Value};
+use super::{Arrival, ConnCore, UnitCtx, Value, WAITERS};
 use std::{mem, num::NonZeroU32};
 
 type Link = Option<NonZeroU32>;
@@ -33,7 +33,6 @@ impl Taken {
 
 #[derive(Default)]
 pub struct TakenQueue {
-    oldest: Link,
     newest: Link,
     #[cfg(feature = "unit-check")]
     len: usize,
@@ -41,7 +40,7 @@ pub struct TakenQueue {
 
 impl TakenQueue {
     pub fn is_empty(&self) -> bool {
-        self.oldest.is_none()
+        self.newest.is_none()
     }
 
     #[cfg(feature = "unit-check")]
@@ -49,24 +48,26 @@ impl TakenQueue {
         self.len
     }
 
+    fn oldest(&self, core: &ConnCore) -> Link {
+        // SAFETY: the tail of this owner's circular FIFO points to its head.
+        unsafe { (*core.taken_slot(self.newest?)).newer }
+    }
+
     pub(super) fn front<'a>(&'a self, core: &'a ConnCore) -> Option<&'a Taken> {
-        // SAFETY: this owner's FIFO links only its initialized reservations.
-        unsafe { core.taken_slot(self.oldest?).as_ref() }
+        unsafe { core.taken_slot(self.oldest(core)?).as_ref() }
     }
 
     pub(in super::super) fn push_back(&mut self, core: &ConnCore, mut item: Taken) {
-        // Slot indices fit the bounded connection word; zero encodes no link.
         let index = NonZeroU32::new(item.slot + 1).unwrap();
-        item.older = self.newest;
-        // SAFETY: intake moved the Value out of the arrival. Its reservation
-        // excludes publishers until receive or cleanup explicitly releases it.
+        let oldest = self.oldest(core).unwrap_or(index);
+        let tail = self.newest.unwrap_or(index);
+        item.older = Some(tail);
+        item.newer = Some(oldest);
+        // SAFETY: intake owns the vacant reservation and both neighboring links.
         unsafe {
             core.taken_slot(index).write(item);
-            if let Some(tail) = self.newest {
-                (*core.taken_slot(tail)).newer = Some(index);
-            } else {
-                self.oldest = Some(index);
-            }
+            (*core.taken_slot(tail)).newer = Some(index);
+            (*core.taken_slot(oldest)).older = Some(index);
         }
         self.newest = Some(index);
         #[cfg(feature = "unit-check")]
@@ -76,7 +77,7 @@ impl TakenQueue {
     }
 
     pub(super) fn pop_front(&mut self, core: &ConnCore) -> Option<Taken> {
-        Some(self.unlink(core, self.oldest?))
+        Some(self.unlink(core, self.oldest(core)?))
     }
 
     pub(super) fn pop_back(&mut self, core: &ConnCore) -> Option<Taken> {
@@ -84,19 +85,17 @@ impl TakenQueue {
     }
 
     fn unlink(&mut self, core: &ConnCore, index: NonZeroU32) -> Taken {
-        // SAFETY: the owning Unit has exclusive access to every linked node.
-        // Its slot becomes uninitialized before the caller releases the reservation.
+        // SAFETY: the owner removes the node before releasing its reservation.
         unsafe {
             let item = core.taken_slot(index).read();
-            if let Some(older) = item.older {
-                (*core.taken_slot(older)).newer = item.newer;
+            if item.newer == Some(index) {
+                self.newest = None;
             } else {
-                self.oldest = item.newer;
-            }
-            if let Some(newer) = item.newer {
-                (*core.taken_slot(newer)).older = item.older;
-            } else {
-                self.newest = item.older;
+                (*core.taken_slot(item.older.unwrap())).newer = item.newer;
+                (*core.taken_slot(item.newer.unwrap())).older = item.older;
+                if self.newest == Some(index) {
+                    self.newest = item.older;
+                }
             }
             #[cfg(feature = "unit-check")]
             {
@@ -116,12 +115,66 @@ impl ConnCore {
     /// Only the owning Unit may iterate, with no simultaneous take or clean.
     pub unsafe fn taken_newest_first(&self) -> impl Iterator<Item = &Taken> {
         let mut next = unsafe { (*self.side.get()).taken.newest };
+        let tail = next;
         std::iter::from_fn(move || {
             // SAFETY: each link addresses a reserved item for the full borrow.
             let item = unsafe { &*self.taken_slot(next?) };
-            next = item.older;
+            next = item.older.filter(|older| Some(*older) != tail);
             Some(item)
         })
+    }
+}
+
+impl ConnCore {
+    /// The caller owns the inbox and holds this item's reservation.
+    pub fn flat_ptr(&self, t: &Taken) -> *const u8 {
+        match &self.extra {
+            Some(extra) => Self::flat_slot(extra, t.slot),
+            None => t.value.scalar_ptr(),
+        }
+    }
+
+    #[cfg(feature = "unit-check")]
+    pub fn front_tag(&self) -> Option<u64> {
+        self.side().taken.front(self).map(|t| t.value.tag)
+    }
+
+    /// Admit and copy the oldest taken item before making its slot reusable.
+    /// If admission fails, the callback leaves the destination and queue alone.
+    pub fn receive_cross<E>(
+        &self,
+        copy: impl FnOnce(
+            u64,
+            *const u8,
+            *const u8,
+            Option<&crate::unit::sockets::CrossingSockets>,
+        ) -> Result<(), E>,
+    ) -> Option<Result<(), E>> {
+        let side = self.side();
+        let front = side.taken.front(self)?;
+        let ptr = self.flat_ptr(front);
+        #[cfg(feature = "unit-check")]
+        crate::unit::checked_lock::read_arrival(ptr);
+        let (bytes, content) = front.value.cross_parts();
+        if let Err(e) = copy(bytes, ptr, content, front.value.item_sockets()) {
+            return Some(Err(e));
+        }
+        let slot = front.slot;
+        let taken = side.taken.pop_front(self).unwrap();
+        if slot == 0
+            && let Some(extra) = &self.extra
+        {
+            if let Some(room) = taken.value.into_room() {
+                // SAFETY: this taker holds slot 0's reservation until the release.
+                unsafe { *extra.spare.get() = room };
+            }
+        }
+        side.release();
+        let w = self.release_item(slot, bytes);
+        if w & WAITERS != 0 {
+            UnitCtx::serve(self, &mut self.slow.lock().unwrap());
+        }
+        Some(Ok(()))
     }
 }
 
@@ -129,5 +182,7 @@ impl Drop for ConnCore {
     fn drop(&mut self) {
         let mut pending = mem::take(&mut self.side.get_mut().taken);
         while pending.pop_back(self).is_some() {}
+        // SAFETY: the last strong owner must return any unclaimed guest admission.
+        drop(unsafe { self.take_guest_charge() });
     }
 }
