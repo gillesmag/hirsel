@@ -161,6 +161,10 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::ProfileQuery(request) => {
             conclude(crate::prof_command::query(request).map(|()| Outcome::Exit(0))?)
         }
+        Invocation::Symbolize(request) => {
+            crate::prof_command::symbolize(request.positional.as_deref(), &request.arguments)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Coverage(request) => conclude(crate::coverage::run(request)?),
         Invocation::Lean(request) => conclude(lean::run(request).map(|()| Outcome::Exit(0))?),
         Invocation::RegistryPublish(request) => {

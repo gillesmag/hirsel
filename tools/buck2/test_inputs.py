@@ -5,6 +5,7 @@ REVIEWED_HTTP1 = {"HIRSEL_REVIEWED_HTTP1": "//tools/decoder-fuzz:http1"}
 TEST_FILES_ENV = {
     "hirsel-check-tests-test-link": {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
     "hirsel-driver-tests-test-command": {
+        "HIRSEL_PANIC_FIXTURE": "//:panic-fixture",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",

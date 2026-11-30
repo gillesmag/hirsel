@@ -5,6 +5,7 @@ mod image;
 mod import;
 mod memory;
 mod observation;
+mod panic_trace;
 mod pprof;
 mod profile;
 mod query;
@@ -12,6 +13,7 @@ mod record;
 mod tail;
 mod unwind;
 
+pub use panic_trace::{PanicFrame, symbolize_panic};
 pub use pprof::export_pprof;
 pub use profile::{Profile, ProfileWriter, RunMeta};
 pub use query::{By, Group, Query, QueryResult, query};

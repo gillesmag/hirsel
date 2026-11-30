@@ -886,6 +886,7 @@ the audit. [Registry verification](registry.md#3-the-two-logs) [Packages](packag
 hirsel prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--json] [-- args...]
 hirsel prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--set KEY=VALUE] [--out FILE.hprof]
 hirsel prof attach <PID> [--duration SECS] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]
+hirsel prof symbolize PANIC-LOG IMAGE
 hirsel prof residue MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...
 hirsel prof summary <FILE.hprof> [--json]
 hirsel prof tail <FILE.hprof> [--limit N] [--json]

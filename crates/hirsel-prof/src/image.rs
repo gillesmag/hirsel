@@ -158,22 +158,34 @@ impl Image {
         if file.architecture() != arch || !file.is_little_endian() {
             return Err("profiling requires a native little-endian image".into());
         }
+        Self::from_object(&file, bytes, source, main)
+    }
+
+    pub(crate) fn from_object(
+        file: &object::File<'_>,
+        bytes: &[u8],
+        source: SymbolSource,
+        main: bool,
+    ) -> Result<Self> {
         let section = |name| {
             file.section_by_name(name)
                 .and_then(|s| s.data().ok().map(|data| (s.address(), data)))
         };
         let embedded_frame = section(".debug_frame").map(|(_, data)| data);
-        let debug_file = match &source {
-            SymbolSource::EmbeddedDwarf => Some(object::File::parse(bytes)?),
+        let detached = match &source {
             SymbolSource::DetachedDwarf(debug) => Some(object::File::parse(debug.as_slice())?),
             _ => None,
         };
-        let detached_frame = debug_file
+        let debug_file = if matches!(source, SymbolSource::EmbeddedDwarf) {
+            Some(file)
+        } else {
+            detached.as_ref()
+        };
+        let detached_frame = detached
             .as_ref()
             .and_then(|debug| debug.section_by_name(".debug_frame"))
             .and_then(|s| s.data().ok());
         let remarks = debug_file
-            .as_ref()
             .and_then(|file| {
                 file.section_by_name(hirsel_observation_format::CODEGEN_REMARK_SECTION)
             })
@@ -183,7 +195,6 @@ impl Image {
             .transpose()?
             .unwrap_or_default();
         let source_digests = debug_file
-            .as_ref()
             .and_then(|file| file.section_by_name(hirsel_observation_format::SOURCE_DIGEST_SECTION))
             .map(|section| {
                 Ok::<_, Box<dyn std::error::Error>>(serde_json::from_slice(section.data()?)?)
@@ -199,9 +210,9 @@ impl Image {
         let entry = text
             .as_ref()
             .filter(|_| file.entry() != 0)
-            .map(|text| text.address() + file.entry());
+            .and_then(|text| text.address().checked_add(file.entry()));
         let compact = text
-            .filter(|_| arch == object::Architecture::Aarch64)
+            .filter(|_| file.architecture() == object::Architecture::Aarch64)
             .and_then(|text| {
                 Some(CompactUnwind::new(
                     text.address(),
@@ -218,11 +229,9 @@ impl Image {
         let mut symbols = if matches!(source, SymbolSource::OffsetsOnly) {
             Vec::new()
         } else {
-            text_symbols(&file)
+            text_symbols(file)
         };
-        if matches!(source, SymbolSource::DetachedDwarf(_))
-            && let Some(debug) = &debug_file
-        {
+        if let Some(debug) = &detached {
             symbols.extend(text_symbols(debug));
             symbols.sort_by_key(|symbol| (symbol.start, symbol.end));
         }
@@ -288,6 +297,14 @@ impl Image {
             }
             let delta = i128::from(mapping.offset) - i128::from(segment.offset);
             u64::try_from(i128::from(segment.address) + delta).ok()
+        })
+    }
+
+    pub(crate) fn contains_code(&self, address: u64) -> bool {
+        self.segments.iter().any(|segment| {
+            address
+                .checked_sub(segment.address)
+                .is_some_and(|offset| offset < segment.len)
         })
     }
 

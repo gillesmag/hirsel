@@ -263,21 +263,23 @@ Work that must survive a crash goes through the store and its step library
 
 ## Symbolize a runtime panic
 
-The shipping native runtime prints raw PCs when `RUST_BACKTRACE=1` or
-`RUST_BACKTRACE=full`. Keep the unstripped executable and match its
-`readelf -n` build ID with the ID in the trace. For a frame in that
-executable, subtract the reported executable load bias and one byte from
-the return PC before passing the resulting ELF address to LLVM.
+The shipping native runtime prints a raw backtrace when `RUST_BACKTRACE=1` or
+`RUST_BACKTRACE=full`. Save the panic output and keep the exact executable that
+produced it, including its ELF build ID or Mach-O UUID.
 
 ```sh
-llvm-symbolizer --obj=./program "$(printf '%#x' "$((pc - load_bias - 1))")"
+RUST_BACKTRACE=full ./program 2>panic.txt
+hirsel prof symbolize panic.txt ./program
 ```
 
-Use the return PC and load bias from the same panic. Frames from other shared
-objects need the corresponding object and mapping from the process.
-The trace can stop at the first generated Hirsel frame. Detached DWARF is written
-alongside native executables by default; pass `--debug-lines on` to also embed DWARF
-in the executable for self-contained symbolization.
+This works offline. Hirsel checks the image identity, adjusts the return PCs,
+and prints functions and source locations, including inline calls when DWARF
+records them. It leaves PCs outside the executable unresolved. The native
+unwind can stop at the first generated Hirsel frame.
+
+Keep the detached DWARF alongside the executable (`.build-id/` on Linux,
+`.dSYM` on macOS), or build with `--debug-lines on` to embed it. Without DWARF,
+source locations are unavailable.
 
 ## Run tests
 

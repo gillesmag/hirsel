@@ -2,6 +2,8 @@
 
 Quiesce new writes through the serving owner before changing production routing. Keep the source, its raw MANIFEST or head, journal END records, claim and any externally acknowledged positions. Put operation receipts and verifier output on a separate volume. Record the StoreId and the first failed operation, including its file or key and offset when available.
 
+If the release panicked, preserve its raw panic log, executable and detached debug data with the recovery evidence. Run [`hirsel prof symbolize PANIC-LOG IMAGE`](../building.md#symbolize-a-runtime-panic) offline against that exact executable.
+
 | Case | Evidence and action |
 | --- | --- |
 | R0. Writer holds LOCK or destination has EXPORT | For a served group, run `hirsel store backup --state STATE --group GROUP BACKUP`. For a stopped Directory, use `hirsel store backup DIR BACKUP`. Exit 75 means a writer holds the store. Keep a stamped backup read-only. For an interrupted restore, look up the original operation and resume its approved attempt. Leave its fence in place. |

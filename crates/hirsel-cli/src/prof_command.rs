@@ -290,6 +290,26 @@ fn source_roots(directory: &Path, explicit: Option<PathBuf>) -> hirsel_prof::Sou
 
 use hirsel_core_driver::native_debug::symbol_source;
 
+pub(crate) fn symbolize(trace: Option<&str>, arguments: &[String]) -> Result<()> {
+    use std::io::Write as _;
+
+    let trace = trace.ok_or("prof symbolize requires a panic log file")?;
+    let path = Path::new(
+        arguments
+            .first()
+            .ok_or("prof symbolize requires an executable")?,
+    );
+    let trace = std::fs::read_to_string(trace)?;
+    let image = std::fs::read(path)?;
+    let frames =
+        hirsel_prof::symbolize_panic(&trace, &image, || symbol_source(path, &image, None))?;
+    let mut out = io::stdout().lock();
+    for frame in frames {
+        writeln!(out, "{frame}")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
     use hirsel_prof::{By, Group, Query};
 

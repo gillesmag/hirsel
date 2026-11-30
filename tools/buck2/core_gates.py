@@ -12,6 +12,16 @@ NATIVE_RUNTIME_FIXTURES = {
 
 
 def core_gates(out, call, Raw, fixture_deps, test_sizes):
+    panic_source = "crates/hirsel-driver-tests/fixtures/panic_fixture.rs"
+    out.append("\n" + call(
+        "rust_binary", name="panic-fixture-bin", crate_root=panic_source, srcs=[panic_source],
+        edition="2024", rustc_flags=["-Cpanic=abort", "-Copt-level=2", "-Cdebuginfo=2",
+                                    "-Cforce-unwind-tables=yes", "-Clink-arg=-Wl,--build-id=sha1"],
+        exec_compatible_with=["//tools/buck2:pool_1_1048576"],
+    ))
+    out.append("\n" + call("configured_alias", name="panic-fixture", actual=":panic-fixture-bin",
+                            platform="//tools/buck2:runtime-x86_64"))
+
     out.append("\n" + call(
         "hirsel_binary", name="foreign-kit-key", bin_name="foreign-kit-key", crate="foreign_kit",
         crate_root="core/tools/foreign_kit.rs",

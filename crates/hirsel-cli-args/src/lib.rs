@@ -301,8 +301,10 @@ commands! {
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
-    "prof", "prof <command>", "Capture or inspect a CPU profile.";
+    "prof", "prof <command>", "Capture or inspect a CPU profile or symbolize a panic.";
         Simple(NoOption), Namespace: HELP;
+    "prof symbolize", "prof symbolize PANIC-LOG IMAGE", "Resolve a saved native panic backtrace against the matching executable.";
+        Symbolize(NoOption), Pair: HELP;
     "prof residue", "prof residue MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...", "List checked CoreIR operations, loop headers and the facts needed to discharge each check.";
         Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [-- args...]", "Build and sample a native executable from exec until exit.";
