@@ -83,6 +83,9 @@ arguments from the program name as 0, private launch options included.
 
 A native source site names the package, source path relative to that package,
 and line and column. Toolchain sources use `@toolchain/` before the package name.
+For loose inputs without a package-relative path, the declared module path names the
+source. A file named for the module leaf uses the module path with a `.hirsel` suffix.
+A file with another basename uses `@module/`, the full module path and the basename.
 The site table and DWARF carry these names in every profile. The table records
 each file's content digest. Standalone and embedded failures print the logical
 site. A tool with the package's source root can resolve the path on its host.

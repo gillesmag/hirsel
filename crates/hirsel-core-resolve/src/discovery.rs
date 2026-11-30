@@ -210,6 +210,7 @@ impl PackageManifest {
         source: &ModuleSource,
         manifest_name: Option<&str>,
     ) -> std::io::Result<String> {
+        const MAPPED: &str = "@module";
         let toolchain = self.toolchain
             || self.package.package_is("std", "1")
             || self.package.package_is("core", "1");
@@ -219,15 +220,27 @@ impl PackageManifest {
             .and_then(|capture| capture.package_path.as_deref());
         let relative = inventory_path
             .or_else(|| {
-                manifest_name.filter(|path| !toolchain && hirsel_core_ids::source::relative(path))
+                manifest_name.filter(|path| {
+                    !toolchain
+                        && hirsel_core_ids::source::relative(path)
+                        && path.split('/').next() != Some(MAPPED)
+                })
             })
             .map(str::to_owned)
             .or_else(|| {
                 // Loose inputs outside the manifest have no physical package
-                // root. Their declared module places them in the package.
-                let mut path = source.modules.clone();
-                path.pop();
-                path.push(source.file.file_name()?.to_str()?.to_owned());
+                // root. Keep every module component in their logical path.
+                let file = source.file.file_name()?.to_str()?;
+                let mut path: Vec<_> = source.modules.iter().map(String::as_str).collect();
+                if path
+                    .last()
+                    .is_some_and(|module| file.strip_suffix(".hirsel") == Some(*module))
+                {
+                    return Some(format!("{}.hirsel", path.join("/")));
+                }
+                // The prefix keeps mapped files distinct from directory paths.
+                path.insert(0, MAPPED);
+                path.push(file);
                 Some(path.join("/"))
             })
             .filter(|path| hirsel_core_ids::source::relative(path))

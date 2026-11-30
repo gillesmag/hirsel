@@ -420,6 +420,56 @@ fn revision_std(std: Std, dir: &Path, side: &str) -> Option<PathBuf> {
 
 #[test]
 #[ignore = "explicit native integration target"]
+fn revision_admits_same_basename_in_distinct_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = "pub fn main() -> Result[(), Exit] {
+        if left.value(2) == 7 && shared.value(2) == 8 { Ok(()) }
+        else { Error(Exit(status: 1)) }
+    }";
+    let mut request = source_request(app, dir.path());
+    // An explicit manifest can mount its generated adapter under a module
+    // whose name differs from the source basename. Both bodies must link.
+    for (folder, module, body) in [
+        ("adapter", "left", "pub fn value(n: u64) -> u64 { n + 5 }"),
+        ("library", "shared", "pub fn value(n: u64) -> u64 { n * 4 }"),
+    ] {
+        let folder = dir.path().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("shared.hirsel");
+        std::fs::write(&file, body).unwrap();
+        request.inputs.packages[0]
+            .sources
+            .push(hirsel_core_resolve::ModuleSource {
+                file,
+                modules: vec![module.into()],
+                signatures: false,
+                foreign: None,
+                captured: None,
+            });
+    }
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let options = native_options(Backend::Cranelift, dir.path());
+    let code = crate::code_store::CodeStore::new(dir.path().join("code"));
+    let reached = product.reachable(&entry, options.instance_limit).unwrap();
+    let built = product
+        .publish_release(
+            &entry,
+            &reached,
+            &options,
+            &code,
+            hirsel_core_ids::launch::DEFAULT_N_PLACE,
+        )
+        .unwrap()
+        .assemble(&options, reached.counters)
+        .unwrap();
+    run_clean(&built.executable, 0);
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
 fn revision_laws_and_reuse() {
     for case in revision_cases() {
         let dir = tempfile::tempdir().unwrap();
