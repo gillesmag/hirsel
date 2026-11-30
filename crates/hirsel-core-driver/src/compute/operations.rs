@@ -149,7 +149,7 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             Callee::Direct(_) => Ok(()),
             Callee::Runtime(op) => runtime(op).map(|_| ()),
             Callee::PackExport(_) => Err("dynamic pack export".into()),
-            // calls::Calls resolves each such operand over the complete retained graph.
+            // calls::Calls resolves the operands of executable indirect calls.
             Callee::Indirect(_) => Ok(()),
         },
         Inst::Simd {

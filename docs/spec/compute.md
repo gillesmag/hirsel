@@ -15,6 +15,11 @@ admits the selected exports for its own target. The native executable and the
 Wasm32 module use the same generated frame adapters for decoding arguments
 and encoding the result.
 
+Admission follows executable calls from the export and its frame. A codec
+descriptor can retain an encoder for its identity when a frame only needs
+the decoder. Each executable indirect call must resolve to checked targets
+from the selected product.
+
 The command compares returned SEM-10 bytes, codec refusal kinds and offsets,
 and language failure kinds in cause order. It compares kinds independently of
 target-specific source site IDs. A Wasm32 engine trap or instance stop

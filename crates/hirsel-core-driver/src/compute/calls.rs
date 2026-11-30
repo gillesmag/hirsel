@@ -23,7 +23,6 @@ enum Carrier {
 }
 
 struct Use {
-    caller: ContentHash,
     instruction: usize,
     value: Origin,
     signature: ContentHash,
@@ -33,30 +32,37 @@ struct Use {
 #[derive(Default)]
 pub(super) struct Calls {
     inputs: BTreeMap<Origin, BTreeSet<Origin>>,
+    entries: BTreeSet<ContentHash>,
     /// A function entered through an address has additional calling edges.
     addressed: BTreeSet<ContentHash>,
     constructors: BTreeMap<(Carrier, ContentHash), BTreeSet<ContentHash>>,
-    uses: Vec<Use>,
+    direct: BTreeMap<ContentHash, BTreeSet<ContentHash>>,
+    indirect: BTreeMap<ContentHash, Vec<Use>>,
 }
 
 impl Calls {
-    pub fn entries(&mut self, entries: impl Iterator<Item = Identity>) {
-        self.addressed.extend(entries.map(|id| id.digest()));
+    pub fn entry(&mut self, code: ContentHash) {
+        self.entries.insert(code);
+        self.addressed.insert(code);
     }
 
     fn edge(&mut self, destination: Origin, source: Origin) {
         self.inputs.entry(destination).or_default().insert(source);
     }
 
-    pub fn collect(&mut self, module: &Module, chain: &[DefPath]) -> Result<(), String> {
-        let physical = PhysicalLayout::Wasm32;
+    pub fn collect(
+        &mut self,
+        module: &Module,
+        chain: &[DefPath],
+        physical: PhysicalLayout,
+    ) -> Result<(), String> {
         let recipes = physical
             .recipes(&module.types)
-            .map_err(|e| format!("wasm32 layout: {e:?}"))?;
+            .map_err(|e| format!("compute layout: {e:?}"))?;
 
         for row in &module.types {
             for hook in [row.finalizer, row.clone].into_iter().flatten() {
-                self.addressed.insert(module.code_identity(FuncId(hook.0)));
+                self.entry(module.code_identity(FuncId(hook.0)));
             }
         }
         for (index, fun) in module.functions.iter().enumerate() {
@@ -142,6 +148,7 @@ impl Calls {
                         match call.callee {
                             Callee::Direct(target) => {
                                 let target = module.code_identity(target);
+                                self.direct.entry(own).or_default().insert(target);
                                 for (n, arg) in
                                     call.args.get(&body.pools.args).unwrap().iter().enumerate()
                                 {
@@ -190,8 +197,7 @@ impl Calls {
                                     .map(Origin::Carrier)
                                     .or_else(|| origins.value(v).map(&origin))
                                     .unwrap_or_else(|| value(v));
-                                self.uses.push(Use {
-                                    caller: own,
+                                self.indirect.entry(own).or_default().push(Use {
                                     instruction: i,
                                     value: input,
                                     signature: hirsel_core_ir::normal::abi_signature(
@@ -211,50 +217,65 @@ impl Calls {
         Ok(())
     }
 
-    /// Resolve the union of all incoming values. A cycle through SSA parameters
-    /// can carry a known function around a loop. Every entering edge must close.
+    /// Follow executable edges. A codec descriptor retains both directions
+    /// for identity, even in a frame that invokes only the decoder.
     pub fn finish(&self) -> io::Result<Vec<ComputeIndirect>> {
+        let mut pending: Vec<_> = self.entries.iter().copied().collect();
+        let mut entered = BTreeSet::new();
         let mut table = Vec::new();
-        for site in &self.uses {
-            let refusal = || io::Error::other(site.refusal.clone());
-            let mut pending = vec![site.value];
-            let mut seen = BTreeSet::new();
-            let mut targets = BTreeSet::new();
-            while let Some(at) = pending.pop() {
-                if !seen.insert(at) {
-                    continue;
-                }
-                match at {
-                    Origin::Code(target) => {
-                        targets.insert(target);
-                    }
-                    Origin::Carrier(carrier) => {
-                        let group = self
-                            .constructors
-                            .get(&(carrier, site.signature))
-                            .ok_or_else(refusal)?;
-                        targets.extend(group);
-                    }
-                    Origin::Parameter(owner, _) | Origin::PlaceWord(owner, _, _)
-                        if self.addressed.contains(&owner) =>
-                    {
-                        return Err(refusal());
-                    }
-                    other => pending.extend(self.inputs.get(&other).ok_or_else(refusal)?),
-                }
+        while let Some(caller) = pending.pop() {
+            if !entered.insert(caller) {
+                continue;
             }
-            if targets.is_empty() {
-                return Err(refusal());
+            pending.extend(self.direct.get(&caller).into_iter().flatten());
+            for site in self.indirect.get(&caller).into_iter().flatten() {
+                let targets = self.resolve(site)?;
+                pending.extend(&targets);
+                table.push(ComputeIndirect {
+                    caller,
+                    instruction: site.instruction,
+                    targets,
+                });
             }
-            table.push(ComputeIndirect {
-                caller: site.caller,
-                instruction: site.instruction,
-                targets,
-            });
         }
         table.sort();
         table.dedup();
         Ok(table)
+    }
+
+    /// Every entering SSA edge must close. A loop can carry a known value.
+    fn resolve(&self, site: &Use) -> io::Result<BTreeSet<ContentHash>> {
+        let refusal = || io::Error::other(site.refusal.clone());
+        let mut pending = vec![site.value];
+        let mut seen = BTreeSet::new();
+        let mut targets = BTreeSet::new();
+        while let Some(at) = pending.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            match at {
+                Origin::Code(target) => {
+                    targets.insert(target);
+                }
+                Origin::Carrier(carrier) => {
+                    let group = self
+                        .constructors
+                        .get(&(carrier, site.signature))
+                        .ok_or_else(refusal)?;
+                    targets.extend(group);
+                }
+                Origin::Parameter(owner, _) | Origin::PlaceWord(owner, _, _)
+                    if self.addressed.contains(&owner) =>
+                {
+                    return Err(refusal());
+                }
+                other => pending.extend(self.inputs.get(&other).ok_or_else(refusal)?),
+            }
+        }
+        if targets.is_empty() {
+            return Err(refusal());
+        }
+        Ok(targets)
     }
 }
 

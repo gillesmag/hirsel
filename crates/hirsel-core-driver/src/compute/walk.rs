@@ -40,7 +40,10 @@ impl<'a, 'p> Proof<'a, 'p> {
             }
         }
         let roots = std::iter::once(root.clone()).chain(codecs.cloned());
-        self.calls.entries(roots.clone());
+        self.calls.entry(root.digest());
+        if let Some(adapter) = adapter {
+            self.calls.entry(adapter.digest());
+        }
         crate::instance_walk::collect_instances(
             roots,
             crate::native::DEFAULT_INSTANCE_LIMIT,
@@ -125,7 +128,8 @@ impl<'a, 'p> Proof<'a, 'p> {
             return Err(format!("target.unsupported: {reason}"));
         }
         inspect(self.program, module)?;
-        self.calls.collect(module, chain)?;
+        self.calls
+            .collect(module, chain, target.physical_layout())?;
         self.resolver.add(&made.children);
         let mut children: Vec<_> = made
             .children
@@ -134,7 +138,11 @@ impl<'a, 'p> Proof<'a, 'p> {
             .collect();
         // A published constant value cannot substitute for proving its initializer.
         children.extend(made.code.described.iter().cloned());
-        children.extend(made.code.constants.iter().cloned().map(Identity::plain));
+        for path in &made.code.constants {
+            let init = Identity::plain(path.clone());
+            self.calls.entry(init.digest());
+            children.push(init);
+        }
         let constants = made
             .code
             .constants

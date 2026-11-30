@@ -49,6 +49,10 @@ impl Builder<'_, '_> {
         let p = self.program;
         let (name, row) = match self.types.kind(ty).clone() {
             TyKind::Unit => ("unit", json!([0])),
+            TyKind::Never => {
+                self.function(DefPath::from_full("std@1/codec/of_never").unwrap(), &[])?;
+                return Ok(json!([20]));
+            }
             TyKind::Scalar(scalar) => {
                 let (name, opcode) = match scalar {
                     Scalar::Bool => ("bool", 1),
@@ -84,6 +88,18 @@ impl Builder<'_, '_> {
                     return Ok(json!([14, row]));
                 } else if decl.path.is_core("core.String") {
                     ("string", json!([13]))
+                } else if decl.path.is_core("core.Map") {
+                    let [key, value] = args.as_slice() else {
+                        return Err("invalid Map specialization");
+                    };
+                    self.function(DefPath::from_full("std@1/codec/of_map").unwrap(), &args)?;
+                    return Ok(json!([15, self.ty(*key)?, self.ty(*value)?]));
+                } else if decl.path.is_core("core.Option") {
+                    let [element] = args.as_slice() else {
+                        return Err("invalid Option specialization");
+                    };
+                    self.function(DefPath::from_full("std@1/codec/of_option").unwrap(), &args)?;
+                    return Ok(json!([16, self.ty(*element)?]));
                 } else if decl.path.is_core("core.Result") {
                     let [ok, error] = args.as_slice() else {
                         return Err("invalid Result specialization");

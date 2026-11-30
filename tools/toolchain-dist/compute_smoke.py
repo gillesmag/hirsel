@@ -27,18 +27,26 @@ pub opaque type Token: codec via u64(to: token_wire, from: token_read) { value: 
 fn token_wire(token: Token) -> View[u64] in token { view token.value }
 fn token_read(take value: u64) -> Result[Token, ()] { Ok(Token(value: value)) }
 pub type Ledger: codec {
-    postings: List[LedgerPosting], empty: List[List[u32]], payload: Bytes, token: Token,
+    postings: List[LedgerPosting], nested: List[List[u32]], payload: Bytes, token: Token,
     scalars: ((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, String),
-    status: Result[u32, String],
+    status: Result[u32, String], optional: Option[(String, u32)],
+    named: Map[u32, String], descending: std.codec.Desc[u32], guaranteed: Result[u32, Never],
 }
 pub fn echo(take ledger: Ledger) -> Ledger { take ledger }
 pub fn expected() -> Bytes {
     let mut postings: List[LedgerPosting] = list.new()
     list.push(mut postings, Debit(0x01020304u32, 9u64))
     list.push(mut postings, Credit(2u32, 10u64))
-    let ledger = Ledger(postings: take postings, empty: list.new(), payload: string.into_bytes("x"), token: Token(value: 17u64),
+    let mut group: List[u32] = list.new()
+    list.push(mut group, 7u32)
+    let mut nested: List[List[u32]] = list.new()
+    list.push(mut nested, take group)
+    let mut named: Map[u32, String] = map.new()
+    map.insert(mut named, 3u32, "mapped")
+    let ledger = Ledger(postings: take postings, nested: take nested, payload: string.into_bytes("x"), token: Token(value: 17u64),
         scalars: ((), true, 'é', 1u8, 2u16, 3u32, 4u64, -5i8, -6i16, -7i32, -8i64, -0.5f32, 1.25f64, "é"),
-        status: Error("closed"))
+        status: Error("closed"), optional: Some(("open", 31u32)), named: take named,
+        descending: std.codec.Desc(value: 19u32), guaranteed: Ok(23u32))
     let c: std.codec.Codec[Ledger] = std.codec.of()
     let mut out: Bytes = list.new()
     result.unwrap(std.codec.encode(c, ledger, mut out))
@@ -51,21 +59,23 @@ pub fn generic[T](take x: T) -> T { take x }
 
 CONSUMER = '''
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {webcrypto} from 'node:crypto';
+import {readFile, writeFile} from 'node:fs/promises';
 import {load} from './sdk/index.js';
 import {makeCodec} from './sdk/codec.js';
 import {load as renamed} from './renamed/index.js';
 const bytes = await readFile(new URL('./sdk/compute.wasm', import.meta.url));
 const changed = await readFile(new URL('./renamed/compute.wasm', import.meta.url));
-const binding = await load(bytes), other = await renamed(changed);
+const binding = await load(bytes, {crypto: webcrypto}), other = await renamed(changed, {crypto: webcrypto});
 const descriptor = bytes => JSON.parse(new TextDecoder().decode(
     WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v1')[0])).descriptor;
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
 const value = {
     postings: [{tag: 'Debit', values: [0x01020304, 9n]}, {tag: 'Credit', values: [2, 10n]}],
-    empty: [], payload: Uint8Array.of(120), token: 17n,
+    nested: [[7]], payload: Uint8Array.of(120), token: 17n,
     scalars: [undefined, true, 'é', 1, 2, 3, 4n, -5, -6, -7, -8n, -0.5, 1.25, 'é'],
-    status: {tag: 'Error', value: 'closed'},
+    status: {tag: 'Error', value: 'closed'}, optional: {tag: 'Some', value: ['open', 31]},
+    named: new Map([[3, 'mapped']]), descending: 19, guaranteed: {tag: 'Ok', value: 23},
 };
 const expected = binding.call.ledger.expected(limits);
 assert.equal(expected.tag, 'Returned');
@@ -74,6 +84,12 @@ const {root, definitions} = echo.parameters[0];
 assert.deepEqual(makeCodec(root, definitions).encode(value), expected.value);
 assert.deepEqual(binding.raw.ledger.echo(expected.value, limits), expected);
 assert.deepEqual(binding.call.ledger.echo(value, limits), {tag: 'Returned', value});
+const invalid = expected.value.slice();
+const at = invalid.length - 8;
+invalid[at] = 1;
+assert.deepEqual(binding.raw.ledger.echo(invalid, limits), {tag: 'Refused', error: {kind: 'Invalid', offset: BigInt(at)}});
+await writeFile(new URL('./ledger-parity.json', import.meta.url), JSON.stringify(
+    [expected.value, invalid].map(input => ({export: echo.definition, input: Buffer.from(input).toString('hex')}))));
 assert.equal(binding.call.ledger.unselected, undefined);
 const words = Uint8Array.of(3, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 13, 0, 0, 0);
 const labels = [3, 5, 7, 11, 13, limits];
@@ -146,6 +162,7 @@ def check_dx(compiler, scratch, node, tsc):
     assert 'lane_: Arg' in (scratch / 'renamed/index.d.ts').read_text()
     (scratch / 'consumer.mjs').write_text(CONSUMER)
     subprocess.run([node, scratch / 'consumer.mjs'], check=True)
+    parity_agrees(compiler, package, scratch, env, 2, '--inputs', scratch / 'ledger-parity.json')
     for entries, diagnostic in (
         (['ledger.missing'], 'invalid definition path'),
         (['ledger.hidden'], 'compute requires a public function'),
@@ -159,6 +176,86 @@ def check_dx(compiler, scratch, node, tsc):
             flags = run(command, 'refused', explicit(entries))
             assert declared.returncode == flags.returncode == 2, (entries, declared, flags)
             assert declared.stderr == flags.stderr and diagnostic in declared.stderr.decode(), (entries, declared, flags)
+
+
+RESERVATION_CONSUMER = '''
+import assert from 'node:assert/strict';
+import {readFile, writeFile} from 'node:fs/promises';
+import {load} from './reservation-sdk/index.js';
+import {load as loadOracle} from './reservation-oracle/index.js';
+import {makeCodec} from './reservation-sdk/codec.js';
+const wasm = await readFile(new URL('./reservation.wasm', import.meta.url));
+const module = new WebAssembly.Module(wasm);
+assert.deepEqual(WebAssembly.Module.imports(module), []);
+const binding = await load(wasm);
+const oracle = await loadOracle(await readFile(new URL('./reservation-oracle/compute.wasm', import.meta.url)));
+const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+const octets = text => new TextEncoder().encode(text);
+const terms = {
+    id: {coordinator: octets('coordinator'), order_id: 1n, leg: 0},
+    participant: octets('participant'), resource_key: octets('resource'), unit: octets('usd'),
+    side: {tag: 'Credit'}, amount: 7n, expires_at: 10n,
+};
+const expected = oracle.call.client.expected(limits);
+assert.equal(expected.tag, 'Returned');
+const {descriptor} = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(module, 'hirsel.compute.v1')[0]));
+const [entry] = descriptor.entries;
+assert.deepEqual(entry.path, ['client', 'amount']);
+const {root, definitions} = entry.parameters[0];
+const codec = makeCodec(root, definitions);
+assert.deepEqual(codec.encode(terms), expected.value);
+assert.deepEqual(binding.raw.client.amount(expected.value, limits),
+    {tag: 'Returned', value: Uint8Array.of(7, 0, 0, 0, 0, 0, 0, 0)});
+assert.deepEqual(binding.call.client.amount(terms, limits), {tag: 'Returned', value: 7n});
+assert.deepEqual(oracle.raw.client.echo(expected.value, limits), expected);
+assert.deepEqual(oracle.call.client.echo(terms, limits), {tag: 'Returned', value: terms});
+await writeFile(new URL('./reservation-parity.json', import.meta.url), JSON.stringify(['amount', 'echo'].map(name => ({
+    export: entry.definition.replace(/amount$/, name), input: Buffer.from(expected.value).toString('hex'),
+}))));
+'''
+
+
+def check_reservation(compiler, scratch, env, node):
+    package = scratch / 'reservation_consumer'
+    package.mkdir()
+    name = 'app.example/reservation_consumer'
+    (package / 'hirsel.hcfg').write_text(
+        f'pkg_v1.Package(name: "{name}", version: "1.0.0", charge: ChargeV1, '
+        'sources: [("client.hirsel", "client")], '
+        f'dependencies: [{STD}, ("reservation", Toolchain(package: "reservation", major: 1, authority: []))], '
+        'compute_exports: Some(["client.amount"]))\n')
+    (package / 'client.hirsel').write_text(
+        '''pub fn amount(terms: reservation.Terms) -> u64 { terms.amount }
+pub fn echo(take terms: reservation.Terms) -> reservation.Terms { take terms }
+pub fn expected() -> Bytes {
+    let terms = reservation.Terms(id: reservation.ReservationId(coordinator: b"coordinator", order_id: 1, leg: 0),
+        participant: b"participant", resource_key: b"resource", unit: b"usd", side: Credit, amount: 7, expires_at: 10)
+    let c: std.codec.Codec[reservation.Terms] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, terms, mut out))
+    take out
+}
+''')
+    oracle = ['--entry', f'{name}@1/client/expected', '--entry', f'{name}@1/client/echo']
+    for command, output, entries in (
+        (['build'], 'reservation.wasm', []),
+        (['sdk', 'ts'], 'reservation-sdk', []),
+        (['sdk', 'ts'], 'reservation-oracle', oracle),
+    ):
+        subprocess.run([compiler, *command, package, '--target', 'wasm32', '-o', scratch / output, *entries],
+                       cwd=scratch, env=env, check=True)
+    (scratch / 'reservation.mjs').write_text(RESERVATION_CONSUMER)
+    subprocess.run([node, scratch / 'reservation.mjs'], check=True)
+    parity_agrees(compiler, package, scratch, env, 2, '--inputs', scratch / 'reservation-parity.json')
+
+
+def parity_agrees(compiler, package, scratch, env, calls, *selection):
+    agreement = subprocess.run([compiler, 'compute', 'parity', package, *selection],
+                               cwd=scratch, env=env, text=True, capture_output=True)
+    if agreement.returncode or f'{calls} calls agree on native and Wasm32' not in agreement.stdout:
+        raise ValueError(f'compute parity expected agreement, got '
+                         f'{agreement.returncode}\n{agreement.stdout}{agreement.stderr}')
+    print(agreement.stdout, end='', flush=True)
 
 
 def parity(compiler, scratch, env):
@@ -176,12 +273,8 @@ def parity(compiler, scratch, env):
     root = 'app.example/parity@1/parity/'
     zero = '0000000000000000'
     command = [compiler, 'compute', 'parity', package]
-    agreement = subprocess.run(
-        [*command, '--export', root + 'identity', '--input', '2a00000000000000', '--input', '00'],
-        cwd=scratch, env=env, text=True, capture_output=True)
-    if agreement.returncode or '2 calls agree on native and Wasm32' not in agreement.stdout:
-        raise ValueError(f'compute parity expected agreement, got '
-                         f'{agreement.returncode}\n{agreement.stdout}{agreement.stderr}')
+    parity_agrees(compiler, package, scratch, env, 2,
+                  '--export', root + 'identity', '--input', '2a00000000000000', '--input', '00')
     inputs = scratch / 'parity.json'
     inputs.write_text(json.dumps([
         {'export': root + 'division', 'input': zero},
@@ -244,8 +337,10 @@ if __name__ == '__main__':
         subprocess.run([compiler, 'core-product', '--install', root, '--target', 'x86_64-unknown-linux-gnu',
                         '--runtime', runtime, '--link-kit', link_kit], env=env, check=True)
         shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
+        shutil.copyfile(os.environ['HIRSEL_RESERVATION_PACKAGE'], root / 'core-packages/reservation-1.hpkg')
+        node = Path(os.environ['HIRSEL_NODE']).resolve()
+        check_reservation(root / 'hirsel', scratch, env, node)
         with tarfile.open(os.environ['HIRSEL_TYPESCRIPT']) as archive:
             archive.extractall(scratch, filter='data')
-        check_dx(root / 'hirsel', scratch, Path(os.environ['HIRSEL_NODE']).resolve(),
-                 scratch / 'package/lib/tsc.js')
+        check_dx(root / 'hirsel', scratch, node, scratch / 'package/lib/tsc.js')
         parity(root / 'hirsel', scratch, env)

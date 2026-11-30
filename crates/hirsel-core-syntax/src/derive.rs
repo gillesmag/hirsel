@@ -32,7 +32,7 @@ pub fn derive(
     symbols: &mut Symbols,
     d: &Derive,
 ) -> ParseOutput {
-    if mode != ParseMode::Source
+    if !matches!(mode, ParseMode::Source | ParseMode::Signatures)
         || !output.diagnostics.is_empty()
         || output.resource_refusal.is_some()
     {
