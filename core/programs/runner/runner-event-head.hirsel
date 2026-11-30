@@ -349,7 +349,7 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
     let mut maximum = 0u64
     let mut entry = 0u64
     for installed in reg.writers {
-        if let Emitting(n, _, writer) = installed.hook {
+        if let Emitting(n, _, writer) = installed {
             maximum = order.max(maximum, writer.limits.byte_count)
             entry = order.max(entry, n)
         }
@@ -370,7 +370,7 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
     }
     let declared = event_directory(reg)
     for i in 0u64 .. list.len(reg.writers) {
-        if let Emitting(_, _, mut writer) = reg.writers[i].hook {
+        if let Emitting(_, _, mut writer) = reg.writers[i] {
             bind_writer_directory(mut writer, declared)
         }
     }

@@ -12,14 +12,8 @@ type EventTopics {
 }
 
 fn event_sequence_room[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> u64 {
-    let mut arena = 0u64
-    let mut count = 0u64
-    for entry in reg.writers {
-        if let Emitting(_, _, writer) = entry.hook {
-            arena = order.max(arena, writer.limits.byte_count)
-            count = order.max(count, int.widen(writer.limits.count))
-        }
-    }
+    let arena = reg.emission_limits.byte_count
+    let count: u64 = int.widen(reg.emission_limits.count)
     arena + option.unwrap(charge.seq(bytes[Arc[Emission]], order.max(4u64, count * 2u64))) +
         option.unwrap(charge.seq(bytes[IndexedEmission], count)) + count * option.unwrap(
         charge.shared(bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)

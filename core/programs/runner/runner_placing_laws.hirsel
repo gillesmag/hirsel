@@ -157,6 +157,22 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
         return Error(7u64)
     }
     bound_release(take full)
+    let mut writers: Registry[(), W3cHandles] = registry()
+    reply_law_forms(mut writers) ?=> |_| 11u64
+    let reserved = event_sequence_room(writers)
+    let owned = replace(mut writers.writers, list.new())
+    if list.len(owned) != 5u64 || event_sequence_room(writers) != reserved {
+        return Error(12u64)
+    }
+    for entry in writers.t.exported {
+        let registered_key = http_law_key(entry)
+        let Some(check) = argument_check(writers, registered_key) else {
+            return Error(13u64)
+        }
+        if check.allowance != 65536u64 || check.steps != DEFAULT_STEPS {
+            return Error(14u64)
+        }
+    }
     Ok(())
 }
 

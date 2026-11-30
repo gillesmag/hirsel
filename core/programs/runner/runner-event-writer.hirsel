@@ -180,7 +180,10 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
         serve: take fresh, resume: take resumed, trigger: take scheduled, attempt: take attempt,
         local: take local)
     insert_writer(mut r, take key, code.identity(definition), take description, Emitting(n, s,
-        box.new(take writer)), Some(checked_argument(args, n, s)))
+        box.new(take writer)), Some(checked_argument(args, n, s)))?
+    r.emission_limits.count = order.max(r.emission_limits.count, limits.count)
+    r.emission_limits.byte_count = order.max(r.emission_limits.byte_count, limits.byte_count)
+    Ok(())
 }
 
 fn ordinary_event_call[H, A, R, E](mut tx: EventTx, h: H, author: Caller, _boot: u64,

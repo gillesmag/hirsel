@@ -38,12 +38,6 @@ type Template[G: send]: shareable + send {
 type RegisteredSlot[G: send, H: shareable + inert + send]: send {
     adapter: Slot[G, H],
     binding: BoundRow,
-    argument: Option[CheckedArgument],
-}
-
-type RegisteredWriter[H: shareable + inert + send]: send {
-    hook: WriterHook[H],
-    argument: Option[CheckedArgument],
 }
 
 type EntryIndex: key + shareable + send = CheckedSlot(u64) | Writer(u64)
@@ -55,6 +49,7 @@ type SlotRow: shareable + send {
     mark: Bytes,
     reply_max: u64,
     index: EntryIndex,
+    exported: Option[u64],
 }
 
 // A Registry is a shared Template and the adapters one task calls. Adapters are owning
@@ -69,7 +64,9 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     seen: u64,
     reply_max: u64,
     slots: List[RegisteredSlot[G, H]],
-    writers: List[RegisteredWriter[H]],
+    writers: List[WriterHook[H]],
+    arguments: List[Option[CheckedArgument]],
+    emission_limits: EventLimits,
     event_width: u64,
     event_bytes: u64,
     trigger_tables: Option[own[send] fn(H) -> triggers.Tables],
@@ -260,7 +257,8 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
-        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), event_width: 0u64,
+        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), writers: list.new(), arguments: list.new(),
+        emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
         event_bytes: 0u64, trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000,
         takeover: None, lifecycle: None)
 }
@@ -268,9 +266,9 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
-        slots: list.new(), writers: list.new(), event_width: 0u64, event_bytes: 0u64,
-        trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000, takeover: None,
-        lifecycle: None)
+        slots: list.new(), writers: list.new(), arguments: list.new(), emission_limits: EventLimits(
+        count: 0u32, byte_count: 0u64), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
+        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -362,7 +360,7 @@ fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: B
 fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
     Option[u64] {
     let at = map.get(r.t.by_key, key)?
-    if at < list.len(r.slots) + list.len(r.writers) {
+    if at < list.len(r.arguments) {
         Some(at)
     } else {
         None
@@ -375,6 +373,9 @@ fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], k
     let CheckedSlot(index) = r.t.rows[at].index else {
         return None
     }
+    if index >= list.len(r.slots) {
+        return None
+    }
     Some(view r.slots[index].adapter)
 }
 
@@ -385,8 +386,10 @@ fn registered_entry[G: send, H: shareable + inert + send](r: Registry[G, H], key
     RegisteredEntry[G, H]] in r {
     let at = registered_ordinal(r, key)?
     match r.t.rows[at].index {
-        CheckedSlot(index) => Some(Checked(view r.slots[index].adapter)),
-        Writer(index) => Some(WriterOwned(view r.writers[index].hook)),
+        CheckedSlot(index) if index < list.len(r.slots) => Some(Checked(
+            view r.slots[index].adapter)),
+        Writer(index) if index < list.len(r.writers) => Some(WriterOwned(view r.writers[index])),
+        _ => None,
     }
 }
 
@@ -396,16 +399,23 @@ fn registered_writer[G: send, H: shareable + inert + send](r: Registry[G, H], ke
     let Writer(index) = r.t.rows[at].index else {
         return None
     }
-    Some(view r.writers[index].hook)
+    if index >= list.len(r.writers) {
+        return None
+    }
+    Some(view r.writers[index])
 }
 
 fn argument_check[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
     CheckedArgument] {
     let at = registered_ordinal(r, key)?
-    match r.t.rows[at].index {
-        CheckedSlot(index) => r.slots[index].argument,
-        Writer(index) => r.writers[index].argument,
-    }
+    r.arguments[at]
+}
+
+fn entry_recovery[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
+    Recovery] {
+    let at = registered_ordinal(r, key)?
+    let exported = r.t.rows[at].exported?
+    r.t.exported[exported].described.recovery
 }
 
 fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
@@ -420,7 +430,13 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
         if let Some(mut exported) = carried {
             exported.described.reply_max = maximum
         }
-        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index))
+        let exported: Option[u64] = if none(carried) {
+            None
+        } else {
+            Some(list.len(r.t.exported))
+        }
+        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index,
+            exported))
         edit_template(mut r, scoped fn(mut t: Template[G]) {
             if let Some(take e) = replace(mut carried, None) {
                 list.push(mut t.exported, take e)
@@ -439,6 +455,7 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
         }
         r.at += 1u64
     }
+    list.push(mut r.arguments, argument)
     Ok(())
 }
 
@@ -447,8 +464,7 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
     take binding: BoundRow) -> Result[(), RegisterError] {
     let index: EntryIndex = CheckedSlot(list.len(r.slots))
     register_index(mut r, take key, mark, take d, index, argument)?
-    list.push(mut r.slots, RegisteredSlot(adapter: take s, binding: take binding,
-        argument: take argument))
+    list.push(mut r.slots, RegisteredSlot(adapter: take s, binding: take binding))
     Ok(())
 }
 
@@ -457,7 +473,7 @@ fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], ta
     CheckedArgument]) -> Result[(), RegisterError] {
     let index: EntryIndex = Writer(list.len(r.writers))
     register_index(mut r, take key, mark, take d, index, argument)?
-    list.push(mut r.writers, RegisteredWriter(hook: take hook, argument: take argument))
+    list.push(mut r.writers, take hook)
     Ok(())
 }
 

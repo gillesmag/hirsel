@@ -204,7 +204,7 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
         }
     }
     for registered in r.writers {
-        match registered.hook {
+        match registered {
             Emitting(n, _, writer) => {
                 plan.head_entry = order.max(plan.head_entry, n)
                 event_max = order.max(event_max, writer.limits.byte_count)

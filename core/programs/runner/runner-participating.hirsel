@@ -147,12 +147,12 @@ fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Regi
     Result[Option[Bytes], OpenError] waits {
     let Some(hook) = view r.takeover else {
         for row in r.writers {
-            if let Emitting(_, _, writer) = row.hook {
+            if let Emitting(_, _, writer) = row {
                 if writer.recovery == Participating {
                     return Error(Store(Missing("takeover hook")))
                 }
             }
-            if let Participating(..) = row.hook {
+            if let Participating(..) = row {
                 return Error(Store(Missing("takeover hook")))
             }
         }
