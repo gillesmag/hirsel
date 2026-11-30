@@ -153,7 +153,8 @@ check. ABI revision 10 assigns a role to each native entry. ABI revision 11 bind
 Store schema in a packed serving image. ABI revision 12 carries the plain bit of the
 native capture recipe on each binding candidate. ABI revision 13 makes the
 code and revision words of a PROG-9 descriptor distances from the descriptor, and a
-revision carrier a length word followed by its bytes. Installation requires the matching ABI digest.
+revision carrier a length word followed by its bytes. ABI revision 15 preserves Registry
+owners when the checked adapter captures alone would permit freezing. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -1044,7 +1045,10 @@ which are PACK-15 adapters taking the table as their first argument.
 the row count, both for any `row`. For a row, field 2 is its kind, 3 the address of
 its adapter's local callable descriptor, 4 the address of its capture, 5 its byte
 bound, 6 its step bound and 7 its key's length. Field 8 lends the registered
-slot declarations for a query and returns zero for other kinds. Any other field or row is a
+slot declarations for a query and returns zero for other kinds. For any row,
+field 9 returns 1 if the Registry owns writers, HTTP bindings, keyed or retired
+entries, or lifecycle or scheduling hooks. Otherwise it returns zero. The
+installer keeps the Registry on its Execution while such owners exist. Any other field or row is a
 language failure. `key(table, row, at)` returns up to eight key bytes from `at`,
 little-endian. `release(table)` takes the table and runs every capture's cleanup.
 Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` (3),
@@ -1080,8 +1084,9 @@ installation holds its image through invocation and capture cleanup. Its own ima
 callback, including a callback selected at run time inside a Runner environment.
 A callback from another unloadable image must arrive with its original owner.
 The activator transfers the table and its owners before releasing the registration
-pin. If every capture is plain and no row borrows slot declarations, the installer copies each
-capture in its native layout to aligned Place-owned storage. It releases the activation
+pin. The installer can freeze a registration when every capture is plain, no row borrows
+slot declarations, and field 9 reports zero. It copies each capture in its native layout
+to aligned Place-owned storage. It releases the activation
 table before publication. The installation pins the image for the descriptor words in those
 values. The Place binds its serving execution to the same pool and map key on first use.
 Other registrations lend captures and declarations from their owned table. On refusal the

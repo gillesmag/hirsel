@@ -157,6 +157,21 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
         return Error(7u64)
     }
     bound_release(take full)
+    let plain_table = bound_place(code.describe(placing_law_single), 262144u64)
+    if bound_fact(plain_table, 0u64, 9u64) != 0u64 {
+        return Error(8u64)
+    }
+    bound_release(take plain_table)
+    let emitted = bound_place(code.describe(board_place), 1048576u64)
+    if bound_fact(emitted, 0u64, 9u64) != 1u64 {
+        return Error(9u64)
+    }
+    bound_release(take emitted)
+    let only_gone = bound_place(code.describe(placing_law_gone), 262144u64)
+    if bound_fact(only_gone, 0u64, 1u64) != 0u64 || bound_fact(only_gone, 0u64, 9u64) != 1u64 {
+        return Error(10u64)
+    }
+    bound_release(take only_gone)
     let mut writers: Registry[(), W3cHandles] = registry()
     reply_law_forms(mut writers) ?=> |_| 11u64
     let reserved = event_sequence_room(writers)
@@ -260,4 +275,8 @@ fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -
         return Error(3u64)
     }
     Ok(())
+}
+
+fn placing_law_gone(mut r: Registry[(), ()]) -> Result[(), RegisterError] {
+    retain_gone(mut r, b"retired-entry")
 }

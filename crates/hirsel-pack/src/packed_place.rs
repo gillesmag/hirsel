@@ -210,7 +210,9 @@ impl PackedSlot {
             unsafe {
                 activation.storage.initialize(ctx, n_place)?;
                 activation.storage.read_rows(ctx, &mut rows)?;
-                frozen = FrozenCaptures::from_rows(&rows)?;
+                if !activation.storage.keeps_registry(ctx)? {
+                    frozen = FrozenCaptures::from_rows(&rows)?;
+                }
                 if frozen.is_some() {
                     activation.storage.finish(ctx)?;
                 }

@@ -143,6 +143,18 @@ impl Storage {
         unsafe { self.word(context, self.bindings.fact, row, field) }
     }
 
+    /// Whether registration owns state beyond the checked adapter rows.
+    pub(crate) unsafe fn keeps_registry(
+        &self,
+        context: *mut Context,
+    ) -> Result<bool, ActivationError> {
+        match unsafe { self.fact(context, 0, 9) }? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(ActivationError::Contract),
+        }
+    }
+
     pub(crate) unsafe fn read_rows(
         &self,
         context: *mut Context,

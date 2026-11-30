@@ -118,7 +118,8 @@ pub fn rows_digest() -> ContentHash {
 /// words are distances from the descriptor, and a revision carrier holds its
 /// bytes inline.
 /// Revision 14 returns the kind and limit together from the metered byte-grant query.
-pub const ABI: u32 = 14;
+/// Revision 15 retains non-row owners through the Place activation's lifetime.
+pub const ABI: u32 = 15;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

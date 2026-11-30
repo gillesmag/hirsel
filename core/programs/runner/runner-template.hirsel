@@ -201,6 +201,17 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
     if field == 1u64 {
         return list.len(registered.slots)
     }
+    if field == 9u64 {
+        let keeps_registration = list.len(registered.writers) != 0u64 || list.len(
+            registered.t.bindings) != 0u64 || map.len(registered.t.keyed) != 0u64 || map.len(
+            registered.t.gone) != 0u64 || !none(registered.trigger_tables) || !none(
+            registered.schedule_tables) || !none(registered.takeover) || !none(registered.lifecycle)
+        return if keeps_registration {
+            1u64
+        } else {
+            0u64
+        }
+    }
     if row >= list.len(registered.slots) || field > 8u64 {
         fail("runner: no such binding fact")
     }
