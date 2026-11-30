@@ -60,6 +60,11 @@ jobs:
           python3 tools/buck2/prepare.py --local
       - name: Build the compiler and runtime
         run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
+      - name: Check release std and compute archive reproducibility
+        run: |
+          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
+          tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro"
+          python3 tools/tests/native_toolchain.py ComputeArchive
       - name: Run compiler, runtime, driver and standard library laws
         run: |
           .buck2/bin/buck2 test -j4 \

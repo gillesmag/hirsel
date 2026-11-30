@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,6 +48,30 @@ class ArchiveLinks(unittest.TestCase):
             (root / 'escape').symlink_to('../../outside')
             with self.assertRaisesRegex(ValueError, 'escapes its root'):
                 unpack.normalize_links(root)
+
+
+class ComputeArchive(unittest.TestCase):
+    def test_archive_bytes_survive_relocation(self):
+        tools = Path(__file__).resolve().parents[1]
+        llvm = Path(os.environ.get('LLVM_SYS_231_PREFIX', tools / 'buck2/toolchains/llvm-files')).resolve()
+        producer = tools / 'native-toolchain/wasm32/runtime_archive.py'
+        archives = []
+        with tempfile.TemporaryDirectory() as raw:
+            for name in ('a', 'longer-checkout'):
+                root = Path(raw) / name
+                sources = root / 'wasm32'
+                sources.mkdir(parents=True)
+                shutil.copyfile(producer, sources / producer.name)
+                builtins = root / 'llvm/compiler-rt/lib/builtins'
+                builtins.mkdir(parents=True)
+                for stem in ('float', 'sha', 'crc', 'xxh3'):
+                    (sources / (stem + '.cpp')).write_text(f'const char *path_{stem}() {{ return __FILE__; }}')
+                for stem in ('multi3', 'ashlti3', 'lshrti3'):
+                    (builtins / (stem + '.c')).write_text(f'const char *path_{stem}(void) {{ return __FILE__; }}')
+                archive = root / 'compute-rt.a'
+                runpy.run_path(str(sources / producer.name))['build'](root / 'llvm', llvm / 'bin', archive)
+                archives.append(archive.read_bytes())
+        self.assertTrue(archives[0] == archives[1], 'relocated compute archives differ')
 
 
 class EngineMeasurement(unittest.TestCase):

@@ -149,6 +149,7 @@ def python_gates(out, call, Raw):
         ("test-merging", "tools/tests/merging.py", ["//tools/buck2:merging.py"]),
         ("test-native-toolchain", "tools/tests/native_toolchain.py",
          ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py",
+          "tools/native-toolchain/wasm32/runtime_archive.py",
           "core/tools/langarena.py", "core/tools/m1.py", "core/tools/m2b.py",
           "core/tools/measure.py", "core/tools/measurement_artifacts.py",
           "core/langarena/run.py", "core/langarena/layout/measure.py", "core/langarena/layout/run.py",

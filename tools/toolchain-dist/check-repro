@@ -71,26 +71,29 @@ def compare(left, right):
     return equal
 
 
-def std_at(prefix, run, jobs):
-    """Build the release std from a fresh copy of `prefix` at `jobs` jobs, with
-    its own home and cache, and return the store it wrote (`release-std/`)."""
+def std_at(source, run, jobs):
+    """Build a fresh store with an installed bundle or a build-tree compiler."""
     home = run / 'home'
     home.mkdir(parents=True)
     copy = run / 'prefix'
-    shutil.copytree(prefix, copy, symlinks=True)
+    compiler = source
+    if source.is_dir():
+        shutil.copytree(source, copy, symlinks=True)
+        compiler = copy / 'hirsel'
     env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'), TMPDIR=str(home),
                HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G')
-    subprocess.run([copy / 'hirsel', 'std-product', '--store', run / 'store', '--target', STD_TARGET],
+    subprocess.run([compiler, 'std-product', '--store', run / 'store', '--target', STD_TARGET],
                    cwd=run, env=env, stdout=subprocess.DEVNULL, check=True)
-    shutil.rmtree(copy)
+    if source.is_dir():
+        shutil.rmtree(copy)
     return run / 'store'
 
 
-def check_std_jobs(prefix, work):
+def check_std_jobs(source, work):
     """The release std store at each of STD_JOBS, byte for byte."""
     print(f'check-repro: building the {STD_TARGET} release std at jobs {STD_JOBS}', flush=True)
     with ThreadPoolExecutor(len(STD_JOBS)) as pool:
-        outputs = list(pool.map(lambda jobs: std_at(prefix, work / f'std-j{jobs}', jobs), STD_JOBS))
+        outputs = list(pool.map(lambda jobs: std_at(source, work / f'std-j{jobs}', jobs), STD_JOBS))
     equal = True
     for jobs, other in zip(STD_JOBS[1:], outputs[1:]):
         print(f'check-repro: release std at jobs {STD_JOBS[0]} against jobs {jobs}', flush=True)
@@ -108,8 +111,8 @@ def main():
     parser.add_argument('--bolt', nargs='?', const=True, type=Path, metavar='FDATA',
                         help='rewrite both compilers with BOLT from one pinned profile (<sha256>.fdata, '
                              'trained on the --pgo PROFILE compiler); without FDATA, use the one bare --pgo trains')
-    parser.add_argument('--std-jobs', type=Path, metavar='PREFIX',
-                        help='only build the release std of this installed bundle at each job count')
+    parser.add_argument('--std-jobs', type=Path, metavar='PREFIX_OR_COMPILER',
+                        help='only compare std stores using this installed bundle or build-tree compiler')
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or output.exists():

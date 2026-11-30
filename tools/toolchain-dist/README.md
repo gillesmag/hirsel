@@ -240,7 +240,8 @@ first bundle at 1, 2 and 8 jobs and compares the three stores the same way:
 programs key their parts on the release std's bytes, so they must not depend on
 `HIRSEL_JOBS`.
 `check-repro --output DIR --std-jobs PREFIX` runs only that comparison, on
-an installed bundle.
+an installed bundle. Linux CI passes its build-tree compiler in place of the prefix
+and compares two compute runtime archives compiled from different source paths.
 
 Prior art: Rust release packaging at rust-lang/rust
 `a7c37f9f0ee5e93396106e9de20f4a86b4154e63`,
