@@ -15,6 +15,12 @@ pub(super) fn lock(root: &Path) -> io::Result<File> {
     Ok(directory)
 }
 
+/// One materialised instance: what it reads, and its body and annex until verified.
+struct Walked {
+    reads: Vec<Identity>,
+    unit: Option<(std::sync::Arc<[u8]>, Vec<u8>)>,
+}
+
 impl Registration {
     pub(super) fn select(&mut self, target: &str, selection: PreparedSelection) {
         let rows = self.prepared.entry(target.to_owned()).or_default();
@@ -103,6 +109,10 @@ impl Installed {
         let definitions: Vec<_> = image.directory()?.definitions.keys().cloned().collect();
         let sources = checked.native_sources(&definitions)?;
         let positions = sources.positions();
+        // Roots share most of their closures. Each instance is materialised by the
+        // first walk that reaches it; later walks read its dependencies from here.
+        let mut walked = BTreeMap::<Identity, Option<Walked>>::new();
+        let mut failed = None;
         for definition in &definitions {
             let body = checked.demand_body(definition)?;
             if body.check.function.is_none() || body.check.template.is_some() {
@@ -112,32 +122,73 @@ impl Installed {
             if verified.contains(&root_id) {
                 continue;
             }
-            let mut set = InstanceSet::default().for_target(Some(target));
             let reached = crate::instance_walk::collect_instances(
                 [root_id],
                 crate::native::DEFAULT_INSTANCE_LIMIT,
                 |id| {
-                    checked.instance_step(
+                    let stopped = || InstanceStop::Incomplete {
+                        definition: id.definition.clone(),
+                        message: String::new(),
+                    };
+                    if let Some(known) = walked.get(id) {
+                        return known.as_ref().map(|w| w.reads.clone()).ok_or_else(stopped);
+                    }
+                    let mut set = InstanceSet::default().for_target(Some(target));
+                    let step = checked.instance_step(
                         id,
                         crate::native::DEFAULT_INSTANCE_LIMIT,
                         &mut set,
                         None,
                         &mut resolver,
                         &mut |_, _| {},
-                    )
+                    );
+                    let reads = match step {
+                        Ok(reads) => reads,
+                        Err(
+                            stop @ (InstanceStop::Incomplete { .. } | InstanceStop::Unsupported(_)),
+                        ) => {
+                            walked.insert(id.clone(), None);
+                            return Err(stop);
+                        }
+                        Err(stop) => return Err(stop),
+                    };
+                    let instance = set.get(id);
+                    let annex = match instance.annex(&positions) {
+                        Ok(annex) => annex.encode(),
+                        Err(error) => {
+                            failed = Some(error);
+                            return Err(InstanceStop::OutsideReached(id.definition.clone()));
+                        }
+                    };
+                    let unit = Some((instance.code.clone(), annex));
+                    walked.insert(
+                        id.clone(),
+                        Some(Walked {
+                            reads: reads.clone(),
+                            unit,
+                        }),
+                    );
+                    Ok(reads)
                 },
             );
+            if let Some(error) = failed.take() {
+                return Err(error);
+            }
             let reached = match reached {
                 Ok(ids) => ids,
                 Err(InstanceStop::Incomplete { .. } | InstanceStop::Unsupported(_)) => continue,
                 Err(stop) => return Err(io::Error::other(stop.to_string())),
             };
             for identity in reached {
-                if verified.insert(identity.clone()) {
-                    let instance = set.get(&identity);
+                let unit = walked
+                    .get_mut(&identity)
+                    .and_then(Option::as_mut)
+                    .and_then(|w| w.unit.take());
+                if let Some((code, annex)) = unit {
                     library
-                        .verify_unit(&instance.code, instance.annex(&positions)?.encode())
+                        .verify_unit(&code, annex)
                         .map_err(io::Error::other)?;
+                    verified.insert(identity);
                 }
             }
         }
