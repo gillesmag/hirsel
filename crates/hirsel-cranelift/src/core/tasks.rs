@@ -971,6 +971,7 @@ impl Function<'_, '_, '_> {
             | RtOp::LaunchTarget { .. }
             | RtOp::ServingFields { .. }
             | RtOp::FrontSession
+            | RtOp::IngressRight
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
             | RtOp::CodeBind

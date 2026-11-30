@@ -258,6 +258,14 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let Some(root) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
     }
+    // The launcher starts this image a second time as its ingress Execution, with the
+    // one argument `ingress` and the ingress rights in place of a control socket.
+    if root == "ingress" && args.len(argv) == 1u64 {
+        return match runner.serve_ingress(tasks, c) {
+            Ok(_) => Ok(()),
+            Error(_) => Error(Exit(status: 75u8)),
+        }
+    }
     let Some(path) = args.get(argv, 1u64) else {
         return Error(Exit(status: 64u8))
     }

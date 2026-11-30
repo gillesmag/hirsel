@@ -36,6 +36,7 @@ pub(crate) fn visit(
             match operation {
                 RtOp::ByteGrant { current: true } => require(Requirement::CurrentByteGrant)?,
                 RtOp::FrontSession
+                | RtOp::IngressRight
                 | RtOp::LifecycleSession
                 | RtOp::StartupScratch
                 | RtOp::ServingFields { .. }

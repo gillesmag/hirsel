@@ -494,6 +494,7 @@ tags!(RtOp {
     122 => RunnerTransactAttempt { output, draft, indexes, input },
     123 => RunnerQuery { output, declarations, input },
     124 => RunnerFencedAttempt { output, draft, indexes, input },
+    125 => IngressRight,
 });
 
 tags!(Wait {

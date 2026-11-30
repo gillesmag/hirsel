@@ -124,6 +124,20 @@ impl Cx<'_, '_, '_> {
         if (u16::MAX - 5..=u16::MAX - 3).contains(&binding) {
             return self.startup_handle(binding, result, n);
         }
+        if let Some(role @ 0..=2) = binding::INGRESS_SESSION.checked_sub(binding) {
+            let u = Ty::Scalar(Scalar::U64);
+            let transfer = match role {
+                0 => self.konst(u, 0, n)?,
+                _ => vals[0]?,
+            };
+            let role = self.konst(u, u64::from(role), n)?;
+            let [handle, ..] = self.runtime_row(
+                RtOp::IngressRight,
+                &[Arg::Value(transfer), Arg::Value(role)],
+                n,
+            )?;
+            return self.optional_handle(handle, result, n);
+        }
         if binding == u16::MAX - 2 {
             return Some(
                 self.runtime_row(RtOp::DescribeEmit, &[Arg::Value(vals[0]?)], n)
@@ -162,6 +176,16 @@ impl Cx<'_, '_, '_> {
             _ => return None,
         };
         let [handle, ..] = self.runtime_row(operation, &[], n)?;
+        self.optional_handle(handle, result, n)
+    }
+
+    fn optional_handle(
+        &mut self,
+        handle: ValueId,
+        result: TyId,
+        n: NodeId,
+    ) -> Option<Option<ValueId>> {
+        let u = Ty::Scalar(Scalar::U64);
         let has_handle = self.runtime_nonzero(u, handle, n)?;
         Some(self.runtime_result(
             result,

@@ -63,6 +63,15 @@ impl Function<'_, '_, '_> {
                 self.call_failure(status, call.fail)?;
                 0
             }
+            RtOp::IngressRight => {
+                outputs[0] = self.c_call(
+                    hirsel_core_ingress_right,
+                    &[P, U, U],
+                    &[U],
+                    &[self.context, args[0], args[1]],
+                )?[0];
+                1
+            }
             RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
                 let symbol = match op {
                     RtOp::FrontSession => hirsel_core_front_session,

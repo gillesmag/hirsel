@@ -23,7 +23,22 @@ pub(crate) fn embed_exec(
     Ok(Box::default())
 }
 pub(crate) mod foreign;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod ingress;
 pub(crate) mod inherited;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod ingress {
+    /// No supervised ingress exists on this host.
+    /// # Safety
+    /// Callers meet the supervised hosts' single-threaded startup rule.
+    pub(crate) unsafe fn bootstrap() -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub(crate) fn take_right(_transfer: u64, _role: u64) -> Option<std::os::fd::OwnedFd> {
+        None
+    }
+}
 #[cfg(target_os = "linux")]
 mod linux;
 pub(crate) mod resolver;

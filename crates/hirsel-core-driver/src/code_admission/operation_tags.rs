@@ -105,6 +105,7 @@ fn runtime_probes() -> Module {
             input: ITEM,
         },
         RtOp::FrontSession,
+        RtOp::IngressRight,
         RtOp::MapHashBytes,
         RtOp::MapHashWord,
         RtOp::MapHashStart,

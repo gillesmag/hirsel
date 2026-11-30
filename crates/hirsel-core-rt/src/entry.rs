@@ -311,6 +311,10 @@ impl OsProcess {
             } else {
                 (None, None)
             };
+            if !installing && !dry_run {
+                // SAFETY: startup is single-threaded until the workers below start.
+                unsafe { crate::host::ingress::bootstrap() }?;
+            }
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
                 .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))

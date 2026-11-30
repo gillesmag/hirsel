@@ -126,6 +126,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession
+        | RtOp::IngressRight
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
         | RtOp::Ed25519Verify

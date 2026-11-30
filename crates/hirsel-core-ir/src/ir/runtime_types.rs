@@ -169,6 +169,9 @@ pub enum RtOp {
     StartupScratch,
     /// Take this Place's connected Front stream once.
     FrontSession,
+    /// Take one right of the supervised ingress Execution: its control session,
+    /// or the listener or Place stream of the named transfer.
+    IngressRight,
     InstalledBindings {
         output: TypeId,
     },
@@ -690,7 +693,7 @@ impl RtOp {
             RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
                 (vec![], vec![u64_])
             }
-            RtOp::LaunchWord => (vec![V(u64_), V(u64_)], vec![u64_]),
+            RtOp::LaunchWord | RtOp::IngressRight => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_)], vec![p]),
             RtOp::Transfer { x, .. } => (vec![take(x), V(p), V(u8_)], vec![bool_]),
@@ -874,6 +877,7 @@ impl RtOp {
             | RtOp::ArgsGet
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
+            | RtOp::IngressRight
             | RtOp::FrontSession
             | RtOp::LifecycleSession
             | RtOp::StartupScratch

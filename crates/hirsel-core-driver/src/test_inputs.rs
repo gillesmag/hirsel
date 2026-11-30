@@ -40,7 +40,7 @@ fn outside(callee: Callee) -> Option<&'static str> {
     };
     match op {
         RtOp::SpawnUnit { .. } => Some("helper unit"),
-        RtOp::FrontSession => Some("Front connection"),
+        RtOp::FrontSession | RtOp::IngressRight => Some("Front connection"),
         RtOp::LaunchWord
         | RtOp::LifecycleSession
         | RtOp::StartupScratch

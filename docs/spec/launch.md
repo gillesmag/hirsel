@@ -2515,6 +2515,38 @@ own generation. Runner uses that value for the acceptor fence. A Store
 activation version can persist across serving generations. A managed
 recording preserves the generation for replay.
 
+**Ingress rights.** The host-side Front runs in the ingress Execution, a second process
+of the platform host image that the launcher starts with the one argument `ingress`
+and supervises apart from the catalog host. A catalog host restart leaves it running.
+For each start the launcher creates a fresh unnamed Unix datagram pair and a fresh Unix
+stream pair and passes one end of each through that child's descriptor table only (3
+and 4), named by `HIRSEL_INGRESS=PPID:3:4`. Before any guest code runs, the runtime
+checks the variable against its parent, checks that descriptor 3 is an unnamed
+connected Unix datagram socket whose peer is its parent under its own UID, reads one
+challenge naming its own PID with a fresh 16-byte receiver number, and answers it. A
+failed check ends the process. The launcher sends no right before that answer.
+
+One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bit
+transfer number, with exactly two rights in this order: a duplicate of the group's
+listening TCP socket and the Front end of one serving child's connected Unix stream.
+The launcher never reuses a transfer number on a receiver. The runtime gives Runner a
+listener only for a transfer newer than every earlier one, and the Place stream only
+after that listener. It receives every right close-on-exec and closes every delivered
+descriptor when the datagram is truncated, carries any other control message, names
+another receiver or transfer, or holds any other socket kinds. A replayed or older
+transfer consumes nothing.
+
+The stream (4) carries length-prefixed control records, a kind byte followed by
+little-endian 64-bit words. The launcher orders `Attach(1, transfer, generation,
+owners)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
+stop. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
+`Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
+finished. A withdrawn group stops accepting and keeps its open exchanges. The
+launcher's copy of the listener keeps the backlog. When the ingress Execution ends,
+every Place stream it held closes: the launcher restarts each attached serving child
+and starts a new ingress with new pairs and a new receiver number. A launcher loss
+ends the ingress with its control session.
+
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's
 descriptors. Standard streams use files or `/dev/null`. The runtime consumes the

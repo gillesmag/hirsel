@@ -75,6 +75,19 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
     unsafe { adopt_startup_stream(context, fd) }
 }
 
+/// Take one right of the supervised ingress Execution (docs/spec/launch.md "Ingress rights").
+/// # Safety
+/// The guest entry pins the context and its host files on this worker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_ingress_right(
+    context: *mut Context,
+    transfer: u64,
+    role: u64,
+) -> u64 {
+    let fd = crate::host::ingress::take_right(transfer, role);
+    unsafe { adopt_startup_stream(context, fd) }
+}
+
 unsafe fn adopt_startup_stream(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {
     let Some(fd) = fd else { return 0 };
     // SAFETY: this worker owns the socket registry through guest return.

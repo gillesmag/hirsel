@@ -93,6 +93,7 @@ pub(super) fn parse_pack(
             }
         }
         "front_session" => RtOp::FrontSession,
+        "ingress_right" => RtOp::IngressRight,
         "lifecycle_session" => RtOp::LifecycleSession,
         "startup_scratch" => RtOp::StartupScratch,
         "serving_fields" => RtOp::ServingFields { view: tys(1)?[0] },
@@ -298,6 +299,7 @@ pub(super) fn rt(op: RtOp) -> String {
             output.0, draft.0, indexes.0, input.0
         ),
         RtOp::FrontSession => "rt.front_session".into(),
+        RtOp::IngressRight => "rt.ingress_right".into(),
         RtOp::LifecycleSession => "rt.lifecycle_session".into(),
         RtOp::StartupScratch => "rt.startup_scratch".into(),
         RtOp::SecretShare => "rt.secret_share".into(),

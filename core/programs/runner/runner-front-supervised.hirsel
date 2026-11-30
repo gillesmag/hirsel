@@ -1,0 +1,165 @@
+// Module runner (supervised ingress): the launcher's ingress Execution (docs/spec/launch.md
+// "Ingress rights"). The launcher keeps every group listener and sends a duplicate, with the
+// Front end of one serving child's stream, under a single-use transfer number. The three
+// getters bind only in the toolchain Runner and are absent from every loadable Place.
+fn ingress_session() -> Option[Socket] {
+    None
+}
+
+fn ingress_listener(transfer: u64) -> Option[Listener] {
+    None
+}
+
+fn ingress_place(transfer: u64) -> Option[Socket] {
+    None
+}
+
+// One control record is a kind byte and little-endian words. The launcher orders
+// Attach(transfer, generation, owners) and Withdraw(transfer); the ingress answers each
+// with one notice and reports the end of every attached group.
+const INGRESS_FRAME: u64 = 64u64
+
+const INGRESS_ATTACH: u8 = 1u8
+
+const INGRESS_WITHDRAW: u8 = 2u8
+
+const INGRESS_ATTACHED: u8 = 1u8
+
+const INGRESS_REFUSED: u8 = 2u8
+
+const INGRESS_WITHDRAWN: u8 = 3u8
+
+const INGRESS_ENDED: u8 = 4u8
+
+type IngressEvent: send = IngressOrder(Bytes) | IngressLost | IngressEnded(u64)
+
+fn read_ingress_orders(take job: (ReadHalf, Sender[IngressEvent])) waits {
+    let (take source, take events) = take job
+    let mut input = take source
+    while let Some(take order) = read_frame(mut input, INGRESS_FRAME, Never) {
+        if let Error(_) = channel.send(events, IngressOrder(take order)) {
+            return
+        }
+    }
+    let _ = channel.send(events, IngressLost)
+}
+
+type IngressGroup: send {
+    transfer: u64,
+    generation: u64,
+    owners: u64,
+    funding: FrontFunding,
+    listener: Listener,
+    place: Socket,
+    commands: FrontMailbox,
+    tasks: Tasks,
+    clock: Clock,
+    events: Sender[IngressEvent],
+}
+
+fn run_ingress_group(take job: IngressGroup) waits {
+    let IngressGroup(transfer, generation, owners, funding, listener: take listener,
+        place: take place, commands: take commands, tasks, clock, events: take events) = take job
+    let mut config = std.http.defaults()
+    config.sockets_max = owners + 1u64
+    let _ = serve_front_group(take listener, take place, tasks, clock, take config, generation,
+        funding, take commands)
+    let _ = channel.send(events, IngressEnded(transfer))
+}
+
+type IngressGroups {
+    controls: Map[u64, FrontControl],
+    running: Map[u64, Task[()]],
+}
+
+fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits {
+    let mut body: Bytes = list.with_capacity(9u64)
+    std.codec.put_u8(kind, mut body)
+    std.codec.put_u64(transfer, mut body)
+    send_frame(mut output, body, INGRESS_FRAME, Never)
+}
+
+// A refused Attach has already closed both rights: the runtime gives a listener only
+// for a transfer newer than every earlier one, with its Place stream beside it.
+fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, transfer: u64,
+    tasks: Tasks, clock: Clock, events: Sender[IngressEvent]) -> u8 {
+    let Ok(generation) = std.codec.take_u64(order, mut at) else {
+        return INGRESS_REFUSED
+    }
+    let Ok(owners) = std.codec.take_u64(order, mut at) else {
+        return INGRESS_REFUSED
+    }
+    let Some(take listener) = ingress_listener(transfer) else {
+        return INGRESS_REFUSED
+    }
+    let Some(take place) = ingress_place(transfer) else {
+        return INGRESS_REFUSED
+    }
+    let Ok(funding) = wire_front_funding(owners) else {
+        return INGRESS_REFUSED
+    }
+    let (take control, take commands) = front_group_control(8u64)
+    let Ok(take group) = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer,
+        generation, owners, funding, listener: take listener, place: take place,
+        commands: take commands, tasks, clock, events: channel.sender(events)),
+        run_ingress_group) else {
+        return INGRESS_REFUSED
+    }
+    map.insert(mut groups.controls, transfer, take control)
+    map.insert(mut groups.running, transfer, take group)
+    INGRESS_ATTACHED
+}
+
+/// Run the ingress Execution until the launcher's control session ends. A withdrawn
+/// group stops accepting and keeps its open exchanges. Its listener duplicate closes
+/// here, and the backlog stays with the launcher's copy.
+pub fn serve_ingress(tasks: Tasks, clock: Clock) -> Result[(), StartError] waits {
+    let Some(take session) = ingress_session() else {
+        return Error(Missing("ingress session"))
+    }
+    let (take source, take sink) = net.split(take session)
+    let mut output = take sink
+    let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
+    let _reading = task.spawn(tasks, bytes 65536u64, (take source, channel.sender(to)),
+        read_ingress_orders)
+    let mut groups = IngressGroups(controls: map.new(), running: map.new())
+    while let Ok(take arrived) = channel.receive(from) {
+        let (kind, transfer) = match take arrived {
+            IngressLost => return Ok(()),
+            IngressEnded(ended) => {
+                let _ = map.remove(mut groups.controls, ended)
+                if let Some(take group) = map.remove(mut groups.running, ended) {
+                    let _ = task.join(take group)
+                }
+                (INGRESS_ENDED, ended)
+            },
+            IngressOrder(take order) => {
+                let mut at = 0u64
+                let Ok(wanted) = std.codec.take_u8(order, mut at) else {
+                    return Ok(())
+                }
+                let Ok(named) = std.codec.take_u64(order, mut at) else {
+                    return Ok(())
+                }
+                if wanted == INGRESS_ATTACH {
+                    (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to),
+                        named)
+                } else if wanted == INGRESS_WITHDRAW {
+                    match map.remove(mut groups.controls, named) {
+                        Some(take control) => {
+                            let _ = withdraw_front_listener(take control)
+                            (INGRESS_WITHDRAWN, named)
+                        },
+                        None => (INGRESS_REFUSED, named),
+                    }
+                } else {
+                    return Ok(())
+                }
+            },
+        }
+        if !ingress_notice(mut output, kind, transfer) {
+            return Ok(())
+        }
+    }
+    Ok(())
+}

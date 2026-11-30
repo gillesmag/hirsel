@@ -112,6 +112,11 @@ impl FunctionEmitter<'_> {
                 operands.extend(args[3..].iter().map(p));
                 self.native_call(op.binding_operation().unwrap().symbol(), &[K], &operands)
             }
+            RtOp::IngressRight => self.native_call(
+                hirsel_core_ingress_right,
+                &[U],
+                &[ptr(CONTEXT), u(&args[0]), u(&args[1])],
+            ),
             RtOp::FrontSession => {
                 self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
             }

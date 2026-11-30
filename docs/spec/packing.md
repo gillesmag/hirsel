@@ -475,6 +475,12 @@ and its closed result type. Runner supplies that witness. A Place supplies no
 path, descriptor or group selector to any startup getter. Release admission refuses these
 operations outside the toolchain Runner module.
 
+The ingress right is platform ingress bootstrap only. It is in the `launch` class, so
+every loadable Place mask refuses it, and release admission refuses it outside the
+toolchain Runner module. Runner's ingress entry takes the control session once, and for
+each transfer number the launcher names it takes the listener and then the Place stream
+that arrived with it (launch.md "Ingress rights").
+
 The mask is checked on the import table, and PACK-2 leaves code no other way to reach the
 host, so a module cannot call a row its mask excludes. Admitting a root on the
 running Unit pool and receiving its retirement are host operations excluded from
