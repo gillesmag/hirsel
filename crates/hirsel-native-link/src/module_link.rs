@@ -8,7 +8,7 @@
 //! entry goes through a pointer slot after them, or, where the instruction can take the
 //! address directly, straight to its target.
 use hirsel_core_ids::ContentHash;
-use hirsel_core_layout::Arch;
+use hirsel_core_layout::{Arch, ObjectFormat};
 use hirsel_mod::{Class, Entry, Fixup, Header, Image, Import, Kind, NO_DESCRIPTOR, ROWS, Span};
 use object::elf;
 use object::{
@@ -88,105 +88,10 @@ fn refuse<T>(reason: impl std::fmt::Display) -> Result<T, String> {
     Err(reason.to_string())
 }
 
-fn elf_type(flags: RelocationFlags) -> Result<u32, String> {
-    match flags {
-        RelocationFlags::Elf { r_type } => Ok(r_type.0),
-        other => refuse(format_args!("relocation {other:?}")),
-    }
-}
-
-/// How a relocation type uses its target.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Use {
-    /// A call or branch to code in the image.
-    Branch,
-    /// A load of the target's address from a pointer slot.
-    Pointer,
-    /// The second instruction of an aarch64 pointer load.
-    PointerLow,
-    /// Direct AArch64 address of a local data symbol, with no pointer slot.
-    Data(Kind),
-    /// A 64-bit address word.
-    Word,
-    /// A 64-bit distance from a data field to its target (a PROG-9
-    /// descriptor's code and revision words).
-    Distance,
-}
-
-const R_X86_64_PLT32: u32 = elf::R_X86_64_PLT32.0;
-const R_X86_64_PC32: u32 = elf::R_X86_64_PC32.0;
-const R_X86_64_GOTPCREL: u32 = elf::R_X86_64_GOTPCREL.0;
-const R_X86_64_GOTPCRELX: u32 = elf::R_X86_64_GOTPCRELX.0;
-const R_X86_64_REX_GOTPCRELX: u32 = elf::R_X86_64_REX_GOTPCRELX.0;
-const R_X86_64_64: u32 = elf::R_X86_64_64.0;
-const R_AARCH64_CALL26: u32 = elf::R_AARCH64_CALL26.0;
-const R_AARCH64_JUMP26: u32 = elf::R_AARCH64_JUMP26.0;
-const R_AARCH64_ADR_GOT_PAGE: u32 = elf::R_AARCH64_ADR_GOT_PAGE.0;
-const R_AARCH64_LD64_GOT_LO12_NC: u32 = elf::R_AARCH64_LD64_GOT_LO12_NC.0;
-const R_AARCH64_ABS64: u32 = elf::R_AARCH64_ABS64.0;
-
-fn use_of(arch: Arch, r_type: u32) -> Result<Use, String> {
-    Ok(match arch {
-        Arch::X86_64 => match r_type {
-            R_X86_64_PLT32 | R_X86_64_PC32 => Use::Branch,
-            R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => Use::Pointer,
-            R_X86_64_64 => Use::Word,
-            r if r == elf::R_X86_64_PC64.0 => Use::Distance,
-            other => return refuse(format_args!("x86-64 relocation type {other}")),
-        },
-        Arch::Aarch64 => match r_type {
-            R_AARCH64_CALL26 | R_AARCH64_JUMP26 => Use::Branch,
-            R_AARCH64_ADR_GOT_PAGE => Use::Pointer,
-            R_AARCH64_LD64_GOT_LO12_NC => Use::PointerLow,
-            r if r == elf::R_AARCH64_ADR_PREL_PG_HI21.0 => Use::Data(Kind::PageData),
-            r if r == elf::R_AARCH64_ADD_ABS_LO12_NC.0 => Use::Data(Kind::Low12AddData),
-            r if [
-                elf::R_AARCH64_LDST8_ABS_LO12_NC,
-                elf::R_AARCH64_LDST16_ABS_LO12_NC,
-                elf::R_AARCH64_LDST32_ABS_LO12_NC,
-                elf::R_AARCH64_LDST64_ABS_LO12_NC,
-                elf::R_AARCH64_LDST128_ABS_LO12_NC,
-            ]
-            .iter()
-            .any(|kind| kind.0 == r) =>
-            {
-                Use::Data(Kind::Low12LoadData)
-            }
-            R_AARCH64_ABS64 => Use::Word,
-            r if r == elf::R_AARCH64_PREL64.0 => Use::Distance,
-            other => return refuse(format_args!("aarch64 relocation type {other}")),
-        },
-    })
-}
+mod relocation;
+use relocation::Use;
 
 impl<'a> Link<'a> {
-    fn band(&self, object: usize, section: &Section) -> Result<Option<Band>, String> {
-        let SectionFlags::Elf { sh_flags, .. } = section.flags else {
-            return refuse("an object that is not ELF");
-        };
-        let name = &section.name;
-        if !sh_flags.contains(elf::SHF_ALLOC) || name.starts_with(".eh_frame") {
-            return Ok(None);
-        }
-        if sh_flags.contains(elf::SHF_TLS) {
-            return refuse(format_args!("thread-local section {name}"));
-        }
-        if sh_flags.contains(elf::SHF_EXECINSTR) {
-            return Ok(Some(Band::Text));
-        }
-        // Relocated constants are writable only until a link applies them, and a
-        // zero-initialised object here is an empty carrier nothing writes.
-        let constant = !sh_flags.contains(elf::SHF_WRITE)
-            || name.starts_with(".data.rel.ro")
-            || name.starts_with(".bss");
-        if !constant {
-            return refuse(format_args!(
-                "object {object} has writable data section {name}"
-            ));
-        }
-        Ok(Some(Band::Data))
-    }
-
     /// What `symbol` of `object` names, with `addend` applied to a place.
     fn resolve(&self, object: usize, symbol: SymbolIndex, addend: i64) -> Result<Target, String> {
         let file = &self.objects[object];
@@ -361,6 +266,13 @@ pub fn link_members(
             Arch::X86_64 => object::Architecture::X86_64,
             Arch::Aarch64 => object::Architecture::Aarch64,
         };
+        if member.format != header.target.object_format() {
+            return refuse(format_args!(
+                "a {:?} object for {}",
+                member.format,
+                header.target.triple()
+            ));
+        }
         if member.arch != expected {
             return refuse(format_args!(
                 "a {:?} object for {}",
@@ -422,23 +334,43 @@ pub fn link_members(
             continue;
         }
         let section = link.objects[part.0].section(part.1)?;
-        let Some(band) = link.band(part.0, section)? else {
-            return refuse(format_args!("a reference into section {}", section.name));
-        };
+        let band = section.band(part.0)?;
         link.bands.insert(part, band);
         for relocation in &section.relocations {
             let site = relocation.site;
-            let RelocationTarget::Symbol(symbol) = relocation.target else {
-                return refuse("a relocation without a symbol");
+            let (kind, mut addend) = relocation.decode(arch, section)?;
+            let subtract = relocation
+                .subtractor
+                .map(|index| link.resolve(part.0, index, 0))
+                .transpose()?;
+            let target = match relocation.target {
+                RelocationTarget::Symbol(symbol) => {
+                    // Absolute words and ELF S+A-P include A in the symbol's offset.
+                    let offset = if matches!(kind, Use::Word | Use::Distance) && subtract.is_none()
+                    {
+                        std::mem::take(&mut addend)
+                    } else {
+                        0
+                    };
+                    link.resolve(part.0, symbol, offset)?
+                }
+                RelocationTarget::Section(index)
+                    if matches!(kind, Use::Word) && subtract.is_none() =>
+                {
+                    // A non-external Mach-O pointer contains the input address of its target.
+                    let home = link.objects[part.0].section(index.0)?;
+                    let offset = (addend as u64)
+                        .checked_sub(home.address)
+                        .ok_or("pointer before its input section")?;
+                    addend = 0;
+                    Target::Place((part.0, index.0), offset)
+                }
+                _ => return refuse("unsupported section-relative relocation"),
             };
-            let kind = use_of(arch, elf_type(relocation.flags)?)?;
-            let addend = relocation.addend;
-            // Only an address word's addend is part of its target; a branch's and a
-            // pointer load's also measure from the instruction.
-            let word = matches!(kind, Use::Word | Use::Distance);
-            let target = link.resolve(part.0, symbol, if word { addend } else { 0 })?;
-            if let Target::Place(to, _) = target {
-                pending.push(to);
+            for operand in [Some(target), subtract].into_iter().flatten() {
+                if let Target::Place(to, _) = operand {
+                    pending.push(to);
+                }
             }
             let takes_address = match arch {
                 Arch::X86_64 => relocation.rip_load && matches!(target, Target::Place(..)),
@@ -462,13 +394,12 @@ pub fn link_members(
                 }
                 _ => {
                     return refuse(format_args!(
-                        "relocation type {} ({kind:?} in {band:?} -> {target:?}) at {site:#x} of {}",
-                        elf_type(relocation.flags)?,
-                        section.name
+                        "relocation {:?} ({kind:?} in {band:?} -> {target:?}) at {site:#x} of {}",
+                        relocation.flags, section.name
                     ));
                 }
             }
-            uses.push((part, site, kind, target, addend, takes_address));
+            uses.push((part, site, kind, target, addend, subtract, takes_address));
         }
     }
     for (i, slot) in link.rows.values_mut().enumerate() {
@@ -594,47 +525,30 @@ pub fn link_members(
             }
         }
     }
-    for (part, site, kind, target, addend, takes_address) in uses {
+    for (part, site, kind, target, addend, subtract, takes_address) in uses {
         let band = link.bands[&part];
         let at = link.starts[&part] + site;
         let field = match band {
             Band::Text => at as usize,
             Band::Data => (at - slots) as usize,
         };
-        let abs64 = |to: Band, offset: u64| -> Result<Fixup, String> {
-            Ok(Fixup {
-                site: offset32(at, "data")?,
-                kind: match to {
-                    Band::Text => Kind::Abs64Text,
-                    Band::Data => Kind::Abs64Data,
-                },
-                bias: 0,
-                addend: offset as i64,
-            })
-        };
         match kind {
-            Use::Word => match target {
-                Target::Absolute(value) => {
-                    data[field..field + 8].copy_from_slice(&value.to_le_bytes())
-                }
-                target => {
-                    let (to, offset) = link.place(target)?;
-                    data_fixups.push(abs64(to, offset)?);
-                }
-            },
-            // `S + A - P`: the link knows a distance inside the data band, and
-            // the load knows the one to text.
-            Use::Distance => match link.place(target)? {
-                (Band::Data, offset) => {
-                    data[field..field + 8].copy_from_slice(&offset.wrapping_sub(at).to_le_bytes())
-                }
-                (Band::Text, offset) => data_fixups.push(Fixup {
-                    site: offset32(at, "data")?,
-                    kind: Kind::Rel64Text,
-                    bias: 0,
-                    addend: offset as i64,
-                }),
-            },
+            Use::Word | Use::Distance => {
+                let base = if kind == Use::Distance {
+                    Some(Target::Place(part, site))
+                } else {
+                    subtract
+                };
+                relocation::write_word(
+                    &link,
+                    target,
+                    base,
+                    addend,
+                    at,
+                    &mut data[field..field + 8],
+                    &mut data_fixups,
+                )?;
+            }
             Use::Data(kind) => {
                 let (to, offset) = link.place(target)?;
                 if to != Band::Data {

@@ -1,9 +1,10 @@
 //! Immutable linker input. Only the compiler that emits a changed member reads
-//! its ELF. The next layout resolves its neighbors from these symbol and section rows.
+//! its object file. The next layout resolves its neighbors from these symbol and section rows.
 use super::*;
 use std::sync::OnceLock;
 
 pub struct LinkMember {
+    pub(super) format: ObjectFormat,
     pub(super) arch: object::Architecture,
     pub(super) symbols: BTreeMap<usize, Symbol>,
     pub(super) sections: BTreeMap<usize, Section>,
@@ -28,7 +29,8 @@ pub(super) struct Function {
 
 pub(super) struct Section {
     pub(super) name: String,
-    pub(super) flags: SectionFlags,
+    pub(super) kind: SectionKind,
+    pub(super) address: u64,
     pub(super) align: u64,
     pub(super) size: u64,
     pub(super) data: Result<Box<[u8]>, String>,
@@ -43,23 +45,75 @@ pub(super) struct Reloc {
     pub(super) flags: RelocationFlags,
     pub(super) target: RelocationTarget,
     pub(super) addend: i64,
+    pub(super) subtractor: Option<SymbolIndex>,
     pub(super) rip_load: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SectionKind {
+    Band(Band),
+    Writable,
+    Tls,
 }
 
 impl LinkMember {
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
-        if file.format() != object::BinaryFormat::Elf {
-            return refuse(format_args!("a {:?} object is not ELF", file.format()));
-        }
+        let format =
+            crate::native_debug::object_format(file.format()).map_err(|e| e.to_string())?;
         let mut sections = BTreeMap::new();
         for section in file.sections() {
-            let flags = section.flags();
-            let alloc = matches!(flags, SectionFlags::Elf { sh_flags, .. } if sh_flags.contains(elf::SHF_ALLOC));
-            // Non-allocated sections cannot contribute bytes or relocations.
-            if !alloc {
-                continue;
-            }
+            let name = section.name().map_err(|e| e.to_string())?;
+            let kind = match section.flags() {
+                SectionFlags::Elf { sh_flags, .. } => {
+                    if !sh_flags.contains(elf::SHF_ALLOC) || name.starts_with(".eh_frame") {
+                        continue;
+                    } else if sh_flags.contains(elf::SHF_TLS) {
+                        SectionKind::Tls
+                    } else if sh_flags.contains(elf::SHF_EXECINSTR) {
+                        SectionKind::Band(Band::Text)
+                    } else if !sh_flags.contains(elf::SHF_WRITE)
+                        || name.starts_with(".data.rel.ro")
+                        || name.starts_with(".bss")
+                    {
+                        SectionKind::Band(Band::Data)
+                    } else {
+                        SectionKind::Writable
+                    }
+                }
+                SectionFlags::MachO { flags, .. } => {
+                    if flags.contains(object::macho::S_ATTR_DEBUG)
+                        || matches!(name, "__eh_frame" | "__compact_unwind")
+                    {
+                        continue;
+                    }
+                    match (
+                        section.segment_name().map_err(|e| e.to_string())?,
+                        section.kind(),
+                    ) {
+                        (Some("__TEXT"), object::SectionKind::Text) => {
+                            SectionKind::Band(Band::Text)
+                        }
+                        (
+                            Some("__TEXT" | "__DATA_CONST"),
+                            object::SectionKind::ReadOnlyData | object::SectionKind::ReadOnlyString,
+                        ) => SectionKind::Band(Band::Data),
+                        (Some("__DATA" | "__DATA_CONST"), object::SectionKind::Data)
+                            if name == "__const" =>
+                        {
+                            SectionKind::Band(Band::Data)
+                        }
+                        (
+                            _,
+                            object::SectionKind::Tls
+                            | object::SectionKind::UninitializedTls
+                            | object::SectionKind::TlsVariables,
+                        ) => SectionKind::Tls,
+                        _ => SectionKind::Writable,
+                    }
+                }
+                flags => return refuse(format_args!("unsupported section flags {flags:?}")),
+            };
             let data = section.data().map_err(|e| e.to_string());
             let relocations = section
                 .relocations()
@@ -74,6 +128,7 @@ impl LinkMember {
                         flags: relocation.flags(),
                         target: relocation.target(),
                         addend: relocation.addend(),
+                        subtractor: relocation.subtractor(),
                         rip_load,
                     }
                 })
@@ -81,8 +136,9 @@ impl LinkMember {
             sections.insert(
                 section.index().0,
                 Section {
-                    name: section.name().map_err(|e| e.to_string())?.into(),
-                    flags,
+                    name: name.into(),
+                    kind,
+                    address: section.address(),
                     align: section.align(),
                     size: section.size(),
                     data: data.map(Into::into),
@@ -94,28 +150,57 @@ impl LinkMember {
         }
         let mut symbols = BTreeMap::new();
         for symbol in file.symbols() {
+            let section = symbol.section_index().and_then(|i| sections.get_mut(&i.0));
+            let address = symbol
+                .address()
+                .checked_sub(section.as_ref().map_or(0, |s| s.address))
+                .ok_or("symbol before its section")?;
+            let raw = symbol.name_bytes().map_err(|e| e.to_string())?;
+            let name = match format {
+                ObjectFormat::Elf => raw,
+                ObjectFormat::MachO => raw.strip_prefix(b"_").unwrap_or(raw),
+            };
             symbols.insert(
                 symbol.index().0,
                 Symbol {
-                    name: symbol.name_bytes().map_err(|e| e.to_string())?.into(),
+                    name: name.into(),
                     global: symbol.is_global(),
                     weak: symbol.is_weak(),
                     undefined: symbol.is_undefined(),
                     home: symbol.section(),
-                    address: symbol.address(),
+                    address,
                 },
             );
             if symbol.kind() == object::SymbolKind::Text
-                && let Some(section) = symbol.section_index().and_then(|i| sections.get_mut(&i.0))
+                && let Some(section) = section
             {
                 section.functions.push(Function {
-                    address: symbol.address(),
+                    address,
                     size: symbol.size(),
                     name: symbol.index(),
                 });
             }
         }
+        match format {
+            ObjectFormat::Elf => (),
+            ObjectFormat::MachO => {
+                // Mach-O nlist entries have no size. Function extents end at the
+                // next text symbol (or section end), regardless of its nlist order.
+                for section in sections.values_mut() {
+                    section.functions.sort_by_key(|f| f.address);
+                    section.functions.dedup_by_key(|f| f.address);
+                    let mut end = section.size;
+                    for function in section.functions.iter_mut().rev() {
+                        function.size = end
+                            .checked_sub(function.address)
+                            .ok_or("function outside text")?;
+                        end = function.address;
+                    }
+                }
+            }
+        }
         Ok(Self {
+            format,
             arch: file.architecture(),
             sections,
             symbols,
@@ -130,11 +215,22 @@ impl LinkMember {
     pub(super) fn symbol(&self, index: SymbolIndex) -> Result<&Symbol, String> {
         self.symbols
             .get(&index.0)
-            .ok_or_else(|| "invalid ELF symbol index".into())
+            .ok_or_else(|| "invalid object symbol index".into())
     }
 }
 
 impl Section {
+    pub(super) fn band(&self, object: usize) -> Result<Band, String> {
+        match self.kind {
+            SectionKind::Band(band) => Ok(band),
+            SectionKind::Writable => refuse(format_args!(
+                "object {object} has writable data section {}",
+                self.name
+            )),
+            SectionKind::Tls => refuse(format_args!("thread-local section {}", self.name)),
+        }
+    }
+
     pub(super) fn bytes(&self) -> Result<&[u8], String> {
         self.data.as_deref().map_err(Clone::clone)
     }

@@ -28,7 +28,11 @@ fn section(
     bytes: &[u8],
     align: u64,
 ) -> SectionId {
-    let id = object.add_section(vec![], name.as_bytes().to_vec(), kind);
+    let segment = match object.format() {
+        BinaryFormat::MachO => b"__TEXT".to_vec(),
+        _ => Vec::new(),
+    };
+    let id = object.add_section(segment, name.as_bytes().to_vec(), kind);
     object.append_section_data(id, bytes, align);
     id
 }
@@ -240,104 +244,151 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
 /// slot then `k`.
 #[test]
 fn a_link_resolves_the_aarch64_reference_forms() {
-    let mut object = Object::new(BinaryFormat::Elf, Architecture::Aarch64, Endianness::Little);
-    let words: [u32; 6] = [
-        0x9400_0000, // 0: bl b
-        0x9000_0000, // 4: adrp x0, slot of alloc
-        0xf940_0000, // 8: ldr x0, [x0, low 12 of the slot]
-        0x9000_0001, // 12: adrp x1, slot of &k
-        0xf940_0021, // 16: ldr x1, [x1, low 12 of the slot]
-        0xd65f_03c0, // 20: ret
-    ];
-    let a: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    let code = section(&mut object, ".text.a", SectionKind::Text, &a, 4);
-    let other = section(
-        &mut object,
-        ".text.b",
-        SectionKind::Text,
-        &0xd65f_03c0u32.to_le_bytes(),
-        16,
-    );
-    let constant = section(
-        &mut object,
-        ".rodata.k",
-        SectionKind::ReadOnlyData,
-        &[0x11; 8],
-        8,
-    );
-    symbol(&mut object, ENTRY, Some((code, 24)), true);
-    let b = symbol(&mut object, "b", Some((other, 4)), false);
-    let k = symbol(&mut object, "k", Some((constant, 8)), false);
-    let alloc = symbol(&mut object, "hirsel_core_alloc", None, true);
-    relocate(&mut object, code, 0, b, elf::R_AARCH64_CALL26, 0);
-    relocate(&mut object, code, 4, alloc, elf::R_AARCH64_ADR_GOT_PAGE, 0);
-    relocate(
-        &mut object,
-        code,
-        8,
-        alloc,
-        elf::R_AARCH64_LD64_GOT_LO12_NC,
-        0,
-    );
-    relocate(&mut object, code, 12, k, elf::R_AARCH64_ADR_GOT_PAGE, 0);
-    relocate(&mut object, code, 16, k, elf::R_AARCH64_LD64_GOT_LO12_NC, 0);
-    let bytes = object.write().unwrap();
+    for (format, target) in [
+        (BinaryFormat::Elf, Target::Aarch64Linux),
+        (BinaryFormat::MachO, Target::Aarch64Darwin),
+    ] {
+        let mut object = Object::new(format, Architecture::Aarch64, Endianness::Little);
+        let words: [u32; 6] = [
+            0x9400_0000, // 0: bl b
+            0x9000_0000, // 4: adrp x0, slot of alloc
+            0xf940_0000, // 8: ldr x0, [x0, low 12 of the slot]
+            0x9000_0001, // 12: adrp x1, slot of &k
+            0xf940_0021, // 16: ldr x1, [x1, low 12 of the slot]
+            0xd65f_03c0, // 20: ret
+        ];
+        let a: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let code = section(&mut object, ".text.a", SectionKind::Text, &a, 4);
+        let other = section(
+            &mut object,
+            ".text.b",
+            SectionKind::Text,
+            &0xd65f_03c0u32.to_le_bytes(),
+            16,
+        );
+        let constant = section(
+            &mut object,
+            ".rodata.k",
+            SectionKind::ReadOnlyData,
+            &[0x11; 8],
+            8,
+        );
+        symbol(&mut object, ENTRY, Some((code, 24)), true);
+        let b = symbol(&mut object, "b", Some((other, 4)), false);
+        let k = symbol(&mut object, "k", Some((constant, 8)), false);
+        let alloc = symbol(&mut object, "hirsel_core_alloc", None, true);
+        for (at, symbol, elf_kind, mach_kind, pc_relative) in [
+            (
+                0,
+                b,
+                elf::R_AARCH64_CALL26,
+                object::macho::ARM64_RELOC_BRANCH26,
+                true,
+            ),
+            (
+                4,
+                alloc,
+                elf::R_AARCH64_ADR_GOT_PAGE,
+                object::macho::ARM64_RELOC_GOT_LOAD_PAGE21,
+                true,
+            ),
+            (
+                8,
+                alloc,
+                elf::R_AARCH64_LD64_GOT_LO12_NC,
+                object::macho::ARM64_RELOC_GOT_LOAD_PAGEOFF12,
+                false,
+            ),
+            (
+                12,
+                k,
+                elf::R_AARCH64_ADR_GOT_PAGE,
+                object::macho::ARM64_RELOC_GOT_LOAD_PAGE21,
+                true,
+            ),
+            (
+                16,
+                k,
+                elf::R_AARCH64_LD64_GOT_LO12_NC,
+                object::macho::ARM64_RELOC_GOT_LOAD_PAGEOFF12,
+                false,
+            ),
+        ] {
+            let flags = match target.object_format() {
+                ObjectFormat::Elf => RelocationFlags::Elf { r_type: elf_kind },
+                ObjectFormat::MachO => RelocationFlags::MachO {
+                    r_type: mach_kind,
+                    r_pcrel: pc_relative,
+                    r_length: 2,
+                },
+            };
+            object
+                .add_relocation(
+                    code,
+                    Relocation {
+                        offset: at,
+                        symbol,
+                        addend: 0,
+                        flags,
+                    },
+                )
+                .unwrap();
+        }
+        let bytes = object.write().unwrap();
 
-    let header = Header {
-        target: Target::Aarch64Linux,
-        ..header()
-    };
-    let image = link(header, &[&bytes], &root(), vec![], None)
-        .unwrap()
-        .encode();
-    let module = Module::parse(&image).unwrap();
-    let text = module.text();
-    assert_eq!(text.len(), 36);
-    // 32 bytes ahead is 8 instructions.
-    assert_eq!(text[0..4], 0x9400_0008u32.to_le_bytes());
-    // The pointer loads stay loads, and the gap is two `brk #0`.
-    assert_eq!(text[4..24], a[4..24]);
-    assert_eq!(text[24..28], 0xd420_0000u32.to_le_bytes());
-    assert_eq!(text[28..32], 0xd420_0000u32.to_le_bytes());
-    assert_eq!(
-        module.text_fixups().collect::<Vec<_>>(),
-        [
-            Fixup {
-                site: 4,
-                kind: Kind::PageData,
-                bias: 0,
-                addend: 0
-            },
-            Fixup {
+        let header = Header { target, ..header() };
+        let image = link(header, &[&bytes], &root(), vec![], None)
+            .unwrap()
+            .encode();
+        let module = Module::parse(&image).unwrap();
+        let text = module.text();
+        assert_eq!(text.len(), 36);
+        // 32 bytes ahead is 8 instructions.
+        assert_eq!(text[0..4], 0x9400_0008u32.to_le_bytes());
+        // The pointer loads stay loads, and the gap is two `brk #0`.
+        assert_eq!(text[4..24], a[4..24]);
+        assert_eq!(text[24..28], 0xd420_0000u32.to_le_bytes());
+        assert_eq!(text[28..32], 0xd420_0000u32.to_le_bytes());
+        assert_eq!(
+            module.text_fixups().collect::<Vec<_>>(),
+            [
+                Fixup {
+                    site: 4,
+                    kind: Kind::PageData,
+                    bias: 0,
+                    addend: 0
+                },
+                Fixup {
+                    site: 8,
+                    kind: Kind::Low12LoadData,
+                    bias: 0,
+                    addend: 0
+                },
+                Fixup {
+                    site: 12,
+                    kind: Kind::PageData,
+                    bias: 0,
+                    addend: 8
+                },
+                Fixup {
+                    site: 16,
+                    kind: Kind::Low12LoadData,
+                    bias: 0,
+                    addend: 8
+                },
+            ]
+        );
+        assert_eq!(module.data().len(), 24);
+        assert_eq!(
+            module.data_fixups().collect::<Vec<_>>(),
+            [Fixup {
                 site: 8,
-                kind: Kind::Low12LoadData,
+                kind: Kind::Abs64Data,
                 bias: 0,
-                addend: 0
-            },
-            Fixup {
-                site: 12,
-                kind: Kind::PageData,
-                bias: 0,
-                addend: 8
-            },
-            Fixup {
-                site: 16,
-                kind: Kind::Low12LoadData,
-                bias: 0,
-                addend: 8
-            },
-        ]
-    );
-    assert_eq!(module.data().len(), 24);
-    assert_eq!(
-        module.data_fixups().collect::<Vec<_>>(),
-        [Fixup {
-            site: 8,
-            kind: Kind::Abs64Data,
-            bias: 0,
-            addend: 16
-        }]
-    );
+                addend: 16
+            }]
+        );
+    }
 }
 
 /// A release that reaches outside the closed row table, into a foreign row, or into

@@ -92,7 +92,8 @@ impl Layout {
             if Arc::ptr_eq(prior, next) {
                 continue;
             }
-            if prior.arch != next.arch
+            if prior.format != next.format
+                || prior.arch != next.arch
                 || prior.symbols != next.symbols
                 || prior.sections.len() != next.sections.len()
             {
@@ -101,7 +102,8 @@ impl Layout {
             for (&index, old) in &prior.sections {
                 let section = next.sections.get(&index)?;
                 if section.name != old.name
-                    || section.flags != old.flags
+                    || section.kind != old.kind
+                    || section.address != old.address
                     || section.size != old.size
                     || section.align != old.align
                     || section.functions != old.functions

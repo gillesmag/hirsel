@@ -83,13 +83,13 @@ by its inputs and selected output kind.
 layout crate (`Target::admits(self, OutputKind) -> Result<(), Refusal>`), consulted at
 request validation (EMB-8):
 
-| Target | `Executable` | `StaticLibrary` |
-|---|---|---|
-| `x86_64-unknown-linux-gnu` | yes | yes |
-| `aarch64-unknown-linux-gnu` | yes | yes |
-| `aarch64-apple-darwin` | yes | yes |
-| `aarch64-apple-ios` | refused: an iOS app is an Xcode-signed bundle, which Hirsel does not produce | yes |
-| `aarch64-apple-ios-sim` | refused, as above | yes |
+| Target | `Executable` | `StaticLibrary` | `Module` |
+|---|---|---|---|
+| `x86_64-unknown-linux-gnu` | yes | yes | yes |
+| `aarch64-unknown-linux-gnu` | yes | yes | yes |
+| `aarch64-apple-darwin` | yes | yes | yes |
+| `aarch64-apple-ios` | refused: an iOS app is an Xcode-signed bundle, which Hirsel does not produce | yes | prelinked images only (PACK-5) |
+| `aarch64-apple-ios-sim` | refused, as above | yes | prelinked images only (PACK-5) |
 
 | Freestanding target | Output kind | Commands |
 |---|---|---|

@@ -191,11 +191,10 @@ impl Target {
             (_, OutputKind::StaticLibrary)
             | (
                 Self::X86_64Linux | Self::Aarch64Linux | Self::Aarch64Darwin,
-                OutputKind::Executable,
+                OutputKind::Executable | OutputKind::Module,
             ) => Ok(()),
-            (Self::X86_64Linux | Self::Aarch64Linux, OutputKind::Module) => Ok(()),
-            (Self::Aarch64Darwin | Self::Aarch64Ios | Self::Aarch64IosSim, OutputKind::Module) => {
-                Err("a module for an Apple target is not implemented (docs/spec/packing.md PACK-5)")
+            (Self::Aarch64Ios | Self::Aarch64IosSim, OutputKind::Module) => {
+                Err("iOS requires prelinked images (docs/spec/packing.md PACK-5)")
             }
             (Self::Aarch64Ios | Self::Aarch64IosSim, OutputKind::Executable) => {
                 Err("iOS executables require an Xcode-signed app bundle (docs/spec/embed.md)")
