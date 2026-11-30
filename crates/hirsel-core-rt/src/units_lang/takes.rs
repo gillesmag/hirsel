@@ -165,7 +165,7 @@ pub(super) fn inbox_drop(u: &mut LangUnit, key: usize) {
 #[cfg(feature = "record")]
 pub(crate) fn client_conn(word: u64) -> usize {
     // SAFETY: by the contract.
-    unsafe { Arc::as_ptr(&(*(word as *const ClientH)).client.0) as usize }
+    unsafe { ClientH::channel(word as *mut ClientH).addr() }
 }
 
 /// The owner's helper-end `TAKE`, with the helper's outcome and the

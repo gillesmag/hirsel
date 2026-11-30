@@ -39,13 +39,14 @@ pub(super) unsafe fn spawn(
     u: &mut LangUnit,
     k: usize,
     hctx: Box<UnitCtx>,
+    terms: JoinTerms,
     args: Result<Vec<u8>, &'static str>,
     x: (*const u8, &[[u64; 4]]),
 ) {
     // SAFETY: by the contract.
     unsafe { departed(u, x.0, x.1) };
     tape::spawn(hirsel_rt_kernel::tasks::running::current_group(), k, args);
-    u.unstarted.insert(k, hctx);
+    u.unstarted.insert(k, (hctx, terms));
 }
 
 impl LangUnit {
@@ -68,12 +69,10 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let Some(group) = u.tape().filter(|group| group.replaying()) else {
         return false;
     };
-    let helpers = &u.helpers;
     let layout = |key: usize| {
-        // SAFETY: a registered handle is pinned while registered.
-        helpers
+        u.unstarted
             .get(&key)
-            .map(|&h| unsafe { ((*h).result.bytes, (*h).result.owners.clone()) })
+            .map(|(_, terms)| (terms.result.bytes, terms.result.owners.clone()))
     };
     // SAFETY: the context that bound the recording pins its host files,
     // which live with the unit.
@@ -174,16 +173,16 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             return false;
         }
     };
-    let h = u.helpers[&key];
-    // SAFETY: `h` is a registered helper handle of this unit.
-    let (r_size, held_bytes, result_owners, grant) = unsafe {
-        (
-            (*h).r_size,
-            (*h).charge.as_ref().map_or(0, |c| c.bytes),
-            &(*h).result.owners,
-            (*h).steps.as_ref().map_or(0, |&(_, grant)| grant),
-        )
+    let Some((_, terms)) = u.unstarted.get(&key) else {
+        tape::refuse_take(Some(group), "the helper has no pending join");
+        return false;
     };
+    let h = std::ptr::with_exposed_provenance::<HelperH>(key);
+    // SAFETY: the replay owns the join for this unstarted helper.
+    let held_bytes = unsafe { (*h).charge.bytes };
+    let r_size = terms.r_size;
+    let result_owners = &terms.result.owners;
+    let grant = terms.steps.as_ref().map_or(0, |(_, grant)| *grant);
     // MEM-30: a helper returns at most the grant this owner debited for it.
     if residual > grant {
         tape::diverged_take(
@@ -238,15 +237,19 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
         tape::diverged_take(Some(group), "helper end survivors exceed reservation");
         return false;
     }
-    let hctx = u
+    let (hctx, terms) = u
         .unstarted
         .remove(&key)
         .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"UnitLedger"));
-    // SAFETY: as above.
-    let port = unsafe { Arc::as_ptr(&(*h).port) as usize };
-    RESULTS.lock().unwrap().insert(port, ended);
     let helper = (&*hctx as *const UnitCtx).addr();
-    hctx.end_helper(Some(ret), false);
+    // SAFETY: this Unit owns the pending join in its unstarted table.
+    unsafe {
+        hctx.end_join(Box::new(JoinOutcome {
+            ended,
+            terms,
+            value: ret,
+        }))
+    };
     if !u.ctx.admit_end(helper) {
         tape::refuse_take(Some(group), "a helper end that was not published");
         return false;
@@ -292,8 +295,14 @@ pub(crate) unsafe fn start_helper(
         None,
         entry.x.bytes,
         entry.x.owned(),
-        entry.r.bytes,
-        entry.r.owned(),
+        JoinTerms {
+            r_size: entry.layout.result.logical as u64,
+            result: ValueOut {
+                bytes: entry.r.bytes,
+                owners: entry.r.owned(),
+            },
+            steps: None,
+        },
         run,
         foreign,
         map_keys,
@@ -333,7 +342,7 @@ pub(crate) fn stand_in(
     let (inbox, client) = owner.conn_open(cap, logical, b, stride, owners);
     let conn = Arc::as_ptr(&inbox.0) as usize;
     std::mem::forget(inbox);
-    let client = Box::into_raw(Box::new(ClientH { client }));
+    let client = ClientH::publish(client);
     Some((conn, client as u64))
 }
 
@@ -353,7 +362,7 @@ pub(crate) unsafe fn departed(u: &mut LangUnit, value: *const u8, rows: &[[u64; 
             if !h.is_null() {
                 // SAFETY: as above; the handle leaves with the value. A send or
                 // spawn is not a drop take point, so do not trigger `on_released`.
-                u.ctx.drop_client(unsafe { Box::from_raw(h) }.client);
+                u.ctx.drop_client(unsafe { ClientH::take(h) });
                 let _ = u.released_own();
             }
         } else if o[1] == SHARED {

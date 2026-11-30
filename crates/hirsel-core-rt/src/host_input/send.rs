@@ -4,7 +4,7 @@ use crate::{
 };
 use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
-use {hirsel_rt_kernel::recording::units::ReplayedSend, std::sync::Arc};
+use hirsel_rt_kernel::recording::units::ReplayedSend;
 
 pub(crate) enum SendAdmission {
     Accepted,
@@ -35,7 +35,7 @@ impl ConnectionSend<'_> {
         _context: *mut Context,
         task: *mut tasks::Task,
     ) -> SendAdmission {
-        let client = unsafe { &(*self.handle).client };
+        let client = unsafe { &*ClientH::channel(self.handle) };
         #[cfg(feature = "record")]
         let mut note = unsafe {
             SendNote::new(
@@ -47,7 +47,7 @@ impl ConnectionSend<'_> {
             )
         };
         #[cfg(feature = "record")]
-        if self.charge <= client.0.room()
+        if self.charge <= client.room()
             && let Some(outcome) = unsafe { note.replayed(task) }
         {
             return match outcome {
@@ -92,7 +92,7 @@ impl ConnectionSend<'_> {
     }
 }
 
-pub(crate) fn withdraw_send(unit: &mut LangUnit, client: &Client, id: u32) -> bool {
+pub(crate) fn withdraw_send(unit: &mut LangUnit, client: &ConnCore, id: u32) -> bool {
     #[cfg(feature = "record")]
     if unit.ctx.parking {
         return hirsel_rt_kernel::recording::units::replay::withdraw_wins(unit.tape(), id);
@@ -127,7 +127,7 @@ impl SendNote {
         // SAFETY: by the contract; the sender's handle pins the client, and
         // its context's registry resolves its own capability words.
         let item = unsafe {
-            let conn = Arc::as_ptr(&(*client).client.0) as usize;
+            let conn = ClientH::channel(client).addr();
             hirsel_rt_kernel::recording::units::send_item(
                 group,
                 context,
@@ -167,8 +167,7 @@ impl SendNote {
         if outcome == Some(ReplayedSend::Immediate(0)) {
             // SAFETY: by the contract; the sender's handle pins the client.
             unsafe {
-                let client = &*self.client;
-                let rows = &client.client.0.rows;
+                let rows = &(*ClientH::channel(self.client)).rows;
                 crate::units_lang::replay::departed(
                     &mut *tasks::lang_unit_for(task),
                     self.value,
@@ -191,7 +190,7 @@ use hirsel_rt_kernel::unit::sockets::CrossingSockets;
 
 use hirsel_rt_kernel::unit::ledger::{
     UnitCtx,
-    conn::{Client, Sent},
+    conn::{ConnCore, Sent},
 };
 
 use hirsel_rt_kernel::unit::packing::CrossSend;

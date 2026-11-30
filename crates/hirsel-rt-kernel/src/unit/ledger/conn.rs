@@ -372,9 +372,7 @@ impl Inbox {
         Some(Ok(()))
     }
 }
-/// A sender's handle. The ABI boxes it, so alignment keeps the client's
-/// reads off cache lines that the receiver might write.
-#[repr(align(64))]
+/// One owned send capability, with a strong reference to its channel.
 pub struct Client(pub Arc<ConnCore>);
 
 unsafe extern "Rust" {
@@ -385,14 +383,28 @@ unsafe extern "Rust" {
     pub safe fn opened(client: &Client);
 }
 
-impl Client {
+impl ConnCore {
     pub fn receiver_port(&self) -> &super::Port {
-        &self.0.owner
+        &self.owner
+    }
+}
+
+impl Client {
+    /// # Safety
+    /// A live client owns a strong reference at this address throughout the call.
+    pub unsafe fn clone_from_channel(channel: *const ConnCore) -> Self {
+        // SAFETY: the caller pins the channel while a new client acquires its reference.
+        unsafe {
+            Arc::increment_strong_count(channel);
+            let core = Arc::from_raw(channel);
+            core.slow.lock().unwrap().clients += 1;
+            Self(core)
+        }
     }
 
     pub fn clone_client(&self) -> Client {
-        self.0.slow.lock().unwrap().clients += 1;
-        Client(self.0.clone())
+        // SAFETY: this capability pins its channel.
+        unsafe { Self::clone_from_channel(Arc::as_ptr(&self.0)) }
     }
 }
 
@@ -614,13 +626,12 @@ impl UnitCtx {
     /// The caller keeps the source and its owners live and immutable until
     /// it observes acceptance or takes the settlement of a waiting send.
     pub unsafe fn send_cross<'a>(
-        to: &Client,
+        c: &ConnCore,
         source: crate::unit::packing::CrossSend,
         bytes: u64,
         blocking: bool,
         unit: impl FnOnce() -> &'a mut UnitCtx,
     ) -> Sent {
-        let c = &*to.0;
         if bytes > c.room.bytes {
             return Sent::Bounds;
         }
@@ -748,8 +759,7 @@ impl UnitCtx {
 
     /// Withdraw a waiting send on cancellation. True if it was still waiting:
     /// its settlement (`Withdrawn`, carrying the value) comes to this unit.
-    pub fn withdraw(&mut self, on: &Client, id: u32) -> bool {
-        let c = &*on.0;
+    pub fn withdraw(&mut self, c: &ConnCore, id: u32) -> bool {
         let mut s = c.slow.lock().unwrap();
         let Some(i) = s
             .waiters

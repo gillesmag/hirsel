@@ -434,7 +434,7 @@ fn reuse(id: u32, flat: bool) -> u8 {
                 let mut source = CrossSend::new((&raw const word).cast());
                 source.tag = tag;
                 // SAFETY: the source stays live through the settlement wait below.
-                let sent = unsafe { UnitCtx::send_cross(&client, source, 0, true, || &mut cx.u) };
+                let sent = unsafe { UnitCtx::send_cross(&client.0, source, 0, true, || &mut cx.u) };
                 cx.sent(&sent);
                 sent
             } else {

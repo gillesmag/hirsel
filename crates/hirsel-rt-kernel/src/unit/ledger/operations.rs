@@ -193,6 +193,15 @@ impl UnitCtx {
 
     pub(super) fn new_helper(&mut self, charges: Option<[Charge; 2]>) -> (usize, Box<UnitCtx>) {
         let k = self.helpers.len();
+        self.helpers.push(Some(Handle {
+            charges,
+            state: HState::Running,
+        }));
+        (k, self.child_for_join(k))
+    }
+
+    /// Create a helper whose parent already owns a stable join slot.
+    pub fn child_for_join(&mut self, k: usize) -> Box<UnitCtx> {
         let spawn = self.next_spawn;
         self.next_spawn += 1;
         #[cfg(feature = "unit-check")]
@@ -207,13 +216,9 @@ impl UnitCtx {
             k,
             cell_res: None,
             owner: self.port.clone(),
-            ret: None,
+            ret: HelperResult::Ledger(None),
         });
-        self.helpers.push(Some(Handle {
-            charges,
-            state: HState::Running,
-        }));
-        (k, h)
+        h
     }
 
     /// End a helper: a model helper's unused primary cell goes back to the
@@ -244,7 +249,21 @@ impl UnitCtx {
             None => ret,
         };
         let info = self.helper.as_mut().unwrap();
-        info.ret = ret;
+        info.ret = HelperResult::Ledger(ret);
+        self.publish_end()
+    }
+
+    /// Publish a completed language result and its ledger forwarding state
+    /// together. A discarded arrival drops both without touching its parent.
+    /// # Safety
+    /// The parent pins the join designated at spawn until this result is taken.
+    pub unsafe fn end_join(mut self: Box<Self>, result: Box<dyn JoinResult>) -> NonNull<UnitCtx> {
+        self.helper.as_mut().unwrap().ret = HelperResult::Join(result);
+        self.publish_end()
+    }
+
+    fn publish_end(self: Box<Self>) -> NonNull<UnitCtx> {
+        let info = self.helper.as_ref().unwrap();
         let owner = info.owner.clone();
         #[cfg(feature = "unit-check")]
         let label = self.label.clone();
@@ -270,13 +289,15 @@ impl UnitCtx {
         // SAFETY: made by Box::into_raw in `end_helper`; this take owns it.
         let mut h = unsafe { Box::from_raw(p.as_ptr()) };
         let info = h.helper.take().unwrap();
-        let hd = self.helpers[info.k].as_ref().unwrap();
-        assert!(
-            matches!(hd.state, HState::Running),
-            "a helper end taken twice"
-        );
-        if let Some([fixed, _]) = hd.charges {
-            repay(fixed.payer, fixed.size);
+        if matches!(info.ret, HelperResult::Ledger(_)) {
+            let hd = self.helpers[info.k].as_ref().unwrap();
+            assert!(
+                matches!(hd.state, HState::Running),
+                "a helper end taken twice"
+            );
+            if let Some([fixed, _]) = hd.charges {
+                repay(fixed.payer, fixed.size);
+            }
         }
         // An ended reservation joins its parent: unused bytes go back now,
         // and its charges are paid there from now on. The union may move
@@ -326,7 +347,13 @@ impl UnitCtx {
                 .run_lifetime
                 .append(&mut retained.run_lifetime);
         }
-        self.helpers[info.k].as_mut().unwrap().state = HState::Ended(info.ret);
+        match info.ret {
+            HelperResult::Ledger(value) => {
+                self.helpers[info.k].as_mut().unwrap().state = HState::Ended(value)
+            }
+            // SAFETY: end_join transfers this result with its live parent join.
+            HelperResult::Join(result) => unsafe { result.deliver(info.k) },
+        }
     }
 
     /// Join (`drop_result` false) or abandon a helper whose end was taken:

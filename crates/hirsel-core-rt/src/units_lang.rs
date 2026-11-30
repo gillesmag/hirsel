@@ -35,7 +35,7 @@ use hirsel_rt_kernel::{
     unit::{
         ledger::{
             Released, Took, UnitCtx, Value,
-            conn::{Client, Inbox},
+            conn::{Client, ConnCore, Inbox},
         },
         sockets::CrossingSockets,
     },
@@ -53,9 +53,9 @@ pub use inbox::{
 mod crossing;
 mod ending;
 use crossing::{TapeHelper, tape_group};
-use ending::{RESULTS, ResultsExt, end_take, wait_end};
 pub(crate) use ending::{abandon, cancel};
 use hirsel_rt_kernel::unit::spawn::SpawnEntry;
+use ending::{end_take, wait_end};
 pub(crate) mod packing;
 #[cfg(feature = "record")]
 pub(crate) mod replay;
@@ -99,7 +99,6 @@ pub(crate) struct LangUnit {
     pub(crate) ctx: Box<UnitCtx>,
     pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
     sends: Map<u32, *mut SendWait>,
-    helpers: Map<usize, *mut HelperH>,
     charges: Option<Box<UnitCharges>>,
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
@@ -115,7 +114,7 @@ pub(crate) struct LangUnit {
     pumping: bool,
     /// A replaying unit's helpers, unstarted until their recorded end take.
     #[cfg(feature = "record")]
-    unstarted: Map<usize, Box<UnitCtx>>,
+    unstarted: Map<usize, (Box<UnitCtx>, JoinTerms)>,
     /// The host files of the context that bound the unit's recording, whose
     /// run's `Secret`s an arriving one joins on replay.
     #[cfg(feature = "record")]
@@ -161,7 +160,6 @@ impl LangUnit {
             ctx,
             socket_registry: ptr::null_mut(),
             sends: map(),
-            helpers: map(),
             charges: None,
             waits: 0,
             root: ptr::null_mut(),
@@ -248,15 +246,13 @@ pub(crate) unsafe fn on_take(
                 }
             }
             Took::HelperEnd => {
-                if let Some(&h) = u.helpers.get(&id) {
-                    end_take(u, &mut *h);
-                    (*h).ended = true;
-                    Waiters::wake_all(
-                        &raw mut (*h).waiters,
-                        #[cfg(feature = "prof")]
-                        (crate::prof::WakeSource::Unknown, ptr::null_mut(), 0),
-                    );
-                }
+                let h = std::ptr::with_exposed_provenance_mut::<HelperH>(id);
+                end_take(u, &mut *h);
+                Waiters::wake_all(
+                    &raw mut (*h).waiters,
+                    #[cfg(feature = "prof")]
+                    (crate::prof::WakeSource::Unknown, ptr::null_mut(), 0),
+                );
             }
             Took::LastRelease => u.refund_retained(id),
             Took::Credits => {}
@@ -289,9 +285,8 @@ pub struct InboxH {
     charge: Option<Held>,
 }
 
-pub struct ClientH {
-    pub(crate) client: Client,
-}
+mod client;
+pub use client::ClientH;
 
 #[repr(C)]
 pub struct ConnNew {
@@ -357,7 +352,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
             charge: Some(held),
         }));
         u.ctx.set_inbox_handle(key, ptr::NonNull::new(ih.cast()));
-        let client = Box::into_raw(Box::new(ClientH { client }));
+        let client = ClientH::publish(client);
         #[cfg(feature = "record")]
         takes::conn_new(u, key, client, &*item, (cap, b, logical));
         ConnNew {
@@ -376,9 +371,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
 pub unsafe extern "C" fn hirsel_core_conn_client(client: *mut ClientH) -> *mut ClientH {
     // SAFETY: the borrow pins the client.
     unsafe {
-        let client = Box::into_raw(Box::new(ClientH {
-            client: (*client).client.clone_client(),
-        }));
+        let client = ClientH::publish(Client::clone_from_channel(ClientH::channel(client)));
         #[cfg(feature = "record")]
         takes::client_new(unit(), client);
         client
@@ -391,10 +384,9 @@ pub unsafe extern "C" fn hirsel_core_conn_client(client: *mut ClientH) -> *mut C
 pub unsafe extern "C" fn hirsel_core_client_drop(_context: *mut Context, client: *mut ClientH) {
     // SAFETY: the caller transfers the handle.
     unsafe {
-        let h = Box::from_raw(client);
         #[cfg(feature = "record")]
         takes::client_drop(unit(), client);
-        unit().drop_client(h.client);
+        unit().drop_client(ClientH::take(client));
     }
 }
 
@@ -479,12 +471,12 @@ unsafe fn conn_send<const REC: bool>(
     // the wait and only this task's fiber touches it.
     unsafe {
         let handle = client;
-        let client = &(*client).client;
-        let live = client.0.live(value);
-        let owners: &[[u64; 4]] = live.as_deref().unwrap_or(&client.0.seqs);
+        let client = &*ClientH::channel(client);
+        let live = client.live(value);
+        let owners: &[[u64; 4]] = live.as_deref().unwrap_or(&client.seqs);
         let live_sockets: Option<Vec<u64>> = live.as_deref().map(|r| socket_offsets(r).collect());
         let task = tasks::current_task();
-        let sockets_at = live_sockets.as_deref().unwrap_or(&client.0.socket_offsets);
+        let sockets_at = live_sockets.as_deref().unwrap_or(&client.socket_offsets);
         let offsets = || sockets_at.iter().copied();
         let mut local = MaybeUninit::<SendRec>::uninit();
         // The returnable form's state is in the record; the fast path that
@@ -577,7 +569,7 @@ unsafe fn conn_send<const REC: bool>(
                     Some(Took::Accepted(_)) => {
                         #[cfg(feature = "record")]
                         if replaying {
-                            replay::departed(u, value, &client.0.rows);
+                            replay::departed(u, value, &client.rows);
                         }
                         free_owners(Some(&*context), value, owners);
                         out(0)
@@ -643,28 +635,42 @@ unsafe fn conn_send<const REC: bool>(
 struct HelperShared(hirsel_rt_kernel::readiness::quiescence::Member); // active in its run until its end is published
 
 pub struct HelperH {
-    k: usize,
     waiters: Waiters,
-    ended: bool,
-    port: Arc<hirsel_rt_kernel::unit::ledger::Port>,
-    /// The spawn's charge, `256 + size(R) + 32 + n`, less what its end take
-    /// returned or handed on.
-    charge: Option<Held>,
-    r_size: u64,
-    result: ValueOut,
-    /// MEM-30: the account that granted the helper its steps, kept open until
-    /// the handle settles and the helper's residual goes back to it.
-    steps: Option<(Arc<hirsel_rt_kernel::steps::Account>, u64)>,
-    /// The owner's host files, whose registry designates a capability the
-    /// helper's result hands back.
-    #[cfg(feature = "record")]
-    files: *mut hirsel_core_net::Sockets,
+    charge: Held,
+    state: JoinState,
 }
 
-#[derive(Clone)]
+enum JoinState {
+    Running(Option<Arc<hirsel_rt_kernel::unit::ledger::Port>>),
+    Ended(Box<JoinOutcome>),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<HelperH>() == 48);
+
+struct JoinTerms {
+    result: ValueOut,
+    r_size: u64,
+    steps: Option<(Arc<hirsel_rt_kernel::steps::Account>, u64)>,
+}
+
 struct ValueOut {
     bytes: u64,
     owners: Vec<[u64; 4]>,
+}
+
+struct JoinOutcome {
+    ended: Ended,
+    terms: JoinTerms,
+    value: Value,
+}
+
+impl hirsel_rt_kernel::unit::ledger::JoinResult for JoinOutcome {
+    unsafe fn deliver(self: Box<Self>, key: usize) {
+        let h = std::ptr::with_exposed_provenance_mut::<HelperH>(key);
+        // SAFETY: this end take owns the spawning Unit and its live join.
+        unsafe { (*h).state = JoinState::Ended(self) };
+    }
 }
 
 /// What the helper's thread hands back in the ledger's result value.
@@ -754,7 +760,6 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         }
         tasks::before_commit();
         let u = unit();
-        let (k, hctx) = u.ctx.spawn_unit();
         // MEM-30: the helper's private grant, debited now that it is admitted.
         let (donor, steps) = crate::steps::grant(&mut *context).unzip();
         // The entry writes each socket as it leaves: detached first.
@@ -776,27 +781,27 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         free_owners(None, input, &xl);
         let shared = Arc::new(HelperShared(tasks::current_member()));
         let spawn_payer = held.payer;
-        let h = Box::into_raw(Box::new(HelperH {
-            k,
-            waiters: Waiters::default(),
-            ended: false,
-            port: hctx.port.clone(),
-            charge: Some(held),
+        let terms = JoinTerms {
             r_size,
             steps: donor.zip(steps),
             result: ValueOut {
                 bytes: rx.bytes,
                 owners: rx.owned(),
             },
-            #[cfg(feature = "record")]
-            files: (*context).host_files,
+        };
+        let h = Box::into_raw(Box::new(HelperH {
+            waiters: Waiters::default(),
+            charge: held,
+            state: JoinState::Running(None),
         }));
-        u.helpers.insert(k, h);
+        let k = h.expose_provenance();
+        let hctx = u.ctx.child_for_join(k);
+        (*h).state = JoinState::Running(Some(hctx.port.clone()));
         let task = (h as usize | 1) as *mut tasks::TaskHandle;
         #[cfg(feature = "record")]
         if let Some(args) = replayed {
             u.waits += 1;
-            replay::spawn(u, k, hctx, args, (input, x.owners()));
+            replay::spawn(u, k, hctx, terms, args, (input, x.owners()));
             return SpawnUnit {
                 task,
                 requested: 0,
@@ -832,8 +837,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             sockets,
             x.bytes,
             x.owned(),
-            rx.bytes,
-            rx.owned(),
+            terms,
             run,
             foreign,
             map_keys,
@@ -866,23 +870,30 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
     // SAFETY: the owner consumes the sole handle once.
     unsafe {
         let u = unit();
-        u.helpers.remove(&(*h).k);
         u.waits -= 1;
-        let mut hb = Box::from_raw(h);
-        let ended = { RESULTS.lock().unwrap().take(Arc::as_ptr(&hb.port) as usize) }
-            .unwrap_or_else(|| stop_static(b"UnitLedger"));
-        let ret = u.ctx.consume_helper(hb.k, false);
-        if let Some((donor, _)) = hb.steps.take() {
+        let HelperH {
+            state,
+            charge: mut held,
+            ..
+        } = *Box::from_raw(h);
+        let JoinState::Ended(outcome) = state else {
+            unreachable!("join before end take")
+        };
+        let JoinOutcome {
+            ended,
+            terms,
+            value,
+        } = *outcome;
+        if let Some((donor, _)) = terms.steps {
             crate::steps::settle(donor, ended.residual);
         }
-        let mut held = hb.charge.take().unwrap();
         let mut chain = Causes::default();
         if !ended.failed {
-            if let Some(v) = ret.as_ref()
-                && let Some(dest) = dest
+            let v = &value;
+            if let Some(dest) = dest
                 && !dest.is_null()
             {
-                let s = live_charge(v.item().as_ptr(), &hb.result.owners);
+                let s = live_charge(v.item().as_ptr(), &terms.result.owners);
                 let payer = held.partition(s);
                 unpack(
                     context,
@@ -890,15 +901,15 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
                     v.item(),
                     v.item_sockets(),
                     dest,
-                    hb.result.bytes,
-                    &hb.result.owners,
+                    terms.result.bytes,
+                    &terms.result.owners,
                 );
-            } else if let Some(v) = ret.as_ref() {
+            } else {
                 drop_packed_owners(
                     context,
                     u,
                     v.item().as_ptr(),
-                    &hb.result.owners,
+                    &terms.result.owners,
                     v.item_sockets(),
                 );
             }
@@ -909,9 +920,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
                 chain.append(cell);
             }
         }
-        if let Some(v) = ret {
-            u.ctx.drop_value(v);
-        }
+        u.ctx.drop_value(value);
         drop(held);
         (ended.failed, chain)
     }

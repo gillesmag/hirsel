@@ -11,8 +11,7 @@ pub(crate) struct Helper {
     run: Box<tasks::RootRun>,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
     result: Vec<u8>,
-    rb: u64,
-    ro: Vec<[u64; 4]>,
+    terms: JoinTerms,
     tape: TapeHelper,
 }
 
@@ -23,8 +22,7 @@ pub(crate) struct Launch {
     sockets: Option<CrossingSockets>,
     xb: u64,
     xo: Vec<[u64; 4]>,
-    rb: u64,
-    ro: Vec<[u64; 4]>,
+    terms: JoinTerms,
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
     map_keys: hirsel_rt_kernel::MapKeys,
@@ -55,8 +53,7 @@ pub(super) fn helper_job(
     sockets: Option<CrossingSockets>,
     xb: u64,
     xo: Vec<[u64; 4]>,
-    rb: u64,
-    ro: Vec<[u64; 4]>,
+    terms: JoinTerms,
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
     map_keys: hirsel_rt_kernel::MapKeys,
@@ -76,8 +73,7 @@ pub(super) fn helper_job(
         sockets,
         xb,
         xo,
-        rb,
-        ro,
+        terms,
         run,
         foreign,
         map_keys,
@@ -157,8 +153,7 @@ fn helper_begin(
         sockets,
         xb,
         xo,
-        rb,
-        ro,
+        terms,
         run,
         foreign,
         map_keys,
@@ -211,7 +206,7 @@ fn helper_begin(
             lu.files = files;
             lu.set_tape(tape_group(&tape));
         }
-        let mut result = vec![0u8; layout.result.bytes.max(rb as usize)];
+        let mut result = vec![0u8; layout.result.bytes.max(terms.result.bytes as usize)];
         let provider = if run.is_null() {
             hirsel_rt_kernel::tasks::SchedulerProvider::default()
         } else {
@@ -246,8 +241,7 @@ fn helper_begin(
                 run,
                 grant,
                 result,
-                rb,
-                ro,
+                terms,
                 tape,
             }),
             context,
@@ -264,8 +258,7 @@ fn helper_end(helper: Helper, mut context: Context) {
         run,
         grant,
         result,
-        rb,
-        ro,
+        terms,
         tape,
     } = helper;
     // SAFETY: the run's last turn ended; this Unit still owns its context.
@@ -301,7 +294,9 @@ fn helper_end(helper: Helper, mut context: Context) {
         let payer = context.current.payer();
         let charges = hirsel_rt_kernel::unit::files::hand_over(files, payer);
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
-        let rl = live_rows(result.as_ptr(), if failed == 0 { &ro } else { &[] });
+        let rb = terms.result.bytes;
+        let ro = &terms.result.owners;
+        let rl = live_rows(result.as_ptr(), if failed == 0 { ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
         let sockets = if failed == 0 {
             detach_sockets(&mut context, result.as_ptr(), socket_offsets(&rl))
@@ -333,7 +328,7 @@ fn helper_end(helper: Helper, mut context: Context) {
                     &causes,
                     result.as_ptr(),
                     rb,
-                    &ro,
+                    ro,
                     &raw const context,
                     sockets.as_ref(),
                     residual,
@@ -348,17 +343,27 @@ fn helper_end(helper: Helper, mut context: Context) {
             ret.set_item(data, sockets);
             free_owners(None, result.as_ptr(), &rl);
         }
-        RESULTS
-            .lock()
-            .unwrap()
-            .insert(Arc::as_ptr(&lu.ctx.port) as usize, ended);
         hirsel_rt_kernel::unit::files::close(files, &mut context);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.
+        #[cfg(feature = "record")]
+        let tape_group_replaying = tape_group(&tape).is_some_and(|group| group.replaying());
         drop(tape);
         drop(context);
         let LangUnit { ctx, .. } = *lu; // its helper stays active to the end
-        ctx.end_helper(Some(ret), false);
+        // A replayed stand-alone stream has no joining guest. Its parent
+        // reproduces the end independently at its recorded take.
+        #[cfg(feature = "record")]
+        if tape_group_replaying {
+            ctx.end_helper(Some(ret), false);
+            return;
+        }
+        // SAFETY: the parent keeps its join slot until this end is taken.
+        ctx.end_join(Box::new(JoinOutcome {
+            ended,
+            terms,
+            value: ret,
+        }));
     }
 }

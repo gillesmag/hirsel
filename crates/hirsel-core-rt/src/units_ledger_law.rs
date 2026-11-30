@@ -385,7 +385,7 @@ impl Run {
             "conn_withdraw" => {
                 let (sender, sid, cid) = self.waits[&id(a[0])];
                 let c = self.conns[&cid].inbox.0.clone();
-                let won = ctx(&mut self.units, sender).withdraw(&Client(c), sid);
+                let won = ctx(&mut self.units, sender).withdraw(&c, sid);
                 if won { "won".into() } else { "lost".into() }
             }
             "conn_receive" => {

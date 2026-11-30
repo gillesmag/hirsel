@@ -150,7 +150,7 @@ fn send_ws_bytes(unit: &mut UnitCtx, to: &Client, raw: &[u8]) {
     // SAFETY: `carrier` and `raw` stay live across synchronous send.
     let _ = unsafe {
         UnitCtx::send_cross(
-            to,
+            &to.0,
             CrossSend::new(carrier.as_ptr().cast()),
             charge,
             false,
@@ -304,18 +304,16 @@ unsafe extern "C" fn mock_place_entry(
                 let _ = dial_inbox.receive_cross(|_, flat, _, _| {
                     // SAFETY: `Dial` is `[back: *mut ClientH, accept: *mut ClientH]`.
                     unsafe {
-                        let back =
-                            Box::from_raw(flat.cast::<*mut ClientH>().read_unaligned()).client;
+                        let back = ClientH::take(flat.cast::<*mut ClientH>().read_unaligned());
                         let acc =
-                            Box::from_raw(flat.add(8).cast::<*mut ClientH>().read_unaligned())
-                                .client;
+                            ClientH::take(flat.add(8).cast::<*mut ClientH>().read_unaligned());
                         accepted_pair = Some((back, acc));
                     }
                     Ok::<(), ()>(())
                 });
                 if let Some((back, acc)) = accepted_pair {
                     if matches!(mode, MockMode::RefuseDial503) {
-                        let back_ptr = Box::into_raw(Box::new(ClientH { client: back }));
+                        let back_ptr = ClientH::publish(back);
                         let mut acc_flat = [0u8; 16];
                         // SAFETY: Accepted layout: to @ 0, code @ 8.
                         unsafe {
@@ -329,7 +327,7 @@ unsafe extern "C" fn mock_place_entry(
                                 .cast::<u16>()
                                 .write_unaligned(503);
                             let _ = UnitCtx::send_cross(
-                                &acc,
+                                &acc.0,
                                 CrossSend::new(acc_flat.as_ptr()),
                                 0,
                                 false,
@@ -339,7 +337,7 @@ unsafe extern "C" fn mock_place_entry(
                         unit.drop_client(acc);
                     } else {
                         let (to_inbox, to_client) = unit.conn_open(8, 24, 65536, 24, &BYTES_ROWS);
-                        let to_ptr = Box::into_raw(Box::new(ClientH { client: to_client }));
+                        let to_ptr = ClientH::publish(to_client);
                         let mut acc_flat = [0u8; 16];
                         // SAFETY: Accepted layout: to @ 0, code @ 8.
                         unsafe {
@@ -353,7 +351,7 @@ unsafe extern "C" fn mock_place_entry(
                                 .cast::<u16>()
                                 .write_unaligned(101);
                             let _ = UnitCtx::send_cross(
-                                &acc,
+                                &acc.0,
                                 CrossSend::new(acc_flat.as_ptr()),
                                 0,
                                 false,

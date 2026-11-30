@@ -784,12 +784,25 @@ enum HState {
     Consumed,
 }
 
+/// A language result transported by the end arrival. Only the spawning
+/// Unit's end take installs it in the join slot that it owns.
+pub trait JoinResult: Send {
+    /// # Safety
+    /// The owner pins the join designated by this result until delivery.
+    unsafe fn deliver(self: Box<Self>, join: usize);
+}
+
+enum HelperResult {
+    Ledger(Option<Value>),
+    Join(Box<dyn JoinResult>),
+}
+
 struct HelperInfo {
     k: usize,
     /// A model helper's cell reservation; its root is the helper's funding.
     cell_res: Option<Funding>,
     owner: Arc<Port>,
-    ret: Option<Value>,
+    ret: HelperResult,
 }
 
 /// A named balance a snapshot reports (test builds).

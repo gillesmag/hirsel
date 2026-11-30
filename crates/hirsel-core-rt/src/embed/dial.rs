@@ -128,9 +128,13 @@ impl Transport {
         // already full, `issue_slow` with `blocking = false` returns `Sent::Full`
         // immediately without registering any waiter on `scratch`.
         let _ = unsafe {
-            UnitCtx::send_cross(&self.wake_client, CrossSend::new(&dummy), 0, false, || {
-                scratch.get_or_insert_with(UnitCtx::unfunded)
-            })
+            UnitCtx::send_cross(
+                &self.wake_client.0,
+                CrossSend::new(&dummy),
+                0,
+                false,
+                || scratch.get_or_insert_with(UnitCtx::unfunded),
+            )
         };
     }
 
@@ -206,17 +210,13 @@ fn run_io_loop(
                         unit.conn_open(LOCAL_ITEMS, 24, LOCAL_ROOM, 24, &BYTES_ROWS);
                     let (accept_inbox, accept_client) =
                         unit.conn_open(1, 16, 0, 16, &ACCEPTED_ROWS);
-                    let back_ptr = Box::into_raw(Box::new(ClientH {
-                        client: back_client,
-                    }));
-                    let accept_ptr = Box::into_raw(Box::new(ClientH {
-                        client: accept_client,
-                    }));
+                    let back_ptr = ClientH::publish(back_client);
+                    let accept_ptr = ClientH::publish(accept_client);
                     let dial_flat: [usize; 2] = [back_ptr as usize, accept_ptr as usize];
                     // SAFETY: `dial_flat` holds two initialized `ClientH*` pointers matching `std.wsock.Dial`.
                     let sent = unsafe {
                         UnitCtx::send_cross(
-                            &dialer,
+                            &dialer.0,
                             CrossSend::new(dial_flat.as_ptr().cast()),
                             0,
                             false,
@@ -243,13 +243,13 @@ fn run_io_loop(
                             );
                         }
                         Sent::Closed(_) | Sent::Full(_) | Sent::Bounds => {
-                            // Reclaim unsent ClientH boxes cleanly.
+                            // Release both unsent clients.
                             // SAFETY: `send_cross` did not take ownership on refusal.
                             unsafe {
-                                let b = Box::from_raw(back_ptr);
-                                let a = Box::from_raw(accept_ptr);
-                                push_released(&mut pending_takes, unit.drop_client(b.client));
-                                push_released(&mut pending_takes, unit.drop_client(a.client));
+                                let b = ClientH::take(back_ptr);
+                                let a = ClientH::take(accept_ptr);
+                                push_released(&mut pending_takes, unit.drop_client(b));
+                                push_released(&mut pending_takes, unit.drop_client(a));
                             }
                             begin_seal(&mut unit, accept_inbox, &mut sealing);
                             begin_seal(&mut unit, back_inbox, &mut sealing);
@@ -416,7 +416,7 @@ fn handle_took(
                         unsafe {
                             let to_ptr = flat.cast::<*mut ClientH>().read_unaligned();
                             let code = flat.add(8).cast::<u16>().read_unaligned();
-                            let client = Box::from_raw(to_ptr).client;
+                            let client = ClientH::take(to_ptr);
                             parsed = Some((code, client));
                         }
                         Ok::<(), ()>(())
@@ -574,7 +574,7 @@ fn pump_outbound(
         // SAFETY: `carrier` and `boxed` stay pinned in `InFlightSend` if `Sent::Waiting`.
         let sent = unsafe {
             UnitCtx::send_cross(
-                to,
+                &to.0,
                 CrossSend::new(carrier.as_ptr().cast()),
                 charge,
                 true,
@@ -610,7 +610,7 @@ fn cleanup_session(
 ) {
     if let Some(inflight) = sio.in_flight.take() {
         if let Some(to) = sio.to_place.as_ref() {
-            let _ = unit.withdraw(to, inflight.send_id);
+            let _ = unit.withdraw(&to.0, inflight.send_id);
         }
         send_to_session.remove(&inflight.send_id);
     }
@@ -700,11 +700,9 @@ impl DialServer {
                     let _ = self.dial_inbox.receive_cross(|_, flat, _, _| {
                         // SAFETY: `Dial` holds `[back: *mut ClientH, accept: *mut ClientH]`.
                         unsafe {
-                            let back =
-                                Box::from_raw(flat.cast::<*mut ClientH>().read_unaligned()).client;
+                            let back = ClientH::take(flat.cast::<*mut ClientH>().read_unaligned());
                             let acc =
-                                Box::from_raw(flat.add(8).cast::<*mut ClientH>().read_unaligned())
-                                    .client;
+                                ClientH::take(flat.add(8).cast::<*mut ClientH>().read_unaligned());
                             pair = Some((back, acc));
                         }
                         Ok::<(), ()>(())
@@ -713,7 +711,7 @@ impl DialServer {
                         let (to_inbox, to_client) =
                             self.unit.conn_open(8, 24, 65536, 24, &BYTES_ROWS);
                         let to_key = Arc::as_ptr(&to_inbox.0) as usize;
-                        let to_ptr = Box::into_raw(Box::new(ClientH { client: to_client }));
+                        let to_ptr = ClientH::publish(to_client);
                         let mut acc_flat = [0u8; 16];
                         // SAFETY: `Accepted` layout: `to` @ 0, `code` @ 8.
                         unsafe {
@@ -727,7 +725,7 @@ impl DialServer {
                                 .cast::<u16>()
                                 .write_unaligned(101);
                             let _ = UnitCtx::send_cross(
-                                &acc,
+                                &acc.0,
                                 CrossSend::new(acc_flat.as_ptr()),
                                 0,
                                 false,
@@ -779,7 +777,7 @@ impl DialServer {
         // SAFETY: non-blocking send keeps `carrier` and `raw` pinned.
         let _ = unsafe {
             UnitCtx::send_cross(
-                &out_c,
+                &out_c.0,
                 CrossSend::new(carrier.as_ptr().cast()),
                 charge,
                 false,

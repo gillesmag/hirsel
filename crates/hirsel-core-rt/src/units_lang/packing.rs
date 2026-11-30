@@ -110,7 +110,7 @@ pub(super) unsafe fn drop_packed_owners(
             // SAFETY: the item holds this inline handle and owns the client.
             let h = unsafe { word(flat.add(o[0] as usize)) } as *mut ClientH;
             if !h.is_null() {
-                unit.drop_client(unsafe { Box::from_raw(h) }.client);
+                unit.drop_client(unsafe { ClientH::take(h) });
             }
         } else if o[1] == MEDIA {
             // SAFETY: the packed item still owns the live media word.

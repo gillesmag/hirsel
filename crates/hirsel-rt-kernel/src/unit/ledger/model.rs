@@ -2,8 +2,8 @@
 //! `units_ledger_law.rs` and the connection checker drive them; the language
 //! units and the connection benchmark do not use them.
 use super::{
-    Account, ArrivalRef, Body, Book, Cap, Charge, Charges, Credit, Fin, Port, Res, Shared, UnitCtx,
-    Value, ValueExtra, repay,
+    Account, ArrivalRef, Body, Book, Cap, Charge, Charges, Credit, Fin, HelperResult, Port, Res,
+    Shared, UnitCtx, Value, ValueExtra, repay,
 };
 use std::{sync::Arc, sync::atomic::Ordering};
 
@@ -342,7 +342,10 @@ impl super::Body {
                 format!(
                     "root {} ret {}",
                     h.current_used(),
-                    info.ret.as_ref().map_or(0, |v| v.bytes())
+                    match &info.ret {
+                        HelperResult::Ledger(value) => value.as_ref().map_or(0, |v| v.bytes()),
+                        HelperResult::Join(_) => unreachable!("language helper in model"),
+                    }
                 )
             }
             Body::Settlement(_, Settle::Accepted(cs)) => amounts(cs),
