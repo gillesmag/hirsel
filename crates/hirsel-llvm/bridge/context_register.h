@@ -2,6 +2,7 @@
 
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Module.h>
 
 namespace hirsel_llvm::context_register {
 using namespace llvm;
@@ -11,6 +12,15 @@ using namespace llvm;
 static StringRef contextRegister(const Function &F) {
   auto Attr = F.getFnAttribute("hirsel-context-register");
   return Attr.isValid() ? Attr.getValueAsString() : StringRef();
+}
+
+// hirsel_core_layout::Target::context_register
+static StringRef targetRegister(const Module &M) {
+  switch (M.getTargetTriple().getArch()) {
+  case Triple::x86_64: return "r15";
+  case Triple::aarch64: return "x21";
+  default: return StringRef();
+  }
 }
 
 static bool namesRegister(const IntrinsicInst &Call, StringRef Register) {
@@ -98,5 +108,34 @@ static bool hoistReads(Function &F) {
     Moved = true;
   }
   return RemovedWrites || Moved || Reads.size() > 1;
+}
+
+// An external entry reads its caller's register once and writes it back at
+// each return. Held in a register, that value takes a callee-saved register
+// from the whole body (Etc::GameOfLife reloaded its grid width in the cell
+// loop). It moves to a frame slot just before code generation: volatile
+// accesses, since nothing after this may promote it again.
+static void spillCallerRegister(Function &F) {
+  if (F.isDeclaration()) return;
+  auto Register = targetRegister(*F.getParent());
+  SmallVector<IntrinsicInst *, 2> Saves;
+  for (Instruction &I : instructions(F)) {
+    if (!readsContext(&I, Register) || I.use_empty()) continue;
+    if (all_of(I.uses(), [&](const Use &U) {
+          auto *Write = dyn_cast<IntrinsicInst>(U.getUser());
+          return Write && Write->getIntrinsicID() == Intrinsic::write_register &&
+                 U.getOperandNo() == 1 && namesRegister(*Write, Register);
+        }))
+      Saves.push_back(cast<IntrinsicInst>(&I));
+  }
+  for (IntrinsicInst *Save : Saves) {
+    auto *Slot = new AllocaInst(Save->getType(), F.getDataLayout().getAllocaAddrSpace(),
+                                "caller.register", F.getEntryBlock().getFirstInsertionPt());
+    SmallVector<Use *, 2> Restores(make_pointer_range(Save->uses()));
+    for (Use *U : Restores)
+      U->set(new LoadInst(Save->getType(), Slot, "", /*isVolatile=*/true,
+                          cast<Instruction>(U->getUser())->getIterator()));
+    new StoreInst(Save, Slot, /*isVolatile=*/true, std::next(Save->getIterator()));
+  }
 }
 } // namespace hirsel_llvm::context_register

@@ -35,11 +35,13 @@
 #include <llvm/IR/Dominators.h>
 #include <llvm/Transforms/Utils/BasicBlockUtils.h>
 #include <llvm/Transforms/Utils/Local.h>
+#include <llvm/Transforms/Utils/LoopUtils.h>
 #include <llvm/Transforms/Utils/PromoteMemToReg.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 #include <llvm/Analysis/AssumptionCache.h>
 #include <llvm/Analysis/ScalarEvolutionExpressions.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
+#include <llvm/IR/InstIterator.h>
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/PatternMatch.h>
@@ -1163,6 +1165,89 @@ static void inlineLoopHelpers(Module &M) {
     if (!History.empty()) hirsel_llvm_note_tail_change(wrap(&F));
   }
 }
+// `inlineLoopHelpers` specializes a recursive callee into a loop's hot call
+// once per static call. LLVM's unroller runs first and prices the call as one
+// instruction: ten copies of the loop leave nine calls for a budget that buys
+// one specialization (awfy/Queens ran 40% more instructions when the call lost
+// an operand and the loop fell under the unroll threshold). A loop whose hot
+// path holds such a call stays rolled until the specializer has run, and the
+// unroller then prices the body it really has.
+constexpr StringLiteral DeferredUnroll = "hirsel.unroll.deferred";
+
+static bool reaches(Function &From, Function &To, bool PastSelf) {
+  SmallVector<Function *, 8> Work{&From};
+  SmallPtrSet<Function *, 16> Seen;
+  while (!Work.empty()) {
+    Function *G = Work.pop_back_val();
+    if (!Seen.insert(G).second) continue;
+    for (Instruction &I : instructions(*G)) {
+      auto *Call = dyn_cast<CallBase>(&I);
+      Function *Next = Call ? Call->getCalledFunction() : nullptr;
+      if (!Next || Next->isDeclaration()) continue;
+      if (Next == &To) {
+        if (PastSelf && G == &To) continue;
+        return true;
+      }
+      Work.push_back(Next);
+    }
+  }
+  return false;
+}
+
+extern "C" LLVMBool hirsel_llvm_defer_specialized_unroll(LLVMValueRef Raw) {
+  Function &F = *cast<Function>(unwrap(Raw));
+  if (F.hasAvailableExternallyLinkage()) return false;
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
+  if (LI.empty()) return false;
+  PostDominatorTree PDT(F);
+  BranchProbabilityInfo BPI(F, LI, nullptr, &DT, &PDT);
+  // The specializer's own admission for a first-level call.
+  std::optional<unsigned> Limit;
+  SmallPtrSet<Loop *, 4> Deferred;
+  for (BasicBlock &BB : F) {
+    Loop *L = LI.getLoopFor(&BB);
+    if (!L || Deferred.contains(L) || slowPath(BB, *L, DT, LI, BPI)) continue;
+    for (Instruction &I : BB) {
+      auto *Call = dyn_cast<CallInst>(&I);
+      Function *Target = Call ? Call->getCalledFunction() : nullptr;
+      if (!Target || Target->isDeclaration() || Target == &F ||
+          Target->hasFnAttribute(Attribute::NoInline) || Call->hasFnAttr(Attribute::NoInline))
+        continue;
+      if (!Limit) Limit = reaches(F, F, true) ? 512 : 2048;
+      if (expansionCost(*Target) > *Limit || !reaches(*Target, *Target, false)) continue;
+      // Unrolling an enclosing loop copies the call as well.
+      for (Loop *Outer = L; Outer && Deferred.insert(Outer).second; Outer = Outer->getParentLoop()) {}
+      break;
+    }
+  }
+  bool Changed = false;
+  LLVMContext &C = F.getContext();
+  for (Loop *L : Deferred) {
+    if (hasUnrollTransformation(L) == TM_Disable) continue;
+    MDNode *Marks[] = {MDNode::get(C, MDString::get(C, "llvm.loop.unroll.disable")),
+                       MDNode::get(C, MDString::get(C, DeferredUnroll))};
+    L->setLoopID(makePostTransformationMetadata(C, L->getLoopID(), {}, Marks));
+    Changed = true;
+  }
+  return Changed;
+}
+
+extern "C" LLVMBool hirsel_llvm_resume_deferred_unroll(LLVMValueRef Raw) {
+  Function &F = *cast<Function>(unwrap(Raw));
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
+  bool Changed = false;
+  for (Loop *L : LI.getLoopsInPreorder()) {
+    MDNode *ID = L->getLoopID();
+    if (!ID || !findOptionMDForLoopID(ID, DeferredUnroll)) continue;
+    L->setLoopID(makePostTransformationMetadata(
+        F.getContext(), ID, {"llvm.loop.unroll.disable", DeferredUnroll}, {}));
+    Changed = true;
+  }
+  return Changed;
+}
+
 extern "C" void hirsel_llvm_promote_development_slots(void *ModuleRef) {
   auto &M = *unwrap(static_cast<LLVMModuleRef>(ModuleRef));
   for (Function &F : M) {

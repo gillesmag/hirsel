@@ -209,8 +209,53 @@ pub(super) fn provider_source(op: HostOp) -> String {
     )
 }
 
+fn check_nested_frame_limit(target: Target) {
+    let offset = memory_layout::CONTEXT_STACK_LIMIT.to_string();
+    let ir = include_str!("../../../tests/core_runtime/nested-frame-limit.ll")
+        .replace("STACK_LIMIT_OFFSET", &offset)
+        .replace("CONTEXT_REGISTER", target.context_register());
+    let object = hirsel_llvm_lazy::compile_ir_for_target(&ir, true, target).unwrap();
+    let scratch = host_memory::NativeArtifacts::new();
+    let dir = scratch.path();
+    fs::write(dir.join("nested.o"), object).unwrap();
+    fs::write(
+        dir.join("nested.c"),
+        r#"#include <stdint.h>
+#include <stdio.h>
+typedef struct { unsigned char prefix[STACK_LIMIT_OFFSET]; uintptr_t limit; } Context;
+extern uint8_t nested_entry(Context *, Context *);
+static Context outer, inner;
+static Context *refused;
+static uint64_t refusal_site;
+uint8_t hirsel_core_stack_out(Context *ctx, uint64_t site) {
+    refused = ctx;
+    refusal_site = site;
+    return 1;
+}
+int main(void) {
+    inner.limit = UINTPTR_MAX;
+    if (nested_entry(&outer, &inner) == 1 && refused == &inner && refusal_site == 2)
+        return 0;
+    puts("nested entry did not refuse against the tighter inner task");
+    return 1;
+}
+"#
+        .replace("STACK_LIMIT_OFFSET", &offset),
+    )
+    .unwrap();
+    output(
+        c_linker(target, false)
+            .arg(dir.join("nested.c"))
+            .arg(dir.join("nested.o"))
+            .arg("-o")
+            .arg(dir.join("nested")),
+    );
+    output(&mut c_executable(target, false, &dir.join("nested")));
+}
+
 /// The C-boundary poison law (`c_boundary_poison.rs`) under one seed.
 fn check_c_boundary_poison(target: Target, seed: u64) {
+    check_nested_frame_limit(target);
     let law = super::c_boundary_poison::law(seed);
     let module = text::parse(&law.core).unwrap_or_else(|e| panic!("{e:?}\n{}", law.core));
     wf::module(&module).unwrap_or_else(|e| panic!("{e:?}\n{}", law.core));
