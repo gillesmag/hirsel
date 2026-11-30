@@ -124,12 +124,15 @@ type WireJoiner[C: send]: send {
 }
 
 fn start_wire_joiner[C: send](tasks: Tasks, take owner: WireOwner[C], take notice: WireRetirement,
-    allowance: u64) -> Result[Task[Result[(), std.wsock.Error]], Capacity] {
+    allowance: u64) -> Result[Task[Result[(), std.wsock.Error]], (Capacity, WireOwner[C])] {
     let total = option.unwrap(charge.task(bytes[Result[(), std.wsock.Error]], allowance))
     let retirement_job = WireJoiner(owner: take owner, tasks: tasks, retirement: take notice,
         bytes_owner: allowance)
     let run: fn(take WireJoiner[C]) -> Result[(), std.wsock.Error] waits = join_wire_owner
-    Ok(task.spawn(tasks, bytes total, take retirement_job, run))
+    Ok(task.try_spawn(tasks, bytes total, take retirement_job, run) ?=> |(cap, take job)| {
+        let WireJoiner(owner: take refused, ..) = take job
+        (cap, take refused)
+    })
 }
 
 fn join_wire_owner[C: send](take plan: WireJoiner[C]) -> Result[(), std.wsock.Error] waits {
@@ -148,7 +151,7 @@ fn join_wire_owner[C: send](take plan: WireJoiner[C]) -> Result[(), std.wsock.Er
 pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded,
     take service: Service[C], take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[
     ServicePlan, u16], to_publisher: PublisherPost, c: WireConfig, clock: Clock, bind_term: u64) ->
-    Result[Task[Result[(), std.wsock.Error]], Capacity] {
+    Result[Task[Result[(), std.wsock.Error]], Capacity] waits {
     let mut opening_service = take service
     let retirement = replace(mut opening_service.retirement, None)
     let boxed = box.new(take opening_service)
@@ -165,10 +168,31 @@ pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded
     } else {
         0u64
     }
-    if let Some(take notice) = take retirement {
-        return start_wire_joiner(tasks, take x, take notice, allowance)
+    let started = if let Some(take notice) = take retirement {
+        start_wire_joiner(tasks, take x, take notice, allowance)
+    } else {
+        task.try_spawn(tasks, bytes allowance, take x, run)
     }
-    Ok(task.spawn(tasks, bytes allowance, take x, run))
+    match take started {
+        Ok(take h) => Ok(take h),
+        Error((cap, take owner)) => {
+            let _ = refuse_connection(take owner)
+            Error(cap)
+        },
+    }
+}
+
+// The upgrade has completed, but the standalone owner or its pool could not start.
+fn refuse_connection[C: send](take owner: WireOwner[C]) -> Result[(), std.wsock.Error] waits {
+    let WireOwner(upgraded: take up, config: take config, clock, ..) = take owner
+    let std.wsock.Upgraded(reader: take reader, writer: take output, ..) = take up
+    let mut writer = take output
+    let end = std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.close_ms)
+    let mut encoder = std.wsock.outbound(Server, config.socket, None)?
+    let frame = std.wsock.encode(mut encoder, true, 8u8, wire_close_payload(1013u16))?
+    let mut cursor = 0u64
+    while !std.wsock.flush_bytes(mut writer, frame, mut cursor, At(clock, end))? {}
+    std.wsock.finish(take writer, take reader, clock, end)
 }
 
 fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.Error] waits {
@@ -184,13 +208,17 @@ fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.
     let window = operator.call_window(operator.defaults())
     let n = wire_connection_pool_bytes(c, window)
     if let Some(shortage) = wire_credit_budget(c, n, 1u64, window) {
+        let _ = refuse_connection(take owner)
         return Error(Allocation(window_budget_capacity(shortage)))
     }
     let allocated: Result[(Sender[WireAllocation[C]], Sender[CreditRelease], Task[()]), Capacity] =
         start_wire_pool(owner.tasks, c, owner.clock, n, WIRE_SESSION_SLOTS, window, take allocate)
     let (take to, take releases, take holding) = match take allocated {
         Ok(take pair) => take pair,
-        Error(cap) => return Error(Allocation(cap)),
+        Error(cap) => {
+            let _ = refuse_connection(take owner)
+            return Error(Allocation(cap))
+        },
     }
     wire_owner(take owner, take to, take releases, Pooled(take holding))
 }

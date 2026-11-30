@@ -886,7 +886,7 @@ fn drive_granted_copies(take d: Drive) -> () waits {
     let unbound: Option[runner.BindGrant[WireStamp]] = None
     let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.clock,
         d.random, take unbound, runner.grant_calls_of(running), d.head, d.post, code.describe(
-        stamp_place), requested, None, config, 2097152u64))
+        stamp_place), requested, None, config, 2097152u64 + config.n_granted))
     // The minted offset is 40. Each call independently returns offset + input.
     for p in 0u64 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))

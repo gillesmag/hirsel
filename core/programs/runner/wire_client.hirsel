@@ -573,18 +573,24 @@ fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Resu
     }
     let pending = std.wsock.pending(config.socket)?
     let lease = option.unwrap(std.wsock.acquire(pending)?)
-    let up = std.wsock.server(take socket, take lease, peer.ip, list.new(), config.socket, c,
-        host.mono_ns(c))?
-    let bind_term = runner.bind_owner_bytes(session_wire)
-    let service = runner.wire_target_service(random, take session_wire, take grants, head, c, tasks,
-        config, "fixture")
     let placed: Result[own[send] fn(mut runner.WireSession[G], take runner.ServiceAllocation) ->
         Result[runner.ServicePlan, u16], runner.RegisterError] = runner.wire_place_allocator(place,
         65536u64)
+    let admitted = match placed {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+    let up = std.wsock.server_with(take socket, take lease, peer.ip, list.new(), config.socket, c,
+        host.mono_ns(c), scoped fn(_ip: Ip) -> bool {
+        admitted
+    })?
     let allocate = match take placed {
         Ok(take a) => take a,
-        Error(_) => return Error(Protocol(1013u16))
+        Error(_) => return Error(Http(503u16))
     }
+    let bind_term = runner.bind_owner_bytes(session_wire)
+    let service = runner.wire_target_service(random, take session_wire, take grants, head, c, tasks,
+        config, "fixture")
     let h = match runner.serve_connection(tasks, take up, take service, take allocate, post, config,
         c, bind_term) {
         Ok(take h) => take h,
@@ -639,11 +645,9 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
         keys, take token, config.socket, until, 5000u64) {
         Ok(take cn) => Ok((take cn, take h)),
         Error(e) => {
-            task.cancel(mut h);
-            match (e, task.join(take h)) {
-                (Transport(_), Ok(Error(take server_error))) => Error(Transport(take server_error)),
-                (problem, _) => Error(problem),
-            }
+            task.cancel(mut h)
+            let _ = task.join(take h)
+            Error(e)
         },
     }
 }
