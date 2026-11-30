@@ -151,8 +151,8 @@ fn read_only_base(source: ReadOnly) -> catalog.DeclarationBase {
 pub fn declare_read_only(source: ReadOnly) -> Declare {
     let (store, _, stamp) = read.read_only_identity(source.inner)
     let roots = read.read_only_roots(source.inner)
-    let plan = SchemaPlan(schema: catalog.schema_plan(pages.share_roots(roots), stamp, 0u32, 0u64,
-        0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
+    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(roots),
+        stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
         bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
         step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(),
         pending_indexes: list.new(), preview: None, staged_map: pages.share_page_tree(
@@ -197,7 +197,7 @@ pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -
 
 pub fn declare_follower(f: Follower) -> Declare {
     let capture = view f.capture
-    let plan = SchemaPlan(schema: catalog.schema_plan(pages.share_roots(
+    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(
         capture.state.tips[0].roots), capture.watermark, capture.state.next_table, capture.resident,
         f.slot.plan.options.resident_limit, false, VALUE_LIMIT), store: store_key_from_rep(
         capture.store), bindings: indexes.empty_bindings(), chunk_freed: None,

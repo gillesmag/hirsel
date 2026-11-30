@@ -58,8 +58,8 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         let Some(principal_count) = pages.get_page_row(trees[5u64], principal) else {
             fail("principal count missing")
         }
-        if done[0u64] != 2 || list.slice(done, 41, list.len(done)) != b"done" || opened[0u64] !=
-            1 || list.slice(opened, 41, list.len(opened)) != b"args" || op_count !=
+        if done[0u64] != 4 || list.slice(done, 49, list.len(done)) != b"done" || opened[0u64] !=
+            3 || list.slice(opened, 49, list.len(opened)) != b"args" || op_count !=
             b"\x02\x00\x00\x00\x00\x00\x00\x00" || principal_count != op_count {
             fail("checkpoint changed claim rows or counts")
         }
@@ -194,7 +194,7 @@ fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: 
         fail("fixture did not fill the plan's Memory-row allowance")
     }
     close(take db)?
-    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 41 + 8192)
+    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 8192, 49 + 8192)
     match open_funded(tasks, dir, c, r, low) {
         Error(Full(Resident(cause))) if cause.available == room && cause.requested == charge +
             terminal.resident + terminal.padding => Ok(()),
@@ -204,7 +204,7 @@ fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: 
 
 fn claim_law_policy() -> KeyedPolicy {
     KeyedPolicy(retention_ms: 10000, keys_max: 5, principal_keys_max: 5, arg_max: 64,
-        record: b"fixture")
+        entry: b"charge", record: b"fixture", reply_max: 8192)
 }
 
 fn claim_law_key(key: Bytes) -> ClaimKey {
@@ -233,7 +233,7 @@ fn claim_terminal_credit_survives_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     let Accepted(_) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
+    let hand_frame: u64 = 37 + 5 + (10 + 387 + 49 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
     // A 128 MiB ceiling gives ceil(log2(floor(134217728 / 70) + 1)) = 21.
     let hand_resident: u64 = 526 + 590 + hand_frame + 4 * (6 * 22 + 2) * 32768
     if db.call_streams.keyed_credit.journal != 2 * hand_frame ||
@@ -373,8 +373,8 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let Accepted(two) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let done = serve(mut db, keyed_completion(take one), plan, rows, fn(mut tx: Tx, data: Table[u64,
-        u64]) -> Result[Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one, 8192), plan, rows, fn(mut tx: Tx,
+        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"done")
     })
@@ -382,8 +382,8 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
         fail("keyed success did not commit")
     }
     durable(mut db, success.ticket)?
-    let denied = serve(mut db, keyed_completion(take two), plan, rows, fn(mut tx: Tx, data: Table[
-        u64, u64]) -> Result[Bytes, Bytes] {
+    let denied = serve(mut db, keyed_completion(take two, 8192), plan, rows, fn(mut tx: Tx,
+        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 2u64, 88u64))
         Error(b"denied")
     })
@@ -394,7 +394,7 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let Accepted(three) = admit_claim(mut db, third, digest, b"args", Some(clone(policy)))? else {
         fail("third admit")
     }
-    let crashed = serve(mut db, keyed_completion(take three), plan, rows, fn(mut tx: Tx,
+    let crashed = serve(mut db, keyed_completion(take three, 8192), plan, rows, fn(mut tx: Tx,
         data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 3u64, 99u64))
         fail("law body fault")
@@ -528,8 +528,8 @@ fn claim_crash_mark(mut db: Db, out: Stdout, marker: Ticket) -> Result[(), Error
 fn claim_crash_execution(mut db: Db, rows: Table[u64, u64], take completion: ClaimCompletion,
     which: u64) -> Result[Ticket, Error] waits {
     let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
-    let tried = serve(mut db, keyed_completion(take completion), plan, (copy_env(rows), which), fn(
-        mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
+    let tried = serve(mut db, keyed_completion(take completion, 8192), plan, (copy_env(rows),
+        which), fn(mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
         let before = match result.unwrap(fetch(tx, input.0, input.1)) {
             Some(n) => n,
             None => 0u64
@@ -979,7 +979,7 @@ fn claim_terminal_reserve_is_per_claim(c: Clock) -> Result[(), Error] waits {
         clone(policy)))? else {
         fail("second admission")
     }
-    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
+    let hand_frame: u64 = 37 + 5 + (10 + 387 + 49 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
     // A 40 MiB ceiling: floor(41943040 / 70) + 1 = 599187 rows, 20 halvings
     // to one, so a keyed page height of 21.
     let hand_resident: u64 = 526 + 590 + hand_frame + 4 * (6 * 21 + 2) * 32768
@@ -991,7 +991,7 @@ fn claim_terminal_reserve_is_per_claim(c: Clock) -> Result[(), Error] waits {
     let _ = pin(mut db, "old", held)?
     claim_reserve_fill(mut db, rows, c, 1)?
     // Larger than the first claim's whole reserve, smaller than both.
-    let pending = match claim_reserve_run(mut db, rows, keyed_completion(take first),
+    let pending = match claim_reserve_run(mut db, rows, keyed_completion(take first, 8192),
         hand_resident + 65536) {
         Ok(NoRoom(take pending, Resident(_))) => take pending,
         Ok(Committed(_)) => fail("a success spent the second claim's reserve"),
@@ -1127,7 +1127,7 @@ fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("a queued, all-Memory catalog must reach the cut-pin boundary")
     }
     close(take db)?
-    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 41 + 8192)
+    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 8192, 49 + 8192)
     match open_funded(tasks, dir, c, r, low) {
         Error(Full(Resident(short))) if short.available == room && short.requested ==
             recovered.logical + terminal.resident + terminal.padding => Ok(()),

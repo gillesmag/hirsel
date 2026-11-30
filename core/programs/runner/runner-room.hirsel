@@ -211,7 +211,7 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
         }
     }
     if event_max != 0u64 {
-        let transfer = event_reservation(event_max)
+        let transfer = event_reservation(event_max, template_reply_max(r.t))
         // The allocating head owns the inbox transfers, a blocked send and the
         // publisher's current item. A potentially emitting body also holds its predecessor.
         plan.head_entry = int.saturating_add(plan.head_entry, (PUBLISHER_INBOX + 3u64) * transfer)

@@ -224,7 +224,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
     let mut reg = result.unwrap(placed(code.describe(window_place), 1048576u64))
     let width = match mode {
         ByteWindow => {
-            let three = 131072u64 + 3u64 * event_reservation(4096u64)
+            let three = 131072u64 + 3u64 * event_reservation(4096u64, DEFAULT_REPLY_MAX)
             result.unwrap(result.unwrap(bound bytes three {
                 prepare_event_writers(mut reg)
             }))
@@ -392,7 +392,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
     service.context.joined = Some(3u64)
     list.push(mut service.context.subs, (1u32, 1u64))
     let mut owed: List[WireOwed] = list.new()
-    list.push(mut owed, WireOwed(generation: 1u64, reply: list.with_capacity(DONE_MAX),
+    list.push(mut owed, WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX),
         credit: None))
     map.insert(mut service.context.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
         WireHeld(stream: first, p: 0u64, digest: store.request_digest(key, b"\x00"),

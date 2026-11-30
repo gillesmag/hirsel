@@ -190,7 +190,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     // AP1a: envelope and commit head, stream reply and Caller puts, then
     // the control section and put. Each put has a tag and two length words.
-    let stream_put: u64 = 1 + 4 + 4 + (2 + 8 + 16) + (40 + 8)
+    let stream_put: u64 = 1 + 4 + 4 + (2 + 8 + 16) + (52 + 8)
     let caller_put: u64 = 1 + 4 + 4 + (2 + 8) + 9
     let control: u64 = 5 + 1 + 4 + 4 + 17
     let terminal_frame: u64 = 16 + 21 + 5 + stream_put + caller_put + control
@@ -595,7 +595,7 @@ fn stage_refusal_rows(mut tx: Tx, complete: Completion, streams_max: u64) -> Res
     failure_result_from_rep(txn.write_stream_control(mut tx.inner, txn.StreamControl(
         max: streams_max, count: 1, expiry_floor: None)))?
     let (take key, take value) = failure_result_from_rep(txn.reply_row(full, complete.p,
-        complete.request.b, b"discard"))?
+        complete.request.b, complete.entry, complete.reply_max, b"discard"))?
     failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))?
     let mut edits: List[format.KeyedEdit] = list.with_capacity(1)
     list.push(mut edits, format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(

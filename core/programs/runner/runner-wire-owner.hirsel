@@ -13,7 +13,8 @@ type WireOwner[C: send]: send {
 // A standalone connection owns its pool. Reserve its session work, a progress
 // unit of call credit, and the return channel for the resulting pool size.
 fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
-    let work = wire_fixed_pool_bytes(c) + CREDIT_ITEM_BYTES + wire_window_buffers(window)
+    let work = wire_fixed_pool_bytes(c) + CREDIT_ITEM_FIXED + REPLY_CEILING + wire_window_buffers(
+        window)
     let mut n = order.min(c.n_pool, work)
     loop {
         let return_capacity = wire_return_capacity(c, n, 1u64, window.calls)
@@ -887,8 +888,14 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], po
         }
         let (to, from): (Sender[Result[CreditEpoch, u16]], Receiver[Result[CreditEpoch, u16]]) =
             channel.new(1u64)
-        if let Error(_) = channel.send(pool, CreditJoin(take owner, take for_window, need, sample,
-            channel.sender(st.credit_returns), take to)) {
+        let Ok(take prepared) = take status else {
+            return None
+        }
+        let ReplySlots(take reply_bounds) = box.unbox(take prepared) else {
+            return None
+        }
+        if let Error(_) = channel.send(pool, CreditJoin(take owner, take for_window, need,
+            take reply_bounds, sample, channel.sender(st.credit_returns), take to)) {
             return None
         }
         let lease = match channel.receive(from) {

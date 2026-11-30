@@ -78,8 +78,8 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
         fail("the admitted claim did not keep the upload reference")
     }
     let before = accounts(reopened).journal
-    let done = serve(mut reopened, keyed_completion(take completion), plan, (copy_env(b), copy_env(
-        recovered)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
+    let done = serve(mut reopened, keyed_completion(take completion, 8192), plan, (copy_env(b),
+        copy_env(recovered)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
         claim_upload_entry(mut tx, env.0, env.1)
     })
     let Ok(Committed(success)) = done else {

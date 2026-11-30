@@ -234,7 +234,10 @@ fn claim_op_high(encoded_op: Bytes) -> Result[Bytes, types.Failure] {
 
 pub const KEYED_OP_RECORD_MAX: u64 = 16384
 
+pub const CLAIM_HEADER: u64 = 49
+
 pub type ClaimRow {
+    reply_max: u64,
     digest: Inline[u8, 32],
     expiry: u64,
     replied: bool
@@ -242,55 +245,61 @@ pub type ClaimRow {
 
 pub fn claim_parse(raw: Bytes) -> Result[ClaimRow, types.Failure] {
     let width = list.len(raw)
-    if width < 41 {
+    if width < CLAIM_HEADER {
         return Error(pages.malformed(0))
     }
     let expiry: u64 = list.word_le(raw, 33)
-    if (raw[0u64] == 1 && expiry != 0) || (raw[0u64] == 2 && expiry == 0) || (raw[0u64] != 1 &&
-        raw[0u64] != 2) {
+    if (raw[0u64] == 3 && expiry != 0) || (raw[0u64] == 4 && expiry == 0) || (raw[0u64] != 3 &&
+        raw[0u64] != 4) {
         return Error(pages.malformed(0))
     }
     let mut digest_bytes: Inline[u8, 32] =[0u8; 32]
     for i in 0u64 .. 32u64 {
         digest_bytes[i] = raw[1 + i]
     }
-    Ok(ClaimRow(digest: take digest_bytes, expiry: expiry, replied: raw[0u64] == 2))
+    let reply_max = format.read_le(raw, 41, 8)
+    if raw[0u64] == 4 && width - CLAIM_HEADER > reply_max {
+        return Error(pages.malformed(0))
+    }
+    Ok(ClaimRow(reply_max: reply_max, digest: take digest_bytes, expiry: expiry,
+        replied: raw[0u64] == 4))
 }
 
-fn claim_value(digest: Inline[u8, 32], expiry: u64, payload: Bytes) -> Bytes {
+fn claim_value(digest: Inline[u8, 32], expiry: u64, reply_max: u64, payload: Bytes) -> Bytes {
     let replied = expiry != 0
-    let header = 41u64
+    let header = CLAIM_HEADER
     let mut raw: Bytes = list.with_capacity(header + list.len(payload))
     list.push(mut raw, if replied {
-        2u8
+        4u8
     } else {
-        1u8
+        3u8
     })
     for byte in digest {
         list.push(mut raw, byte)
     }
     list.put_word_le(mut raw, expiry)
+    list.put_word_le(mut raw, reply_max)
     list.append(mut raw, payload)
     take raw
 }
 
 // Frame and commit headers, keyed section head and four terminal edits.
-pub const TERMINAL_FRAME_CREDIT: u64 = 37 + 5 + (10 + 387 + 41 + format.CLAIM_DONE_MAX) + (10 +
-    460) + (10 + 526) + (6 + 387)
+pub const TERMINAL_FRAME_FIXED: u64 = 37 + 5 + (10 + 387 + CLAIM_HEADER) + (10 + 460) + (10 + 526) +
+    (6 + 387)
 
-pub fn claim_terminal_credit(ceiling: u64, arg_max: u64, admitted_width: u64) ->
+pub fn claim_terminal_credit(ceiling: u64, arg_max: u64, reply_max: u64, admitted_width: u64) ->
     format.KeyedCredit {
-    let frame = TERMINAL_FRAME_CREDIT
-    let maximum_row = order.max(41 + arg_max, 41 + format.CLAIM_DONE_MAX)
+    let frame = TERMINAL_FRAME_FIXED + reply_max
+    let maximum_row = order.max(CLAIM_HEADER + arg_max, CLAIM_HEADER + reply_max)
     let padding = format.round8(maximum_row) - format.round8(admitted_width)
     let retained = 4 * (6 * keyed_page_height(ceiling) + 2) * 32768
     format.KeyedCredit(resident: 526 + 590 + frame + retained, padding: padding, journal: frame)
 }
 
 pub fn stage_claim_reply[Event: inert + shareable + send](mut tx: TxState[Event], key: Bytes,
-    digest: Inline[u8, 32], at: u64, retention_ms: u64, reply_bytes: Bytes,
+    digest: Inline[u8, 32], at: u64, retention_ms: u64, reply_max: u64, reply_bytes: Bytes,
     credit: format.KeyedCredit) -> Result[(), types.Failure] {
-    if list.len(reply_bytes) > format.CLAIM_DONE_MAX {
+    if list.len(reply_bytes) > reply_max {
         return Error(Limit(Value))
     }
     let op_end = claim_op_end(key)?
@@ -298,7 +307,7 @@ pub fn stage_claim_reply[Event: inert + shareable + send](mut tx: TxState[Event]
     let expiry = claim_expiry(at, retention_ms)
     let mut edits: List[format.KeyedEdit] = list.with_capacity(4)
     list.push(mut edits, format.KeyedEdit(tree: format.CLAIMS, key: types.copied(key)?, value: Some(
-        claim_value(digest, expiry, reply_bytes))))
+        claim_value(digest, expiry, reply_max, reply_bytes))))
     append_claim_edit(mut edits, CLAIM_EXP, claim_index_key(list.slice(key, 0, op_end), expiry,
         key)?, Some(list.new()))?
     append_claim_edit(mut edits, CLAIM_PEXP, claim_index_key(list.slice(key, 0, principal_end),
@@ -310,8 +319,8 @@ pub fn stage_claim_reply[Event: inert + shareable + send](mut tx: TxState[Event]
 
 pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event],
     address: ClaimAddress, d: Inline[u8, 32], args: Bytes, at: u64, op_max: u64, principal_max: u64,
-    encode_policy: scoped[view] fn() -> Result[Bytes, types.Failure], credit: format.KeyedCredit) ->
-    Result[(), types.Failure] {
+    reply_max: u64, update_policy: bool, encode_policy: scoped[view] fn() -> Result[Bytes,
+    types.Failure], credit: format.KeyedCredit) -> Result[(), types.Failure] {
     let mut edits: List[format.KeyedEdit] = list.new()
     if let Some(raw) = pages.keyed_lookup(tx_roots(tx).keyed, format.CLAIMS, address.full) {
         let row = claim_parse(raw)?
@@ -332,10 +341,11 @@ pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event]
     if op_count >= op_max {
         return Error(Full(Resident(Capacity(requested: op_count + 1, available: op_max))))
     }
-    if let None = pages.keyed_lookup(tx_roots(tx).keyed, KEYED_OPS, address.op) {
+    if update_policy {
         append_claim_edit(mut edits, KEYED_OPS, address.op, Some(encode_policy()?))?
     }
-    append_claim_edit(mut edits, format.CLAIMS, address.full, Some(claim_value(d, 0, args)))?
+    append_claim_edit(mut edits, format.CLAIMS, address.full, Some(claim_value(d, 0, reply_max,
+        args)))?
     append_claim_edit(mut edits, CLAIM_OPEN, address.full, Some(list.new()))?
     set_claim_count(mut edits, CLAIM_COUNT, address.op, op_count + 1)?
     set_claim_count(mut edits, CLAIM_PCOUNT, address.principal, principal_count + 1)?

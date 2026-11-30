@@ -275,6 +275,8 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     mut state: RecoverClaims, take named: Bytes, take recovery: store.ClaimRecovery,
     take request: Option[Request]) -> Result[(), store.Error] waits {
     let decoder: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
+    let admitted_max = store.recovery_policy(recovery).reply_max
+    let entry: Bytes = clone(store.recovery_policy(recovery).entry)
     let activation = std.codec.decode(decoder, store.recovery_policy(
         recovery).record) ?=> |take problem| Decode(take problem)
     let store.ClaimRecovery(claim: take claim, arguments: take arguments,
@@ -291,7 +293,7 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     } else {
         initial
     }
-    let mut run = ClaimRun(claim: take named, entry: clone(activation.entry), caller: take caller,
+    let mut run = ClaimRun(claim: take named, entry: clone(entry), caller: take caller,
         arguments: take arguments, deadline: deadline, waiters: take waiters,
         background: background)
     let live = match map.get(hd.r.t.keyed, claim_operation_name(op)?) {
@@ -299,24 +301,26 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
         _ => false,
     }
     if live {
-        let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e,
-            reply_max: store.CLAIM_DONE_MAX)
-        reserve_event_turn(mut hd, activation.entry)?
-        let decision: Effect = match registered_adapter(hd.r, activation.entry) {
+        let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e, reply_max: order.min(
+            admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES))
+        reserve_event_turn(mut hd, entry)?
+        let decision: Effect = match registered_adapter(hd.r, entry) {
             Some(Transact(_, _, _, go)) => OrdinaryDecision((go.serve)(mut hd.db,
-                store.keyed_completion(take completion), plan, hd.h, run.caller,
+                store.keyed_completion(take completion, plan.reply_max), plan, hd.h, run.caller,
                 mut run.arguments)),
             Some(Emitting(_, _, go)) if go.recovery == Recovered => {
                 let before = store.snapshot(hd.db)
-                let ran = (go.serve)(mut hd.db, store.keyed_completion(take completion), plan,
-                    writer_directory(go), hd.h, run.caller, mut run.arguments)
+                let ran = (go.serve)(mut hd.db, store.keyed_completion(take completion,
+                    plan.reply_max), plan, writer_directory(go), hd.h, run.caller,
+                    mut run.arguments)
                 EventDecision(take before, take ran)
             },
-            _ => Unregistered(store.untried(store.keyed_completion(take completion))),
+            _ => Unregistered(store.untried(store.keyed_completion(take completion,
+                plan.reply_max))),
         }
         return settle_claim_effect(mut hd, mut state, take run, take decision)
     }
-    let untried = store.untried(store.keyed_completion(take completion))
+    let untried = store.untried(store.keyed_completion(take completion, admitted_max))
     conclude_recovered(mut hd, mut state.queue, take run, take untried, Failed(Gone))
 }
 

@@ -31,7 +31,7 @@ type SessionHooks[H]: shareable + send {
 pub fn on_connect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: StaticFn[fn(
     mut store.Tx, H, Caller, SessionId) -> Result[(), ConnectRefusal]], n: u64, s: u64) -> Result[
     (), RegisterError] {
-    check_call_reserve(n, s)?
+    check_call_reserve(n, s, DEFAULT_REPLY_MAX)?
     if let Some(prior) = view r.lifecycle {
         if let Some(_) = prior.connect {
             return Error(AlreadyRegistered(clone(code.identity(f))))
@@ -51,7 +51,7 @@ pub fn on_connect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f
 pub fn on_disconnect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: StaticFn[fn(
     mut store.Tx, H, Caller, SessionId, CloseCause) -> Result[(), store.Error]], n: u64, s: u64) ->
     Result[(), RegisterError] {
-    check_call_reserve(n, s)?
+    check_call_reserve(n, s, DEFAULT_REPLY_MAX)?
     if let Some(prior) = view r.lifecycle {
         if let Some(_) = prior.disconnect {
             return Error(AlreadyRegistered(clone(code.identity(f))))

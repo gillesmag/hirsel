@@ -109,9 +109,9 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
     | PublisherStopped | MailboxModeMismatch | InstallVersion(u64) | PredecessorChanged(Bytes)
     | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
-    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant
-    | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(
-    Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
+    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | ReplyBoundOwed(
+    store.OwedReply) | BindNoGrant | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause,
+    store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
     | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
@@ -144,6 +144,7 @@ fn open_image(take problem: OpenError) -> OpenImage {
         KeyedOpDropped(take first) => KeyedOpDropped(take first),
         KeyedOpQuotaChanged(take first, old, next) => KeyedOpQuotaChanged(take first, old, next),
         KeyedOpChanged(take first, take second) => KeyedOpChanged(take first, take second),
+        ReplyBoundOwed(take owed) => ReplyBoundOwed(take owed),
         KeyedNoGrant(take first) => KeyedNoGrant(take first),
         BindNoGrant => BindNoGrant,
         TriggerNoGrant(take first) => TriggerNoGrant(take first),
@@ -171,6 +172,7 @@ fn open_of_image(problem: OpenImage) -> OpenError {
         KeyedOpDropped(first) => KeyedOpDropped(clone(first)),
         KeyedOpQuotaChanged(first, old, next) => KeyedOpQuotaChanged(clone(first), old, next),
         KeyedOpChanged(first, second) => KeyedOpChanged(clone(first), clone(second)),
+        ReplyBoundOwed(owed) => ReplyBoundOwed(clone(owed)),
         KeyedNoGrant(first) => KeyedNoGrant(clone(first)),
         BindNoGrant => BindNoGrant,
         TriggerNoGrant(first) => TriggerNoGrant(clone(first)),

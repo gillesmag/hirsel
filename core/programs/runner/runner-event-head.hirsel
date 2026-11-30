@@ -61,20 +61,20 @@ type PendingEvent {
 
 const EVENT_WINDOW: u64 = 8
 
-fn event_answer_bytes() -> u64 {
+fn event_answer_bytes(maximum: u64) -> u64 {
     let stream = option.unwrap(charge.seq(1u64, SUBJECT_MAX + 18u64))
     return option.unwrap(charge.seq(bytes[CallAnswer], 1u64)) + stream + option.unwrap(charge.seq(
-        1u64, DONE_MAX)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
+        1u64, maximum)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
 }
 
-fn event_reservation(max_emission: u64) -> u64 {
+fn event_reservation(max_emission: u64, maximum: u64) -> u64 {
     let snapshot = store.snapshot_backing_bytes()
     let transfer = option.unwrap(charge.boxed(bytes[EventBoundary]))
     let retained = option.unwrap(charge.boxed(bytes[PendingEvent]))
     let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64)) + option.unwrap(charge.seq(
         bytes[Held], 4u64)) + option.unwrap(charge.map(bytes[Bytes], bytes[Worker], 4u64))
     return 2u64 * snapshot + bytes[store.Snapshot] + transfer + retained + ledger + 2u64 *
-        event_answer_bytes() + max_emission
+        event_answer_bytes(maximum) + max_emission
 }
 
 fn group_recipients(busy: Map[Bytes, Worker], group: List[GroupReply]) -> u64 {
@@ -89,8 +89,36 @@ fn group_recipients(busy: Map[Bytes, Worker], group: List[GroupReply]) -> u64 {
     count
 }
 
+fn delivery_bytes(outcome: DeliveryOutcome) -> u64 {
+    match outcome {
+        Immediate(value) => wire_done_size(value),
+        EncodedOutcome(raw) => DONE_POSITION_BYTES + list.len(raw),
+    }
+}
+
+fn answer_bytes(answer: CallAnswer) -> u64 {
+    match answer {
+        CallAnswer(_, DeliveryRow(outcome: value, ..)) => delivery_bytes(value),
+        CallAnswer(_, LocalDelivery(_, value, _)) => delivery_bytes(value),
+        RelayAnswer(_, value, _, _) => delivery_bytes(value),
+    }
+}
+
 fn group_window_charge(busy: Map[Bytes, Worker], group: List[GroupReply], reserved: u64) -> u64 {
-    reserved + int.saturating_sub(group_recipients(busy, group), 2u64) * event_answer_bytes()
+    let mut used = reserved
+    let mut included = 2u64
+    for answer in group {
+        let (count, maximum) = match answer {
+            LocalReply(row) => (1u64, answer_bytes(row)),
+            StreamReply(key) => match map.get(busy, key) {
+                Some(w) => (1u64 + list.len(w.waiters), delivery_bytes(w.outcome)),
+                None => (0u64, 0u64),
+            },
+        }
+        used += int.saturating_sub(count, included) * event_answer_bytes(maximum)
+        included = int.saturating_sub(included, count)
+    }
+    used
 }
 
 fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
@@ -104,8 +132,13 @@ fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
         used = int.saturating_add(used, match item {
             Sealed(_, _, group) => group_window_charge(hd.busy, group, reserved),
             EventSealed(pending) => group_window_charge(hd.busy, pending.group, reserved),
-            Loose(release) => reserved + int.saturating_sub(list.len(release.answers), 1u64) *
-                event_answer_bytes(),
+            Loose(release) => {
+                let mut bytes_used = reserved
+                for i in 1u64 .. list.len(release.answers) {
+                    bytes_used += event_answer_bytes(answer_bytes(release.answers[i]))
+                }
+                bytes_used
+            },
         })
     }
     used
@@ -122,7 +155,11 @@ fn reserve_event_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], 
         Some(Emitting(n, _, _)) => n,
         _ => return Ok(())
     }
-    let required = hd.r.event_bytes
+    let required = match registered_adapter(hd.r, key) {
+        Some(Emitting(_, _, writer)) => event_reservation(writer.limits.byte_count, entry_reply_max(
+            hd.r, key)),
+        _ => return Ok(()),
+    }
     let cap = hd.r.event_width * hd.r.event_bytes
     if unreleased(hd) {
         let total = int.saturating_add(window_charge(hd), required)
@@ -264,7 +301,8 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     let tried: Effect = match registered_adapter(hd.r, q.key) {
         Some(Emitting(n, s, go)) if go.recovery == Recovered => {
             let before = store.snapshot(hd.db)
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
+                DONE_POSITION_BYTES)
             let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
                 q.caller, mut q.arg)
             EventDecision(take before, take ran)
@@ -323,7 +361,7 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
     if maximum == 0u64 {
         return Ok(())
     }
-    let reserved = event_reservation(maximum)
+    let reserved = event_reservation(maximum, template_reply_max(reg.t))
     reg.event_bytes = reserved
     let requested = int.saturating_add(entry, EVENT_WINDOW * reserved)
     let available = match (bound bytes requested {}) {

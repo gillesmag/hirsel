@@ -114,7 +114,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let limit = CreditAmount(calls: 5u64, byte_count: 5u64 * item.byte_count)
     let mut book = place_credit(limit, 5u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     let epoch = credit_join(mut book, b"unread", WindowWant(calls: 5u32,
-        byte_count: limit.byte_count, head_bytes: int.narrow(item.byte_count)))
+        byte_count: limit.byte_count, head_bytes: int.narrow(item.byte_count)), one_reply_bound(
+        DEFAULT_REPLY_MAX))
     let _ = credit_raises(mut book)
     let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(10u64)
     for stream in 5u32 .. 10u32 {
@@ -122,7 +123,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             return false
         }
         work.state.active_credit = Some(credit_parts(release, epoch, int.widen(stream),
-            item.byte_count))
+            item.byte_count, DEFAULT_REPLY_MAX))
         result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)),
             0u64, Budget(Room(requested: 9u64, available: 8u64))))
     }
@@ -153,7 +154,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     // The unused head halves returned at refusal. The row halves survive Reset until Sent.
     for seq in 5u64 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
-            if part.sequence != seq || part.epoch != epoch || part.byte_count != item.byte_count {
+            if part.sequence != seq || part.epoch != epoch || (int.widen(part.byte_count) : u64) !=
+                item.byte_count {
                 return false
             }
         } else {
@@ -215,12 +217,13 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let mut released_rows: Map[u64, ()] = map.new()
     for _ in 5u64 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
-            if part.epoch != epoch || part.byte_count != item.byte_count || part.sequence < 5u64 ||
-                part.sequence >= 10u64 || map.contains(released_rows, part.sequence) {
+            if part.epoch != epoch || (int.widen(part.byte_count) : u64) != item.byte_count ||
+                part.sequence < 5u64 || part.sequence >= 10u64 || map.contains(released_rows,
+                part.sequence) {
                 return false
             }
             map.insert(mut released_rows, part.sequence, ())
-            credit_finished(mut book, epoch, item)
+            credit_finished(mut book, epoch, item, DEFAULT_REPLY_MAX)
         } else {
             return false
         }
@@ -380,7 +383,10 @@ fn w3c_large(mut tx: store.Tx, h: W3cHandles, author: Caller, take count: u32) -
 
 fn w3c_registry() -> Registry[(), W3cHandles] {
     let mut r: Registry[(), W3cHandles] = registry()
-    result.unwrap(transact_recovered(mut r, code.describe(w3c_put), 65536u64, DEFAULT_STEPS))
+    result.unwrap(with_reply_max(mut r, 296u64, scoped fn(mut reg: Registry[(), W3cHandles]) ->
+        Result[(), RegisterError] {
+        transact_recovered(mut reg, code.describe(w3c_put), 65536u64, DEFAULT_STEPS)
+    }))
     result.unwrap(transact_recovered(mut r, code.describe(w3c_large), 65536u64, DEFAULT_STEPS))
     result.unwrap(compute(mut r, code.describe(w3c_bytes), 65536u64, DEFAULT_STEPS))
     result.unwrap(retain_gone(mut r, w3c_retired()))
@@ -1313,4 +1319,10 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     }
     std.http_client.close(take live)
     Ok(())
+}
+
+fn one_reply_bound(maximum: u64) -> List[u64] {
+    let mut bounds: List[u64] = list.new()
+    list.push(mut bounds, maximum)
+    take bounds
 }

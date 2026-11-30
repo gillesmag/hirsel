@@ -26,7 +26,8 @@ pub type Described: codec + shareable + send {
     identity: Bytes,
     args: Bytes,
     result: Bytes,
-    recovery: Option[Recovery]
+    recovery: Option[Recovery],
+    reply_max: u64,
 }
 
 // RUNNER-SPEC §3. Declared variant order fixes the u32 wire tags, Hello 0 to Live 11.
@@ -78,9 +79,9 @@ pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(s
     | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
     | PublisherStopped | MailboxModeMismatch | InstallVersion(u64) | PredecessorChanged(Bytes)
     | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
-    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant
-    | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(
-    Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
+    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | ReplyBoundOwed(
+    store.OwedReply) | BindNoGrant | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause,
+    store.Error) | CallNotGranted(Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
@@ -831,14 +832,6 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     }
 }
 
-fn check_call_reserve(n_e: u64, s_e: u64) -> Result[(), RegisterError] {
-    let plan = store.Plan(n_e: n_e, s_e: s_e, reply_max: MAX_RETURNED_BYTES + 8u64)
-    match store.call_reserves(plan) {
-        Some(_) => Ok(()),
-        None => Error(Bounds)
-    }
-}
-
 fn capacity_room(c: Capacity) -> Room {
     Room(requested: c.requested, available: c.available)
 }
@@ -878,10 +871,10 @@ type DecodeFail {
     e: std.codec.DecodeError
 }
 
-fn encoded[R](cr: std.codec.Codec[R], r: R) -> Outcome {
+fn encoded[R](cr: std.codec.Codec[R], r: R, reply_max: u64) -> Outcome {
     let mut out: Bytes = list.new()
     match std.codec.encode(cr, r, mut out) {
-        Ok(()) => limited_reply(take out),
+        Ok(()) => limited_reply(take out, reply_max),
         Error(_) => fail("runner: unrepresentable reply count"),
     }
 }
@@ -890,14 +883,14 @@ fn encoded[R](cr: std.codec.Codec[R], r: R) -> Outcome {
 // `isolate`. A budget the place cannot grant is Refused(Budget); exhaustion after entry
 // is Failed(OutOfBytes); a fault is Failed(Raised).
 fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A],
-    cr: std.codec.Codec[R], arg: Bytes, n: u64, s: u64) -> Outcome {
+    cr: std.codec.Codec[R], arg: Bytes, n: u64, s: u64, reply_max: u64) -> Outcome {
     let body = code.callable(f)
     let ran = bound bytes n {
         let run = scoped fn() -> Result[Result[Outcome, DecodeFail], OutOfTime] {
             bound steps s {
                 match std.codec.decode(ca, arg) {
                     Ok(take a) => match body(take a) {
-                        Ok(take r) => Ok(encoded(cr, r)),
+                        Ok(take r) => Ok(encoded(cr, r, reply_max)),
                         Error(c) => Ok(Failed(OutOfBytes(capacity_room(c)))),
                     },
                     Error(e) => Error(DecodeFail(e: e)),
@@ -946,7 +939,7 @@ fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kin
         list.append(mut rev, digest)
     }
     let d = Described(kind: kind, identity: take id, args: take args, result: take result,
-        recovery: recovery)
+        recovery: recovery, reply_max: DEFAULT_REPLY_MAX)
     Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp,
         revision: take rev, slots: list.new(), value: list.new())))
 }
@@ -959,16 +952,17 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         Exported), RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Compute, ca, cr) ?=> |_| Bounds)
     })?
+    let reply_max = r.reply_max
     let made = fn(arg: Bytes) -> Outcome {
-        adapt_compute(f, ca, cr, arg, n, s)
+        adapt_compute(f, ca, cr, arg, n, s, reply_max)
     }
     insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n,
         s)))?
     if keeps_rows(r) {
         let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(
             bound_compute)
-        bind_row(mut r, 0u64, descriptor_word(adapter), BoundCompute(f: f, ca: ca, cr: cr, n: n,
-            s: s), n, s)
+        bind_row(mut r, 0u64, descriptor_word(adapter), BoundCompute(f: f, ca: ca, cr: cr,
+            reply_max, n: n, s: s), n, s)
     }
     Ok(())
 }
@@ -1147,15 +1141,6 @@ pub fn finish(take t: Task[Outcome]) -> Outcome waits {
         Error(Failed(cs)) => Failed(Raised(raised(cs))),
         Error(Cancelled(cs)) => Failed(Raised(raised(cs))),
     }
-}
-
-// ---- R1 (RUNNER-SPEC v2.4 §2, §3): transact, the head, sessions and the publisher.
-// The stream's reply at p is the Outcome's codec bytes (STORE-SPEC §1.8 reply).
-fn encode_runner_reply(o: Outcome) -> Result[Bytes, store.Error] {
-    let co: std.codec.Codec[Outcome] = std.codec.of()
-    let mut b: Bytes = list.with_capacity(wire_done_size(o) - DONE_POSITION_BYTES)
-    std.codec.encode(co, o, mut b) ?=> |_| Limit(Value)
-    Ok(take b)
 }
 
 // ---- P2: the head (H1-H4) and its gate (V3, V4).
@@ -1889,22 +1874,6 @@ type HeadDrain {
     idle: Option[u64],
 }
 
-fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Result[ReleaseRecord,
-    store.DeployError] {
-    let description = decode_description(target.describe) ?=> Store
-    let binding = identity_digest(description) ?=> |_| ImportMalformed
-    let release = described_release(description) ?=> |_| ImportMalformed
-    if release != target.release {
-        return Error(ImportMalformed)
-    }
-    let mut witness: Bytes = list.with_capacity(32u64)
-    for byte in prepared {
-        list.push(mut witness, byte)
-    }
-    Ok(ReleaseRecord(release: take release, digest: clone(description.digest),
-        binding: take binding, n_place: description.n_place, prepared: take witness))
-}
-
 fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover,
     reg: Registry[G, H], n_place: u64, before_cut: scoped fn() -> bool) -> Result[u64,
     store.DeployError] waits {
@@ -2173,6 +2142,7 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
             commitless(mut hd, take q, Refused(RequestMismatch))
         } else if p == q.p {
             let owner = latest.read(q.identity).number
+            let reply_max = entry_reply_max(hd.r, q.key)
             let Request(stream: take stream, reply_to: take to, ..) = take q
             let mut w = match map.remove(mut hd.busy, stream) {
                 Some(take x) => take x,
@@ -2181,7 +2151,7 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
             list.push(mut w.waiters, CallWaiter(owner: owner, target: take to))
             map.insert(mut hd.busy, take stream, take w)
             if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
-                let next = int.saturating_add(window_charge(hd), event_answer_bytes())
+                let next = int.saturating_add(window_charge(hd), event_answer_bytes(reply_max))
                 if next > hd.r.event_width * hd.r.event_bytes || !window_fits(next) {
                     gate(mut hd)?
                 }

@@ -952,16 +952,16 @@ V1–V5 order.
 
 | Charge | Cap and lifetime |
 |---|---|
-| 16 · Ask and reply channel | The connection pays `ch(1, DONE_MAX + 16)`. Take an Ask credit before posting or answer 503 without posting. Even if the connection ends, the Ask holds its credit until taken. |
+| 16 · Ask and reply channel | The connection pays `ch(1, reply_max + 16)`. Take an Ask credit before posting or answer 503 without posting. Even if the connection ends, the Ask holds its credit until taken. |
 | 16a · Send records and timers | `seq(RelaySend, s) + s × (T(0) + timer allowance)`. Each accepted send holds its slot through handover and timer retirement. |
 | 16b · Positions | `seq(RelayPosition, p) + p × backing`. Positions also obey the per-principal cap. The record holds the digest. |
-| 16c · Delivery blocks | `(h + 1) × round8(DONE_MAX)`. The relay funds each delivered Outcome through response write or closed reply channel. One block may be copied while each connection holds one. |
+| 16c · Delivery blocks | `(h + 1) × round8(largest bound served by the relay)`. The relay funds each delivered Outcome through response write or closed reply channel. One block may be copied while each connection holds one. |
 
 Here `h = http_max`, `s = relay_sends_max` and `p = relay_positions_max`. In these formulas
 a type in a size argument denotes its MEM-24 logical size and `seq(t, n) = round8(t × n)`.
 For each position, let `c` be the maximum Caller subject length and `e` the maximum entry
 key length among registered, gone and keyed entries. Its backing is
-`counted(OwnerNumber) + round8(c) + 2 × round8(c + 18) + round8(DONE_MAX) + round8(arg_max) + round8(e)`.
+`counted(OwnerNumber) + round8(c) + 2 × round8(c + 18) + round8(reply_max) + round8(arg_max) + round8(e)`.
 The two stream keys include the Caller encoding and stream ID. Add `round8(K-3 key limit)`
 per position when the registry has keyed bindings.
 
@@ -1149,15 +1149,14 @@ quotas must be positive and the principal quota cannot exceed the op quota. Each
 header is a distinct lowercase RFC 9110 token. An active or retired keyed op without a claim
 mint refuses open with `KeyedNoGrant(op)`. A call mint is unnecessary.
 
-The first admission commits an immutable op record containing entry key, argument and result
+The first admission commits an op record containing entry key, argument and result
 schemas, field mapping in declaration order, method, both statuses, retention and quotas,
 `body_max` (the maximum decoded request body in bytes), `arg_max`, entry byte and step
-bounds, deadline, claim function identity bytes (PROG-9) and selected header names.
+bounds, encoded Outcome bound (`reply_max − 24`), deadline, claim function identity bytes (PROG-9) and selected header names.
 It contains no credential. A route may move if its captures still
 match the record's Path fields. Open compares active declarations with the record. For
 retirement it checks method, claim identity, header names and captures, and checks declared
-quota under K-8. A changed policy refuses open with `KeyedOpChanged(op, field)`. Use a new
-op for a new policy.
+quota under K-8. A changed policy refuses open with `KeyedOpChanged(op, field)`. Each admitted claim records its encoded Outcome bound. A redeploy may change the reply declaration when every retained reply fits the new admission contract (Runner F12). Other policy fields keep their original open checks.
 
 The function's identity catches a rename, signature change or substitution, and permits body
 edits. A body edit changing how a claim is identified requires the application to rename the
@@ -1212,7 +1211,7 @@ widths, derived from B-12, the 64-byte Caller subject bound and K-3. Let `e = o 
 | Tree | Key | Value |
 |---|---|---|
 | `keyed_ops` | O | K-1 record including both schemas, at most `op_record_max`; a larger record refuses bind |
-| `claims` | Q | State u8 (1 Admitted, 2 Replied), 32-byte digest, u64 expiry (0 while Admitted), then arguments ≤ `arg_max` or reply ≤ `DONE_MAX`, respectively. The header is 41 bytes. |
+| `claims` | Q | State u8 (3 Admitted, 4 Replied), 32-byte digest, u64 expiry (0 while Admitted), u64 encoded Outcome bound, then the arguments or encoded Outcome. The header is 49 bytes. |
 | `claim_exp` | O ‖ expires_ms u64 BE ‖ Q | empty |
 | `claim_pexp` | O ‖ C ‖ expires_ms u64 BE ‖ Q | empty |
 | `claim_count` | O | u64 count of live or unreclaimed rows |
@@ -1295,7 +1294,7 @@ Counts change atomically with the rows. With K-4's widths and the Store entry ch
 
 | Object | Charge |
 |---|---|
-| Claim and possible expiry/open entries | `E(q, 41 + max(arg_max, DONE_MAX)) + E(e, 0) + E(p, 0) + E(q, 0)` |
+| Claim and possible expiry/open entries | `E(q, 49 + max(arg_max, reply_max − 24)) + E(e, 0) + E(p, 0) + E(q, 0)` |
 | Per op | `E(o, 8) + E(o, op_record_max)` |
 | Per op and Caller with rows | `E(o + c, 8)` |
 
@@ -1306,7 +1305,7 @@ charges. The sum counts against `resident_limit`.
 other claims commit and snapshots retain the old roots. Charge its row at maximum argument
 or reply size at admission. Reserve both expiry insertions without taking credit for
 deleting `claim_open`. `frame_max(claim)` is the journal frame and section headers plus four
-control edits at their format overhead and bounded payloads: put `claims(q, 41 + DONE_MAX)`,
+control edits at their format overhead and bounded payloads: put `claims(q, 49 + reply_max − 24)`,
 put `claim_exp(e, 0)`, put `claim_pexp(p, 0)` and delete `claim_open(q)`.
 
 Let `n_max = floor(resident_limit / 70) + 1` and `h = 1 + ceil(log2(n_max))`. Four tree

@@ -54,7 +54,8 @@ pub opaque type ExportCopy: send {
 }
 
 pub type DeployError: send = UnsupportedResidency | Store(Error) | Scratch(Error) | ExportMismatch
-    | AttemptBusy | ImportMalformed | Unsettled | IdBound | Drift | Expired | FullNew(StoreCapacity)
+    | AttemptBusy | ImportMalformed | Unsettled | ReplyBoundOwed(OwedReply) | IdBound | Drift
+    | Expired | FullNew(StoreCapacity)
 
 fn scratch_result[T](take answer: Result[T, Error]) -> Result[T, DeployError] {
     match take answer {

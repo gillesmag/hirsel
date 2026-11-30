@@ -1,7 +1,5 @@
 pub const KEYED_OP_RECORD_MAX: u64 = txn.KEYED_OP_RECORD_MAX
 
-pub const CLAIM_DONE_MAX: u64 = format.CLAIM_DONE_MAX
-
 pub type ClaimKey: shareable + send {
     op: Bytes,
     caller: Caller,
@@ -13,7 +11,9 @@ pub type KeyedPolicy: codec + shareable + send {
     keys_max: u64,
     principal_keys_max: u64,
     arg_max: u64,
-    record: Bytes
+    entry: Bytes,
+    record: Bytes,
+    reply_max: u64,
 }
 
 pub type ClaimAdmission = Accepted(ClaimCompletion) | Ownerless(ClaimCompletion) | Duplicate(Bytes)
@@ -78,7 +78,9 @@ fn keyed_policy_bytes(policy: KeyedPolicy) -> Result[Bytes, Error] {
 pub fn check_keyed_policy(policy: KeyedPolicy) -> Result[(), Error] {
     if policy.retention_ms == 0 || policy.retention_ms > 9007199254740992 ||
         policy.principal_keys_max == 0 || policy.principal_keys_max > policy.keys_max ||
-        policy.arg_max > types.FORMAT_VALUE_MAX - 41 || txn.TERMINAL_FRAME_CREDIT > FRAME_LIMIT {
+        policy.arg_max > types.FORMAT_VALUE_MAX - txn.CLAIM_HEADER || policy.reply_max >
+        types.FORMAT_VALUE_MAX - txn.CLAIM_HEADER || txn.TERMINAL_FRAME_FIXED + policy.reply_max >
+        FRAME_LIMIT {
         return Error(Limit(Value))
     }
     let _ = keyed_policy_bytes(policy)?
@@ -117,14 +119,16 @@ pub fn admit_claim(mut db: Db, key: ClaimKey, d: RequestDigest, args: Bytes, tak
                 return Ok(Mismatch)
             }
             if row.replied {
-                return Ok(Duplicate(failure_result_from_rep(types.copied(list.slice(raw, 41,
-                    list.len(raw))))?))
+                return Ok(Duplicate(failure_result_from_rep(types.copied(list.slice(raw,
+                    txn.CLAIM_HEADER, list.len(raw))))?))
             }
             let committing = Ticket(store: db.store, open: open_number(db), mark: Journal(
                 db.frame_seq, 0, pages.holder_heads(db.holders)[0u64].head))
-            let Some(take policy) = take stored else {
+            let Some(take saved) = take stored else {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
+            let mut policy = take saved
+            policy.reply_max = row.reply_max
             let width = list.len(raw)
             return Ok(Ownerless(ClaimCompletion(ticket: committing, key: failure_result_from_rep(
                 types.copied(address.full))?, request: d, policy: take policy,
@@ -134,16 +138,25 @@ pub fn admit_claim(mut db: Db, key: ClaimKey, d: RequestDigest, args: Bytes, tak
     let Some(take offered) = take supplied else {
         return Ok(MissingClaim)
     }
+    let update_policy = match stored {
+        Some(fixed) => fixed.reply_max != offered.reply_max,
+        None => true
+    }
     let policy = match take stored {
-        Some(take fixed) => take fixed,
+        Some(take fixed) => {
+            let mut revised = take fixed
+            revised.reply_max = offered.reply_max
+            take revised
+        },
         None => take offered
     }
     if policy.retention_ms == 0 || policy.retention_ms > 9007199254740992 ||
         policy.principal_keys_max == 0 || policy.principal_keys_max > policy.keys_max ||
-        policy.arg_max > types.FORMAT_VALUE_MAX - 41 || list.len(args) > policy.arg_max {
+        policy.arg_max > types.FORMAT_VALUE_MAX - txn.CLAIM_HEADER || policy.reply_max >
+        types.FORMAT_VALUE_MAX - txn.CLAIM_HEADER || list.len(args) > policy.arg_max {
         return Error(Limit(Value))
     }
-    let width = 41 + list.len(args)
+    let width = txn.CLAIM_HEADER + list.len(args)
     let exclusive_credit = claim_terminal_credit(claim_resident_limit(db), policy, width)
     if exclusive_credit.journal > FRAME_LIMIT {
         return Error(Limit(Transaction))
@@ -152,7 +165,7 @@ pub fn admit_claim(mut db: Db, key: ClaimKey, d: RequestDigest, args: Bytes, tak
     let keep: Option[fn(Error) -> bool] = None
     let outcome = store_body_at(mut db, 0, at, None, keep, scoped fn(mut tx: Tx) -> Result[(),
         Error] {
-        stage_claim_admit(mut tx, address, d, args, policy, after)
+        stage_claim_admit(mut tx, address, d, args, policy, update_policy, after)
     })?
     let committed_ticket = match take outcome {
         Committed(done) => done.ticket,
@@ -198,7 +211,7 @@ pub fn conclude_claim(mut db: Db, take completion: ClaimCompletion, reply_bytes:
     let keep: Option[fn(Error) -> bool] = None
     let outcome = store_body_on(mut db, 0, None, keep, scoped fn(mut tx: Tx) -> Result[(), Error] {
         stage_claim_reply(mut tx, completion.key, completion.request,
-            completion.policy.retention_ms, reply_bytes, after)
+            completion.policy.retention_ms, completion.policy.reply_max, reply_bytes, after)
     })?
     match take outcome {
         Committed(done) => {
@@ -230,7 +243,8 @@ fn recovered_keyed_credit(roots: pages.Roots, resident: u64, allowance: u64, unc
             let Some(raw_claim) = pages.keyed_lookup(roots.keyed, format.CLAIMS, key) else {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
-            let policy = read_keyed_policy(raw_policy)?
+            let mut policy = read_keyed_policy(raw_policy)?
+            policy.reply_max = claim_parse(raw_claim)?.reply_max
             recovered = txn.add_keyed_credit(recovered, claim_terminal_credit(
                 options.resident_limit, policy, list.len(raw_claim)))
         }
@@ -255,11 +269,12 @@ type KeyedRun {
     admitted_width: u64,
 }
 
-pub fn keyed_completion(take claim: ClaimCompletion) -> Completion {
+pub fn keyed_completion(take claim: ClaimCompletion, current_max: u64) -> Completion {
     let ClaimCompletion(ticket: admitted, key: take full, request: request, policy: take policy,
         admitted_width: width) = take claim
     Completion(store: admitted.store, open: admitted.open, stream: take full, p: 0,
-        request: request, reservation: 0u64, lease: None, insert: None, keyed: Some(KeyedRun(
+        request: request, reservation: 0u64, lease: None, insert: None, entry: list.new(),
+        reply_max: order.min(current_max, policy.reply_max), keyed: Some(KeyedRun(
         policy: take policy, admitted_width: width)))
 }
 
@@ -284,21 +299,22 @@ fn claim_resident_limit(db: Db) -> u64 {
 
 fn claim_terminal_credit(ceiling: u64, policy: KeyedPolicy, admitted_width: u64) ->
     format.KeyedCredit {
-    txn.claim_terminal_credit(ceiling, policy.arg_max, admitted_width)
+    txn.claim_terminal_credit(ceiling, policy.arg_max, policy.reply_max, admitted_width)
 }
 
 fn stage_claim_reply(mut tx: Tx, key: Bytes, digest: RequestDigest, retention_ms: u64,
-    reply_bytes: Bytes, credit: format.KeyedCredit) -> Result[(), Error] {
+    reply_max: u64, reply_bytes: Bytes, credit: format.KeyedCredit) -> Result[(), Error] {
     failure_result_from_rep(txn.stage_claim_reply(mut tx.inner, key, digest.b, tx.info.at,
-        retention_ms, reply_bytes, credit))
+        retention_ms, reply_max, reply_bytes, credit))
 }
 
 fn stage_claim_admit(mut tx: Tx, address: txn.ClaimAddress, d: RequestDigest, args: Bytes,
-    policy: KeyedPolicy, credit: format.KeyedCredit) -> Result[(), Error] {
+    policy: KeyedPolicy, update_policy: bool, credit: format.KeyedCredit) -> Result[(), Error] {
     let encode_policy: scoped[view] fn() -> Result[Bytes, types.Failure] = scoped fn() -> Result[
         Bytes, types.Failure] {
         failure_result_to_rep(keyed_policy_bytes(policy))
     }
     failure_result_from_rep(txn.stage_claim_admit(mut tx.inner, address, d.b, args, tx.info.at,
-        policy.keys_max, policy.principal_keys_max, encode_policy, credit))
+        policy.keys_max, policy.principal_keys_max, policy.reply_max, update_policy, encode_policy,
+        credit))
 }

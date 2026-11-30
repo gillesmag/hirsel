@@ -42,6 +42,7 @@ pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error] {
 }
 
 type SchemaPlan: send {
+    minimum_at: u64,
     schema: catalog.SchemaPlan,
     store: StoreId,
     bindings: indexes.IndexBindings,
@@ -62,7 +63,7 @@ type SchemaPlan: send {
 }
 
 fn schema_plan(db: Db) -> SchemaPlan {
-    SchemaPlan(schema: catalog.schema_plan(pages.share_roots(pages.holder_heads(
+    SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(pages.holder_heads(
         db.holders)[0].roots), pages.holder_next_node(db.holders), catalog.next_table_id(db.schema),
         db.accounting.resident, txn.available_resident(db.accounting, db.call_streams.keyed_credit),
         retaining(db), db.limits.value), store: db.store, bindings: indexes.empty_bindings(),

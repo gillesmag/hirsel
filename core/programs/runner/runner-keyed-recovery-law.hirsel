@@ -29,16 +29,15 @@ fn recovery_law_retired_op(name: String, declared: u64) -> Registry[Clock, ()] {
 }
 
 fn recovery_law_policy() -> store.KeyedPolicy {
-    let definition = KeyedEntryRecord(entry: b"charge", deadline_ms: 1000, n_e: 65536,
-        s_e: DEFAULT_STEPS, args: list.new(), output: list.new(), defaults: list.new(),
-        fields: list.new(), method: Post, ok_status: 201, error_status: 422, body_max: 128,
-        claim_identity: clone(code.identity(code.describe(recovery_law_claim))),
-        headers: list.new())
+    let definition = KeyedEntryRecord(deadline_ms: 1000, n_e: 65536, s_e: DEFAULT_STEPS,
+        args: list.new(), output: list.new(), defaults: list.new(), fields: list.new(),
+        method: Post, ok_status: 201, error_status: 422, body_max: 128, claim_identity: clone(
+        code.identity(code.describe(recovery_law_claim))), headers: list.new())
     let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, definition, mut raw))
     store.KeyedPolicy(retention_ms: 10000, keys_max: 2, principal_keys_max: 2, arg_max: 64,
-        record: take raw)
+        entry: b"charge", record: take raw, reply_max: 8192)
 }
 
 fn recovery_law_tick(take job: (ClockHand, Sender[HeadInput])) waits {

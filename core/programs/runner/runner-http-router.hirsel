@@ -1,4 +1,5 @@
 type HttpOperation: shareable + send {
+    reply_max: u64,
     binding: HttpBinding,
     input: Arc[std.json.JsonPlan],
     output: Arc[std.json.JsonPlan],
@@ -16,7 +17,7 @@ pub opaque type HttpRoutes: shareable + send {
     policy: operator.HttpPolicy,
     managed_stream_bytes: u64,
     openapi: Arc[Bytes],
-    gone: List[Bytes],
+    gone: List[(Bytes, u64)],
 }
 
 pub opaque type HttpConnection[G: send, H: shareable + inert + send]: send {
@@ -38,8 +39,8 @@ pub fn http_connection[G: send, H: shareable + inert + send](take registered: Re
     take routes: Arc[HttpRoutes], take supplied: Option[BindGrant[G]], take relay: Relay,
     random: Random, clock: Clock, tasks: Tasks, budget: u64) -> HttpConnection[G, H] {
     let mut registry_copy = take registered
-    for key in routes.gone {
-        result.unwrap(retain_gone(mut registry_copy, std.http.copy_bytes(key)))
+    for (key, maximum) in routes.gone {
+        result.unwrap(retain_gone_bound(mut registry_copy, std.http.copy_bytes(key), maximum))
     }
     HttpConnection(registered: take registry_copy, routes: take routes, wire: take supplied,
         grants: None, relay: take relay, random: random, clock: clock, tasks: tasks, budget: budget,
@@ -58,13 +59,13 @@ pub fn http_enable_reads[G: send, H: shareable + inert + send](mut connection: H
 }
 
 fn previous_http_keys[G: send, H: shareable + inert + send](registered: Registry[G, H],
-    previous: Describe) -> List[Bytes] {
-    let mut keys: List[Bytes] = list.new()
+    previous: Describe) -> List[(Bytes, u64)] {
+    let mut keys: List[(Bytes, u64)] = list.new()
     for entry in previous.exported {
         let key = entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
             entry.described.recovery)
         if none(registered_ordinal(registered, key)) {
-            list.push(mut keys, take key)
+            list.push(mut keys, (take key, entry.described.reply_max))
         }
     }
     take keys
@@ -82,8 +83,9 @@ pub fn http_previous(db: store.Db) -> Result[Option[Describe], store.Error] wait
 pub fn retain_http_previous[G: send, H: shareable + inert + send](mut registered: Registry[G, H],
     previous: Describe) -> Result[(), RegisterError] {
     let keys = previous_http_keys(registered, previous)
-    for take key in take keys {
-        retain_gone(mut registered, take key)?
+    for take pair in take keys {
+        let (take key, maximum) = take pair
+        retain_gone_bound(mut registered, take key, maximum)?
     }
     Ok(())
 }
@@ -102,9 +104,9 @@ fn compile_http_operation(saved: HttpDescribe, entry: Exported, alias: bool, que
         Some(index) => arc.share(queries[index].output),
         None => arc.new(bind_shape(entry.described.result)?),
     }
-    Ok(HttpOperation(binding: clone(saved.binding), input: arc.new(take args), output: take output,
-        query: query_index, kind: entry.described.kind, alias: alias, retention_ms: None,
-        claim_headers: list.new()))
+    Ok(HttpOperation(reply_max: entry.described.reply_max, binding: clone(saved.binding),
+        input: arc.new(take args), output: take output, query: query_index,
+        kind: entry.described.kind, alias: alias, retention_ms: None, claim_headers: list.new()))
 }
 
 fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy, alias: bool) ->
@@ -120,13 +122,14 @@ fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy
     let args = std.json.prepare_schema(take restored, Strict) ?=> binding_shape
     let output = bind_shape(record.output)?
     let binding = HttpBinding(op: (string.from_utf8(clone(name)) ?=> |_| Op), method: record.method,
-        path: string.from(route), entry: clone(record.entry), fields: clone(record.fields),
+        path: string.from(route), entry: clone(policy.entry), fields: clone(record.fields),
         mode: Keyed, ok_status: record.ok_status, error_status: record.error_status,
         body_max: record.body_max, arg_max: policy.arg_max, deadline_ms: record.deadline_ms,
         steps: record.s_e)
-    Ok(HttpOperation(binding: take binding, input: arc.new(take args), output: arc.new(take output),
-        query: None, kind: Transact, alias: alias, retention_ms: Some(policy.retention_ms),
-        claim_headers: clone(record.headers)))
+    Ok(HttpOperation(reply_max: policy.reply_max + DONE_POSITION_BYTES, binding: take binding,
+        input: arc.new(take args), output: arc.new(take output), query: None, kind: Transact,
+        alias: alias, retention_ms: Some(policy.retention_ms), claim_headers: clone(
+        record.headers)))
 }
 
 fn add_http_operation[G: send, H: shareable + inert + send](mut builder: std.router.Builder[
@@ -517,8 +520,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
     }
     match operation.kind {
         Transact => {
-            let sent = prepare_send(context, std.http.copy_bytes(binding.entry), stream_id,
-                position, take payload, call_deadline)
+            let sent = prepare_send(context, operation.reply_max, std.http.copy_bytes(
+                binding.entry), stream_id, position, take payload, call_deadline)
             let delivery = http_relay_send(state, take sent, deadline, work)
             Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery, retry_s)?))
         },
@@ -732,7 +735,8 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
     let digest = store.request_digest(binding.entry, raw)
     let stream = store.StreamKey(caller: take caller, id: store.StreamId(t: 0, n: 0))
     let sent = Send(stream: take stream, key: clone(name), p: 0, arg: take raw, digest,
-        deadline: horizon, budget: state.budget, expires_at_ms: None, claim: Some(take claim_key))
+        deadline: horizon, budget: state.budget, expires_at_ms: None, claim: Some(take claim_key),
+        reply_max: operation.reply_max)
     let delivered = relay_call_with_work(state.relay, take sent, state.clock, state.tasks,
         std.http.handler_deadline(req), work)
     Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, retry_s)?))

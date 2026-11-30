@@ -156,6 +156,7 @@ pkg_v1.Package(
             ("site-laws.hirsel", "site_laws"),
             ("admission-laws.hirsel", "runner"),
             ("runner-call-argument-laws.hirsel", "runner"),
+            ("runner-call-reply-laws.hirsel", "runner"),
             ("admission-board-laws.hirsel", "runner"),
             ("runner-http-laws.hirsel", "runner"),
             ("runner-http-json-laws.hirsel", "runner"),

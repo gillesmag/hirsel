@@ -576,7 +576,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         def exported(kind, identity, args, result, args_fp, result_fp, schemas=b""):
                             result_schema = result if kind == 2 else bytes([3, 0, 0, 0, 0]) + result
                             return (count(kind) + blob(identity) + blob(bytes([3, 0, 0, 0, 0]) + args)
-                                    + blob(result_schema) + count(0)
+                                    + blob(result_schema) + count(0) + (8192).to_bytes(8, 'little')
                                     + args_fp.to_bytes(8, 'little') + result_fp.to_bytes(8, 'little') + blob(bytes(32)) + (schemas or bytes(8)))
                         def record_definition(name, field, ty):
                             return (blob(name.encode()) + count(0) + bytes([0])
@@ -586,7 +586,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                     + record_definition('fixture.main.Problem', 'message', bytes([13]))
                                     + bytes([17, 19]) + count(0) + bytes([19]) + count(1))
                         transaction = (count(1) + blob(b'\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]')
-                                       + blob(bytes([3, 0, 0, 0, 0, 6])) + blob(returned) + count(1) + count(0)
+                                       + blob(bytes([3, 0, 0, 0, 0, 6])) + blob(returned) + count(1) + count(0) + (8192).to_bytes(8, 'little')
                                        + (5).to_bytes(8, 'little') + (9).to_bytes(8, 'little') + blob(bytes(32)) + bytes(8))
                         unit = blob(bytes([3, 0, 0, 0, 0, 0]))
                         slots = (count(1) + blob(b"rows") + count(0) + blob(bytes([4, 0, 0, 0, 0, 6]))
@@ -598,7 +598,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                             return (blob(name) + count(0) + blob(bytes([4, 0, 0, 0, 0, 5]))
                                     + blob(bytes([3, 0, 0, 0, 0, 5])) + blob(bytes([3, 0, 0, 0, 0]) + value))
                         event_slots = count(2) + event_slot(b'unit', bytes([0])) + event_slot(b'option', bytes([16, 5]))
-                        event_entry = (count(2) + blob(events_identity) + unit + blob(bytes([3, 0, 0, 0, 0, 0])) + count(0)
+                        event_entry = (count(2) + blob(events_identity) + unit + blob(bytes([3, 0, 0, 0, 0, 0])) + count(0) + (8192).to_bytes(8, 'little')
                                        + (11).to_bytes(8, 'little') + (12).to_bytes(8, 'little') + blob(bytes(32)) + event_slots + blob(event_value))
                         event_binding = (blob(b'events') + count(0) + blob(b'/events')
                                          + blob(events_identity + (11).to_bytes(8, 'little') + (12).to_bytes(8, 'little') + bytes([0]))
@@ -607,13 +607,13 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         feed_identity = b'\x02fixture@1/main/feed(take ())->EventValue'
                         feed_result = blob(b'hirsel.event.v1') + unit + count(0) + blob(bytes([3, 0, 0, 0, 0, 3]))
                         feed_fps = bytes.fromhex('3094f3da2a0e9b6786d4db36fb9f16cb')
-                        feed_entry = (count(5) + blob(feed_identity) + unit + blob(feed_result) + count(0)
+                        feed_entry = (count(5) + blob(feed_identity) + unit + blob(feed_result) + count(0) + (8192).to_bytes(8, 'little')
                                       + feed_fps + blob(bytes(32)) + count(0) + unit)
                         feed_binding = (blob(b'feed') + count(0) + blob(b'/feed')
                                         + blob(feed_identity + feed_fps + bytes([0]))
                                         + count(0) + count(1) + (200).to_bytes(2, 'little') + (422).to_bytes(2, 'little')
                                         + b''.join(n.to_bytes(8, 'little') for n in [0, 4096, 1000, 10000]) + count(0))
-                        description = (count(0xffffffff) + count(1) + blob(bytes([1, 2])) + blob(b't') + (16777216).to_bytes(8, 'little') + blob(bytes(32)) + count(5)
+                        description = (count(0xffffffff) + count(3) + blob(bytes([1, 2])) + blob(b't') + (16777216).to_bytes(8, 'little') + blob(bytes(32)) + count(5)
                                        + exported(0, b'\x02fixture@1/main/toggle(take u64)->u64', b'\x06', b'\x06', 9007199254740993, 7)
                                        + exported(2, b'\x02fixture@1/main/rows(take u32)->Bytes', b'\x05', unit + slots, 2, 3, slots + unit)
                                        + transaction + event_entry + feed_entry + count(0) + count(2) + event_binding + feed_binding)

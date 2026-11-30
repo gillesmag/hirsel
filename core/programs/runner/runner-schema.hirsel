@@ -40,11 +40,14 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             _ => store.version(store.snapshot(db)) == 0u64,
         }
         check_live_session_contract(db, reg) ?=> Store
+        let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
+            reg.t.exported)) ?=> Store)?
         let h = if installing {
             let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
             let made = (code.callable(schema))(mut declaration) ?=> Migrate
-            if let Some(_) = view reg.lifecycle {
+            if !none(reg.lifecycle) || store.reply_expiry_changes(db, expiry) {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
+                store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
                 stage_session_table(reg, mut stage, list.new()) ?=> Migrate
                 store.install_activation(mut db, take stage) ?=> Migrate
             } else {
@@ -113,6 +116,8 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     }
     let reg = (take registration) ?=> Place
     check_live_session_contract(db, reg) ?=> Store
+    let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
+        reg.t.exported)) ?=> Store)?
     let (take description, take record) = match take prepared {
         Some(take pair) => take pair,
         None => prepare_activation(reg, n_place, list.new()) ?=> Place,
@@ -134,6 +139,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
     let h = (code.callable(schema))(mut declaration) ?=> Migrate
     let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
+    store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
     stage_session_table(reg, mut stage, record.binding) ?=> Migrate
     settle_held(db, mut stage, selection, reg, h, current, n_place)?
     let version = store.version(store.snapshot(db)) + 1u64
@@ -349,4 +355,46 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
         Ok(_) => Ok(Unstarted),
         Error(take problem) => Error(take problem)
     }
+}
+
+fn reply_declarations(exported: List[Exported]) -> Map[Bytes, u64] {
+    let mut bounds: Map[Bytes, u64] = map.new()
+    for row in exported {
+        if row.described.recovery == Some(Recovered) {
+            let key = entry_key(view row.described.identity, row.args_fp, row.result_fp,
+                row.described.recovery)
+            map.insert(mut bounds, take key, row.described.reply_max - DONE_POSITION_BYTES)
+        }
+    }
+    take bounds
+}
+
+fn allowed_reply_expiry(take assessment: store.ReplyAssessment) -> Result[store.ReplyExpiry,
+    OpenError] {
+    match take assessment {
+        Owed(take debt) => Error(ReplyBoundOwed(declared_debt(debt))),
+        Allowed(take expiry) => Ok(take expiry),
+    }
+}
+
+fn owed_reply_text(debt: store.OwedReply) -> String {
+    let mut detail = string.from("entry ")
+    string.push(mut detail, std.hex.encode(debt.entry))
+    string.push(mut detail, " declares reply_max ")
+    string.push_u64(mut detail, debt.proposed)
+    string.push(mut detail, ", retained reply_max ")
+    string.push_u64(mut detail, debt.owed)
+    match debt.clears_at {
+        Some(at) => {
+            string.push(mut detail, ", clears at Unix ms ")
+            string.push_u64(mut detail, at)
+        },
+        None => string.push(mut detail, ", retention has no finite expiry"),
+    }
+    take detail
+}
+
+fn declared_debt(debt: store.OwedReply) -> store.OwedReply {
+    store.OwedReply(entry: clone(debt.entry), proposed: debt.proposed + DONE_POSITION_BYTES,
+        owed: debt.owed + DONE_POSITION_BYTES, clears_at: debt.clears_at)
 }

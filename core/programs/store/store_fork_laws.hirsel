@@ -826,8 +826,8 @@ fn mark_is(t: Ticket, n: u64) -> bool {
 // The latest completed position of a stream on main.
 fn stream_reply_is(db: Db, name: Bytes, want: Bytes) -> bool {
     match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, name) {
-        Some(raw) => list.len(raw) >= format.STREAM_REPLY_HEADER && list.slice(raw,
-            format.STREAM_REPLY_HEADER, list.len(raw)) == want,
+        Some(raw) => format.valid_stream_reply(raw) && list.slice(raw, format.STREAM_REPLY_HEADER +
+            format.read_le(raw, 48, 4), list.len(raw)) == want,
         None => false
     }
 }

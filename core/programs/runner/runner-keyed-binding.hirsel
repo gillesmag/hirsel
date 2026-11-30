@@ -28,7 +28,6 @@ pub type Retirement[G: send]: send {
 }
 
 type KeyedEntryRecord: codec + shareable + send {
-    entry: Bytes,
     deadline_ms: u64,
     n_e: u64,
     s_e: u64,
@@ -146,18 +145,19 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     }
     let entry_args: Bytes = clone(reg.t.exported[index].described.args)
     let entry_result: Bytes = clone(reg.t.exported[index].described.result)
-    let activation = KeyedEntryRecord(entry: clone(binding.entry), deadline_ms: binding.deadline_ms,
-        n_e: n_e, s_e: s_e, args: take entry_args, output: take entry_result,
-        defaults: take defaults, fields: clone(binding.fields), method: binding.method,
-        ok_status: binding.ok_status, error_status: binding.error_status,
-        body_max: binding.body_max, claim_identity: clone(code.identity(claim.f)), headers: clone(
-        claim.headers))
+    let activation = KeyedEntryRecord(deadline_ms: binding.deadline_ms, n_e: n_e, s_e: s_e,
+        args: take entry_args, output: take entry_result, defaults: take defaults, fields: clone(
+        binding.fields), method: binding.method, ok_status: binding.ok_status,
+        error_status: binding.error_status, body_max: binding.body_max, claim_identity: clone(
+        code.identity(claim.f)), headers: clone(claim.headers))
     let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
     let mut record_bytes: Bytes = list.new()
     std.codec.encode(codec, activation, mut record_bytes) ?=> |_| keyed_registration_error(
         binding.op, MetadataBytes)
     let policy = store.KeyedPolicy(retention_ms: retention_ms, keys_max: keys_max,
-        principal_keys_max: principal_keys_max, arg_max: binding.arg_max, record: take record_bytes)
+        principal_keys_max: principal_keys_max, arg_max: binding.arg_max, entry: clone(
+        binding.entry), record: take record_bytes, reply_max: entry_reply_max(reg, binding.entry) -
+        DONE_POSITION_BYTES)
     store.check_keyed_policy(policy) ?=> |_| keyed_registration_error(binding.op, MetadataBytes)
     keep_keyed(mut reg.t, clone(string.as_bytes(binding.op)), KeyedRegistration(claim: take claim,
         route: string.from(binding.path), method: binding.method, keys_max: keys_max, policy: Some(
@@ -204,9 +204,9 @@ fn check_keyed_registrations[G: send, H: shareable + inert + send](db: store.Db,
             return Error(KeyedOpQuotaChanged(clone(name), registration.keys_max, saved.keys_max))
         }
         if let Some(live) = registration.policy {
-            if live.record != saved.record || live.retention_ms != saved.retention_ms ||
-                live.principal_keys_max != saved.principal_keys_max || live.arg_max !=
-                saved.arg_max {
+            if live.entry != saved.entry || live.record != saved.record || live.retention_ms !=
+                saved.retention_ms || live.principal_keys_max != saved.principal_keys_max ||
+                live.arg_max != saved.arg_max {
                 return Error(KeyedOpChanged(clone(name), "policy"))
             }
         } else {

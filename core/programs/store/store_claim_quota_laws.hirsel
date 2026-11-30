@@ -145,8 +145,8 @@ fn claim_many_key(i: u64) -> ClaimKey {
 // L20 bound (http.md H9, K-6, K-7): 10^5 replied claims of one op fill
 // keys_max exactly, the next admission is Full, and the charged bytes stay
 // within K-7's resident bound, by hand: E(k, v) = 62 + round8(k) + round8(v),
-// a claim at most E(387, 41 + 8192) + E(460, 0) + E(526, 0) + E(387, 0)
-// = 8694 + 526 + 590 + 454 = 10264, plus E(131, 8) = 206 per claim, and per
+// a claim at most E(387, 49 + 8192) + E(460, 0) + E(526, 0) + E(387, 0)
+// = 8702 + 526 + 590 + 454 = 10272, plus E(131, 8) = 206 per claim, and per
 // op E(65, 8) + E(65, 16384) = 142 + 16518. Once the op is unbound and every
 // row expired, the sweep deletes all of it within K-6's 1 + (50000 + 1)
 // sweeps and the account is back to its value before the first claim.
@@ -169,7 +169,7 @@ fn claim_sweep_bounds_a_full_op_of_many_keys() -> Result[(), Error] waits {
     if !claim_quota_full(mut db, claim_many_key(keys), policy) {
         fail("a full op of 10^5 keys admitted one more")
     }
-    let ceiling = keys * (10264 + 206) + 142 + 16518
+    let ceiling = keys * (10272 + 206) + 142 + 16518
     let held = accounts(db).logical - base
     if held == 0 || held > ceiling {
         fail("10^5 claims were charged outside K-7's bound")

@@ -1,0 +1,522 @@
+type ReplyLawInput: codec {
+    body: u32
+}
+
+// The encoded Result tag and Bytes count cost 8 bytes before the body.
+fn reply_law_write(mut tx: store.Tx, h: W3cHandles, caller: Caller, take input: ReplyLawInput) ->
+    Result[Bytes, u32] {
+    let _ = w3c_put(mut tx, h, caller, input.body)?
+    Ok(w3c_bytes(input.body) ?=> |_| 1u32)
+}
+
+fn reply_law_register(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
+    transact_recovered(mut reg, code.describe(reply_law_write), 65536, DEFAULT_STEPS)?
+    transact_unrecovered(mut reg, code.describe(reply_law_write), 65536, DEFAULT_STEPS)
+}
+
+fn reply_law_install(mut rig: W3cRig) {
+    if let Open(caller: mut caller, ..) = rig.owner.handshake {
+        caller = law_caller(1)
+    }
+    rig.head.publish_images = false
+    result.unwrap(with_reply_max(mut rig.head.r, 320, reply_law_register))
+    for i in 3u64 .. 5u64 {
+        let key = http_law_key(rig.head.r.t.exported[i])
+        wire_know(mut rig.owner, rig.head.r, take key)
+    }
+}
+
+fn reply_law_outcome(outcome: Outcome, success: bool) {
+    if success {
+        let Returned(payload) = view outcome else {
+            fail("fitting reply refused")
+        }
+        let decoded = result.unwrap(std.codec.decode((std.codec.of() : std.codec.Codec[Result[Bytes,
+            u32]]), payload))
+        if list.len(payload) != 288 || result.unwrap(take decoded) != result.unwrap(w3c_bytes(
+            280)) {
+            fail("fitting reply changed")
+        }
+    } else if let Failed(OutOfBytes(problem)) = outcome {
+        if problem.requested != 289 || problem.available != 288 {
+            fail("wrong reply boundary")
+        }
+    } else {
+        fail("oversized reply escaped transaction")
+    }
+}
+
+fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
+    let before = store.version(store.snapshot(rig.head.db))
+    for count in[280u32, 281u32] {
+        let ok = count == 280u32
+        let frame = w3c_send(mut rig, stream + count, 0, 4, w3c_arg(count))
+        let Batch(_, _, rows, _) = view frame else {
+            fail("missing recovered reply")
+        }
+        reply_law_outcome(rows[0].outcome, ok)
+        if !retry {
+            let local = argument_law_local(mut rig, 5, w3c_arg(count))
+            let Batch(_, _, _, answers) = view local else {
+                fail("missing local reply")
+            }
+            reply_law_outcome(answers[0].outcome, ok)
+        }
+        let read = result.unwrap(store.reader(rig.head.db, 0))
+        if result.unwrap(store.get(read, store.snapshot(rig.head.db), rig.head.h.data, 0)) != Some(
+            280u32) {
+            fail("reply bound failed to roll back data")
+        }
+    }
+    // One success per form and a reply-only record for the recovered refusal.
+    let commits = if retry {
+        0u64
+    } else {
+        3u64
+    }
+    if store.version(store.snapshot(rig.head.db)) != before + commits {
+        fail("wrong commit count")
+    }
+}
+
+fn reply_law_compute(take count: u32) -> Result[Bytes, Capacity] {
+    w3c_bytes(count)
+}
+
+fn reply_law_granted(unused: (), caller: Caller, take count: u32) -> Result[Bytes, Capacity] waits {
+    let (time, _) = provide.clock(0, 0)
+    host.sleep_until(time, 0)
+    w3c_bytes(count)
+}
+
+fn reply_law_via(mut tx: store.Tx, h: W3cHandles, caller: Caller, take input: ReplyLawInput,
+    unused: ()) -> Result[Bytes, u32] {
+    reply_law_write(mut tx, h, caller, take input)
+}
+
+fn reply_law_part(mut tx: store.Tx, h: W3cHandles, caller: Caller, boot: u64, session: (),
+    take input: ReplyLawInput) -> Result[Bytes, u32] {
+    reply_law_write(mut tx, h, caller, take input)
+}
+
+fn reply_law_via_part(mut tx: store.Tx, h: W3cHandles, caller: Caller, boot: u64, session: (),
+    take input: ReplyLawInput, unused: ()) -> Result[Bytes, u32] {
+    reply_law_write(mut tx, h, caller, take input)
+}
+
+fn reply_law_emit(mut tx: EventTx, h: W3cHandles, caller: Caller, take input: ReplyLawInput) ->
+    Result[Bytes, u32] {
+    with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[Bytes, u32] {
+        reply_law_write(mut rows, h, caller, clone(input))
+    })
+}
+
+fn reply_law_emit_part(mut tx: EventTx, h: W3cHandles, caller: Caller, boot: u64, session: (),
+    take input: ReplyLawInput) -> Result[Bytes, u32] {
+    reply_law_emit(mut tx, h, caller, take input)
+}
+
+fn reply_law_fenced(mut tx: store.Tx, h: W3cHandles, attempt: triggers.Attempt, take count: u32,
+    unused: ()) -> Result[Bytes, store.Error] {
+    store.put(mut tx, h.data, 0, count)?
+    Ok(w3c_bytes(count) ?=> |c| Full(Allocation(c)))
+}
+
+fn reply_law_forms(mut r: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
+    compute(mut r, code.describe(reply_law_compute), 65536, DEFAULT_STEPS)?
+    granted(mut r, code.describe(reply_law_granted), 65536, DEFAULT_STEPS)?
+    transact_via_recovered(mut r, code.describe(reply_law_via), (), reply_law_via, 65536,
+        DEFAULT_STEPS)?
+    transact_via_unrecovered(mut r, code.describe(reply_law_via), (), reply_law_via, 65536,
+        DEFAULT_STEPS)?
+    transact_participating(mut r, code.describe(reply_law_part), 65536, DEFAULT_STEPS)?
+    transact_via_participating(mut r, code.describe(reply_law_via_part), (), reply_law_via_part,
+        65536, DEFAULT_STEPS)?
+    let limits = EventLimits(count: 1, byte_count: 128)
+    transact_emitting_recovered(mut r, code.describe(reply_law_emit), limits, 65536, DEFAULT_STEPS)?
+    transact_emitting_unrecovered(mut r, code.describe(reply_law_emit), limits, 65536,
+        DEFAULT_STEPS)?
+    transact_emitting_participating(mut r, code.describe(reply_law_emit_part), limits, 65536,
+        DEFAULT_STEPS)?
+    register_attempt(mut r, code.describe(reply_law_fenced), (), reply_law_fenced, 65536,
+        DEFAULT_STEPS)
+}
+
+fn reply_law_priced_slots(mut rig: W3cRig) {
+    let mut wants: List[Want] = list.new()
+    for row in rig.head.r.t.exported {
+        list.push(mut wants, Want(identity: clone(row.described.identity), args_fp: row.args_fp,
+            result_fp: row.result_fp, recovery: row.described.recovery))
+    }
+    let saved = replace(mut rig.owner.handshake, Binding(take wants))
+    let negotiated = result.unwrap(wire_accept_hello(mut rig.owner, rig.head.r, law_caller(1)))
+    rig.owner.handshake = take saved
+    let item = CreditAmount(calls: 1, byte_count: 40)
+    let want = WindowWant(calls: 1, byte_count: 40, head_bytes: 40)
+    for i in 0u64 .. list.len(negotiated) {
+        let expected = if i == 0 {
+            296u64
+        } else if i < 3 {
+            8192u64
+        } else {
+            320u64
+        }
+        let mut book = place_credit(item, 1, 16384, 16384)
+        let epoch = credit_join(mut book, b"reply", want, clone(negotiated))
+        let _ = credit_raises(mut book)
+        if !credit_arrived(mut book, epoch, item) || book.backing != 228 + 8192 + 80 {
+            fail("unspent call credit did not cover the negotiated maximum")
+        }
+        if credit_price_slot(mut book, epoch, int.narrow(i)) != expected || book.backing != 228 +
+            expected + 80 {
+            fail("wrong backing for registered slot")
+        }
+        credit_finished(mut book, epoch, item, expected)
+        if book.backing != 0 || book.held != NO_CREDIT {
+            fail("reply credit leaked")
+        }
+    }
+}
+
+fn reply_law_plain(outcome: Outcome, count: u32) {
+    if count == 284 {
+        let Returned(raw) = view outcome else {
+            fail("fitting plain reply refused")
+        }
+        if list.len(raw) != 288 || result.unwrap(std.codec.decode(std.codec.of_bytes(), raw)) !=
+            result.unwrap(w3c_bytes(count)) {
+            fail("plain reply changed")
+        }
+    } else {
+        reply_law_outcome(outcome, false)
+    }
+}
+
+fn reply_law_pending[A: codec + inert](mut db: store.Db, tables: triggers.Tables,
+    target: triggers.Entry[A], arg: A) -> triggers.Pending waits {
+    let mut entries = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut entries, target))
+    let ran = store.run(mut db, None, (store.copy_env(tables), store.copy_env(entries),
+        store.copy_env(target), store.copy_env(arg)), fn(mut tx, env) -> Result[triggers.Id,
+        triggers.Error] {
+        triggers.write(mut tx, env.0, env.1, env.2, env.3, AfterCommit)
+    })
+    let written = result.unwrap(trigger_commit(take ran))
+    let reader = result.unwrap(store.reader(db, 0))
+    option.unwrap(result.unwrap(triggers.pending_at(reader, store.snapshot(db), tables,
+        written.value)))
+}
+
+fn reply_law_keyed(mut rig: W3cRig) waits {
+    let mut names: List[String] = list.new()
+    for (row, name) in[(3u64, "direct"), (7u64, "via"), (11u64, "emitting")] {
+        let entry = http_law_key(rig.head.r.t.exported[row])
+        let mut path = string.from("/")
+        string.push(mut path, name)
+        let mut fields: List[FieldSource] = list.new()
+        list.push(mut fields, FieldSource(field: "body", source: Body))
+        let binding = HttpBinding(op: string.from(name), method: Post, path: take path,
+            entry: clone(entry), fields: take fields, mode: Keyed, ok_status: 200,
+            error_status: 422, body_max: 65536, arg_max: 4, deadline_ms: 1000, steps: DEFAULT_STEPS)
+        result.unwrap(bind_keyed(mut rig.head.r, take binding, KeyedRule(
+            claim: keyed_http_law_claim(), retention_ms: 60000, keys_max: 4,
+            principal_keys_max: 4)))
+        list.push(mut names, string.from(name))
+        let declared = option.unwrap(map.get(rig.head.r.t.keyed, string.as_bytes(name)))
+        let Some(policy) = view declared.policy else {
+            fail("missing keyed policy")
+        }
+        if policy.reply_max != 296 {
+            fail("wrong keyed admission bound")
+        }
+        for count in[280u32, 281u32] {
+            let raw = w3c_arg(count)
+            let claim = store.ClaimKey(op: clone(string.as_bytes(name)), caller: law_caller(1),
+                key: if count == 280 {
+                b"fits"
+            } else {
+                b"exceeds"
+            })
+            let Accepted(_) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
+                store.request_digest(entry, raw), raw, clone(declared.policy))) else {
+                fail("keyed admission")
+            }
+        }
+    }
+    rig.head.recovery = result.unwrap(startup_claims(mut rig.head.db, rig.head.r,
+        operator.defaults()))
+    for _ in 0u64 .. 6u64 {
+        result.unwrap(advance_recovery(mut rig.head))
+        result.unwrap(gate(mut rig.head))
+        let Command(Released(_)) = result.unwrap(channel.try_receive(plain_messages(
+            rig.releases))) else {
+            fail("keyed settlement was not published")
+        }
+    }
+    let codec: std.codec.Codec[Outcome] = std.codec.of()
+    for name in names {
+        let registration = option.unwrap(map.get(rig.head.r.t.keyed, string.as_bytes(name)))
+        let Some(policy) = view registration.policy else {
+            fail("missing keyed policy")
+        }
+        for count in[280u32, 281u32] {
+            let raw = w3c_arg(count)
+            let claim = store.ClaimKey(op: clone(string.as_bytes(name)), caller: law_caller(1),
+                key: if count == 280 {
+                b"fits"
+            } else {
+                b"exceeds"
+            })
+            let Duplicate(answer) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
+                store.request_digest(policy.entry, raw), raw, None)) else {
+                fail("missing keyed reply")
+            }
+            reply_law_outcome(result.unwrap(std.codec.decode(codec, answer)), count == 280)
+        }
+    }
+}
+
+fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) waits {
+    result.unwrap(with_reply_max(mut rig.head.r, 320, reply_law_forms))
+    result.unwrap(prepare_event_writers(mut rig.head.r))
+    rig.head.session = Some(list.new())
+    for i in 5u64 .. 14u64 {
+        wire_know(mut rig.owner, rig.head.r, http_law_key(rig.head.r.t.exported[i]))
+    }
+    reply_law_priced_slots(mut rig)
+    let computation = http_law_key(rig.head.r.t.exported[5])
+    let granting = http_law_key(rig.head.r.t.exported[6])
+    for count in[284u32, 285u32] {
+        reply_law_plain(call(rig.head.r, computation, w3c_arg(count)), count)
+        let job = result.unwrap(start(rig.head.r, tasks, (), law_caller(1), granting, w3c_arg(
+            count)))
+        reply_law_plain(finish(take job), count)
+    }
+    for row in 7u64 .. 14u64 {
+        let wire_slot: u32 = int.narrow(row + 1)
+        for count in[280u32, 281u32] {
+            if row == 7 || row == 11 {
+                let got = w3c_send(mut rig, wire_slot * 1000 + count, 0, wire_slot, w3c_arg(count))
+                let Batch(_, _, recovered, _) = view got else {
+                    fail("missing stream answer")
+                }
+                reply_law_outcome(recovered[0].outcome, count == 280)
+            } else {
+                let got = argument_law_local(mut rig, wire_slot, w3c_arg(count))
+                let Batch(_, _, _, answers) = view got else {
+                    fail("missing local answer")
+                }
+                reply_law_outcome(answers[0].outcome, count == 280)
+            }
+        }
+    }
+    reply_law_keyed(mut rig)
+    let pending = reply_law_pending(mut rig.head.db, tables, result.unwrap(triggers.granted(
+        code.describe(reply_law_granted))), 284u32)
+    let started = store.run(mut rig.head.db, None, (store.copy_env(tables), store.copy_env(
+        pending)), fn(mut tx, env) -> Result[triggers.Started, triggers.Error] {
+        triggers.start(mut tx, env.0, env.1, b"reply-law")
+    })
+    let Body(active) = result.unwrap(trigger_commit(take started)).value else {
+        fail("missing fenced attempt")
+    }
+    // Each transaction registration with an attempt adapter runs under a live attempt fence.
+    for row in[3u64, 4u64, 7u64, 8u64, 11u64, 12u64, 14u64] {
+        let key: Bytes = clone(rig.head.r.t.rows[row].key)
+        for ok in[true, false] {
+            let count = if row == 14 {
+                if ok {
+                    284u32
+                } else {
+                    285u32
+                }
+            } else {
+                if ok {
+                    280u32
+                } else {
+                    281u32
+                }
+            }
+            let got = result.unwrap(result.unwrap(trigger_effect(mut rig.head, tables, law_caller(
+                1), active, key, w3c_arg(count))))
+            if row == 14 {
+                reply_law_plain(got, count)
+            } else {
+                reply_law_outcome(got, ok)
+            }
+            if ok {
+                let Command(Released(_)) = result.unwrap(channel.try_receive(plain_messages(
+                    rig.releases))) else {
+                    fail("missing fenced commit release")
+                }
+            }
+        }
+    }
+    for row in[3u64, 4u64, 7u64, 8u64, 11u64, 12u64] {
+        let key = http_law_key(rig.head.r.t.exported[row])
+        for count in[280u32, 281u32] {
+            let p = reply_law_pending(mut rig.head.db, tables, result.unwrap(triggers.transact(
+                code.describe(reply_law_write))), ReplyLawInput(body: count))
+            let got = match registered_adapter(rig.head.r, key) {
+                Some(Transact(_, _, _, go)) => (go.trigger)(mut rig.head.db, rig.head.h, law_caller(
+                    1), tables, p),
+                Some(Emitting(_, _, go)) => {
+                    let ran = result.unwrap((go.trigger)(mut rig.head.db, writer_directory(go),
+                        rig.head.h, law_caller(1), tables, p))
+                    let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
+                    Ok(unpack_event_local(take ran, store.snapshot(rig.head.db), mut emitted))
+                },
+                _ => fail("missing scheduled transaction"),
+            }
+            if count == 280 {
+                if let Ok(Committed(_)) = got {} else {
+                    fail("fitting trigger reply refused")
+                }
+                let terminal = option.unwrap(result.unwrap(triggers.outcome(result.unwrap(
+                    store.reader(rig.head.db, 0)), store.snapshot(rig.head.db), tables,
+                    triggers.pending_id(p))))
+                let Returned(body) = view terminal else {
+                    fail("trigger failed")
+                }
+                reply_law_outcome(Returned(clone(body)), true)
+            } else if let Ok(Aborted(store.Undone(value: Retry, ..))) = got {
+                let read = result.unwrap(store.reader(rig.head.db, 0))
+                let snap = store.snapshot(rig.head.db)
+                if let None = result.unwrap(triggers.pending_at(read, snap, tables,
+                    triggers.pending_id(p))) {
+                    fail("oversized trigger reply settled pending work")
+                }
+                if result.unwrap(store.get(read, snap, rig.head.h.data, 0)) != Some(280u32) {
+                    fail("oversized trigger reply committed data")
+                }
+            } else {
+                fail("oversized trigger reply did not retry")
+            }
+        }
+    }
+}
+
+fn reply_law_lower(mut reg: Registry[(), (store.Table[u64, u32], triggers.Tables)]) -> Result[(),
+    RegisterError] {
+    use_trigger_tables(mut reg, fn(h: (store.Table[u64, u32], triggers.Tables)) -> triggers.Tables {
+        clone(h.1)
+    })
+    with_reply_max(mut reg, 300, scoped fn(mut lower: Registry[(), (store.Table[u64, u32],
+        triggers.Tables)]) -> Result[(), RegisterError] {
+        transact_via_recovered(mut lower, code.describe(reply_law_write), (), fn(mut tx: store.Tx,
+            h: (store.Table[u64, u32], triggers.Tables), caller: Caller, take input: ReplyLawInput,
+            unused: ()) -> Result[Bytes, u32] {
+            reply_law_write(mut tx, W3cHandles(data: clone(h.0)), caller, take input)
+        }, 65536, DEFAULT_STEPS)
+    })
+}
+
+fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits {
+    let key = http_law_key(rig.head.r.t.exported[3])
+    let Error(ReplyBoundOwed(stream_debt)) = head_prepare(mut rig.head.db, Install(fate.none()),
+        false, code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
+        tasks) else {
+        fail("install ignored an outstanding stream reply")
+    }
+    if stream_debt.entry != key || stream_debt.proposed != 300 || stream_debt.owed != 320 ||
+        stream_debt.clears_at != Some(rig.t + 100) {
+        fail("wrong stream obligation")
+    }
+    let mut policy = recovery_law_policy()
+    policy.entry = clone(key)
+    policy.retention_ms = 200
+    policy.reply_max = 310 - DONE_POSITION_BYTES
+    let claim = argument_claim_key(1)
+    let Accepted(take complete) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
+        store.request_digest(key, b"arg"), b"arg", Some(take policy))) else {
+        fail("claim admission")
+    }
+    let small = result.unwrap(encode_runner_reply(Returned(b"small")))
+    let _ = result.unwrap(store.conclude_claim(mut rig.head.db, take complete, small))
+    let version = store.main_commit_version(rig.head.db)
+    // The streams age first. Even a short keyed reply still carries its admission declaration.
+    for age in[0u64, 100u64, 199u64] {
+        clock.set_wall(mut wall, rig.t + age)
+        let Error(ReplyBoundOwed(debt)) = head_prepare(mut rig.head.db, Install(fate.none()), false,
+            code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
+            tasks) else {
+            fail("install lowered the bound of an owed reply")
+        }
+        let expected = if age < 100 {
+            320u64
+        } else {
+            310u64
+        }
+        if debt.entry != key || debt.proposed != 300 || debt.owed != expected || debt.clears_at !=
+            Some(rig.t + 200) || store.main_commit_version(rig.head.db) != version {
+            fail("wrong retained bound, expiry or activation")
+        }
+    }
+    clock.set_wall(mut wall, rig.t + 200)
+    let (take installed, _, _) = result.unwrap(head_prepare(mut rig.head.db, Install(fate.none()),
+        false, code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
+        tasks))
+    if entry_reply_max(installed, key) != 300 {
+        fail("lowered declaration missing")
+    }
+    clock.set_wall(mut wall, rig.t)
+    let stream = store.StreamKey(caller: law_caller(1), id: w3c_stream(rig, 280))
+    if let Ok(HistoryUnavailable) = store.admit(mut rig.head.db, stream, 0, store.request_digest(
+        key, w3c_arg(280))) {} else {
+        fail("install revived expired stream reply")
+    }
+    if let Ok(MissingClaim) = admit_runner_claim(mut rig.head.db, claim, store.request_digest(key,
+        b"arg"), b"arg", None) {} else {
+        fail("install revived expired keyed reply")
+    }
+}
+
+fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+    let (dir, server) = fate_crash_mount(tasks, clock, std.sim.fs.new(), std.sim.world.plan(3876))
+    let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
+    options.settings.resident_limit = Some(100663296)
+    let (store_clock, take wall_control) = provide.clock(0, 10000)
+    let mut wall = take wall_control
+    options.settings.stream_retention_ms = Some(100)
+    let mut db = result.unwrap(store.open(tasks, dir, store_clock, random, options))
+    let (data, _) = result.unwrap(store.bind_declaration(mut db, Migrate, argument_schema))
+    let mut rig = w3c_rig_with_data(take db, take data, tasks, clock, random)
+    reply_law_install(mut rig)
+    reply_law_calls(mut rig, 0, false)
+    let birth = rig.t
+    drop(take rig)
+    let (take image, _) = fate_crash_unmount(take dir, take server)
+    let mut cut = take image
+    let mut plan = std.sim.world.plan(3877)
+    std.sim.fs.crash(mut cut, mut plan)
+    let (reopened, next_server) = fate_crash_mount(tasks, clock, take cut, std.sim.world.plan(3878))
+    options.settings.create = Some(false)
+    let mut next = result.unwrap(store.open(tasks, reopened, store_clock, random, options))
+    let (opened_data, _) = result.unwrap(store.bind_declaration(mut next, Open, argument_schema))
+    let mut after = w3c_rig_with_data(take next, take opened_data, tasks, clock, random)
+    reply_law_install(mut after)
+    after.t = birth
+    reply_law_calls(mut after, 0, true)
+    reply_law_calls(mut after, 2, false)
+    reply_law_redeploy(mut after, tasks, mut wall)
+    w3c_close(take after)
+    let _ = fate_crash_unmount(take reopened, take next_server)
+    let mut matrix_db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        201326592, store.default_settings())))
+    let (matrix_data, matrix_tables) = result.unwrap(store.bind_declaration(mut matrix_db, Migrate,
+        argument_schema))
+    let mut matrix_rig = w3c_rig_with_data(take matrix_db, take matrix_data, tasks, clock, random)
+    reply_law_install(mut matrix_rig)
+    reply_law_matrix(mut matrix_rig, matrix_tables, tasks)
+    w3c_close(take matrix_rig)
+    true
+}
+
+@test
+fn call_reply_bounds(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
+    if law_call_reply_bounds(tasks, clock, random) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

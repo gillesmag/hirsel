@@ -308,7 +308,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     let persistent = persistent_backing(backing)
     let current_key = relay_key_max(activation.t, list.len(activation.slots))
     let with_claims = map.len(activation.t.keyed) != 0
-    let relay_grant = http_relay_grant(options, persistent, relay, current_key, with_claims)?
+    let relay_grant = http_relay_grant(options, persistent, relay, current_key, template_reply_max(
+        activation.t), with_claims)?
     let (upgrade_bound, raw_stream) = std.router.handover_bounds(raw)
     let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
         return Error(Server(Transport(Configuration)))
@@ -463,7 +464,7 @@ fn serve_http_head[G: send, H: shareable + inert + send](take head: Head[G, H],
 }
 
 fn http_relay_grant(options: store.Opening, persistent: bool, relay: RelayConfig, current_key: u64,
-    with_claims: bool) -> Result[u64, HttpPlaceError] {
+    reply_max: u64, with_claims: bool) -> Result[u64, HttpPlaceError] {
     // The previous Describe occupies one value in the activation table. Its encoded
     // Exported record includes the identity, both fingerprints and the recovery tag.
     let old_key = if persistent {
@@ -475,7 +476,11 @@ fn http_relay_grant(options: store.Opening, persistent: bool, relay: RelayConfig
         0u64
     }
     let Some((_, _, relay_grant)) = sized_relay(relay, order.max(current_key, old_key),
-        with_claims) else {
+        if persistent {
+        REPLY_CEILING
+    } else {
+        reply_max
+    }, with_claims) else {
         return Error(RelayFailure(Overloaded))
     }
     Ok(relay_grant)
@@ -485,14 +490,17 @@ fn reserve_open_relay[G: send, H: shareable + inert + send](activation: Registry
     prior: Option[Describe], relay: RelayConfig, grant: u64, head: Sender[HeadInput],
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(u64, Relay,
     Task[()]), HttpPlaceError] waits {
+    let mut reply_max = template_reply_max(activation.t)
     let mut exact_key = relay_key_max(activation.t, list.len(activation.slots))
     if let Some(previous) = prior {
         for entry in previous.exported {
             // A previous key also present in the current registry already contributes to exact_key.
+            reply_max = order.max(reply_max, entry.described.reply_max)
             exact_key = order.max(exact_key, entry_key_bytes(entry.described.identity))
         }
     }
-    let Some(sizing) = sized_relay(relay, exact_key, map.len(activation.t.keyed) != 0) else {
+    let Some(sizing) = sized_relay(relay, exact_key, reply_max, map.len(activation.t.keyed) !=
+        0) else {
         return Error(RelayBudget(Capacity(requested: 0xffffffffffffffffu64, available: grant)))
     }
     if sizing.2 > grant {
@@ -540,9 +548,9 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
         take managed, policy, managed_bound) ?=> Route
     if list.len(plans.gone) != 0u64 {
         edit_template(mut reg, scoped fn(mut t: Template[G]) {
-            for key in plans.gone {
+            for (key, maximum) in plans.gone {
                 let copied = std.http.copy_bytes(key)
-                map.insert(mut t.gone, take copied, ())
+                map.insert(mut t.gone, take copied, maximum)
             }
         })
     }

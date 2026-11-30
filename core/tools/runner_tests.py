@@ -943,7 +943,7 @@ def session_laws(args, root, work, engines, row):
             row(engine='evaluator', law=name, passed=holds, result=report)
 
 
-ARGUMENT_LAWS = ('call_argument_bounds', 'call_argument_crash_recovery')
+ARGUMENT_LAWS = ('call_argument_bounds', 'call_argument_crash_recovery', 'call_reply_bounds')
 SETTLEMENT_LAWS = ('after_publication',)
 # L28's owner half: a dropped unit's Outcome rows ride in a Reset that never closes 1008,
 # and an owner removal reaches the publisher only while the writer holds no content unit.

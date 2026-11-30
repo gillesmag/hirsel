@@ -1,6 +1,6 @@
-fn limited_reply(take b: Bytes) -> Outcome {
-    if list.len(b) > MAX_RETURNED_BYTES {
-        Failed(OutOfBytes(Room(requested: list.len(b), available: MAX_RETURNED_BYTES)))
+fn limited_reply(take b: Bytes, reply_max: u64) -> Outcome {
+    if list.len(b) > returned_room(reply_max) {
+        Failed(OutOfBytes(Room(requested: list.len(b), available: returned_room(reply_max))))
     } else {
         Returned(take b)
     }
@@ -229,6 +229,7 @@ pub opaque type WireSession[G: send]: send {
     me: Option[Sender[WireEvent]],
     publisher: Option[PublisherPost],
     handshake: Handshake,
+    session_reply_max: u64,
     launches: List[GrantedLaunch[G]],
     pending: List[BatchCall],
     held: Map[Bytes, WireHeld],
@@ -340,12 +341,13 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
     let context: WireSession[G] = WireSession(room_link: None, anonymous: take anonymous,
         wire: take session_wire, grants: take grants, head: take head, clock: clock, tasks: tasks,
         config: clone(config), target: take target, n_place: 0u64, me: None, publisher: None,
-        handshake: AwaitHello, launches: list.new(), pending: list.new(), held: map.new(),
-        local_inflight: map.new(), refusals: 0u64, last: 0u64, generation: 0u64, joined: None,
-        joining: None, join_lease: None, marked: false, mark: None, subscription: None,
-        subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(), pub_subs: list.new(),
-        reset_seen: false, holding: false, leaving: list.new(), deferred_subs: list.new(),
-        next_sub: 0u64, progress: None, taken: None, completes: 0u64, told_taken: 0u64)
+        handshake: AwaitHello, session_reply_max: DEFAULT_REPLY_MAX, launches: list.new(),
+        pending: list.new(), held: map.new(), local_inflight: map.new(), refusals: 0u64, last: 0u64,
+        generation: 0u64, joined: None, joining: None, join_lease: None, marked: false, mark: None,
+        subscription: None, subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(),
+        pub_subs: list.new(), reset_seen: false, holding: false, leaving: list.new(),
+        deferred_subs: list.new(), next_sub: 0u64, progress: None, taken: None, completes: 0u64,
+        told_taken: 0u64)
     Service(context: take context, step: wire_step, ready: wire_can_read, finish: wire_finish,
         check: wire_check_live, retirement: Some(take retirement),
         flush_subscriptions: wire_flush_subscriptions)
@@ -421,11 +423,11 @@ fn wire_begin_hello[G: send](s: WireSession[G], mut work: WireWork, take credent
 
 pub type CallRun: send = Computed(Outcome) | Launched | Durable | Uncallable
 
-pub type ServicePlan: send = NoAction | PlanRefusal(StreamId, u64, Refusal) | PlannedCall(Send,
-    StreamId, Bytes, CallRun) | PlannedCalls(Deque[ServicePlan], bool) | PlannedLocal(u64, Caller,
-    Bytes, Bytes, u64) | LocalRefusal(u64, Outcome) | PlannedUpdate(List[WireOutput], List[u64])
-    | PlannedSubscribe(u32, SubscriptionInput) | PlannedRoomSubscribe(u32, RoomRequest,
-    SubscriptionInput) | SubscriptionRefusal(u32, Outcome) | ResumeReset
+pub type ServicePlan: send = ReplySlots(List[u64]) | PlanRefusal(StreamId, u64, Refusal)
+    | PlannedCall(Send, StreamId, Bytes, CallRun) | PlannedCalls(Deque[ServicePlan], bool)
+    | PlannedLocal(u64, Caller, Bytes, Bytes, u64) | LocalRefusal(u64, Outcome) | PlannedUpdate(
+    List[WireOutput], List[u64]) | PlannedSubscribe(u32, SubscriptionInput) | PlannedRoomSubscribe(
+    u32, RoomRequest, SubscriptionInput) | SubscriptionRefusal(u32, Outcome) | ResumeReset
 
 fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
     take pending: WirePending) -> Result[ServicePlan, u16] {
@@ -451,7 +453,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
         deadline_ms: deadline_ms)
     match prepare(r, context, take want) {
         Ok(take sent) => {
-            let backing: Bytes = list.with_capacity(DONE_MAX)
+            let backing: Bytes = list.with_capacity(entry_reply_max(r, sent.key))
             let run = match registered_adapter(r, sent.key) {
                 Some(Compute(_)) => Computed(call(r, sent.key, sent.arg)),
                 Some(Granted(launch)) => match s.grants {
@@ -483,7 +485,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
 fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan: ServicePlan) ->
     Result[(), u16] {
     let (take sent, stream, take reply, take run) = match take plan {
-        NoAction => return Ok(()),
+        ReplySlots(_) => return Ok(()),
         PlanRefusal(stream, p, take why) => return wire_refused(mut s, mut work, stream, p,
             take why),
         PlannedCalls(take plans, _) => {
@@ -738,8 +740,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](mut s: WireSessio
     H], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
     match take allocation {
         AcceptHello(take caller) => {
-            wire_accept_hello(mut s, r, take caller)?;
-            Ok(NoAction)
+            Ok(ReplySlots(wire_accept_hello(mut s, r, take caller)?))
         },
         PlanCall => {
             let queued = replace(mut s.pending, list.new())
@@ -786,7 +787,7 @@ fn wire_known_entry[G: send, H: shareable + inert + send](r: Registry[G, H], tak
 }
 
 fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
-    take caller: Caller) -> Result[(), u16] {
+    take caller: Caller) -> Result[List[u64], u16] {
     let prior = replace(mut s.handshake, AwaitHello)
     let wanted = match take prior {
         Binding(take wanted) => take wanted,
@@ -796,11 +797,18 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G]
         },
     }
     let mut entries: List[(Bytes, Known)] = list.new()
+    let mut reply_bounds: List[u64] = list.with_capacity(list.len(wanted))
     for take want in take wanted {
-        list.push(mut entries, wire_known_entry(r, wire_key(want)))
+        let key = wire_key(want)
+        list.push(mut reply_bounds, entry_reply_max(r, key))
+        list.push(mut entries, wire_known_entry(r, take key))
+    }
+    s.session_reply_max = reply_slots_max(reply_bounds)
+    if done_frame_reserve(s.session_reply_max) + BATCH_HEADER_BYTES > s.config.socket.max_frame {
+        return Error(1009u16)
     }
     s.handshake = Placing(caller: take caller, entries: take entries, next: 0u64)
-    Ok(())
+    Ok(take reply_bounds)
 }
 
 // The publisher's answer to this session's Join. Id 0 (it could not reserve the session's fence

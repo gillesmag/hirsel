@@ -299,6 +299,7 @@ pub struct Exported {
     pub args: Vec<u8>,
     pub result: Vec<u8>,
     pub recovery: Option<Recovery>,
+    pub reply_max: u64,
     pub args_fp: u64,
     pub result_fp: u64,
     pub revision: Vec<u8>,

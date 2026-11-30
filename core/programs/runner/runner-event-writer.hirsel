@@ -27,6 +27,7 @@ type EventEntry[H, F, A, R, E]: send {
     reply: std.codec.Codec[R],
     error: std.codec.Codec[E],
     limits: EventLimits,
+    reply_max: u64,
 }
 
 type EventInvocation[H, F, A, R, E] {
@@ -51,14 +52,16 @@ fn invoke_events[H: shareable + inert + send, F, A, R, E](mut raw: store.Tx, inp
             Ok(take success) => Ok(take success),
             Error(take problem) => {
                 let domain: Result[R, E] = Error(take problem)
-                Error(ran_result(domain, input.entry.reply, input.entry.error))
+                Error(ran_result(domain, input.entry.reply, input.entry.error,
+                    input.entry.reply_max))
             },
         }
     })
     match take result {
         Ok((take value, take tail)) => {
             let reply: Result[R, E] = Ok(take value)
-            (ran_result(reply, input.entry.reply, input.entry.error), take tail)
+            (ran_result(reply, input.entry.reply, input.entry.error, input.entry.reply_max),
+                take tail)
         },
         Error(Domain(take ran)) => (take ran, None),
         Error(EmissionFault(Budget(problem))) => (Exhausted(problem), None),
@@ -125,7 +128,7 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     if !event_limits_valid(limits, n) || s == 0u64 {
         return Error(Bounds)
     }
-    check_call_reserve(n, s)?
+    check_call_reserve(n, s, r.reply_max)?
     let args: std.codec.Codec[A] = std.codec.of()
     let replies: std.codec.Codec[Result[R, E]] = std.codec.of()
     let (take key, take description) = entry_described(r, code.identity(definition), scoped fn() ->
@@ -134,7 +137,7 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
             replies) ?=> |_| Bounds)
     })?
     let entry = EventEntry(definition: definition, run: run, args: args, reply: std.codec.of(),
-        error: std.codec.of(), limits: limits)
+        error: std.codec.of(), limits: limits, reply_max: r.reply_max)
     let resume_entry = store.copy_env(entry)
     let local_entry = store.copy_env(entry)
     let scheduled_entry = store.copy_env(entry)

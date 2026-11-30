@@ -284,9 +284,10 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
         if expected <= current {
             fail("the predecessor must own the longer key")
         }
-        let (_, _, exact) = option.unwrap(sized_relay(cfg, expected, false))
-        let grant = result.unwrap(http_relay_grant(options, true, cfg, current, false))
-        let (_, _, upper) = option.unwrap(sized_relay(cfg, store.VALUE_LIMIT, false))
+        let (_, _, exact) = option.unwrap(sized_relay(cfg, expected, DEFAULT_REPLY_MAX, false))
+        let grant = result.unwrap(http_relay_grant(options, true, cfg, current, DEFAULT_REPLY_MAX,
+            false))
+        let (_, _, upper) = option.unwrap(sized_relay(cfg, store.VALUE_LIMIT, REPLY_CEILING, false))
         if grant != upper || exact > grant {
             fail("the pre-open grant must fund any admitted predecessor")
         }

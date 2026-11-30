@@ -74,6 +74,7 @@ fn host_refusal(why: store.DeployError) -> String {
         AttemptBusy => "Busy",
         ImportMalformed => "ImportMalformed",
         Unsettled => "Unsettled",
+        ReplyBoundOwed(debt) => owed_reply_text(debt),
         IdBound => "IdBound",
         Drift => "Drift",
         Expired => "Expired",

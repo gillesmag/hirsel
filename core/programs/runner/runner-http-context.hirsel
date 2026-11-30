@@ -191,7 +191,8 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
             return run(want.arg)
         }
         let CallWant(key: take key, stream, p, arg: take arg, ..) = take want
-        let sent = prepare_send(context, take key, stream, p, take arg, validated)
+        let maximum = entry_reply_max(state.registered, key)
+        let sent = prepare_send(context, maximum, take key, stream, p, take arg, validated)
         match http_relay_send(state, take sent, deadline, work) {
             Answered(take answer) => {
                 let codec: std.codec.Codec[Outcome] = std.codec.of()

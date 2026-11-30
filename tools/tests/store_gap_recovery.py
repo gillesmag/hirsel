@@ -8,7 +8,7 @@ from store_archive_server import ArchiveServer, KEYS
 
 
 def check_archive_gap(hirsel, release, root, fixture):
-    parent = "d1dd5770f54de7934abcad52da5971ee"
+    parent = "b89dd58f757f1992bc88ef4431cb1e7e"
     child = root / "healed-child"
     descriptor = root / "healed.json"
     env = dict(os.environ, XDG_STATE_HOME=str(root / "operations"), TMPDIR=str(root),

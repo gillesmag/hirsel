@@ -93,7 +93,7 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
     let tag = result.unwrap(std.codec.take_u32(raw, mut at))
     if tag == 0u32 {
         let payload = result.unwrap(std.codec.take_bytes_view(raw, mut at))
-        if list.len(payload) > MAX_RETURNED_BYTES {
+        if list.len(payload) > returned_room(s.session_reply_max) {
             return Error(1009u16)
         }
     }
@@ -108,6 +108,9 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
                 take owing
             list.push(mut completed, generation)
             let mut reply = take backing
+            if list.len(raw) + DONE_POSITION_BYTES > list.capacity(reply) {
+                return Error(1009u16)
+            }
             list.append(mut reply, raw)
             let mark: WireMarkKind = if tag <= 1u32 {
                 WriteUnit(clone(key))
@@ -176,4 +179,12 @@ fn call_answer_with_expiry(take waiter: CallWaiter, stream: Bytes, p: u64,
             DeliveryRow(stream: clone(stream), p: p, outcome: take outcome, credit: take credit)),
         RelayReply(take recipient) => RelayAnswer(take recipient, take outcome, replayed, expires),
     }
+}
+
+// The stream's reply at p is the Outcome's codec bytes (STORE-SPEC §1.8 reply).
+fn encode_runner_reply(o: Outcome) -> Result[Bytes, store.Error] {
+    let co: std.codec.Codec[Outcome] = std.codec.of()
+    let mut b: Bytes = list.with_capacity(wire_done_size(o) - DONE_POSITION_BYTES)
+    std.codec.encode(co, o, mut b) ?=> |_| Limit(Value)
+    Ok(take b)
 }

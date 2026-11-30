@@ -49,7 +49,7 @@ const DESCRIBE_MAGIC: u32 = 0xffffffffu32
 
 const DESCRIBE_VERSION_FIELD: u64 = 29u64
 
-const DESCRIBE_HOOKS_VERSION: u32 = 2u32
+const DESCRIBE_HOOKS_VERSION: u32 = 4u32
 
 pub fn describe_layout() -> (u32, u32) {
     (DESCRIBE_MAGIC, int.narrow(launch_word(DESCRIBE_VERSION_FIELD, 0u64)))

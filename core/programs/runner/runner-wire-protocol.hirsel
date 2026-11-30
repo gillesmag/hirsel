@@ -44,7 +44,8 @@ const WIRE_FRAME_MAX: u64 = 262144u64
 
 const BATCH_HEADER_BYTES: u64 = 24u64
 
-pub const WIRE_FRAME_FLOOR: u64 = DONE_FRAME_RESERVE + BATCH_HEADER_BYTES
+pub const WIRE_FRAME_FLOOR: u64 = WIRE_OWNER_INBOX * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES) +
+    BATCH_HEADER_BYTES
 
 fn socket_frame_at_least(floor: u64) -> u64 {
     1u64 << int.widen(64u32 - int.leading_zeros(floor - 1u64))

@@ -134,6 +134,7 @@ fn opened_text(e: runner.OpenError) -> String {
         KeyedOpDropped(_) => "calls: place_head: live keyed operation was dropped",
         KeyedOpQuotaChanged(..) => "calls: place_head: keyed quota changed",
         KeyedOpChanged(..) => "calls: place_head: keyed operation changed",
+        ReplyBoundOwed(_) => "calls: place_head: reply bound below retained maximum",
         KeyedNoGrant(_) => "calls: place_head: keyed operation needs a claim mint",
         BindNoGrant => "calls: place_head: a wire needs a bind mint",
         TriggerNoGrant(_) => "calls: place_head: granted trigger entry needs an attempt mint",

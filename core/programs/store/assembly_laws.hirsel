@@ -321,9 +321,9 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         Bytes] {
         settle_fault_at(mut tx, call_env)
     })
-    // AP1a's reply carries a position and digest (40 B) plus 8 reply bytes.
+    // AP1a's reply carries a position and digest and contract (52 B) plus 8 reply bytes.
     // AP15 also charges the Caller row and the Place control row.
-    let reply_charge = capture.stored_row_charge(26, 40 + 8) + capture.stored_row_charge(10, 9) +
+    let reply_charge = capture.stored_row_charge(26, 52 + 8) + capture.stored_row_charge(10, 9) +
         capture.stored_row_charge(0, 17)
     let stopped = match take tried {
         Ok(Failed(take pending_run, Raised(2u32))) if !room_refusal => take pending_run,

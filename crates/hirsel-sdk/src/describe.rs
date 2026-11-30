@@ -94,6 +94,7 @@ impl Describe {
                 args,
                 result,
                 recovery,
+                reply_max: r.word()?,
                 args_fp: r.word()?,
                 result_fp: r.word()?,
                 revision: r.bytes()?,

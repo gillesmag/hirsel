@@ -156,13 +156,20 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
     Ok(())
 }
 
-pub fn reply_row(stream: Bytes, p: u64, digest: Inline[u8, 32], output: Bytes) -> Result[(Bytes,
-    Bytes), types.Failure] {
-    let mut value: Bytes = list.with_capacity(format.STREAM_REPLY_HEADER + list.len(output))
+pub fn reply_row(stream: Bytes, p: u64, digest: Inline[u8, 32], entry_key: Bytes, reply_max: u64,
+    output: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+    if list.len(output) > reply_max || list.len(entry_key) > 0xffffffffu64 {
+        return Error(Limit(Value))
+    }
+    let mut value: Bytes = list.with_capacity(format.STREAM_REPLY_HEADER + list.len(entry_key) +
+        list.len(output))
     types.capacity(format.le(mut value, p, 8))?
     for byte in digest {
         list.push(mut value, byte)
     }
+    list.put_word_le(mut value, reply_max)
+    std.codec.put_u32(int.truncate(list.len(entry_key)), mut value)
+    list.append(mut value, entry_key)
     list.append(mut value, output)
     Ok((types.copied(stream)?, take value))
 }
@@ -193,7 +200,7 @@ pub type StreamState {
 }
 
 pub fn stream_state(raw: Bytes) -> Result[StreamState, types.Failure] {
-    if list.len(raw) < format.STREAM_REPLY_HEADER {
+    if !format.valid_stream_reply(raw) {
         return Error(pages.malformed(0))
     }
     let mut b: Inline[u8, 32] =[0u8; 32]
@@ -222,7 +229,8 @@ pub type StreamSweepEdit {
 
 pub fn stored_reply(raw: Bytes) -> Result[Bytes, types.Failure] {
     let _ = stream_state(raw)?
-    types.copied(list.slice(raw, format.STREAM_REPLY_HEADER, list.len(raw)))
+    types.copied(list.slice(raw, format.STREAM_REPLY_HEADER + format.read_le(raw, 48, 4), list.len(
+        raw)))
 }
 
 pub fn caller_streams(tree: pages.PageTree, caller_prefix: Bytes) -> Result[CallerStreams,
@@ -254,6 +262,10 @@ fn decode_caller_streams(raw: Bytes) -> Result[CallerStreams, types.Failure] {
 
 pub fn write_stream_control[Event: inert + shareable + send](mut tx: TxState[Event],
     control: StreamControl) -> Result[(), types.Failure] {
+    stream_write(mut tx, list.new(), encode_stream_control(control), 0u64)
+}
+
+pub fn encode_stream_control(control: StreamControl) -> Bytes {
     let mut raw: Bytes = list.with_capacity(25u64)
     std.codec.put_u64(control.max, mut raw)
     std.codec.put_u64(control.count, mut raw)
@@ -264,7 +276,7 @@ pub fn write_stream_control[Event: inert + shareable + send](mut tx: TxState[Eve
             std.codec.put_u64(t, mut raw)
         },
     }
-    stream_write(mut tx, list.new(), take raw, 0u64)
+    take raw
 }
 
 pub fn write_caller_streams[Event: inert + shareable + send](mut tx: TxState[Event],

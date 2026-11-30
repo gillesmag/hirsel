@@ -195,6 +195,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         Ok(take reg) => take reg,
         Error(take error) => return Error(Open(Place(take error))),
     }
+    let _ = allowed_reply_expiry(prepare_open_result(store.assess_export_replies(source,
+        reply_declarations(registered.t.exported)))?) ?=> |take problem| Open(take problem)
     let first = store.first_exported_session(source, (std.codec.key_of() : std.codec.Key[
         SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))
     check_session_contract(registered, take first) ?=> |problem| Open(Store(problem))
@@ -360,4 +362,25 @@ fn write_trigger_scan(d: Dir, raw: Bytes) -> Result[(), PrepareError] waits {
     host.sync(mut file) ?=> |e| Deploy(Scratch(Io(e)))
     host.close(take file) ?=> |e| Deploy(Scratch(Io(e)))
     Ok(())
+}
+
+fn target_release(db: store.Db, target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Result[(
+    ReleaseRecord, store.ReplyExpiry), store.DeployError] {
+    let description = decode_description(target.describe) ?=> Store
+    let binding = identity_digest(description) ?=> |_| ImportMalformed
+    let release = described_release(description) ?=> |_| ImportMalformed
+    if release != target.release {
+        return Error(ImportMalformed)
+    }
+    let mut witness: Bytes = list.with_capacity(32u64)
+    for byte in prepared {
+        list.push(mut witness, byte)
+    }
+    let expiry = match store.assess_replies(db, reply_declarations(
+        description.exported)) ?=> Store {
+        Owed(debt) => return Error(ReplyBoundOwed(declared_debt(debt))),
+        Allowed(take proven) => take proven,
+    }
+    Ok((ReleaseRecord(release: take release, digest: clone(description.digest),
+        binding: take binding, n_place: description.n_place, prepared: take witness), take expiry))
 }

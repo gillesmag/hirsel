@@ -305,6 +305,7 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, ", stored keys_max ")
             string.push_u64(mut line, saved)
         },
+        Open(ReplyBoundOwed(debt)) => string.push(mut line, owed_reply_text(debt)),
         Open(KeyedOpChanged(name, field)) => keyed_open_report(mut line, name, field),
         Open(KeyedNoGrant(name)) => keyed_open_report(mut line, name, "needs a claim mint"),
         Open(BindNoGrant) => string.push(mut line, "the place has a wire and no bind mint"),

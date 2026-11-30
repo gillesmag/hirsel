@@ -252,8 +252,9 @@ fn http_law_key_projection(c: Clock) waits {
         key_json: result.unwrap(std.codec.schema(first_codec)), value: b"\x03\x00\x00\x00\x00\x00"))
     let mut exports: List[Exported] = list.with_capacity(1u64)
     list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
-        args: list.new(), result: list.new(), recovery: None), args_fp: 0u64, result_fp: 0u64,
-        revision: list.new(), slots: take declared, value: list.new()))
+        args: list.new(), result: list.new(), recovery: None, reply_max: DEFAULT_REPLY_MAX),
+        args_fp: 0u64, result_fp: 0u64, revision: list.new(), slots: take declared,
+        value: list.new()))
     let mut description = Describe(layout: describe_layout(), digest: list.new(), target: "",
         n_place: 65536u64, revision: b"11111111111111111111111111111111", exported: take exports,
         tables: list.new(), bindings: list.new(), hooks: list.new())

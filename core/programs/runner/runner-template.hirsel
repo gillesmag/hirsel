@@ -30,7 +30,7 @@ type Template[G: send]: shareable + send {
     by_key: Map[Bytes, u64],
     bindings: List[HttpDescribe],
     keyed: Map[Bytes, KeyedRegistration[G]],
-    gone: Map[Bytes, ()],
+    gone: Map[Bytes, u64],
 }
 
 type RegisteredSlot[G: send, H: shareable + inert + send]: send {
@@ -43,6 +43,7 @@ type RegisteredSlot[G: send, H: shareable + inert + send]: send {
 type SlotRow: shareable + send {
     key: Bytes,
     mark: Bytes,
+    reply_max: u64,
 }
 
 // A Registry is a shared Template and the adapters one task calls. Adapters are owning
@@ -55,6 +56,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     replay: bool,
     at: u64,
     seen: u64,
+    reply_max: u64,
     slots: List[RegisteredSlot[G, H]],
     event_width: u64,
     event_bytes: u64,
@@ -245,16 +247,17 @@ fn bound_release(take t: BoundTable) {
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
-    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(),
-        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, schedule_tables: None,
-        trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
+    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
+        reply_max: DEFAULT_REPLY_MAX, slots: list.new(), event_width: 0u64, event_bytes: 0u64,
+        trigger_tables: None, schedule_tables: None, trigger_retry_ms: 1000, takeover: None,
+        lifecycle: None, binds: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
-    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(),
-        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, schedule_tables: None,
-        trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
+    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
+        slots: list.new(), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
+        schedule_tables: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None, binds: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -262,6 +265,46 @@ fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Regis
 fn edit_template[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: scoped fn(
     mut Template[G])) {
     arc.update(mut r.t, f)
+}
+
+/// Declare the Done-row bound for the registrations in `register`. Outside this scope
+/// entries use the enclosing declaration (8 KiB at the root).
+pub fn with_reply_max[G: send, H: shareable + inert + send](mut r: Registry[G, H], maximum: u64,
+    register: scoped fn(mut Registry[G, H]) -> Result[(), RegisterError]) -> Result[(),
+    RegisterError] {
+    if maximum < MIN_REPLY_MAX || maximum > REPLY_CEILING {
+        return Error(Bounds)
+    }
+    let saved = replace(mut r.reply_max, maximum)
+    let result = register(mut r)
+    r.reply_max = saved
+    take result
+}
+
+fn template_reply_max[G: send](t: Template[G]) -> u64 {
+    let mut maximum = REFUSAL_ROW_BYTES
+    for row in t.rows {
+        maximum = order.max(maximum, row.reply_max)
+    }
+    for (_, cap) in t.gone {
+        maximum = order.max(maximum, cap)
+    }
+    for (_, binding) in t.keyed {
+        if none(binding.policy) {
+            return REPLY_CEILING
+        }
+    }
+    maximum
+}
+
+fn entry_reply_max[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> u64 {
+    if let Some(i) = registered_ordinal(r, key) {
+        return r.t.rows[i].reply_max
+    }
+    match map.get(r.t.gone, key) {
+        Some(maximum) => maximum,
+        None => REFUSAL_ROW_BYTES,
+    }
 }
 
 // The entries exported before the next one: the Template's count while building, the
@@ -295,7 +338,7 @@ fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: B
         return Error(Diverged(r.at))
     }
     let row = r.t.rows[r.at]
-    if row.mark != mark {
+    if row.mark != mark || row.reply_max != r.reply_max {
         return Error(Diverged(r.at))
     }
     let key: Bytes = clone(row.key)
@@ -333,7 +376,11 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
             return Error(AlreadyRegistered(take key))
         }
         let mut carried = take d
-        let mut row = Some(SlotRow(key: take key, mark: clone(mark)))
+        let maximum = r.reply_max
+        if let Some(mut exported) = carried {
+            exported.described.reply_max = maximum
+        }
+        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum))
         edit_template(mut r, scoped fn(mut t: Template[G]) {
             if let Some(take e) = replace(mut carried, None) {
                 list.push(mut t.exported, take e)
@@ -482,18 +529,20 @@ type BoundCompute[A, R]: send {
     f: StaticFn[fn(take A) -> Result[R, Capacity]],
     ca: std.codec.Codec[A],
     cr: std.codec.Codec[R],
+    reply_max: u64,
     n: u64,
     s: u64
 }
 
 fn bound_compute[A, R](capture: BoundCompute[A, R], arg: Bytes) -> Outcome {
-    adapt_compute(capture.f, capture.ca, capture.cr, arg, capture.n, capture.s)
+    adapt_compute(capture.f, capture.ca, capture.cr, arg, capture.n, capture.s, capture.reply_max)
 }
 
 type BoundGranted[G: send, A, R]: send {
     f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],
     ca: std.codec.Codec[A],
     cr: std.codec.Codec[R],
+    reply_max: u64,
     s: u64
 }
 
@@ -513,7 +562,7 @@ fn bound_granted[G: send, A, R](capture: BoundGranted[G, A, R], take job: Packed
     Outcome waits {
     let PackedGrant(source: take grant, caller: take author, argument: take raw) = take job
     adapt_granted(Job(f: capture.f, ca: capture.ca, cr: capture.cr, grant: take grant,
-        caller: take author, arg: take raw, steps: capture.s))
+        caller: take author, arg: take raw, steps: capture.s, reply_max: capture.reply_max))
 }
 
 pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
@@ -525,11 +574,12 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         Exported), RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
     })?
+    let reply_max = r.reply_max
     let made = fn() -> GrantedLaunch[G] {
         GrantedLaunch(go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
             take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
             let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg,
-                steps: s)
+                steps: s, reply_max)
             if let Some(take report) = take notice {
                 let watched = WatchedJob(job: take j, report: take report, tasks: tasks,
                     allowance: n)
@@ -544,8 +594,8 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     if keeps_rows(r) {
         let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
             bound_adapter(bound_granted)
-        bind_row(mut r, 1u64, descriptor_word(adapter), BoundGranted(f: f, ca: ca, cr: cr, s: s), n,
-            s)
+        bind_row(mut r, 1u64, descriptor_word(adapter), BoundGranted(f: f, ca: ca, cr: cr,
+            reply_max, s: s), n, s)
     }
     Ok(())
 }

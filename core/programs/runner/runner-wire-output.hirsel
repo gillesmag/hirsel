@@ -575,7 +575,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             },
         }
     }
-    let reserve = DONE_FRAME_RESERVE
+    let reserve = done_frame_reserve(s.session_reply_max)
     let allowance = int.saturating_sub(s.config.socket.max_frame, reserve + BATCH_HEADER_BYTES)
     let requested = cached_groups_size(live_groups)
     if requested > allowance {
@@ -655,7 +655,7 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
     // A pre-W3c stored reply can exceed today's producer bound. Preserve its
     // bytes in the store and fail delivery explicitly before retaining its row.
     if let Returned(b) = told.outcome {
-        if list.len(b) > MAX_RETURNED_BYTES {
+        if list.len(b) > returned_room(s.session_reply_max) {
             return Error(1009u16)
         }
     }
@@ -673,6 +673,9 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
             let outcome: Outcome = match told.outcome {
                 Returned(payload) => {
                     let mut reply = take backing
+                    if list.len(payload) + 32u64 > list.capacity(reply) {
+                        return Error(1009u16)
+                    }
                     list.append(mut reply, payload)
                     let updated: Outcome = Returned(take reply)
                     take updated

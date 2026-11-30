@@ -34,13 +34,15 @@ pub fn law_release_digest() -> bool {
         return false
     }
     let left = runner.Exported(described: runner.Described(kind: Compute, identity: digest_bytes(
-        "a"), args: digest_bytes("ab"), result: digest_bytes("c"), recovery: None), args_fp: 4u64,
-        result_fp: 5u64, revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
-        slots: list.new(), value: list.new())
+        "a"), args: digest_bytes("ab"), result: digest_bytes("c"), recovery: None,
+        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 4u64, result_fp: 5u64,
+        revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), slots: list.new(),
+        value: list.new())
     let right = runner.Exported(described: runner.Described(kind: Query, identity: digest_bytes(
-        "b"), args: list.new(), result: digest_bytes("d"), recovery: None), args_fp: 7u64,
-        result_fp: 8u64, revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"),
-        slots: list.new(), value: list.new())
+        "b"), args: list.new(), result: digest_bytes("d"), recovery: None,
+        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 7u64, result_fp: 8u64,
+        revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"), slots: list.new(),
+        value: list.new())
     let mut exported: List[runner.Exported] = list.with_capacity(2u64)
     list.push(mut exported, take left)
     list.push(mut exported, take right)

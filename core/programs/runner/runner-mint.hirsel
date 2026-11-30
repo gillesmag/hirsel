@@ -261,7 +261,8 @@ type Job[G: send, A, R]: send {
     grant: JobGrant[G],
     caller: Caller,
     arg: Bytes,
-    steps: u64
+    steps: u64,
+    reply_max: u64,
 }
 
 // The granted adapter, the body of the task `start` spawns under `bytes n`.
@@ -269,7 +270,7 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
     let allowance = j.steps
     let ran = bound steps allowance {
         let Job(f: f, ca: ca, cr: cr, grant: take source, caller: take caller, arg: take arg,
-            steps: _) = take j
+            steps: _, reply_max: reply_max) = take j
         let grants = match take source {
             Direct(take value) => take value,
             FromCall(to) => match ask_mint(to, ()) {
@@ -284,7 +285,7 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
         let body = code.callable(f)
         match std.codec.decode(ca, arg) {
             Ok(take a) => match body(grants, caller, take a) {
-                Ok(take r) => encoded(cr, r),
+                Ok(take r) => encoded(cr, r, reply_max),
                 Error(c) => Failed(OutOfBytes(capacity_room(c))),
             },
             Error(e) => Refused(Malformed(bad(e))),

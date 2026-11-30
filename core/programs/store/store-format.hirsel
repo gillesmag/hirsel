@@ -119,9 +119,9 @@ pub fn read_le(raw: Bytes, at: u64, width: u64) -> u64 {
 }
 
 // Store disk format. STORE-SPEC §2.3 and §11.10.
-pub const STREAM_REPLY_HEADER: u64 = 40u64
+pub const STREAM_REPLY_HEADER: u64 = 52u64
 
-pub const DISK_FORMAT: u64 = 20
+pub const DISK_FORMAT: u64 = 21
 
 pub type DiskContext {
     store: types.StoreKey,
@@ -432,8 +432,6 @@ pub fn replay_within_limits(file: String, limits: types.LimitsRep, commit: Journ
 }
 
 pub const CLAIMS: u8 = 1
-
-pub const CLAIM_DONE_MAX: u64 = 8192
 
 pub fn word_be(raw: Bytes, offset: u64) -> u64 {
     let mut value = 0u64

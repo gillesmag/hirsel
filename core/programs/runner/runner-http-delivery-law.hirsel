@@ -37,8 +37,8 @@ fn l15_timers(tasks: Tasks) waits {
         }
         fail(take detail)
     }
-    let mut maximum: Bytes = list.with_capacity(MAX_RETURNED_BYTES)
-    list.fill(mut maximum, MAX_RETURNED_BYTES, b'x')
+    let mut maximum: Bytes = list.with_capacity(returned_room(DEFAULT_REPLY_MAX))
+    list.fill(mut maximum, returned_room(DEFAULT_REPLY_MAX), b'x')
     let returned = Returned(take maximum)
     let (head_to, head_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(6u64)
     let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
@@ -562,8 +562,8 @@ fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput],
     let seed = RelayStart(to: take ready, head: channel.sender(head), clock: clock, tasks: tasks,
         config: cfg, principal_max: operator.http_defaults().relay_principal_max,
         inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: key_max)
-    let child = task.spawn(tasks, bytes option.unwrap(relay_child_bytes(cfg, key_max, false)),
-        L15Relay(seed: take seed, joined: take join_to), l15_relay)
+    let child = task.spawn(tasks, bytes option.unwrap(relay_child_bytes(cfg, key_max,
+        DEFAULT_REPLY_MAX, false)), L15Relay(seed: take seed, joined: take join_to), l15_relay)
     let endpoint = result.unwrap(channel.receive(from))
     let held: List[Option[RelayTell]] = list.with_capacity(cfg.positions_max)
     result.unwrap(send_input(pub_to, RelayJoined(take held)))

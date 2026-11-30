@@ -10,8 +10,8 @@ import struct
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CORPUS = ROOT / "core/tests/decoder-corpus"
-FORMAT20 = ROOT / "core/programs/store/corpus/format-20"
-FORMAT20_SOURCE = ROOT / "core/programs/store/store_corpus_format20.hirsel"
+FORMAT21 = ROOT / "core/programs/store/corpus/format-21"
+FORMAT21_SOURCE = ROOT / "core/programs/store/store_corpus_format21.hirsel"
 
 
 def unique(pairs):
@@ -36,14 +36,14 @@ def frozen_input(reference):
     keys(reference, "path")
     path = reference["path"]
     if not re.fullmatch(r"directory/(?:MANIFEST|p-[1-9][0-9]*)", path):
-        raise ValueError(f"invalid Format 20 reference {path!r}")
-    raw = (FORMAT20 / path).read_bytes()
+        raise ValueError(f"invalid Format 21 reference {path!r}")
+    raw = (FORMAT21 / path).read_bytes()
     name = Path(path).name
-    directory = FORMAT20_SOURCE.read_text().split("fn corpus_bucket_objects()", 1)[0]
+    directory = FORMAT21_SOURCE.read_text().split("fn corpus_bucket_objects()", 1)[0]
     match = re.search(rf'string\.from\("{re.escape(name)}"\),\s+corpus_decode_b64\(\s*b"([A-Za-z0-9+/=]+)"\)',
                       directory)
     if match is None or base64.b64decode(match[1], validate=True) != raw:
-        raise ValueError(f"embedded Format 20 corpus differs from {path}")
+        raise ValueError(f"embedded Format 21 corpus differs from {path}")
     return raw
 
 
@@ -55,7 +55,7 @@ def select(path, target, law):
     keys(bundle, "schema_version", "objects", "cases")
     objects = bundle["objects"]
     for digest, encoded in objects.items():
-        if target == "store-format20" and isinstance(encoded, dict):
+        if target == "store-format21" and isinstance(encoded, dict):
             raw = frozen_input(encoded)
         else:
             raw = bytes.fromhex(encoded)
@@ -204,9 +204,9 @@ NATIVE = {
         "classes": ("accepted", "discarded-malformed"),
         "selectors": ("fixed", "before-server-hello"), "limits": {"input_bytes": 64},
     },
-    "store-format20": {
-        "law": "reviewed_store_format20", "input_kind": "format20-wire", "oracle": "store-format20-wire-spec",
-        "source": "core/programs/store/store_format14_laws.hirsel", "constant": "REVIEWED_STORE_FORMAT20",
+    "store-format21": {
+        "law": "reviewed_store_format21", "input_kind": "format21-wire", "oracle": "store-format21-wire-spec",
+        "source": "core/programs/store/store_format14_laws.hirsel", "constant": "REVIEWED_STORE_FORMAT21",
         "classes": ("accepted", "truncated", "malformed"),
         "selectors": ("manifest", "pack-row", "direct-op", "page-index", "blob-index"),
         "limits": {"input_bytes": 1024},

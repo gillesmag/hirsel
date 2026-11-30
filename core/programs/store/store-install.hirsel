@@ -33,9 +33,9 @@ pub fn cutover_settled(mut db: Db) -> Result[bool, Error] {
 }
 
 fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, old_describe: Bytes,
-    release_codec: std.codec.Codec[V], release_from: fn(PreparedTarget, Inline[u8, 32]) -> Result[V,
-    DeployError], target_binding: Option[Inline[u8, 32]], before_cut: scoped fn() -> bool) ->
-    Result[u64, DeployError] waits {
+    release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget, Inline[u8, 32]) ->
+    Result[(V, ReplyExpiry), DeployError], target_binding: Option[Inline[u8, 32]],
+    before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
     let KeptImport(inner: take staged) = accept_cutover(mut db, request)?
     let transfer.KeptImportRep(meta: take kept_meta, tree: take tree, ranges: take kept,
         delta: take delta, rewrites: take rewrites, ..) = take staged
@@ -55,6 +55,7 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
         db.limits.frame) {
         return Error(FullNew(Journal(problem)))
     }
+    let (take release, take expiry) = release_from(db, target, request.digest)?
     let disk_limit = disk_state(db).options.resident_limit
     let mut schema_change = schema_plan(db)
     schema_change.schema.ceiling = disk_limit
@@ -126,7 +127,7 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
         None
     }
     let prior = deploy_result(failure_result_from_rep(types.copied(old_describe)))?
-    let release = release_from(target, request.digest)?
+    deploy_result(stage_reply_expiry(mut installation, expiry))?
     deploy_result(stage_activation(mut installation, release_at, Some(take prior), target.describe,
         release_codec, release))?
     installation.plan.schema.live = install_account(db, installation.plan.schema.roots,
@@ -177,26 +178,26 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
 
 // The runner has paused admission and settled its workers before this call.
 pub fn perform_cutover[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(PreparedTarget, Inline[
-    u8, 32]) -> Result[V, DeployError], before_cut: scoped fn() -> bool) -> Result[u64,
-    DeployError] waits {
+    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
+    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], before_cut: scoped fn() -> bool) ->
+    Result[u64, DeployError] waits {
     perform_cutover_with(mut db, request, current_activation, old_describe, release_codec,
         release_from, None, before_cut)
 }
 
 /// Installs a validated preparation and publishes the object store's release binding with it.
 pub fn perform_bound_cutover[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(PreparedTarget, Inline[
-    u8, 32]) -> Result[V, DeployError], target_binding: Inline[u8, 32], before_cut: scoped fn() ->
-    bool) -> Result[u64, DeployError] waits {
+    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
+    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], target_binding: Inline[u8, 32],
+    before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
     perform_cutover_with(mut db, request, current_activation, old_describe, release_codec,
         release_from, Some(target_binding), before_cut)
 }
 
 fn perform_cutover_with[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(PreparedTarget, Inline[
-    u8, 32]) -> Result[V, DeployError], target_binding: Option[Inline[u8, 32]],
-    before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
+    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
+    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], target_binding: Option[Inline[u8,
+    32]], before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
     let outcome = install_prepared(mut db, request, current_activation, old_describe, release_codec,
         release_from, target_binding, before_cut)
     if is_disk(db) {

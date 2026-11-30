@@ -60,9 +60,19 @@ fn wire_fixed_pool_bytes(c: WireConfig) -> u64 {
     c.budget + wire_round(frame + 14u64) + wire_service_job_bytes(c)
 }
 
-pub const DONE_MAX: u64 = store.CLAIM_DONE_MAX
+pub const DEFAULT_REPLY_MAX: u64 = 8192u64
 
-const MAX_RETURNED_BYTES: u64 = DONE_MAX - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
+const REFUSAL_ROW_BYTES: u64 = 48u64
+
+// Conflict carries a Store catalog index name (up to 255 UTF-8 bytes).
+const MIN_REPLY_MAX: u64 = DONE_POSITION_BYTES + 12u64 + 255u64
+
+const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / WIRE_OWNER_INBOX -
+    REFUSAL_ROW_BYTES
+
+fn returned_room(reply_max: u64) -> u64 {
+    reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
+}
 
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
@@ -119,8 +129,8 @@ type WireAllocation[C: send]: send = Decode(Box[std.wsock.Reader], u64, Latest[C
     Option[WireScratch], Sender[WireParsed], Sender[CreditRelease]) | Encode(Frame, List[OwedGroup],
     List[EncodedDone], Sender[Result[Bytes, std.wsock.Error]]) | AllocateService(Box[Service[C]],
     ServiceAllocation, Sender[Option[AllocatedState[C]]]) | ApplyCall(Box[WireCallJob[C]], Sender[
-    Box[AppliedCall[C]]]) | CreditJoin(CreditOwner, Caller, WindowWant, StreamTime, Sender[
-    CreditRelease], Sender[Result[CreditEpoch, u16]]) | CreditDone(List[CreditRelease])
+    Box[AppliedCall[C]]]) | CreditJoin(CreditOwner, Caller, WindowWant, List[u64], StreamTime,
+    Sender[CreditRelease], Sender[Result[CreditEpoch, u16]]) | CreditDone(List[CreditRelease])
     | CreditObserved(u64, Sender[CreditAmount])
 
 resource type CreditEpoch: send {
@@ -320,12 +330,14 @@ fn wire_parse(mut reader: std.wsock.Reader, at: u64, clock: Clock, epoch: u64, f
                         }
                         for item in calls {
                             deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                                CALL_ITEM_HEADER_BYTES + list.len(item.arg)))
+                                CALL_ITEM_HEADER_BYTES + list.len(item.arg), credit_price_slot(
+                                mut ledger, epoch, item.slot)))
                             sequence += 1u64
                         }
                         for item in local {
                             deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                                LOCAL_ITEM_HEADER_BYTES + list.len(item.arg)))
+                                LOCAL_ITEM_HEADER_BYTES + list.len(item.arg), credit_price_slot(
+                                mut ledger, epoch, item.slot)))
                             sequence += 1u64
                         }
                     }
@@ -353,8 +365,7 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
         wire_credit_return_loop)
     let initial = CreditAmount(calls: 0u64, byte_count: window.byte_count)
     let mut ledger = place_credit(initial, 0u64, backing, session_backing)
-    let maximum = order.min(wire_window_item(config.max_frame, window.byte_count),
-        int.saturating_sub(order.min(backing, session_backing), CREDIT_ITEM_BYTES) / 2u64)
+    let maximum = wire_window_item(config.max_frame, window.byte_count)
     let mut owners: Map[u64, CreditOwner] = map.new()
     let mut settling: Map[(u64, u64), ()] = map.new()
     let encoder = match std.wsock.outbound(Server, config, None) {
@@ -373,7 +384,8 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                 let _ = channel.try_send(to, WireParsed(reader: take reader, packet: take packet,
                     scratch: take scratch))
             },
-            CreditJoin(take owner, take caller, want, sample, take releases, take to) => {
+            CreditJoin(take owner, take caller, want, take reply_bounds, sample, take releases,
+                take to) => {
                 if ledger.live_count >= sessions {
                     let _ = channel.try_send(to, Error(1013u16))
                     continue
@@ -387,11 +399,11 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                     ledger.limit.calls = order.min(sample.stream_max, window.calls)
                     ledger.caller_max = sample.caller_max
                 }
-                let item_max = credit_item_maximum(ledger, maximum)
+                let item_max = credit_item_maximum(ledger, maximum, reply_slots_max(reply_bounds))
                 let (actual, refusal) = bounded_window_want(want, item_max)
                 let mut named: Bytes = list.new()
                 let _ = caller_key(caller, mut named)
-                let epoch = credit_join(mut ledger, take named, actual)
+                let epoch = credit_join(mut ledger, take named, actual, take reply_bounds)
                 publish_credit(owner, epoch, NO_GRANT, refusal, NO_CREDIT)
                 map.insert(mut owners, epoch, take owner)
                 let _ = credit_publish_raises(mut ledger, owners, true)
@@ -405,7 +417,8 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                             let item = (released.epoch, released.sequence)
                             if let Some(_) = map.remove(mut settling, item) {
                                 credit_finished(mut ledger, released.epoch, CreditAmount(
-                                    calls: 1u64, byte_count: released.byte_count))
+                                    calls: 1u64, byte_count: int.widen(released.byte_count)),
+                                    int.widen(released.reply_max))
                                 let _ = credit_publish_raises(mut ledger, owners, false)
                             } else {
                                 map.insert(mut settling, item, ())
@@ -465,11 +478,12 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
     let _ = take return_task
 }
 
-fn credit_item_maximum(ledger: PlaceCredit, maximum: u64) -> u64 {
+fn credit_item_maximum(ledger: PlaceCredit, maximum: u64, reply_max: u64) -> u64 {
     if ledger.limit.calls == 0u64 || ledger.caller_max == 0u64 {
         return 0u64
     }
-    maximum
+    order.min(maximum, int.saturating_sub(order.min(ledger.backing_max, ledger.session_max),
+        CREDIT_ITEM_FIXED + reply_max) / 2u64)
 }
 
 fn bounded_window_want(want: WindowWant, maximum: u64) -> (WindowWant, Option[(u32, u32)]) {
@@ -492,7 +506,8 @@ fn wire_apply_window(mut ledger: PlaceCredit, owners: Map[u64, CreditOwner], epo
     if message_epoch != epoch || !valid_window_want(want) {
         return Error(Protocol(1008u16))
     }
-    let (actual, refusal) = bounded_window_want(want, credit_item_maximum(ledger, maximum))
+    let (actual, refusal) = bounded_window_want(want, credit_item_maximum(ledger, maximum,
+        option.unwrap(map.get(ledger.peers, epoch)).maximum))
     let spent = CreditAmount(calls, byte_count: spent_bytes)
     let updated = credit_window_update(mut ledger, epoch, spent, actual)
     if updated == InvalidWindow {
@@ -546,8 +561,8 @@ fn wire_credit_return_loop[C: send](take relay: CreditReturnRelay[C]) -> () wait
 }
 
 fn wire_return_capacity(c: WireConfig, pool_bytes: u64, sessions: u64, calls: u64) -> u64 {
-    sessions + 1u64 + 2u64 * order.min(calls, pool_bytes / CREDIT_ITEM_BYTES) + pool_bytes / (2u64 *
-        c.socket.max_frame)
+    sessions + 1u64 + 2u64 * order.min(calls, pool_bytes / (CREDIT_ITEM_FIXED +
+        REFUSAL_ROW_BYTES)) + pool_bytes / (2u64 * c.socket.max_frame)
 }
 
 fn credit_return_batch_bytes() -> u64 {
@@ -587,9 +602,10 @@ fn wire_credit_budget(c: WireConfig, pool_bytes: u64, sessions: u64, window: ope
     let credit_returns = wire_return_fixed(wire_return_capacity(c, pool_bytes, sessions,
         window.calls))
     let item_buffers = wire_window_buffers(window)
-    if pool_bytes < service_job + credit_returns + CREDIT_ITEM_BYTES + item_buffers {
-        return Some(WindowBudget(service_job, credit_returns, call_record: CREDIT_ITEM_BYTES,
-            item_buffers, pool_bytes))
+    if pool_bytes < service_job + credit_returns + (CREDIT_ITEM_FIXED + REPLY_CEILING) +
+        item_buffers {
+        return Some(WindowBudget(service_job, credit_returns, call_record: (CREDIT_ITEM_FIXED +
+            REPLY_CEILING), item_buffers, pool_bytes))
     }
     None
 }

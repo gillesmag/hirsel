@@ -265,17 +265,18 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
     if list.len(prepared.pending_migrates) != 0 || list.len(prepared.pending_indexes) != 0 {
         dropped = run_hot_builds(mut db, mut prepared)?
     }
-    let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, next_table: tables,
-        live: live_bytes, superseded: take superseded, ..), bindings: take bindings,
-        chunk_freed: take chunk_freed, step_rows: take step_rows, step_drift: step_drift, ..) =
-        take prepared
+    let SchemaPlan(minimum_at: minimum_at, schema: catalog.SchemaPlan(roots: take roots,
+        next_node: ids, next_table: tables, live: live_bytes, superseded: take superseded, ..),
+        bindings: take bindings, chunk_freed: take chunk_freed, step_rows: take step_rows,
+        step_drift: step_drift, ..) = take prepared
     failure_result_from_rep(catalog.over_ceiling(live_bytes, txn.available_resident(db.accounting,
         db.call_streams.keyed_credit)))?
     // Schema commits are main's (section 1.2). Installed only after the cut.
     let replacement = ProposedMain(residency: Stay, roots: take roots, head: pages.holder_heads(
-        db.holders)[0u64].head + 1, at: pages.holder_heads(db.holders)[0u64].at, tables: tables,
-        activation, drop_pin: dropped, superseded: take superseded, chunk_freed: take chunk_freed,
-        step_rows: take step_rows, step_drift: step_drift)
+        db.holders)[0u64].head + 1, at: order.max(minimum_at, pages.holder_heads(
+        db.holders)[0u64].at), tables: tables, activation, drop_pin: dropped,
+        superseded: take superseded, chunk_freed: take chunk_freed, step_rows: take step_rows,
+        step_drift: step_drift)
     let low = failure_result_from_rep(catalog.named_key(SequencePrefix, ""))?
     let high = failure_result_from_rep(catalog.prefix_after(low))?
     let required_fence = if std.page.rank(replacement.roots.catalog.root, low, false) !=

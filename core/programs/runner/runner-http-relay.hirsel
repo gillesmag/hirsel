@@ -108,7 +108,8 @@ fn head_lease_bytes() -> u64 {
     block + roots + life + option.unwrap(charge.counted(bytes[OwnerNumber]))
 }
 
-fn relay_position_bytes(arg_max: u64, key_max: u64, with_claims: bool) -> Option[u64] {
+fn relay_position_bytes(arg_max: u64, key_max: u64, reply_max: u64, with_claims: bool) -> Option[
+    u64] {
     // One stream backing for the slot table and one for the request, both made here.
     let stream = charge.round(SUBJECT_MAX + 18u64)?
     let seed = charge.counted(bytes[OwnerNumber])?
@@ -118,20 +119,21 @@ fn relay_position_bytes(arg_max: u64, key_max: u64, with_claims: bool) -> Option
         0u64
     }
     let fixed = seed + claim_key + charge.round(SUBJECT_MAX)? + 2u64 * stream + charge.round(
-        DONE_MAX)?
+        reply_max)?
     let payload = int.checked_add(charge.round(arg_max)?, charge.round(key_max)?)?
     int.checked_add(fixed, payload)
 }
 
-fn relay_child_bytes(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[u64] {
+fn relay_child_bytes(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: bool) -> Option[
+    u64] {
     let inbox = charge.channel(bytes[RelayEvent], relay_inbox_size(c)?)?
     let credits = int.checked_mul(2u64, charge.channel(bytes[()], c.http_max)?)?
     let sends = charge.seq(bytes[RelaySend], c.sends_max)?
     let timers = int.checked_mul(c.sends_max, charge.task(bytes[()], 4096u64)?)?
     let records = charge.seq(bytes[RelayPosition], c.positions_max)?
     let positions = int.checked_mul(c.positions_max, relay_position_bytes(c.arg_max, key_max,
-        with_claims)?)?
-    let delivered = int.checked_mul(int.checked_add(c.http_max, 1u64)?, charge.round(DONE_MAX)?)?
+        reply_max, with_claims)?)?
+    let delivered = int.checked_mul(int.checked_add(c.http_max, 1u64)?, charge.round(reply_max)?)?
     let mut total = head_lease_bytes()
     for part in[inbox, credits, sends, timers, records, positions, delivered] {
         total = int.checked_add(total, part)?
@@ -141,8 +143,8 @@ fn relay_child_bytes(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[
 
 pub fn relay_bytes[G: send, H: shareable + inert + send](r: Registry[G, H], c: RelayConfig) ->
     Option[u64] {
-    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.slots)), map.len(
-        r.t.keyed) != 0)?)
+    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.slots)),
+        template_reply_max(r.t), map.len(r.t.keyed) != 0)?)
 }
 
 fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
@@ -164,22 +166,23 @@ pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head
 fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
     Result[(Relay, Task[()]), Refusal] waits {
-    start_http_relay(c, relay_key_max(template, registered), map.len(template.keyed) != 0, head,
-        pub_to, clock, tasks, principal_max)
+    start_http_relay(c, relay_key_max(template, registered), template_reply_max(template), map.len(
+        template.keyed) != 0, head, pub_to, clock, tasks, principal_max)
 }
 
-fn sized_relay(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[(u64, u64, u64)] {
+fn sized_relay(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: bool) -> Option[(u64, u64,
+    u64)] {
     if c.http_max == 0u64 || c.positions_max == 0u64 || c.sends_max == 0u64 {
         return None
     }
-    let child = relay_child_bytes(c, key_max, with_claims)?
+    let child = relay_child_bytes(c, key_max, reply_max, with_claims)?
     Some((child, relay_inbox_size(c)?, relay_start_bytes(c, child)?))
 }
 
-fn start_http_relay(c: RelayConfig, key_max: u64, with_claims: bool, head: Sender[HeadInput],
-    pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
-    ()]), Refusal] waits {
-    let Some(sizing) = sized_relay(c, key_max, with_claims) else {
+fn start_http_relay(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: bool, head: Sender[
+    HeadInput], pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(
+    Relay, Task[()]), Refusal] waits {
+    let Some(sizing) = sized_relay(c, key_max, reply_max, with_claims) else {
         return Error(Overloaded)
     }
     Ok(start_sized_relay(c, key_max, sizing, head, pub_to, clock, tasks,
@@ -427,10 +430,11 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
 fn relay_forward(mut s: RelayState, id: u64, sent: Send) -> bool {
     let seed = result.unwrap(owner_seed(s.owner))
     let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
-        backing: list.with_capacity(DONE_MAX))
+        backing: list.with_capacity(sent.reply_max))
     let owned = Send(stream: clone(sent.stream), key: std.http.copy_bytes(sent.key), p: sent.p,
         arg: std.http.copy_bytes(sent.arg), digest: sent.digest, deadline: sent.deadline,
-        budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim))
+        budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim),
+        reply_max: sent.reply_max)
     let req = prepared_request(s.owner, take seed, take owned, RelayReply(take receiver))
     if let Posted = try_head(s.owner.head, take req) {
         list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
@@ -441,7 +445,7 @@ fn relay_forward(mut s: RelayState, id: u64, sent: Send) -> bool {
 }
 
 fn relay_encode(answer: Outcome) -> Bytes {
-    let mut bytes_out: Bytes = list.with_capacity(DONE_MAX)
+    let mut bytes_out: Bytes = list.with_capacity(wire_done_size(answer) - DONE_POSITION_BYTES)
     relay_fill(answer, mut bytes_out)
     take bytes_out
 }

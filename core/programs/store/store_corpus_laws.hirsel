@@ -528,12 +528,12 @@ fn test_seq_format18_claim(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
 
 fn law_read_unfenced_corpus(take db: Db) -> Result[(), Error] waits {
     if fence_level(db) > 1 {
-        fail("ordinary format-20 corpus selected a sequence fence")
+        fail("ordinary format-21 corpus selected a sequence fence")
     }
     let rows = system_table(db, "items", std.codec.key_u64(), std.codec.of_bytes())?
     if get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1u64)? != Some(corpus_pattern(1500,
         17)) {
-        fail("ordinary format-20 corpus lost its blob row")
+        fail("ordinary format-21 corpus lost its blob row")
     }
     close(take db)
 }

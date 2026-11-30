@@ -614,9 +614,9 @@ fn release_witness(digest: Inline[u8, 32]) -> Bytes {
     take octets
 }
 
-fn prepared_release_witness(_target: PreparedTarget, digest: Inline[u8, 32]) -> Result[Bytes,
-    DeployError] {
-    Ok(release_witness(digest))
+fn prepared_release_witness(_db: Db, _target: PreparedTarget, digest: Inline[u8, 32]) -> Result[(
+    Bytes, ReplyExpiry), DeployError] {
+    Ok((release_witness(digest), no_reply_expiry()))
 }
 
 fn stage_object_preparation(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: Bytes,

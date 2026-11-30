@@ -178,7 +178,8 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
 // One exported entry: Transact, `identity` and code revision `revision`.
 fn entry_of(identity: u8, revision: u8) -> runner.Exported {
     let described = runner.Described(kind: Transact, identity: bytes_of(32u64, identity),
-        args: list.new(), result: list.new(), recovery: Some(Recovered))
+        args: list.new(), result: list.new(), recovery: Some(Recovered),
+        reply_max: runner.DEFAULT_REPLY_MAX)
     runner.Exported(described: described, args_fp: 0u64, result_fp: 0u64, revision: bytes_of(32u64,
         revision), slots: list.new(), value: list.new())
 }

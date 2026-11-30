@@ -42,14 +42,14 @@ fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, credit: Option[fo
             fail("store: keyed completion must apply its terminal credit")
         }
         return stage_claim_reply(mut tx, complete.stream, complete.request,
-            keyed.policy.retention_ms, output, remaining)
+            keyed.policy.retention_ms, complete.reply_max, output, remaining)
     }
     if let Some(insert) = view complete.insert {
         failure_result_from_rep(txn.write_reserved_stream_changes(mut tx.inner, insert,
             streams_max))?
     }
     let (take key, take value) = failure_result_from_rep(txn.reply_row(complete.stream, complete.p,
-        complete.request.b, output))?
+        complete.request.b, complete.entry, complete.reply_max, output))?
     failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))
 }
 

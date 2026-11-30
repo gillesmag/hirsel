@@ -1,16 +1,17 @@
-fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, take caller: Caller,
-    take key: Bytes, take arg: Bytes) -> (OwnerQuota, Result[SubscriptionInput, ()]) {
+fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, maximum: u64,
+    take caller: Caller, take key: Bytes, take arg: Bytes) -> (OwnerQuota, Result[SubscriptionInput,
+    ()]) {
     let mut quota: Option[SubscriptionRoom] = match take previous {
         NoQuota => None,
         PlainQuota(take present) => Some(take present),
         EventQuota(take previous_account) => {
             let mut accounting = take previous_account
-            let held = owner_subscription_hold(mut accounting.room, config, take caller, take key,
-                take arg)
+            let held = owner_subscription_hold(mut accounting.room, config, maximum, take caller,
+                take key, take arg)
             return (EventQuota(take accounting), take held)
         },
     }
-    let held = owner_subscription_hold(mut quota, config, take caller, take key, take arg)
+    let held = owner_subscription_hold(mut quota, config, maximum, take caller, take key, take arg)
     let after = match take quota {
         Some(take present) => PlainQuota(take present),
         None => NoQuota
@@ -19,12 +20,13 @@ fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, take calle
 }
 
 fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: WireConfig,
-    take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[SubscriptionInput, ()] {
+    maximum: u64, take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[
+    SubscriptionInput, ()] {
     if let None = held_quota {
         let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(config) +
             config.n_granted)
         match subscription_room(limit, config.max_subs, config.budget, int.saturating_sub(
-            config.socket.max_frame, DONE_FRAME_RESERVE)) {
+            config.socket.max_frame, done_frame_reserve(maximum))) {
             Ok(take quota) => {
                 held_quota = Some(take quota)
             },
@@ -149,8 +151,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     let config: WireConfig = clone(s.config)
     let previous = replace(mut s.subscription_room, NoQuota)
-    let (take room_after, take held) = hold_in_owner_quota(take previous, config, take caller,
-        take key, take arg)
+    let (take room_after, take held) = hold_in_owner_quota(take previous, config,
+        s.session_reply_max, take caller, take key, take arg)
     s.subscription_room = take room_after
     match take held {
         Ok(take input) => match take room_req {

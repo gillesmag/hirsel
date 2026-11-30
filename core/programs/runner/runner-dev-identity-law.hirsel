@@ -8,7 +8,7 @@ fn dev_vector_bytes(byte: u8) -> Bytes {
 
 fn dev_vector_description(which: u64) -> Describe {
     let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: b"answer", recovery: None)
+        result: b"answer", recovery: None, reply_max: DEFAULT_REPLY_MAX)
     let mut schemas: List[SlotSchema] = list.new()
     list.push(mut schemas, SlotSchema(name: "rows", kind: Table(), key: b"key", key_json: b"json",
         value: if which == 3u64 {

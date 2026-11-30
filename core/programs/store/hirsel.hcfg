@@ -438,7 +438,7 @@ pkg_v1.Package(
             ("store_journal_laws_5.hirsel", "store"),
             ("store_backup_laws.hirsel", "store"),
             ("store_corpus_laws.hirsel", "store"),
-            ("store_corpus_format20.hirsel", "store"),
+            ("store_corpus_format21.hirsel", "store"),
             ("store_ace_crash_laws.hirsel", "store"),
             ("store_journal_laws_6.hirsel", "store"),
             ("store_journal_laws_7.hirsel", "store"),

@@ -93,8 +93,8 @@ fn pool_law_credit(pool: Sender[WireAllocation[()]], returns: Sender[CreditRelea
     let want = WindowWant(calls: 1u32, byte_count: head, head_bytes: int.narrow(head))
     let sample = StreamTime(now_ms: 0u64, retention_ms: store.STREAM_RETENTION_MS, stream_max: 1u64,
         caller_max: 1u64)
-    result.unwrap(channel.send(pool, CreditJoin(take owner, take caller, want, sample,
-        channel.sender(returns), take to)))
+    result.unwrap(channel.send(pool, CreditJoin(take owner, take caller, want, one_reply_bound(
+        DEFAULT_REPLY_MAX), sample, channel.sender(returns), take to)))
     result.unwrap(result.unwrap(channel.receive(from)))
 }
 
@@ -484,14 +484,14 @@ fn call_window_share_falls_with_calls_outstanding() -> Result[(), String] {
     let mutual = CreditAmount(calls: window.calls, byte_count: window.byte_count)
     let mut book = place_credit(mutual, 4u64, 100000u64, 100000u64)
     let want = WindowWant(calls: 4u32, byte_count: 400u64, head_bytes: 100u32)
-    let first = credit_join(mut book, b"a", want)
+    let first = credit_join(mut book, b"a", want, one_reply_bound(DEFAULT_REPLY_MAX))
     let _ = credit_raises(mut book)
     let one = CreditAmount(calls: 1u64, byte_count: 100u64)
     if credit_available(book, first) != CreditAmount(calls: 4u64, byte_count: 400u64) ||
         !credit_arrived(mut book, first, one) {
         return Error("the first peer did not get the configured window")
     }
-    let second = credit_join(mut book, b"b", want)
+    let second = credit_join(mut book, b"b", want, one_reply_bound(DEFAULT_REPLY_MAX))
     let _ = credit_raises(mut book)
     if credit_available(book, second) != NO_CREDIT {
         return Error("the new share issued credit still held by the first peer")
@@ -501,12 +501,12 @@ fn call_window_share_falls_with_calls_outstanding() -> Result[(), String] {
         return Error("the share reduction confiscated an existing grant")
     }
     let half = CreditAmount(calls: 2u64, byte_count: 200u64)
-    credit_finished(mut book, first, half)
+    credit_finished(mut book, first, half, DEFAULT_REPLY_MAX)
     let _ = credit_raises(mut book)
     if credit_available(book, second) != half {
         return Error("released room was not granted under the new share")
     }
-    credit_finished(mut book, first, one)
+    credit_finished(mut book, first, one, DEFAULT_REPLY_MAX)
     let _ = credit_raises(mut book)
     if credit_available(book, second) != half {
         return Error("a new grant exceeded the new share")
@@ -543,7 +543,7 @@ fn idle_floor_fifo() -> bool {
     for caller in 1u8 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
-        let _ = credit_join(mut book, take key, want)
+        let _ = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
     }
     let grants = credit_raises(mut book)
     if list.len(grants) != 3u64 || !credit_window_balanced(book) {
@@ -559,7 +559,7 @@ fn idle_floor_fifo() -> bool {
     if credit_window_update(mut book, 1u64, item, want) == InvalidWindow {
         return false
     }
-    credit_finished(mut book, 1u64, item)
+    credit_finished(mut book, 1u64, item, DEFAULT_REPLY_MAX)
     if !credit_window_balanced(book) {
         return false
     }
@@ -573,7 +573,7 @@ fn idle_floor_fifo() -> bool {
         return false
     }
     for completed in 2u64 .. 5u64 {
-        credit_finished(mut book, completed, item)
+        credit_finished(mut book, completed, item, DEFAULT_REPLY_MAX)
         if !credit_window_balanced(book) {
             return false
         }
@@ -591,13 +591,13 @@ fn parked_share_blocks_head() -> bool {
     for caller in 1u8 .. 4u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
-        let epoch = credit_join(mut book, take key, want)
+        let epoch = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
         let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
         map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: take to))
         let _ = credit_publish_raises(mut book, owners, true)
     }
     let head = WindowWant(calls: 1u32, byte_count: int.widen(item_bytes), head_bytes: item_bytes)
-    let epoch = credit_join(mut book, b"d", head)
+    let epoch = credit_join(mut book, b"d", head, one_reply_bound(DEFAULT_REPLY_MAX))
     let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: take to))
     let _ = credit_publish_raises(mut book, owners, true)
@@ -624,7 +624,7 @@ fn raise_bytes_first() -> bool {
     window.share = target
     // The head costs 10,420 B. The remaining 3,000 item bytes cost 6,000 B,
     // leaving 420 B of backing, short of a second call.
-    match plan_credit_raise(window, target, 16840u64) {
+    match plan_credit_raise(window, target, 16840u64, DEFAULT_REPLY_MAX) {
         Raised(grant) => grant == CreditAmount(calls: 1u64, byte_count: 4000u64),
         WaitForHead => false,
     }
@@ -643,7 +643,7 @@ fn large_head_release() -> bool {
     for caller in 1u8 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
-        let epoch = credit_join(mut book, take key, small_want)
+        let epoch = credit_join(mut book, take key, small_want, one_reply_bound(DEFAULT_REPLY_MAX))
         let grants = credit_raises(mut book)
         if list.len(grants) != 1u64 || grants[0u64].0 != epoch || !credit_arrived(mut book, epoch,
             small) || credit_window_update(mut book, epoch, small, empty_want) == InvalidWindow ||
@@ -652,12 +652,12 @@ fn large_head_release() -> bool {
         }
     }
     let oldest = credit_join(mut book, b"large", WindowWant(calls: 1u32, byte_count: head,
-        head_bytes: int.narrow(head)))
+        head_bytes: int.narrow(head)), one_reply_bound(DEFAULT_REPLY_MAX))
     for epoch in 1u64 .. 5u64 {
         if credit_window_update(mut book, epoch, small, small_want) == InvalidWindow {
             return false
         }
-        credit_finished(mut book, epoch, small)
+        credit_finished(mut book, epoch, small, DEFAULT_REPLY_MAX)
         if !credit_window_balanced(book) {
             return false
         }
@@ -682,7 +682,7 @@ fn credit_head_demands() -> bool {
     let want = WindowWant(calls: 1u32, byte_count: 100u64, head_bytes: 100u32)
     let mut book = place_credit(CreditAmount(calls: 4u64, byte_count: 400u64), 4u64,
         WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
-    let epoch = credit_join(mut book, b"a", want)
+    let epoch = credit_join(mut book, b"a", want, one_reply_bound(DEFAULT_REPLY_MAX))
     let _ = credit_raises(mut book)
     let replacement = WindowWant(calls: 1u32, byte_count: 80u64, head_bytes: 80u32)
     if credit_window_update(mut book, epoch, NO_CREDIT, replacement) == InvalidWindow ||

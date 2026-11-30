@@ -169,10 +169,10 @@ def python_gates(out, call, Raw):
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",
          ["//tools/decoder-fuzz:fixtures.py", "core/std/tests/json.hirsel", "core/std/tests/jwt.hirsel",
           "core/programs/store/store_format14_laws.hirsel",
-          "core/programs/store/store_corpus_format20.hirsel", "core/programs/store/corpus/format-20/directory/MANIFEST",
-          "core/programs/store/corpus/format-20/directory/p-8"]
+          "core/programs/store/store_corpus_format21.hirsel", "core/programs/store/corpus/format-21/directory/MANIFEST",
+          "core/programs/store/corpus/format-21/directory/p-8"]
          + ["core/tests/decoder-corpus/{}.json".format(stem)
-            for stem in ("json", "jwt", "quic-tls", "qpack", "store-format20")]),
+            for stem in ("json", "jwt", "quic-tls", "qpack", "store-format21")]),
         ("test-store-chaos", "tools/store-chaos/test_harness.py",
          ["tools/store-chaos/history.py", "tools/store-chaos/log_writes.py",
           "tools/store-chaos/recover.py", "tools/store-chaos/relay.py"]),

@@ -188,9 +188,10 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
     Ok(good)
 }
 
-fn install_target_value(target: PreparedTarget, _witness: Inline[u8, 32]) -> Result[Bytes,
-    DeployError] {
-    deploy_result(failure_result_from_rep(types.copied(target.release)))
+fn install_target_value(_db: Db, target: PreparedTarget, _witness: Inline[u8, 32]) -> Result[(Bytes,
+    ReplyExpiry), DeployError] {
+    let answer = deploy_result(failure_result_from_rep(types.copied(target.release)))?
+    Ok((take answer, no_reply_expiry()))
 }
 
 fn install_fixture_bytes(n: u64, b: u8) -> Bytes {

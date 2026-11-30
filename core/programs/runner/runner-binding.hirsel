@@ -571,13 +571,19 @@ fn validate_argument(check: CheckedArgument, arg: Bytes, maximum: u64) -> Option
 // always wins; retaining a gone key never substitutes a newly registered entry.
 pub fn retain_gone[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes) ->
     Result[(), RegisterError] {
+    // An explicit tombstone has no previous activation description to recover the bound from.
+    retain_gone_bound(mut r, take key, REPLY_CEILING)
+}
+
+fn retain_gone_bound[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
+    maximum: u64) -> Result[(), RegisterError] {
     if r.replay {
         return Ok(())
     }
     let mut carried: Option[Bytes] = Some(take key)
     edit_template(mut r, scoped fn(mut t: Template[G]) {
         if let Some(take k) = replace(mut carried, None) {
-            map.insert(mut t.gone, take k, ())
+            map.insert(mut t.gone, take k, maximum)
         }
     })
     Ok(())
@@ -619,7 +625,8 @@ pub opaque type Send: send {
     deadline: u64,
     budget: u64,
     expires_at_ms: Option[u64],
-    claim: Option[Bytes]
+    claim: Option[Bytes],
+    reply_max: u64,
 }
 
 pub fn prepare[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
@@ -633,7 +640,8 @@ fn prepare_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admi
     take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes, relative: u64) -> Result[Send,
     Refusal] {
     let deadline = validate_call(r, a, key, arg, relative)?
-    Ok(prepare_send(a, take key, stream_id, p, take arg, deadline))
+    let maximum = entry_reply_max(r, key)
+    Ok(prepare_send(a, maximum, take key, stream_id, p, take arg, deadline))
 }
 
 fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, key: Bytes,
@@ -675,12 +683,13 @@ fn validate_admitted_call[G: send, H: shareable + inert + send](r: Registry[G, H
     Ok(end)
 }
 
-fn prepare_send(a: Admitted, take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes,
-    deadline: u64) -> Send {
+fn prepare_send(a: Admitted, reply_max: u64, take key: Bytes, stream_id: StreamId, p: u64,
+    take arg: Bytes, deadline: u64) -> Send {
     let digest = store.request_digest(key, arg)
     let stream = store.StreamKey(caller: clone(a.caller), id: stream_id)
     Send(stream: take stream, key: take key, p: p, arg: take arg, digest: digest,
-        deadline: deadline, budget: a.budget, expires_at_ms: a.expires_at_ms, claim: None)
+        deadline: deadline, budget: a.budget, expires_at_ms: a.expires_at_ms, claim: None,
+        reply_max)
 }
 
 fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,

@@ -57,9 +57,10 @@ pub fn recover_claim(db: Db, encoded: Bytes) -> Result[Option[ClaimRecovery], Er
     let Some(raw_policy) = pages.keyed_lookup(roots.keyed, txn.KEYED_OPS, op) else {
         return Error(failure_from_rep(pages.malformed(0)))
     }
-    let policy = read_keyed_policy(raw_policy)?
-    let arguments = failure_result_from_rep(types.copied(list.slice(raw_claim, 41, list.len(
-        raw_claim))))?
+    let mut policy = read_keyed_policy(raw_policy)?
+    policy.reply_max = state.reply_max
+    let arguments = failure_result_from_rep(types.copied(list.slice(raw_claim, txn.CLAIM_HEADER,
+        list.len(raw_claim))))?
     let caller = Caller(issuer: encoded[op_end], subject: failure_result_from_rep(types.copied(
         list.slice(encoded, op_end + 2, principal_end)))?)
     let claim = ClaimKey(op: failure_result_from_rep(types.copied(list.slice(op, 1, op_end)))?,

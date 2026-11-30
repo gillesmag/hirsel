@@ -1857,14 +1857,14 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     let small = Plan(n_e: 1024, s_e: plan.s_e, reply_max: plan.reply_max)
     // MEM-24: issued cell 8, info flag 8, view cell 136, staged reply cell 40.
     // Option[TxView] is 8 + PageTree 64 + four u64s 32 + two options 32.
-    // An 800-byte reply leaves 32 of 1024. Its stored row needs round8(40 + 800) = 840.
+    // An 800-byte reply leaves 32 of 1024. Its stored row needs round8(52 + 800) = 856.
     let kept_inside = match serve(mut db, take complete, small, (), fn(mut tx, unused_env) ->
         Result[Bytes, Bytes] {
         let mut output: Bytes = list.with_capacity(800)
         list.fill(mut output, 800, 7u8)
         Ok(take output)
     }) {
-        Ok(Failed(_, OutOfBytes(problem))) => problem.requested == 840 && problem.available == 32,
+        Ok(Failed(_, OutOfBytes(problem))) => problem.requested == 856 && problem.available == 32,
         _ => false,
     }
     kept_inside && reserve_settles_pin(c, 10, plan) && reserve_settles_pin(c, 100000, plan)

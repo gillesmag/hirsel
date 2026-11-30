@@ -71,7 +71,8 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
     let mut q = take incoming
     let run: HeadRun[store.Completion] = match registered_adapter(hd.r, q.key) {
         Some(Transact(n, s, _, go)) => {
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
+                DONE_POSITION_BYTES)
             Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
         },
         Some(Emitting(..)) => Emits(take complete),
@@ -128,9 +129,10 @@ fn held_stream(busy: Map[Bytes, Worker], waiting: List[Waiting], pending: store.
 }
 
 fn admit_head_stream(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting],
-    name: store.StreamKey, p: u64, digest: store.RequestDigest) -> Result[store.Admission,
-    store.Error] waits {
-    store.admit_while(mut db, name, p, digest, fn(candidate: store.StreamKey) -> bool {
+    name: store.StreamKey, p: u64, digest: store.RequestDigest, entry: Bytes, reply_max: u64) ->
+    Result[store.Admission, store.Error] waits {
+    store.admit_while(mut db, name, p, digest, entry, reply_max, fn(candidate: store.StreamKey) ->
+        bool {
         held_stream(busy, waiting, candidate)
     })
 }
@@ -152,7 +154,14 @@ fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Reque
         return begin_keyed_request(mut hd, take q)
     }
     let name = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
-    let a = match admit_head_stream(mut hd.db, hd.busy, hd.waiting, name, q.p, q.digest) {
+    // A new position on a gone slot can only record Failed(Gone).
+    let maximum = if none(registered_ordinal(hd.r, q.key)) {
+        REFUSAL_ROW_BYTES
+    } else {
+        entry_reply_max(hd.r, q.key)
+    } - DONE_POSITION_BYTES
+    let a = match admit_head_stream(mut hd.db, hd.busy, hd.waiting, name, q.p, q.digest, q.key,
+        maximum) {
         Ok(take x) => take x,
         Error(Full(_)) => return commitless(mut hd, take q, Refused(Overloaded)),
         Error(e) => return Error(e),
