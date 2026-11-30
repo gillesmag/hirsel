@@ -18,7 +18,7 @@ pub type OpenError = Transport(std.wsock.Error) | Unbound(Option[u16]) | Fenced 
 // already have refreshed it while this one was offline.
 pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
     expired: bool, within_ms: u64, mut mailbox: Option[Mailbox], mut last_close_code: Option[
-    u16]) -> Result[Conn, OpenError] waits {
+    u16], take notes: Option[Receiver[Note]]) -> Result[Conn, OpenError] waits {
     if credential.fenced(auth) {
         return Error(Fenced)
     }
@@ -57,7 +57,7 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
                     _ => d.idle_ms,
                 }
                 return Ok(conn_over(tasks, take opened, d.clock, interval, true,
-                    mut mailbox) ?=> Transport)
+                    mut mailbox, take notes) ?=> Transport)
             },
         }
     }

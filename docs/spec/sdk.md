@@ -213,6 +213,17 @@ takes its turn. Admission after a join or rejoin publishes the last local value.
 After `next` or `try_next`, `peers(room)` borrows the current peer ids, callers and
 optional decoded states. A `Message` event carries the sender, direct flag and message.
 
+`next` waits for a frame while holding `mut room`, so a task that also publishes state or
+waits on other sources does not block in it. It registers a note instead:
+`notify(mut room, to: Sender[u64], note: u64)` makes the membership's reader `try_send`
+`note` on the caller's channel after it queues each frame and at the end of a session.
+The registration survives `rejoin`, and a membership takes only one (a second returns
+false). `try_next` returns `Ok(None)` when no frame is queued and `Ok(Some(live))`
+otherwise, as `next` would. The task's loop drains every source (`try_next` until
+`None`, its other channels, `latest.read`), then parks with
+`channel.receive_until(notes, until)`. Other sources that should wake it send it a note
+too (tasks.md CONC-12). Several memberships can share one note channel.
+
 A Part whose incarnation differs from the room's replaces the roster, never
 merges with it: every earlier peer is in `left`, with `renewed` set, even
 on a `Delta`. A `Complete` Part on the same incarnation starts a new

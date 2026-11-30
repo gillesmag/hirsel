@@ -633,6 +633,8 @@ Room admission uses the room limits in Settings. A declared maximum that cannot 
 
   The client half is docs/spec/sdk.md "Rooms", checked by `sdk.client:packed_consumer`.
 
+- **The Hirsel room client's note-out.** `room_client.notify(mut room, to: Sender[u64], note: u64) -> bool` registers the caller's own channel with a membership, in NET-20's shape. After the membership's reader queues a frame, or the end of its session, it `try_send`s `note` on `to`. The note coalesces: a `Full` result drops it, because one note already waits and the waiter reads every source after any wake. The registration lasts for the membership's life. `rejoin` and every reconnect build a new mailbox and reader, and the membership registers the note with the new reader before that reader reads a frame. A membership takes one registration; a second `notify` returns false and changes nothing. The caller waits with `channel.receive_until` on its own channel, then drains with `try_next` until it returns `Ok(None)`. A frame queued after that `None` sends a note, so a waiter that parks after `None` misses no frame. The note-out adds no task, tape frame or event kind: the reader's socket reads are already recorded, and its `try_send` is an ordinary channel event (docs/spec/tasks.md CONC-10). Laws `room_client_note_wakes_parked_waiter` and `room_client_note_survives_rejoin` check the wake and the re-registration.
+
 ### Commit-bound events
 
 A Feed declares a static admission function, a topic type K, a projected value R and a payload P.

@@ -85,6 +85,9 @@ pub opaque type Membership[S, M] {
     playback: Option[Playback[S]],
     stored: Option[Latest[wire_client.RoomState]],
     pending: Option[Receiver[()]],
+    // The caller's note-out (notify), and where the current session's reader takes it.
+    note: Option[wire_client.Note],
+    noting: Option[Sender[wire_client.Note]],
 }
 
 // The client's one room subscription on its session.
@@ -265,14 +268,14 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     Ok(())
 }
 
-fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code: Option[u16]) ->
-    Result[wire_client.Conn, RoomError] waits {
+fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code: Option[u16],
+    take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn, RoomError] waits {
     let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1"),
         clock: d.clock, random: d.random, socket: clone(d.socket), within_ms: d.within_ms,
         idle_ms: d.idle_ms)
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
-        d.within_ms, mut inbox, mut close_code) {
+        d.within_ms, mut inbox, mut close_code, Some(take notes)) {
         Ok(take c) => take c,
         Error(Unbound(_)) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
@@ -303,7 +306,7 @@ pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M
         Anonymous)) ?=> Underfunded
     Ok(Membership(conn: None, dial: take d, auth: take auth, last_close_code: None, caller: None,
         message: std.codec.of(), state: std.codec.of(), grant: None, member: new_member(),
-        playback: None, stored: None, pending: None))
+        playback: None, stored: None, pending: None, note: None, noting: None))
 }
 
 pub fn last_close_code[S, M](room: Membership[S, M]) -> Option[u16] {
@@ -324,7 +327,14 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
     clear_playback(mut room.playback)
     room.grant = None
     room.pending = None
-    let conn = connect(room.dial, mut room.auth, expired, mut room.last_close_code)?
+    // Each session's reader gets the registration before it reads a frame.
+    let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
+    if let Some(note) = room.note {
+        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(note.to),
+            value: note.value))
+    }
+    room.noting = Some(take noting)
+    let conn = connect(room.dial, mut room.auth, expired, mut room.last_close_code, take notes)?
     if let Some(previous) = room.caller {
         if previous != conn.caller {
             room.stored = None
@@ -333,6 +343,24 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
     room.caller = Some(clone(conn.caller))
     room.conn = Some(take conn)
     Ok(())
+}
+
+// Registers a note-out: whenever the reader queues a frame for this membership, or the end of
+// its session, it try_sends `note` on `to`. The note coalesces: a full channel already holds
+// one, and the waiter drains every source after any wake. The registration lasts for the
+// membership's life and every rejoin re-registers it. A membership takes one registration:
+// a second returns false and changes nothing. The caller waits with `channel.receive_until`
+// on its own channel, then drains with `try_next` until it says None (docs/spec/tasks.md
+// CONC-12, one inbox per task).
+pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> bool {
+    if let Some(_) = room.note {
+        return false
+    }
+    if let Some(noting) = room.noting {
+        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(to), value: note))
+    }
+    room.note = Some(wire_client.Note(to: channel.sender(to), value: note))
+    true
 }
 
 // Sends one message. Closed when the session has ended; the next `next` then says Lost.
@@ -431,19 +459,19 @@ pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomI
     took(mut room, take frame, mut into)
 }
 
-// `next` without waiting for a frame: true with nothing appended when none has come. A
-// service that drives the room from a media loop polls it once a turn (RTC-8, S7).
+// `next` without waiting for a frame: None when no frame has come, else what `next` says. A
+// waiter drains with it until None after each note (notify).
 pub fn try_next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) ->
-    Result[bool, RoomError] waits {
+    Result[Option[bool], RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
-        return Ok(false)
+        return Ok(Some(false))
     }
     let frame = wire_client.try_next(conn)
     room.conn = Some(take conn)
     if let Error(Empty) = frame {
-        return Ok(true)
+        return Ok(None)
     }
-    took(mut room, take frame, mut into)
+    Ok(Some(took(mut room, take frame, mut into)?))
 }
 
 fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runner.Frame,

@@ -294,20 +294,7 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
     if list.len(room_client.peers(joined_room)) != 0 {
         return Error(12u64)
     }
-    let mut settled = false
-    for _ in 0u64 .. 12u64 {
-        let m = room_client.member(joined_room)
-        if let (Some(me), Some(_)) = (m.you, m.roster.revision) {
-            if client_peers(m) == one_peer(me) {
-                settled = true
-                break
-            }
-        }
-        match room_client.next(mut joined_room, mut into) {
-            Ok(true) => (),
-            _ => break,
-        }
-    }
+    let settled = settled_alone(mut joined_room, mut into)
     let _ = room_client.leave(take joined_room)
     let _ = wire_client.close(take other)
     let _ = fixture.end(take running, 5000u64)
@@ -350,6 +337,161 @@ fn room_client_keeps_quiet_link(c: Clock, random: Random, tasks: Tasks, net: Net
     }
     if !kept {
         return Error(5u64)
+    }
+    Ok(())
+}
+
+// A peer outside the waiting task: after `delay_ms` it joins the room and broadcasts
+// `message`, then holds its session until `hold` closes.
+type NotePeer: send {
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    address: Addr,
+    keys: List[Bytes],
+    message: Bytes,
+    delay_ms: u64,
+    hold: Receiver[()],
+}
+
+fn note_peer(take p: NotePeer) waits {
+    let NotePeer(tasks: tasks, net: net, clock: c, random: random, address: address,
+        keys: take keys, message: take message, delay_ms: delay_ms, hold: take hold) = take p
+    std.clock.sleep_ns(c, delay_ms * 1000000u64)
+    let session = wire_defaults(262144u64, std.http_origin.native_origin())
+    let Ok(take peer) = wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
+        address, c, random, keys, None, session.socket, 5000u64, 3000u64) else {
+        return
+    }
+    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
+    if let Some(_) = room_law_you(peer) {
+        wire_client.send_frame(peer, Send(0u32, None, take message))
+    }
+    let _ = channel.receive(hold)
+    let _ = wire_client.close(take peer)
+}
+
+// Starts a NotePeer on the running place. Dropping the returned sender releases it.
+fn start_note_peer(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,
+    message: Bytes) -> (Sender[()], Task[()]) {
+    let (release, hold): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let seed = NotePeer(tasks, net, clock: c, random, address: option.unwrap(fixture.status(
+        running).addr), keys: result.unwrap(fixture.entry_keys(code.describe(
+        room_law_large_entries))), message: clone(message), delay_ms: 300u64, hold: take hold)
+    let run: fn(take NotePeer) -> () waits = note_peer
+    (take release, task.spawn(tasks, bytes 16777216u64, take seed, run))
+}
+
+// Waits on the note channel alone: drains the membership until try_next says None, then
+// parks with a 20 s deadline. True once a broadcast of `sought` has arrived; false when a
+// park reaches its deadline, which is a lost wake.
+fn noted_message(mut joined_room: room_client.Membership[List[Bytes], Bytes], notes: Receiver[u64],
+    c: Clock, sought: Bytes) -> bool waits {
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+    for _ in 0u64 .. 64u64 {
+        loop {
+            match room_client.try_next(mut joined_room, mut into) {
+                Ok(None) => break,
+                Ok(Some(true)) => (),
+                _ => return false,
+            }
+        }
+        for entry in into {
+            if let Message(_, direct, m) = entry {
+                if !direct && m == sought {
+                    return true
+                }
+            }
+        }
+        match channel.receive_until(notes, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
+            20000u64))) {
+            Ok(n) if n == 7u64 => (),
+            _ => return false,
+        }
+    }
+    false
+}
+
+// Reads until the client holds a seat and the settled roster is only that seat.
+fn settled_alone(mut joined_room: room_client.Membership[List[Bytes], Bytes], mut into: List[
+    room_client.RoomIn[List[Bytes], Bytes]]) -> bool waits {
+    for _ in 0u64 .. 12u64 {
+        let m = room_client.member(joined_room)
+        if let (Some(me), Some(_)) = (m.you, m.roster.revision) {
+            if client_peers(m) == one_peer(me) {
+                return true
+            }
+        }
+        match room_client.next(mut joined_room, mut into) {
+            Ok(true) => (),
+            _ => return false,
+        }
+    }
+    false
+}
+
+// The lost wake (room_client.notify): drained to None, the waiter parks on its note channel
+// with a far deadline, and a peer that joins and broadcasts afterwards wakes it before the
+// deadline with the frames that carry the broadcast.
+@test
+fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+        5000u64) ?=> |_| 1u64
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
+        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+    if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
+        return Error(3u64)
+    }
+    let (note_to, notes): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    if !room_client.notify(mut joined_room, note_to, 7u64) {
+        return Error(4u64)
+    }
+    let payload = room_law_bytes(1u64, 0x4eu8)
+    let (release, peer) = start_note_peer(tasks, net, c, random, running, payload)
+    let woke = noted_message(mut joined_room, notes, c, b"N")
+    drop(take release)
+    let _ = task.join(take peer)
+    let _ = room_client.leave(take joined_room)
+    let _ = fixture.end(take running, 5000u64)
+    if !woke {
+        return Error(5u64)
+    }
+    Ok(())
+}
+
+// The registration survives rejoin: notify on the first session, rejoin, and a peer's
+// broadcast on the new session still wakes the parked waiter.
+@test
+fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+        5000u64) ?=> |_| 1u64
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
+        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+    if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
+        return Error(3u64)
+    }
+    let (note_to, notes): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    if !room_client.notify(mut joined_room, note_to, 7u64) {
+        return Error(4u64)
+    }
+    room_client.rejoin(mut joined_room) ?=> |_| 5u64
+    if !settled_alone(mut joined_room, mut into) {
+        return Error(6u64)
+    }
+    let payload = room_law_bytes(1u64, 0x4eu8)
+    let (release, peer) = start_note_peer(tasks, net, c, random, running, payload)
+    let woke = noted_message(mut joined_room, notes, c, b"N")
+    drop(take release)
+    let _ = task.join(take peer)
+    let _ = room_client.leave(take joined_room)
+    let _ = fixture.end(take running, 5000u64)
+    if !woke {
+        return Error(7u64)
     }
     Ok(())
 }

@@ -68,7 +68,7 @@ fn funding_refused(f: Funding, name: String) {
 }
 
 /// bug: A room can create a client or output buffer without funding its typed queues, or retain more messages than were admitted.
-/// oracle: At width two the client costs one 4,096-byte task, two channels each with two typed slots, and two adapter output slots. A third message is dropped while the first two retain order.
+/// oracle: At width two the client costs one 4,096-byte task, two channels each with two typed slots, one note channel with one u64 slot, and two adapter output slots. A third message is dropped while the first two retain order.
 @test
 fn funded_room_client() -> Result[(), ()] {
     let envelope = std.data.Limits(input_bytes: 256, depth: 6, nodes: 24, collection: 8,
@@ -77,7 +77,7 @@ fn funded_room_client() -> Result[(), ()] {
         b"signal.FundingSettings(room_client_bytes: Some(4096), room_out: Some(2))", envelope))
     let message: Option[u8] = None
     let client = result.unwrap(client_reservation(f, message))
-    let expected = 288 + 4096 + 128 + 2 * bytes[Entry[u8]] + 2 * bytes[Outgoing[u8]] +
+    let expected = 288 + 4096 + 192 + 2 * bytes[Entry[u8]] + 2 * bytes[Outgoing[u8]] + bytes[u64] +
         option.unwrap(charge.seq(bytes[runner.room_client.RoomOut[List[Bytes], u8]], 2))
     if client.price != expected {
         fail("wrong room task and channel reservation")

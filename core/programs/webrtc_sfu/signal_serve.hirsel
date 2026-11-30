@@ -242,6 +242,9 @@ type ClientStart[M: send]: send {
     entries: Sender[Entry[M]],
     ready: Sender[peer.RoomId],
     outs: Receiver[Outgoing[M]],
+    // The task's one inbox: the room's reader and unit 0 each note it here.
+    notes: Receiver[u64],
+    noting: Sender[u64],
     clock: Clock,
     timing: ServiceTiming,
     until: u64
@@ -252,6 +255,7 @@ type RoomClient[M: send] {
     room: peer.RoomId,
     entries: Receiver[Entry[M]],
     outs: Sender[Outgoing[M]],
+    wake: Sender[u64],
     quitting: bool,
     task: Option[Task[()]]
 }
@@ -261,11 +265,13 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
     timing: ServiceTiming, client: ClientReservation[M], until: u64) -> Option[RoomClient[M]] {
     let (entries_to, entries): (Sender[Entry[M]], Receiver[Entry[M]]) = channel.new(client.width)
     let (outs, outs_from): (Sender[Outgoing[M]], Receiver[Outgoing[M]]) = channel.new(client.width)
+    let (wake, notes): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let start = ClientStart(room: room, dial: take dial, entries: take entries_to,
-        ready: take ready, outs: take outs_from, clock: clock, timing: timing, until: until)
+        ready: take ready, outs: take outs_from, notes: take notes, noting: channel.sender(wake),
+        clock: clock, timing: timing, until: until)
     match task.try_spawn(tasks, bytes client.task_grant, take start, run_room_client) {
         Ok(take t) => Some(RoomClient(room: room, entries: take entries, outs: take outs,
-            quitting: false, task: Some(take t))),
+            wake: take wake, quitting: false, task: Some(take t))),
         Error(_) => None,
     }
 }
@@ -273,16 +279,19 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
 // One room's client: it joins, rejoins after `Lost` with bounded backoff until it gets a
 // session, posts what it receives to unit 0 and marks the room ready, and sends what
 // unit 0 hands it. Every blocking call is here, so a slow relay or a rejoin backoff
-// delays only this room.
+// delays only this room. It waits on its one note channel: the room's reader notes it for
+// each frame, unit 0 after each hand-off, and the deadline is the next rejoin or `until`.
 fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
     let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready,
-        outs: take outs, clock: clock, timing: timing, until: until) = take s
+        outs: take outs, notes: take notes, noting: take noting, clock: clock, timing: timing,
+        until: until) = take s
     let made: Result[runner.room_client.Membership[List[Bytes], M], runner.room_client.RoomError] =
         runner.room_client.membership(take dial)
     let Ok(take member) = take made else {
         return
     }
     let mut c = take member
+    let _ = runner.room_client.notify(mut c, noting, 0u64)
     let mut down = true
     let mut retry_at = 0u64
     let mut retry_ns = timing.rejoin_initial_ns
@@ -307,9 +316,13 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
             }
         }
         let mut into: List[runner.room_client.RoomIn[List[Bytes], M]] = list.new()
+        let mut took = false
         if !down {
             match runner.room_client.try_next(mut c, mut into) {
-                Ok(true) => (),
+                Ok(None) => (),
+                Ok(Some(true)) => {
+                    took = true
+                },
                 Error(Unbound) => return,
                 Error(CallerChanged) => return,
                 _ => {
@@ -350,8 +363,14 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
                 },
             }
         }
-        if !moved {
-            host.sleep_until(clock, wait_until(None, now, timing.active_tick_ns, until))
+        // Park only after the room said None: a later frame notes the channel.
+        if !moved && !took {
+            let at = if down {
+                order.min(retry_at, until)
+            } else {
+                until
+            }
+            let _ = channel.receive_until(notes, At(clock, at))
         }
     }
     let _ = runner.room_client.leave(take c)
@@ -617,10 +636,16 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         // loses them, counted against its room.
         for i in 0u64 .. list.len(clients) {
             let room = clients[i].room
+            let mut handed = false
             for take o in take_out(mut pool, room) {
                 if let Error(_) = channel.try_send(clients[i].outs, Say(take o)) {
                     drop_out(mut pool, room)
+                } else {
+                    handed = true
                 }
+            }
+            if handed {
+                let _ = channel.try_send(clients[i].wake, 0u64)
             }
         }
         for room in take_ended(mut pool) {
@@ -634,6 +659,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         while i < list.len(clients) {
             if clients[i].quitting {
                 if let Ok(()) = channel.try_send(clients[i].outs, Quit) {
+                    let _ = channel.try_send(clients[i].wake, 0u64)
                     let c = list.remove(mut clients, i)
                     let RoomClient(task: take t, ..) = take c
                     if let Some(take h) = take t {
@@ -649,8 +675,9 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         }
     }
     for take c in clients {
-        let RoomClient(outs: take to, task: take t, ..) = take c
+        let RoomClient(outs: take to, wake: take noting, task: take t, ..) = take c
         let _ = channel.send(to, Quit)
+        let _ = channel.try_send(noting, 0u64)
         if let Some(take h) = take t {
             list.push(mut quit, take h)
         }

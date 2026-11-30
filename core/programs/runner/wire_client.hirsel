@@ -14,6 +14,13 @@ pub type Command: send = Send(runner.Frame) | RoomSet(u32, Latest[RoomState], Se
 // same queue through `alarm`, so one receive sees a frame, the end or the bound in order.
 pub type Incoming: send = Got(runner.Frame) | Woke(u64) | Gone
 
+// A note-out registration: after the reader queues a frame or Gone, it try_sends `value` on
+// the sender. A full channel drops the note, since one note already waits there.
+pub type Note: send {
+    to: Sender[u64],
+    value: u64
+}
+
 // `shut` holds the code of the peer's Close, once one arrives.
 pub type Conn {
     to: Sender[Command],
@@ -40,7 +47,27 @@ type Read: send {
     clock: Clock,
     idle_ms: u64,
     eager: bool,
-    shut: Sender[u16]
+    shut: Sender[u16],
+    notes: Option[Receiver[Note]]
+}
+
+// The reader's registration and where a replacement comes from.
+type Noted {
+    from: Option[Receiver[Note]],
+    note: Option[Note]
+}
+
+// Takes the newest registration, then notes it. Called after each queue, so a registration
+// made before the waiter drains is seen by the note of any frame the drain missed.
+fn note_out(mut n: Noted) {
+    if let Some(from) = n.from {
+        while let Ok(take newer) = channel.try_receive(from) {
+            n.note = Some(take newer)
+        }
+    }
+    if let Some(note) = n.note {
+        let _ = channel.try_send(note.to, note.value)
+    }
 }
 
 type Write: send {
@@ -110,14 +137,17 @@ fn read_frame(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wso
 }
 
 fn read(take seed: Read) -> () waits {
-    let to = channel.sender(seed.to)
-    read_frames(take seed)
+    let mut s = take seed
+    let to = channel.sender(s.to)
+    let mut noted = Noted(from: replace(mut s.notes, None), note: None)
+    read_frames(take s, mut noted)
     let _ = channel.send(to, Gone)
+    note_out(mut noted)
 }
 
-fn read_frames(take seed: Read) -> () waits {
+fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
     let Read(reader: take input, to: take to, control: take control, credits: take credits,
-        clock: c, idle_ms: idle_ms, eager, shut: take shut) = take seed
+        clock: c, idle_ms: idle_ms, eager, shut: take shut, ..) = take seed
     let mut r = take input
     // The SDK leaves half its idle window for the peer's Pong. A fixture
     // supplies the interval between its two probes directly.
@@ -149,6 +179,7 @@ fn read_frames(take seed: Read) -> () waits {
                     if let Error(_) = channel.send(to, Got(take f)) {
                         return
                     }
+                    note_out(mut noted)
                     probing = false;
                     pending = false
                 },
@@ -426,7 +457,7 @@ fn funded_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Random, ke
     let made = open_socket(take socket, string.as_bytes("127.0.0.1"), c, random, keys, take token,
         config, until)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
-    Ok(conn_over(tasks, take made, c, idle_ms, false, mut mailbox) ?=> Transport)
+    Ok(conn_over(tasks, take made, c, idle_ms, false, mut mailbox, None) ?=> Transport)
 }
 
 /// `connect_socket` on an in-process place, through its dial client. Its reads have no
@@ -437,7 +468,7 @@ pub fn connect_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock
     client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     let made = open_dial(dialer, c, random, keys, take token, config)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
-    Ok(conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox) ?=> Transport)
+    Ok(conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox, None) ?=> Transport)
 }
 
 // The idle bound of an in-process connection's reads: none, as CONC-17 has no timed receive.
@@ -445,7 +476,8 @@ const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 
 fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound,
     runner.Caller, store.StreamId, ClientWindow), c: Clock, idle_ms: u64, eager: bool,
-    mut mailbox: Option[Mailbox]) -> Result[Conn, std.wsock.Error] {
+    mut mailbox: Option[Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn,
+    std.wsock.Error] {
     let (take r, take w, take out, take who, minted, window) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
     let frames = match view mailbox {
@@ -455,7 +487,8 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (shut_to, shut): (Sender[u16], Receiver[u16]) = channel.new(1u64)
     let read_seed = Read(reader: take r, to: take frames, control: channel.sender(to),
-        credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to)
+        credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to,
+        notes: take notes)
     let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read) ?=> |(cap,
         _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)

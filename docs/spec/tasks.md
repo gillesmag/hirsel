@@ -323,6 +323,18 @@ type Hits: shareable + send { n: u64 }
 fn bump(mut a: Arc[Hits]) { a.n += 1 }                   // refused: OWN-12, not writable
 ```
 
+**One inbox per task.** A task that waits for several sources has one `Receiver` and
+waits on it with `receive` or `receive_until`. Each other source wakes it by sending a
+note on that receiver: a channel's producer sends after its `try_send`, a `Latest`
+publisher sends after `publish`, and a Room membership's reader sends after it queues a
+frame (`room_client.notify`, as for a shared receive, [NET-20](net.md#net-20-shared-receives)).
+A note coalesces. A full note channel drops it, because the waiter drains every source
+without waiting after any wake and only then parks again. Waking a task this way adds
+no event kind: each note is an ordinary channel event ([CONC-10](#conc-10-event-order)),
+and no state is shared. A multi-way `select` over several receivers, or over a channel
+and a `Latest`, is a non-goal: it would need a registration set at each wait and new
+event kinds in CONC-10, for waits that one note channel already covers.
+
 ### CONC-13: Latest
 
 `Latest[T]`, for `T: shareable + send`, is a handle to a root that holds one `Arc[T]`.
