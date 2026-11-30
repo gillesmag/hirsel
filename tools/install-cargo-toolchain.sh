@@ -79,7 +79,11 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$(dirname "$prefix")/.hirsel-cargo.XXXXXX")
 
-python3 -B tools/buck2/bootstrap_llvm.py
+if [[ -z "${HIRSEL_CONFIG_EXPORTER:-}${HIRSEL_CONFIG_PROJECTIONS:-}" ]]; then
+    cargo fetch --locked
+    HIRSEL_CONFIG_EXPORTER=$(python3 -B tools/buck2/bootstrap_config_exporter.py)
+fi
+HIRSEL_CONFIG_EXPORTER="${HIRSEL_CONFIG_EXPORTER:-}" python3 -B tools/buck2/bootstrap_llvm.py
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 cargo rustc --locked --release --target "$target" -p hirsel-cli --bin hirsel "${driver_flags[@]}"

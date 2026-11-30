@@ -30,7 +30,9 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Check Linux and Darwin release crate notices
-        run: python3 tools/toolchain-dist/notices.py --check-crates
+        run: |
+          export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          python3 tools/toolchain-dist/notices.py --check-crates
       - name: Darwin laws
         run: |
           buck=.buck2/bin/buck2

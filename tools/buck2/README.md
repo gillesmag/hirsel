@@ -69,6 +69,14 @@ result could not be uploaded (`allow_cache_uploads`) anyway.
 
 ## Formatting before a commit
 
+On an RE-prepared checkout, run `python3 tools/buck2/project_config.py` to
+refresh the worktree config projections. If the pre-commit hook needs a
+projection for a staged package manifest, run
+`python3 tools/buck2/project_config.py --staged`. The hook looks up the exact
+manifest bytes in the Git index. Both commands write
+`.buck2/config-projections.json` by default. For projections from an RE
+preparation job, set `HIRSEL_CONFIG_PROJECTIONS` to the JSON file it returned.
+
 `python3 tools/buck2/fmt.py` formats Rust with the pinned rustfmt. `--check`
 checks changed first-party Rust files, and `--check --full-tree` checks every
 crate. Rust changes also trigger Buck2 metadata checks for Darwin workspace

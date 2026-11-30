@@ -4,6 +4,10 @@
 supported runtime targets and feature variants, and the installed helper
 entries and socket names. To render the standalone installer from this checkout,
 run `python3 tools/toolchain-dist/product.py installer > install.sh`.
+This reads the checkout's config projections. For an explicitly local release
+build, set `HIRSEL_CONFIG_EXPORTER` to the path printed by
+`python3 tools/buck2/bootstrap_config_exporter.py` before running the release
+tools.
 
 Each bundle ships `hirsel-exec-helper` for the desktop targets of its runtime
 archives. The Linux build links those helpers with the pinned link kit. For

@@ -11,6 +11,8 @@ if [[ ! -x "$toolchain_bin/rustc" || ! -x "$toolchain_bin/cargo" ]]; then
     sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.99.0
 fi
 cargo fetch --locked
+HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+export HIRSEL_CONFIG_EXPORTER
 bolt_tools_dir="${HIRSEL_BOLT_TOOLS_DIR:-/tmp/hirsel-bolt-tools}"
 bolt_tools_sha="$(awk '$1 == "bolt_tools" { print $2; exit }' tools/native-toolchain/llvm-23.lock)"
 if [[ ! -x "$bolt_tools_dir/bin/llvm-bolt" || ! -f "$bolt_tools_dir/.sha256" || "$(cat "$bolt_tools_dir/.sha256")" != "$bolt_tools_sha" ]]; then

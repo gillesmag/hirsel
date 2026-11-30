@@ -1,6 +1,21 @@
 load(":platforms.bzl", "declare_platforms")
 load(":host_transition.bzl", "host_transition")
 
+[
+    genrule(
+        name = "config-projections",
+        srcs = {
+            "project_config.py": "project_config.py",
+            "request.json": request,
+        },
+        out = "config-projections.json",
+        cmd = 'python3 "$SRCDIR/project_config.py" --emit $(location root//:hirsel-config-export-bin-hirsel-config-export) ' +
+              '"$SRCDIR/request.json" "$OUT"',
+    )
+    for request in [read_root_config("hirsel", "config_projection_request", "")]
+    if request
+]
+
 # The codec corpus executes the browser ES modules on the pool as well as locally.
 http_archive(
     name = "sdk-node",
@@ -285,6 +300,7 @@ export_file(name = "scratch.py", visibility = ["PUBLIC"])
 # Sources of the installed-client regression test.
 [export_file(name = source, src = source, mode = "reference", visibility = ["PUBLIC"]) for source in [
     "bootstrap.py",
+    "bootstrap_config_exporter.py",
     "bootstrap_store.py",
     "bootstrap_llvm.py",
     "build_script_inputs.py",

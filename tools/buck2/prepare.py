@@ -99,6 +99,10 @@ def configure():
     except ValueError as error:
         print(f'prepare: {error}', file=sys.stderr)
         return 1
+    if arguments and not (env.get('HIRSEL_CONFIG_EXPORTER') or env.get('HIRSEL_CONFIG_PROJECTIONS')):
+        from bootstrap_config_exporter import bootstrap_exporter
+
+        env['HIRSEL_CONFIG_EXPORTER'] = str(bootstrap_exporter())
     subprocess.run([sys.executable, str(HERE / 'bootstrap.py')], check=True, cwd=ROOT,
                    stdout=subprocess.DEVNULL, env=env)
     local = ROOT / '.buckconfig.local'

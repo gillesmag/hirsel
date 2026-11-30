@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTER = 'crates/hirsel-config-export'
 SOURCE = Path('crates/leaf/value')
-TOOLS = ('tools/toolchain-dist/hcfg.py', 'tools/buck2/bootstrap_store.py',
+TOOLS = ('tools/buck2/bootstrap_config_exporter.py', 'tools/buck2/bootstrap_store.py',
          'tools/buck2/rust_environment.py')
 
 CARGO = '''import json, os, pathlib, sys
@@ -77,12 +77,14 @@ class ConfigExporterCache(unittest.TestCase):
             'CARGO': str(cargo or self.cargo),
             'HIRSEL_BUCK2_STORE': str(self.store if store is None else store),
             'HOME': str(self.scratch),
-            'PYTHONPATH': str(root / 'tools/toolchain-dist'),
+            'PYTHONPATH': str(root / 'tools/buck2'),
         }
         for name in ('HIRSEL_CONFIG_EXPORTER', 'CARGO_TARGET_DIR'):
             env.pop(name, None)
         return subprocess.run(
-            [sys.executable, '-c', 'import hcfg; print(hcfg.read("fixture.hcfg", "fixture.Root"))'],
+            [sys.executable, '-c', 'from bootstrap_config_exporter import bootstrap_exporter; '
+             'import json, subprocess; print(json.loads(subprocess.check_output('
+             '[bootstrap_exporter(), "fixture.Root", "fixture.hcfg"]))["value"])'],
             cwd=root, env=env, capture_output=True, text=True,
         )
 

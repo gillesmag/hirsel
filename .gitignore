@@ -28,6 +28,7 @@
 /tools/buck2/toolchains/rust-files/
 /tools/buck2/toolchains/llvm-files/
 /tools/buck2/bin/
+/tools/buck2/.config-projection-*/
 
 # Python bytecode
 __pycache__/

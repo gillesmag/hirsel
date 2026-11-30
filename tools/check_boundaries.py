@@ -56,7 +56,7 @@ def source_violations(source, modules):
                 break
 
 
-def violations(root, staged=False):
+def package_manifests(root, staged=False):
     if staged:
         paths = git_paths(root, 'ls-files', '-z', '--', str(PROGRAMS))
         manifest_paths = {path for path in paths if Path(path).parent.parent == PROGRAMS
@@ -64,11 +64,21 @@ def violations(root, staged=False):
     else:
         manifest_paths = {str(path.relative_to(root)) for path in (root / PROGRAMS).glob('*/hirsel.hcfg')}
     revision = ':0' if staged else None
+    manifests = snapshot(root, revision, manifest_paths)
+    if missing := manifest_paths - manifests.keys():
+        raise ValueError(f'{min(missing)}: cannot read package manifest')
+    return manifests
+
+
+def violations(root, staged=False):
+    revision = ':0' if staged else None
+    projections = hcfg.projection_path(root)
     manifests = []
     qualified = {}
     source_paths = set()
-    for path, data in sorted(snapshot(root, revision, manifest_paths).items()):
-        manifest = hcfg.project('/dev/stdin', 'pkg_v1.Package', input_bytes=data)['value']
+    for path, data in sorted(package_manifests(root, staged).items()):
+        manifest = hcfg.projected(path, 'pkg_v1.Package', projections=projections,
+                                  input_bytes=data, staged=staged)['value']
         package = manifest['name']
         sources = dict(manifest['sources'])
         test_sources = dict((hcfg.option(manifest['tests']) or {}).get('sources', []))
@@ -110,7 +120,7 @@ def check(root, staged=False):
             print(f'{path}:{line}: {rule}: {symbol} in [sources]. Move to [tests.sources].',
                   file=sys.stderr)
             ok = False
-    except (ValueError, KeyError, OSError) as error:
+    except (ValueError, KeyError, OSError, TypeError, subprocess.CalledProcessError) as error:
         print(f'check_boundaries: {error}', file=sys.stderr)
         return False
     for path, rule, symbol in sorted(remaining):

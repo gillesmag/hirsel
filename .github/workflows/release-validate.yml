@@ -107,6 +107,7 @@ jobs:
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           mkdir "$RUNNER_TEMP/release"
+          export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
           cd "$RUNNER_TEMP/release"
           asset=$(python3 "$GITHUB_WORKSPACE/tools/toolchain-dist/product.py" asset "$RELEASE_TAG")
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \

@@ -75,6 +75,7 @@ jobs:
               echo 'mac_reason=Mac laws run separately from the nightly corpus comparison.'
               rustup toolchain install --no-self-update
               cargo fetch --locked
+              export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
               dist_help=$(tools/toolchain-dist/build --help)
               if ! grep -Eq -- '(^|[[:space:]])--host([=[:space:]]|$)' <<< "$dist_help"; then
                 echo 'nightly_reason=Waiting for R4: toolchain-dist/build --host aarch64-apple-darwin.'
@@ -160,7 +161,8 @@ jobs:
           export "$deployment_env=$floor"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/bootstrap_llvm.py
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
+            python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           clang=$(xcrun --sdk macosx --find clang)
           printf '#!/bin/bash\nexec %q -isysroot %q "$@"\n' "$clang" "$sdk" > "$RUNNER_TEMP/fixture-cc"
@@ -231,7 +233,8 @@ jobs:
           export "$deployment_env=$floor"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/bootstrap_llvm.py
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
+            python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
           LLVM_SYS_231_PREFIX="$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files" \
@@ -279,7 +282,8 @@ jobs:
           echo "$deployment_env=$floor" >> "$GITHUB_ENV"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/bootstrap_llvm.py
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
+            python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > "$LLVM_SYS_231_PREFIX/bin/clang.cfg"
           ln -sf "$LLVM_SYS_231_PREFIX/bin/ld.lld" "$RUNNER_TEMP/driver-inputs/kit/ld.lld"
@@ -330,7 +334,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/bootstrap_llvm.py
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
+            python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           # The compiler and harness left their Cargo profile directory, so they
@@ -381,7 +386,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/bootstrap_llvm.py
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
+            python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -425,14 +431,13 @@ jobs:
               trap '"'"'.buck2/bin/buck2 kill >/dev/null 2>&1 || true; chown -R "$HOST_UID:$HOST_GID" /out /src'"'"' EXIT
               . tools/toolchain-dist/linux-release-setup.sh
               tools/toolchain-dist/build --local --num-threads 4 --output /out/prefix --work /out/prefix-work
+              python3 tools/toolchain-dist/product.py export-runtimes aarch64-apple-darwin \
+                /out/prefix /out/darwin-runtime-archives
             '
           mv "$RUNNER_TEMP/out/prefix" "$RUNNER_TEMP/prefix"
+          mv "$RUNNER_TEMP/out/darwin-runtime-archives" "$RUNNER_TEMP/darwin-runtime-archives"
       - name: Build the Linux-to-Darwin corpus
         run: tools/ci/side.sh "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/linux-corpus"
-      - name: Export the Darwin runtime archives
-        run: |
-          python3 tools/toolchain-dist/product.py export-runtimes aarch64-apple-darwin \
-            "$RUNNER_TEMP/prefix" "$RUNNER_TEMP/darwin-runtime-archives"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-nightly-corpus
@@ -472,6 +477,7 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
+          export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
           tools/toolchain-dist/build --host aarch64-apple-darwin \
             --runtime-archives "$RUNNER_TEMP/darwin-runtime-archives" --output "$RUNNER_TEMP/prefix"
       - name: Compare cross-built and native Mach-O files
