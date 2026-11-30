@@ -103,15 +103,26 @@ print("connected Front stream")
     )));
 
     let install = Mode::Install(1, InstallKind::Genesis, Vec::new());
-    rig.ask(launch(4, &work, install));
+    let forwarding = |image, mode| {
+        let Request::Start(mut launch) = launch(image, &work, mode) else {
+            unreachable!()
+        };
+        launch.args = ["--hirsel-compiler-worker=/opt/hirsel", "app"]
+            .map(String::from)
+            .into();
+        Request::Start(launch)
+    };
+    rig.ask(forwarding(4, install));
     rig.until(|events| ended(events, &role(Role::Install(1))));
     assert_eq!(
         held("install"),
-        ["args --hirsel-n-place=65536 --hirsel-install-child=0 app"]
+        [
+            "args --hirsel-n-place=65536 --hirsel-compiler-worker=/opt/hirsel --hirsel-install-child=0 app"
+        ]
     );
 
     let _probe = TcpStream::connect(address).unwrap();
-    rig.ask(launch(0, &work, Mode::Serving(1, serve(5, None))));
+    rig.ask(forwarding(0, Mode::Serving(1, serve(5, None))));
     let end = Instant::now() + Duration::from_secs(10);
     while !fs::read_to_string(work.join("fds-serving")).is_ok_and(|s| s.contains("args")) {
         assert!(Instant::now() < end);
@@ -125,7 +136,47 @@ print("connected Front stream")
     assert_eq!(lines[4], "connected Unix endpoint", "control {control}");
     assert_eq!(lines[5], "connected Front stream");
     assert!(lines[6].starts_with("args --hirsel-wake --hirsel-idle=250 "));
-    assert!(lines[6].ends_with("--hirsel-activation=5 app"));
+    assert!(lines[6].ends_with("--hirsel-compiler-worker=/opt/hirsel --hirsel-activation=5 app"));
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
+}
+
+#[test]
+fn dev_host_options_precede_the_store_boundary() {
+    let arguments = [
+        "--hirsel-compiler-worker=/opt/hirsel",
+        "--hirsel-compiler-settings=/work/settings.hcfg",
+        "--hirsel-compiler-set=host.compiler.workers=2",
+        "--hirsel-set=host.foreign.wasm_stack=65536",
+        "--hirsel-exec=approval",
+        "--origin",
+        "http://127.0.0.1:8080",
+        "--hirsel-compiler-set=literal-guest-word",
+    ];
+    let command = super::dev::command(
+        Path::new("place"),
+        65536,
+        Some((1, 2)),
+        None,
+        &arguments.map(String::from),
+    );
+    assert_eq!(
+        command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "--hirsel-n-place=65536",
+            "--hirsel-store-id=00000000000000010000000000000002",
+            "--hirsel-compiler-worker=/opt/hirsel",
+            "--hirsel-compiler-settings=/work/settings.hcfg",
+            "--hirsel-compiler-set=host.compiler.workers=2",
+            "--hirsel-set=host.foreign.wasm_stack=65536",
+            "--hirsel-exec=approval",
+            "--hirsel-dev-store",
+            "--origin",
+            "http://127.0.0.1:8080",
+            "--hirsel-compiler-set=literal-guest-word",
+        ]
+    );
 }

@@ -141,7 +141,7 @@ pub(crate) fn command(
             hirsel_core_ids::hex::encode(&predecessor)
         ));
     }
-    command.arg("--hirsel-dev-store").args(arguments);
+    spawn::launch_arguments(&mut command, "--hirsel-dev-store", arguments);
     command
 }
 

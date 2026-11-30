@@ -32,6 +32,32 @@ pub(super) fn clear_activation(command: &mut Command) {
         .env_remove("LISTEN_PIDFDID");
 }
 
+pub(super) fn launch_arguments(
+    command: &mut Command,
+    boundary: impl AsRef<OsStr>,
+    arguments: &[String],
+) {
+    // Native entry parses only the leading host words. The selector is the last
+    // native word for install and dev, and the first program word for serving.
+    let prefix = arguments
+        .iter()
+        .take_while(|word| {
+            matches!(
+                word.split_once('=').map(|(key, _)| key),
+                Some(
+                    "--hirsel-set"
+                        | "--hirsel-compiler-worker"
+                        | "--hirsel-compiler-settings"
+                        | "--hirsel-compiler-set"
+                        | "--hirsel-exec"
+                )
+            )
+        })
+        .count();
+    let (host, program) = arguments.split_at(prefix);
+    command.args(host).arg(boundary).args(program);
+}
+
 /// What a child is started with: its absolute program path, its arguments
 /// (the program first) and its environment, all as C strings. The host
 /// provider adds the activation's `LISTEN_PID` for a serving child.
@@ -224,11 +250,12 @@ pub(super) fn spawn_child(
             if let Some(version) = serve.witness {
                 command.arg(format!("--hirsel-witness={version}"));
             }
-            command
-                .args(&image.prefix)
-                .arg(&n_place)
-                .arg(format!("--hirsel-activation={}", serve.activation))
-                .args(&launch.args);
+            command.args(&image.prefix).arg(&n_place);
+            launch_arguments(
+                &mut command,
+                format!("--hirsel-activation={}", serve.activation),
+                &launch.args,
+            );
             std::fs::create_dir_all(scratch)?;
             command
                 .env("HIRSEL_CONTROL_FD", "4")
@@ -292,12 +319,13 @@ pub(super) fn spawn_child(
                 InstallKind::Genesis => 0,
                 InstallKind::Standalone(activation) => *activation,
             };
-            command
-                .args(&image.prefix)
-                .arg(&n_place)
-                .arg(format!("--hirsel-install-child={selection}"))
-                .args(&launch.args)
-                .env("HIRSEL_HOST_PID", host_pid.to_string());
+            command.args(&image.prefix).arg(&n_place);
+            launch_arguments(
+                &mut command,
+                format!("--hirsel-install-child={selection}"),
+                &launch.args,
+            );
+            command.env("HIRSEL_HOST_PID", host_pid.to_string());
             install_target = Some(selection.max(1));
             // HostReply::InstallRefused(WrongVersion) is the largest answer.
             answer = Some((tempfile::tempfile()?, 16));

@@ -1097,11 +1097,11 @@ directory. Its name is derived from the selected package directory's identity.
 without opening the store. Dev therefore passes the allowance explicitly on every launch it
 makes from [`place.n_place`](../launch-settings.md#place-n-place), and prints it in the
 `serving` line. Supply the same policy for an existing release and its dev session.
-Every launch uses
-this argv order, so the allowance is inside the private prefix:
+Serving and install launches pass the allowance and forwarded native options
+before the dev store selector. The program reads the arguments after that selector.
 
 ```text
-<exe> --hirsel-n-place=N [--hirsel-install <install words>] <dev's store grant> <user --dir grants…> <user arguments…>
+<exe> --hirsel-n-place=N [--hirsel-store-id=ID] [--hirsel-install-predecessor=DIGEST] <forwarded native options…> --hirsel-dev-store <program arguments…>
 ```
 
 The store's `Dir` grant takes the first grant position whatever `--dir` values the user
