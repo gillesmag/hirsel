@@ -58,7 +58,7 @@ type RoomOwner: send {
     marked: Option[(u64, bool)],
 }
 
-fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) -> Result[RoomOwner,
+fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[RoomOwner,
     Capacity] {
     let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(link.policy.owner_tokens)
     let grants = latest.new(arc.new(empty_room_grants()))
@@ -79,7 +79,7 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) ->
             member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
     }
     let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out,
-        owner: channel.sender(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(
+        owner: copy_port(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(
         room_ring(link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64)
     let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
         marker: 0u8))) ?=> |(cap, _)| cap
@@ -596,12 +596,7 @@ fn wire_room_done(take work: WireWork) -> () waits {
     }
 }
 
-fn wire_room_sent[C: send](mut st: WireLoop[C], take writer: Box[std.wsock.Writer],
-    take buffer: Box[RoomLiveBuffer]) waits {
-    st.writer = Some(take writer)
-    if let Some(take child) = replace(mut st.wh, None) {
-        let _ = task.join(take child)
-    }
+fn wire_room_sent[C: send](mut st: WireLoop[C], take buffer: Box[RoomLiveBuffer]) {
     st.busy = false
     st.room_pass = None
     if let Some(rooms) = st.work.state.rooms {
@@ -614,8 +609,8 @@ fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
     if left == 0u64 {
         return None
     }
-    match channel.try_receive(st.inbox) {
-        Ok(take received_event) => {
+    match deque.pop_front(mut st.mail) {
+        Some(take received_event) => {
             st.room_pass = Some(left - 1u64)
             if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
                 let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
@@ -653,26 +648,10 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
         st.room_pass = None;
         return false
     }
-    let writer = option.unwrap(replace(mut st.writer, None))
     st.busy = true
-    let end = int.saturating_add(host.mono_ns(st.clock), std.wsock.MESSAGE_NS)
-    let job = WireWrite(source: LiveBuffer(take framed), cursor: 0u64, writer: take writer,
-        to: channel.sender(st.to), out: st.out, clock: st.clock, config: clone(st.c.socket), end,
-        can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end,
-        close: false, report: None)
-    start_owner_write(st.tasks, mut st.wh, mut st.done, take job)
+    let mut data: Bytes = list.with_capacity(list.len(framed.data))
+    list.append(mut data, framed.data)
+    st.unit = Some(RoomUnit(take framed))
+    wire_hand_unit(mut st, take data)
     !none(st.done)
-}
-
-fn wire_flush_frame(mut writing: WireWrite, at: u64) -> Result[bool, std.wsock.Error] waits {
-    let deadline = At(writing.clock, at)
-    match writing.source {
-        StagedFrame => std.wsock.flush(mut writing.writer, mut writing.out, deadline),
-        LiveBuffer(buffer) => std.wsock.flush_bytes(mut writing.writer, buffer.data,
-            mut writing.cursor, deadline),
-        EventPrefix(_) => std.wsock.flush_bytes(mut writing.writer, b"\x82", mut writing.cursor,
-            deadline),
-        EventSuffix(packet) => std.wsock.flush_bytes(mut writing.writer, packet, mut writing.cursor,
-            deadline),
-    }
 }

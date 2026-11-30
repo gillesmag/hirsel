@@ -689,7 +689,7 @@ fn new_credit_update() -> Latest[CreditUpdate] {
 
 type CreditOwner: send {
     state: Latest[CreditUpdate],
-    wake: Sender[WireEvent],
+    wake: WirePort,
 }
 
 fn copy_credit_update(value: CreditUpdate) -> CreditUpdate {
@@ -700,7 +700,7 @@ fn copy_credit_update(value: CreditUpdate) -> CreditUpdate {
 
 fn credit_post(owner: CreditOwner, updated: CreditUpdate) {
     latest.publish(owner.state, arc.new(updated))
-    let _ = channel.try_send(owner.wake, wire_event(CreditWake))
+    let _ = port_try(owner.wake, wire_event(CreditWake))
 }
 
 fn publish_credit(owner: CreditOwner, epoch: u64, grant: CallCredit, refusal: Option[(u32, u32)],

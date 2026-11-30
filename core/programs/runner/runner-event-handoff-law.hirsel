@@ -70,8 +70,8 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
     let (client, _owner): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     for n in 1u64 .. PUBLISHER_INBOX + 3u64 {
         let req = LocalRequest(id: n, clock: clock, deadline: 18446744073709551615u64, credit: None,
-            caller: law_caller(1u64), key: clone(key), arg: encoded_u64(n), owner: channel.sender(
-            client), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
+            caller: law_caller(1u64), key: clone(key), arg: encoded_u64(n), owner: wire_port(
+            channel.sender(client)), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
             identity), seed: None)
         result.unwrap(execute_local(mut hd, take req, false))
     }

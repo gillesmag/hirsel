@@ -119,22 +119,20 @@ fn listen_sockets(l: Listen) -> bool {
 }
 
 // What serve_sockets spends beside its owners, Registry, pool and relay: its state and
-// owner maps, the pending-upgrade tokens, the pool's request inbox, the acceptor or
+// owner maps, the pending-upgrade tokens, the acceptor or
 // forwarder, a socket listener's refusal writers, the session factory's `bytes
 // n_service`, and the serve inbox that operate makes before it starts the task. A caller
 // that serves fewer owners uses a correspondingly smaller allowance; WIRE_OVERHEAD caps it.
 fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u64, Capacity] {
     let state = add_place_bytes(SERVE_STATE_BYTES, owners * SERVE_OWNER_STATE)?
     let pending = option.unwrap(charge.channel(bytes[()], c.socket.pending_max))
-    let requests = option.unwrap(charge.channel(bytes[WireAllocation[()]], owners *
-        WIRE_SESSION_SLOTS + 1u64))
     let inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(owners)))
     let refusals = if sockets {
         SERVE_REFUSALS * charged_task(SERVE_REFUSAL_BYTES)
     } else {
         0u64
     }
-    let channels = add_place_bytes(add_place_bytes(pending, requests)?, inbox)?
+    let channels = add_place_bytes(pending, inbox)?
     let tasks = add_place_bytes(add_place_bytes(charged_task(SERVE_TRANSPORT_BYTES), refusals)?,
         charged_task(0u64))?
     let fixed = add_place_bytes(add_place_bytes(state, channels)?, tasks)?
@@ -240,7 +238,8 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     let serving = room_serving_bytes(wire_config, p.max_sessions, n_place, rooms,
         wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
-    let local = add_place_bytes(tasks, wire_front_bytes(p.max_sessions)?)?
+    let local = add_place_bytes(tasks, wire_front_bytes(p.max_sessions,
+        wire_config.socket.max_frame)?)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }

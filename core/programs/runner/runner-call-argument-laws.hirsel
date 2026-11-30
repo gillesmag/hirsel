@@ -54,7 +54,7 @@ fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame
     if let Some(take refusal) = transport_receive(mut rig.owner, mut rig.work) {
         return take refusal
     }
-    if !wire_post(mut rig.work) {
+    if let PostTaken = wire_post(mut rig.work) {} else {
         fail("local call lost its head")
     }
     let RunRequests(take requests) = result.unwrap(channel.try_receive(rig.requests)) else {

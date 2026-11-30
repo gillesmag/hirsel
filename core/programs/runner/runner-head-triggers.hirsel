@@ -331,7 +331,7 @@ type TriggerNotice: send {
 
 type WireGrantReport: send {
     tick: Tick,
-    to: Sender[WireEvent],
+    to: WirePort,
     clock: Clock,
     deadline: u64
 }
@@ -373,7 +373,7 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
                     None => Abandoned
                 }
             }
-            let _ = channel.send(to, wire_event(GrantedDone(take tick, take outcome)))
+            let _ = port_send(to, wire_event(GrantedDone(take tick, take outcome)))
         },
     }
     Abandoned

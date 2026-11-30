@@ -143,7 +143,7 @@ fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbin
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let http = http_config()
     let (take session_front, take front_owner) = result.unwrap(runner.local_http_front(
-        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
+        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
         group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
         service_bytes: 262144u64)))
     let grants = runner.HttpGrants(check: runner.wire(code.describe(jwtbind.bind), 524288,

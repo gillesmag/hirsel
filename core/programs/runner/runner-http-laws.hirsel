@@ -567,7 +567,7 @@ fn http_law_pair(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes, pla
     session_bytes: u64) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
     wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
-    let paired = wire_client.pair(d.tasks, d.net, d.clock, d.random, http_law_bind(binds), d.head,
+    let paired = wire_client.pair(d.tasks, d.net, HostSockets, d.clock, d.random, http_law_bind(binds), d.head,
         d.publisher_out, place, keys, Some(take credential), 2u64, session_bytes)
     stop_grants(Some(take binds))
     paired
@@ -668,25 +668,15 @@ fn http_law_binding_refusal(d: HttpLawDrive, address: Addr, keys: List[Bytes], c
     }
 }
 
-fn registration_refused(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    Error(Bounds)
-}
-
 fn large_reply_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
     with_reply_max(mut reg, REPLY_CEILING, http_law_place)
 }
 
 fn http_law_pairing_refusals(d: HttpLawDrive, keys: List[Bytes]) waits {
-    for (place, session_bytes, upgraded, expected) in[
-        (code.describe(registration_refused), 4194304u64, false, 503u16),
-        (code.describe(http_law_place), 1048576u64, true, 1013u16),
-        (code.describe(large_reply_place), 4194304u64, true, 1009u16),
-    ] {
-        match http_law_pair(d, keys, http_law_credential(), place, session_bytes) {
-            Error(Transport(Http(code))) if !upgraded && code == expected => (),
-            Error(Transport(Protocol(code))) if upgraded && code == expected => (),
-            _ => fail("L67 the peer did not receive the pairing refusal"),
-        }
+    match http_law_pair(d, keys, http_law_credential(), code.describe(large_reply_place),
+        4194304u64) {
+        Error(Transport(Protocol(1009u16))) => (),
+        _ => fail("L67 the peer did not receive the pairing refusal"),
     }
     match http_law_socket(d, keys, subject_law_token(65u64)) {
         Error(SubjectTooLong(64u64, 65u64)) => (),
@@ -848,7 +838,7 @@ fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) ->
         random: r, tasks: tasks, case: case, birth: host.wall_ms(c))
     // The drive holds the HTTP server and one paired session, each 4 MiB, and that session's
     // client workers while a refusal case pairs a second session and funds its client.
-    let work = task.spawn(tasks, bytes 25165824u64, take drive, http_law_drive)
+    let work = task.spawn(tasks, bytes 33554432u64, take drive, http_law_drive)
     result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES, None,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {

@@ -1,5 +1,5 @@
-type ReplyTarget: send = WireReply(Sender[WireEvent], Option[CreditPart]) | RelayReply(
-    RelayRecipient) | SessionWire(Box[(Sender[WireEvent], Option[CreditPart], SessionWork)])
+type ReplyTarget: send = WireReply(WirePort, Option[CreditPart]) | RelayReply(
+    RelayRecipient) | SessionWire(Box[(WirePort, Option[CreditPart], SessionWork)])
 
 type CallWaiter: send {
     owner: u64,

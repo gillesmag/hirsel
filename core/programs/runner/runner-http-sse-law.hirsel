@@ -198,7 +198,7 @@ fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
     take handlers
 }
 
-fn sse_law_render_rows(to: Sender[WireEvent], at: u64, complete: bool, take rows: List[Row]) waits {
+fn sse_law_render_rows(to: WirePort, at: u64, complete: bool, take rows: List[Row]) waits {
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, at)
     let packed = if complete {
@@ -208,7 +208,7 @@ fn sse_law_render_rows(to: Sender[WireEvent], at: u64, complete: bool, take rows
     }
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete,
         payload: result.unwrap(take packed)))
-    result.unwrap(channel.send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames,
+    result.unwrap(port_send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames,
         index)), list.new())))))
 }
 
@@ -224,7 +224,7 @@ fn sse_law_rendered(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         }
         let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
         result.unwrap(channel.send(answer, Admit(who: 1u64, round: latest.handle(register))))
-        result.unwrap(channel.send(events, wire_event(JoinReady)))
+        result.unwrap(port_send(events, wire_event(JoinReady)))
         let mut rows: List[Row] = list.new()
         list.push(mut rows, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: Some(
             b"")))
@@ -647,7 +647,7 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
     let _ = at_base(mut board, 1u64, 7u32, clone(key), no_arg())
     let (live, _live_rx): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.with_capacity(2u64)
-    list.push(mut joined, Joiner(grants: None, who: 1u64, to: take live, closed: None,
+    list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take live), closed: None,
         ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
         progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
     let baseline = map.len(board.subs.indexed)
@@ -737,12 +737,12 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
     result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
-    result.unwrap(channel.send(events, wire_event(JoinReady)))
+    result.unwrap(port_send(events, wire_event(JoinReady)))
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, 1u64)
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true, payload: arc.new(
         std.http.copy_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
-    result.unwrap(channel.send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
+    result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
         mut frames, index)), list.new())))))
     result.unwrap(std.http_client.finish_request(mut client, 65536u64))
     if sse_law_event(mut client) != sse_law_vector(empty, 1u64) {
@@ -750,7 +750,7 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     }
     let terminal = owe(mut frames, 1u64, 2u64)
     frames[terminal].body = Reset(OweReset(reasons: 0u8))
-    result.unwrap(channel.send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
         mut frames, terminal)), list.new())))))
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 1001u64)
     host.sleep_until(c, until)
@@ -791,7 +791,7 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
     result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
-    result.unwrap(channel.send(events, wire_event(JoinReady)))
+    result.unwrap(port_send(events, wire_event(JoinReady)))
     let mut rows: List[Row] = list.new()
     list.push(mut rows, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: Some(b"")))
     sse_law_render_rows(events, 1u64, true, take rows)
@@ -865,13 +865,13 @@ fn sse_law_retire_requests(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         }
         let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
         result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
-        result.unwrap(channel.send(events, wire_event(JoinReady)))
+        result.unwrap(port_send(events, wire_event(JoinReady)))
         let mut owed: List[Owe] = list.new()
         let index = owe(mut owed, 1u64, 1u64)
         owe_law_push_ended(mut owed[index], TerminalUpdate(sub: 0u32, generation: 1u64,
             version: 1u64, outcome: Refused(Overloaded)))
         sse_law_fill_publisher(to)
-        result.unwrap(channel.send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
+        result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
             mut owed, index)), list.new())))))
         result.unwrap(std.http_client.finish_request(mut read, 4096u64))
         if std.http_client.status(std.http_client.head(read)) != 503u16 {
@@ -904,7 +904,7 @@ fn sse_law_fill_publisher(to: PublisherPost) {
     while let Ok(()) = try_input(to, Unsubscribed(0u64, 0u32)) {}
 }
 
-fn sse_expiry_batch(events: Sender[WireEvent], version: u64, complete: bool) waits {
+fn sse_expiry_batch(events: WirePort, version: u64, complete: bool) waits {
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, version)
     // A complete is an empty value and no rows; a delta adds its empty occurrence list.
@@ -915,7 +915,7 @@ fn sse_expiry_batch(events: Sender[WireEvent], version: u64, complete: bool) wai
     }
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete, payload: arc.new(
         std.http.copy_bytes(payload))))
-    let _ = channel.send(events, wire_event(FromRunner(update(version, Some(list.remove(mut frames,
+    let _ = port_send(events, wire_event(FromRunner(update(version, Some(list.remove(mut frames,
         index)), list.new()))))
 }
 
@@ -939,7 +939,7 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         payload: take delta))
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true,
         payload: take complete))
-    result.unwrap(channel.send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
         mut frames, index)), list.new())))))
     if sse_law_event(mut client) != sse_law_vector(B9_REPAIR, 2u64) {
         fail("a repair in the same batch must follow the stale delta")
@@ -951,11 +951,11 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
 }
 
 fn sse_expiry_complete(from: PublisherInbox, mut client: std.http_client.Connection, empty: String,
-    version: u64) -> Sender[WireEvent] waits {
+    version: u64) -> WirePort waits {
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: version)))
     result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
-    result.unwrap(channel.send(events, wire_event(JoinReady)))
+    result.unwrap(port_send(events, wire_event(JoinReady)))
     sse_expiry_batch(events, version, true)
     result.unwrap(std.http_client.finish_request(mut client, 65536u64))
     if std.http_client.status(std.http_client.head(client)) != 200u16 || sse_law_event(
@@ -1057,7 +1057,7 @@ fn sse_law_ended_vector(c: Clock, r: Random, tasks: Tasks, n: Net, vectors: SseL
     let index = owe(mut frames, 1u64, version)
     owe_law_push_ended(mut frames[index], TerminalUpdate(sub: 0u32, generation: 1u64,
         version: version, outcome: Refused(Deadline)))
-    result.unwrap(channel.send(events, wire_event(FromRunner(update(version, Some(list.remove(
+    result.unwrap(port_send(events, wire_event(FromRunner(update(version, Some(list.remove(
         mut frames, index)), list.new())))))
     if sse_law_event(mut client) != string.as_bytes(vectors.ended) || sse_law_body(mut client) !=
         b"" {

@@ -66,13 +66,14 @@ pub fn source(random: Random) -> runner.credential.Credential {
 
 // `pair` bound by ingress's binding. Its unit bind mint serves only this
 // connection's Hello, so it stops once the pair is welcomed or refused.
-pub fn pair[H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock, random: Random,
+pub fn pair[H: shareable + inert + send](tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    c: Clock, random: Random,
     head: Sender[runner.HeadInput], post: runner.PublisherPost, place: StaticFn[fn(
     mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]], keys: List[Bytes],
     take token: Option[Bytes], q: u64, n_session: u64) -> Result[(runner.wire_client.Conn, Task[
     Result[(), std.wsock.Error]]), runner.wire_client.ConnectError] waits {
     let binds = bind_task(tasks)
-    let paired = runner.wire_client.pair(tasks, n, c, random, bound_wire(binds), head, post, place,
+    let paired = runner.wire_client.pair(tasks, n, sockets, c, random, bound_wire(binds), head, post, place,
         keys, take token, q, n_session)
     runner.stop_grants(Some(take binds))
     paired

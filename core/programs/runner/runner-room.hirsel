@@ -47,7 +47,7 @@ type RoomHooks {
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
     start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random) -> Result[Option[(RoomLink,
         Task[()])], StartError] waits,
-    open: fn(take RoomLink, RoomSession, Sender[WireEvent]) -> Result[RoomOwner, Capacity],
+    open: fn(take RoomLink, RoomSession, WirePort) -> Result[RoomOwner, Capacity],
     join: fn(mut RoomOwner, u32, u64, take RoomRequest, take Caller) -> Result[(), Refusal],
     sync: fn(mut RoomOwner, Option[u32], List[(u32, u64)]),
     set: fn(mut RoomOwner, u32, Option[Bytes]) -> Result[(), u16],

@@ -42,7 +42,7 @@ fn jwt_client(take d: JwtClient) -> String waits {
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[JwtGrant]] = None
-    let pair = runner.wire_client.pair_config(tasks, n, c, r, take session_wire, take no_grants,
+    let pair = runner.wire_client.pair_config(tasks, n, HostSockets, c, r, take session_wire, take no_grants,
         head, post, code.describe(jwt_place), keys, Some(take token), config, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,

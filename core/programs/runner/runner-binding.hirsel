@@ -807,7 +807,7 @@ type WireHello[G: send]: send {
     binding: Option[BindAsk[G]],
     anonymous: Caller,
     tasks: Tasks,
-    to: Sender[WireEvent],
+    to: WirePort,
     head: WireHead
 }
 
@@ -830,7 +830,7 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
         },
         Error(_) => None,
     }
-    let _ = channel.send(to, wire_event(HelloBound(take identity, sample)))
+    let _ = port_send(to, wire_event(HelloBound(take identity, sample)))
 }
 
 // §3 "Binding": what a wire binding returns. `expires_at_ms` is the binding's exclusive expiry
@@ -927,7 +927,7 @@ fn copy_probes(probes: Option[Sender[std.stream_watch.Probe]]) -> Option[Sender[
     }
 }
 
-fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGrant[G]] {
+pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGrant[G]] {
     match supplied {
         Some(b) => Some(BindGrant(wire: copy_wire(b.wire), to: channel.sender(b.to),
             probes: copy_probes(b.probes))),

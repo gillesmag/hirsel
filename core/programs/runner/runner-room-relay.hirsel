@@ -97,7 +97,7 @@ type RoomDesk: send {
     session: RoomSession,
     grants: Latest[RoomGrantSet],
     out: Sender[RoomOut],
-    owner: Sender[WireEvent],
+    owner: WirePort,
     wake: Option[RoomBell],
     posted: bool,
     ring: Option[RoomRing],
@@ -142,7 +142,7 @@ fn notify_room_owner(mut desk: RoomDesk) {
     let Some(bell) = replace(mut desk.wake, None) else {
         return
     }
-    match channel.try_send(desk.owner, wire_event(BellRoom(bell))) {
+    match port_try(desk.owner, wire_event(BellRoom(bell))) {
         Ok(()) => {
             desk.posted = false
         },

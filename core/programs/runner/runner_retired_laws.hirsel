@@ -111,7 +111,7 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     let (ev_to, ev_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let (told_to, told_from): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let mut queue: List[PubIn] = list.new()
-    list.push(mut queue, Joined(Join(to: take ev_to, told: take told_to, mark: None, closed: None,
+    list.push(mut queue, Joined(Join(to: wire_port(take ev_to), told: take told_to, mark: None, closed: None,
         identity: None, fence: None, progress: None, taken: None, first: None, http_credit: None)))
     list.push(mut queue, Released(Release(version: Some(v1), snapshot: Some(take c1),
         answers: list.new())))
@@ -175,7 +175,7 @@ pub fn law_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> bool wa
 
 // A session joins the publisher and is told its id (0 if it could not): a sync point that is
 // not a Released, since the publisher has taken every message sent before it.
-fn join_as(to: PublisherPost, take ev: Sender[WireEvent], take mark: Option[Receiver[()]]) ->
+fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]) ->
     u64 waits {
     join_with(to, take ev, take mark, None)
 }
@@ -243,13 +243,13 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     let (l_to, l_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let (l_send, l_mark): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut l_keep = Some(take l_send)
-    let l = join_as(to, take l_to, Some(take l_mark))
+    let l = join_as(to, wire_port(take l_to), Some(take l_mark))
     let (m_to, m_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let (m_send, m_mark): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut m_keep = Some(take m_send)
-    let m = join_as(to, take m_to, Some(take m_mark))
+    let m = join_as(to, wire_port(take m_to), Some(take m_mark))
     let (f_to, f_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
-    let f = join_as(to, take f_to, None)
+    let f = join_as(to, wire_port(take f_to), None)
     let k1 = query_key(code.describe(q1))
     let mut queue: List[PubIn] = list.new()
     list.push(mut queue, Subscribed(l, 1u32, law_caller(l), clone(k1), no_arg()))
@@ -262,7 +262,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         }
     }
     let (g_to, g_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let g = join_as(to, take g_to, None)
+    let g = join_as(to, wire_port(take g_to), None)
     // M ends: its mark's only Sender goes. Nothing is Released until M's channel is read.
     m_keep = None
     let mut quiet: List[PubIn] = list.new()
@@ -278,7 +278,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         }
     }
     let (n_to, n_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let n = join_as(to, take n_to, None)
+    let n = join_as(to, wire_port(take n_to), None)
     let mut mv: List[u64] = list.new()
     let mut m2 = false
     let m_closed = drain_content(m_from, mut mv, 2u32, mut m2)
@@ -290,7 +290,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         return false
     }
     let (k_to, k_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let k = join_as(to, take k_to, None)
+    let k = join_as(to, wire_port(take k_to), None)
     let mut lv: List[u64] = list.new()
     let mut l2 = false
     let l_closed = drain_content(l_from, mut lv, 2u32, mut l2)
@@ -348,11 +348,11 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     list.push(mut ended, TerminalUpdate(sub: 1u32, generation: 0u64, version: at, outcome: Refused(
         Overloaded)))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64, to: take l_to, closed: None,
+    list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take l_to), closed: None,
         ended: list.new(), reset: None, mark: Some(take l_mark), identity: None, fence: None,
         due: false, progress: None, progressed: false, taken: None, handed: 0u64,
         http_credit: None))
-    list.push(mut joined, Joiner(grants: None, who: 2u64, to: take m_to, closed: None,
+    list.push(mut joined, Joiner(grants: None, who: 2u64, to: wire_port(take m_to), closed: None,
         ended: take ended, reset: None, mark: Some(take m_mark), identity: None, fence: None,
         due: false, progress: None, progressed: false, taken: None, handed: 0u64,
         http_credit: None))
@@ -360,7 +360,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64, outcome: Immediate(Refused(
         Overloaded)), credit: None))
     let mut waiting: List[Replies] = list.new()
-    list.push(mut waiting, Replies(recipient: Recipient(owner: 2u64, to: take m_told),
+    list.push(mut waiting, Replies(recipient: Recipient(owner: 2u64, to: wire_port(take m_told)),
         rows: take outcomes))
     sweep(mut b.subs, mut joined)
     settle(mut b.subs, mut joined, mut waiting, list.new(), at)
@@ -459,7 +459,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     service.context.marked = true
     // Past hello every session holds a Caller; a Subscribe without one ends it (1008).
     wire_law_open(mut service.context, law_caller(7u64))
-    service.context.me = Some(channel.sender(inbox))
+    service.context.me = Some(wire_port(channel.sender(inbox)))
     service.context.publisher = Some(share_post(to))
     let k1 = query_key(code.describe(q1))
     wire_know(mut service.context, reg, clone(k1))
@@ -482,7 +482,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
                 fence: _, progress: _, taken: _, first: take carried, http_credit: _) = take j
             let ses_to = take delivery
             let _ = channel.try_send(told, Admit(who: 7u64, round: latest.handle(rounds.round)))
-            let _ = channel.send(ses_to, wire_event(JoinReady))
+            let _ = port_send(ses_to, wire_event(JoinReady))
             let one = match carried {
                 Some(f) => f.sub == 1u32,
                 None => false
@@ -672,7 +672,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let (full_to, _full_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 4u64, to: take full_to, closed: None,
+    list.push(mut joined, Joiner(grants: None, who: 4u64, to: wire_port(take full_to), closed: None,
         ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
         progress: Some(take progress), progressed: false, taken: None, handed: 0u64,
         http_credit: None))
@@ -762,7 +762,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     let (s_to, s_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: channel.sender(s_to), told: take told,
+    if let Error(_) = send_input(to, Joined(Join(to: wire_port(channel.sender(s_to)), told: take told,
         mark: None, closed: None, identity: None, fence: None, progress: None, taken: None,
         first: None, http_credit: None))) {
         return false
@@ -775,7 +775,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut answers: List[CallAnswer] = list.new()
     for i in 0u64 .. 16384u64 {
         let row = DeliveryRow(stream: list.new(), p: i, outcome: Immediate(Abandoned), credit: None)
-        list.push(mut answers, CallAnswer(Recipient(owner: 999u64, to: channel.sender(s_to)),
+        list.push(mut answers, CallAnswer(Recipient(owner: 999u64, to: wire_port(channel.sender(s_to))),
             take row))
     }
     let _ = send_input(to, Released(Release(version: None, snapshot: None, answers: take answers)))
@@ -826,7 +826,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let root = latest.new(take first)
     let (s_to, s_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: take s_to, told: take told, mark: None,
+    if let Error(_) = send_input(to, Joined(Join(to: wire_port(take s_to), told: take told, mark: None,
         closed: None, identity: None, fence: Some(latest.handle(root)), progress: None, taken: None,
         first: None, http_credit: None))) {
         return false
@@ -845,7 +845,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         }
     }
     let (x_to, x_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let x = join_as(to, take x_to, None)
+    let x = join_as(to, wire_port(take x_to), None)
     // Round c named only q1's cover: no fence moved.
     let at_c = latest.read(register).at == vc && latest.read(root).latest == 0u64 && release_load(
         register, root, v0) && release_load(register, root, vc)
@@ -854,7 +854,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     let (y_to, y_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let y = join_as(to, take y_to, None)
+    let y = join_as(to, wire_port(take y_to), None)
     let at_b = {
         let f = latest.read(root)
         f.prior == 0u64 && f.latest == vb
@@ -938,7 +938,7 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
     result.unwrap(try_input(outbox, Released(Release(version: None, snapshot: None,
         answers: list.new()))))
     let first = JoinSubscribe(sub: 7u32, generation: 1, input: failed_read_sub())
-    result.unwrap(try_input(outbox, Joined(Join(to: take deliver, told: take admit_to, mark: None,
+    result.unwrap(try_input(outbox, Joined(Join(to: wire_port(take deliver), told: take admit_to, mark: None,
         closed: None, identity: None, fence: None, progress: None, taken: None, first: Some(
         take first), http_credit: None))))
     result.unwrap(try_input(outbox, Released(durable_release(VersionAt(initial + 3), list.new()))))

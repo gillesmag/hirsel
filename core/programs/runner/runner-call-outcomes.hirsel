@@ -342,7 +342,7 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())))
     let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
-        net: n, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
+        net: n, sockets: HostSockets, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
     let s0 = conn(d, 0u64)
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     let a = frame(s0)
@@ -634,7 +634,7 @@ fn note_send(d: NoteDriver, owner: u8, stream: u32, p: u64, f: StaticFn[fn(mut s
     let key = key_of(code.identity(f), std.codec.of_u64(), reply(), Some(Recovered))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1u64)
     result.unwrap(channel.send(d.head, RunRequest(runner.head_request(take caller, name, p,
-        take key, u64_arg(arg), take to))))
+        take key, u64_arg(arg), runner.wire_port(take to)))))
     let delivery = option.unwrap(runner.head_outcome(result.unwrap(channel.receive(from))))
     let runner.KeyedDone(outcome: take outcome, ..) = take delivery
     take outcome

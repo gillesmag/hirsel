@@ -120,32 +120,35 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
     }
 }
 
-// Both Batch and Reset start with the same FIN/binary octet. A blocked send owns
-// only that public octet. Once accepted, the owner chooses which frame to finish.
-fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], pool: Sender[
-    WireAllocation[C]], take held: Box[WireWrite]) -> Result[(), std.wsock.Error] waits {
-    let mut job = box.unbox(take held)
-    let (take original, take selected) = decide_event_suffix(mut job, mut service, mut st.work)?
+// Both Batch and Reset start with the same FIN/binary octet, and the Front holds
+// only that public octet. Once the transport accepted it, the owner chooses which
+// frame to finish.
+fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], shared: WireShared[C], take held: Box[EventFrame], take report: Option[Sender[u64]]) -> Result[(),
+    std.wsock.Error] waits {
+    let (take original, take selected) = decide_event_suffix(box.unbox(take held), mut service,
+        mut st.work)?
     let packet = match take selected {
         None => take original,
         Some(take reset) => {
             let groups = replace(mut st.work.state.packing, list.new())
             let rows = replace(mut st.work.state.encoded, list.new())
-            wire_pack(pool, st.encoded_to, st.encoded_from, take reset, take groups, take rows)?
+            shared_pack(shared, take reset, take groups, take rows)?
         },
     }
-    job.source = EventSuffix(box.new(take packet))
-    start_owner_write(st.tasks, mut st.wh, mut st.done, take job)
+    if list.len(packet) < 2u64 || packet[0u64] != 130u8 {
+        fail("runner: event is not a binary message")
+    }
+    let mut suffix: Bytes = list.with_capacity(list.len(packet) - 1u64)
+    list.append(mut suffix, list.slice(packet, 1u64, list.len(packet)))
+    st.unit = Some(Whole(take report))
+    wire_hand_unit(mut st, take suffix)
     Ok(())
 }
 
-fn decide_event_suffix[C: send](mut job: WireWrite, mut service: Box[Service[C]],
+fn decide_event_suffix[C: send](take starting: EventFrame, mut service: Box[Service[C]],
     mut work: WireWork) -> Result[(Bytes, Option[Frame]), std.wsock.Error] {
-    let EventPrefix(take starting) = replace(mut job.source, StagedFrame) else {
-        fail("runner: misplaced event prefix")
-    }
-    let EventFrame(packet: take original, instances: take stamps, check: take check) = box.unbox(
-        take starting)
+    let EventFrame(packet: take original, instances: take stamps, check: take check) =
+        take starting
     let permitted = release_load(check.round, check.fence, check.version)
     let advance_wire = service.step
     let selected = advance_wire(mut service.context, mut work, WEventPrefix(permitted,

@@ -22,7 +22,7 @@ fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), s
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, e)
-    let expiring = wire_client.pair(d.tasks, d.net, d.clock, d.random, take binding, d.head, d.post,
+    let expiring = wire_client.pair(d.tasks, d.net, d.sockets, d.clock, d.random, take binding, d.head, d.post,
         code.describe(place), client_keys(), Some(take credential), 1u64, 2097152u64)
     runner.stop_grants(Some(take binds))
     expiring
@@ -125,7 +125,7 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, 60u8)
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.clock,
+    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets, d.clock,
         d.random, take binding, runner.grant_calls_of(running), d.head, d.post, code.describe(
         expiry_hold_place), requested, Some(take credential), config, 2097152u64 +
         config.n_granted))
@@ -147,7 +147,7 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
+        sockets: HostSockets, random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
         schema), take inbox, take mail, tasks, 1048576u64)

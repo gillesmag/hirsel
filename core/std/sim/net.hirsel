@@ -780,6 +780,10 @@ fn change(mut n: Network, text: String) -> bool {
     let (Some(from), Some(to)) = (ip_at(words, 1), ip_at(words, 4)) else {
         return false
     }
+    if words[0] == 3 {
+        n.source_ip = Some(from)
+        return true
+    }
     let action: Option[Partition] = match words[0] {
         0 => None,
         1 => Some(Stall),
@@ -852,6 +856,12 @@ pub fn cut(n: Net, from: Ip, to: Ip, action: Partition) -> Result[(), NetError] 
 /// network serving `n`, and retries the calls it stalled.
 pub fn restore(n: Net, from: Ip, to: Ip) -> Result[(), NetError] waits {
     send_change(n, "0", from, to)
+}
+
+/// Makes the connections opened from now on, on the network serving `n`,
+/// come from `source`.
+pub fn connect_as(n: Net, source: Ip) -> Result[(), NetError] waits {
+    send_change(n, "3", source, source)
 }
 
 type Restore: send {

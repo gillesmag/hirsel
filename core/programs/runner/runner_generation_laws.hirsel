@@ -52,7 +52,7 @@ fn generation_law_send(to: Sender[HeadInput], birth: u64, stream: u64, take key:
     std.codec.put_u64(value, mut argument)
     let author = store.Caller(issuer: 1u8, subject: list.new())
     result.unwrap(channel.send(to, RunRequest(head_request(take author, store.StreamId(t: birth,
-        n: stream), 0u64, take key, take argument, take reply_to))))
+        n: stream), 0u64, take key, take argument, wire_port(take reply_to)))))
     take reply_from
 }
 
@@ -68,8 +68,8 @@ fn generation_law_returned(outcome: Outcome) -> Option[u64] {
 
 fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext,
     TriggerLawTables]]], head_to: Sender[HeadInput], store_id: (u64, u64), activation: u64,
-    take predecessor: Bytes, revision: u8, take pool: Option[Sender[WireAllocation[WireSession[
-    TriggerContext]]]], place: StaticFn[fn(mut Registry[TriggerContext, TriggerLawTables]) ->
+    take predecessor: Bytes, revision: u8, take pool: Option[SessionPool[WireSession[
+    TriggerContext]]], place: StaticFn[fn(mut Registry[TriggerContext, TriggerLawTables]) ->
     Result[(), RegisterError]]) -> (HostReply, Bytes, Sender[()]) waits {
     let n_place = 1048576u64
     let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
@@ -98,9 +98,9 @@ fn generation_law_want(identity: View[Bytes]) -> Want {
 
 // A session says Hello for the old and the new entry. Returns the session and
 // whether the serving Registry holds each.
-fn generation_law_hello(pool: Sender[WireAllocation[WireSession[TriggerContext]]], random: Random,
+fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random: Random,
     clock: Clock, tasks: Tasks, config: WireConfig, head: Sender[HeadInput]) -> (Box[Service[
-    WireSession[TriggerContext]]], bool, bool) waits {
+    WireSession[TriggerContext]]], bool, bool) {
     let unbound: Option[BindGrant[TriggerContext]] = None
     let mut service = wire_service_seed(random, take unbound, head, clock, tasks, config,
         string.new())
@@ -110,10 +110,8 @@ fn generation_law_hello(pool: Sender[WireAllocation[WireSession[TriggerContext]]
     list.push(mut wanted, generation_law_want(code.identity(code.describe(
         generation_law_new_write))))
     service.context.handshake = Binding(take wanted)
-    let (to, inbox): (Sender[Option[AllocatedState[WireSession[TriggerContext]]]], Receiver[Option[
-        AllocatedState[WireSession[TriggerContext]]]]) = channel.new(1u64)
-    let AllocatedState(service: take greeted, status: take status) = option.unwrap(wire_allocate(
-        pool, to, inbox, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
+    let AllocatedState(service: take greeted, status: take status) = option.unwrap(shared_allocate(
+        shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
         subject: list.new()))))
     if let Error(_) = status {
         fail("the session pool refused a Hello")
@@ -133,14 +131,12 @@ fn generation_law_hello(pool: Sender[WireAllocation[WireSession[TriggerContext]]
     (take greeted, old, new)
 }
 
-// The close code of the session's next request, if the pool refuses it.
-fn generation_law_request(pool: Sender[WireAllocation[WireSession[TriggerContext]]],
+// The close code of the session's next request, if the session task refuses it.
+fn generation_law_request(shared: WireShared[WireSession[TriggerContext]],
     take service: Box[Service[WireSession[TriggerContext]]]) -> (Box[Service[WireSession[
-    TriggerContext]]], Option[u16]) waits {
-    let (to, inbox): (Sender[Option[AllocatedState[WireSession[TriggerContext]]]], Receiver[Option[
-        AllocatedState[WireSession[TriggerContext]]]]) = channel.new(1u64)
-    let AllocatedState(service: take back, status: take status) = option.unwrap(wire_allocate(pool,
-        to, inbox, take service, PlanCall))
+    TriggerContext]]], Option[u16]) {
+    let AllocatedState(service: take back, status: take status) = option.unwrap(shared_allocate(
+        shared, take service, PlanCall))
     let refused = match status {
         Error(code) => Some(code),
         Ok(_) => None,
@@ -187,9 +183,13 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         Box[Registry[TriggerContext, TriggerLawTables]]]) = channel.new(1u64)
     let socket_config = wire_defaults(0u64, std.http_origin.native_origin())
     let window = operator.call_window(operator.defaults())
-    let (take pool, take releases, take pooling) = result.unwrap(start_wire_pool(tasks,
-        socket_config, c, wire_connection_pool_bytes(socket_config, window), 4u64, window,
-        wire_allocator(result.unwrap(placed(code.describe(generation_law_old), n_place)), n_place)))
+    let (serve_to, serve_inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(8u64)
+    let mut shared = result.unwrap(wire_shared(tasks, socket_config, c, wire_connection_pool_bytes(
+        socket_config, window), 4u64, window, serve_to, wire_allocator(result.unwrap(placed(
+        code.describe(generation_law_old), n_place)), n_place)))
+    let (regenerate_to, regenerated): (Sender[SessionAllocator[WireSession[TriggerContext]]],
+        Receiver[SessionAllocator[WireSession[TriggerContext]]]) = channel.new(1u64)
+    let pool = SessionPool(to: take regenerate_to, wake: channel.sender(serve_to))
     let (calls_to, calls_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let initial_window: Option[DrainWindow] = None
     let drain = latest.new(arc.new(initial_window))
@@ -233,14 +233,14 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("a generation that is not staged answered")
     }
     let (stale, new_binding, _) = generation_law_stage(c, stage_to, head_to, store_id, installed,
-        trigger_scan_law_bytes(32u64, 9u8), 23u8, Some(channel.sender(pool)), code.describe(
+        trigger_scan_law_bytes(32u64, 9u8), 23u8, Some(copy_session_pool(pool)), code.describe(
         generation_law_new))
-    let (take first, first_old, first_new) = generation_law_hello(pool, r, c, tasks, socket_config,
-        calls_to)
+    let (take first, first_old, first_new) = generation_law_hello(shared, r, c, tasks,
+        socket_config, calls_to)
     if !first_old || first_new {
         fail("a session of the current generation did not get its entries")
     }
-    let (take kept, kept_refused) = generation_law_request(pool, take first)
+    let (take kept, kept_refused) = generation_law_request(shared, take first)
     if !none(kept_refused) {
         fail("a refused candidate closed a session of the current generation")
     }
@@ -260,17 +260,17 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("a refused candidate stopped the current generation")
     }
     let (switched, _, publish_to) = generation_law_stage(c, stage_to, head_to, store_id, installed,
-        clone(old_record.binding), 23u8, Some(channel.sender(pool)), code.describe(
+        clone(old_record.binding), 23u8, Some(copy_session_pool(pool)), code.describe(
         generation_law_new))
     let PlaceInstalled(activated, _) = switched else {
         fail("the head refused the staged generation")
     }
-    let (take waiting, early) = generation_law_request(pool, take kept)
+    let (take waiting, early) = generation_law_request(shared, take kept)
     if !none(early) {
         fail("dispatch left the current generation before the host published the new one")
     }
     if host_lost {
-        let _ = (take publish_to, take waiting, take releases, calls_from)
+        let _ = (take publish_to, take waiting, calls_from)
         loop {
             match next_life_event(events) {
                 Ok(HeadEnded(Error(_))) => break,
@@ -279,7 +279,6 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
                 Error(_) => fail("a head whose host was lost did not report its end"),
             }
         }
-        let _ = task.cancel_join(take pooling)
         result.unwrap(task.join(take server))
         let mut found = result.unwrap(store.open(tasks, dir, c, r, options))
         let tables = result.unwrap(open_place_schema(mut found, code.describe(trigger_law_schema)))
@@ -308,17 +307,25 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         16u64))) {
         fail("the replaced generation still answers")
     }
-    let (take replaced, closed) = generation_law_request(pool, take waiting)
+    // The head wakes the session task once the allocator is in its slot.
+    loop {
+        match channel.receive(serve_inbox) {
+            Ok(Regenerated) => break,
+            Ok(_) => (),
+            Error(_) => fail("the head did not hand the sessions the activated generation"),
+        }
+    }
+    shared_regenerate(mut shared, regenerated)
+    let (take replaced, closed) = generation_law_request(shared, take waiting)
     if closed != Some(1012u16) {
         fail("a session of the replaced generation stayed open")
     }
-    let (take second, second_old, second_new) = generation_law_hello(pool, r, c, tasks,
+    let (take second, second_old, second_new) = generation_law_hello(shared, r, c, tasks,
         socket_config, calls_to)
     if second_old || !second_new {
         fail("a new session did not get the activated generation's entries")
     }
-    let _ = (take replaced, take second, take releases, calls_from)
-    let _ = task.cancel_join(take pooling)
+    let _ = (take replaced, take second, calls_from)
     result.unwrap(channel.send(head_to, HeadClose))
     loop {
         match next_life_event(events) {
@@ -406,13 +413,8 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         _ => fail("resident head did not publish"),
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    let socket_config = wire_defaults(0u64, std.http_origin.native_origin())
-    let window = operator.call_window(operator.defaults())
-    let (take pool, take releases, take pooling) = result.unwrap(start_wire_pool(tasks,
-        socket_config, c, wire_connection_pool_bytes(socket_config, window), 4u64, window,
-        wire_allocator(result.unwrap(placed(code.describe(fate_law_r1), n_place)), n_place)))
     let (switched, new_binding, publish_to) = generation_law_stage(c, stage_to, head_to, store_id,
-        installed, clone(old_binding), 23u8, Some(take pool), code.describe(fate_law_r1))
+        installed, clone(old_binding), 23u8, None, code.describe(fate_law_r1))
     let PlaceInstalled(_, _) = switched else {
         fail("the head refused the staged generation")
     }
@@ -432,8 +434,6 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         fail("resident head did not close")
     }
     result.unwrap(task.join(take server))
-    let _ = take releases
-    let _ = task.cancel_join(take pooling)
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
     let handles = result.unwrap(open_place_schema(mut reopened, code.describe(trigger_law_schema)))
     let outcome = result.unwrap(triggers.outcome(result.unwrap(store.reader(reopened, 0u64)),
@@ -512,11 +512,11 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
         fail("the publisher did not start")
     }
     let (l_to, l_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
-    let l = join_as(to, take l_to, None)
+    let l = join_as(to, wire_port(take l_to), None)
     let old_key = query_key(code.describe(q1))
     result.unwrap(send_input(to, Subscribed(l, 1u32, law_caller(l), clone(old_key), no_arg())))
     let (a_to, a_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let _ = join_as(to, take a_to, None)
+    let _ = join_as(to, wire_port(take a_to), None)
     let mut seen = Client(caches: list.new(), last: list.new())
     let mut resets = 0u64
     generation_law_take(l_from, mut seen, mut resets)
@@ -531,7 +531,7 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
         generation_law_second_row)), no_arg())))
     result.unwrap(send_input(to, Subscribed(l, 3u32, law_caller(l), take old_key, no_arg())))
     let (b_to, b_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let _ = join_as(to, take b_to, None)
+    let _ = join_as(to, wire_port(take b_to), None)
     generation_law_take(l_from, mut seen, mut resets)
     if resets != 1u64 {
         fail("a live subscription of the replaced generation was not reset")

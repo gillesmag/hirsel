@@ -455,6 +455,13 @@ fn copy_call_grant[G: send](grant: CallGrant[G]) -> CallGrant[G] {
     CallGrant(to: channel.sender(grant.to), entries: clone(grant.entries))
 }
 
+pub fn copy_call_grants[G: send](supplied: Option[CallGrant[G]]) -> Option[CallGrant[G]] {
+    match supplied {
+        Some(grant) => Some(copy_call_grant(grant)),
+        None => None,
+    }
+}
+
 fn call_mint_of[G: send](grant: CallGrant[G]) -> Sender[MintRequest[(), G]] {
     channel.sender(grant.to)
 }

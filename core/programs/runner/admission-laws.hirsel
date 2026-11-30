@@ -49,7 +49,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let mut s = take initial
     let mut work = wire_work()
     let (owner, events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
-    s.me = Some(take owner)
+    s.me = Some(wire_port(take owner))
     let caller = option.unwrap(anonymous_caller(random))
     wire_law_open(mut s, take caller)
     wire_know(mut s, reg, take key)
@@ -346,7 +346,7 @@ pub fn law_join_cleanup() -> bool {
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: share_post(pub_to)))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, to: take to, closed: Some(take closed),
+    list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to), closed: Some(take closed),
         ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
         progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
     let _ = take lease
@@ -446,7 +446,7 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, take caller)
-    owner.me = Some(take to_owner)
+    owner.me = Some(wire_port(take to_owner))
     let put_codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
     let large_codec: std.codec.Codec[Result[Bytes, u32]] = std.codec.of()
     let big_codec: std.codec.Codec[Bytes] = std.codec.of()
@@ -587,7 +587,7 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
     for _ in 0u64 .. 5u64 {
         let _ = result.unwrap(channel.try_receive(rig.requests))
     }
-    if !wire_post(mut rig.work) {
+    if let PostTaken = wire_post(mut rig.work) {} else {
         return false
     }
     let RunRequests(take posted) = result.unwrap(channel.try_receive(rig.requests)) else {
@@ -805,7 +805,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let (told, who): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    result.unwrap(send_input(to, Joined(Join(to: take events, told: take told, mark: None,
+    result.unwrap(send_input(to, Joined(Join(to: wire_port(take events), told: take told, mark: None,
         closed: Some(take closed), identity: None, fence: None, progress: None, taken: None,
         first: None, http_credit: None))))
     owner.joined = Some(result.unwrap(channel.receive(who)).who)
@@ -905,7 +905,7 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
     let chosen = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec, Some(
         Recovered))
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32), take to)
+    let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32), wire_port(take to))
     let Req(e: Requested(take request)) = take req else {
         return false
     }
@@ -1025,7 +1025,7 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
     }
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     if let Requested(Request(reply_to: WireReply(mut to, _), ..)) = batch[0u64].e {
-        to = take answer
+        to = wire_port(take answer)
     } else {
         fail("session_mismatch: expected a wire request")
     }
@@ -1090,7 +1090,7 @@ fn storm_wire(take job: (StormFront, FrontIntake, Sender[ServeInput], Receiver[S
     let transport = ServeTransport(listener: take place, config: clone(config),
         window: operator.call_window(operator.defaults()), tasks: front.tasks, clock: front.clock,
         limit: 3u64, room_owner_bytes: 0u64, bind_owner_bytes: 65536u64, proxies: list.new(),
-        publisher: share_post(front.publisher), inbox: take inbox, to: take to)
+        publisher: share_post(front.publisher), inbox: take inbox, to: take to, only: None)
     let state = new_session_owners(front.head, front.limits, front.tasks)
     result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
         HTTP_LAW_PLACE_BYTES), Some(take state), None))
@@ -1269,6 +1269,8 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
     on_disconnect(mut r, code.describe(stream_close_record), 65536u64, DEFAULT_STEPS)
 }
 
+/// bug: A managed stream's writer can close its response inside a declared chunk, so the observer never sees the admitted snapshots or the cleanup that follows them.
+/// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect and a forced result when a live writer outlasts drain.
 @test
 fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {

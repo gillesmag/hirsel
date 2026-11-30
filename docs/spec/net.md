@@ -208,8 +208,10 @@ close-on-exec and clears `LISTEN_PID`, `LISTEN_FDS`, `LISTEN_FDNAMES` and
 without binding or changing its backlog. The socket's actual bound address
 must also pass the calling grant's Listen rule. An IPv6 wildcard listener
 must be IPv6-only so a same-family rule covers every accepted connection.
-The runner starts accepting after it publishes `Ready`. Dropping the listener closes only
-this process's descriptor, leaving the host's socket and accept queue live.
+For Runner TCP ingress the Front Unit takes the listener and accepts once the Place
+publishes `Ready`. The Place receives sessions over its multiplexed Front connection.
+Dropping the listener closes only this process's descriptor, leaving the host's
+socket and accept queue live.
 
 Graceful finish, prefix I/O, try-first waiting, reset propagation and the scheduler's
 poll registration are specified by NET-1 and NET-7 and implemented after W1a.
@@ -1735,6 +1737,18 @@ thread. When the ring has no free buffer the kernel leaves the bytes in the sock
 each buffer given back arms the receive that has waited longest. On epoll and kqueue a
 socket is queued at its readable edge and a take reads it without waiting; a socket that
 filled the take's room goes to the back of the queue. Both give the same results.
+
+**Runner ingress.** The Front adds each framed network session's plain read half to
+its shared receive and feeds pieces to that session's WebSocket decoder in stream
+order, starting with any bytes received with the HTTP upgrade. The Place's session
+task sends the cumulative call and byte bound. The Front subtracts spend and forfeits
+in input order and applies the remaining bound before growing a Call beyond scratch. Each admitted
+binary message occupies one span on the Place connection. Shared receive can keep
+taking a socket while the Place has consumed its transport credit. The Front
+accounts for the excess per session and continues serving other sockets on a
+refusal. In-process dials feed the same decoder through their own reader, and so do the
+sockets of a provided Net, which no shared receive takes.
+[Runner session and credit rules](../../core/programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames)
 
 **Recording.** The publication of the note and each take that returned a piece are inputs
 ([shared wake and shared take](../recording.md)). A replay adds no socket to a poller and

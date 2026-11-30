@@ -120,8 +120,8 @@ fn budget_task(n: u64) -> u64 {
 // Head: 256 KiB Registry + the publisher's own 256 KiB Registry beside its 1 MiB staging,
 // then its own bytes: three 64 KiB relays, the 4 KiB claim timer, the 65-slot inbox, the
 // pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
-// Serving: the supervisor (64 KiB state + one owner at 6,711, 1,024 pending tokens, three
-// allocation slots, a 24-slot inbox, the 8 KiB acceptor, 16 refusal tasks of 16 KiB, the
+// Serving: the supervisor (64 KiB state + one owner at 6,711, 1,024 pending tokens,
+// a 29-slot inbox, the 8 KiB acceptor, 16 refusal tasks of 16 KiB, the
 // pool record, 64 KiB n_service) + the 64 KiB owner floor + 256 KiB for the Registry +
 // the 4 MiB pool. Operate holds 256 KiB and keeps 64 KiB plus the Template's 256 KiB.
 fn budget_runner_bytes() -> u64 {
@@ -130,8 +130,8 @@ fn budget_runner_bytes() -> u64 {
         option.unwrap(charge.block(bytes[()], 0u64))
     let head = 262144u64 + (262144u64 + 1048576u64) + head_own
     let supervisor = 65536u64 + 6711u64 + option.unwrap(charge.channel(bytes[()], 1024u64)) +
-        option.unwrap(charge.channel(bytes[WireAllocation[()]], 3u64)) + option.unwrap(
-        charge.channel(bytes[ServeInput], 24u64)) + budget_task(8192u64) + 16u64 * budget_task(
+        option.unwrap(
+        charge.channel(bytes[ServeInput], 29u64)) + budget_task(8192u64) + 16u64 * budget_task(
         16384u64) + budget_task(0u64) + 65536u64
     let serving = supervisor + 65536u64 + 262144u64 + 4194304u64
     head + serving + 262144u64 + (65536u64 + 262144u64)

@@ -222,18 +222,18 @@ fn incident_request_arg(value: u64) -> Bytes {
     take incident_bytes
 }
 
-fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: Sender[WireEvent]) ->
+fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: WirePort) ->
     () waits {
     let mut entries: Registry[(), store.Table[u64, u64]] = registry()
     result.unwrap(incident_ordinary_place(mut entries))
     let caller = store.Caller(issuer: 2u8, subject: b"incident-law")
     let recovered = head_request(clone(caller), store.StreamId(t: host.wall_ms(clock), n: 1u64),
         0u64, incident_request_key(entries.t.exported[0u64]), incident_request_arg(40u64),
-        channel.sender(replies))
+        copy_port(replies))
     result.unwrap(channel.send(inbox, RunRequest(take recovered)))
     let local = LocalRequest(id: 1u64, clock: clock, deadline: 18446744073709551615u64,
         credit: None, caller: take caller, key: incident_request_key(entries.t.exported[1u64]),
-        arg: incident_request_arg(41u64), owner: channel.sender(replies), lease: latest.new(arc.new(
+        arg: incident_request_arg(41u64), owner: copy_port(replies), lease: latest.new(arc.new(
         HeadLife(active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
         seed: Some(arc.new(OwnerNumber(number: 0u64))))
     result.unwrap(channel.send(inbox, RunRequest(Req(e: LocalRequested(take local)))))
@@ -251,7 +251,7 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     let first = result.unwrap(store.open(tasks, dir, c, r, options))
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
-    incident_ordinary_requests(c, to, answer)
+    incident_ordinary_requests(c, to, wire_port(channel.sender(answer)))
     let _ = take to
     let mail = result.unwrap(mailbox(4u64, RowsOnly))
     result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64, None,

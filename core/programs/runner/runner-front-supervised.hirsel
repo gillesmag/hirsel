@@ -19,6 +19,8 @@ fn ingress_place(transfer: u64) -> Option[Socket] {
 // with one notice and reports the end of every attached group.
 const INGRESS_FRAME: u64 = 64u64
 
+const INGRESS_MAX_FRAME: u64 = 262144u64
+
 const INGRESS_ATTACH: u8 = 1u8
 
 const INGRESS_WITHDRAW: u8 = 2u8
@@ -95,7 +97,8 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     let Some(take place) = ingress_place(transfer) else {
         return INGRESS_REFUSED
     }
-    let Ok(funding) = wire_front_funding(owners) else {
+    // Attach names no frame limit, so the ingress sizes its link for the WIRE default.
+    let Ok(funding) = wire_front_funding(owners, INGRESS_MAX_FRAME) else {
         return INGRESS_REFUSED
     }
     let (take control, take commands) = front_group_control(8u64)

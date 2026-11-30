@@ -33,7 +33,7 @@ fn failing_reads(problem: FailedRead, phase: ReadPhase) -> PublisherReads {
 type FailedReadOwner {
     from: Receiver[WireEvent],
     fence: Latest[Fence],
-    to: Sender[WireEvent]
+    to: WirePort
 }
 
 fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u64) ->
@@ -42,11 +42,11 @@ fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u
     let root = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     let identity = latest.new(arc.new(OwnerNumber(number: who)))
     let fences = result.unwrap(fence_reserve(mut rounds, latest.handle(root)))
-    list.push(mut joined, Joiner(grants: None, who: who, to: channel.sender(to), closed: None,
+    list.push(mut joined, Joiner(grants: None, who: who, to: wire_port(channel.sender(to)), closed: None,
         ended: list.new(), reset: None, mark: None, identity: Some(take identity), fence: Some(
         take fences), due: false, progress: None, progressed: false, taken: None, handed: 0u64,
         http_credit: None))
-    FailedReadOwner(from: take from, fence: take root, to: take to)
+    FailedReadOwner(from: take from, fence: take root, to: wire_port(take to))
 }
 
 fn failed_read_sub() -> SubscriptionInput {
@@ -126,9 +126,9 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
         return false
     }
     let mut answers: List[CallAnswer] = list.new()
-    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: channel.sender(owner.to)),
+    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: copy_port(owner.to)),
         DeliveryRow(stream: no_arg(), p: 17u64, outcome: Immediate(Abandoned), credit: None)))
-    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: channel.sender(owner.to)),
+    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: copy_port(owner.to)),
         DeliveryRow(stream: no_arg(), p: 18u64, outcome: Immediate(Refused(Overloaded)),
         credit: None)))
     let mut waiting: List[Replies] = list.new()

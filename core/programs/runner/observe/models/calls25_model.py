@@ -487,7 +487,7 @@ def explore(name, mutant, machine=False):
 @dataclass(frozen=True)
 class Flight:
     size: int
-    head_done: bool = False
+    head: str = "deferred"
     row: str = "pending"
 
 
@@ -497,6 +497,12 @@ class CreditState:
     arrived: tuple = (0, 0)
     returned: tuple = (0, 0)
     seen: tuple = (0, 0)
+    # Issued grant installed at the Front and spend accepted on that stream.
+    bound: tuple = (0, 0)
+    spent: tuple = (0, 0)
+    # Ordered messages and Windows in transit to the session task. None marks a forfeit.
+    inbound: tuple = ()
+    forfeited: bool = False
     flights: tuple = ()
     attempted: int = 0
     closed: bool = False
@@ -520,8 +526,16 @@ def receive_credit(window, message_epoch, grant):
     return replace(window, seen=grant)
 
 
-def model_stalled_credit():
-    """Enumerate stalled writes and late head answers for two connections."""
+def install_bound(window, grant):
+    return replace(window, bound=(max(window.bound[0], grant[0]), max(window.bound[1], grant[1])))
+
+
+def front_admits(remaining, calls, item_bytes):
+    return calls <= remaining[0] and item_bytes <= remaining[1]
+
+
+def model_stalled_credit(admits=front_admits):
+    """Explore two session rows, the shared head inbox and a stalled output stream."""
     # Small call and byte windows preserve the independent credit dimensions.
     place = (3, 196)
     share = (2, 108)
@@ -530,6 +544,7 @@ def model_stalled_credit():
     budget, max_frame, floor = 1_048_576, 262_144, 65_536
     writer = (max_frame + 14 + 7) // 8 * 8
     sizes = (37, 68, 53)
+    forfeit = (1, 20)
 
     def backing(amount):
         return amount[0] * sigma + amount[1] * 2
@@ -537,11 +552,11 @@ def model_stalled_credit():
     def outstanding(window):
         return subtract_credit(window.granted, window.returned)
 
-    def advance_attempt(window, i, *, head_done=None, row=None):
+    def advance_attempt(window, i, *, head=None, row=None):
         item = window.flights[i]
-        item = replace(item, head_done=item.head_done if head_done is None else head_done,
+        item = replace(item, head=item.head if head is None else head,
                        row=item.row if row is None else row)
-        if item.head_done and item.row == "freed":
+        if item.head == "done" and item.row == "freed":
             returned = add_credit(window.returned, (1, item.size))
             return replace(window, returned=returned, flights=window.flights[:i] + window.flights[i + 1:])
         return replace(window, flights=window.flights[:i] + (item,) + window.flights[i + 1:])
@@ -554,28 +569,58 @@ def model_stalled_credit():
             raise_by = tuple(min(*pair) for pair in zip(room, free))
             if raise_by != (0, 0):
                 yield replace(window, granted=add_credit(window.granted, raise_by))
-            # A dead connection drops its unspent credit and rows, but retains
-            # the charge of work still at the head.
-            unused = subtract_credit(window.granted, window.arrived)
-            ending = replace(window, closed=True, returned=add_credit(window.returned, unused))
-            for i in range(len(ending.flights) - 1, -1, -1):
-                ending = advance_attempt(ending, i, row="freed")
-            yield ending
-            if window.granted != window.seen:
-                yield receive_credit(window, 1, window.granted)
+            # Closed follows all preceding Chunks and Windows on this stream.
+            if not window.inbound:
+                unused = subtract_credit(window.granted, window.arrived)
+                ending = replace(window, closed=True, returned=add_credit(window.returned, unused))
+                for i in range(len(ending.flights) - 1, -1, -1):
+                    # An unposted send ends here. A posted send keeps its backing.
+                    head = "done" if ending.flights[i].head == "deferred" else None
+                    ending = advance_attempt(ending, i, head=head, row="freed")
+                yield ending
+            # The session task sends its cumulative Bound before the matching client Credit.
+            if window.bound != window.granted:
+                yield install_bound(window, window.granted)
+            if window.seen != window.bound:
+                yield receive_credit(window, 1, window.bound)
+            available = subtract_credit(window.bound, window.spent)
+            client_room = subtract_credit(window.seen, window.spent)
             if window.attempted < len(sizes):
                 size = sizes[window.attempted]
                 cost = (1, size)
-                if credit_covers(subtract_credit(window.seen, window.arrived), cost):
-                    yield replace(window, arrived=add_credit(window.arrived, cost),
-                                  flights=window.flights + (Flight(size),), attempted=window.attempted + 1)
+                if credit_covers(client_room, cost):
+                    assert admits(available, *cost), "Front refused a client's issued grant"
+                    yield replace(window, spent=add_credit(window.spent, cost),
+                                  inbound=window.inbound + (size,), attempted=window.attempted + 1)
+            if stalled and not window.forfeited and credit_covers(client_room, forfeit):
+                yield replace(window, spent=add_credit(window.spent, forfeit),
+                              inbound=window.inbound + (None,), forfeited=True)
+            if window.inbound:
+                first, *rest = window.inbound
+                cost = forfeit if first is None else (1, first)
+                taken = replace(window, arrived=add_credit(window.arrived, cost), inbound=tuple(rest))
+                if first is None:
+                    yield replace(taken, returned=add_credit(taken.returned, cost))
+                else:
+                    yield replace(taken, flights=taken.flights + (Flight(first),))
+        # One inbox slot shared by the two sessions. A full slot leaves the
+        # batch on its funded row; it never parks the session task.
+        occupied = any(f.head == "posted" for w in (window, other) for f in w.flights)
         for i, item in enumerate(window.flights):
-            if not item.head_done:
-                yield advance_attempt(window, i, head_done=True,
+            if item.head == "deferred" and not occupied:
+                yield advance_attempt(window, i, head="posted")
+                # Deferred sends of this session retain their input order.
+                occupied = True
+            if item.head == "posted":
+                yield advance_attempt(window, i, head="running")
+            if item.head == "running":
+                yield advance_attempt(window, i, head="done",
                                       row="queued" if item.row == "pending" else item.row)
             if item.row == "pending":
                 yield advance_attempt(window, i, row="queued")
-            if item.row == "queued" and not stalled:
+            if item.row == "queued" and all(f.row != "writing" for f in window.flights):
+                yield advance_attempt(window, i, row="writing")
+            if item.row == "writing" and not stalled:
                 yield advance_attempt(window, i, row="freed")
 
     initial = (CreditState(), CreditState())
@@ -586,11 +631,32 @@ def model_stalled_credit():
         state = queue.popleft()
         total = (0, 0)
         charged = 0
+        inbox_count = sum(f.head == "posted" for w in state for f in w.flights)
+        assert inbox_count <= 1
+        head_drains_peer = False
         for i, window in enumerate(state):
             held = outstanding(window)
             assert credit_covers(window.granted, window.arrived)
             assert credit_covers(window.granted if window.closed else window.arrived, window.returned)
-            assert credit_covers(window.granted, window.seen)
+            assert credit_covers(window.granted, window.bound)
+            assert credit_covers(window.bound, window.seen)
+            assert credit_covers(window.seen, window.spent)
+            transit = (len(window.inbound), sum(forfeit[1] if n is None else n for n in window.inbound))
+            assert add_credit(window.arrived, transit) == window.spent
+            assert sum(item.row == "writing" for item in window.flights) <= 1
+            # A duplicate or delayed Bound cannot refund a forwarded Call or Window.
+            assert install_bound(window, window.bound) == window
+            assert install_bound(window, window.seen) == window
+            if not window.closed:
+                available = subtract_credit(window.bound, window.spent)
+                # Probe independently of the cooperative client's send rule. Recovered
+                # items cost at least 36 bytes each, so this can be a real Call.
+                excess = available[0] + 1
+                if 36 * excess <= available[1]:
+                    assert not admits(available, excess, 36 * excess), (
+                        f"Front admitted {excess} calls with {available[0]} remaining"
+                    )
+                assert not admits(available, 1, available[1] + 1), "Front exceeded byte bound"
             assert credit_covers(share, held)
             assert receive_credit(window, 0, add_credit(window.granted, place)) == window
             assert receive_credit(window, 1, (0, 0)) == window
@@ -606,11 +672,23 @@ def model_stalled_credit():
             assert variable <= backing(held) <= ceiling
             charged += variable + budget + writer + floor
             total = add_credit(total, held)
+            live_step = False
             for next_window in transitions(window, state[1 - i], stalled=i == 0):
+                if not next_window.closed:
+                    live_step = True
+                if i == 0 and any(f.head == "posted" for f in window.flights):
+                    if not any(f.head == "posted" for f in next_window.flights):
+                        head_drains_peer = True
                 next_state = (next_window, state[1]) if i == 0 else (state[0], next_window)
                 if next_state not in all_states:
                     all_states.add(next_state)
                     queue.append(next_state)
+            # With the stalled socket frozen and disconnect excluded, every transition
+            # advances a finite counter, delivery or flight. A maximal live path for
+            # the healthy peer must execute and release all three calls.
+            if i == 1 and not window.closed and (window.attempted < len(sizes)
+                                                 or window.inbound or window.flights):
+                assert live_step or head_drains_peer, f"healthy session stalled: {window}"
         assert credit_covers(place, total)
         assert charged <= backing(place) + len(state) * (budget + writer + floor)
         peak = max(peak, charged)
@@ -627,7 +705,7 @@ def model_fragmented_call():
     payload = pack("<IIQQQIII", 1, 1, 1, 2, 0, 0, 10, len(body)) + body + bytes(4)
     assert len(payload) == frame_max
 
-    def assemble(split, byte_credit, call_credit):
+    def assemble(split, byte_credit, call_credit, message_size=frame_max):
         prefix = b""
         have = capacity = peak = 0
         for fragment in (*split[:2], None, *split[2:]):
@@ -641,8 +719,10 @@ def model_fragmented_call():
                 limit = min(frame_max, header + byte_credit)
                 if call_credit == 0 or have > limit:
                     return False, peak
-            if len(prefix) >= 8 and unpack_from("<I", prefix, 4)[0] > call_credit:
-                return False, peak
+            if len(prefix) >= 8:
+                calls = unpack_from("<I", prefix, 4)[0]
+                if not front_admits((call_credit, byte_credit), calls, max(0, have - header)):
+                    return False, peak
             if have > capacity:
                 chosen = capacity or 4
                 while chosen < have:
@@ -650,7 +730,7 @@ def model_fragmented_call():
                 peak = max(peak, capacity + chosen)
                 capacity = chosen
             assert have <= capacity <= limit
-        return have == frame_max, peak
+        return have == message_size, peak
 
     cases = 0
     for a in range(1, 4):
@@ -662,11 +742,22 @@ def model_fragmented_call():
                 assert not assemble(split, frame_max - header - 1, 1)[0]
                 assert not assemble(split, frame_max - header, 0)[0]
                 cases += 3
-    return cases
+    # The first count is split around a control frame. Two minimum recovered
+    # items fit the byte grant, but the second needs its own call grant.
+    two = pack("<II", 1, 2) + bytes(2 * 36 + 4)
+    parts = (two[:3], two[3:6], two[6:])
+    assert assemble(parts, 4096, 2, len(two))[0]
+    accepted, peak = assemble(parts, 4096, 1, len(two))
+    assert not accepted and peak <= 2 * 8, "over-count Call grew beyond fixed scratch"
+    return cases + 2
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args == ["credit", "byte-only"]:
+        model_stalled_credit(lambda remaining, calls, item_bytes: item_bytes <= remaining[1])
+        print("byte-only control admitted no excess Call")
+        sys.exit(0)
     if args == ["credit"]:
         states, peak = model_stalled_credit()
         print(f"credit: states={states} peak_charged_bytes={peak}")

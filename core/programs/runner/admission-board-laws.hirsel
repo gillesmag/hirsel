@@ -246,7 +246,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut work = wire_work()
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let (to_pub, from_pub): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    owner.me = Some(channel.sender(to_owner))
+    owner.me = Some(wire_port(channel.sender(to_owner)))
     owner.publisher = Some(take to_pub)
     wire_law_open(mut owner, law_caller(1u64))
     owner.joined = Some(7u64)
@@ -258,7 +258,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     owner.taken = Some(take root)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, to: take to_owner, closed: None,
+    list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to_owner), closed: None,
         ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
         progress: Some(take progress), progressed: false, taken: Some(take register), handed: 0u64,
         http_credit: None))
@@ -332,7 +332,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let (to_pub, from_pub): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let (back_to, back): (Sender[PublisherInbox], Receiver[PublisherInbox]) = channel.new(1u64)
-    owner.me = Some(take to_owner)
+    owner.me = Some(wire_port(take to_owner))
     owner.publisher = Some(share_post(to_pub))
     wire_law_open(mut owner, law_caller(1u64))
     // Another session's message fills PubIn.

@@ -137,6 +137,37 @@ pub fn revoked(check: Option[Guard], c: Clock) -> bool waits {
     false
 }
 
+/// A guard that one task polls at each 100 ms tick, in place of an alarm task.
+pub opaque type Polled: send {
+    reply: Sender[bool],
+    answers: Receiver[bool],
+    asked: bool
+}
+
+pub fn polled() -> Polled {
+    let (reply, answers): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    Polled(reply: take reply, answers: take answers, asked: false)
+}
+
+/// Takes the answer to the last probe and asks again. True when that probe was denied
+/// or is unanswered, or the authority reader is gone.
+pub fn poll_denied(check: Option[Guard], mut watch: Polled) -> bool {
+    let Some(g) = view check else {
+        return false
+    }
+    if watch.asked {
+        if let Ok(true) = channel.try_receive(watch.answers) {} else {
+            return true
+        }
+    }
+    if let Error(_) = channel.try_send(g.service, Probe(key: arc.share(g.key),
+        reply: channel.sender(watch.reply))) {
+        return true
+    }
+    watch.asked = true
+    false
+}
+
 type GuardAlarm[E: send]: send {
     tasks: Tasks,
     clock: Clock,

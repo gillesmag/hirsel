@@ -227,7 +227,7 @@ fn cut_activity() -> Result[CutActivity, StartError] {
 }
 
 fn serve_inbox_capacity(limit: u64) -> u64 {
-    int.saturating_add(int.saturating_mul(limit, 2u64), 22u64)
+    int.saturating_add(int.saturating_mul(limit, 2u64 + WIRE_OWNER_INBOX), 22u64)
 }
 
 fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sender[LifeEvent],
@@ -338,8 +338,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         StagedGeneration[G, H]]]) = channel.new(1u64)
     let (reads_to, reads_from): (Sender[Box[Registry[G, H]]], Receiver[Box[Registry[G, H]]]) =
         channel.new(1u64)
-    let (pool_to, pool_from): (Sender[Sender[WireAllocation[WireSession[G]]]], Receiver[Sender[
-        WireAllocation[WireSession[G]]]]) = channel.new(1u64)
+    let (pool_to, pool_from): (Sender[SessionPool[WireSession[G]]], Receiver[SessionPool[
+        WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms,
@@ -601,10 +601,10 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
             } else if let Some(take attached) = replace(mut connected, None) {
-                let funding = wire_front_funding(limit) ?=> hosting_shortage
+                let funding = wire_front_funding(limit, wire_config.socket.max_frame) ?=>
+                    hosting_shortage
                 match start_front_sessions(Connected(take attached), tasks, front_generation,
-                    limit + 1u64, funding.frame_limit, funding.reader_bytes, funding.writer_bytes,
-                    funding.service_bytes) {
+                    limit + 1u64, funding) {
                     Ok((take intake, take owners)) => {
                         _attached_sessions = Some(take owners)
                         ready = Some((take intake, take pub_to))
@@ -663,7 +663,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             StageRequested(take asked) => {
                 let pool = match channel.try_receive(pool_from) {
                     Ok(take found) => {
-                        let serving_pool = channel.sender(found)
+                        let serving_pool = copy_session_pool(found)
                         let _ = channel.try_send(pool_to, take found)
                         Some(take serving_pool)
                     },
@@ -1084,7 +1084,7 @@ type LocalRequest: send {
     caller: Caller,
     key: Bytes,
     arg: Bytes,
-    owner: Sender[WireEvent],
+    owner: WirePort,
     lease: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]],
@@ -1108,7 +1108,7 @@ type Request: send {
 
 type Recipient: send {
     owner: u64,
-    to: Sender[WireEvent]
+    to: WirePort
 }
 
 type CallAnswer: send = CallAnswer(Recipient, DeliveryRow) | RelayAnswer(RelayRecipient,
@@ -1148,7 +1148,7 @@ pub opaque type PubIn: send = Released(Release) | RelayJoined(List[Option[RelayT
 // owner has taken and no longer holds unsent. `first` is the Subscribe that made the owner
 // join, registered as the publisher takes the Join, so a join needs one PubIn message.
 type Join: send {
-    to: Sender[WireEvent],
+    to: WirePort,
     told: Sender[Admit],
     mark: Option[Receiver[()]],
     closed: Option[Receiver[()]],
@@ -2106,7 +2106,7 @@ type Held = Sealed(store.Ticket, PublisherBase, List[GroupReply]) | EventSealed(
 type Joiner {
     grants: Option[RoomGrantPublisher],
     who: u64,
-    to: Sender[WireEvent],
+    to: WirePort,
     closed: Option[Receiver[()]],
     ended: List[TerminalUpdate],
     reset: Option[OweReset],
@@ -2124,8 +2124,8 @@ type Joiner {
 // One try_send to an owner: taken, bounced back by a full inbox, or shut.
 type Offered = Took | Bounced(Notice) | Shut
 
-fn offer(to: Sender[WireEvent], take e: Notice) -> Offered {
-    match channel.try_send(to, WireEvent(e: FromRunner(take e))) {
+fn offer(to: WirePort, take e: Notice) -> Offered {
+    match port_try(to, WireEvent(e: FromRunner(take e))) {
         Ok(()) => Took,
         Error(Full(WireEvent(e: FromRunner(take back)))) => Bounced(take back),
         _ => Shut,
@@ -2532,7 +2532,7 @@ fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[Deliv
 }
 
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
-    take arg: Bytes, take reply_to: Sender[WireEvent]) -> Req {
+    take arg: Bytes, take reply_to: WirePort) -> Req {
     let stream = wire_stream(author, stream_id)
     let digest = store.request_digest(key, arg)
     let alive = arc.new(HeadLife(active: true))
@@ -2869,7 +2869,7 @@ fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) 
     round(mut b, mut fenced)
 }
 
-fn join_with(to: PublisherPost, take ev: Sender[WireEvent], take mark: Option[Receiver[()]],
+fn join_with(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]],
     take progress: Option[Receiver[()]]) -> u64 waits {
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     if let Error(_) = send_input(to, Joined(Join(to: take ev, told: take told, mark: take mark,
@@ -2911,7 +2911,7 @@ pub type FixtureOwner {
 pub fn fixture_owner(pub_in: PublisherPost, take caller: Caller) -> FixtureOwner waits {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(64u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let who = join_with(pub_in, take to, None, Some(take progress))
+    let who = join_with(pub_in, wire_port(take to), None, Some(take progress))
     let (out, from): (Sender[Down], Receiver[Down]) = channel.new(64u64)
     FixtureOwner(inbox: take inbox, out: take out, from: take from, post: share_post(pub_in),
         who: who, progress: take progressed, caller: take caller)

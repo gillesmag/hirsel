@@ -579,11 +579,11 @@ pub fn close(take cn: Conn) -> bool waits {
     }
 }
 
-// A one-connection fixture listener. Each connection has an ephemeral loopback
-// port; all listeners in one fixture share the head and publisher.
+// A one-session fixture Place. Each has an ephemeral loopback port; all in one
+// fixture share the head and publisher.
 type Server[G: send, H: shareable + inert + send]: send {
     listener: Listener,
-    peer: Addr,
+    sockets: runner.WireSockets,
     tasks: Tasks,
     clock: Clock,
     random: Random,
@@ -597,46 +597,28 @@ type Server[G: send, H: shareable + inert + send]: send {
 
 fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Result[(),
     std.wsock.Error] waits {
-    let Server(listener: take listener, peer: peer, tasks: tasks, clock: c, random: random,
+    let Server(listener: take listener, sockets, tasks: tasks, clock: c, random: random,
         wire: take session_wire, grants: take grants, head: take head, post: take post,
-        config: config, place: place) = take seed
-    let mut l = take listener
-    let socket = match std.net.accept_from(mut l, peer, deadline(c)) {
-        Ok(take s) => take s,
-        Error(e) => return Error(Network(e))
-    }
-    let pending = std.wsock.pending(config.socket)?
-    let lease = option.unwrap(std.wsock.acquire(pending)?)
-    let placed: Result[own[send] fn(mut runner.WireSession[G], take runner.ServiceAllocation) ->
-        Result[runner.ServicePlan, u16], runner.RegisterError] = runner.wire_place_allocator(place,
-        65536u64)
-    let admitted = match placed {
-        Ok(_) => true,
-        Error(_) => false,
-    }
-    let up = std.wsock.server_with(take socket, take lease, peer.ip, list.new(), config.socket, c,
-        host.mono_ns(c), scoped fn(_ip: Ip) -> bool {
-        admitted
-    })?
-    let allocate = match take placed {
+        config: take supplied, place: place) = take seed
+    // One session's work fits a pool far below the Place default.
+    let mut config = take supplied
+    config.n_pool = order.min(config.n_pool, 3145728u64)
+    let allocate = match runner.wire_place_allocator(place, 65536u64) {
         Ok(take a) => take a,
         Error(_) => return Error(Http(503u16))
     }
     let bind_term = runner.bind_owner_bytes(session_wire)
-    let service = runner.wire_target_service(random, take session_wire, take grants, head, c, tasks,
-        config, "fixture")
-    let h = match runner.serve_connection(tasks, take up, take service, take allocate, post, config,
-        c, bind_term) {
-        Ok(take h) => take h,
-        Error(cap) => return Error(Allocation(cap))
+    let make: scoped[view] fn() -> runner.Service[runner.WireSession[G]] = fn() -> runner.Service[
+        runner.WireSession[G]] {
+        runner.wire_target_service(random, runner.copy_bind_grant(session_wire),
+            runner.copy_call_grants(grants), head, c, tasks, config, "fixture")
     }
-    match task.join(take h) {
-        Ok(take r) => take r,
-        Error(_) => Error(Protocol(1008u16))
-    }
+    runner.serve_wire_sessions(take listener, sockets, tasks, c, post, config, 1u64, bind_term, make,
+        take allocate)
 }
 
-pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock, random: Random,
+pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, c: Clock, random: Random,
     take session_wire: Option[runner.BindGrant[G]], head: Sender[runner.HeadInput],
     post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
     runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64, n_session: u64) ->
@@ -645,20 +627,21 @@ pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
-    pair_config(tasks, n, c, random, take session_wire, take no_grants, head, post, place, keys,
+    pair_config(tasks, n, sockets, c, random, take session_wire, take no_grants, head, post, place, keys,
         take token, config, n_session)
 }
 
 // Cover retention needs one whole initial Batch of 1,954 rows. Its fixture
 // selects the frame bound explicitly, using the same listener and owner.
-pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock,
+pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, c: Clock,
     random: Random, take session_wire: Option[runner.BindGrant[G]], take grants: Option[
     runner.CallGrant[G]], head: Sender[runner.HeadInput], post: runner.PublisherPost,
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]], keys: List[
     Bytes], take token: Option[Bytes], config: runner.WireConfig, n_session: u64) -> Result[(Conn,
     Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let (l, address) = match host.listen(n, std.net.localhost(0u16), 16u16) {
-        Ok(take sockets) => take sockets,
+        Ok(take listening) => take listening,
         Error(e) => return Error(Transport(Network(e)))
     }
     let until = deadline(c)
@@ -666,15 +649,18 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
         Ok(take s) => take s,
         Error(e) => return Error(Transport(Network(e)))
     }
-    let peer = match net.local_addr(client) {
-        Ok(a) => a,
-        Error(e) => return Error(Transport(Network(e)))
+    let mut funded: runner.WireConfig = clone(config)
+    funded.n_pool = order.min(funded.n_pool, 3145728u64)
+    let serving = match runner.serve_wire_bytes(funded, 1u64, runner.bind_owner_bytes(
+        session_wire)) {
+        Ok(total) => total,
+        Error(cap) => return Error(Transport(Allocation(cap)))
     }
-    let seed = Server(listener: take l, peer: peer, tasks: tasks, clock: c, random: random,
+    let seed = Server(listener: take l, sockets, tasks: tasks, clock: c, random: random,
         wire: take session_wire, grants: take grants, head: channel.sender(head),
         post: runner.share_post(post), config: clone(config), place: place)
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
-    let mut h = task.spawn(tasks, bytes n_session, take seed, run)
+    let mut h = task.spawn(tasks, bytes order.max(n_session, serving), take seed, run)
     match connect_socket(tasks, runner.client.worker_cost(SocketWorkers), take client, c, random,
         keys, take token, config.socket, until, 5000u64) {
         Ok(take cn) => Ok((take cn, take h)),

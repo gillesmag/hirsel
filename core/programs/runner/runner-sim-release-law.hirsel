@@ -137,7 +137,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64),
-        0, take key, word(7), channel.sender(owner.to))
+        0, take key, word(7), copy_port(owner.to))
     head_arrival(mut hd, take request, false, false)?
     let receipt = option.unwrap(hd.last)
     result.unwrap(close_group(mut hd))

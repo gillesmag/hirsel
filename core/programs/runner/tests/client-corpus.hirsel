@@ -87,7 +87,7 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String wai
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
+        sockets: ProvidedSockets, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
     let seed = Corpus(d: take d, head: take followed, rows: take reader, data: clone(handles.t))
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(

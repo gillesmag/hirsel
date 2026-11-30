@@ -227,7 +227,7 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
         drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
         lease: std.stream.DEFAULT_LEASE)
     let (take session_front, take _front_owner) = result.unwrap(runner.local_http_front(
-        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
+        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
         group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
         service_bytes: 262144u64)))
     let cfg = runner.HttpPlaceConfig(backing: runner.memory_backing(),

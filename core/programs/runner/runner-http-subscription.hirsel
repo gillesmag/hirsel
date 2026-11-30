@@ -124,7 +124,7 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
     take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
     let HttpJoinPorts(telling: take telling, marked: take marked, closed: take closed,
         progress: take progress) = take ports
-    let join = Join(to: channel.sender(owner.to), told: take telling, mark: Some(take marked),
+    let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling, mark: Some(take marked),
         closed: Some(take closed), identity: None, fence: Some(latest.handle(owner.fence)),
         progress: Some(take progress), taken: None, first: Some(JoinSubscribe(sub: 0u32,
         generation: 1u64, input: take input)), http_credit: take credit)

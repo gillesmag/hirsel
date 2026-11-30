@@ -76,18 +76,23 @@ type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 
 // Chunk carries connection bytes of an exchange or a raw upgrade. Messages carries
 // whole binary messages of framed sessions, one per span, and Control a Ping (9)
-// or Pong (10) in its place among them.
+// or Pong (10) in its place among them. Sent reports that the transport accepted
+// the whole of a framed session's one Unit.
 type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64) | Chunk(List[(u64,
     u64)], Bytes) | Messages(List[(u64, u64)], Bytes) | Control(u64, u8, Bytes) | Closed(u64,
-    FrontCause) | Written(u64, u64) | AcceptParked(u64, u64, u64)
+    FrontCause) | Written(u64, u64) | AcceptParked(u64, u64, u64) | Sent(u64)
 
 // Credit counts bytes for an exchange or a raw upgrade and messages for a framed
 // session. Bound is a framed session's cumulative call grant (calls, bytes). Framed
 // (session, frame maximum, close wait in ms) switches a session to the Front's
-// WebSocket decoder. Close with a nonzero code sends that Close frame first.
+// WebSocket decoder. Close with a nonzero code sends that Close frame first. Unit
+// is the one outbound unit a framed session has at the Front, with the Unix ms at
+// which its binding expires; the session hands over its next only after that
+// unit's Sent.
 type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Bound(u64, u64,
     u64) | Frames(List[(u64, u64)], Bytes) | Close(u64, u16) | Reusable(u64) | Upgraded(u64)
-    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64)
+    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64) | Unit(u64, Option[u64],
+    Bytes)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -174,7 +179,7 @@ fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
 }
 
 pub type FrontAdmission: send = HttpOpen(std.http_front.Exchange) | LocalOpen(FrontLocalExchange)
-    | Parked(u64, u64, u64)
+    | Parked(u64, u64, u64) | Traffic(FrontIn)
 
 pub opaque type FrontFence: send {
     generation: u64,
@@ -255,6 +260,41 @@ fn receive_front(take job: FrontReceiver) waits {
                 }
                 if let Error(_) = channel.send(to, Parked(g, heads, active)) {
                     break
+                }
+            },
+            // A framed session's messages and its one Closed go to the session task.
+            Messages(take spans, take data) => {
+                let Place(to) = view incoming else {
+                    break
+                }
+                if let Error(_) = channel.send(to, Traffic(Messages(take spans, take data))) {
+                    break
+                }
+            },
+            Control(id, kind, take payload) => {
+                let Place(to) = view incoming else {
+                    break
+                }
+                if let Error(_) = channel.send(to, Traffic(Control(id, kind, take payload))) {
+                    break
+                }
+            },
+            Sent(id) => {
+                let Place(to) = view incoming else {
+                    break
+                }
+                if let Error(_) = channel.send(to, Traffic(Sent(id))) {
+                    break
+                }
+            },
+            Closed(id, take cause) => {
+                if !deliver_front_frame(mut service_input, raw_frame) {
+                    break
+                }
+                if let Place(to) = view incoming {
+                    if let Error(_) = channel.send(to, Traffic(Closed(id, take cause))) {
+                        break
+                    }
                 }
             },
             _ => if !deliver_front_frame(mut service_input, raw_frame) {
@@ -439,6 +479,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
     match take frame {
         Open(..) => false,
         AcceptParked(..) => false,
+        Sent(_) => false,
         Messages(..) => false,
         Control(..) => false,
         Chunk(take spans, take data) => front_chunks(mut sessions, spans, data, output, mut port),
@@ -544,15 +585,19 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
     true
 }
 
+// maximum bounds one virtual socket's read grant and write; frame bounds one
+// message of the link.
 type FrontService: send {
     port: Served[NetOp],
     output: Sender[Bytes],
     maximum: u64,
+    frame: u64,
     slots: u64,
 }
 
 fn serve_front(take job: FrontService) waits {
-    let FrontService(port: take served, output: take output, maximum, slots: capacity) = take job
+    let FrontService(port: take served, output: take output, maximum, frame: link_frame,
+        slots: capacity) = take job
     let mut port = take served
     let mut sessions = FrontSessions(last: 0u64, rows: map.new(), maximum)
     let Some(take open_control) = provide.next(mut port) else {
@@ -589,7 +634,7 @@ fn serve_front(take job: FrontService) waits {
                 }
             },
             Send(socket: handle, prefix: count, tail: 0u64) if handle == FRONT_CONTROL_HANDLE => {
-                if count == 0u64 || count > maximum + 28u64 {
+                if count == 0u64 || count > link_frame {
                     return
                 }
                 let mut frame_bytes: Bytes = list.with_capacity(count)
@@ -650,21 +695,21 @@ pub opaque type FrontTasks {
 }
 
 fn start_front_sessions(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
-    frame_limit: u64, input_bytes: u64, output_bytes: u64, service_bytes: u64) -> Result[(
-    PlaceFront, FrontTasks), StartError] {
+    funding: FrontFunding) -> Result[(PlaceFront, FrontTasks), StartError] {
     let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
     let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
-        generation, limit, frame_limit, input_bytes, output_bytes, service_bytes, Place(
-        take incoming))?
+        generation, limit, funding, Place(take incoming))?
     Ok((PlaceFront(routes: take routes, incoming: take opens, fence: take fence), take handles))
 }
 
 fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
-    frame_limit: u64, input_bytes: u64, output_bytes: u64, service_bytes: u64,
-    take recipient: FrontRecipient) -> Result[(Sender[List[(String, String)]], FrontFence,
-    FrontTasks), StartError] {
+    funding: FrontFunding, take recipient: FrontRecipient) -> Result[(Sender[List[(String,
+    String)]], FrontFence, FrontTasks), StartError] {
+    let FrontFunding(frame_limit, row_bytes, reader_bytes: input_bytes,
+        writer_bytes: output_bytes, service_bytes, ..) = funding
     // A one-row batch has a tag, two counts and a pair of u64s before its payload.
-    if frame_limit <= 28u64 || frame_limit > 4294967295u64 || limit == 0u64 {
+    if frame_limit <= 28u64 || frame_limit > 4294967295u64 || limit == 0u64 || row_bytes == 0u64 ||
+        row_bytes > frame_limit - 28u64 {
         return Error(Missing("Front frame or session allowance"))
     }
     let (take input, take output) = split_front_link(take stream)
@@ -673,10 +718,11 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
     let (routes, published): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
         channel.new(1u64)
     let service = task.spawn(tasks, bytes service_bytes, FrontService(port: take port,
-        output: channel.sender(responses), maximum: frame_limit - 28u64, slots: limit), serve_front)
-    let writing = task.spawn(tasks, bytes output_bytes, FrontWriter(output: take output,
+        output: channel.sender(responses), maximum: row_bytes, frame: frame_limit, slots: limit),
+        serve_front)
+    let writing = task.spawn(tasks, bytes (output_bytes + 2u64 * frame_limit), FrontWriter(output: take output,
         routes: take published, responses: take outgoing, maximum: frame_limit), write_front)
-    let reading = task.spawn(tasks, bytes input_bytes, FrontReceiver(generation, input: take input,
+    let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(generation, input: take input,
         network, incoming: take recipient, responses: channel.sender(responses),
         maximum: frame_limit), receive_front)
     Ok((take routes, FrontFence(generation, responses: take responses), FrontTasks(
@@ -697,6 +743,5 @@ pub fn serving_front(tasks: Tasks, generation: u64, limit: u64, funding: FrontFu
     let Some(take socket) = front_session() else {
         return Error(Missing("Front stream"))
     }
-    start_front_sessions(Connected(take socket), tasks, generation, limit, funding.frame_limit,
-        funding.reader_bytes, funding.writer_bytes, funding.service_bytes)
+    start_front_sessions(Connected(take socket), tasks, generation, limit, funding)
 }

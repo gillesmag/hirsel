@@ -83,9 +83,9 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
                 return Error("slow prefix")
             }
             for _ in 0u64 .. 8u64 {
-                result.unwrap(channel.try_send(slow.to, wire_event(CreditWake)))
+                result.unwrap(port_try(slow.to, wire_event(CreditWake)))
             }
-            keep_wire_answer(mut waiting, Recipient(owner: 1u64, to: channel.sender(slow.to)),
+            keep_wire_answer(mut waiting, Recipient(owner: 1u64, to: copy_port(slow.to)),
                 LocalDelivery(15u64, Immediate(Returned(b"owed")), None))
             set(mut db, h.t, 1u64, 1u64)
         }

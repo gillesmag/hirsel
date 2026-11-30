@@ -237,7 +237,7 @@ type SessionOpening: send {
     owner: u64,
     caller: Caller,
     waiting: Sender[SessionDecision],
-    work: Receiver[()]
+    work: Receiver[()],
 }
 
 type OwnerAdmission: send = AwaitBind | Opening(Sender[SessionDecision], Receiver[()]) | Accepted(
@@ -371,7 +371,7 @@ fn release_opening(mut state: SessionOwners, owner: u64) {
 
 fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, supervisor: Sender[
     ServeInput], allowed: bool) {
-    let SessionOpening(owner, caller: take caller, waiting: take waiting, work: take work) =
+    let SessionOpening(owner, caller: take caller, waiting: take waiting, work: take work, ..) =
         take opening
     if !allowed || !map.contains(state.admissions, owner) {
         let _ = channel.try_send(waiting, Unavailable)
@@ -568,11 +568,6 @@ fn close_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], reque
     Ok(())
 }
 
-fn session_wire_decision(control: OwnerCompletion, caller: Caller, time: Clock, until: Option[
-    u64]) -> Result[SessionWork, u16] waits {
-    session_decision(control.to, control.id, caller, time, until)
-}
-
 fn session_decision(to: Sender[ServeInput], owner: u64, caller: Caller, time: Clock, until: Option[
     u64]) -> Result[SessionWork, u16] waits {
     let (told, waiting): (Sender[SessionDecision], Receiver[SessionDecision]) = channel.new(1u64)
@@ -763,7 +758,7 @@ fn tag_wire_request(mut queued: Req, work: SessionWork) {
         Requested(take raw) => {
             let mut req = take raw
             let placeholder = match req.reply_to {
-                WireReply(socket, _) => WireReply(channel.sender(socket), None),
+                WireReply(socket, _) => WireReply(copy_port(socket), None),
                 _ => fail("wire reply required"),
             }
             let destination = replace(mut req.reply_to, take placeholder)

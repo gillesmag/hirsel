@@ -206,8 +206,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 let Join(to: take to, told: take told, mark: take mark, closed: take closed,
                     identity: take id, fence: take fence, progress: take progress,
                     taken: take taken, first: take first, http_credit: take http_credit) = take j
-                let wake: Option[Sender[WireEvent]] = match closed {
-                    Some(_) => Some(channel.sender(to)),
+                let wake: Option[WirePort] = match closed {
+                    Some(_) => Some(copy_port(to)),
                     _ => None
                 }
                 // A fenced session's Arcs are reserved here (§3 "Admission"); a refusal answers id 0.
@@ -242,7 +242,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                     },
                 }
                 if let Some(sender) = wake {
-                    let _ = channel.try_send(sender, wire_event(JoinReady))
+                    let _ = port_try(sender, wire_event(JoinReady))
                 }
             },
             Subscribed(who, sub, take caller, take key, take arg) => subscribe(mut mode, mut b,

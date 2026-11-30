@@ -7,7 +7,7 @@ pub type GenerationRefusal: send = GenerationBusy | GenerationExpired | Generati
 
 // The session pool and the allocator that owns the candidate's session Registry.
 type SessionGeneration[G: send]: send {
-    pool: Sender[WireAllocation[WireSession[G]]],
+    pool: SessionPool[WireSession[G]],
     allocate: own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16],
 }
 
@@ -166,7 +166,7 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             }
             if let Some(SessionGeneration(pool: take pool,
                 allocate: take allocate)) = take serving {
-                let _ = channel.send(pool, Regenerate(take allocate))
+                regenerate_sessions(pool, take allocate)
             }
             restamp_triggers(mut head, take stamp)
             resume_generation_writes(mut head, mut state, control)
@@ -203,7 +203,7 @@ type StageRequest: send {
 type StagePorts[G: send, H: shareable + inert + send]: send {
     staged: Sender[Box[StagedGeneration[G, H]]],
     head: Sender[HeadInput],
-    pool: Option[Sender[WireAllocation[WireSession[G]]]],
+    pool: Option[SessionPool[WireSession[G]]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     clock: Clock,
     n_place: u64,

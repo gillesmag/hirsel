@@ -244,7 +244,7 @@ fn wake_room_grants(mut joined: List[Joiner]) {
         }
         let mut grants = take value
         if grants.wake {
-            let _ = channel.try_send(joined[i].to, wire_event(RegrantRoom))
+            let _ = port_try(joined[i].to, wire_event(RegrantRoom))
             grants.wake = false
         }
         joined[i].grants = Some(take grants)
@@ -267,6 +267,6 @@ fn revoke_joiner_room_grants(mut owner: Joiner) {
     let mut grant = take value
     let at = grant.current.round
     if publish_room_grants(mut grant, empty_room_grants().latest, at) {
-        let _ = channel.try_send(owner.to, wire_event(RegrantRoom))
+        let _ = port_try(owner.to, wire_event(RegrantRoom))
     }
 }

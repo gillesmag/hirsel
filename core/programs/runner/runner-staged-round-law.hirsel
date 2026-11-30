@@ -176,7 +176,7 @@ fn staged_record(take input: StagedRecorder) waits {
 type StagedOwner {
     owner: WireSession[()],
     work: WireWork,
-    to: Sender[WireEvent],
+    to: WirePort,
     inbox: Receiver[WireEvent],
     closing: Sender[()],
     unused_head: Receiver[HeadInput],
@@ -205,7 +205,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     let (told, admission): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let join = Join(to: take events, told: take told, mark: None, closed: Some(take closed),
+    let join = Join(to: wire_port(take events), told: take told, mark: None, closed: Some(take closed),
         identity: take identity, fence: Some(latest.handle(fence)), progress: None, taken: None,
         first: None, http_credit: None)
     if let Error(_) = send_input(to, Joined(take join)) {
@@ -220,7 +220,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     owner.joined = Some(who)
     owner.publisher = Some(share_post(to))
     wire_subscribed(mut owner, mut work, 1u32, take input)
-    Some(StagedOwner(owner: take owner, work: take work, to: take reply_to, inbox: take inbox,
+    Some(StagedOwner(owner: take owner, work: take work, to: wire_port(take reply_to), inbox: take inbox,
         closing: take closing, unused_head: take unused_head, round: take register,
         fence: take fence))
 }
@@ -748,7 +748,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     map.insert(mut peer.owner.held, take held_slot, take held_entry)
     let reply_payload: Bytes = clone(b"2")
     let who = option.unwrap(peer.owner.joined)
-    let first = CallWaiter(owner: who, target: WireReply(channel.sender(peer.to), None))
+    let first = CallWaiter(owner: who, target: WireReply(copy_port(peer.to), None))
     let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(
         clone(reply_payload))), first: take first, waiters: list.new())
     map.insert(mut hd.busy, clone(raw_stream), take held_worker)

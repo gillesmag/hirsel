@@ -37,7 +37,7 @@ fn board_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identity: Latest[
     OwnerNumber], key: Bytes, id: u64, value: u64) -> Result[(), String] waits {
     let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, credit: None,
-        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), owner: channel.sender(
+        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), owner: copy_port(
         peer.to), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
         identity), seed: None)
     map.insert(mut peer.owner.local_inflight, id, None)
@@ -488,7 +488,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let _ = staged_receive(mut peer, mut socket, commands)
     list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
     for _ in 0u64 .. 8u64 {
-        result.unwrap(channel.try_send(peer.to, wire_event(CreditWake)))
+        result.unwrap(port_try(peer.to, wire_event(CreditWake)))
     }
     let stream = store.StreamKey(caller, id: store.StreamId(t: store.keyed_time(db), n: seed))
     let Admitted(take token) = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(

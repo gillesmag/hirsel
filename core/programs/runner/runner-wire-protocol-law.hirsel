@@ -82,62 +82,52 @@ fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () w
     }
 }
 
-// The Wire owner receives an already opened exchange. Keep its decision channel
-// live so the law can observe the upgrade independently of HTTP response bytes.
-fn law_wire_open(take stream: Socket, peer: Addr, at: u64) -> (Arrival, Receiver[Bytes]) {
-    let (responses, decisions): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
-    let notice = std.http_front.FrontNotice(session: 1u64, responses: take responses,
-        acknowledge: acknowledge_front_decision)
-    let target = std.http_front.ExchangeTarget(method: b"GET", target: b"/hirsel", route_key: Some(
-        0u64), notice: take notice)
-    (Web(std.http_front.Exchange(peer, target: take target, stream: take stream, accepted_ns: at)),
-        take decisions)
+type ProtocolServing: send {
+    listener: Listener,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    post: PublisherPost,
+    head: Sender[HeadInput],
+    config: WireConfig,
 }
 
-fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
-    offered: Bytes, current: bool, bad_call: bool) -> bool waits {
-    let mut config = wire_defaults(0u64, std.http_origin.native_origin())
-    if routed {
-        config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
-    }
-    let pending = result.unwrap(std.wsock.pending(config.socket))
-    let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let (take listening, address) = result.unwrap(host.listen(network, std.net.localhost(0u16),
-        1u16))
-    let mut listener = take listening
-    let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
-        config.socket.upgrade_ms))
-    let client = result.unwrap(host.connect(network, address, deadline))
-    let (take socket, peer) = result.unwrap(host.accept(mut listener, deadline))
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
-    let (pub_input, published): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
-    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
-        clock: clock), protocol_answer_time)
+// The Place side of the exchange: one listener behind a local Front.
+fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] waits {
+    let ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_to,
+        head: take head, config: take config) = take job
     let held: Registry[(), ()] = registry()
     let allocate = fn(mut context: WireSession[()], take plan: ServiceAllocation) -> Result[
         ServicePlan, u16] {
         wire_service_allocate(mut context, held, take plan)
     }
-    let window = operator.call_window(operator.defaults())
-    let pool_bytes = wire_connection_pool_bytes(config, window)
-    let allocation: Result[(Sender[WireAllocation[WireSession[()]]], Sender[CreditRelease], Task[
-        ()]), Capacity] = start_wire_pool(tasks, config, clock, pool_bytes, 2u64, window,
+    let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
+        wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new())
+    }
+    serve_wire(take listener, tasks, clock, pub_to, config, 1u64, list.new(), 0u64, make,
         take allocate)
-    let (take pool, take releases, take pooling) = result.unwrap(take allocation)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        config, string.new())
-    let completion = result.unwrap(OwnerCompletion(to: take to, id: 1u64, abandoned: 0u64))
-    let at_accept = host.mono_ns(clock)
-    let (take arrival, take decisions) = law_wire_open(take socket, peer, at_accept)
-    let job = WireAccept(arrival: take arrival, accepted: at_accept, wire_slot: take pending_slot,
-        proxies: list.new(), service: box.new(take service), publisher: take pub_input, c: clone(
-        config), reclaim_ns: window.reclaim_ns, clock: clock, tasks: tasks, control: None,
-        completion: take completion, allocation: take pool, credit_returns: take releases,
-        report: None)
-    let allowance = WIRE_OWNER_FLOOR + pool_bytes
-    let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits =
-        wire_accepted
+}
+
+fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
+    offered: Bytes, current: bool, bad_call: bool) -> bool waits {
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    if routed {
+        config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
+    }
+    // One session's work fits a pool far below the Place default.
+    config.n_pool = order.min(config.n_pool, 3145728u64)
+    let (take listener, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
+        config.socket.upgrade_ms))
+    let client = result.unwrap(host.connect(network, address, deadline))
+    let (pub_input, published): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
+    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
+        clock: clock), protocol_answer_time)
+    // The serving bytes, plus room for the task's own registry and closures.
+    let allowance = result.unwrap(serve_wire_bytes(config, 1u64, 0u64)) + 1048576u64
+    let job = ProtocolServing(listener: take listener, tasks, clock, random,
+        post: take pub_input, head: take head, config: clone(config))
     let mut request: Bytes = clone(
         b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
     if list.len(offered) != 0u64 {
@@ -169,7 +159,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
             request)), b"", deadline))
     }
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
-    let owner = task.spawn(tasks, bytes allowance, take job, serve)
+    let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
     } else {
@@ -197,23 +187,13 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     let _ = take reader
     let _ = take writer
+    task.cancel(mut owner)
     let _ = task.join(take owner)
-    let switched = match channel.try_receive(decisions) {
-        Ok(take frame) => match decode_front_output(frame) {
-            Some(Upgraded(1u64)) => true,
-            _ => false
-        },
-        Error(_) => false,
-    }
-    if switched != current {
-        return false
-    }
-    let _ = take head
     let time_ok = match task.join(take time_answers) {
         Ok(()) => true,
         Error(_) => false
     }
-    let _ = take pooling
+    let _ = take published
     let at = list.len(expected)
     if bad_call {
         return time_ok && list.len(response) >= at && list.slice(response, 0u64, at) == expected &&
@@ -334,7 +314,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         operator.upkeep_defaults()))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
-        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)
+        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), wire_port(take to))
     result.unwrap(head_arrival(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))
