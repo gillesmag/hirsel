@@ -62,7 +62,7 @@ def run_profile(directory, evidence, command, env):
     return data
 
 
-def pass_costs(path):
+def pass_costs(path, *, require_passes=False):
     passes = defaultdict(Counter)
     pipeline = Counter()
     exclusive = Counter()
@@ -77,7 +77,9 @@ def pass_costs(path):
                 exclusive[phase] += count
             else:
                 pipeline[phase] += row["pipeline_instructions"]
-    if not any(row["instructions"] > 0 for row in passes.values()):
+    if not any(total > 0 for total in pipeline.values()):
+        raise ValueError(f"{path}: no LLVM pipeline costs")
+    if require_passes and not any(row["instructions"] > 0 for row in passes.values()):
         raise ValueError(f"{path}: no LLVM pass costs")
     if exclusive.keys() - pipeline.keys() or any(exclusive[phase] > total for phase, total in pipeline.items()):
         raise ValueError(f"{path}: exclusive pass costs exceed their pipeline counters")
@@ -88,22 +90,25 @@ def pass_costs(path):
 
 
 def print_pass_costs(trace, top, baseline=None):
-    passes, phases = pass_costs(trace)
+    passes, phases = pass_costs(trace, require_passes=baseline is not None)
     total = sum(row["instructions"] for row in passes.values())
     if baseline is None:
         ranked = sorted(passes.items(), key=lambda item: (-item[1]["instructions"], item[0]))
-        print(f"{'Pass':<52} {'Count':>8} {'Instructions':>16} {'Share':>8}")
-        for name, row in ranked[:top]:
-            print(f"{name:<52} {row['count']:>8,} {row['instructions']:>16,} "
-                  f"{row['instructions'] / total:>8.2%}")
-        shown = sum(row["instructions"] for _, row in ranked[:top])
-        print(f"Top {min(top, len(ranked))} instructions: {shown:,} of {total:,} attributed")
+        if total:
+            print(f"{'Pass':<52} {'Count':>8} {'Instructions':>16} {'Share':>8}")
+            for name, row in ranked[:top]:
+                print(f"{name:<52} {row['count']:>8,} {row['instructions']:>16,} "
+                      f"{row['instructions'] / total:>8.2%}")
+            shown = sum(row["instructions"] for _, row in ranked[:top])
+            print(f"Top {min(top, len(ranked))} instructions: {shown:,} of {total:,} attributed")
         for phase, row in phases.items():
-            print(f"{phase:<24} {row['instructions']:>16,} instructions, "
-                  f"{row['unattributed_instructions']:,} unattributed")
+            summary = f"{phase:<24} {row['instructions']:>16,} instructions"
+            if total:
+                summary += f", {row['unattributed_instructions']:,} unattributed"
+            print(summary)
         return
 
-    before, _ = pass_costs(baseline)
+    before, _ = pass_costs(baseline, require_passes=True)
     before_total = sum(row["instructions"] for row in before.values())
     changes = []
     for name in before.keys() | passes.keys():
@@ -147,7 +152,7 @@ def collect_pass_costs(args, directory, command, exe, ld):
         raise ValueError("compiler did not emit LLVM pass costs")
     with raw.open("rb") as source, gzip.open(trace, "wb") as output:
         shutil.copyfileobj(source, output)
-    passes, phases = pass_costs(trace)
+    passes, phases = pass_costs(trace, require_passes=True)
     if not all(phase in phases for phase in ("release", "object-emission")):
         raise ValueError("trace must cover the release optimizer and object emission")
     overhead = instructions["traced"] - instructions["untraced"]

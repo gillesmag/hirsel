@@ -455,8 +455,15 @@ exclusive instructions for each instrumented invocation. LLVM's legacy
 object emitter contributes a pipeline total. The unattributed column
 includes pass-manager work between callbacks and trace bookkeeping.
 
+Set `HIRSEL_LLVM_PHASE_COST=/path/to/phase-costs.jsonl` on the compiler command
+to measure pipeline totals without the per-pass callbacks. Use this mode when
+reconciling LLVM phase costs with the board's whole-process counter. Run with one
+job and a fully active user-space instruction counter, then compress the JSONL
+with gzip to read it with the report command below. Set only one of
+`HIRSEL_LLVM_PHASE_COST` and `HIRSEL_LLVM_PASS_COST`.
+
 Read a trace or rank the changes between two traces by absolute instruction
-delta with the same command.
+delta with the same command. Ranking requires per-pass traces.
 
 ```sh
 python3 bench/awfy/cold_phases.py report TRACE --top 10

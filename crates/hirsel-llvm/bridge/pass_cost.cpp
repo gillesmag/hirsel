@@ -33,16 +33,24 @@ using namespace llvm;
 
 namespace {
 
-std::FILE *traceFile() {
-    static auto *file = []() -> std::FILE * {
-        const char *path = std::getenv("HIRSEL_LLVM_PASS_COST");
-        if (!path) return nullptr;
-        auto *output = std::fopen(path, "a");
+struct TraceOutput {
+    std::FILE *file;
+    bool passes;
+};
+
+const TraceOutput &traceOutput() {
+    static const auto output = [] {
+        const char *passes = std::getenv("HIRSEL_LLVM_PASS_COST");
+        const char *phases = std::getenv("HIRSEL_LLVM_PHASE_COST");
+        if (passes && phases)
+            report_fatal_error("set only one of HIRSEL_LLVM_PASS_COST and HIRSEL_LLVM_PHASE_COST");
+        if (!passes && !phases) return TraceOutput{nullptr, false};
+        auto *output = std::fopen(passes ? passes : phases, "a");
         if (!output)
             report_fatal_error(Twine("open LLVM pass cost output: ") + std::strerror(errno));
-        return output;
+        return TraceOutput{output, passes != nullptr};
     }();
-    return file;
+    return output;
 }
 
 struct Counter {
@@ -66,9 +74,9 @@ int openCounter() {
 }
 #else
 // Darwin has no per-thread user instruction counter a process may open on itself
-// (its counters are whole-process rusage), so HIRSEL_LLVM_PASS_COST refuses there.
+// (its counters are whole-process rusage), so instruction tracing refuses there.
 int openCounter() {
-    report_fatal_error("HIRSEL_LLVM_PASS_COST needs Linux perf events: this host has no "
+    report_fatal_error("LLVM instruction tracing needs Linux perf events: this host has no "
                        "per-thread instructions:u counter");
 }
 #endif
@@ -158,13 +166,13 @@ struct PassCost::Trace {
 };
 
 PassCost::PassCost(StringRef phase, const Module &module) {
-    if (auto *file = traceFile()) trace = std::make_unique<Trace>(file, phase, module);
+    if (auto *file = traceOutput().file) trace = std::make_unique<Trace>(file, phase, module);
 }
 
 PassCost::~PassCost() = default;
 
 void PassCost::registerCallbacks(PassInstrumentationCallbacks &callbacks) {
-    if (!trace) return;
+    if (!trace || !traceOutput().passes) return;
     callbacks.registerBeforeNonSkippedPassCallback(
         [this](StringRef pass, const Any &ir) { trace->before(pass, ir); });
     callbacks.registerAfterPassCallback(

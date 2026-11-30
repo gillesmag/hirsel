@@ -27,6 +27,24 @@ import cold_phases
 
 
 class PassCostAccounting(unittest.TestCase):
+    def test_phase_report_keeps_emission_without_per_pass_records(self):
+        # Legacy codegen has no pass callbacks. Its measured cost must still
+        # appear in a low-overhead phase report, which also skips O3 callbacks.
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "phases.jsonl.gz"
+            with gzip.open(trace, "wt") as stream:
+                for phase, count in (("release", 130), ("object-emission", 70)):
+                    stream.write(json.dumps({"phase": phase, "pipeline_instructions": count}) + "\n")
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                cold_phases.print_pass_costs(trace, 10)
+            self.assertEqual(
+                dict(re.findall(r"^(\S+)\s+(\d+) instructions$", stdout.getvalue(), re.M)),
+                {"object-emission": "70", "release": "130"},
+            )
+            with self.assertRaisesRegex(ValueError, "no LLVM pass costs"):
+                cold_phases.pass_costs(trace, require_passes=True)
+
     def test_rejects_double_counted_nested_passes(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "passes.jsonl.gz"
