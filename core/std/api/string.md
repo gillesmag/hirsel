@@ -22,6 +22,12 @@ It allocates nothing and takes O(remaining bytes + pattern bytes) in the worst c
 and `"STRASSE"` compare equal, while `"I"` and `"ı"` compare unequal.
 [Unicode text specification](../../../docs/spec/unicode.md).
 
+`string.normalize(s, form)` returns a string in the chosen Unicode
+normalization form. `string.NormalizationForm` has variants `NFC`, `NFD`,
+`NFKC` and `NFKD`. The canonical forms can expand to three times the input's
+UTF-8 byte length, and the compatibility forms to eleven times. The operation
+can raise Capacity for the result or scratch storage used to order combining marks.
+
 `string.join(parts, sep)` writes the strings in order with `sep` between
 adjacent parts. An empty separator concatenates the parts. An empty list
 produces an empty string.

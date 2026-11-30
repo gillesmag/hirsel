@@ -1,10 +1,10 @@
 # Unicode text
 
-This chapter specifies std's Unicode character classification and case conversion: the
+This chapter specifies std's Unicode character classification, case conversion and normalization: the
 `std.char` members `UNICODE_VERSION`, `Category`, `category`, `is_alphabetic`, `is_letter`,
 `is_numeric`, `is_decimal`, `is_alphanumeric`, `is_whitespace`, `is_uppercase`,
 `is_lowercase`, and the `std.string` members `push_upper`, `push_lower`, `to_upper`, `to_lower`,
-`case_fold` and `eq_ignore_case`. `char` and `string` extend core, so their members are written
+`case_fold`, `eq_ignore_case` and `normalize`. `char` and `string` extend core, so their members are written
 bare everywhere (`char.is_letter(c)`, `string.to_lower(s)`), and the type is `char.Category`.
 
 **Rule numbers.** UNI-n are std Unicode rules.
@@ -20,15 +20,18 @@ and in replay ([SEM-8](semantics.md#sem-8-determinism)).
 
   | file | SHA-256 | used for |
   |---|---|---|
-  | `UnicodeData.txt` | `0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950` | General_Category (field 2), simple uppercase (field 12) and lowercase (field 13) mappings |
+  | `UnicodeData.txt` | `0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950` | General_Category, canonical combining classes, decomposition mappings, simple uppercase and lowercase mappings |
   | `SpecialCasing.txt` | `8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2` | full case mappings, the entries with no condition only |
   | `DerivedCoreProperties.txt` | `09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9` | Alphabetic, Lowercase, Uppercase |
   | `PropList.txt` | `f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6` | White_Space |
   | `CaseFolding.txt` | `a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d` | default full case folding, statuses C and F |
+  | `DerivedNormalizationProps.txt` | `98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd` | Full_Composition_Exclusion |
+  | `NormalizationTest.txt` | `25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3` | normalization conformance oracle |
 
   The files are © Unicode, Inc. and licensed under the Unicode License v3
   (`https://www.unicode.org/license.txt`, SPDX `Unicode-3.0`). std's source states the notice
   beside the tables, as it does beside the regex tables, so a distribution's notices can cite it.
+  `core/tools/unicode_tables.py` pins the version and digests, and generates the tables and conformance vectors.
 - **One version for std.** std's regex tables are Unicode 18.0.0 too: the regex crate commit that
   [regex](regex.md) pins generates its tables from the 18.0.0 database. So `\w`, `\d`, `\s` and `(?i)` in
   std regex and the functions here read the same database, and the version moves for all of std
@@ -210,6 +213,9 @@ The operations are ordinary std code: their charges are the
   O(`string.byte_len(s)` + 1) steps.
 - **`string.eq_ignore_case(a, b)`** admits both folded strings under the same rules as `case_fold`
   and compares them in O(`string.byte_len(a) + string.byte_len(b) + 1`) steps.
+- **`string.normalize(s, form)`** admits the output and scratch storage for the longest run of
+  combining marks. Sorting a disordered run of `k` marks takes O(`k log k`) steps. The rest takes
+  O(`string.byte_len(s) + 1`) steps.
 - **Failures.** The operations fail only with `Capacity`, for the admissions above, and
   `OutOfTime`, at a step under an exhausted bound. They have no `Fail` and no `Bounds`.
 - **Determinism.** The steps follow from the build, std's source and the argument alone, so a
@@ -253,6 +259,35 @@ implementation is correct on these rows and on the laws of UNI-2 to UNI-5.
 The last five rows separate 18.0 from earlier versions. 17.0 is the version of Go's `unicode`
 package and of the Rust toolchains this repository pins, so a body that answers from host tables
 fails the last three, and one built from 16.0 data fails all five.
+
+### UNI-8: Normalization
+
+`string.normalize(s, form)` returns the requested Unicode normalization form of the
+UTF-8 string `s` according to [UAX #15](https://www.unicode.org/reports/tr15/)
+and the version in UNI-1.
+
+| `string.NormalizationForm` | Decomposition | Canonical composition |
+|---|---|---|
+| `NFD` | Canonical | |
+| `NFC` | Canonical | Yes |
+| `NFKD` | Compatibility | |
+| `NFKC` | Compatibility | Yes |
+
+After recursive decomposition, the operation stably orders non-starters by
+canonical combining class within each run. The composed forms then apply
+canonical composition with the blocking rule and the full composition
+exclusion set. Hangul decomposition and composition use the UAX #15 algorithms.
+
+Canonical decomposition produces at most three UTF-8 bytes per input byte,
+as bounded by UAX #15. The pinned compatibility mappings produce at most eleven.
+Canonical composition can only reduce or preserve the byte length. A caller's
+storage limit can raise `Capacity` for the output or combining-mark scratch.
+Combining runs have no separate length limit. Normalization never inserts
+the Stream-Safe Text Format's combining grapheme joiner.
+
+The conformance oracle applies each form to all five columns of every row of
+the pinned `NormalizationTest.txt`. It also checks the identity law for assigned
+scalars omitted from Part 1.
 
 | call | result |
 |---|---|
