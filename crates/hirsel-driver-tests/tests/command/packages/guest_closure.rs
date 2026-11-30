@@ -1,5 +1,7 @@
 use crate::{PackageLaw, capture, hirsel};
-use hirsel_core_driver::{CheckRequest, Driver, ExportSelection, Meter};
+use hirsel_core_driver::{
+    CheckRequest, Driver, ExportSelection, Meter, OutputKind, host::HOST_TARGET,
+};
 use hirsel_core_ids::DefPath;
 use hirsel_driver_fixtures::{package_frame, package_frames};
 use hirsel_pkg::package_content::{PackageArchive, Root};
@@ -99,6 +101,7 @@ fn check_serving_archive(law: &PackageLaw) {
     use hirsel_core_ir::release_recipe::{Role, Serve};
     use hirsel_pkg::installed::InstalledPackages;
     use std::path::Path;
+    use std::process::Command;
 
     law.manifest(
         "place",
@@ -124,14 +127,26 @@ pub fn main(clock: Clock) -> Result[(), Exit] {
     start(clock)
 }"#,
     );
-    law.fixture("place", "place.hpkg");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let packages = workspace.join(std::env::var_os("HIRSEL_PLACE_TEST_PACKAGES").unwrap());
+    let install = law.path("install");
+    PackageLaw::pass(law.tool(&["std-product", "--install", install.to_str().unwrap()]));
+    let installed_packages = install.join("core-packages");
+    for file in fs::read_dir(&packages).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), installed_packages.join(file.file_name())).unwrap();
+    }
+    let args = law.request_args(&["pack", "place", "--output", "place.hpkg"], "fixtures");
+    let mut pack = Command::new(install.join("hirsel"));
+    pack.args(args)
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("cache"));
+    PackageLaw::pass(capture(pack));
     PackageLaw::pass(prepare(law, "place.hpkg", "place.closure", "8192", "1"));
     assert_eq!(
         fs::read(law.path("place.hpkg")).unwrap(),
         fs::read(law.path("place.closure")).unwrap()
     );
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let packages = workspace.join(std::env::var_os("HIRSEL_PLACE_TEST_PACKAGES").unwrap());
     let mut options = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         hirsel_core_driver::reachability::default_target()
@@ -201,6 +216,7 @@ fn verified_archive_is_the_guest_compiler_closure() {
     let mut guest = String::from("pub fn main(c: Compiler) -> Result[(), Exit] waits {\n");
     guest.push_str("    let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()\n");
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let module_target = HOST_TARGET.admits(OutputKind::Module);
     for ((name, expected), source) in [
         ("leaf", &[][..]),
         ("chain", &["leaf", "left"][..]),
@@ -242,11 +258,8 @@ fn verified_archive_is_the_guest_compiler_closure() {
             .0;
         let bytes = fs::read(law.path(prepared.as_str())).unwrap();
         assert_eq!(bytes, fs::read(law.path(archive.as_str())).unwrap());
-        check_guest(
-            name,
-            &bytes,
-            &source,
-            &format!(
+        let assertion = match module_target {
+            Ok(()) => format!(
                 r#"
         Ok(compiled) => {{
             let expected: Inline[u8, 32] = {identity:?}
@@ -254,10 +267,15 @@ fn verified_archive_is_the_guest_compiler_closure() {
                 if compiled.entry[i] != expected[i] {{ fail("archive export identity") }}
             }}
         }},
-        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message))"#
+        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message))"#,
             ),
-            &mut guest,
-        );
+            Err(expected) => format!(
+                "Error(Refused(Unsupported(reason))) => {{\n\
+                 if reason != {expected:?} {{ fail(take reason) }}\n\
+                 }}"
+            ),
+        };
+        check_guest(name, &bytes, &source, &assertion, &mut guest);
     }
 
     let frames = |archive: &PackageArchive| {

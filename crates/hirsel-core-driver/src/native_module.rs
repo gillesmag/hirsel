@@ -338,6 +338,9 @@ impl CheckProduct {
         }
         let target = Target::from_triple(&options.target)
             .ok_or_else(|| build_error(format_args!("no target {}", options.target)))?;
+        target
+            .admits(crate::OutputKind::Module)
+            .map_err(|reason| NativeStop::Module(reason.into()))?;
         let mut seen_instances: BTreeMap<Identity, Arc<[u8]>> = BTreeMap::new();
         let mut all_revisions: BTreeMap<Identity, ContentHash> = BTreeMap::new();
         let mut all_items: BTreeSet<DefPath> = BTreeSet::new();
