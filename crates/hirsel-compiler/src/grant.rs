@@ -449,6 +449,7 @@ impl Reply {
         for (name, row) in &card.reached {
             self.text(name)?;
             self.strings(row.kinds.iter())?;
+            self.strings(row.operations.iter())?;
             self.strings(row.provided.iter())?;
             self.strings(row.contained.iter())?;
             self.optional(row.unresolved.as_deref())?;

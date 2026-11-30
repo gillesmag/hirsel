@@ -148,8 +148,9 @@ Return bindings in C order. `InterfaceV1` is the unfiltered interface projection
 `hirsel inspect --interface --json` for the head package (version, package, modules with
 path, extends_core and items with definition, name, kind, signature and optional doc).
 `Card` has the same fields and meanings as the §11 audit projection: `carried` maps export
-to `{takes,returns}`, `reached` maps export to `{kinds,provided,contained,unresolved}`, and
-`verdict` is pure, conditional, unknown or the reached-kind list. Compute this from the
+to `{takes,returns}`, `reached` maps export to `{kinds,operations,provided,contained,unresolved}`, and
+`verdict` is pure, conditional, unknown or the reached-kind list. `operations` is the set of
+reached operation names and is encoded as a sorted JSON array. Compute this from the
 checked program. Later instantiations and consumer ceilings still get checked on every build.
 Publish the RFC 8785 encoding of the success object as a sidecar. Discovery checks the digest of the intent at `e/<intent-digest>`, its canonical envelope,
 registry origin, action, release fields and checked alias coverage before exposing declarations.

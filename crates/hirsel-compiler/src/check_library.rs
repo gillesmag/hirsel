@@ -265,6 +265,7 @@ pub struct CarriedAuthority {
 #[serde(deny_unknown_fields)]
 pub struct ReachedAuthority {
     pub kinds: Vec<String>,
+    pub operations: BTreeSet<String>,
     pub provided: Vec<String>,
     pub contained: BTreeSet<String>,
     pub unresolved: Option<String>,

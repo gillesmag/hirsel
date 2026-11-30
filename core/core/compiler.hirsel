@@ -61,6 +61,7 @@ pub type Carried {
 
 pub type Reached {
     kinds: List[String],
+    operations: List[String],
     provided: List[String],
     contained: List[String],
     unresolved: Option[String]
@@ -524,8 +525,9 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
     for _ in 0u64 .. nr {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at), provided: strings(b,
-            mut at), contained: strings(b, mut at), unresolved: optional_text(b, mut at)))
+        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at), operations: strings(b,
+            mut at), provided: strings(b, mut at), contained: strings(b, mut at),
+            unresolved: optional_text(b, mut at)))
     }
     let tag = byte(b, mut at)
     let verdict: Verdict = if tag == 0 {
