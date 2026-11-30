@@ -171,7 +171,23 @@ An `Error` refuses the open
 In the Hirsel client, `client.unrecovered_entry(f)` and `client.participating_entry(f)`
 describe these entries for `client.call`. A call whose connection ends after its send
 returns `Error(LocallyUnknown)` and closes the client, so later calls return
-`Error(Closed)` and the item is never sent again. `fixture.relay(tasks, network, upstream)`
+`Error(Closed)` and the item is never sent again.
+
+A recovered `client.transact_entry` call whose reply is still owed at its deadline returns
+`Error(Unsettled(pending))` when the client's Caller is bound, and `Error(LocallyUnknown)`
+under an anonymous Caller, whose rows end with its session. The client's next call starts on
+a fresh stream. `client.Pending` holds the Caller, stream, position, entry key and argument
+bytes, and has a codec, so a process may store it and settle after a restart.
+`client.settle(mut c, e, pending, deadline_ms)` re-sends exactly those, without moving the
+client's own stream, and returns the call's one outcome: the saved reply, or the reply of the
+single run this retry caused if the call never committed. `Refused(HistoryUnavailable)` means
+the place no longer retains the stream, and the outcome stays unknown. `Error(Unsettled(pending))`
+hands the same handle back when this attempt was cut too. `settle` refuses locally with
+`CallerChanged` when the client's Caller is not the pending one, and with `Protocol` when `e`
+is not the pending entry. A body that wants its caller to learn the commit version returns
+`info(mut tx).id.version` in its reply; `Replied.version` is the delivery version.
+
+`fixture.relay(tasks, network, upstream)`
 is a law fixture that forwards one TCP address to another. After `relay_cut`, the relay
 forwards the next request bytes, drops the reply bytes that follow and ends the connection.
 

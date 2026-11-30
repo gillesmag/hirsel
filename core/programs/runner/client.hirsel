@@ -56,9 +56,19 @@ pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[()
 }
 
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
-    | LocallyUnknown | Decode(std.codec.DecodeError) | Full(Capacity) | ConnectDenied
-    | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16]) | CallerChanged
-    | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
+    | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
+    | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
+    | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
+
+// A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
+// call liveness"). `settle` re-sends exactly these bytes at this position.
+pub opaque type Pending: codec + send {
+    caller: store.Caller,
+    stream: store.StreamId,
+    p: u64,
+    key: Bytes,
+    arg: Bytes
+}
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -527,7 +537,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     Ok(())
 }
 
-type Awaited = Position(u64, runner.Kind) | Local(u64) | Nothing
+type Awaited = Position(store.StreamId, u64, runner.Kind) | Local(u64) | Nothing
 
 fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor) -> Result[Option[
     runner.Outcome], CallError] waits {
@@ -568,11 +578,12 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
 
 fn awaited_reply(mut c: Client, want: Awaited, take done: List[runner.Done], take local: List[
     runner.LocalDone]) -> Option[runner.Outcome] {
-    if let Position(position, kind) = want {
+    if let Position(on, position, kind) = want {
         for take answer in take done {
             let runner.Done(stream, p, outcome: take outcome, ..) = take answer
-            if stream == c.stream && p == position {
-                if wire_client.consumed(kind, outcome) {
+            if stream == on && p == position {
+                // A settle answers a pending stream and leaves the client's position alone.
+                if stream == c.stream && wire_client.consumed(kind, outcome) {
                     c.next_p = position + 1u64
                 }
                 return Some(take outcome)
@@ -638,6 +649,64 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
         return Ok(Replied(answer: Refused(NoEntry), version: c.version))
     }
     let arg = encoded(e.args, a)?
+    let on = c.stream
+    let p = c.next_p
+    // A reconnect under another Caller moves the client's stream, so keep the one this call used.
+    let recovered = e.kind == Transact && !e.local
+    let caller: Option[store.Caller] = if recovered {
+        Some(clone(c.caller))
+    } else {
+        None
+    }
+    if let Some(take r) = deliver(mut c, e, slot, arg, on, p, deadline_ms, visit)? {
+        return Ok(take r)
+    }
+    // A different request must never reuse an unresolved durable position.
+    c.stream = wire_client.mint_stream(c.destination.random, c.stream.t)
+    c.next_p = 0u64
+    // An anonymous Caller's rows end with its session, so nothing is left to ask.
+    if let Some(take who) = take caller {
+        if who.issuer != 1u8 {
+            return Error(Unsettled(Pending(caller: take who, stream: on, p, key: clone(e.key),
+                arg: take arg)))
+        }
+    }
+    Error(LocallyUnknown)
+}
+
+// Ask again for a call `call` returned `Unsettled`: the same Caller, stream, position and bytes,
+// so the place returns the saved reply or runs a call that never committed, once. The client's
+// own stream and next position do not move.
+pub fn settle[A: codec, R: codec](mut c: Client, e: Callee[A, R], take pending: Pending,
+    deadline_ms: u32) -> Result[Replied[R], CallError] waits {
+    settle_visiting(mut c, e, take pending, deadline_ms, ignore_event)
+}
+
+pub fn settle_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take pending: Pending,
+    deadline_ms: u32, visit: EventVisitor) -> Result[Replied[R], CallError] waits {
+    if pending.caller != c.caller {
+        return Error(CallerChanged)
+    }
+    if pending.key != e.key {
+        return Error(Protocol("settle: the pending call names another entry"))
+    }
+    let Some(slot) = slot_of(c, e.key) else {
+        return Ok(Replied(answer: Refused(NoEntry), version: c.version))
+    }
+    let delivered = deliver(mut c, e, slot, pending.arg, pending.stream, pending.p, deadline_ms,
+        visit)
+    match take delivered {
+        Ok(Some(take r)) => Ok(take r),
+        Error(Decode(d)) => Error(Decode(d)),
+        // Cut again, or never reached the place: the outcome is still owed at this position.
+        _ => Error(Unsettled(take pending)),
+    }
+}
+
+// Send one call at (on, p) until it is answered or its deadline passes, reconnecting between
+// attempts. None: the call was sent and its outcome is unresolved.
+fn deliver[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, on: store.StreamId, p: u64,
+    deadline_ms: u32, visit: EventVisitor) -> Result[Option[Replied[R]], CallError] waits {
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
     let mut sent = false
@@ -668,8 +737,9 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
                 },
             }
         }
-        let result = attempt(mut c, e, slot, arg, until, ms, mut sent, visit)
+        let result = attempt(mut c, e, slot, arg, on, p, until, ms, mut sent, visit)
         match take result {
+            Ok(take r) => return Ok(Some(take r)),
             Error(Closed) => {
                 disconnect(mut c, visit)
                 if sent && (e.local || e.kind == Granted) {
@@ -681,22 +751,18 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
                 break
             },
             Error(_) if sent => break,
-            take other => return take other,
+            Error(take other) => return Error(take other),
         }
     }
     if sent {
-        // A different request must never reuse an unresolved durable position.
-        c.stream = wire_client.mint_stream(c.destination.random, c.stream.t)
-        c.next_p = 0u64
-        return Error(LocallyUnknown)
+        return Ok(None)
     }
     Error(Deadline(ms))
 }
 
-fn attempt[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, until: u64, ms: u64,
-    mut sent: bool, visit: EventVisitor) -> Result[Replied[R], CallError] waits {
-    let p = c.next_p
-    let on_stream = c.stream
+fn attempt[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, on_stream: store.StreamId,
+    p: u64, until: u64, ms: u64, mut sent: bool, visit: EventVisitor) -> Result[Replied[R],
+    CallError] waits {
     let amount = (if e.local {
         20u64
     } else {
@@ -773,7 +839,7 @@ fn attempt[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, until: u
     sent = true
     loop {
         let f = direct(mut c, until, ms, visit)?
-        if let Some(take outcome) = step(mut c, take f, Position(p, e.kind), visit)? {
+        if let Some(take outcome) = step(mut c, take f, Position(on_stream, p, e.kind), visit)? {
             return replied(c, e, take outcome)
         }
     }
@@ -916,8 +982,8 @@ pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Op
 /// `after`. A change already applied when the call starts returns at once. The resubscribe after a
 /// reconnect sends a `Complete`, which counts as a change. `Ended` gives `Closed`; `within_ms`
 /// passing gives `Deadline(within_ms)`.
-pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u64) -> Result[Seen[R],
-    CallError] waits {
+pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u64) -> Result[Seen[
+    R], CallError] waits {
     wait_until(mut c, sub.id, Some(after), within_ms, ignore_event)?
     Ok(option.unwrap(current(c, sub, 0u64)?))
 }

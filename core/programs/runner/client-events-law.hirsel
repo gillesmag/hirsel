@@ -284,8 +284,8 @@ fn changed_peer(take seed: ChangedPeer) waits {
         }
         let mut groups: List[runner.Group] = list.new()
         list.push(mut groups, Complete(id, b"\x01", changed_rows(b"K", b"old")))
-        event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, take groups,
-            list.new(), list.new()))
+        event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, take groups, list.new(),
+            list.new()))
         list.push(mut ids, id)
     }
     result.unwrap(channel.receive(seed.go))
@@ -316,8 +316,7 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     let b = result.unwrap(subscribe(mut connected, query, 2u8, 2000u64))
     result.unwrap(channel.send(go, ()))
     let seen = result.unwrap(changed(mut connected, a, 1u64, 2000u64))
-    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(
-        b"a3") {
+    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(b"a3") {
         fail("the wait on A returned on a Batch that changed only B")
     }
     if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(b"b2") {
@@ -330,7 +329,10 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
 
 // Probe a quiet TCP socket, or cut it before credit or after the peer took the Call.
 // The second socket checks the original identity and argument before replying.
+// Unanswered: the peer keeps the first Call past its deadline, answers the next call on its second
+// socket, and checks a settle on its third against its capture of the first Call.
 type CutPoint: send = Quiet | BeforeDemand | BeforeCredit | AfterDispatch | ChangedCaller
+    | Unanswered
 
 type CutPeer: send {
     listener: Listener,
@@ -345,7 +347,12 @@ fn cut_peer(take job: CutPeer) waits {
     let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let mut previous: Option[(store.StreamId, u64)] = None
-    for connection_no in 0u64 .. 2u64 {
+    let mut first_arg: Bytes = list.new()
+    let connections = match server.point {
+        Unanswered => 3u64,
+        _ => 2u64
+    }
+    for connection_no in 0u64 .. connections {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
         let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
@@ -426,6 +433,36 @@ fn cut_peer(take job: CutPeer) waits {
         }
         let mut done: List[runner.Done] = list.new()
         let mut local: List[runner.LocalDone] = list.new()
+        if let Unanswered = server.point {
+            let item = view items[0u64]
+            if connection_no == 0u64 {
+                previous = Some((item.stream, item.p))
+                first_arg = clone(item.arg)
+                // Silent past the client's deadline. Its disconnect ends this socket.
+                while let Ok(_) = wire_client.receive(mut r, mut w, mut out, server.clock, Never) {}
+                continue
+            }
+            let Some((stream, p)) = previous else {
+                fail("no first Call captured")
+            }
+            if connection_no == 1u64 {
+                if item.stream == stream || item.p != 0u64 {
+                    fail("the call after an unsettled one reused its stream or position")
+                }
+            } else {
+                if item.stream != stream || item.p != p || item.arg != first_arg {
+                    fail("settle changed the stream, position or argument")
+                }
+            }
+            list.push(mut done, runner.Done(stream: item.stream, p: item.p, outcome: Returned(
+                b"\x09")))
+            event_client_send(mut w, mut out, server.clock, Batch(1u64, list.new(), take done,
+                list.new()))
+            if connection_no == 2u64 {
+                return
+            }
+            continue
+        }
         if list.len(items) == 1u64 {
             let item = view items[0u64]
             if item.arg != b"\x07" || item.slot != 0u32 {
@@ -457,18 +494,23 @@ fn cut_peer(take job: CutPeer) waits {
     }
 }
 
-/// bug: a connection cut while a client waits for credit or a reply loses a durable identity or repeats an outside effect.
-/// oracle: both pre-dispatch cuts resume every kind. After dispatch only recovered and pure calls repeat with the original identity.
+/// bug: a connection cut while a client waits for credit or a reply loses a durable identity or repeats an outside effect; `settle` re-sends at another stream or position, or the call after an unsettled one reuses its position.
+/// oracle: both pre-dispatch cuts resume every kind. After dispatch only recovered and pure calls repeat with the original identity. The peer's capture of an unanswered recovered Call: the next call carries another stream at p = 0, and `settle` on a new socket carries byte-equal stream, p and argument.
 @test
 fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
     let kinds: Inline[(runner.Kind, bool), 5] =[(Compute, false), (Granted, false), (Transact,
         false), (Transact, true), (Query, false)]
     for (kind, local) in kinds {
-        let cuts: Inline[CutPoint, 5] =[Quiet, BeforeDemand, BeforeCredit, AfterDispatch,
-            ChangedCaller]
+        let cuts: Inline[CutPoint, 6] =[Quiet, BeforeDemand, BeforeCredit, AfterDispatch,
+            ChangedCaller, Unanswered]
         for point in cuts {
             if let ChangedCaller = point {
                 if local || kind == Granted {
+                    continue
+                }
+            }
+            if let Unanswered = point {
+                if local || kind != Transact {
                     continue
                 }
             }
@@ -491,14 +533,36 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
             if let Quiet = point {
                 result.unwrap(channel.receive(heard))
             }
+            if let Unanswered = point {
+                let Error(Unsettled(take pending)) = call(mut c, entry, 7u8, 1000u32) else {
+                    fail("an unanswered recovered call under a bound Caller was not Unsettled")
+                }
+                if let Ok(Replied(answer: Returned(9u8), ..)) = call(mut c, entry, 8u8,
+                    5000u32) {} else {
+                    fail("the call after an unsettled one failed")
+                }
+                close(take c)
+                let mut again = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net,
+                    clock, random, keys, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+                if let Ok(Replied(answer: Returned(9u8), ..)) = settle(mut again, entry,
+                    take pending, 5000u32) {} else {
+                    fail("settle did not return the call's one outcome")
+                }
+                close(take again)
+                result.unwrap(task.join(take peer))
+                continue
+            }
             let unknown = match point {
                 AfterDispatch => once,
                 ChangedCaller => true,
                 _ => false
             }
+            // A recovered transaction under a bound Caller stays owed after a Caller change.
+            let owed = kind == Transact && !local
             match call(mut c, entry, 7u8, 5000u32) {
                 Ok(Replied(answer: Returned(9u8), ..)) if !unknown => (),
-                Error(LocallyUnknown) if unknown => (),
+                Error(Unsettled(_)) if unknown && owed => (),
+                Error(LocallyUnknown) if unknown && !owed => (),
                 _ => fail("wrong call outcome at socket cut"),
             }
             if let ChangedCaller = point {

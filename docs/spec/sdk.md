@@ -545,7 +545,8 @@ reply-only Batches can share a write when no observer needs the intermediate
 states. The successor uses that next position. A reconnect with the same Caller
 resumes unsettled recovered calls at their original positions after Placed.
 Each send carries the smaller of the configured deadline and the call's
-remaining time.
+remaining time. A call that ends `LocallyUnknown` at its own deadline is still
+recovered. Its Fate is published later under the call's `intent`.
 
 An unrecovered transaction sends a LocalItem once and uses the connection-local
 ID to match its reply. It creates no persisted pending record. The client
@@ -585,8 +586,10 @@ silent interval ends the socket. Calls resume within the original deadline.
 A lost reply to a granted call or a dispatched LocalItem gives
 `LocallyUnknown`. The caller may already have produced an effect. A recovered
 transaction retries its original bytes, stream and position under the same
-Caller. If it cannot resolve that position, it reports `LocallyUnknown` and
-starts the next call on a fresh stream.
+Caller. If it cannot resolve that position before the deadline, `call` returns
+`Unsettled(pending)` and starts the next call on a fresh stream.
+`client.settle` asks again with the same bytes. An anonymous Caller gets
+`LocallyUnknown`.
 
 A binding that cannot decide answers Close 1013 before Welcome or HTTP 503 at
 bind (RUNNER-SPEC §15.6, J2). It is not a credential failure (J5). The client
