@@ -51,7 +51,7 @@
 ; run constant steps 5: f1(3, 5) -> stopped OutOfTime | calls f1  ; 5 asked, 4 left
 ; run constant steps 6: f1(6, 5) -> true             ; its own bound's sixth step: caught
 ; The upper lane of the splat survives block moves, indirect calls and returns.
-; run constant activations 5: f8(3) -> 37
+; run constant activations 5: f8(3) -> 1108606976   ; the bits of 37.0f32
 ; run constant activations 4: f8(3) -> stopped Activations | calls f7, f7, f7, f8
 ; At most N activations (4,096 in a constant): small is the first, count the second.
 ; run constant activations 2: f5() -> 1000
@@ -69,13 +69,13 @@ sig g2 = (u64) -> (bool)
 sig g3 = () -> ()
 sig g4 = () -> (bool)
 sig g5 = () -> (u64)
+sig g6 = (v4xf32, u64) -> (v4xf32)
 inst n0 = samples@0/steps/count [] []
 inst n1 = samples@0/steps/bounded [] []
 inst n2 = samples@0/steps/calls [] []
 inst n3 = samples@0/steps/guarded [] []
 inst n4 = samples@0/steps/spend [] []
 inst n5 = samples@0/steps/small [] []
-sig g6 = (v4xu32, u64) -> (v4xu32)
 inst n6 = samples@0/steps/depth [] []
 inst n7 = samples@0/steps/carry [] []
 inst n8 = samples@0/steps/upper_lane [] []
@@ -201,27 +201,29 @@ b2:
   return v6
 }
 fn f7 = n7 g6 {
-b0(v0: v4xu32, v1: u64):
+b0(v0: v4xf32, v1: u64):
   v2: u64 = const 0
   v3: u64 = const 1
   v4: bool = eq v1, v2
   branch v4, b1(v0), b2
-b1(v5: v4xu32):
+b1(v5: v4xf32):
   return v5
 b2:
   v6: ptr = fnref f7
   v7: u64 = sub v1, v3
   step
-  v8: v4xu32 = call v6 g6 (v0, v7)
+  v8: v4xf32 = call v6 g6 (v0, v7)
   return v8
 }
 fn f8 = n8 g0 {
 b0(v0: u64):
-  v1: u32 = const 37
-  v2: v4xu32 = simd splat v1
+  v1: u32 = const 1108606976
+  v2: f32 = reinterpret v1
+  v3: v4xf32 = simd splat v2
   step
-  v3: v4xu32 = call f7 g6 (v2, v0)
-  v4: u32 = simd_extract v3, 3
-  v5: u64 = widen v4
-  return v5
+  v4: v4xf32 = call f7 g6 (v3, v0)
+  v5: f32 = simd_extract v4, 3
+  v6: u32 = reinterpret v5
+  v7: u64 = widen v6
+  return v7
 }

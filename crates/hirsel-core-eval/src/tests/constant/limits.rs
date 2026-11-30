@@ -54,7 +54,7 @@ pub fn refusal_and_next_constant() {
     }
     assert_eq!(
         run_pure(&steps, FuncId(8), &[4094], constant).outcome,
-        Outcome::Returned(vec![37])
+        Outcome::Returned(vec![0x4214_0000]) // 37.0f32 read back from the upper lane
     );
     assert_eq!(
         run_pure(&steps, FuncId(8), &[4095], constant).outcome,
