@@ -203,7 +203,7 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
         fail("E6 lost the zero-byte complete value")
     }
     let snapshot = result.unwrap(subscribe(mut connected, query, 81u8, 2000u64))
-    let initial = result.unwrap(seen_at(mut connected, snapshot, 1u64, 2000u64))
+    let initial = option.unwrap(result.unwrap(current(connected, snapshot, 1u64)))
     if initial.value != 1u8 || list.len(initial.rows) != 1u64 {
         fail("query complete lost content")
     }
@@ -236,6 +236,92 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     let retained = option.unwrap(result.unwrap(current(connected, snapshot, 2u64)))
     if retained.version != 2u64 || retained.value != 3u8 {
         fail("malformed batch published a partial image")
+    }
+    close(take connected)
+    result.unwrap(task.join(take peer))
+    Ok(())
+}
+
+type ChangedPeer: send {
+    inbox: Inbox[std.wsock.Dial],
+    clock: Clock,
+    go: Receiver[()]
+}
+
+fn changed_rows(take key: Bytes, take value: Bytes) -> List[runner.Row] {
+    let mut rows: List[runner.Row] = list.new()
+    list.push(mut rows, runner.Row(slot: 0u16, key: take key, value: Some(take value)))
+    rows
+}
+
+// Opens A and B at version 1. Once the client waits, version 2 changes only B and version 3 A.
+fn changed_peer(take seed: ChangedPeer) waits {
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let pool = result.unwrap(std.wsock.pending(config))
+    let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+    let dial = result.unwrap(conn.receive(seed.inbox))
+    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
+        result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
+    let mut incoming = take input
+    let mut outgoing = take writer
+    let mut output = result.unwrap(std.wsock.outbound(Server, config, None))
+    let Hello(..) = result.unwrap(wire_client.receive(mut incoming, mut outgoing, mut output,
+        seed.clock, Never)) else {
+        fail("expected Hello")
+    }
+    std.wsock.hello_accepted(take opening)
+    let caller = store.Caller(issuer: 2u8, subject: b"changed")
+    let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
+        share_bytes: 0u64)
+    event_client_send(mut outgoing, mut output, seed.clock, Welcome(take caller, 1u64, credit,
+        65536u32, 65536u64, b"", "changed", 1048576u64, 1u64, 10000u64))
+    event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(0u32)))
+    let mut ids: List[u32] = list.new()
+    for _ in 0u64 .. 2u64 {
+        let Subscribe(id, 0u32, _, None) = result.unwrap(wire_client.receive(mut incoming,
+            mut outgoing, mut output, seed.clock, Never)) else {
+            fail("expected a query Subscribe")
+        }
+        let mut groups: List[runner.Group] = list.new()
+        list.push(mut groups, Complete(id, b"\x01", changed_rows(b"K", b"old")))
+        event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, take groups,
+            list.new(), list.new()))
+        list.push(mut ids, id)
+    }
+    result.unwrap(channel.receive(seed.go))
+    let mut only_b: List[runner.Group] = list.new()
+    list.push(mut only_b, Delta(ids[1u64], None, changed_rows(b"K", b"b2"), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, take only_b, list.new(),
+        list.new()))
+    let mut only_a: List[runner.Group] = list.new()
+    list.push(mut only_a, Delta(ids[0u64], None, changed_rows(b"K", b"a3"), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(3u64, take only_a, list.new(),
+        list.new()))
+}
+
+// A wait on A sleeps through a Batch that changes only B and returns A's rows from the next one.
+@test
+fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let (dialer, inbox) = result.unwrap(std.wsock.dials(1u64))
+    let (go, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let peer = task.spawn(tasks, bytes 1048576u64, ChangedPeer(inbox: take inbox, clock: clock,
+        go: take gate), changed_peer)
+    let query = query_entry(code.describe(client_snapshot_query), runner.slots())
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, view_entry_key(query))
+    let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
+        random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
+    let a = result.unwrap(subscribe(mut connected, query, 1u8, 2000u64))
+    let b = result.unwrap(subscribe(mut connected, query, 2u8, 2000u64))
+    result.unwrap(channel.send(go, ()))
+    let seen = result.unwrap(changed(mut connected, a, 1u64, 2000u64))
+    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(
+        b"a3") {
+        fail("the wait on A returned on a Batch that changed only B")
+    }
+    if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(b"b2") {
+        fail("B lost its change")
     }
     close(take connected)
     result.unwrap(task.join(take peer))
@@ -275,11 +361,11 @@ fn cut_peer(take job: CutPeer) waits {
         std.wsock.hello_accepted(take opening)
         let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
             share_bytes: 0u64)
-        let changed = match server.point {
+        let swapped = match server.point {
             ChangedCaller => connection_no == 1u64,
             _ => false
         }
-        let subject = if changed {
+        let subject = if swapped {
             b"other"
         } else {
             b"cut"
@@ -288,7 +374,7 @@ fn cut_peer(take job: CutPeer) waits {
             subject: take subject), connection_no + 1u64, credit, 65536u32, 65536u64, b"", "cut",
             1048576u64, 1u64, 10000u64))
         event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
-        if changed {
+        if swapped {
             if let Ok(_) = wire_client.receive(mut r, mut w, mut out, server.clock, Never) {
                 fail("pending work crossed to a different bound caller")
             }

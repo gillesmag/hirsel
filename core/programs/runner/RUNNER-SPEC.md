@@ -130,6 +130,8 @@ Each transact registration chooses reply recovery. The direct forms take the sta
 
 **Reading a query.** A query has one read surface, Subscribe. A read that wants one answer subscribes, takes the `Complete` image at the publisher's base (G3) and unsubscribes: `fence` in the [native client](client.hirsel), a B-11 one-shot read over HTTP, and `hirsel call` without `--follow`. A `Call` that names a query, a room or an Event entry is `Refused(NotAllowed)` and closes no position. So the native client's `query_entry` and `query_as_entry` give a `ViewEntry`, which `subscribe` and `fence` take and `call` does not, and a `Callee` names only compute, transact and granted entries. A query body gets a read-only transaction (§1.4), so no read surface can write.
 
+**Waiting for a change.** The native client's `changed(c, sub, after, within_ms)` returns once a Batch at a version greater than `after` carries a non-empty change for `sub`: a `Complete`, a new value, or slot rows. A Batch that changes only other subscriptions does not end the wait, and the client compares no values. It returns the subscription's image as of the last Batch the client applied, so a loop passes the returned version as the next `after`. A change the client applied before the call returns at once. The resubscribe after a reconnect delivers a `Complete`, which counts as a change. `Ended` gives `Closed`, and `within_ms` passing gives `Deadline(within_ms)`.
+
 ### 1.3 Outcomes
 
 The recording column describes recovered transact calls. H5 governs unrecovered calls.

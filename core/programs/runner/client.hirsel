@@ -91,6 +91,8 @@ type Sub {
     validate: own[send] fn(Bytes) -> Result[(), std.codec.DecodeError],
     value: Option[Bytes],
     rows: Map[(u16, Bytes), runner.Row],
+    // The version of the last Batch whose group for this sub carried a non-empty diff.
+    changed_at: u64,
 }
 
 pub opaque type Signal: send {
@@ -365,14 +367,19 @@ fn apply(mut c: Client, version: u64, take groups: List[runner.Group]) {
             Complete(_, take value, take rows) => {
                 s.value = Some(take value)
                 s.rows = map.new()
+                s.changed_at = version
                 take rows
             },
             Delta(_, take value, take rows, _) => {
                 if let Some(take raw_value) = take value {
                     s.value = Some(take raw_value)
+                    s.changed_at = version
                 }
                 take rows
             },
+        }
+        if list.len(rows) > 0u64 {
+            s.changed_at = version
         }
         for take row in take rows {
             let key: (u16, Bytes) = (row.slot, clone(row.key))
@@ -485,8 +492,8 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     let expired = replace(mut c.expired, false)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
         mut c.mailbox, mut c.last_close_code) ?=> |e| open_error(e, c.last_close_code)
-    let changed = conn.caller != c.caller
-    if changed {
+    let moved = conn.caller != c.caller
+    if moved {
         c.stream = conn.stream
         c.next_p = 0u64
         c.caller = clone(conn.caller)
@@ -514,7 +521,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
             return Error(Closed)
         }
     }
-    if changed {
+    if moved {
         return Error(CallerChanged)
     }
     Ok(())
@@ -787,17 +794,21 @@ fn replied[A, R](c: Client, e: Callee[A, R], take outcome: runner.Outcome) -> Re
     Ok(Replied(answer: take answer, version: c.version))
 }
 
-fn opened(c: Client, sub: u32, version: u64) -> Result[bool, CallError] {
+// Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
+fn opened(c: Client, sub: u32, after: Option[u64]) -> Result[bool, CallError] {
     let Some(s) = map.get(c.subs, sub) else {
         return Error(Closed)
     }
-    Ok(s.value != None && c.version >= version)
+    Ok(s.value != None && match after {
+        Some(v) => s.changed_at > v,
+        None => true,
+    })
 }
 
-fn wait_until(mut c: Client, sub: u32, version: u64, within_ms: u64, visit: EventVisitor) -> Result[
-    (), CallError] waits {
+fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit: EventVisitor) ->
+    Result[(), CallError] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
-    while !opened(c, sub, version)? {
+    while !opened(c, sub, after)? {
         match direct(mut c, until, within_ms, visit) {
             Ok(take f) => {
                 let _ = step(mut c, take f, Nothing, visit)?
@@ -839,14 +850,14 @@ fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) ->
     }
     map.insert(mut c.handles, id, id)
     map.insert(mut c.subs, id, Sub(argument: take arg, wire_id: id, slot: slot, event: event,
-        validate: take validate, value: None, rows: map.new()))
+        validate: take validate, value: None, rows: map.new(), changed_at: 0u64))
     Ok(Subscription(id: id, key: clone(e.key), reply: e.reply))
 }
 
 fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, within_ms: u64,
     visit: EventVisitor) -> Result[Subscription[R], CallError] waits {
     let handle = begin_subscription(mut c, e, take a)?
-    if let Error(take problem) = wait_until(mut c, handle.id, 0u64, within_ms, visit) {
+    if let Error(take problem) = wait_until(mut c, handle.id, None, within_ms, visit) {
         unsubscribe(mut c, handle)
         return Error(take problem)
     }
@@ -899,10 +910,16 @@ pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Op
     Ok(Some(Seen(version: c.version, value: take value, rows: take rows)))
 }
 
-pub fn seen_at[R](mut c: Client, sub: Subscription[R], version: u64, within_ms: u64) -> Result[Seen[
-    R], CallError] waits {
-    wait_until(mut c, sub.id, version, within_ms, ignore_event)?
-    Ok(option.unwrap(current(c, sub, version)?))
+/// Waits until a Batch at a version after `after` carries a change for `sub`: a `Complete`, a new
+/// value, or slot rows. A Batch that changes only other subscriptions does not end the wait. It
+/// returns the image as of the last Batch applied, so the next wait passes `Seen.version` as
+/// `after`. A change already applied when the call starts returns at once. The resubscribe after a
+/// reconnect sends a `Complete`, which counts as a change. `Ended` gives `Closed`; `within_ms`
+/// passing gives `Deadline(within_ms)`.
+pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u64) -> Result[Seen[R],
+    CallError] waits {
+    wait_until(mut c, sub.id, Some(after), within_ms, ignore_event)?
+    Ok(option.unwrap(current(c, sub, 0u64)?))
 }
 
 // A one-shot read: the query's complete image at the publisher's base, then Unsubscribe.
