@@ -7,6 +7,7 @@
 macro_rules! native_imports {
     ($with:ident) => {
         $with! {
+            bzero Pure,
             hirsel_core_admit_lent_frame Metered,
             hirsel_core_admit_module Provider,
             hirsel_core_alloc Metered,

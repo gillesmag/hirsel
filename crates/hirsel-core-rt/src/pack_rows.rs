@@ -71,8 +71,9 @@ mod functions {
     pub(super) use hirsel_rt_kernel::stack::*;
     pub(super) use libc::{memcmp, memcpy, memmove, memset};
 
-    #[expect(unsafe_code, reason = "C99 math.h declarations for the native linker")]
+    #[expect(unsafe_code, reason = "libc declarations for the native linker")]
     unsafe extern "C" {
+        pub(super) fn bzero(dest: *mut libc::c_void, len: libc::size_t);
         pub(super) fn round(value: f64) -> f64;
         pub(super) fn roundf(value: f32) -> f32;
     }
