@@ -64,7 +64,8 @@ class ComputeArchive(unittest.TestCase):
                 shutil.copyfile(producer, sources / producer.name)
                 builtins = root / 'llvm/compiler-rt/lib/builtins'
                 builtins.mkdir(parents=True)
-                for stem in ('float', 'sha', 'crc', 'xxh3'):
+                units = runpy.run_path(str(sources / producer.name))['UNITS']
+                for stem in units:
                     (sources / (stem + '.cpp')).write_text(f'const char *path_{stem}() {{ return __FILE__; }}')
                 for stem in ('multi3', 'ashlti3', 'lshrti3'):
                     (builtins / (stem + '.c')).write_text(f'const char *path_{stem}(void) {{ return __FILE__; }}')

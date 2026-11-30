@@ -156,6 +156,65 @@ impl Code<'_> {
                 arg(3)
             )
             .unwrap(),
+            RtOp::Argon2id => {
+                writeln!(
+                    self.out,
+                    "if (!compute_argon2id({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, (addr){}, {site}, &{}, &{}, &{})) {{ if (stopped()) return; {} }}",
+                    arg(0), arg(1), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7),
+                    arg(8), arg(9), arg(10), arg(11), arg(12),
+                    registers.value(results[0]),
+                    registers.value(results[1]),
+                    registers.value(results[2]),
+                    failure(fail),
+                )
+                .unwrap();
+            }
+            RtOp::Ed25519Verify
+            | RtOp::P256Verify
+            | RtOp::P256VerifyDer
+            | RtOp::P384Verify
+            | RtOp::P384VerifyDer => {
+                let kernel = match op {
+                    RtOp::Ed25519Verify => "ed25519_verify",
+                    RtOp::P256Verify => "p256_verify",
+                    RtOp::P256VerifyDer => "p256_verify_der",
+                    RtOp::P384Verify => "p384_verify",
+                    RtOp::P384VerifyDer => "p384_verify_der",
+                    _ => unreachable!(),
+                };
+                writeln!(
+                    self.out,
+                    "if (!check_span({}, {}) || !check_span({}, {}) || !check_span({}, {})) return;\n{} = hirsel_core_{kernel}({}, {}, {}, {}, {}, {});",
+                    arg(0), arg(1), arg(2), arg(3), arg(4), arg(5),
+                    registers.value(results[0]),
+                    bytes(0), arg(1), bytes(2), arg(3), bytes(4), arg(5),
+                )
+                .unwrap();
+            }
+            RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => {
+                let kernel = if op == RtOp::RsaVerifyPkcs1Sha256 {
+                    "rsa_verify_pkcs1_sha256"
+                } else {
+                    "rsa_verify_pss_sha256"
+                };
+                writeln!(
+                    self.out,
+                    "if (!check_span({}, {}) || !check_span({}, {}) || !check_span({}, {}) || !check_span({}, {})) return;\n{} = hirsel_core_{kernel}({}, {}, {}, {}, {}, {}, {}, {});",
+                    arg(0), arg(1), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7),
+                    registers.value(results[0]),
+                    bytes(0), arg(1), bytes(2), arg(3), bytes(4), arg(5), bytes(6), arg(7),
+                )
+                .unwrap();
+            }
+            RtOp::Host(HostOp::NetClass) => {
+                result(
+                    0,
+                    format!("hirsel_core_net_class({}, {}, {})", arg(0), arg(1), arg(2)),
+                );
+                for i in 1..results.len() {
+                    result(i, "0".into());
+                }
+            }
             RtOp::ResourceOrigin { .. } | RtOp::DropStaticStrings | RtOp::ReleaseStaticBytes => {}
             _ => {
                 return Err(io::Error::other(format!(

@@ -93,6 +93,18 @@ extern uint32_t hirsel_core_crc32c_combine(uint32_t, uint32_t, uint64_t);
 extern uint64_t hirsel_core_crc64nvme_combine(uint64_t, uint64_t, uint64_t);
 extern uint64_t hirsel_core_xxh3_short(const uint8_t *, uint64_t);
 extern void hirsel_core_xxh3_stripes(uint64_t *, const uint8_t *, const uint8_t *, uint64_t);
+extern void hirsel_core_argon2id_raw(
+    const uint8_t *, uint32_t, const uint8_t *, uint32_t,
+    const uint8_t *, uint32_t, const uint8_t *, uint32_t,
+    uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t, void *);
+extern uint64_t hirsel_core_ed25519_verify(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_p256_verify(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_p256_verify_der(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_p384_verify(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_p384_verify_der(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_rsa_verify_pkcs1_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_rsa_verify_pss_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t hirsel_core_net_class(uint64_t, uint64_t, uint64_t);
 static unsigned fits(word p, word size) {
     return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;
 }

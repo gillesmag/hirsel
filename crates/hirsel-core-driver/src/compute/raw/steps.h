@@ -89,3 +89,62 @@ static addr isolate_catch(void) {
     invocation.failed = 0;
     return (uintptr_t)caught.head;
 }
+
+static unsigned check_span(word p, word n) {
+    if (n && !fits(p, n)) { invocation.status = 2; return 0; }
+    return 1;
+}
+
+static unsigned compute_argon2id(
+    word pwd_p, word pwd_n, word salt_p, word salt_n,
+    word key_p, word key_n, word data_p, word data_n,
+    word mem_kib_w, word passes_w, word lanes_w,
+    word out_len, addr out_carrier, word site,
+    word *r0, word *r1, word *r2
+) {
+    if (pwd_n > 0xffffffffull || salt_n < 8ull || salt_n > 0xffffffffull ||
+        key_n > 0xffffffffull || data_n > 32ull ||
+        out_len < 4ull || out_len > 0xffffffffull) {
+        *r0 = 0; *r1 = 0; *r2 = 1; return 1;
+    }
+    uint32_t mem_kib = (uint32_t)mem_kib_w;
+    uint32_t passes = (uint32_t)passes_w;
+    uint32_t lanes = (uint32_t)lanes_w;
+    if (lanes < 1u || lanes > 0xffffffu || passes < 1u || mem_kib / 8u < lanes) {
+        *r0 = 0; *r1 = 0; *r2 = 1; return 1;
+    }
+    uint32_t seg = mem_kib / (4u * lanes);
+    uint32_t blocks = seg * 4u * lanes;
+    word old_len = load(out_carrier + 8, 8);
+    word cap = load(out_carrier + 16, 8);
+    if (stopped()) return 0;
+    word spare = cap >= old_len ? (cap - old_len) : 0;
+    if (out_len > spare) {
+        *r0 = out_len; *r1 = spare; *r2 = 2; return 1;
+    }
+    if (!take_steps((word)passes * (word)blocks, site)) return 0;
+    word charge = (word)blocks * 1024ull;
+    if (charge > current_bytes->room) {
+        *r0 = charge; *r1 = current_bytes->room; *r2 = 2; return 1;
+    }
+    addr out_data = (addr)load(out_carrier, 4);
+    if (stopped()) return 0;
+    if (!check_span(pwd_p, pwd_n) || !check_span(salt_p, salt_n) ||
+        !check_span(key_p, key_n) || !check_span(data_p, data_n) ||
+        !check_span((word)out_data + old_len, out_len)) return 0;
+    void *work = physical_alloc(charge, 16, 0);
+    if (!work) return 0;
+    hirsel_core_argon2id_raw(
+        pwd_n ? (const uint8_t *)(uintptr_t)pwd_p : 0, (uint32_t)pwd_n,
+        salt_n ? (const uint8_t *)(uintptr_t)salt_p : 0, (uint32_t)salt_n,
+        key_n ? (const uint8_t *)(uintptr_t)key_p : 0, (uint32_t)key_n,
+        data_n ? (const uint8_t *)(uintptr_t)data_p : 0, (uint32_t)data_n,
+        mem_kib, passes, lanes,
+        (uint8_t *)(uintptr_t)(out_data + old_len), (uint32_t)out_len,
+        work
+    );
+    physical_free(owner((addr)(uintptr_t)work));
+    store(out_carrier + 8, old_len + out_len, 8);
+    *r0 = 0; *r1 = 0; *r2 = 0;
+    return 1;
+}

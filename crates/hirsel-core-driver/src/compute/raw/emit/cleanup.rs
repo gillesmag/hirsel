@@ -21,6 +21,8 @@ const DROP_FROZEN_BYTES: u32 = 12;
 const DROP_FREE_BOX: u32 = 13;
 const DROP_OWN_FN: u32 = 14;
 const DROP_RELEASE_NODE: u32 = 15;
+const DROP_COLUMNS_START: u32 = 16;
+const DROP_COLUMNS_ROW: u32 = 17;
 
 pub(super) fn needs_drop(module: &Module, recipes: &[RecipeRow], ty: TypeId) -> bool {
     module.types[ty.index()].repr == Repr::Resource || recipes[ty.index()].drop.is_some()
@@ -32,6 +34,7 @@ struct Plan {
     counted_types: BTreeSet<TypeRef>,
     env_types: BTreeSet<TypeRef>,
     seq_elems: Vec<FieldTy>,
+    columns_rows: Vec<FieldTy>,
     map_entries: Vec<(FieldTy, FieldTy)>,
 }
 
@@ -43,6 +46,7 @@ impl Plan {
             counted_types: BTreeSet::new(),
             env_types: BTreeSet::new(),
             seq_elems: Vec::new(),
+            columns_rows: Vec::new(),
             map_entries: Vec::new(),
         }
     }
@@ -53,6 +57,15 @@ impl Plan {
         }
         let i = self.seq_elems.len();
         self.seq_elems.push(elem.clone());
+        i
+    }
+
+    fn intern_columns_row(&mut self, row: &FieldTy) -> usize {
+        if let Some(i) = self.columns_rows.iter().position(|e| e == row) {
+            return i;
+        }
+        let i = self.columns_rows.len();
+        self.columns_rows.push(row.clone());
         i
     }
 
@@ -117,7 +130,7 @@ impl Plan {
                 self.counted_types.insert(*t);
                 self.visit_type(module, recipes, *t)
             }
-            FieldTy::Seq(_) | FieldTy::Map(..)
+            FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..)
                 if hirsel_core_layout::terminal(&module.types, recipes, field) =>
             {
                 Ok(())
@@ -125,6 +138,13 @@ impl Plan {
             FieldTy::Seq(elem) | FieldTy::Array(elem, _) => {
                 self.intern_seq_elem(elem);
                 self.visit_field(module, recipes, elem)
+            }
+            FieldTy::Columns(row) => {
+                self.intern_columns_row(row);
+                for col in hirsel_core_layout::columns(&module.types, row) {
+                    self.visit_field(module, recipes, col)?;
+                }
+                Ok(())
             }
             FieldTy::Map(k, v) => {
                 self.intern_map(k, v);
@@ -205,7 +225,7 @@ impl Plan {
                 )
                 .unwrap();
             }
-            FieldTy::Seq(_) | FieldTy::Map(..)
+            FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..)
                 if hirsel_core_layout::terminal(&module.types, recipes, field) =>
             {
                 writeln!(
@@ -223,6 +243,18 @@ impl Plan {
                 writeln!(
                     out,
                     "drop_push(d, (DropItem){{{DROP_SEQ_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
+            }
+            FieldTy::Columns(row) => {
+                let id = self
+                    .columns_rows
+                    .iter()
+                    .position(|e| e == row.as_ref())
+                    .unwrap();
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_COLUMNS_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
                 )
                 .unwrap();
             }
@@ -262,14 +294,67 @@ impl Plan {
     }
 }
 
+fn reachable_functions(module: &Module, exports: &[Identity]) -> BTreeSet<FuncId> {
+    let mut visited = BTreeSet::new();
+    let mut pending = Vec::new();
+    for (i, fun) in module.functions.iter().enumerate() {
+        if fun.body.is_some()
+            && (exports.is_empty() || exports.contains(&module.identity(fun.instance)))
+        {
+            pending.push(FuncId(i as u32));
+        }
+    }
+    while let Some(func) = pending.pop() {
+        if !visited.insert(func) {
+            continue;
+        }
+        let Some(body) = &module.functions[func.index()].body else {
+            continue;
+        };
+        for call in &body.calls {
+            if let Callee::Direct(target) = call.callee {
+                pending.push(target);
+            }
+        }
+        for inst in &body.insts {
+            match *inst {
+                Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                    pending.push(function);
+                }
+                Inst::Drop { ty, .. } | Inst::Release { ty, .. } => {
+                    let row = &module.types[ty.index()];
+                    for hook in [row.finalizer, row.clone].into_iter().flatten() {
+                        pending.push(FuncId(hook.0));
+                    }
+                }
+                Inst::Alloc {
+                    kind: AllocKind::Environment { ty },
+                    ..
+                } => {
+                    let row = &module.types[ty.index()];
+                    for hook in [row.finalizer, row.clone].into_iter().flatten() {
+                        pending.push(FuncId(hook.0));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    visited
+}
+
 pub(super) fn emit_worklist(
     module: &Module,
     recipes: &[RecipeRow],
+    exports: &[Identity],
     out: &mut String,
 ) -> Result<bool> {
+    let reachable = reachable_functions(module, exports);
     let mut plan = Plan::new();
-    for fun in &module.functions {
-        let Some(body) = &fun.body else { continue };
+    for func in &reachable {
+        let Some(body) = &module.functions[func.index()].body else {
+            continue;
+        };
         for inst in &body.insts {
             match *inst {
                 Inst::Drop { ty, .. } => {
@@ -287,6 +372,37 @@ pub(super) fn emit_worklist(
                     plan.visit_type(module, recipes, ty)?;
                 }
                 _ => {}
+            }
+        }
+    }
+    // Include finalizer hooks reachable via nested fields of visited drop types.
+    let mut extra = Vec::new();
+    for &t in &plan.types {
+        if let Some(hook) = module.types[t.index()].finalizer {
+            let f = FuncId(hook.0);
+            if !reachable.contains(&f) {
+                extra.push(f);
+            }
+        }
+    }
+    for func in extra {
+        if let Some(body) = &module.functions[func.index()].body {
+            for inst in &body.insts {
+                match *inst {
+                    Inst::Drop { ty, .. } => plan.visit_type(module, recipes, TypeRef(ty.0))?,
+                    Inst::Release { ty, .. } => {
+                        plan.counted_types.insert(TypeRef(ty.0));
+                        plan.visit_type(module, recipes, TypeRef(ty.0))?;
+                    }
+                    Inst::Alloc {
+                        kind: AllocKind::Environment { ty },
+                        ..
+                    } => {
+                        plan.env_types.insert(ty);
+                        plan.visit_type(module, recipes, ty)?;
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -654,17 +770,75 @@ pub(super) fn emit_worklist(
         plan.emit_push_field(module, recipes, k, &format!("entry + {}", layout.key), out)?;
         writeln!(out, "}} }} break;").unwrap();
     }
+    writeln!(out, "default: break; }} break;").unwrap();
+
+    // DROP_COLUMNS_START / DROP_COLUMNS_ROW
     writeln!(
         out,
-        "default: break; }} break;\n\
-                 default: __builtin_unreachable();\n\
+        "case {DROP_COLUMNS_START}u: {{\n\
+             if (load(item.at + 16, 8)) {{\n\
+                 word len = load(item.at + 8, 8);\n\
+                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
+                 if (len) drop_push(d, (DropItem){{{DROP_COLUMNS_ROW}u, item.aux, item.at, 0, len}});\n\
+             }}\n\
+         }} break;\n\
+         case {DROP_COLUMNS_ROW}u: {{\n\
+             if (item.index < item.limit) {{\n\
+                 addr data = (addr)load(item.at, 4);\n\
+                 word cap = load(item.at + 16, 8);\n\
+                 if (!stopped()) {{\n\
+                     drop_push(d, (DropItem){{{DROP_COLUMNS_ROW}u, item.aux, item.at, item.index + 1, item.limit}});\n\
+                     switch (item.aux) {{"
+    )
+    .unwrap();
+    for (id, row) in plan.columns_rows.iter().enumerate() {
+        let cols: Vec<(&FieldTy, u64)> = hirsel_core_layout::columns(&module.types, row)
+            .into_iter()
+            .map(|c| {
+                (
+                    c,
+                    PHYSICAL.held_size(&module.types, recipes, Repr::Own, c).0,
+                )
+            })
+            .collect();
+        writeln!(out, "case {id}u: {{").unwrap();
+        writeln!(out, "word base0 = (word)data;").unwrap();
+        for (k, &(_, stride)) in cols.iter().enumerate() {
+            if k + 1 < cols.len() {
+                writeln!(
+                    out,
+                    "word base{} = base{k} + ((cap * {stride}ull + 7ull) & ~7ull);",
+                    k + 1
+                )
+                .unwrap();
+            }
+        }
+        // Push in reverse column order so column 0 drops first (SEM-9).
+        for (k, &(col, stride)) in cols.iter().enumerate().rev() {
+            plan.emit_push_field(
+                module,
+                recipes,
+                col,
+                &format!("base{k} + item.index * {stride}ull"),
+                out,
+            )?;
+        }
+        writeln!(out, "}} break;").unwrap();
+    }
+    writeln!(
+        out,
+        "default: break; }}\n\
                  }}\n\
              }}\n\
-             if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
-             if (stopped()) return;\n\
-             invocation.failed = d->failed;\n\
-             pop(frame);\n\
-         }}\n"
+         }} break;\n\
+                  default: __builtin_unreachable();\n\
+                  }}\n\
+              }}\n\
+              if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
+              if (stopped()) return;\n\
+              invocation.failed = d->failed;\n\
+              pop(frame);\n\
+          }}\n"
     )
     .unwrap();
 

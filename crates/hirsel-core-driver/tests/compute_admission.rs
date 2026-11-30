@@ -72,6 +72,25 @@ pub fn regex_match() -> bool {
     let mut c = std.regex.cache(re, 0)
     std.regex.is_match(re, mut c, "baab", 0)
 }
+type ColRow { label: String, n: u64 }
+pub fn columns_drop(n: u64) -> u64 {
+    let mut c: Columns[ColRow] = columns.new()
+    columns.push(mut c, ColRow(label: string.from("row"), n: n))
+    c.n[0] + string.byte_len(c.label[0])
+}
+pub fn argon2_hash_len() -> u64 {
+    let cost = Argon2Cost(memory_kib: 8, passes: 1, lanes: 1)
+    string.byte_len(result.unwrap(std.argon2.hash(b"pass", b"saltsalt", cost)))
+}
+pub fn ed25519_bad() -> bool {
+    ed25519.verify(b"", b"msg", b"")
+}
+pub fn net_loopback() -> bool {
+    match net.class(V4(127, 0, 0, 1)) {
+        Loopback => true,
+        _ => false,
+    }
+}
 "#;
 
 #[test]
@@ -130,6 +149,10 @@ fn only_selected_closed_compute_roots_are_admitted() {
         "ledger",
         "cell_meter",
         "regex_match",
+        "columns_drop",
+        "argon2_hash_len",
+        "ed25519_bad",
+        "net_loopback",
     ];
     let good = check(&request, &names, None).unwrap();
     assert_eq!(good.exports.len(), names.len());

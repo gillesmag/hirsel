@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+UNITS = ("float", "sha", "crc", "xxh3", "argon2", "verify", "net_class")
 
 
 def build(tree, tools, output):
@@ -22,7 +23,7 @@ def build(tree, tools, output):
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         work = Path(scratch)
         members = []
-        for name in ("float", "sha", "crc", "xxh3"):
+        for name in UNITS:
             member = work / (name + ".bc")
             subprocess.run([
                 tools / "clang", "--driver-mode=g++", *flags, "-std=c++17", "-fno-exceptions", "-fno-rtti",

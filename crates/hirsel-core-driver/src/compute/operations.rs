@@ -1,6 +1,6 @@
 //! Rows supported by the freestanding compute target. Adding an IR opcode requires
 //! deciding its status here even when ordinary authority collection reports no grant.
-use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, Module, RtOp, Terminator};
+use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, Module, RtOp, Terminator};
 
 enum Runtime {
     Plain,
@@ -55,7 +55,16 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Crc64NvmeCombine
         | RtOp::Xxh3Short
         | RtOp::Xxh3Stripes
-        | RtOp::DestId => Ok(Runtime::Plain),
+        | RtOp::DestId
+        | RtOp::Argon2id
+        | RtOp::Ed25519Verify
+        | RtOp::P256Verify
+        | RtOp::P256VerifyDer
+        | RtOp::P384Verify
+        | RtOp::P384VerifyDer
+        | RtOp::RsaVerifyPkcs1Sha256
+        | RtOp::RsaVerifyPssSha256
+        | RtOp::Host(HostOp::NetClass) => Ok(Runtime::Plain),
         RtOp::MapHashBytes
         | RtOp::MapHashWord
         | RtOp::MapHashStart
@@ -132,14 +141,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::IngressRight
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
-        | RtOp::Ed25519Verify
-        | RtOp::P256Verify
-        | RtOp::P256VerifyDer
-        | RtOp::P384Verify
-        | RtOp::P384VerifyDer
-        | RtOp::RsaVerifyPkcs1Sha256
-        | RtOp::RsaVerifyPssSha256
-        | RtOp::Argon2id
         | RtOp::FrameRecord
         | RtOp::Returnable(_)
         | RtOp::ReceiveRec { .. }

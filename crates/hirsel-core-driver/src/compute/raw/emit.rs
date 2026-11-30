@@ -428,7 +428,7 @@ pub(super) fn program(
     }
 
     static_code::emit(module, revisions, &mut out)?;
-    let has_drops = cleanup::emit_worklist(module, &recipes, &mut out)?;
+    let has_drops = cleanup::emit_worklist(module, &recipes, exports, &mut out)?;
     for (i, fun) in module.functions.iter().enumerate() {
         if let Some(body) = fun.body.as_ref() {
             Code {
