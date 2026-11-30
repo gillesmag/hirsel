@@ -45,12 +45,14 @@ pub(crate) struct Granted {
 pub struct GrantOperations {
     pub(crate) check_settings: fn() -> std::io::Result<()>,
     pub(crate) bind: crate::entry::BindRecord<Granted>,
+    pub(crate) receive_launch: fn() -> std::io::Result<crate::entry::LaunchChannels>,
 }
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
     check_settings: || hirsel_core_net::imds_ttl_s().map(|_| ()),
     bind: |bindings, views, _| bindings.add(Granted::read(views)),
+    receive_launch: crate::entry::receive_resolver_launch,
 };
 
 impl Granted {

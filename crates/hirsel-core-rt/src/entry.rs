@@ -13,6 +13,7 @@ pub use config::{
 mod launch_options;
 #[path = "entry_startup.rs"]
 pub(crate) mod startup;
+pub(crate) use launch_options::{LaunchChannels, receive_resolver_launch};
 pub(crate) use startup::{StartupError, report_startup, take_inherited};
 
 #[path = "entry_describe.rs"]
@@ -91,6 +92,7 @@ pub struct SocketActivation {
     pub(crate) unix_roots:
         unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
     pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
+    pub(crate) receive_launch: fn() -> io::Result<LaunchChannels>,
 }
 
 pub(crate) use startup::{BindRecord, Bindings};
@@ -299,8 +301,14 @@ impl OsProcess {
             } else {
                 (None, None)
             };
-            let broker = launch_options::receive_resolver()?;
-            let host_control = launch_options::receive_host_control(broker.as_ref())?;
+            let receive_launch = net_ops
+                .map(|ops| ops.receive_launch)
+                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))
+                .unwrap_or(launch_options::receive_plain_launch);
+            let LaunchChannels {
+                resolver: broker,
+                control: host_control,
+            } = receive_launch()?;
             if host_control.is_some() && (describe_mode || isolated_store.is_some() || installing) {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }

@@ -331,7 +331,37 @@ pub(crate) fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
     Ok(out)
 }
 
-pub(super) fn receive_resolver() -> io::Result<Option<hirsel_core_net::resolver::Client>> {
+type HostStreams = (OwnedFd, OwnedFd);
+
+pub(crate) struct LaunchChannels {
+    pub(super) resolver: Option<hirsel_core_net::resolver::Client>,
+    pub(super) control: Option<HostStreams>,
+}
+
+pub(crate) fn receive_resolver_launch() -> io::Result<LaunchChannels> {
+    let resolver = receive_resolver()?;
+    let control = receive_host_control(|| match &resolver {
+        Some(client) => {
+            let stream = client.lifecycle()?;
+            stream.set_nonblocking(true)?;
+            Ok(stream.into())
+        }
+        None => connected_stream(4),
+    })?;
+    Ok(LaunchChannels { resolver, control })
+}
+
+pub(super) fn receive_plain_launch() -> io::Result<LaunchChannels> {
+    if std::env::var_os(hirsel_core_net::resolver::INSTANCE_ENV).is_some() {
+        return Err(hirsel_core_net::resolver::invalid());
+    }
+    Ok(LaunchChannels {
+        resolver: None,
+        control: receive_host_control(|| connected_stream(4))?,
+    })
+}
+
+fn receive_resolver() -> io::Result<Option<hirsel_core_net::resolver::Client>> {
     use hirsel_core_net::resolver::{Client, INSTANCE_ENV, SLOT};
     let Some(value) = std::env::var_os(INSTANCE_ENV) else {
         return Ok(None);
@@ -348,9 +378,9 @@ pub(super) fn receive_resolver() -> io::Result<Option<hirsel_core_net::resolver:
     )))
 }
 
-pub(super) fn receive_host_control(
-    broker: Option<&hirsel_core_net::resolver::Client>,
-) -> io::Result<Option<(OwnedFd, OwnedFd)>> {
+fn receive_host_control(
+    receive_control: impl FnOnce() -> io::Result<OwnedFd>,
+) -> io::Result<Option<HostStreams>> {
     let Some(control) = std::env::var_os("HIRSEL_CONTROL_FD") else {
         return Ok(None);
     };
@@ -358,14 +388,7 @@ pub(super) fn receive_host_control(
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     Ok(Some((
-        match broker {
-            Some(client) => {
-                let stream = client.lifecycle()?;
-                stream.set_nonblocking(true)?;
-                stream.into()
-            }
-            None => connected_stream(4)?,
-        },
+        receive_control()?,
         connected_stream(hirsel_core_ids::launch::FRONT_SESSION_FD)?,
     )))
 }

@@ -54,6 +54,7 @@ pub static hirsel_core_os_socket_activation: SocketActivation = SocketActivation
     unix_probe: hirsel_core_net::unix::probe,
     unix_roots: crate::os_unix::configure_roots,
     operator: receive_operator,
+    receive_launch: crate::entry::receive_resolver_launch,
 };
 
 fn errno() -> i32 {
