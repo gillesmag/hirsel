@@ -375,7 +375,7 @@ fn a_link_refuses_what_a_module_cannot_hold() {
     symbol(&mut arm, ENTRY, Some((code, 4)), true);
     assert_eq!(
         stop(&[&arm.write().unwrap()]),
-        "a Elf Aarch64 object for x86_64-unknown-linux-gnu"
+        "a Aarch64 object for x86_64-unknown-linux-gnu"
     );
 }
 
