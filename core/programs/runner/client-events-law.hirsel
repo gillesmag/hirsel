@@ -173,8 +173,8 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     list.push(mut keys, event_entry_key(second))
     list.push(mut keys, entry_key(request))
     list.push(mut keys, entry_key(query))
-    let mut connected = result.unwrap(client_dial(tasks, dialer, clock, random, keys,
-        std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
+    let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
+        random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
     let a = result.unwrap(subscribe_event(mut connected, first, (), 2000u64))
     let b = result.unwrap(subscribe_event(mut connected, second, (), 2000u64))
     if option.unwrap(result.unwrap(current(connected, a, 1u64))).value != () || option.unwrap(
@@ -371,8 +371,8 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
                 reply: std.codec.of_u8())
             let mut socket = std.wsock.defaults(std.http_origin.native_origin())
             socket.idle_ms = 200u64
-            let mut c = result.unwrap(client_at(tasks, net, clock, random, keys, socket, address,
-                b"127.0.0.1", Anonymous, None, 5000u64))
+            let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock,
+                random, keys, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
             if let Quiet = point {
                 result.unwrap(channel.receive(heard))
             }

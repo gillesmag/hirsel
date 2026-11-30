@@ -281,9 +281,9 @@ type CallJob: send {
 fn mn_call_job(take j: CallJob) -> () waits {
     let CallJob(tasks, net: net, clock: clock, random: random, keys: take mn_keys, address: address,
         out: take out) = take j
-    let got_code = match runner.client.client_at(tasks, net, clock, random, mn_keys,
-        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1", Provider(fn() ->
-        Option[Bytes] {
+    let got_code = match runner.client.client_at(tasks, runner.client.worker_cost(
+        SocketWithProvider), net, clock, random, mn_keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", Provider(fn() -> Option[Bytes] {
         Some(b"\x03")
     }), None, 5000u64) {
         Ok(take c) => {
@@ -433,7 +433,8 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
     let _ = task.join(take first)
     let _ = task.join(take second)
     // A third session after both ended: bind serial 3; a transact call mints nothing.
-    let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let third_bound = logged_bind(mut log, clock, reports) == 303u64
     let pure = mn_ok(fixture.call(mut c, fixture.transact_entry(code.describe(write)), 5u64,
         2000u32)) && quiet(reports)
@@ -455,7 +456,8 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
         quiet(reports)
     fixture.close(take c)
     // The attempt mint still serves after the call mint's failures.
-    let mut d = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let mut d = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let fourth_bound = logged_bind(mut log, clock, reports) == 304u64
     let rearmed = mn_ok(fixture.call(mut d, fixture.transact_entry(code.describe(mn_arm)), 4u64,
         2000u32))
@@ -484,9 +486,9 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
     let mut serial = 1u64
     for mode in[3u64, 1u64, 2u64] {
         send_mode(mut log, modes.binds, 3u64, mode)
-        let closed = match wire_client.connect_for(tasks, net, address, clock, random, clone(
-            mn_keys), Some(b"\x02"), std.wsock.defaults(std.http_origin.native_origin()), 5000u64,
-            5000u64) {
+        let closed = match wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
+            address, clock, random, clone(mn_keys), Some(b"\x02"), std.wsock.defaults(
+            std.http_origin.native_origin()), 5000u64, 5000u64) {
             Error(Transport(Protocol(1013u16))) => {
                 let record = next_report(clock, reports)
                 list.push(mut log, MintStart(record))
@@ -498,7 +500,8 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
         refused = refused && closed
         serial += 1u64
     }
-    let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let session_bound = fixture.bound_caller(c).issuer == 2u8 && logged_bind(mut log, clock,
         reports) == 304u64
     fixture.close(take c)
@@ -533,7 +536,8 @@ pub fn law_mint_scope(mut log: MintLog, clock: Clock, random: Random, tasks: Tas
     let (anonymous, _) = mn_grants(report, arrive, Some(called_list()), true, false)
     let open = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
         runner.memory_backing(), Some(take anonymous), false, true), 5000u64))
-    let mut c = result.unwrap(fixture.client(open, None, 5000u64))
+    let mut c = result.unwrap(fixture.client(open, client.worker_cost(SocketWorkers), None,
+        5000u64))
     let anonymous_bound = fixture.bound_caller(c).issuer == 1u8 && quiet(reports)
     let unlisted = match fixture.call(mut c, fixture.granted_entry(code.describe(mn_unlisted)),
         0u64, 2000u32) {
@@ -557,7 +561,8 @@ pub fn law_grants_without_triggers(mut log: MintLog, clock: Clock, random: Rando
     let (grants, _) = mn_grants(report, arrive, Some(called_list()), false, true)
     let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
         runner.memory_backing(), Some(take grants), true, false), 5000u64))
-    let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let session_bound = logged_bind(mut log, clock, reports) == 301u64
     let called = both_are(logged_ask(mut log, mut c, clock, reports), 101u64, 101u64) && quiet(
         reports)

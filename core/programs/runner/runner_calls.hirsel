@@ -375,6 +375,7 @@ fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
         Ok(take pair) => take pair,
         Error(Transport(e)) => fail(wsock_text("calls: connect: ", e)),
         Error(SubjectTooLong(..)) => fail("calls: fixture Caller subject too long"),
+        Error(Underfunded(_)) => fail("calls: fixture client underfunded"),
     }
 }
 

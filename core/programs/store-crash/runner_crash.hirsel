@@ -634,9 +634,9 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
         let mut message = string.from("PEER ")
         string.push_u64(mut message, int.widen(source.port))
         result.unwrap(stdout.write(out, message))
-        let cn = result.unwrap(runner.wire_client.connect_socket(tasks, take socket, c, r, keys,
-            Some(clone(credential)), std.wsock.defaults(std.http_origin.native_origin()), until,
-            5000u64))
+        let cn = result.unwrap(runner.wire_client.connect_socket(tasks, runner.client.worker_cost(
+            SocketWorkers), take socket, c, r, keys, Some(clone(credential)), std.wsock.defaults(
+            std.http_origin.native_origin()), until, 5000u64))
         remember(out, credential)
         list.push(mut connections, take cn)
     }
@@ -947,8 +947,9 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let credential = runner_fixtures.ingress.credential(r)
-    let connection = result.unwrap(runner.wire_client.connect(tasks, n, status_address(latest.read(
-        status)), c, r, keys, Some(clone(credential)), client_config))
+    let connection = result.unwrap(runner.wire_client.connect(tasks, runner.client.worker_cost(
+        SocketWorkers), n, status_address(latest.read(status)), c, r, keys, Some(clone(credential)),
+        client_config))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE"))
     runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,

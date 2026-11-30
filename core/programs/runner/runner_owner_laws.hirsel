@@ -238,8 +238,8 @@ fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fi
     let keys = result.unwrap(fixture.entry_keys(entries))
     let address = option.unwrap(fixture.status(running).addr)
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
-    let peer = result.unwrap(wire_client.connect_for(tasks, net, address, c, random, keys, None,
-        session.socket, 5000u64, 3000u64))
+    let peer = result.unwrap(wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
+        address, c, random, keys, None, session.socket, 5000u64, 3000u64))
     wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
     take peer
 }

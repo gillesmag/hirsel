@@ -177,7 +177,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
     let wired = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, true),
         5000u64))
-    let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let welcome = fixture.bound_caller(c)
     // (5) The bind mint made this session's G once, before the binding read it.
     let welcomed = welcome.issuer == 2u8 && welcome.subject == b"\x02" && logged_bind(mut log,
@@ -213,8 +214,9 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     // and served the binding its G (v2.71 B6).
     let probe_keys = result.unwrap(fixture.entry_keys(code.describe(probe_place)))
     let address = option.unwrap(fixture.status(wired).addr)
-    let rejected = match wire_client.connect_for(tasks, net, address, clock, random, probe_keys,
-        Some(b"\x02\x02"), std.wsock.defaults(std.http_origin.native_origin()), 5000u64, 5000u64) {
+    let rejected = match wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
+        address, clock, random, probe_keys, Some(b"\x02\x02"), std.wsock.defaults(
+        std.http_origin.native_origin()), 5000u64, 5000u64) {
         Error(Transport(Protocol(1008u16))) => logged_bind(mut log, clock, reports) == 302u64 &&
             quiet(reports),
         _ => false,
@@ -227,7 +229,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     // (4) Without a call mint the granted call is refused and nothing is minted.
     let bare = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, false),
         5000u64))
-    let mut d = result.unwrap(fixture.client(bare, Some(b"\x02"), 5000u64))
+    let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers), Some(b"\x02"),
+        5000u64))
     let bare_bound = logged_bind(mut bare_log, clock, reports) == 301u64
     let refused = match result.unwrap(fixture.call(mut d, probe_entry, 0u64, 2000u32)).answer {
         Refused(NotAllowed) => quiet(reports),
@@ -552,8 +555,8 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     result.unwrap(task.join(take observing))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 8u8, b"\x11\x33", time))
     let _ = take writer
-    let bad = wire_client.connect_dial(tasks, dialer, time, random, entry_keys, Some(b"bad"),
-        base.session.socket)
+    let bad = wire_client.connect_dial(tasks, client.worker_cost(SocketWorkers), dialer, time,
+        random, entry_keys, Some(b"bad"), base.session.socket)
     if let Error(Transport(Protocol(1008u16))) = take bad {} else {
         return Error("bind refusal must precede hooks")
     }
@@ -660,8 +663,8 @@ fn close_row(tx: store.Tx, h: Hd, take key: u64) -> Result[runner.Answer[()], Ca
 
 fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random: Random,
     socket: std.wsock.Config, entry_keys: List[Bytes]) -> Result[(), String] waits {
-    let observer = result.unwrap(wire_client.connect(tasks, net, address, time, random, entry_keys,
-        Some(b"\x0b\0\0\0\0\0\0\0\0"), socket))
+    let observer = result.unwrap(wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
+        address, time, random, entry_keys, Some(b"\x0b\0\0\0\0\0\0\0\0"), socket))
     wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None))
     loop {
         match wire_client.next(observer) {

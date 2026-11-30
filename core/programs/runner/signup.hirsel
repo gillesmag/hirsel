@@ -368,8 +368,8 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
     let status_key = result.unwrap(entry_key(code.describe(signup_status)))
     list.push(mut keys, clone(signup_key))
     list.push(mut keys, clone(status_key))
-    let conn = result.unwrap(wire_client.connect(tasks, net, address, clock, random, keys, None,
-        wire.socket))
+    let conn = result.unwrap(wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
+        address, clock, random, keys, None, wire.socket))
     let arg = Signup(id: 1u64, email: "ada@example.test", card: "scripted-card")
     let created = result.unwrap(encode(arg))
     let run_id: triggers.Id = client_call(conn, wire_client.slot(keys, signup_key), take created,

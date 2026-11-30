@@ -580,8 +580,8 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
-    let Ok(client) = runner.fixture.client(place, Some(clone(string.as_bytes(H_K2))),
-        5000u64) else {
+    let Ok(client) = runner.fixture.client(place, runner.client.worker_cost(SocketWorkers), Some(
+        clone(string.as_bytes(H_K2))), 5000u64) else {
         fail("L71: a Hello with a k2 token was not welcomed")
     }
     let welcome = runner.fixture.bound_caller(client)
@@ -838,8 +838,8 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("the default place did not start")
     }
-    let Ok(client) = runner.fixture.client(place, Some(with_prefix("Bearer ", T_BASE)),
-        5000u64) else {
+    let Ok(client) = runner.fixture.client(place, runner.client.worker_cost(SocketWorkers), Some(
+        with_prefix("Bearer ", T_BASE)), 5000u64) else {
         fail("a default place did not welcome a valid JWT: its owner could not hold the bind child")
     }
     let welcome = runner.fixture.bound_caller(client)

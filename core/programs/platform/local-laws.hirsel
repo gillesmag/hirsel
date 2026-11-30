@@ -540,8 +540,9 @@ fn kept_keys() -> List[Bytes] {
 fn connect_lease(l: local.Lease, tasks: Tasks, net: Net, clock: Clock, random: Random, wanted: List[
     Bytes]) -> runner.wire_client.Conn waits {
     let dialer = option.unwrap(local.dialer(l))
-    match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted, Some(
-        local_test_credential(random)), local_wire().socket) {
+    match runner.wire_client.connect_dial(tasks, runner.client.worker_cost(SocketWorkers),
+        take dialer, clock, random, wanted, Some(local_test_credential(random)),
+        local_wire().socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("local: connection refused"),
     }
@@ -629,8 +630,9 @@ pub fn law_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Ta
         Ok(take held) => take held,
         Error(_) => fail("local: second route refused")
     }
-    let refused = match runner.wire_client.connect_dial(tasks, take stale, clock, random, wanted,
-        Some(local_test_credential(random)), local_wire().socket) {
+    let refused = match runner.wire_client.connect_dial(tasks, runner.client.worker_cost(
+        SocketWorkers), take stale, clock, random, wanted, Some(local_test_credential(random)),
+        local_wire().socket) {
         Ok(take reached) => {
             let _ = runner.wire_client.close(take reached)
             false

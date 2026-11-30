@@ -161,8 +161,8 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
     let ping_entry = fixture.granted_entry(code.describe(ping))
     let with_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true,
         true), 5000u64))
-    let mut c = result.unwrap(fixture.client(with_wire, Some(ingress_fixture.credential(random)),
-        5000u64))
+    let mut c = result.unwrap(fixture.client(with_wire, client.worker_cost(SocketWorkers), Some(
+        ingress_fixture.credential(random)), 5000u64))
     let put_reply = result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32))
     let put_durable = match put_reply.answer {
         Returned(Ok(at)) => at >= 1u64 && put_reply.version >= at,
@@ -179,7 +179,8 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
     }
     let without_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net,
         false, false), 5000u64))
-    let mut d = result.unwrap(fixture.client(without_wire, None, 5000u64))
+    let mut d = result.unwrap(fixture.client(without_wire, client.worker_cost(SocketWorkers), None,
+        5000u64))
     let ping_refused = match result.unwrap(fixture.call(mut d, ping_entry, 9u64, 2000u32)).answer {
         Refused(NotAllowed) => true,
         _ => false
@@ -223,8 +224,8 @@ pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: N
         fail("client_live_stream: the place has no address")
     }
     let live_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut c = result.unwrap(client.client_at(tasks, net, clock, random, live_keys, socket,
-        address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWorkers), net, clock,
+        random, live_keys, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
     let caller = client.bound_caller(c)
     std.clock.sleep_ns(clock, 800000000u64)
     let first = match result.unwrap(client.call(mut c, put_entry, 5u64, 2000u32)).answer {
@@ -289,7 +290,8 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
     bool waits {
     let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, true),
         5000u64))
-    let mut c = result.unwrap(fixture.client(f, Some(ingress_fixture.credential(random)), 5000u64))
+    let mut c = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), Some(
+        ingress_fixture.credential(random)), 5000u64))
     let put = fixture.transact_entry(code.describe(write))
     let first = committed_fixture(result.unwrap(fixture.call(mut c, put, 5u64, 2000u32)).answer)
     let computed = match result.unwrap(fixture.call(mut c, fixture.compute_entry(code.describe(
@@ -309,9 +311,9 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
         fail("positions_stored: the place has no address")
     }
     let placed_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut d = result.unwrap(client.client_at(tasks, net, clock, random, placed_keys,
-        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
-        ingress_fixture.source(random), None, 5000u64))
+    let mut d = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net,
+        clock, random, placed_keys, std.wsock.defaults(std.http_origin.native_origin()), address,
+        b"127.0.0.1", ingress_fixture.source(random), None, 5000u64))
     let stored = client.transact_entry(code.describe(write))
     let third = committed_client(result.unwrap(client.call(mut d, stored, 15u64, 2000u32)).answer)
     let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(
@@ -597,8 +599,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     if let Ok(Draining) = channel.receive(phases) {} else {
         fail("lag: readiness not withdrawn")
     }
-    let connection = match wire_client.connect(tasks, net, address, clock, random, client_keys(),
-        Some(ingress_fixture.credential(random)), socket) {
+    let connection = match wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
+        address, clock, random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
@@ -619,8 +621,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     if let Ok(Ok(Stopped(_))) = task.join(take running) {} else {
         fail("lag: idle place did not stop")
     }
-    if let Ok(_) = wire_client.connect(tasks, net, address, clock, random, client_keys(), Some(
-        ingress_fixture.credential(random)), socket) {
+    if let Ok(_) = wire_client.connect(tasks, client.worker_cost(SocketWorkers), net, address,
+        clock, random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
         fail("lag: accepted a connection after the drain")
     }
     let clipped = runner.Stop(lag_ms: 10000u64, grace_ms: 100u64)
@@ -641,8 +643,9 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: clipped place did not drain")
     }
     host.sleep_until(clock, host.mono_ns(clock) + 100000000u64)
-    if let Ok(_) = wire_client.connect(tasks, net, managed_address(latest.read(cut_status)), clock,
-        random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
+    if let Ok(_) = wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
+        managed_address(latest.read(cut_status)), clock, random, client_keys(), Some(
+        ingress_fixture.credential(random)), socket) {
         fail("lag: served a connection past the grace cut")
     }
     if let Ok(Ok(Forced(0u64))) = task.join(take cutting) {} else {
@@ -778,8 +781,9 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     let mut ping_keys: List[Bytes] = list.new()
     list.push(mut ping_keys, clone(k_schedule))
     list.push(mut ping_keys, clone(k_outcome))
-    let client = match wire_client.connect(tasks, net, managed_address(latest.read(status)), clock,
-        random, ping_keys, Some(ingress_fixture.credential(random)), socket) {
+    let client = match wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
+        managed_address(latest.read(status)), clock, random, ping_keys, Some(
+        ingress_fixture.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("stop: connection refused"),
     }

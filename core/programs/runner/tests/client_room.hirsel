@@ -187,10 +187,12 @@ fn sdk_device(asks: Sender[()]) -> Option[Bytes] waits {
 
 fn sdk_stable(tasks: Tasks, take dial: room_client.Dial) waits {
     let (asks, observed): (Sender[()], Receiver[()]) = channel.new(8u64)
-    let (take handle, take owner) = credential.source(tasks, take asks, sdk_device)
+    let (take handle, take owner) = result.unwrap(credential.source(tasks, client.worker_cost(
+        CredentialSource), take asks, sdk_device))
     let mut d = take dial
     d.credential = credential.shared(handle)
-    let mut m: room_client.Membership[List[Bytes], Bytes] = room_client.membership(take d)
+    let mut m: room_client.Membership[List[Bytes], Bytes] = result.unwrap(room_client.membership(
+        take d))
     for _ in 0u64 .. 4u64 {
         result.unwrap(room_client.rejoin(mut m))
         while room_client.member(m).you == None {
@@ -231,11 +233,12 @@ fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: L
         let (asks, observed): (Sender[()], Receiver[()]) = channel.new(3u64)
         result.unwrap(channel.try_send(to, 0u8))
         result.unwrap(channel.try_send(to, ending))
-        let (take handle, take refresh_task) = credential.source(tasks, RejectSource(
-            replies: take replies, asks: take asks), sdk_rejected)
-        if let Error(Unbound) = client.client_at(tasks, net, clock, random, keys,
-            std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
-            credential.shared(handle), None, 5000u64) {} else {
+        let (take handle, take refresh_task) = result.unwrap(credential.source(tasks,
+            client.worker_cost(CredentialSource), RejectSource(replies: take replies,
+            asks: take asks), sdk_rejected))
+        if let Error(Unbound) = client.client_at(tasks, client.worker_cost(SocketWorkers), net,
+            clock, random, keys, std.wsock.defaults(std.http_origin.native_origin()), address,
+            b"127.0.0.1", credential.shared(handle), None, 5000u64) {} else {
             fail("credential refusal did not end in Unbound")
         }
         result.unwrap(channel.try_receive(observed))
@@ -263,14 +266,15 @@ fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: S
     result.unwrap(stdout.write(out, port))
     sdk_stable(tasks, client_dial(tasks, net, clock, random, running))
     let (asks, observed): (Sender[()], Receiver[()]) = channel.new(32u64)
-    let (take handle, take refresh_task) = credential.source(tasks, RenewSeed(clock,
-        start: host.wall_ms(clock), asks: take asks), sdk_fetch)
+    let (take handle, take refresh_task) = result.unwrap(credential.source(tasks,
+        client.worker_cost(CredentialSource), RenewSeed(clock, start: host.wall_ms(clock),
+        asks: take asks), sdk_fetch))
     dial.credential = credential.shared(handle)
     let mut membership: room_client.Membership[List[Bytes], Bytes] = result.unwrap(room_client.join(
         take dial))
-    let mut c = result.unwrap(client.client_at(tasks, net, clock, random, keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", credential.shared(handle), None,
-        5000u64))
+    let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWorkers), net, clock,
+        random, keys, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+        credential.shared(handle), None, 5000u64))
     let barrier = client.compute_entry(code.describe(room_law_barrier))
     result.unwrap(room_client.set(mut membership, Some(room_sample(33u8))))
     for generation in 0u32 .. 4u32 {

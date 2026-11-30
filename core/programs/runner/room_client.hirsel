@@ -15,7 +15,7 @@ pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
 pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
     std.codec.DecodeError) | Disorder(u64, u64) | Closed | Unbound | CallerChanged | SubjectTooLong(
-    u64, u64)
+    u64, u64) | Underfunded(client.WorkerShortage)
 
 pub type Peer[S]: send {
     id: u32,
@@ -46,6 +46,7 @@ pub type Change: send {
 // Where the session dials, and the room it subscribes to (entry and argument).
 pub type Dial: send {
     tasks: Tasks,
+    budget: client.WorkerBudget,
     net: Net,
     address: Addr,
     clock: Clock,
@@ -261,6 +262,7 @@ fn connect(d: Dial, mut auth: credential.Session, expired: bool) -> Result[wire_
         Ok(take c) => take c,
         Error(Unbound) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
+        Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
         Error(Transport(e)) => return Error(Connect(e)),
     }
@@ -274,18 +276,19 @@ fn connect(d: Dial, mut auth: credential.Session, expired: bool) -> Result[wire_
 
 // Opens a session and asks to join the room. The admission arrives as the first Part.
 pub fn join[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] waits {
-    let mut room: Membership[S, M] = membership(take dial)
+    let mut room: Membership[S, M] = membership(take dial)?
     rejoin(mut room)?
     Ok(take room)
 }
 
 // Keeps the source across initial transport failures. A service can retry
 // rejoin on this same membership before it has ever reached Welcome.
-pub fn membership[S: codec, M: codec](take dial: Dial) -> Membership[S, M] {
+pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] {
     let mut d = take dial
-    let auth = credential.session(d.tasks, replace(mut d.credential, Anonymous))
-    Membership(conn: None, dial: take d, auth: take auth, caller: None, message: std.codec.of(),
-        state: std.codec.of(), member: new_member(), stored: None, pending: None)
+    let auth = credential.session(d.tasks, d.budget, replace(mut d.credential,
+        Anonymous)) ?=> Underfunded
+    Ok(Membership(conn: None, dial: take d, auth: take auth, caller: None, message: std.codec.of(),
+        state: std.codec.of(), member: new_member(), stored: None, pending: None))
 }
 
 // A new session starts without a roster. The stored local state survives the reconnect.

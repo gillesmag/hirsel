@@ -88,8 +88,8 @@ fn call_progress(take job: ProgressCall) -> () waits {
     let ProgressCall(lease: take lease, entry: take entry, keys: take keys, clock: clock, random: r,
         tasks: tasks, events: take events) = take job
     let dial = option.unwrap(local.dialer(lease))
-    let made = runner.fixture.client_dial(tasks, dial, clock, r, keys, local_wire().socket, Some(
-        local_test_credential(r)), None)
+    let made = runner.fixture.client_dial(tasks, runner.client.worker_cost(SocketWorkers), dial,
+        clock, r, keys, local_wire().socket, Some(local_test_credential(r)), None)
     let Ok(take client) = take made else {
         let _ = conn.send(events, CallFailed("dial"))
         return

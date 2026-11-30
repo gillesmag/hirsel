@@ -3,7 +3,7 @@
 pub type FixtureError: send = Start(runner.StartError) | Deadline(u64) | Full(Capacity)
 
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | Decode(std.codec.DecodeError)
-    | CallerChanged | Full(Capacity)
+    | CallerChanged | Full(Capacity) | Underfunded(client.WorkerShortage)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -329,13 +329,14 @@ pub fn end(take f: Fixture, within_ms: u64) -> Result[runner.Ended, FixtureError
 // No read waits for longer than this; the fixture's own bounds and V1 end every wait first.
 const IDLE_MS: u64 = 0xffffffffffffffffu64
 
-pub fn client(f: Fixture, take token: Option[Bytes], within_ms: u64) -> Result[Client,
-    CallError] waits {
+pub fn client(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes], within_ms: u64) ->
+    Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(f.clock), within_ms)
-    match connect(f, take token, within_ms) {
+    match connect(f, budget, take token, within_ms) {
         Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_sub: 0u32,
             subs: list.new(), version: 0u64, lost: false, generation: 0u64, tasks: f.tasks,
             clock: f.clock)),
+        Error(Underfunded(shortage)) => Error(Underfunded(shortage)),
         Error(_) => if host.mono_ns(f.clock) >= deadline {
             Error(Deadline(within_ms))
         } else {
@@ -347,13 +348,13 @@ pub fn client(f: Fixture, take token: Option[Bytes], within_ms: u64) -> Result[C
 // One connection to this fixture's place over the transport it was started with, and the
 // transport's own error when it is refused. `within_ms` bounds a TCP open; a dial has no
 // deadline (RUNNER-SPEC §14.11), and the place's Hello alarm ends a session it never binds.
-pub fn connect(f: Fixture, take token: Option[Bytes], within_ms: u64) -> Result[wire_client.Conn,
-    wire_client.ConnectError] waits {
+pub fn connect(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes],
+    within_ms: u64) -> Result[wire_client.Conn, wire_client.ConnectError] waits {
     match f.dialer {
-        Some(d) => wire_client.connect_dial(f.tasks, std.wsock.copy_dialer(d), f.clock, f.random,
-            f.keys, take token, f.socket),
+        Some(d) => wire_client.connect_dial(f.tasks, budget, std.wsock.copy_dialer(d), f.clock,
+            f.random, f.keys, take token, f.socket),
         None => match latest.read(f.status).addr {
-            Some(a) => wire_client.connect_for(f.tasks, f.net, a, f.clock, f.random, f.keys,
+            Some(a) => wire_client.connect_for(f.tasks, budget, f.net, a, f.clock, f.random, f.keys,
                 take token, f.socket, within_ms, IDLE_MS),
             None => Error(Transport(Eof)),
         },
@@ -369,13 +370,14 @@ pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut r
 // A client of a place this fixture did not start, such as a directory's (§13), found by its address.
 // It calls on a fresh stream, or with `resume` (from `resume_at`) continues the stream an
 // earlier connection of the same Caller called on, at that stream's next position.
-pub fn client_at(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: List[Bytes],
-    socket: std.wsock.Config, address: Addr, take token: Option[Bytes], resume: Option[
-    wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
+pub fn client_at(tasks: Tasks, budget: client.WorkerBudget, net: Net, clock: Clock, random: Random,
+    keys: List[Bytes], socket: std.wsock.Config, address: Addr, take token: Option[Bytes],
+    resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
-    let conn = match wire_client.connect_for(tasks, net, address, clock, random, keys, take token,
-        socket, within_ms, IDLE_MS) {
+    let conn = match wire_client.connect_for(tasks, budget, net, address, clock, random, keys,
+        take token, socket, within_ms, IDLE_MS) {
         Ok(take c) => take c,
+        Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return if host.mono_ns(clock) >= deadline {
             Error(Deadline(within_ms))
         } else {
@@ -388,12 +390,13 @@ pub fn client_at(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: Lis
 // `client_at` on an in-process place, through the dialer its lease carries
 // (`platform.local.dialer`). It takes no deadline: an in-process read has none (CONC-17),
 // and the place's Hello alarm answers or closes the session.
-pub fn client_dial(tasks: Tasks, dialer: std.wsock.Dialer, clock: Clock, random: Random, keys: List[
-    Bytes], socket: std.wsock.Config, take token: Option[Bytes], resume: Option[
-    wire_client.Resume]) -> Result[Client, CallError] waits {
-    let conn = match wire_client.connect_dial(tasks, dialer, clock, random, keys, take token,
-        socket) {
+pub fn client_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.Dialer,
+    clock: Clock, random: Random, keys: List[Bytes], socket: std.wsock.Config, take token: Option[
+    Bytes], resume: Option[wire_client.Resume]) -> Result[Client, CallError] waits {
+    let conn = match wire_client.connect_dial(tasks, budget, dialer, clock, random, keys,
+        take token, socket) {
         Ok(take c) => take c,
+        Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return Error(Closed),
     }
     fixture_client(take conn, keys, resume, tasks, clock)

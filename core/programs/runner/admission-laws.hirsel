@@ -1155,8 +1155,9 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     let config = storm_wire_config()
     let keys = http_law_keys(result.unwrap(placed(code.describe(storm_place),
         HTTP_LAW_PLACE_BYTES)))
-    let client = result.unwrap(wire_client.connect(tasks, net, ws_addr, time, random, keys, Some(
-        http_law_credential()), config.socket))
+    let workers = client.worker_cost(SocketWorkers)
+    let client = result.unwrap(wire_client.connect(tasks, workers, net, ws_addr, time, random, keys,
+        Some(http_law_credential()), config.socket))
     let stalled = result.unwrap(std.wsock.local_client(dialer, config.socket, time, random))
     let birth = host.wall_ms(time)
     let policy = storm_post(net, time, http_addr, b"denied-token-123", birth)
@@ -1175,8 +1176,8 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
         random) {} else {
         fail("dial bypassed the shared burst")
     }
-    if let Error(Transport(Http(503u16))) = wire_client.connect(tasks, net, ws_addr, time, random,
-        keys, Some(http_law_credential()), config.socket) {} else {
+    if let Error(Transport(Http(503u16))) = wire_client.connect(tasks, workers, net, ws_addr, time,
+        random, keys, Some(http_law_credential()), config.socket) {} else {
         fail("socket bypassed the shared burst")
     }
     if http_law_count(http_law_wire(client, http_law_stream(birth, 9u32), 0u64, 0u32, 1000u32,

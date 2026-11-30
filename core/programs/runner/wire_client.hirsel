@@ -1,6 +1,7 @@
 // Fixture client over the same wsock machines as the server. The HTTP challenge,
 // response checks, read-ahead tail and fresh client masks belong to std.wsock.
-pub type ConnectError: send = Transport(std.wsock.Error) | SubjectTooLong(u64, u64)
+pub type ConnectError: send = Transport(std.wsock.Error) | SubjectTooLong(u64, u64) | Underfunded(
+    client.WorkerShortage)
 
 pub type RoomState: shareable + send {
     value: Option[Bytes]
@@ -244,9 +245,10 @@ pub fn wants(keys: List[Bytes]) -> List[runner.Want] {
     ws
 }
 
-pub fn connect(tasks: Tasks, n: Net, address: Addr, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn, ConnectError] waits {
-    connect_for(tasks, n, address, c, random, keys, take token, config, 5000u64, 5000u64)
+pub fn connect(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: Addr, c: Clock,
+    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config) ->
+    Result[Conn, ConnectError] waits {
+    connect_for(tasks, budget, n, address, c, random, keys, take token, config, 5000u64, 5000u64)
 }
 
 // The Hello exchange completes within `within_ms`, and each later read waits at most `idle_ms`.
@@ -398,20 +400,28 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
         spent_bytes: 0u64)))
 }
 
-pub fn connect_for(tasks: Tasks, n: Net, address: Addr, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, within_ms: u64, idle_ms: u64) -> Result[
-    Conn, ConnectError] waits {
+pub fn connect_for(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: Addr, c: Clock,
+    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config,
+    within_ms: u64, idle_ms: u64) -> Result[Conn, ConnectError] waits {
+    client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     let until = within(c, within_ms)
     let socket = match host.connect(n, address, until) {
         Ok(take s) => take s,
         Error(e) => return Error(Transport(Network(e)))
     }
-    connect_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
+    funded_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
 }
 
-pub fn connect_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Random, keys: List[
-    Bytes], take token: Option[Bytes], config: std.wsock.Config, until: Until, idle_ms: u64) ->
-    Result[Conn, ConnectError] waits {
+pub fn connect_socket(tasks: Tasks, budget: client.WorkerBudget, take socket: Socket, c: Clock,
+    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config,
+    until: Until, idle_ms: u64) -> Result[Conn, ConnectError] waits {
+    client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
+    funded_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
+}
+
+fn funded_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Random, keys: List[Bytes],
+    take token: Option[Bytes], config: std.wsock.Config, until: Until, idle_ms: u64) -> Result[Conn,
+    ConnectError] waits {
     let made = open_socket(take socket, string.as_bytes("127.0.0.1"), c, random, keys, take token,
         config, until)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
@@ -420,9 +430,10 @@ pub fn connect_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Rando
 
 /// `connect_socket` on an in-process place, through its dial client. Its reads have no
 /// idle bound (`open_dial`), so it takes none.
-pub fn connect_dial(tasks: Tasks, dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[
-    Bytes], take token: Option[Bytes], config: std.wsock.Config) -> Result[Conn,
-    ConnectError] waits {
+pub fn connect_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.Dialer, c: Clock,
+    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config) ->
+    Result[Conn, ConnectError] waits {
+    client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     let made = open_dial(dialer, c, random, keys, take token, config)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
     Ok(conn_over(tasks, take made, c, NO_IDLE_MS, false, mut mailbox) ?=> Transport)
@@ -444,11 +455,11 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     let (shut_to, shut): (Sender[u16], Receiver[u16]) = channel.new(1u64)
     let read_seed = Read(reader: take r, to: take frames, control: channel.sender(to),
         credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to)
-    let reading = task.try_spawn(tasks, bytes 1048576u64, take read_seed, read) ?=> |(cap,
+    let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read) ?=> |(cap,
         _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
-    let writing = task.try_spawn(tasks, bytes 1048576u64, take write_seed, write) ?=> |(cap,
-        _)| Allocation(cap)
+    let writing = task.try_spawn(tasks, bytes client.WRITER_BYTES, take write_seed, write) ?=> |(
+        cap, _)| Allocation(cap)
     let (take wake, take from) = option.unwrap(replace(mut mailbox, None))
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
         stream: minted, reading: take reading, writing: take writing, shut: take shut,
@@ -624,8 +635,8 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
         post: runner.share_post(post), config: clone(config), place: place)
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
     let mut h = task.spawn(tasks, bytes n_session, take seed, run)
-    match connect_socket(tasks, take client, c, random, keys, take token, config.socket, until,
-        5000u64) {
+    match connect_socket(tasks, runner.client.worker_cost(SocketWorkers), take client, c, random,
+        keys, take token, config.socket, until, 5000u64) {
         Ok(take cn) => Ok((take cn, take h)),
         Error(e) => {
             task.cancel(mut h);

@@ -12,6 +12,7 @@ pub type Destination {
 pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
 pub type OpenError = Transport(std.wsock.Error) | Unbound | Fenced | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
@@ -35,6 +36,7 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
             credential.welcomed(mut auth) ?=> |_| Unbound
         }
         match take made {
+            Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
             Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
             Error(Transport(_)) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
                 greeting.close_code == Some(4401u16) => {

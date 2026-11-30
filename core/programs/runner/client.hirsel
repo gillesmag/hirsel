@@ -1,6 +1,64 @@
+pub type WorkerBudget: key + send {
+    tasks: u64,
+    byte_count: u64,
+}
+
+pub type WorkerShortage: key + send {
+    needed: WorkerBudget,
+    available: WorkerBudget,
+}
+
+pub type WorkerForm = SocketWorkers | SocketWithProvider | CredentialSource
+
+pub const READER_BYTES: u64 = 1048576u64
+
+pub const WRITER_BYTES: u64 = 1048576u64
+
+pub const CREDENTIAL_BYTES: u64 = 1048576u64
+
+fn add_worker(mut budget: WorkerBudget, grant: u64) {
+    budget.tasks += 1u64
+    budget.byte_count += option.unwrap(charge.task(bytes[()], grant))
+}
+
+/// Worker reservations for a plain or room client, or for a separately owned credential source.
+pub fn worker_cost(form: WorkerForm) -> WorkerBudget {
+    let mut budget = WorkerBudget(tasks: 0u64, byte_count: 0u64)
+    if let CredentialSource = form {
+        add_worker(mut budget, CREDENTIAL_BYTES)
+        return budget
+    }
+    add_worker(mut budget, READER_BYTES)
+    add_worker(mut budget, WRITER_BYTES)
+    if let SocketWithProvider = form {
+        add_worker(mut budget, CREDENTIAL_BYTES)
+    }
+    budget
+}
+
+pub fn client_cost(source: credential.Credential) -> WorkerBudget {
+    worker_cost(match source {
+        Provider(_) => SocketWithProvider,
+        Anonymous => SocketWorkers,
+        Shared(_) => SocketWorkers,
+    })
+}
+
+pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[(), WorkerShortage] {
+    let mut have = available
+    if let Error(cap) = (bound bytes have.byte_count {}) {
+        have.byte_count = cap.available
+    }
+    if have.tasks < needed.tasks || have.byte_count < needed.byte_count {
+        return Error(WorkerShortage(needed, available: have))
+    }
+    Ok(())
+}
+
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
     | LocallyUnknown | Decode(std.codec.DecodeError) | Full(Capacity) | ConnectDenied
-    | ConnectUnavailable | Unbound | CallerChanged | SubjectTooLong(u64, u64)
+    | ConnectUnavailable | Unbound | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(
+    WorkerShortage)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -175,20 +233,23 @@ pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut r
 
 // A client on a fresh stream, or with `resume` (from `resume_at`) on the stream an earlier
 // connection of the same Caller called on, at that stream's next position.
-pub fn client_at(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: List[Bytes],
-    socket: std.wsock.Config, address: Addr, authority: Bytes, take source: credential.Credential,
-    resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
+pub fn client_at(tasks: Tasks, budget: WorkerBudget, net: Net, clock: Clock, random: Random,
+    keys: List[Bytes], socket: std.wsock.Config, address: Addr, authority: Bytes,
+    take source: credential.Credential, resume: Option[wire_client.Resume], within_ms: u64) ->
+    Result[Client, CallError] waits {
+    let auth = credential.session(tasks, budget, take source) ?=> Underfunded
     let d = wire_client.Destination(route: Tcp(net, address, clone(authority)), clock, random,
         socket: clone(socket), within_ms, idle_ms: socket.idle_ms)
-    new_client(tasks, take d, keys, take source, resume)
+    new_client(tasks, take d, keys, take auth, resume)
 }
 
-pub fn client_dial(tasks: Tasks, dialer: std.wsock.Dialer, clock: Clock, random: Random, keys: List[
-    Bytes], socket: std.wsock.Config, take source: credential.Credential, resume: Option[
-    wire_client.Resume]) -> Result[Client, CallError] waits {
+pub fn client_dial(tasks: Tasks, budget: WorkerBudget, dialer: std.wsock.Dialer, clock: Clock,
+    random: Random, keys: List[Bytes], socket: std.wsock.Config, take source: credential.Credential,
+    resume: Option[wire_client.Resume]) -> Result[Client, CallError] waits {
+    let auth = credential.session(tasks, budget, take source) ?=> Underfunded
     let d = wire_client.Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock, random,
         socket: clone(socket), within_ms: socket.hello_ms, idle_ms: socket.idle_ms)
-    new_client(tasks, take d, keys, take source, resume)
+    new_client(tasks, take d, keys, take auth, resume)
 }
 
 fn retry_open(e: CallError) -> bool {
@@ -203,6 +264,7 @@ fn open_error(take e: wire_client.OpenError) -> CallError {
     match e {
         Unbound => Unbound,
         Fenced => CallerChanged,
+        Underfunded(shortage) => Underfunded(shortage),
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
         Transport(Protocol(4403u16)) => ConnectDenied,
         Transport(Protocol(1013u16)) => ConnectUnavailable,
@@ -213,9 +275,9 @@ fn open_error(take e: wire_client.OpenError) -> CallError {
 }
 
 fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
-    take source: credential.Credential, resume: Option[wire_client.Resume]) -> Result[Client,
+    take session: credential.Session, resume: Option[wire_client.Resume]) -> Result[Client,
     CallError] waits {
-    let mut auth = credential.session(tasks, take source)
+    let mut auth = take session
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms,
         mut inbox) ?=> open_error

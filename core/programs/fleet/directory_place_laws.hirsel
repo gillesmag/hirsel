@@ -102,9 +102,9 @@ fn directory_connect(tasks: Tasks, address: Addr, clock: Clock, random: Random, 
     runner.client.Client waits {
     let keys = result.unwrap(runner.client.entry_keys(code.describe(
         directory.register_u64_directory_place)))
-    result.unwrap(runner.client.client_at(tasks, net, clock, random, keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, string.as_bytes("127.0.0.1"),
-        directory_test_source(random), None, 5000u64))
+    result.unwrap(runner.client.client_at(tasks, runner.client.worker_cost(SocketWithProvider), net,
+        clock, random, keys, std.wsock.defaults(std.http_origin.native_origin()), address,
+        string.as_bytes("127.0.0.1"), directory_test_source(random), None, 5000u64))
 }
 
 fn directory_claim_request(key: u64, node: u64, term: u64, clock: Clock) ->

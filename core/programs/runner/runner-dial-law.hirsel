@@ -27,19 +27,24 @@ fn attempt_code(take attempt: Result[wire_client.Conn, wire_client.ConnectError]
 }
 
 fn parity_arm(take wired: fixture.Fixture, clock: Clock, reports: Receiver[u64]) -> bool waits {
-    let first = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
+    let first = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
     let held = fixture.bound_caller(first)
     let welcomed = held.issuer == 2u8 && held.subject == b"\x02"
-    let second = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
-    let full = attempt_code(fixture.connect(wired, Some(b"\x02"), 5000u64)) == REFUSED_HTTP + 503u64
+    let second = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
+    let full = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(b"\x02"),
+        5000u64)) == REFUSED_HTTP + 503u64
     fixture.close(take second)
     // The closed session's slot is released by its owner, so a refusal for room here
     // means only that the release has not landed yet.
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
-    let mut rejected = attempt_code(fixture.connect(wired, Some(b"\x02\x02"), 5000u64))
+    let mut rejected = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02\x02"), 5000u64))
     while rejected == REFUSED_HTTP + 503u64 && host.mono_ns(clock) < deadline {
         std.clock.sleep_ns(clock, 5000000u64)
-        rejected = attempt_code(fixture.connect(wired, Some(b"\x02\x02"), 5000u64))
+        rejected = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
+            b"\x02\x02"), 5000u64))
     }
     fixture.close(take first)
     let stopped = match fixture.end(take wired, 5000u64) {

@@ -277,8 +277,12 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
 fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
     let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready,
         outs: take outs, clock: clock, timing: timing, until: until) = take s
-    let mut c: runner.room_client.Membership[List[Bytes], M] = runner.room_client.membership(
-        take dial)
+    let made: Result[runner.room_client.Membership[List[Bytes], M], runner.room_client.RoomError] =
+        runner.room_client.membership(take dial)
+    let Ok(take member) = take made else {
+        return
+    }
+    let mut c = take member
     let mut down = true
     let mut retry_at = 0u64
     let mut retry_ns = timing.rejoin_initial_ns

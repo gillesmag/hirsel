@@ -189,9 +189,9 @@ fn client_dial(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixtur
     let keys = result.unwrap(fixture.entry_keys(code.describe(room_law_large_entries)))
     let address = option.unwrap(fixture.status(running).addr)
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
-    room_client.Dial(tasks, net, address, clock: c, random, keys, credential: Anonymous,
-        socket: clone(session.socket), entry: 0u32, arg: list.new(), within_ms: 5000u64,
-        idle_ms: 3000u64)
+    room_client.Dial(tasks, budget: client.worker_cost(SocketWorkers), net, address, clock: c,
+        random, keys, credential: Anonymous, socket: clone(session.socket), entry: 0u32,
+        arg: list.new(), within_ms: 5000u64, idle_ms: 3000u64)
 }
 
 fn client_peers(m: room_client.Member[List[Bytes]]) -> List[u32] {
@@ -380,8 +380,8 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
     let address = option.unwrap(fixture.status(running).addr)
     let keys = result.unwrap(fixture.entry_keys(code.describe(room_law_large_entries)))
     for size in[0u64, 64u64, 65u64, 71u64, 255u64] {
-        let attempt = client.client_at(tasks, n, c, r, keys, socket, address, b"localhost",
-            subject_law_source(size), None, 5000u64)
+        let attempt = client.client_at(tasks, client.worker_cost(SocketWithProvider), n, c, r, keys,
+            socket, address, b"localhost", subject_law_source(size), None, 5000u64)
         match take attempt {
             Ok(take attached) if size <= 64u64 => {
                 if list.len(client.bound_caller(attached).subject) != size {
@@ -394,6 +394,7 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         }
         let mut dial = client_dial(tasks, n, c, r, running)
         dial.credential = subject_law_source(size)
+        dial.budget = client.client_cost(dial.credential)
         let attempt_room: Result[room_client.Membership[List[Bytes], Bytes],
             room_client.RoomError] = room_client.join(take dial)
         match take attempt_room {

@@ -117,6 +117,7 @@ pkg_v1.Package(
             ("runner-restore-trigger-law.hirsel", "runner"),
             ("runner-event-group-law.hirsel", "runner"),
             ("client-events-law.hirsel", "client"),
+            ("client-budget-law.hirsel", "client"),
             ("runner-event-wire-law.hirsel", "runner"),
             ("runner-event-publication-law.hirsel", "runner"),
             ("runner-event-handoff-law.hirsel", "runner"),
