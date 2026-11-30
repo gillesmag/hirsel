@@ -33,10 +33,14 @@ fn run_directory_case() {
     if capacity == 64 {
         // Fit exactly 64 live units by the physical accounting formula.
         let page = host.page_bytes;
-        let commit = 64 * 1024;
-        let fixed = 3 * commit + page + 256 * size_of::<hirsel_core_net::ready::Event>();
-        let unit = commit + page + size_of::<Unit>();
-        host.memory_limit = Some((fixed + 64 * unit) as u64);
+        let commit = hirsel_rt_kernel::fiber::commit_for_page(page);
+        let fixed =
+            2 * commit + page + 64 * 1024 + 256 * size_of::<hirsel_core_net::ready::Event>();
+        // PACK-18 reserves one turn and one task stack for this root.
+        // The other live records can park without holding either stack.
+        let root_stacks = 2 * commit;
+        let parked_unit = 2 * 1024 + size_of::<Unit>();
+        host.memory_limit = Some((fixed + root_stacks + 64 * parked_unit) as u64);
     }
     let mut plan = UntiedPlan::derive(1, 1, 288, host, ReactorChoice::Readiness).unwrap();
     if capacity > 64 {

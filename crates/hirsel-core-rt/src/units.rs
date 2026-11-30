@@ -787,7 +787,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         };
         u.turn.set(&raw const turn);
         u.sanitizer.switch_in(
-            host as *mut *mut u8,
+            turn.host,
             *u.sp.get(),
             (*u.stack.get()).as_ref().unwrap().sanitizer_bounds(),
         );
