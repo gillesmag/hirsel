@@ -621,7 +621,7 @@ type AssetServer: send {
 }
 
 fn asset_reply(req: http.Request, scratch: Region, mut out: http.Responder,
-    state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
+    state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
     Ok(Reply(assets.respond(req, state)?))
 }
 

@@ -6,7 +6,7 @@ fn unused_asset_handler(req: Request, scratch: Region, mut out: Responder, state
 }
 
 // Exercise the responder against a parsed request, including its selected representation bytes.
-fn dir_asset(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Response {
+fn dir_asset(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Response waits {
     let mut input = b"GET "
     list.extend(mut input, asset_path)
     list.extend(mut input, b" HTTP/1.1\r\nHost: a\r\n")
@@ -113,4 +113,43 @@ fn http_dir_asset_ranges(d: Dir) -> bool waits {
         b"/music/demo-2cf24dba.MP3",
         b"Range: bytes=1-2\r\nIf-Range: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
         206, b"bytes 1-2/5", b"el")
+}
+
+fn served(files: assets.Manifest, asset_path: Bytes, expected: Bytes) -> Option[Bytes] waits {
+    let r = dir_asset(files, asset_path, b"")
+    let FileBody(span) = view r.body else {
+        return None
+    }
+    if r.status != 200 || response_length(r) != list.len(expected) || disk_bytes(span) != expected {
+        return None
+    }
+    for f in r.fields {
+        if http1.equal_ascii(bytebuf.as_bytes(f.name), b"ETag") {
+            return Some(copy_bytes(bytebuf.as_bytes(f.value)))
+        }
+    }
+    None
+}
+
+// Bug (8035): the manifest kept the length and ETag it hashed at startup, so an
+// edited file was served cut at its old length (or claimed bytes it no longer
+// had) under its old ETag. Each response must describe the file's current bytes,
+// and the fingerprinted name of the hashed version must no longer resolve.
+// expect: run http_dir_asset_edit(dir) = true
+fn http_dir_asset_edit(d: Dir) -> bool waits {
+    result.unwrap(file.write(d, "app.js", b"hello"))
+    let files = result.unwrap(assets.from_dir(d, list.new()))
+    let Some(first) = served(files, b"/app.js", b"hello") else {
+        return false
+    }
+    result.unwrap(file.write(d, "app.js", b"hello, edited world"))
+    let Some(grown) = served(files, b"/app.js", b"hello, edited world") else {
+        return false
+    }
+    result.unwrap(file.write(d, "app.js", b"hi"))
+    let Some(shrunk) = served(files, b"/app.js", b"hi") else {
+        return false
+    }
+    first != grown && grown != shrunk && first != shrunk && dir_asset(files, b"/app-2cf24dba.js",
+        b"").status == 404
 }

@@ -20,11 +20,18 @@ That sibling serves as the gzip representation of the original URL. Compressing
 once at build time keeps compression off the request path and permits byte ranges
 over the encoded representation.
 
-Keep this release directory immutable until its last response finishes. To deploy
-new files, build a manifest for a fresh directory. The builder hashes each file
-in 8 KiB chunks and stores only paths, lengths and validators. The connection
-opens the selected file under the manifest's read-only grant and sends its byte
-span through its existing output buffer (8 KiB by default).
+The builder hashes each file in 8 KiB chunks and stores only paths, lengths,
+modification times and validators. For each request, `respond` compares the
+selected file's size and modification time with the hashed version. If either
+changed, it hashes the file again and serves the new version under its original
+name, while the fingerprinted name of the old version gets 404. The connection
+opens the file under the manifest's read-only grant and sends its byte span
+through its existing output buffer (8 KiB by default). If the file changes between
+`respond` and the send, the response is a 500 before any header is sent. Every
+response's length and ETag therefore describe the bytes it carries. A file
+rewritten in place while its body is being sent ends the connection early.
+For a release, keep the directory unchanged and build a manifest for a fresh
+directory to deploy new files.
 
 The original path uses `no-cache`. The alias includes the first eight hex digits
 of the identity SHA-256 and uses `public, max-age=31536000, immutable`.

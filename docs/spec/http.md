@@ -461,10 +461,13 @@ occur only between events. HTML §9.2.6 governs delivery at a truncated event.
 
 ### HTTP-14: Static asset manifest
 
-An asset manifest indexes regular files in an immutable directory at startup. The file extension
+An asset manifest indexes regular files in a directory at startup. The file extension
 determines the media type. A precompressed `.gz` sibling supplies the gzip representation for
 a compressible file. The connection streams the selected span under the read-only directory grant
-with bounded memory. Select a representation with `Accept-Encoding`,
+with bounded memory. A response's `Content-Length`, ETag and body describe one version of the
+file, named by its size and modification time. A file whose version changed since indexing
+is hashed again for the request and served under its original name. Its fingerprinted name
+then receives 404. A version change after the head is chosen gives 500 before the head is sent. Select a representation with `Accept-Encoding`,
 send `Vary: Accept-Encoding` and use its quoted SHA-256 hex digest as a strong ETag.
 
 A directory manifest has a mount prefix of decoded path segments. Match the prefix segment by

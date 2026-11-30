@@ -1,6 +1,7 @@
 pub type Coding: key + send = Identity | Gzip | Brotli
 
-type Source: shareable + send = Embedded(Arc[Bytes]) | Disk(Dir, String)
+/// A file is named with its modification time when it was hashed.
+type Source: shareable + send = Embedded(Arc[Bytes]) | Disk(Dir, String, i64)
 
 pub opaque type Representation: shareable + send {
     coding: Coding,
@@ -128,24 +129,47 @@ fn fingerprint(name: String, tag: String) -> String {
     take alias
 }
 
+/// Hashes one version of a file. The file is read again until its size and
+/// modification time are the same before and after the bytes that were hashed.
 fn disk_representation(root: Dir, name: String, coding: Coding) -> Result[Representation,
     IoError] waits {
-    let mut source = file.open(root, name, Read)?
-    let mut block: Bytes = list.with_capacity(8192)
-    let mut digest = sha256.start()
-    let mut size = 0u64
     loop {
-        list.clear(mut block)
-        let count = file.read_into(mut source, mut block)?
-        if count == 0 {
-            break
+        let mut source = file.open(root, name, Read)?
+        let before = file.stat(mut source)?
+        let mut block: Bytes = list.with_capacity(8192)
+        let mut digest = sha256.start()
+        let mut size = 0u64
+        loop {
+            list.clear(mut block)
+            let count = file.read_into(mut source, mut block)?
+            if count == 0 {
+                break
+            }
+            sha256.add(mut digest, block, 0, count)
+            size += count
         }
-        sha256.add(mut digest, block, 0, count)
-        size += count
+        let after = file.stat(mut source)?
+        file.close(take source)?
+        if size == before.size && size == after.size && before.modified_ns == after.modified_ns {
+            return Ok(Representation(coding, source: Disk(root, string.from(name),
+                after.modified_ns), size, etag: entity_tag(sha256.finish(digest))))
+        }
     }
-    file.close(take source)?
-    Ok(Representation(coding, source: Disk(root, string.from(name)), size, etag: entity_tag(
-        sha256.finish(digest))))
+}
+
+/// The representation of a file as it is now: None if the file still has the
+/// version that was hashed, otherwise the representation of its new version.
+fn version_now(indexed: Representation) -> Result[Option[Representation], IoError] waits {
+    match indexed.source {
+        Embedded(_) => Ok(None),
+        Disk(root, name, modified_ns) => {
+            let now = dir.stat(root, name)?
+            if now.size == indexed.size && now.modified_ns == modified_ns {
+                return Ok(None)
+            }
+            Ok(Some(disk_representation(root, name, indexed.coding)?))
+        },
+    }
 }
 
 fn gzip_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
@@ -168,6 +192,7 @@ fn gzip_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
 /// Indexes an immutable release directory at the given decoded URL path segments.
 /// An empty mount places the files at the root. An optional .gz sibling supplies
 /// a compressible file's gzip representation. Files are hashed at startup and streamed on demand.
+/// A file whose size or modification time changed is hashed again for the response.
 pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, BuildError] waits {
     let root = host.read_only(directory)
     let mut walk = dir.walk(root, None)
@@ -477,8 +502,9 @@ fn range_request(req: http.Request, selected: Representation) -> Option[object.W
 fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Result[http.Response,
     http.HandlerError] {
     match selected.source {
-        Disk(root, name) => http.response_file(status, http_writer.FileSpan(root, path: string.from(
-            name), offset: first, length: end - first)),
+        Disk(root, name, modified_ns) => http.response_file(status, http_writer.FileSpan(root,
+            path: string.from(name), size: selected.size, modified_ns, offset: first, length: end -
+            first)),
         Embedded(stored) => {
             let body = arc.share(stored)
             if status == 200 {
@@ -494,12 +520,24 @@ fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Resul
 }
 
 fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Response,
-    http.HandlerError] {
-    let Some(selected) = choose(item, qualities(req)) else {
+    http.HandlerError] waits {
+    let Some(indexed) = choose(item, qualities(req)) else {
         let mut unavailable = http.response(406, list.new(), false)?
         field(mut unavailable, "Vary", "Accept-Encoding")?
         return Ok(take unavailable)
     }
+    match version_now(indexed) {
+        Ok(None) => version_reply(req, item, indexed, immutable),
+        // A fingerprinted name belongs to the hashed version only.
+        Ok(Some(_)) if immutable => http.response(404, list.new(), false),
+        Ok(Some(fresh)) => version_reply(req, item, fresh, false),
+        Error(NotFound) => http.response(404, list.new(), false),
+        Error(_) => http.response(500, list.new(), false),
+    }
+}
+
+fn version_reply(req: http.Request, item: Entry, selected: Representation, immutable: bool) ->
+    Result[http.Response, http.HandlerError] {
     let mut reply = if unchanged(req, selected.etag) {
         http.response(304, list.new(), false)?
     } else if let Some(want) = range_request(req, selected) {
@@ -538,7 +576,10 @@ fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Re
 /// Serves assets under the manifest's mount. Unknown assets and paths outside the mount
 /// receive 404. GET accepts a single byte range of the negotiated representation.
 /// Multi-range requests receive the full 200. If-Range must match the selected strong ETag.
-pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response, http.HandlerError] {
+/// A file that changed since it was hashed is served as its new version under its
+/// original name, and its fingerprinted name receives 404.
+pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response,
+    http.HandlerError] waits {
     let path = http.segments(req)
     let prefix_len = list.len(files.mount)
     let end = list.len(path)

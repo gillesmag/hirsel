@@ -116,10 +116,12 @@ pub fn guarded_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyW
     write(mut out, flush)
 }
 
-/// A fixed-length body in a directory kept immutable for the response lifetime.
+/// A fixed-length span of one version of a file, named by its size and modification time.
 pub type FileSpan: send {
     root: Dir,
     path: String,
+    size: u64,
+    modified_ns: i64,
     offset: u64,
     length: u64
 }
@@ -154,9 +156,11 @@ pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Cl
             return Error(Reset)
         },
     }
+    // The head already names this version's length and validator. A file that
+    // changed since then gets a 500 instead of bytes the head does not describe.
     match file.stat(mut source) {
-        Ok(Stat(kind: File, size, ..)) if span.offset <= size && span.length <= size -
-            span.offset => {},
+        Ok(Stat(kind: File, size, modified_ns)) if size == span.size && modified_ns ==
+            span.modified_ns => {},
         _ => {
             let _ = reply_error_until(mut writer, 500, c, deadline, signal)
             return Error(Reset)

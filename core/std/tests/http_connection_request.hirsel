@@ -335,7 +335,7 @@ fn http_client_refused_segments_close(tasks: Tasks) -> bool waits {
 }
 
 fn disk_asset_handler(req: http.Request, scratch: Region, mut out: http.Responder,
-    manifest: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
+    manifest: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
     Ok(Reply(assets.respond(req, manifest)?))
 }
 
