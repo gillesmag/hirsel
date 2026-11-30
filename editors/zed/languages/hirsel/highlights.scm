@@ -4,6 +4,7 @@
   "let"
   "const"
   "pub"
+  "pkg"
   "opaque"
   "cold"
   "resource"
@@ -129,8 +130,12 @@
 (line_comment) @comment
 
 [
+  (format_start)
+  (format_middle)
+  (format_end)
   (string_literal)
   (raw_string_literal)
+  (raw_line)
   (byte_string_literal)
   (raw_byte_string_literal)
 ] @string
