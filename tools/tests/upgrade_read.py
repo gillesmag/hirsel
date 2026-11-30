@@ -480,10 +480,15 @@ def ownership_laws(run, proxy, driver, root, source, target, current, prefix, tr
     env = dict(PATH=str(root), PACMAN_LOG=str(log))
     observed(loose, "unknown", **env)
     assert not log.exists()
-    refused(loose, 1, "ExternallyManaged", "sudo pacman -Syu hirsel-exact-pkg", **env, SYNC_PACKAGE="yes")
-    refused(loose, 1, "ExternallyManaged", "pacman -Qi hirsel-exact-pkg", **env)
-    assert log.read_text().splitlines() == [f"-Qqo -- {loose}", "-Qn -- hirsel-exact-pkg"] * 2
-    proxy.take_requests([])
+    refused(loose, 1, "UnownedPrefix", **env, SYNC_PACKAGE="yes")
+    observed(tree / "hirsel", "standalone", **env)
+    proxy.response(ASSETS, sums_path(current), checksum_row(current, target))
+    response = parse_response(
+        run(tree / "hirsel", "upgrade", "--version", current, "--check", "--json", **env), 0
+    )
+    assert response["result"]["status"] == "current", response
+    assert not log.exists(), "a non-pacman installation started pacman"
+    proxy.take_requests([(ASSETS, sums_path(current))])
 
 
 def zero_network_laws(run, proxy, driver, source):

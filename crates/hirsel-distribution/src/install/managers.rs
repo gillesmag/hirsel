@@ -223,34 +223,8 @@ fn checkout(executable: &Path) -> Option<Install> {
 }
 
 fn pacman(executable: &Path, query: bool) -> Option<Install> {
-    let package = if query {
-        let result = Command::new("pacman")
-            .args(["-Qqo", "--"])
-            .arg(executable)
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !result.status.success() {
-            return None;
-        }
-        let package = std::str::from_utf8(&result.stdout)
-            .ok()?
-            .strip_suffix('\n')?;
-        name_is_operand(package).then(|| package.to_owned())?
-    } else {
-        pacman_local_owner(executable)?
-    };
-    let sync = query
-        && Command::new("pacman")
-            .args(["-Qn", "--", &package])
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+    let package = pacman_local_owner(executable)?;
+    let sync = query && pacman_sync_package(executable, &package);
     let (detail, command) = if sync {
         (
             format!("pacman package {package} owns {}", display_path(executable)),
@@ -266,6 +240,30 @@ fn pacman(executable: &Path, query: bool) -> Option<Install> {
         )
     };
     Some(external(Method::Pacman, None, detail, vec![command]))
+}
+
+fn pacman_sync_package(executable: &Path, package: &str) -> bool {
+    let command = || {
+        let mut command = Command::new("pacman");
+        command
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    };
+    let agrees = command()
+        .args(["-Qqo", "--"])
+        .arg(executable)
+        .output()
+        .is_ok_and(|result| {
+            result.status.success() && result.stdout.strip_suffix(b"\n") == Some(package.as_bytes())
+        });
+    agrees
+        && command()
+            .args(["-Qn", "--", package])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
 }
 
 fn pacman_local_owner(executable: &Path) -> Option<String> {
