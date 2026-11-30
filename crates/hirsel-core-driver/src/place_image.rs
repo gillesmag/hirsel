@@ -58,6 +58,27 @@ impl VerifiedRelease {
         }))
     }
 
+    /// The grants this release's Serve entry starts with, from the admitted
+    /// recipe. An executable's launch record and a Place module's serving
+    /// factory are linked against the same plan.
+    pub fn launch_plan(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<hirsel_core_net::LaunchPlan, NativeStop> {
+        let main = self.recipe().serve().expect("admitted Serve");
+        let entry = match &main.role {
+            Role::Serve(wire::Serve::Place(placement)) => &placement.factory.identity,
+            _ => &main.identity,
+        };
+        let (_, annex) = self.serve_body();
+        let parameters = annex
+            .1
+            .as_deref()
+            .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
+        let (options, _) = launch_options(self.recipe(), parameters, None, options)?;
+        crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
+    }
+
     /// The launcher and public module builder accept the same verified release.
     pub fn assemble_place_image(
         mut self,
@@ -108,12 +129,18 @@ impl VerifiedRelease {
                 "serving factory must return Result[(), Exit]".into(),
             ));
         }
+        let launch = crate::native_entry::launch_plan(
+            &entry.definition.to_string(),
+            &abi.parameters,
+            &options,
+        )?;
         let plan = crate::native_entry::Plan::new(
             entry.symbol(),
             entry.definition.to_string(),
             &abi,
             None,
             false,
+            &launch,
             &options,
         )?;
         let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));

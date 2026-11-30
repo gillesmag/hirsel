@@ -146,7 +146,7 @@ pub(super) fn write(
     live_sites: Option<&BTreeSet<u64>>,
 ) -> Result<Tables> {
     let mut requirements = Vec::new();
-    for p in &plan.parameters {
+    for p in plan.parameters {
         requirements.extend_from_slice(&u64::from(p.kind).to_le_bytes());
         requirements.extend_from_slice(&p.index.to_le_bytes());
     }
@@ -172,7 +172,7 @@ pub(super) fn write(
         object.define_data(id, &table).map_err(error)?;
         Some(id)
     };
-    let names = views(object, plan.parameters.iter().map(|p| p.name))?;
+    let names = views(object, plan.parameters.iter().map(|p| p.name.as_str()))?;
     let directories = views(object, plan.directories.iter().map(String::as_str))?;
     use hirsel_core_net::{GrantRule, RuleView};
     let mut rules = Vec::new();
@@ -225,15 +225,19 @@ pub(super) fn write(
     let net_rules = define(object, None, rules, 8, &pointers)?;
     let secret_grants = views(
         object,
-        plan.secret_grants
-            .iter()
-            .flat_map(|grant| grant.map_or([""; 3], |g| [&g.parameter, &g.source, &g.policy])),
+        plan.secret_grants.iter().flat_map(|grant| {
+            grant.as_ref().map_or([""; 3], |g| {
+                [g.parameter.as_str(), g.source.as_str(), g.policy.as_str()]
+            })
+        }),
     )?;
     let cred_grants = views(
         object,
-        plan.cred_grants
-            .iter()
-            .flat_map(|grant| grant.map_or([""; 3], |g| [&g.parameter, &g.source, &g.policy])),
+        plan.cred_grants.iter().flat_map(|grant| {
+            grant.as_ref().map_or([""; 3], |g| {
+                [g.parameter.as_str(), g.source.as_str(), g.policy.as_str()]
+            })
+        }),
     )?;
     let env_patterns = bytes(
         object,

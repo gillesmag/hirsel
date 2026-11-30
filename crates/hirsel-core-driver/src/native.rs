@@ -14,7 +14,7 @@ mod archive;
 #[path = "entry_cleanup.rs"]
 mod cleanup;
 mod entry_binding;
-pub(crate) use entry_binding::bind_entry;
+pub(crate) use entry_binding::{bind_entry, cleanup_identity};
 #[path = "native_link.rs"]
 mod link;
 #[path = "link_input.rs"]
@@ -717,12 +717,15 @@ impl CheckProduct {
             };
             Ok(crate::reach::publish(&store, reach.selection, prior, &head, content)? as u64)
         };
+        let launch =
+            crate::native_entry::launch_plan(&entry.to_string(), &link.abi.parameters, options)?;
         let entry_plan = crate::native_entry::Plan::new(
             Identity::plain(entry.clone()).symbol(),
             entry.to_string(),
             &link.abi,
             link.cleanup.as_ref().map(|c| c.identity.symbol()),
             false,
+            &launch,
             options,
         )?
         .with_place(self.reaches_place(instances), options)?
@@ -1037,12 +1040,6 @@ const ENTRY_SCHEMA: u32 = 2;
 fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryRecord>> {
     let record: Option<EntryRecord> = store.get(key)?.as_deref().and_then(crate::decode);
     Ok(record.filter(|r| r.schema == ENTRY_SCHEMA))
-}
-/// A cleanup module's own instance: its last.
-fn cleanup_identity(module: &Module) -> Identity {
-    module.identity(hirsel_core_ir::InstanceId(
-        module.instances.len() as u32 - 1,
-    ))
 }
 /// The build's part of an entry binding, from the entry body's module.
 fn entry_abi(

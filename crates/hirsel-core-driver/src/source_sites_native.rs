@@ -586,12 +586,15 @@ fn failure_sites_discarded_by_linker() {
     let (abi, cleanup) = product
         .bind_entry_native(&entry, &options, inputs, &BTreeSet::new())
         .unwrap();
+    let launch =
+        crate::native_entry::launch_plan(&entry.to_string(), &abi.parameters, &options).unwrap();
     let plan = crate::native_entry::Plan::new(
         main.symbol(),
         entry.to_string(),
         &abi,
         cleanup.as_ref().map(|object| object.instance.symbol()),
         false,
+        &launch,
         &options,
     )
     .unwrap();

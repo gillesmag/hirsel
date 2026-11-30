@@ -416,9 +416,11 @@ mod ip;
 pub mod marks;
 pub use ip::{IP_RECORD_LEN, Ip, ip_record, ip_records};
 mod grant;
+mod launch_plan;
 pub use grant::{
     GrantRule, NetGrant, ResolveRule, RuleView, UnixDirection, UnixRule, valid_relative_path,
 };
+pub use launch_plan::{LaunchParameter, LaunchPlan};
 mod reactor;
 pub mod ready;
 pub use reactor::{

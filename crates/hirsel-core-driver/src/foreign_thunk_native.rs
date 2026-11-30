@@ -259,12 +259,16 @@ fn f5 = n5 g5 extern
             &mut glue,
         )
         .unwrap();
+        let launch =
+            crate::native_entry::launch_plan(&entry.to_string(), &plan_abi.parameters, &options)
+                .unwrap();
         let plan = crate::native_entry::Plan::new(
             identity.symbol(),
             entry.to_string(),
             &plan_abi,
             None,
             false,
+            &launch,
             &options,
         )
         .unwrap()

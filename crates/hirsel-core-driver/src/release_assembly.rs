@@ -845,12 +845,18 @@ impl Publication {
             None
         };
         drop(load);
+        let launch = crate::native_entry::launch_plan(
+            &entry.definition.to_string(),
+            &abi.parameters,
+            &options,
+        )?;
         let plan = crate::native_entry::Plan::new(
             entry.symbol(),
             entry.definition.to_string(),
             &abi,
             cleanup,
             launch_digest_unused,
+            &launch,
             &options,
         )?
         .with_place(is_place, &options)?

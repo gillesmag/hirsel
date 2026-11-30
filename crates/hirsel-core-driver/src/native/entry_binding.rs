@@ -1,5 +1,12 @@
 use super::*;
 
+/// A cleanup module's own instance: its last.
+pub(crate) fn cleanup_identity(module: &Module) -> Identity {
+    module.identity(hirsel_core_ir::InstanceId(
+        module.instances.len() as u32 - 1,
+    ))
+}
+
 /// Check's part of an entry binding, from the declaration table alone.
 pub(crate) fn bind_entry(p: &mut Program<'_>, entry: &DefPath) -> EntryBinding {
     use hirsel_core_front::TyKind;

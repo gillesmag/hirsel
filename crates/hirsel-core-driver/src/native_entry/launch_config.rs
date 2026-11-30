@@ -68,7 +68,7 @@ pub(super) fn emit(
     if plan.replay.is_none() {
         let ceiling = crate::native_entry::resolver::Ceiling::from_grants(
             plan.net_rules,
-            plan.cred_grants.iter().flatten().copied(),
+            plan.cred_grants.iter().flatten(),
         );
         let services = Services {
             resolver: ceiling,

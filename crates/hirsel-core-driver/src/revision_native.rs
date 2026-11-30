@@ -717,12 +717,15 @@ fn link_weak_adapter_order(
     let (abi, cleanup) = product
         .bind_entry_native(entry, options, inputs, &BTreeSet::new())
         .unwrap();
+    let launch =
+        crate::native_entry::launch_plan(&entry.to_string(), &abi.parameters, options).unwrap();
     let plan = crate::native_entry::Plan::new(
         main.symbol(),
         entry.to_string(),
         &abi,
         cleanup.as_ref().map(|o| o.instance.symbol()),
         false,
+        &launch,
         options,
     )
     .unwrap();

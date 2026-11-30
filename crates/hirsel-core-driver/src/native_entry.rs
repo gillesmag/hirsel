@@ -43,13 +43,6 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-#[derive(Serialize)]
-struct Requirement<'a> {
-    kind: u8,
-    index: u64,
-    name: &'a str,
-}
-
 // runner@1/runner hosts Describe/Preview and the Store-backed serving lifecycle.
 // main, launch_server, and launch_factory share describe_launch. The operate
 // variants and the embedded host share operate_with_report_body.
@@ -92,7 +85,7 @@ pub(crate) struct Plan<'a> {
     exit_offset: Option<u64>,
     /// PROG-3: the encoded text program of a non-`Exit` error.
     error_text: Option<Vec<u8>>,
-    parameters: Vec<Requirement<'a>>,
+    parameters: &'a [hirsel_core_net::LaunchParameter],
     cleanup: Option<String>,
     launch_digest_unused: bool,
     release_sites: &'a [hirsel_core_ir::source::ReleaseSite],
@@ -107,8 +100,8 @@ pub(crate) struct Plan<'a> {
     net_rules: &'a [hirsel_core_net::GrantRule],
     unix_roots: &'a std::collections::BTreeMap<String, String>,
     env_patterns: Option<String>,
-    secret_grants: Vec<Option<&'a hirsel_core_net::SecretGrant>>,
-    cred_grants: Vec<Option<&'a hirsel_core_net::CredGrant>>,
+    secret_grants: &'a [Option<hirsel_core_net::SecretGrant>],
+    cred_grants: &'a [Option<hirsel_core_net::CredGrant>],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     loader_pools: &'a [String],
     directories: &'a [String],
@@ -190,6 +183,90 @@ pub fn policy(
         (options.place_allowance, options.default_place_root),
     )
 }
+/// The launch plan of an entry: its parameters as grant requirements and the
+/// grant bindings `options` carries for them. The link step and a host that
+/// serves the recipe in its own process both take their grants from this value.
+pub(crate) fn launch_plan(
+    identity: &str,
+    parameters: &[hirsel_core_ir::normal::EntryParameter],
+    options: &NativeOptions,
+) -> std::result::Result<hirsel_core_net::LaunchPlan, NativeStop> {
+    crate::native::recipe_grants::refuse_unmatched_grants(identity, parameters, options)?;
+    crate::native::recipe_grants::refuse_ungranted_foreign(parameters, options)?;
+    let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
+    let mut grant_mask = options.grant_mask;
+    let parameters = parameters
+        .iter()
+        .map(|p| {
+            let kind = if p.foreign_interface().is_some() {
+                let kind = grant_kind("Foreign").unwrap();
+                grant_mask |= 1 << kind;
+                kind
+            } else {
+                p.ty.strip_prefix("core@1/core/")
+                    .and_then(grant_kind)
+                    .ok_or_else(|| {
+                        NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
+                    })?
+            };
+            let index = ordinals[kind as usize];
+            ordinals[kind as usize] += 1;
+            Ok(hirsel_core_net::LaunchParameter {
+                kind,
+                index,
+                name: p.name.clone(),
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, NativeStop>>()?;
+    let secret_kind = grant_kind("Secret").unwrap();
+    let secret_grants: Vec<_> = parameters
+        .iter()
+        .filter(|p| p.kind == secret_kind)
+        .map(|p| {
+            options
+                .secret_grants
+                .iter()
+                .find(|g| g.parameter == p.name)
+                .cloned()
+        })
+        .collect();
+    if secret_grants.iter().flatten().count() != options.secret_grants.len() {
+        return Err(NativeStop::Entry(
+            "Secret grants must name distinct Secret parameters".into(),
+        ));
+    }
+    let cred_kind = grant_kind("Cred").unwrap();
+    let cred_grants: Vec<_> = parameters
+        .iter()
+        .filter(|p| p.kind == cred_kind)
+        .map(|p| {
+            options
+                .cred_grants
+                .iter()
+                .find(|g| g.parameter == p.name)
+                .cloned()
+        })
+        .collect();
+    if cred_grants.iter().flatten().count() != options.cred_grants.len() {
+        return Err(NativeStop::Entry(
+            "Cred grants must name distinct Cred parameters".into(),
+        ));
+    }
+    Ok(hirsel_core_net::LaunchPlan {
+        parameters,
+        directories: options.directories.clone(),
+        grant_mask,
+        net_rules: options.net_rules.clone(),
+        unix_roots: options.unix_roots.clone(),
+        env_patterns: options.env_patterns.clone(),
+        secret_grants,
+        cred_grants,
+        loader_pools: options.loader_pools.clone(),
+        root_limit: options.root_limit,
+        place_allowance: options.place_allowance,
+        target: options.target.clone(),
+    })
+}
 fn default_stack_reserve(bytes: &u64) -> bool {
     *bytes == hirsel_core_layout::stack::RESERVATION
 }
@@ -222,65 +299,12 @@ impl<'a> Plan<'a> {
         binding: &'a EntryAbi,
         cleanup: Option<String>,
         launch_digest_unused: bool,
+        launch: &'a hirsel_core_net::LaunchPlan,
         options: &'a NativeOptions,
     ) -> std::result::Result<Self, NativeStop> {
         let Layout::Fixed(layout) = &binding.recipe.layout else {
             return Err(NativeStop::Entry("Result needs fixed layout".into()));
         };
-        crate::native::recipe_grants::refuse_unmatched_grants(
-            &identity,
-            &binding.parameters,
-            options,
-        )?;
-        crate::native::recipe_grants::refuse_ungranted_foreign(&binding.parameters, options)?;
-        let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
-        let mut grant_mask = options.grant_mask;
-        let parameters = binding
-            .parameters
-            .iter()
-            .map(|p| {
-                let kind = if p.foreign_interface().is_some() {
-                    let kind = grant_kind("Foreign").unwrap();
-                    grant_mask |= 1 << kind;
-                    kind
-                } else {
-                    p.ty.strip_prefix("core@1/core/")
-                        .and_then(grant_kind)
-                        .ok_or_else(|| {
-                            NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
-                        })?
-                };
-                let index = ordinals[kind as usize];
-                ordinals[kind as usize] += 1;
-                Ok(Requirement {
-                    kind,
-                    index,
-                    name: &p.name,
-                })
-            })
-            .collect::<std::result::Result<Vec<_>, NativeStop>>()?;
-        let secret_kind = grant_kind("Secret").unwrap();
-        let secret_grants: Vec<_> = parameters
-            .iter()
-            .filter(|p| p.kind == secret_kind)
-            .map(|p| options.secret_grants.iter().find(|g| g.parameter == p.name))
-            .collect();
-        if secret_grants.iter().flatten().count() != options.secret_grants.len() {
-            return Err(NativeStop::Entry(
-                "Secret grants must name distinct Secret parameters".into(),
-            ));
-        }
-        let cred_kind = grant_kind("Cred").unwrap();
-        let cred_grants: Vec<_> = parameters
-            .iter()
-            .filter(|p| p.kind == cred_kind)
-            .map(|p| options.cred_grants.iter().find(|g| g.parameter == p.name))
-            .collect();
-        if cred_grants.iter().flatten().count() != options.cred_grants.len() {
-            return Err(NativeStop::Entry(
-                "Cred grants must name distinct Cred parameters".into(),
-            ));
-        }
         if !options.cred_grants.is_empty() && options.replay.is_some() {
             return Err(NativeStop::Entry(
                 "replay takes Cred grants from its tape".into(),
@@ -313,30 +337,30 @@ impl<'a> Plan<'a> {
             layout,
             exit_offset: binding.exit_offset,
             error_text: binding.error_text.as_ref().map(|show| show.encode()),
-            parameters,
+            parameters: &launch.parameters,
             launch_digest_unused: launch_digest_unused && cleanup.is_none(),
             release_sites: &[],
             release_debug_sites: &[],
             remarks: &[],
             cleanup,
-            root_limit: options.root_limit,
+            root_limit: launch.root_limit,
             stack_reserve: options.stack_reserve,
-            grant_mask,
-            net_rules: &options.net_rules,
-            unix_roots: &options.unix_roots,
-            env_patterns: options
+            grant_mask: launch.grant_mask,
+            net_rules: &launch.net_rules,
+            unix_roots: &launch.unix_roots,
+            env_patterns: launch
                 .env_patterns
                 .as_ref()
                 .map(hirsel_core_net::EnvPatterns::text),
-            secret_grants,
-            cred_grants,
-            loader_pools: &options.loader_pools,
-            directories: &options.directories,
+            secret_grants: &launch.secret_grants,
+            cred_grants: &launch.cred_grants,
+            loader_pools: &launch.loader_pools,
+            directories: &launch.directories,
             recording: options.recording,
             coverage: options.coverage.is_some(),
             law_timing: options.law_timing,
             place: false,
-            place_allowance: options.place_allowance,
+            place_allowance: launch.place_allowance,
             backend: options.backend,
             store_teardown_fn: None,
             replay: options.replay.as_ref(),
