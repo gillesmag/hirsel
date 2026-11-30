@@ -174,6 +174,11 @@ today, so every arm is `yes` or `no`.
 A failure the source handles appears as an arm of the `match` or `?` that handles it. A
 failure the source does not handle has no arm to cover.
 
+Whether a suite evaluates its `assert` calls, its unwraps and its `fail` decisions is
+[tripwire reach](laws.md#tripwire-reach), a law observation. It needs no coverage build,
+sets no coverage flag and is counted in no profile. A `fail` decision there is a decision
+here with an arm of shape `fail` that begins inside a `fail` call.
+
 **Arms are edges.** An arm's flag is set when its edge is taken, not when its target block
 starts. For an `if` with no `else`, the `no` edge goes to the join block that both paths
 reach, so only an edge flag can tell whether `no` was ever taken.
