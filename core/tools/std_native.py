@@ -282,6 +282,7 @@ def wrapper(case, port=None, metering=False):
     call = 'reviewed_input()' if case.reviewed_id is not None else case.call
     call = call.replace('(dir)', '(native_dir)').replace('(out)', '(native_out)').replace('(err)', '(native_err)').replace('(clock)', '(native_clock)').replace('(tasks)', '(native_tasks)')
     call = call.replace('(dir, tasks)', '(native_dir,native_tasks)').replace('(network)', '(native_net,native_clock,native_tasks)').replace('(env)', '(native_env)')
+    call = call.replace('(out, tasks)', '(native_out,native_tasks)')
     call = call.replace('(compiler)', '(native_compiler)')
     call = call.replace('(clock, tasks)', '(native_clock,native_tasks)')
     call = call.replace('(unix, dir, tasks)', '(native_net,native_dir,native_tasks)')
@@ -751,13 +752,13 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 command.append('--source-core')
                 if '(compiler)' in case.call:
                     command.extend(['--grant', 'Compiler'])
-                if '(out)' in case.call:
+                if '(out)' in case.call or '(out, tasks)' in case.call:
                     command.extend(['--grant', 'Stdout'])
                 if '(err)' in case.call:
                     command.extend(['--grant', 'Stderr'])
                 if '(clock)' in case.call or '(clock, tasks)' in case.call:
                     command.extend(['--grant', 'Clock'])
-                if any(args in case.call for args in ('(tasks)', '(dir, tasks)', '(clock, tasks)')):
+                if any(args in case.call for args in ('(tasks)', '(dir, tasks)', '(clock, tasks)', '(out, tasks)')):
                     command.extend(['--grant', 'Tasks'])
                 if '(exec, tasks)' in case.call:
                     grant, approval = exec_fixture(scratch, host)

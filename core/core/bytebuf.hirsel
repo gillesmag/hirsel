@@ -32,3 +32,6 @@ pub fn file_pair(n: u64) -> (Bytes, Bytes) {
 fn file_buffer(n: u64) -> Bytes
 
 fn file_partner(mut first: Bytes, n: u64) -> Bytes
+
+/// Borrows src[start .. end] from Inline[u8, N]. An invalid range raises Bounds.
+pub fn view_inline[A: plain](src: A, start: u64, end: u64) -> View[Bytes] in src

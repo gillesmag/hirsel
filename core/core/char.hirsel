@@ -16,3 +16,24 @@ pub fn utf8_len(c: char) -> u64 {
         4
     }
 }
+
+pub fn utf8_byte(c: char, at: u64) -> u8 {
+    let width = utf8_len(c)
+    let bits = to_u32(c)
+    if width == 1 {
+        return int.truncate(bits)
+    }
+    let shift: u32 = int.narrow(6 * (width - 1 - at))
+    let part = bits >> shift
+    if at != 0 {
+        return int.truncate(0x80 | (part & 63))
+    }
+    let prefix: u32 = if width == 2 {
+        0xC0
+    } else if width == 3 {
+        0xE0
+    } else {
+        0xF0
+    }
+    int.truncate(prefix | part)
+}

@@ -2,6 +2,19 @@
 //! Slots is the nominal single-field record { raw: List[T] }. Its header's
 //! length counts live slots; locations of holes remain core's responsibility.
 use super::*;
+
+pub(super) fn slot_push_kind(path: &DefPath) -> Option<SlotPush> {
+    if path.is_core("deque.push_back") {
+        Some(SlotPush::Back)
+    } else if path.is_core("deque.push_front") {
+        Some(SlotPush::Front)
+    } else if path.is_core("heap.push") {
+        Some(SlotPush::Heap)
+    } else {
+        None
+    }
+}
+
 use hirsel_core_ir::{ArithMode, ArithOp};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

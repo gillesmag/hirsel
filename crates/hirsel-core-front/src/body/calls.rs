@@ -25,18 +25,6 @@ pub(super) struct CallScratch {
     pub(super) ir_args: Vec<Arg>,
 }
 
-fn slot_push_kind(path: &DefPath) -> Option<slots::SlotPush> {
-    if path.is_core("deque.push_back") {
-        Some(slots::SlotPush::Back)
-    } else if path.is_core("deque.push_front") {
-        Some(slots::SlotPush::Front)
-    } else if path.is_core("heap.push") {
-        Some(slots::SlotPush::Heap)
-    } else {
-        None
-    }
-}
-
 impl<'c, 'a> Cx<'c, 'a, '_> {
     /// A partial type can guide a structured value or a parenthesized call.
     pub(super) fn structured_argument(&self, n: NodeId, ty: TyId) -> bool {
@@ -330,6 +318,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.refuse_compared("LANG-8", n, "not waits", "waits", message);
             }
         }
+        if hirsel_core_resolve::is_format_write(&g.path) {
+            return self.format_write(f, args[0], args[1], n);
+        }
         if g.has_region_parameters {
             self.call_region_roots(g.params.iter().map(|p| p.ty), args, &mut scratch.roots);
         } else {
@@ -498,7 +489,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         push = self.list_push_destination(t, header, e);
                         push.map(|(_, to)| to)
                     } else if i == 1
-                        && let Some(kind) = slot_push_kind(&g.path)
+                        && let Some(kind) = slots::slot_push_kind(&g.path)
                         && let Some(header) = vals[0]
                         && self.can_construct(e)
                     {
@@ -1216,10 +1207,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 crate::decls::missing_bounds(&p.decls, &self.t, t, &self.params, g.bounds);
             let path = &p.fns[f].path;
             if missing == 0
-                && path.is_core("bytebuf.append_inline")
+                && (path.is_core("bytebuf.append_inline") || path.is_core("bytebuf.view_inline"))
                 && self.inline_byte_count(t).is_none()
             {
-                self.refuse("LANG-11", n, "append_inline requires Inline[u8, N]");
+                self.refuse("LANG-11", n, "byte buffer operation requires Inline[u8, N]");
                 return;
             }
             if missing == 0

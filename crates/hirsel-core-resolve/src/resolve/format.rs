@@ -90,3 +90,45 @@ impl Resolver<'_, '_> {
         }
     }
 }
+
+pub fn is_format_write(path: &hirsel_core_ids::DefPath) -> bool {
+    path.package_is("std", "1") && path.0.modules == ["format"] && path.0.name == "write"
+}
+
+pub const FORMAT_WRITERS: &[&str] = &[
+    "write_aligned",
+    "write_char",
+    "write_integer",
+    "write_decimal",
+];
+
+impl Resolver<'_, '_> {
+    pub(super) fn read_format_writers(&mut self, n: NodeId, d: &Definition) {
+        let index = self.index;
+        let module = d.site.module;
+        let m = &index.modules[module.0 as usize];
+        let p = &index.packages[m.package.0 as usize];
+        let symbols = &index.symbols;
+        if m.parent != Some(p.root)
+            || symbols.text(m.name) != "format"
+            || symbols.text(p.name) != "std"
+            || symbols.text(p.version) != "1"
+        {
+            return;
+        }
+        for &helper in FORMAT_WRITERS {
+            let Some(name) = symbols.find(helper) else {
+                continue;
+            };
+            let found = index.definition(module, name).map(Target::Definition);
+            self.record(
+                n,
+                Namespace::Value,
+                LookupScope::Module(module),
+                name,
+                false,
+                found.map_or(LookupResult::Missing, LookupResult::Found),
+            );
+        }
+    }
+}

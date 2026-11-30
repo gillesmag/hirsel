@@ -41,3 +41,64 @@ pub fn field(mut out: String, text: String, width: u64, fill: char, align: Align
     string.push_fill(mut out, fill, padding - before)
     Ok(())
 }
+
+/// Writes a checked text literal to the buffered output. Interpolation uses no
+/// intermediate backing. An error refers to the failed flush or direct write.
+/// Use io.flush to write any retained bytes.
+pub fn write(mut w: io.Out, literal: String) -> Result[(), WriteError] waits {
+    io.write(mut w, literal)
+}
+
+pkg fn write_aligned(mut w: io.Out, text: String, pad: u64, align: u64) -> Result[(),
+    WriteError] waits {
+    let before: u64 = if align == 0 {
+        0
+    } else if align == 1 {
+        pad
+    } else {
+        pad / 2
+    }
+    write_padding(mut w, before)?
+    io.write(mut w, text)?
+    write_padding(mut w, pad - before)
+}
+
+fn write_padding(mut w: io.Out, count: u64) -> Result[(), WriteError] waits {
+    let spaces = string.as_bytes("                                                                ")
+    let mut left = count
+    while left != 0 {
+        let n = order.min(left, list.len(spaces))
+        io.write_bytes(mut w, list.slice(spaces, 0, n))?
+        left -= n
+    }
+    Ok(())
+}
+
+pkg fn write_char(mut w: io.Out, value: char, count: u64) -> Result[(), WriteError] waits {
+    write_run(mut w, value, count, char.utf8_byte)
+}
+
+pkg fn write_integer(mut w: io.Out, value: string.IntegerField, count: u64) -> Result[(),
+    WriteError] waits {
+    write_run(mut w, value, count, string.integer_byte)
+}
+
+pkg fn write_decimal(mut w: io.Out, value: decimal.Field, count: u64) -> Result[(),
+    WriteError] waits {
+    write_run(mut w, value, count, decimal.field_byte)
+}
+
+fn write_run[T: plain](mut w: io.Out, value: T, count: u64, byte: scoped fn(T, u64) -> u8) ->
+    Result[(), WriteError] waits {
+    let mut scratch: Inline[u8, 64] =[0; 64]
+    let mut at: u64 = 0
+    while at < count {
+        let n = order.min(64, count - at)
+        for i in 0u64 .. n {
+            scratch[i] = byte(value, at + i)
+        }
+        io.write_bytes(mut w, bytebuf.view_inline(scratch, 0, n))?
+        at += n
+    }
+    Ok(())
+}

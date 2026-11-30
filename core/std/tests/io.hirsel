@@ -450,3 +450,131 @@ fn copy_partial_write_prefix(d: Dir, tasks: Tasks) -> bool waits {
     let copied = result.unwrap(task.join(take child))
     first_ok && second_ok && copied
 }
+
+// A formatter that flushes on exact fill would write from the cap-six writer
+// before explicit flush. A formatter that treats the cap as a byte limit would
+// lose the last byte from the cap-five writer. Cap zero must stream all pieces.
+// expect: stdout "é:007|é:007|é:007"
+// expect: run formatted_boundaries(out) = true
+fn formatted_boundaries(o: Stdout) -> bool waits {
+    let n: u64 = 7
+    let mut direct = io.out(o, 0)
+    result.unwrap(format.write(mut direct, "é:\(n:03d)"))
+    result.unwrap(io.flush(mut direct))
+    result.unwrap(io.write(mut direct, "|"))
+    let mut exact = io.out(o, 6)
+    result.unwrap(bound bytes 0 {
+        result.unwrap(format.write(mut exact, "é:\(n:03d)"))
+    })
+    if list.compare_bytes(io.pending(exact), string.as_bytes("é:007")) != Equal {
+        return false
+    }
+    result.unwrap(io.flush(mut exact))
+    result.unwrap(io.write(mut direct, "|"))
+    let mut short = io.out(o, 5)
+    result.unwrap(format.write(mut short, "é:\(n:03d)"))
+    if list.compare_bytes(io.pending(short), string.as_bytes("7")) != Equal {
+        return false
+    }
+    result.unwrap(io.flush(mut short))
+    true
+}
+
+// The first flush contains C3 A9 78. The host commits C3, then fails.
+// The next field has already been evaluated but its digits must never be
+// submitted. An explicit flush recovers A9 78 exactly once.
+// host: first_write 1
+// expect: stdout "éx!"
+// expect: run formatted_partial_suffix(out) = true
+fn formatted_partial_suffix(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 3)
+    let mut trace: u64 = 0
+    match format.write(mut w, "\(record_char(mut trace))x\(record_digit(mut trace))") {
+        Error(WriteError(written: 1, error: Other(5))) => {},
+        _ => return false,
+    }
+    if trace != 17 || list.compare_bytes(io.pending(w), b"\xA9x") != Equal {
+        return false
+    }
+    result.unwrap(io.flush(mut w))
+    result.unwrap(format.write(mut w, "!"))
+    result.unwrap(io.flush(mut w))
+    true
+}
+
+// A direct error counts only the failed fragment and leaves no pending bytes.
+// The rejected UTF-8 fragment and the following field must stay off stdout.
+// host: first_write 0
+// expect: stdout "!"
+// expect: run formatted_direct_rejection(out) = true
+fn formatted_direct_rejection(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 0)
+    let n: u64 = 7
+    match format.write(mut w, "é\(n)") {
+        Error(WriteError(written: 0, error: Other(5))) => {},
+        _ => return false,
+    }
+    if list.len(io.pending(w)) != 0 {
+        return false
+    }
+    result.unwrap(format.write(mut w, "!"))
+    true
+}
+
+fn record_char(mut trace: u64) -> char {
+    trace = trace * 10 + 1
+    'é'
+}
+
+fn record_digit(mut trace: u64) -> u64 {
+    trace = trace * 10 + 7
+    7
+}
+
+// Coefficient rounding and scalar padding must match the literal renderer even
+// when both are split by the output buffer. The half-even result is 1.12.
+// expect: stdout "[ é  ] 1.12 F -005 true"
+// expect: run formatted_mixed_fields(out) = true
+fn formatted_mixed_fields(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 4)
+    let t = "é"
+    let x: f64 = 1.125
+    let a: u8 = 15
+    let b: i8 = -5
+    result.unwrap(format.write(mut w, "[\(t:^4)] \(x:.2f) \(a:X) \(b:04d) \(true)"))
+    result.unwrap(io.flush(mut w))
+    true
+}
+
+// Output must remain untouched when a later hole returns from the function.
+// expect: run formatted_early_return(out) = true
+fn formatted_early_return(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 0)
+    result.unwrap(format.write(mut w, "unsubmitted \(1u64)\({ return true })"))
+    false
+}
+
+type CancelFormatInput: send {
+    output: Stdout
+}
+
+fn issue_format_write(take job: CancelFormatInput) -> u64 waits {
+    let mut w = io.out(job.output, 4)
+    result.unwrap(format.write(mut w, "bad!\(5u64)"))
+    7
+}
+
+// A cancellation at issue must raise Cancelled before the full buffer reaches
+// stdout. Converting cancellation to WriteError would instead fail the task.
+// expect: run formatted_cancel(out, tasks) = true
+fn formatted_cancel(o: Stdout, tasks: Tasks) -> bool waits {
+    let mut child = task.spawn(tasks, bytes 8, CancelFormatInput(output: o), issue_format_write)
+    task.cancel(mut child)
+    match task.join(take child) {
+        Error(Cancelled(take causes)) => {
+            drop(take causes)
+            true
+        },
+        _ => false,
+    }
+}

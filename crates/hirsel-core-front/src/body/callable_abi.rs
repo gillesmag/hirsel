@@ -173,6 +173,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
     pub(super) fn checked_function_item(&mut self, f: usize, n: NodeId) -> Option<TyId> {
         let g = &self.p.fns[f];
+        if hirsel_core_resolve::is_format_write(&g.path) {
+            self.refuse(
+                "LANG-11",
+                n,
+                "format.write takes a literal at its direct call",
+            );
+            return None;
+        }
         if g.path.package_is("std", "1")
             && g.path.0.modules == ["data"]
             && g.path.0.name == "witness"

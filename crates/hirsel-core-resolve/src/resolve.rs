@@ -5,7 +5,7 @@ mod bounds;
 mod constructors;
 mod format;
 mod lengths;
-pub use format::FormatFunction;
+pub use format::{FormatFunction, is_format_write};
 mod private_access;
 mod qualified;
 
@@ -469,49 +469,6 @@ impl<'a> Resolver<'a, '_> {
         self.scratch.slots[slot] = id;
         self.scope_id = self.next_scope;
         self.next_scope += 1;
-    }
-    fn selected(
-        &mut self,
-        n: NodeId,
-        scope: LookupScope,
-        name: Symbol,
-        ns: Namespace,
-        construct: bool,
-        candidate: Option<(DefinitionId, &Definition)>,
-    ) -> Option<Target> {
-        let Some((id, d)) = candidate else {
-            self.record(n, ns, scope, name, construct, LookupResult::Missing);
-            return None;
-        };
-        let result = if !self.index.visible_from(d, self.module)
-            && !self.derive_access(id)
-            && !self.witness_access(id)
-        {
-            LookupResult::Private(id)
-        } else if construct && d.site.module != self.module && d.opaque {
-            LookupResult::Opaque(id)
-        } else {
-            LookupResult::Found(Target::Definition(id))
-        };
-        if matches!(result, LookupResult::Private(_) | LookupResult::Opaque(_)) {
-            let mut refusal = Refusal::new(
-                "PROG-2",
-                self.site(n),
-                format!("`{}` is private or opaque", self.index.definition_path(id)),
-            );
-            refusal.causal.push(Cause::declared(d.site));
-            if matches!(result, LookupResult::Private(_)) {
-                refusal = self.private_reference(refusal, d);
-            } else {
-                refusal = refusal.with_comparison(
-                    "opaque type",
-                    "transparent type for construction outside its module",
-                );
-            }
-            self.out.diagnostics.push(refusal);
-        }
-        self.record(n, ns, scope, name, construct, result);
-        Some(Target::Definition(id))
     }
     fn module_lookup(
         &mut self,

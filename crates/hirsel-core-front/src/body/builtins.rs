@@ -28,6 +28,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("string", "base64_tail_lanes") => (0, 3),
         ("string", "base64_tail_quad") => (0, 6),
         ("bytebuf", "append_inline") => (1, 4),
+        ("bytebuf", "view_inline") => (1, 3),
         ("bytebuf", "freeze" | "as_bytes" | "with_tail" | "file_buffer") => (0, 1),
         ("bytebuf", "from_tail" | "file_partner") => (0, 2),
         ("bytebuf", "try_reserve_hint") => (0, 3),
@@ -120,6 +121,24 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 "append_inline" => Some(
                     self.append_inline_bytes(types[0], vals[0]?, vals[1], vals[2]?, vals[3]?, n),
                 ),
+                "view_inline" => {
+                    let count = self.inline_byte_count(types[0])?;
+                    let len = self.konst(Ty::Scalar(Scalar::U64), count, n)?;
+                    let data = if count == 0 {
+                        self.konst(Ty::Ptr, 0, n)?
+                    } else {
+                        vals[0]?
+                    };
+                    Some(self.sequence_slice(
+                        scalar(Scalar::U8),
+                        data,
+                        len,
+                        vals[1]?,
+                        vals[2]?,
+                        result,
+                        n,
+                    ))
+                }
                 "freeze" => Some(self.freeze_bytes(vals[0]?, result, n)),
                 "as_bytes" => Some(self.view_frozen_bytes(vals[0]?, result, n)),
                 "with_tail" => Some(self.list_with_capacity_at(

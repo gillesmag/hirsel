@@ -19,6 +19,7 @@ operations! {
     ("charge", "port", Lane::Charge(charge::Price::Port), "A", "bytes-charge-2132", false),
     ("charge", "latest", Lane::Charge(charge::Price::Latest), "A", "writer-plan-2134", false),
     ("bytebuf", "append_inline", Lane::Value, "A", "http-b1-1204", false),
+    ("bytebuf", "view_inline", Lane::Value, "A", "format-output-writer-6168", false),
     ("bytebuf", "freeze", Lane::Value, "A", "http-b1-1204", false),
     ("bytebuf", "as_bytes", Lane::Value, "A", "http-b1-1204", false),
     ("flow", "new", Lane::Runtime(Kernel::Flow(FlowOp::New)), "B", "mc-f1-1180", false),

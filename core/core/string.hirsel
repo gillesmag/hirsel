@@ -595,7 +595,7 @@ pkg fn bool_text(value: bool) -> String {
     }
 }
 
-pkg type IntegerField {
+pub opaque type IntegerField {
     digits: Inline[u8, 64],
     start: u64,
     zeros: u64,
@@ -635,6 +635,21 @@ pkg fn emit_integer(mut out: String, field: IntegerField) {
     }
     push_fill(mut out, '0', field.zeros)
     append_reserved_digits(mut out, field.digits, field.start)
+}
+
+pub fn integer_byte(field: IntegerField, at: u64) -> u8 {
+    let mut i = at
+    if field.negative {
+        if i == 0 {
+            return b'-'
+        }
+        i -= 1
+    }
+    if i < field.zeros {
+        b'0'
+    } else {
+        field.digits[field.start + (i - field.zeros)]
+    }
 }
 
 pub fn reserve(mut s: String, n: u64)

@@ -55,6 +55,56 @@ impl Resolver<'_, '_> {
 }
 
 impl Resolver<'_, '_> {
+    pub(super) fn selected(
+        &mut self,
+        n: NodeId,
+        scope: LookupScope,
+        name: Symbol,
+        ns: Namespace,
+        construct: bool,
+        candidate: Option<(DefinitionId, &Definition)>,
+    ) -> Option<Target> {
+        let Some((id, d)) = candidate else {
+            self.record(n, ns, scope, name, construct, LookupResult::Missing);
+            return None;
+        };
+        let result = if !self.index.visible_from(d, self.module)
+            && !self.derive_access(id)
+            && !self.witness_access(id)
+        {
+            LookupResult::Private(id)
+        } else if construct && d.site.module != self.module && d.opaque {
+            LookupResult::Opaque(id)
+        } else {
+            LookupResult::Found(Target::Definition(id))
+        };
+        if matches!(result, LookupResult::Private(_) | LookupResult::Opaque(_)) {
+            let mut refusal = Refusal::new(
+                "PROG-2",
+                self.site(n),
+                format!("`{}` is private or opaque", self.index.definition_path(id)),
+            );
+            refusal.causal.push(Cause::declared(d.site));
+            if matches!(result, LookupResult::Private(_)) {
+                refusal = self.private_reference(refusal, d);
+            } else {
+                refusal = refusal.with_comparison(
+                    "opaque type",
+                    "transparent type for construction outside its module",
+                );
+            }
+            self.out.diagnostics.push(refusal);
+        }
+        if d.kind == DefinitionKind::Function
+            && self.index.symbols.text(name) == "write"
+            && matches!(result, LookupResult::Found(_))
+        {
+            self.read_format_writers(n, d);
+        }
+        self.record(n, ns, scope, name, construct, result);
+        Some(Target::Definition(id))
+    }
+
     pub(super) fn qualified_member(
         &mut self,
         scope: PackageKey,

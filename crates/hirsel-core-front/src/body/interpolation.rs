@@ -1,5 +1,6 @@
 //! Cooked fields keep their evaluated operands alive until the suffix is sized
 //! and written. Each core helper is selected by its definition in core@1.
+mod stream;
 use super::*;
 use hirsel_core_resolve::FormatFunction;
 use hirsel_core_syntax::FormatSpec;
@@ -26,6 +27,7 @@ struct Field {
 struct Piece {
     node: NodeId,
     writer: FormatFunction,
+    render: Render,
     arguments: Vec<Value>,
     size: Value,
 }
@@ -134,6 +136,22 @@ impl Cx<'_, '_, '_> {
     }
 
     fn interpolation_body(&mut self, n: NodeId, string: TyId, call: u32) -> Value {
+        let (total, pieces) = self.prepare_literal(n, string, call)?;
+        let out = self.format_call(FormatFunction::StringWithCapacity, &[], &[Some(total)], n);
+        for piece in pieces {
+            let mut args = vec![out];
+            args.extend(piece.arguments);
+            self.format_call(piece.writer, &[], &args, piece.node);
+        }
+        out
+    }
+
+    fn prepare_literal(
+        &mut self,
+        n: NodeId,
+        string: TyId,
+        call: u32,
+    ) -> Option<(ValueId, Vec<Piece>)> {
         let mut fields = Vec::new();
         for &node in self.kids(n) {
             if self.kind(node) == NodeKind::FormatText {
@@ -201,13 +219,7 @@ impl Cx<'_, '_, '_> {
             total = self.arith("+", scalar(Scalar::U64), total, piece.size, piece.node);
             pieces.push(piece);
         }
-        let out = self.format_call(FormatFunction::StringWithCapacity, &[], &[total], n);
-        for piece in pieces {
-            let mut args = vec![out];
-            args.extend(piece.arguments);
-            self.format_call(piece.writer, &[], &args, piece.node);
-        }
-        out
+        Some((total?, pieces))
     }
 
     fn prepare_field(&mut self, field: Field) -> Piece {
@@ -305,6 +317,7 @@ impl Cx<'_, '_, '_> {
         Piece {
             node: n,
             writer,
+            render,
             arguments,
             size,
         }

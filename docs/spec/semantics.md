@@ -107,10 +107,15 @@ the old logical bytes. A successful reservation may have changed the capacity.
 A nonliteral operand uses ordinary string copy. A user-defined function of the
 same name has ordinary call behavior.
 
-`std.format.write(mut w, literal)?` writes the prepared pieces to the supplied
-`std.io.Out` without a whole-result string. It may wait, and a write failure may
-expose a prefix. The writer's flush-relative `written` and pending suffix retain
-their ordinary meanings. Flushing is explicit.
+`std.format.write(mut w, literal)?` takes a text literal at a direct call and
+streams its prepared pieces to the supplied `std.io.Out` without allocating
+a result backing. A buffered writer may batch pieces across fields. A buffer
+that fills exactly stays pending until the next nonempty write or an explicit
+`std.io.flush`. With a zero-capacity writer a template may issue several direct
+writes. A `WriteError.written` counts only the bytes committed in the failing
+flush or direct write. The buffer retains its unwritten bytes, even inside a
+UTF-8 scalar. No later pieces are submitted. Cancellation at issue preserves
+the buffer. The writer does not flush on drop.
 
 ### SEM-4: Lists
 

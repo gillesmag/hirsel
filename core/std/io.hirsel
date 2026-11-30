@@ -244,7 +244,10 @@ pub fn flush(mut w: Out) -> Result[(), WriteError] waits {
 /// Earlier flush prefixes stay on stdout. Bytes not yet appended from s are unaccepted.
 /// cap=0 is direct unbuffered byte output. Ex: io.write(mut out,"hello\n")?
 pub fn write(mut w: Out, s: String) -> Result[(), WriteError] waits {
-    let b = string.as_bytes(s)
+    write_bytes(mut w, string.as_bytes(s))
+}
+
+pkg fn write_bytes(mut w: Out, b: Bytes) -> Result[(), WriteError] waits {
     let cap = list.capacity(w.buffer)
     if cap == 0 {
         return stdout.write_bytes(w.output, b)

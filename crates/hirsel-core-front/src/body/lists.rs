@@ -1,5 +1,6 @@
 //! Fixed-layout List storage, with portable charges independent of native stride.
 mod allocation;
+mod slice;
 mod swaps;
 pub(super) mod work_steps;
 use super::*;
@@ -1781,65 +1782,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.jump(done, &[], n);
         self.start(done);
         Some(())
-    }
-
-    /// FORM #61: a range is a new non-owning carrier, copied through the result dest.
-    pub(super) fn list_slice(
-        &mut self,
-        item: TyId,
-        header: ValueId,
-        lo: ValueId,
-        hi: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let carrier = self.list_carrier(item, n)?;
-        let id = match self.rep(result) {
-            Ok(Rep::Place(id)) => id,
-            Err(what) => {
-                self.gap(n, what);
-                return None;
-            }
-            // core.list.slice returns View[List[T]] in xs. A List always has
-            // an address-carried fixed carrier, including when T has size zero.
-            _ => unreachable!("a List slice result has its list carrier"),
-        };
-        let len = self.carrier_word(header, carrier, SeqWord::Len, n);
-        let ordered = self.list_compare(CompareOp::Le, lo, hi, n);
-        let contained = self.list_compare(CompareOp::Le, hi, len, n);
-        let valid = self.list_bool(BinaryOp::BitAnd, ordered, contained, n);
-        let yes = self.new_block(&[]);
-        let no = self.new_block(&[]);
-        self.list_branch(valid, yes, no, n);
-        self.start(no);
-        let cleanup = self.fail_to(n);
-        self.end(
-            Terminator::Raise {
-                cause: hirsel_core_ir::RaiseCause::Bounds,
-                cleanup,
-            },
-            Some(n),
-        );
-        self.start(yes);
-        let stride = self.layout_size(item, false, n)?;
-        let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, lo, stride, n);
-        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
-        let at = self.address(
-            AddressBase::Value(data),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
-            n,
-        );
-        let data = self.pointer(at, n);
-        let (count, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, hi, lo, n);
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let value = self.pointer(to, n);
-        self.set_carrier_word(value, carrier, SeqWord::Data, data, n);
-        // Capacity first: a typed len store is checked against it (FORM #113).
-        self.set_carrier_word(value, carrier, SeqWord::Cap, count, n);
-        self.set_carrier_word(value, carrier, SeqWord::Len, count, n);
-        // The view has no owner and never drops the source elements or storage.
-        Some(value)
     }
 
     pub(super) fn list_pop(

@@ -258,6 +258,7 @@ def host_parameter(case):
         ('(exec, tasks)', 'native_tasks:Tasks,native_exec:Exec'),
         ('(granted, tasks)', 'native_tasks:Tasks,native_granted:Secret'),
         ('(dir, tasks)', 'native_dir:Dir,native_tasks:Tasks'),
+        ('(out, tasks)', 'native_tasks:Tasks,native_out:Stdout'),
         ('(clock, tasks)', 'native_clock:Clock,native_tasks:Tasks'),
     ):
         if pattern in case.call:

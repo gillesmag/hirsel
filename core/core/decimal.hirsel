@@ -256,7 +256,7 @@ fn fixed_scaled(m: u64, e: i64, digits: u64) -> Option[u64] {
     }
 }
 
-pkg type Field {
+pub opaque type Field {
     digits: Decimal,
     fraction: u64,
     negative: bool,
@@ -390,6 +390,55 @@ fn prefix_size(field: Field) -> u64 {
 
 pkg fn size(field: Field) -> u64 {
     prefix_size(field) + field.fraction
+}
+
+// The integer and fractional portions index the same prepared coefficient.
+pub fn field_byte(field: Field, at: u64) -> u8 {
+    let mut i = at
+    if field.negative {
+        if i == 0 {
+            return b'-'
+        }
+        i -= 1
+    }
+    if field.special != 0 {
+        let word = if field.special == 1 {
+            "NaN"
+        } else {
+            "inf"
+        }
+        return string.as_bytes(word)[i]
+    }
+    let whole = whole_digits(field.digits)
+    if i == whole {
+        return b'.'
+    }
+    let point = field.digits.point
+    if i < whole {
+        if point > 0 && i < field.digits.count {
+            return b'0' + field.digits.digits[i]
+        }
+        return b'0'
+    }
+    let fraction = i - whole - 1
+    let digit = if point < 0 {
+        let lead: u64 = int.narrow(-point)
+        if fraction < lead {
+            return b'0'
+        }
+        fraction - lead
+    } else {
+        let split: u64 = int.narrow(point)
+        if split >= field.digits.count || fraction >= field.digits.count - split {
+            return b'0'
+        }
+        split + fraction
+    }
+    if digit < field.digits.count {
+        b'0' + field.digits.digits[digit]
+    } else {
+        b'0'
+    }
 }
 
 pub fn push_fixed64(mut out: String, value: f64, precision: u64) {
