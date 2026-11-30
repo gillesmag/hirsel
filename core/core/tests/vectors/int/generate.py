@@ -69,6 +69,17 @@ def emit_dispatch():
             expr = f'scalar_option_word({call})' if op in OPTION else f'(scalar_word({call}), 0)'
         print(f'        {OPS[op]} => {expr},')
     print('        _ => { fail("unknown integer fixture operation") },\n    }\n}')
+    print('''
+// The 1-based output word that differs from the expected words, or 0 when both agree.
+fn scalar_differing_word(first: u64, second: u64, want_first: u64, want_second: u64) -> u64 {
+    if first != want_first {
+        1
+    } else if second != want_second {
+        2
+    } else {
+        0
+    }
+}''')
 
 
 def emit_typed(ty):
@@ -91,8 +102,42 @@ fn scalar_typed_{ty}(op: u8, scalar_x: {ty}) -> (u64, u64) {{
     print('        _ => { fail("unknown integer fixture operation") },\n    }\n}')
 
 
+def family(op):
+    """The operation family a control row stands for."""
+    if op.startswith(('truncate_', 'try_narrow_')):
+        return op.rsplit('_', 1)[0]
+    for name, ops in (('unary', UNARY), ('binary', BINARY), ('operator', OPERATOR),
+                      ('count', COUNT), ('option', OPTION)):
+        if op in ops:
+            return name
+    return op
+
+
+def controls(rows):
+    """One deliberately wrong row per operation family, derived from the family's first row.
+
+    Value families get a wrong first word; Option families a wrong second word on a present
+    value, so a comparator that skips either word lets its control through.
+    """
+    chosen = {}
+    for op, a, b, (p, q) in rows:
+        option = op in OPTION or op.startswith('try_narrow_')
+        if option and p != '0000000000000001':
+            continue
+        chosen.setdefault(family(op), (op, a, b, (p, q), option))
+    if set(chosen) != {family(op) for op, *_ in rows}:
+        raise ValueError('every integer operation family needs a control row')
+    for name, (op, a, b, (p, q), option) in chosen.items():
+        if option:
+            q = f'{int(q, 16) ^ 1:016x}'
+        else:
+            p = f'{int(p, 16) ^ 1:016x}'
+        yield name, op, a, b, (p, q)
+
+
 def emit_check(ty, rows):
     emit_typed(ty)
+    wrong = list(controls(rows))
     print(f'''
 fn scalar_vectors_{ty}() -> Inline[(u8, u64, u64, u64, u64), {len(rows)}] {{
     [''')
@@ -101,20 +146,37 @@ fn scalar_vectors_{ty}() -> Inline[(u8, u64, u64, u64, u64), {len(rows)}] {{
     print(f'''    ]
 }}
 
+fn scalar_controls_{ty}() -> Inline[(u8, u64, u64, u64, u64), {len(wrong)}] {{
+    [''')
+    for _, op, a, b, (p, q) in wrong:
+        print(f'        ({OPS[op]}, 0x{a}, 0x{b}, 0x{p}, 0x{q}),')
+    print(f'''    ]
+}}
+
+fn scalar_row_words_{ty}(op: u8, a: u64, b: u64) -> (u64, u64) {{
+    let scalar_x: {ty} = int.truncate(a)
+    let scalar_y: {ty} = int.truncate(b)
+    if op < {len(GENERIC)} {{
+        scalar_words(op, scalar_x, scalar_y, int.truncate(b))
+    }} else {{
+        scalar_typed_{ty}(op, scalar_x)
+    }}
+}}
+
 fn scalar_check_{ty}() -> u64 {{
+    // Each control is wrong on purpose and must be refused in the same run, so a comparator
+    // that always agrees fails here instead of passing every row.
+    for row in scalar_controls_{ty}() {{
+        let (op, a, b, want_first, want_second) = row
+        let (first, second) = scalar_row_words_{ty}(op, a, b)
+        assert(scalar_differing_word(first, second, want_first, want_second) != 0)
+    }}
     let mut index: u64 = 0
     for row in scalar_vectors_{ty}() {{
         index += 1
         let (op, a, b, want_first, want_second) = row
-        let scalar_x: {ty} = int.truncate(a)
-        let scalar_y: {ty} = int.truncate(b)
-        let (first, second) = if op < {len(GENERIC)} {{
-            scalar_words(op, scalar_x, scalar_y, int.truncate(b))
-        }} else {{
-            scalar_typed_{ty}(op, scalar_x)
-        }}
-        assert(first == want_first)
-        assert(second == want_second)
+        let (first, second) = scalar_row_words_{ty}(op, a, b)
+        assert(scalar_differing_word(first, second, want_first, want_second) == 0)
     }}
     index
 }}''')

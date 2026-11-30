@@ -5,7 +5,11 @@ operation, two input words, the exact result words and their reviewed parity
 words. Words are u64 encodings, with sign extension for negative results.
 Options carry a presence tag and a value. Run `python3 scalar_oracle.py --check`
 to verify the file using arbitrary-width Python arithmetic. The contract
-checks every word as it visits the rows.
+checks every word as it visits the rows. Before the rows, each type's check
+runs one deliberately wrong control per operation family (`generate.py`
+derives it from the family's first row, flipping one expected bit) and fails
+unless the comparator refuses it, so a comparator that always agrees turns
+the contract red.
 
 The 3,314 to 3,394 signed and 1,558 to 1,606 unsigned rows per width cover
 extrema, division signs, shift counts, powers, the operators `-` and `*`,
