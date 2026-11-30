@@ -96,6 +96,8 @@ def _view(snapshot, timing):
         if not scope["rows"]:
             continue
         suite, shard, host = _slot(scope)
+        if (suite, shard, host) not in timing:
+            continue  # a host class the installed catalog no longer books
         attempt = _attempt_status(scope)
         if attempt:
             attempts.setdefault(suite, {})[f"{shard} · {host}"] = attempt

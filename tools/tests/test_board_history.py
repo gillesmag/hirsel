@@ -788,6 +788,15 @@ class PerfBoardRankingTest(unittest.TestCase):
             feed.finish(ticket, [sample])
             reset = publish_page()
             self.assertIn("trend 1/7", reset)
+
+            # Rebooking the shard on a renamed host class retires the old class's scope; the page
+            # follows the installed catalog instead of failing on the retired class's timing.
+            moved = suite({"ack": rebaselined})
+            moved["shards"]["main"]["hosts"] = ["boat-b"]
+            feed.catalog = Catalog({"hosts": {"boat-b": {}}, "suites": {"s4": moved}})
+            timings.clear()
+            timings[("s4", "main", "boat-b")] = Timing.for_cadence("nightly", initial_due=feed.now)
+            self.assertNotIn("99999999", publish_page())
             self.assertNotIn("Previous [100]", reset)
             self.assertIn("epoch 1", reset)
             self.assertIn("99999999 · vm-a · 2026-11-30 08:10:00Z", reset)
