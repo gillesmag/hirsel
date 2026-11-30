@@ -59,11 +59,16 @@ impl TaskHandle {
 }
 
 #[derive(Default)]
-struct Slot {
+struct MountedSlot {
     task: TaskHandle,
+    record: Continuation,
+}
+
+#[derive(Default)]
+struct Slot {
+    mounted: MountedSlot,
     generation: Option<NonZeroU32>,
     next_free: Option<NonZeroU32>,
-    record: Continuation,
     older: Option<TaskKey>,
     newer: Option<TaskKey>,
 }
@@ -108,7 +113,7 @@ impl Default for ProfileId {
 pub(crate) struct Continuations {
     #[cfg(feature = "prof")]
     pub(super) profile: ProfileId,
-    root: UnsafeCell<Slot>,
+    root: UnsafeCell<MountedSlot>,
     children: UnsafeCell<Option<ManuallyDrop<Box<Children>>>>,
     _pinned: std::marker::PhantomPinned,
 }
@@ -146,7 +151,6 @@ impl MountedDirectory {
         // A queued wait can still designate the disjoint record in this slot.
         unsafe {
             (*self.root.get()).task.0 = task;
-            (*self.root.get()).generation = Some(TaskKey::ROOT.generation);
         }
     }
 
@@ -179,7 +183,7 @@ impl MountedDirectory {
             .generation
             .map_or(NonZeroU32::MIN, |old| old.checked_add(1).unwrap());
         entry.generation = Some(generation);
-        entry.task.0 = task;
+        entry.mounted.task.0 = task;
         let key = TaskKey {
             slot: index.get(),
             generation,
@@ -187,9 +191,9 @@ impl MountedDirectory {
         entry.older = older;
         entry.newer = None;
         children.newest = Some(key);
-        if let Some(old) = older {
+        if let Some(old) = older.filter(|&key| key != TaskKey::ROOT) {
             // SAFETY: the serial dispatcher publishes a new youngest task.
-            unsafe { (*self.slot(old).unwrap().as_ptr()).newer = Some(key) };
+            unsafe { (*self.child(old).unwrap().as_ptr()).newer = Some(key) };
         }
         key
     }
@@ -202,21 +206,29 @@ impl Continuations {
         unsafe { (&*self.children.get()).as_deref().map(|owned| &**owned) }
     }
 
-    fn slot(&self, key: TaskKey) -> Option<ptr::NonNull<Slot>> {
-        let cell = if key.slot == 0 {
-            &self.root
-        } else {
-            let children = self.child_slots()?;
-            (children.operations.slot)(children, key.slot as usize)?
-        };
-        // SAFETY: the directory's single dispatcher checks identity before use.
+    fn child(&self, key: TaskKey) -> Option<ptr::NonNull<Slot>> {
+        let children = self.child_slots()?;
+        let cell = (children.operations.slot)(children, key.slot as usize)?;
         let slot = ptr::NonNull::new(cell.get())?;
-        // Read only the identity fields. A caller may already be using this
-        // slot's queue while resolving a link into another continuation.
+        // SAFETY: the serial dispatcher checks the occupant before using a
+        // link. Retired handles stay unresolved through generation exhaustion.
         unsafe {
             ((*slot.as_ptr()).generation == Some(key.generation)
-                && !(*slot.as_ptr()).task.0.is_null())
+                && !(*slot.as_ptr()).mounted.task.0.is_null())
             .then_some(slot)
+        }
+    }
+
+    fn slot(&self, key: TaskKey) -> Option<ptr::NonNull<MountedSlot>> {
+        // SAFETY: only this dispatcher can replace a mount. The root's one
+        // generation lasts for the entire directory and has no creation links.
+        unsafe {
+            if key.slot == 0 {
+                return (key == TaskKey::ROOT && !(*self.root.get()).task.0.is_null())
+                    .then(|| ptr::NonNull::new_unchecked(self.root.get()));
+            }
+            let slot = self.child(key)?.as_ptr();
+            Some(ptr::NonNull::new_unchecked(&raw mut (*slot).mounted))
         }
     }
 
@@ -225,12 +237,12 @@ impl Continuations {
     pub(super) fn children(&self, mut visit: impl FnMut(*mut Task)) {
         let mut next = self.child_slots().and_then(|children| children.newest);
         while let Some(key) = next.filter(|key| *key != TaskKey::ROOT) {
-            let slot = self.slot(key).expect("child in creation order");
+            let slot = self.child(key).expect("child in creation order");
             // SAFETY: the worker owns this Unit. The visitor only changes the
             // mounted task or its heap, and never removes a slot.
             unsafe {
                 next = (*slot.as_ptr()).older;
-                visit((*slot.as_ptr()).task.0);
+                visit((*slot.as_ptr()).mounted.task.0);
             }
         }
     }
@@ -248,7 +260,10 @@ impl Continuations {
     }
 
     fn older(&self, key: TaskKey) -> *mut Task {
-        let slot = self.slot(key).expect("live task in creation order");
+        if key == TaskKey::ROOT {
+            return ptr::null_mut();
+        }
+        let slot = self.child(key).expect("live task in creation order");
         // SAFETY: only the serial dispatcher can unlink an older task.
         unsafe { (*slot.as_ptr()).older }
             .and_then(|older| self.resolve(older))
@@ -287,26 +302,26 @@ impl MountedDirectory {
 
     pub(super) fn retire(&mut self, key: TaskKey) {
         let index = NonZeroU32::new(key.slot).expect("child task");
-        let slot = self.slot(key).expect("live child").as_ptr();
+        let slot = self.child(key).expect("live child").as_ptr();
         // SAFETY: the dispatcher unlinks the consumed handle before slot reuse.
         unsafe {
             let (newer, older) = ((*slot).newer, (*slot).older);
             if let Some(newer) = newer {
-                (*self.slot(newer).unwrap().as_ptr()).older = older;
+                (*self.child(newer).unwrap().as_ptr()).older = older;
             } else {
                 (&mut *self.children.get()).as_mut().unwrap().newest =
                     older.filter(|&k| k != TaskKey::ROOT);
             }
-            if let Some(older) = older {
-                (*self.slot(older).unwrap().as_ptr()).newer = newer;
+            if let Some(older) = older.filter(|&key| key != TaskKey::ROOT) {
+                (*self.child(older).unwrap().as_ptr()).newer = newer;
             }
         }
         // SAFETY: retirement holds the dispatcher claim.
         let children = unsafe { &mut *self.children.get() }.as_mut().unwrap();
         // SAFETY: the dispatcher has drained the child's wait and consumed its handle.
         unsafe {
-            (*slot).task.0 = ptr::null_mut();
-            (*slot).record = Continuation::default();
+            (*slot).mounted.task.0 = ptr::null_mut();
+            (*slot).mounted.record = Continuation::default();
             if key.generation.get() < u32::MAX {
                 (*slot).next_free = children.free.replace(index);
             }

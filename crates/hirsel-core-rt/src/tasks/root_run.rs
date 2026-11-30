@@ -2,7 +2,7 @@
 use super::*;
 #[path = "run_state.rs"]
 mod state;
-use state::RunState;
+use state::{RunOperations, RunState};
 
 /// The root owns its storage and wait identity across worker turns.
 pub(crate) struct RootRun {
@@ -56,9 +56,7 @@ impl RootRun {
         use hirsel_rt_kernel::run_stop::EndReason;
         let view = unit.as_ref().and_then(|u| u.run_view());
         let root_member = view.is_none().then(|| Member::of(RunView::new()));
-        let mut run = RunState {
-            timers: TimerHeap::default(),
-            next: 1,
+        let mut operations = RunOperations {
             test_chooser: if unit.is_none() {
                 #[cfg(feature = "record")]
                 let unrecorded = group.is_none();
@@ -71,6 +69,14 @@ impl RootRun {
             provider,
             #[cfg(any(test, feature = "testing"))]
             script: hirsel_rt_kernel::schedule_script::installed(),
+            #[cfg(feature = "record")]
+            tape: group,
+            ..Default::default()
+        };
+        let mut run = RunState {
+            timers: TimerHeap::default(),
+            next: 1,
+            operations: None,
             readies: Readies::bind(
                 unit.as_ref()
                     .map_or_else(hirsel_rt_kernel::unit::ledger::Port::new, |unit| {
@@ -79,13 +85,6 @@ impl RootRun {
                 hirsel_rt_kernel::unit::current_key(),
                 view.or_else(|| root_member.as_ref().map(Member::view)),
             ),
-            cancels: Vec::new(),
-            #[cfg(feature = "record")]
-            outside_cancels: Vec::new(),
-            #[cfg(feature = "record")]
-            tape: group,
-            net: ptr::null_mut(),
-            shared: Default::default(),
             probes_left: LIVE_PROBE_INTERVAL,
             // SAFETY: the caller owns the pinned directory until this run ends.
             tasks: unsafe { MountedDirectory::bind(directory) },
@@ -102,9 +101,10 @@ impl RootRun {
         if let Some(sockets) = unsafe { (*context).host_files.existing().as_mut() }
             && let Some(poller) = sockets.active_poller()
         {
-            run.net = sockets;
+            operations.net = sockets;
             *run.readies.net.lock().unwrap() = Some(poller);
         }
+        run.operations = operations.store(None);
         let registered = Registered::new(run.readies.clone());
         let root_stack = crate::units::Stock::default()
             .try_take()
@@ -196,7 +196,8 @@ impl RootRun {
             logical: 0,
             clean: None,
         };
-        let mut worker = self.run.take().expect("claimed run").mount(first, VACATE);
+        let (mut worker, operation_storage) =
+            self.run.take().expect("claimed run").mount(first, VACATE);
         let run = &mut worker;
         let dispatcher = &raw mut *run;
         // SAFETY: these children are off CPU and the Unit owns their descriptors.
@@ -302,7 +303,7 @@ impl RootRun {
             if VACATE && matches!(turn, Turn::Parked(_)) {
                 debug_assert!(run.runnable.is_empty() && run.mounted == 0 && run.warm.is_null());
                 run.tasks.children(|task| (*task).run = ptr::null_mut());
-                self.run = Some(RunState::park(worker));
+                self.run = Some(RunState::park(worker, operation_storage));
             }
             turn
         }
