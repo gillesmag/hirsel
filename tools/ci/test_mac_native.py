@@ -95,6 +95,7 @@ class NativeDriverTest(unittest.TestCase):
         for case, timeout in (
             ("first", 300),
             ("native::tests::dev_laws::package_dev_s1_recovers_before_store_install", 720),
+            ("native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows", 720),
         ):
             with (self.subTest(case=case),
                   patch.object(mac_native.subprocess, "Popen") as popen,

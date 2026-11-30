@@ -68,6 +68,7 @@ MULTI_BUILD_DEV_CASES = {
         "package_dev_releases_held_runs",
     )
 }
+PLACE_STARTER_CASE = "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows"
 COMMAND = "hirsel-driver-tests"
 COMMAND_DIR = ROOT / "crates" / COMMAND
 LINUX_ONLY = "launcher::laws::cgroup_lifecycle"
@@ -262,7 +263,11 @@ def driver_cases(harness, env, *, cwd=DRIVER_DIR):
 def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
     command = [harness, "--exact", case, "--test-threads=1"]
     timeout = 720 if case in MULTI_BUILD_DEV_CASES else 300
-    if case == "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows":
+    if case == PLACE_STARTER_CASE:
+        # A cold native std install took 379 seconds on the Mac runner,
+        # including 349 seconds in the release std prebuild. Allow 420
+        # seconds for that setup before the case's usual 300-second budget.
+        timeout += 420
         env = dict(env, RUST_TEST_NOCAPTURE="1")
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         with subprocess.Popen(command, cwd=cwd, env=env, stdout=log,
