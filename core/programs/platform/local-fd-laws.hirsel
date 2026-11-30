@@ -86,7 +86,7 @@ fn host_held(proc: Dir, ino: String) -> u64 waits {
 // never releases it, so the host holds one descriptor per start (local-dir-fd-leak-2878).
 pub fn law_local_workdir_held_once(parent: Dir, proc: Dir, clock: Clock, random: Random,
     tasks: Tasks, net: Net) -> Result[(), String] waits {
-    let mut full_name = string.with_capacity(32u64)
+    let mut full_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let full_dir = result.unwrap(host.mkdtemp(parent, mut full_name))
     let full = start_local_sized(full_dir, take full_name, quick_place, 60000u64, 1048576u64, clock,
         random, tasks, net)
@@ -99,7 +99,7 @@ pub fn law_local_workdir_held_once(parent: Dir, proc: Dir, clock: Clock, random:
     }
     let full_held = host_held(proc, full_ino)
     let full_ended = end_local(parent, take full)
-    let mut wake_name = string.with_capacity(32u64)
+    let mut wake_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let wake_dir = result.unwrap(host.mkdtemp(parent, mut wake_name))
     let wake = start_local_in(wake_dir, take wake_name, quick_place, 50u64, clock, random, tasks,
         net)

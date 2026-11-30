@@ -16,7 +16,7 @@ fn prefix_present(d: Dir) -> bool waits {
 
 // expect: run prefix_empty(dir) = true
 fn prefix_empty(d: Dir) -> bool waits {
-    round_trip(d, "", 32)
+    round_trip(d, "", host.TEMP_NAME_SPARE_BYTES)
 }
 
 // Exactly the required 32 suffix bytes remain after the eight prefix bytes.
@@ -28,6 +28,28 @@ fn prefix_exact_room(d: Dir) -> bool waits {
 // expect: run prefix_one_byte_short(dir) = fail Bounds
 fn prefix_one_byte_short(d: Dir) -> bool waits {
     round_trip(d, "prefix--", 39)
+}
+
+// A file must use spare room after the prefix, just as a directory does.
+// expect: run file_prefix_room(dir) = true
+// expect: run file_prefix_room_short(dir) = fail Bounds
+fn file_prefix(d: Dir, room: u64) -> bool waits {
+    let mut name = string.with_capacity(room + 2)
+    string.push(mut name, "f-")
+    let mut f = result.unwrap(file.create_temp(d, mut name))
+    result.unwrap(host.write(mut f, string.as_bytes("test")))
+    result.unwrap(host.close(take f))
+    let data = result.unwrap(file.read(d, name))
+    result.unwrap(host.remove(d, name))
+    string.starts_with(name, "f-") && data == string.as_bytes("test")
+}
+
+fn file_prefix_room(d: Dir) -> bool waits {
+    file_prefix(d, 32)
+}
+
+fn file_prefix_room_short(d: Dir) -> bool waits {
+    file_prefix(d, 31)
 }
 
 // Refuse even when treating the slash as a parent path could create something.

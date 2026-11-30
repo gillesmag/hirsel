@@ -169,7 +169,7 @@ fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net) -> Result[(), (
 @test
 fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let (old, _old_hand) = provide.clock(500000000000u64, 0)
     let (head, head_hand) = provide.clock(5000000000u64, 1000)

@@ -360,7 +360,7 @@ fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(
             fail("L-op admitted a 201 query result")
         }
     }
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
     let birth = host.wall_ms(c)
     http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_original), 0u8, birth)

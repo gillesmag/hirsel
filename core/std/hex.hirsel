@@ -62,6 +62,20 @@ pub fn append_from(mut out: Bytes, n: u64, read: scoped fn(u64) -> u8) {
     }
 }
 
+/// Appends a 32-byte digest as 64 lower-case hex digits without allocating.
+/// Fails: Bounds, before any write, if out has less than 64 bytes of spare capacity.
+pub fn append_32_reserved(mut out: Bytes, sum: Inline[u8, 32]) {
+    if list.capacity(out) - list.len(out) < 64 {
+        let empty = string.as_bytes("")
+        let _ = empty[0]
+    }
+    let digits = string.as_bytes("0123456789abcdef")
+    for octet in sum {
+        list.push(mut out, digits[int.widen(octet >> 4)])
+        list.push(mut out, digits[int.widen(octet & 15)])
+    }
+}
+
 /// Appends the sixteen lower-case digits of a u64, including leading zeros.
 pub fn push_u64(mut out: String, n: u64) {
     string.push_uint(mut out, n, 16, 16, '0')

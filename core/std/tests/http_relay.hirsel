@@ -24,7 +24,7 @@ type Relay: shareable + send {
 }
 
 fn gateway(e: http_client.Error) -> Result[http.Outcome, http.HandlerError] {
-    Ok(Reply(http.response(http_client.gateway_status(e), list.new(), true)?))
+    http.empty_reply(http_client.gateway_status(e), true)
 }
 
 // The proxy under test: dial, read the upstream head, then relay its status,

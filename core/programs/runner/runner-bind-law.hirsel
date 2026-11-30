@@ -885,7 +885,7 @@ fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> runner.Plac
 @test
 fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> Result[(),
     String] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let cfg = forced_config(dir, c, r, t, n)
     let socket: std.wsock.Config = clone(cfg.session.socket)

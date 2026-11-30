@@ -13,16 +13,6 @@
 // `seq.len` counts them. Duplicate keys stay in the blob in input order; the first-position
 // and last-value rule is ObjectIndex, below. A number keeps its spelling: the document is
 // rendered as read, and no float is formatted.
-//
-// Sizing. `size` reads the input once, checks it, and returns the exact byte count of the
-// document; `parse` then admits exactly that many bytes once (build_stream_in) and writes
-// each value at its final offset. Nothing is staged and nothing moves. For n input bytes,
-// the result is at most floor((13n - 1) / 2): nested `[[..]]` at 13 bytes per `[]` pair
-// (goose-attack-898 ADVICE: every container indexed). Whitespace and escapes only lower
-// it. A document of more than 2^32 - 1 bytes is Error(Build(Overflow)).
-//
-// Reading text. `text.as_string(t)` views a Str, a Num's spelling or a key as a String with
-// no copy, so every string reader prints or compares it (`text.as_string(k) == step`).
 @compact(u32)
 pub type Json = Null | False | True | Num(Text) | Str(Text) | Arr(IndexedSpan[Json]) | Obj(
     IndexedSpan[Member])
@@ -770,6 +760,14 @@ fn member[in a](ms: IndexedSpan[Member] in a, o: u32) -> View[Member] in ms {
     match indexed.get(ms, int.widen(o)) {
         Some(m) => m,
         None => fail("json: an ordinal past the members"),
+    }
+}
+
+/// Borrows the decoded string from a string node. Other kinds return None.
+pub fn as_text(x: Json) -> Option[View[String]] in x {
+    match x {
+        Str(t) => Some(text.as_string(t)),
+        _ => None,
     }
 }
 

@@ -235,7 +235,7 @@ pub fn unlock(take l: Lock) -> Result[HostFile, (IoError, HostFile)] waits {
 }
 
 /// Creates an exclusive temporary file below d and appends its suffix to name.
-/// Requires 32 bytes of spare capacity. The caller owns the file and its removal.
+/// Requires `host.TEMP_NAME_SPARE_BYTES` of spare capacity. The caller owns the file and its removal.
 pub fn create_temp(d: Dir, mut name: String) -> Result[HostFile, IoError] waits {
     host.mkstemp(d, mut name)
 }
@@ -260,12 +260,12 @@ pub fn replace(d: Dir, name: String, data: Bytes) -> Result[(), ReplaceError] wa
     if !path.is_name(name) {
         return Error(NotReplaced(Denied))
     }
-    let mut tmp = string.with_capacity(45)
     let prefix = if string.starts_with(name, ".hirsel-tmp-0") {
         ".hirsel-tmp-1"
     } else {
         ".hirsel-tmp-0"
     }
+    let mut tmp = string.with_capacity(string.byte_len(prefix) + host.TEMP_NAME_SPARE_BYTES)
     string.push(mut tmp, prefix)
     let f = match create_temp(d, mut tmp) {
         Ok(take f) => take f,

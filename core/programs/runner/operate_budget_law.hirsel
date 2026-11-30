@@ -297,7 +297,7 @@ fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64)
 @test
 fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
     (), String] waits {
-    let mut leaf = string.with_capacity(32)
+    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     // The executor reserves its work before operate. It spends that allowance at Ready,
     // while the Directory writer and the serving task are both live.
@@ -470,7 +470,7 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     let server = task.spawn(tasks, bytes 524288u64, (take listener, std.sim.s3.Loopback(
         bucket: "bucket", access_key: "access", aws_region: "us-east-1", root: secret.share(key),
         exists_status: 412u16, max_body: 65536u64), c), budget_bucket_server)
-    let mut leaf = string.with_capacity(32u64)
+    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(std.dir.create_temp(d, mut leaf))
     let id = seed_budget_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir))?
     let cache = result.unwrap(std.dir.narrow(dir, "objects-cache"))
@@ -493,7 +493,7 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
 @test
 fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     Result[(), ()] waits {
-    let mut leaf = string.with_capacity(32)
+    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     let mut genesis = store.default_settings()
     genesis.limits = Some(store.small_place_limits())
@@ -533,7 +533,7 @@ fn serve_default_disk(take config: PlaceConfig[(), (), ()]) -> Result[(), String
 @test
 fn default_disk_open(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let mut leaf = string.with_capacity(32)
+    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
     cfg.session = wire_defaults(65536, std.http_origin.native_origin())

@@ -572,7 +572,7 @@ fn route_tag_at(routing: router.Router[()], verb: Bytes, raw_path: Bytes) -> Opt
 
 fn router_noop(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) -> Result[
     http.Outcome, http.HandlerError] {
-    Ok(Reply(http.response(204, b"", false)?))
+    http.empty_reply(204, false)
 }
 
 // HTTP-11. An explicit HEAD capture competes with an overlapping GET literal.

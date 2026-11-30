@@ -571,10 +571,10 @@ operations it names; nothing else about them may be inferred from an implementat
   lock held. `host.close` consumes its file whatever it returns and always ends its lock;
   an error reports the host's close outcome. `host.mkdir` creates one directory, `Exists`
   when present; `host.remove` removes one file or empty directory. `host.mkdtemp(d, mut
-  name)` checks before issue that `name` has at least 32 bytes of spare capacity, failing
-  with `Bounds` otherwise and changing nothing. The bytes already in `name`, possibly none,
+  name)` checks for at least `host.TEMP_NAME_SPARE_BYTES` (32 bytes) of spare capacity in
+  `name` before issue. With less capacity it raises `Bounds` and changes nothing. The bytes already in `name`, possibly none,
   are a prefix: `mkdtemp` creates a new empty directory in `d` named the prefix followed by
-  a fresh suffix of 1 to 32 ASCII letters and digits, appends only the suffix, so `name` is
+  a fresh suffix of 1 to `host.TEMP_NAME_SPARE_BYTES` ASCII letters and digits, appends only the suffix, so `name` is
   then exactly the new directory's name, and returns a `Dir` rooted at it. A prefix with
   which that name is not a valid path of one component (it holds a `/` or a NUL) gives
   `Denied`. On an error it creates nothing and appends nothing. `host.remove_tree(d, name)` removes such a directory without
@@ -611,8 +611,8 @@ operations it names; nothing else about them may be inferred from an implementat
   says nothing about them. Each is a cancellation point at its issue only, and the host
   provider completes it at its issue ([CONC-7](tasks.md#conc-7-cancellation-points)), so
   cancellation never interrupts one. `host.mkstemp(d, mut name) ->
-  Result[HostFile, IoError] waits` is `host.mkdtemp` for a regular file: the same 32-byte
-  spare-capacity check (`Bounds` before issue), the same prefix rules and fresh suffix, one
+  Result[HostFile, IoError] waits` is `host.mkdtemp` for a regular file. It applies the same
+  `host.TEMP_NAME_SPARE_BYTES` check (`Bounds` before issue), prefix rules and fresh suffix. It makes one
   exclusive create that never opens an existing file, and a result open for writing as
   `CreateNew` opens one. It is a cancellation point at issue only, and a cancellation
   observed at delivery closes the handle and leaves the file created. The issue records

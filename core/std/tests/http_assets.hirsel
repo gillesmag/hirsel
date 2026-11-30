@@ -2,7 +2,7 @@
 // test-reason: Inspect the selected response body and headers for files read from a granted Dir.
 fn unused_asset_handler(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[
     Outcome, HandlerError] {
-    Ok(Reply(response(204, b"", false)?))
+    empty_reply(204, false)
 }
 
 // Exercise the responder against a parsed request, including its selected representation bytes.

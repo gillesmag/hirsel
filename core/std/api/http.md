@@ -133,7 +133,9 @@ number of bytes the socket accepted. Write failures and expired deadlines
 close the connection. After the handler returns, the connection skips any
 unread inline bytes already in the buffer. It drains other unread body bytes
 under the request's drain budget and deadline before parsing the next head.
-A response without a body still sends a complete head.
+A response without a body still sends a complete head. The connection assembles
+the head before its first send. If the head exceeds the buffer, the connection
+can send a bounded error without sending part of the original head.
 
 `response(status, take body, close)` builds a final response for status 200
 through 599. `response_typed(status, format, value)` sends
@@ -150,6 +152,12 @@ While encoding the response head, HTTP returns `DateInvalid` at the Date
 field when the clock falls outside `std.time.from_unix_ms`. The refusal
 occurs before the writer appends any part of that field.
 
+`empty_reply(status, close)` returns an empty final response wrapped as a handler
+outcome, with the same status validation and connection-close policy.
+
+The framing selector adapts Go's `net/http/transfer.go` and
+`internal/chunked.go`. [HTTP-4](../../../docs/spec/http.md) defines Hirsel's
+duplicate refusal and extension grammar.
 `framing(bytes, head, body_max)` reads the parsed field offsets once and returns
 `Empty`, `ContentLength(n)` or `Chunked`. It rejects TE+CL, repeated or listed
 lengths, invalid decimal lengths, HTTP/1.0 TE and invalid transfer-coding

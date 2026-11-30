@@ -1,0 +1,8 @@
+// OWN-19: the text view borrows its document. Returning it with another
+// anchor must not leave a dangling view after the document's region closes.
+fn escaping_text(outer: String) -> Option[View[String]] in outer {
+    region r {
+        let doc = result.unwrap(json.parse(r, "\"ready\""))
+        json.as_text(doc)
+    }
+}

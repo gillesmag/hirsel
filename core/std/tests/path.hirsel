@@ -15,7 +15,7 @@ fn optional_text(actual: Option[View[String]], take expected: Option[String]) ->
 // Kills accepting empty or trailing components and treating "..." as "..".
 // expect: run host_denied(dir) = true
 fn host_denied(d: Dir) -> bool waits {
-    let mut scratch = string.with_capacity(32)
+    let mut scratch = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     for (p, parent, grandparent) in[
         // Empty, repeated, and dot components.
         ("", "", ""),

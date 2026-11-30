@@ -40,6 +40,9 @@ pub fn unlock(mut f: HostFile) -> Result[(), IoError] waits
 
 pub fn mkdir(d: Dir, p: String) -> Result[(), IoError] waits
 
+/// Spare capacity required by mkdtemp and mkstemp after the name prefix.
+pub const TEMP_NAME_SPARE_BYTES: u64 = 32
+
 pub fn mkdtemp(d: Dir, mut name: String) -> Result[Dir, IoError] waits
 
 pub fn mkstemp(d: Dir, mut name: String) -> Result[HostFile, IoError] waits

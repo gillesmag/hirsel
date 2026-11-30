@@ -127,10 +127,6 @@ fn failure(e: object.Error) -> u16 {
     }
 }
 
-fn refuse(status: u16) -> Result[http.Outcome, http.HandlerError] {
-    Ok(Reply(http.response(status, list.new(), false)?))
-}
-
 fn decimal(mut out: Bytes, v: u64) {
     let mut text = string.from("")
     string.push_u64(mut text, v)
@@ -175,7 +171,7 @@ fn relay(req: http.Request, part: object.Part, take upstream: Box[http_client.Co
 pub fn serve(req: http.Request, objects: object.Opener, take access: Access, limits: Limits) ->
     Result[http.Outcome, http.HandlerError] waits {
     let Granted(take key) = take access else {
-        return refuse(403)
+        return http.empty_reply(403, false)
     }
     let deadline = order.min(http.handler_deadline(req), object.opener_deadline_ms(objects,
         limits.open_ms))
@@ -189,11 +185,11 @@ pub fn serve(req: http.Request, objects: object.Opener, take access: Access, lim
             },
             Ok(Unsatisfiable) => {
                 if want == Whole {
-                    return refuse(502)
+                    return http.empty_reply(502, false)
                 }
                 let meta = match object.stat(objects, key, deadline) {
                     Ok(meta) => meta,
-                    Error(e) => return refuse(failure(e)),
+                    Error(e) => return http.empty_reply(failure(e), false),
                 }
                 if current(req, meta.etag) {
                     let mut reply = http.response(416, list.new(), false)?
@@ -201,7 +197,7 @@ pub fn serve(req: http.Request, objects: object.Opener, take access: Access, lim
                     return Ok(Reply(take reply))
                 }
             },
-            Error(e) => return refuse(failure(e)),
+            Error(e) => return http.empty_reply(failure(e), false),
         }
         // If-Range named another version: the condition is false and the
         // whole object is served (RFC 9110 §13.1.5).

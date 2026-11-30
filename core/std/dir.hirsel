@@ -88,15 +88,13 @@ pub fn remove_all(d: Dir, p: String) -> Result[(), IoError] waits {
     host.remove_tree(d, p)
 }
 
-/// Creates a new empty directory with a fresh name directly below d, appends that name (at
-/// most 32 ASCII bytes) to `name` and returns a Dir for it (Go os.MkdirTemp).
-/// `host.mkdtemp`: the name lands in capacity the caller already holds, so `name` needs 32
-/// bytes of spare capacity. It is not removed automatically: `dir.remove_all(d, name)`
-/// removes it and everything below it.
-/// Fails: Bounds (failure), checked before issue, when name has less than 32 bytes spare;
-/// Error(Denied | Other(_)), name unchanged. Prefix: on failure nothing was created; a
-/// cancellation observed at delivery leaves the directory created and name unchanged.
-/// Ex: `let mut name = string.with_capacity(32); let tmp = std.dir.create_temp(d, mut name)?; ..; std.dir.remove_all(d, name)?`
+/// Creates a directory directly below d using name as the prefix. Appends the fresh
+/// suffix to name and returns a Dir for the new directory.
+/// Requires `host.TEMP_NAME_SPARE_BYTES` of spare capacity in name or raises Bounds
+/// before issue. A host error leaves name unchanged and creates nothing.
+/// A cancellation observed at delivery leaves the directory created and name unchanged.
+/// The caller can remove the directory and everything below it with `dir.remove_all(d, name)`.
+/// Ex: `let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES); let tmp = std.dir.create_temp(d, mut name)?; ..; std.dir.remove_all(d, name)?`
 pub fn create_temp(d: Dir, mut name: String) -> Result[Dir, IoError] waits {
     host.mkdtemp(d, mut name)
 }

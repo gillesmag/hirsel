@@ -22,11 +22,11 @@ hirsel.ai/fleet@1/laws/sim_directory_refuses_drift_beyond_d src=ab66470b38d3e371
 hirsel.ai/fleet@1/laws/sim_directory_takeover_waits_w src=787f633c82e4b139 sig=9c1a62384e0056b9 run=db4e4334fc7b99e2 bug=283bd9d374806333 oracle=31350f24df1f4b24 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_credit_desk_gate src=44d8b5e9eba042ce sig=402ece2e2d00a7d7 run=5ffc56bae06a36d7 bug=d587ae9c61e675ce oracle=54981e9e14952a21 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_post_heal_reoffer src=115293d60621135e sig=2b39c0be386caced run=5ffc56bae06a36d7 bug=525ef248be4dfd26 oracle=109dc032d98252f3 rows=pending
-hirsel.ai/fleet@1/laws/sim_fleet_post_heal_reoffer_suppressed src=35db4d975d99c8bc sig=3dd4aa9f4e7675f4 run=5ffc56bae06a36d7 bug=022b413dcf39abb3 oracle=f98e18f10cfca163 rows=pending
+hirsel.ai/fleet@1/laws/sim_fleet_post_heal_reoffer_suppressed src=33f5a00fbd5b773b sig=494fecc616c8eef8 run=5ffc56bae06a36d7 bug=022b413dcf39abb3 oracle=f98e18f10cfca163 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts src=a1a7869aa12603cb sig=0786978be7f50337 run=c8f37220d8cae014 bug=094b7f5603c11ac8 oracle=554bbdac09ba3b78 rows=pending
 hirsel.ai/fleet@1/laws/sim_fleet_scale_50_hosts src=d40ac136f2cbe4e4 sig=0786978be7f50337 run=b8720e32dc0c26eb bug=00026f91da7ce7d2 oracle=08f576a2f697148b rows=pending
 hirsel.ai/fleet@1/laws/sim_lost_head_write_before_claim_settles_readonly src=fade0dbcb3dd2a9b sig=34af43c8286fc8ac run=b8720e32dc0c26eb bug=106b3735f4b720b2 oracle=cadfa3430e4244cb rows=pending
 hirsel.ai/fleet@1/laws/sim_sieve_stale_controller_and_scoped_barrier src=71d74eacc4ceb46e sig=3e2fd2231d0aefe8 run=b8720e32dc0c26eb bug=8d6d415facd53ec1 oracle=c4d3051b3b030e54 rows=pending
-hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=7d641198eb5dfa4d sig=8671f29bf582ad13 run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
+hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=06e3dea0f761657a sig=b623ef0df11c6f5f run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
 hirsel.ai/fleet@1/laws/sim_three_stale_open_races_with_message_hold src=9d475a824287e411 sig=cbf4c0dc0f38d039 run=b8720e32dc0c26eb bug=a4cdfb4659042089 oracle=0538449336f9c901 rows=pending
-hirsel.ai/fleet@1/laws/writer_open_quarantine src=4f95b1daf8fe48ea sig=6ed81da4621f0f93 run=3b49842eaf384dfb bug=802c9cbaaf242439 oracle=655d892b2ccfaa80 rows=pending
+hirsel.ai/fleet@1/laws/writer_open_quarantine src=ddf846dfbc2c8d90 sig=2730e7d43cceb907 run=3b49842eaf384dfb bug=802c9cbaaf242439 oracle=655d892b2ccfaa80 rows=pending

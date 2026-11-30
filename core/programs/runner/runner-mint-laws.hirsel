@@ -631,7 +631,7 @@ fn mn_disk(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
 // and the row is unchanged; reopened with an attempt mint, it runs once with that mint's G.
 fn trigger_no_grant_case(mut log: MintLog, parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     net: Net) -> bool waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let id = mn_pending(dir, clock, random, tasks)
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)

@@ -66,7 +66,7 @@ fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64)) waits {
 fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, tasks: Tasks) -> Result[
     (), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut name = string.with_capacity(32)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut options = store.writer_opening(Directory, 2147483648, store.default_settings())
     options.settings.resident_limit = Some(134217728)
@@ -221,7 +221,7 @@ fn recovery_law_reply(mut db: store.Db, entry: Bytes, raw: Bytes, key: Bytes) ->
 fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks) -> Result[(),
     ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
@@ -414,7 +414,7 @@ fn front_reply(mut db: store.Db, entry: Bytes, key: Bytes, name: String) -> Outc
 fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
     (), ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(front_place)
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
@@ -479,7 +479,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     list.push(mut declared_places, string.from("checkout"))
     let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
         "checkout", declared_places, host.mono_ns(time)))
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(front_place)
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())

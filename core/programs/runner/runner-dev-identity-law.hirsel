@@ -213,7 +213,7 @@ fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: S
 @test
 fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.resident_limit = Some(1048576u64)

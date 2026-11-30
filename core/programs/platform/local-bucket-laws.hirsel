@@ -110,7 +110,7 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         }
     }
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
-    let mut dir_name = string.with_capacity(32u64)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
         place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(

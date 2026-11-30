@@ -915,12 +915,16 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     region r_itf {
         let doc = result.unwrap(std.json.parse(r_itf, itf))
-        let Some(Str(seed_s)) = std.json.pointer(doc, "/#meta/seed/#bigint") else {
+        let seed_s_text = match std.json.pointer(doc, "/#meta/seed/#bigint") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(seed_s) = seed_s_text else {
             fail("scale_sim SM1 ITF missing /#meta/seed/#bigint")
         }
         let mut expected_seed: String = ""
         string.push_u64(mut expected_seed, cfg.seed)
-        if text.as_string(seed_s) != expected_seed {
+        if seed_s != expected_seed {
             fail("scale_sim SM1 ITF seed mismatch")
         }
     }

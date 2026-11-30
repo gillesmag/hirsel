@@ -37,13 +37,16 @@ fn time_matches(clock: toml.Time, parts: IndexedSpan[std.json.Json], at: u64) ->
 }
 
 fn scalar_matches[in a](actual: toml.Value, fields: IndexedSpan[std.json.Member] in a) -> bool {
-    let Some(Str(tag)) = std.json.find(fields, "type") else {
+    let kind_text = match std.json.find(fields, "type") {
+        Some(node) => std.json.as_text(node),
+        None => None,
+    }
+    let Some(kind) = kind_text else {
         return false
     }
     let Some(payload) = std.json.find(fields, "value") else {
         return false
     }
-    let kind = text.as_string(tag)
     match (view actual, view payload) {
         (Text(s), Str(t)) => kind == "string" && s == text.as_string(t),
         (Boolean(true), True) => kind == "bool",

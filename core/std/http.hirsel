@@ -1,6 +1,3 @@
-// HTTP-4: pure request framing over http1's parsed offsets. I/O belongs to
-// the connection. ADAPTED Go net/http/transfer.go and internal/chunked.go;
-// strict duplicate refusal and extension grammar follow docs/spec/http.md.
 pub type Framing: key = Empty | ContentLength(u64) | Chunked | CloseDelimited
 
 pub type BodyError: key {
@@ -211,8 +208,6 @@ fn has_body(status: u16) -> bool {
     status != 204 && status != 304
 }
 
-// Construct the whole head before the first send. A full head leaves the
-// connection free to send a bounded error, with no partial header to undo.
 fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms: u64,
     mut cache: http_writer.DateCache) -> Result[(), ResponseError] {
     if r.invalid {
@@ -537,7 +532,7 @@ pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprot
         },
     }
     if !http_origin.upgrade_origin_allowed(origin, req.input, req.head) {
-        return Ok(Reply(response(403, list.new(), true)?))
+        return empty_reply(403, true)
     }
     let mut spec = upgrade.spec(req, "websocket", reserve, take session)?
     let challenge = websocket.accept(part(req.input, key))
@@ -988,6 +983,11 @@ fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
 }
 
 pub type Outcome: send = Reply(Response) | Upgrade(upgrade.Spec) | Stream(stream.Spec)
+
+/// Builds a final handler reply with an empty body.
+pub fn empty_reply(status: u16, close: bool) -> Result[Outcome, HandlerError] {
+    Ok(Reply(response(status, b"", close)?))
+}
 
 type Handover: send = ToUpgrade(upgrade.Offer) | ToStream(stream.Offer)
 

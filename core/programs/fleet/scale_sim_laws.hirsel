@@ -118,11 +118,15 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     region doc {
         let json = result.unwrap(std.json.parse(doc, diagnostic))
         let encoded_seed = option.unwrap(std.json.pointer(json, "/seed"))
-        let Some(Str(input_tag)) = std.json.pointer(json, "/event/first_failing_input/tag") else {
+        let input_tag_text = match std.json.pointer(json, "/event/first_failing_input/tag") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(input_tag) = input_tag_text else {
             fail(take diagnostic)
         }
         let _ = option.unwrap(std.json.pointer(json, "/event/oldest_pending_obligation"))
-        if std.json.as_u64(encoded_seed) != Some(seed) || text.as_string(input_tag) != "Deadline" {
+        if std.json.as_u64(encoded_seed) != Some(seed) || input_tag != "Deadline" {
             fail(take diagnostic)
         }
     }

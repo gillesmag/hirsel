@@ -532,22 +532,34 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
     }
     region r_itf {
         let doc = result.unwrap(std.json.parse(r_itf, itf))
-        let Some(Str(seed_s)) = std.json.pointer(doc, "/#meta/seed/#bigint") else {
+        let seed_s_text = match std.json.pointer(doc, "/#meta/seed/#bigint") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(seed_s) = seed_s_text else {
             fail("SM1 ITF missing /#meta/seed/#bigint")
         }
-        if text.as_string(seed_s) != "3045" {
+        if seed_s != "3045" {
             fail("SM1 ITF wrong #bigint seed")
         }
-        let Some(Str(ep_s)) = std.json.pointer(doc, "/states/11/state/epoch/#bigint") else {
+        let ep_s_text = match std.json.pointer(doc, "/states/11/state/epoch/#bigint") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(ep_s) = ep_s_text else {
             fail("SM1 ITF missing final epoch #bigint")
         }
-        if text.as_string(ep_s) != "4" {
+        if ep_s != "4" {
             fail("SM1 ITF wrong final epoch")
         }
-        let Some(Str(inc_s)) = std.json.pointer(doc, "/states/11/state/incumbent/#bigint") else {
+        let inc_s_text = match std.json.pointer(doc, "/states/11/state/incumbent/#bigint") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(inc_s) = inc_s_text else {
             fail("SM1 ITF missing final incumbent #bigint")
         }
-        if text.as_string(inc_s) != "1" {
+        if inc_s != "1" {
             fail("SM1 ITF wrong final incumbent")
         }
     }
@@ -576,10 +588,14 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
             fail("SM1 NDJSON lost precision on >2^53 integer")
         }
         let itf_doc = result.unwrap(std.json.parse(r_hi, hi_itf))
-        let Some(Str(h_big)) = std.json.pointer(itf_doc, "/states/0/state/holder/hi/#bigint") else {
+        let h_big_text = match std.json.pointer(itf_doc, "/states/0/state/holder/hi/#bigint") {
+            Some(node) => std.json.as_text(node),
+            None => None,
+        }
+        let Some(h_big) = h_big_text else {
             fail("SM1 ITF u64::MAX #bigint missing")
         }
-        if text.as_string(h_big) != "18446744073709551615" {
+        if h_big != "18446744073709551615" {
             fail("SM1 ITF lost precision on u64::MAX")
         }
     }

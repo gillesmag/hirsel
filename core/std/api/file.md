@@ -103,9 +103,9 @@ descriptor stays open until the run ends (dir.md, Narrowing), so narrowing insid
 call would cost one descriptor per call.
 
 **Temporary files.** `host.mkstemp(d, mut name)` is `host.mkdtemp` for a file. It checks
-before issue that `name` has at least 32 bytes of spare capacity, failing with `Bounds`
+before issue that `name` has at least `host.TEMP_NAME_SPARE_BYTES` of spare capacity, failing with `Bounds`
 otherwise. It creates a new, empty regular file in `d` named `name`'s bytes followed by a
-fresh suffix of 1 to 32 ASCII letters and digits, as one exclusive create (`O_CREAT |
+fresh suffix of 1 to `host.TEMP_NAME_SPARE_BYTES` ASCII letters and digits, as one exclusive create (`O_CREAT |
 O_EXCL`, never an existing file). It appends only the suffix to `name` and returns the file
 open for writing, as the `CreateNew` mode does. The prefix rules are `mkdtemp`'s: a prefix
 with which the name is not one valid component gives `Denied`, and on an error nothing is

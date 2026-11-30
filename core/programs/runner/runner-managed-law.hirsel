@@ -82,7 +82,7 @@ fn start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConf
 @test
 fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
     (), ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)

@@ -333,10 +333,10 @@ fn tail_reply(req: http.Request, scratch: Region, mut out: http.Responder, state
     Result[http.Outcome, http.HandlerError] {
     if let Some(tail) = http.capture_tail(req, "rest") {
         if list.len(tail) == 2 && tail[0] == "a/b" && tail[1] == "end" {
-            return Ok(Reply(http.response(204, list.new(), false)?))
+            return http.empty_reply(204, false)
         }
     }
-    Ok(Reply(http.response(500, list.new(), true)?))
+    http.empty_reply(500, true)
 }
 
 fn route_wire(n: Net, c: Clock, addr: Addr, request: Bytes, status: u16, length: String,
@@ -722,15 +722,15 @@ fn step_work(req: http.Request, scratch: Region, mut out: http.Responder, state:
     for i in 0u64 .. 128 {
         sum += i
     }
-    Ok(Reply(http.response(if sum == 8128 {
+    let status: u16 = if sum == 8128 {
         204
     } else {
         500
-    }, list.new(), false)?))
+    }
+    http.empty_reply(status, false)
 }
 
-// HTTP-5/MEM-30. One route exhausts its step bound during computation. The
-// server releases that exchange and runs the same handler under another bound.
+// HTTP-5/MEM-30. A step refusal releases the exchange so another route can run the same handler.
 // expect: run http_handler_steps(network) = true
 fn http_handler_steps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[EchoState] = router.builder()
@@ -1987,7 +1987,7 @@ fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,
     let expected =
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"law\",\"version\":\"1\"}}}"
     if input != expected {
-        return Ok(Reply(http.response(400, list.new(), true)?))
+        return http.empty_reply(400, true)
     }
     let mut reply = http.response(200,
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}",

@@ -45,7 +45,7 @@ fn unrecovered_client(tasks: Tasks, address: Addr, clock: Clock, random: Random,
 @test
 fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     Result[(), ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let bump_entry = client.unrecovered_entry(code.describe(bump))
     let write_entry = client.transact_entry(code.describe(write))

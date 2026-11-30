@@ -424,7 +424,7 @@ fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
 fn test_l15(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
     l15_timers(tasks)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
     l15_disk(directory, clock, random, tasks, net, false)
     l15_disk(directory, clock, random, tasks, net, true)
@@ -829,7 +829,7 @@ fn l15_forward_retire(waiting: Receiver[HeadInput], head: Sender[HeadInput], who
 @test
 fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     net: Net) -> Result[(), ()] waits {
-    let mut location = string.with_capacity(32u64)
+    let mut location = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut location))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
@@ -964,7 +964,7 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
 fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Tasks, net: Net) ->
     Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 0u8, host.wall_ms(time))
     result.unwrap(std.dir.remove_all(d, name))
@@ -981,7 +981,7 @@ fn http_age_refusal_survives_longer_retention(d: Dir, random: Random, tasks: Tas
     Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut wall_hand = take wall
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let birth = host.wall_ms(time)
     delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 1u8, birth)
@@ -1107,7 +1107,7 @@ fn invisible_pump(take job: InvisiblePump) waits {
 fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
     (), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.streams_per_caller_max = Some(1u64)

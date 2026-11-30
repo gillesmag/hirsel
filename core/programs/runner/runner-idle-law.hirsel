@@ -139,7 +139,7 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
     at_idle_deadline: bool) -> () waits {
     let (virtual_time, hand) = provide.clock(0u64, 1000u64)
     let mut ticks = take hand
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let due = if at_idle_deadline {
         1000u64 + IDLE_MS

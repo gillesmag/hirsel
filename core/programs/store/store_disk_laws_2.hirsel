@@ -500,7 +500,7 @@ pub fn disk_law_schema_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let mut successes: u64 = 0
     for allowance in limits {
         let mut name = string.from("schema-cut-")
-        string.reserve(mut name, 32)
+        string.reserve(mut name, host.TEMP_NAME_SPARE_BYTES)
         let child = result.unwrap(host.mkdtemp(d, mut name))
         let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
         options.resident_limit = 1048576

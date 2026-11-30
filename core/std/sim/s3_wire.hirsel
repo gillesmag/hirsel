@@ -122,12 +122,8 @@ pub fn body_length(fields: Map[String, String]) -> Option[u64] {
 }
 
 pub fn hex(digest: Inline[u8, 32]) -> String {
-    let digits = string.as_bytes("0123456789abcdef")
     let mut out: Bytes = list.with_capacity(64)
-    for i in 0u64 .. 32 {
-        list.push(mut out, digits[int.widen(digest[i] >> 4)])
-        list.push(mut out, digits[int.widen(digest[i] & 15)])
-    }
+    hex.append_32_reserved(mut out, digest)
     result.unwrap(string.from_utf8(take out))
 }
 

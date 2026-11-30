@@ -19,14 +19,14 @@ fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.htt
     loop {
         let count = match http_fill_chunk(mut body, mut block) {
             Ok(n) => n,
-            Error(e) => return Ok(Reply(std.http.response(e.status, b"", true)?)),
+            Error(e) => return std.http.empty_reply(e.status, true),
         }
         if count == 0u64 {
             break
         }
         for byte in block {
             if byte != int.narrow((length / 256u64) % 251u64) {
-                return Ok(Reply(std.http.response(422u16, b"", true)?))
+                return std.http.empty_reply(422u16, true)
             }
             length += 1u64
         }

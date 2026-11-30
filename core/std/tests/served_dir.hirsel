@@ -126,7 +126,7 @@ fn every_op(d: Dir) -> u64 waits {
     }
     let _ = take listing
     // Mkdtemp (2) and Mkstemp (21) each create a new name.
-    let mut dir_name = string.with_capacity(33)
+    let mut dir_name = string.with_capacity(1 + host.TEMP_NAME_SPARE_BYTES)
     string.push(mut dir_name, "t")
     if !done(match host.mkdtemp(d, mut dir_name) {
         Ok(_) => Ok(()),
@@ -134,7 +134,7 @@ fn every_op(d: Dir) -> u64 waits {
     }) {
         return 21
     }
-    let mut file_name = string.with_capacity(33)
+    let mut file_name = string.with_capacity(1 + host.TEMP_NAME_SPARE_BYTES)
     string.push(mut file_name, "s")
     let temp = match host.mkstemp(d, mut file_name) {
         Ok(take t) => take t,

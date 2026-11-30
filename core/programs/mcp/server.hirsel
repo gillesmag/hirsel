@@ -201,10 +201,6 @@ fn response(status: u16, take text: String) -> Result[std.http.Outcome, std.http
     Ok(Reply(take reply))
 }
 
-fn empty(status: u16) -> Result[std.http.Outcome, std.http.HandlerError] {
-    Ok(Reply(std.http.response(status, list.new(), false)?))
-}
-
 fn failure(status: u16, id: rpc.Id, code: i64, message: String) -> Result[std.http.Outcome,
     std.http.HandlerError] {
     response(status, rpc.encode_fault(rpc.fault(rpc.id_value(id_json(id)), code, message)))
@@ -744,7 +740,7 @@ fn initialize[Ctx: send](registry: sessions.Registry, state: Server[Ctx], id: rp
         body)), false)?
     std.http.content_type(mut reply, ApplicationJson)?
     let Some(take session) = sessions.open(registry, version) else {
-        return empty(503)
+        return std.http.empty_reply(503, false)
     }
     std.http.header(mut reply, b"Mcp-Session-Id", string.into_bytes(take session))?
     Ok(Reply(take reply))
@@ -806,7 +802,7 @@ pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
     mut responder: std.http.Responder, site: Endpoint[App, Ctx]) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
     if !ok_headers(req, site.state) {
-        return empty(403)
+        return std.http.empty_reply(403, false)
     }
     let Ok(take token) = credential(req) else {
         return unauthorized()
@@ -819,14 +815,14 @@ pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
         return other_method(req, site.sessions)
     }
     if !request_media(req, b"content-type", "application/json") {
-        return empty(415)
+        return std.http.empty_reply(415, false)
     }
     if !media_accepted(req, "application/json") || !media_accepted(req, "text/event-stream") {
-        return empty(406)
+        return std.http.empty_reply(406, false)
     }
     let data = match std.http.read_body(mut responder) {
         Ok(take body) => take body,
-        Error(e) => return empty(e.status),
+        Error(e) => return std.http.empty_reply(e.status, false),
     }
     let Ok(take payload) = string.from_utf8(take data) else {
         return response(400, rpc.encode_fault(rpc.fault(None, -32700, "Invalid UTF-8")))
@@ -853,23 +849,23 @@ pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
                 Use
             }
             if let Error(status) = session_access(req, site.sessions, raw_id, action) {
-                return empty(status)
+                return std.http.empty_reply(status, false)
             }
             if method == "initialize" || method == "notifications/initialized" && call {
-                return empty(400)
+                return std.http.empty_reply(400, false)
             }
         } else {
             let Some(take id) = take maybe_id else {
-                return empty(400)
+                return std.http.empty_reply(400, false)
             }
             if method != "initialize" {
-                return empty(400)
+                return std.http.empty_reply(400, false)
             }
             return initialize(site.sessions, site.state, id, params)
         }
     }
     let Some(take id) = take maybe_id else {
-        return empty(202)
+        return std.http.empty_reply(202, false)
     }
     if legacy {
         if method == "server/discover" || method == "subscriptions/listen" {
@@ -892,10 +888,10 @@ fn other_method(req: std.http.Request, registry: sessions.Registry) -> Result[st
             Inspect
         }
         if let Error(status) = session_access(req, registry, id, action) {
-            return empty(status)
+            return std.http.empty_reply(status, false)
         }
         if deleting {
-            return empty(204)
+            return std.http.empty_reply(204, false)
         }
         allow = "POST, DELETE"
     }

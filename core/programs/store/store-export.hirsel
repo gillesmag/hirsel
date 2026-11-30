@@ -92,7 +92,7 @@ fn export_bytes(stamp: ExportStamp) -> Result[Bytes, Error] {
 }
 
 pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits {
-    let mut name = string.with_capacity(32)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let to = match job.into {
         Scratch(scratch) => scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdtemp(
             scratch, mut name))))?,

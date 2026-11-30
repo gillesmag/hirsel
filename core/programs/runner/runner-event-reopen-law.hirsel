@@ -34,9 +34,9 @@ fn archive_no_events(dir: Dir) -> Result[(), String] waits {
 
 @test
 fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
-    let mut source_name = string.with_capacity(32u64)
-    let mut copy_name = string.with_capacity(32u64)
-    let mut child_name = string.with_capacity(32u64)
+    let mut source_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let mut copy_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let mut child_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let source = result.unwrap(std.dir.create_temp(d, mut source_name))
     let copy_dir = result.unwrap(std.dir.create_temp(d, mut copy_name))
     let child_dir = result.unwrap(std.dir.create_temp(d, mut child_name))

@@ -135,7 +135,7 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
 
 fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender[Event],
     take rx: Receiver[Event]) -> Result[(), m1.support.Error] waits {
-    let mut name = string.with_capacity(32)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = io(std.dir.create_temp(parent, mut name), "Io@temp")?
     let temporary = match Temp(parent, name: take name) {
         Ok(take t) => t,

@@ -17,7 +17,7 @@ fn wake_clock(take seed: (ClockHand, Clock)) waits {
 fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Net,
     take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
     let (virtual_time, take hand) = provide.clock(0u64, 1000u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let _ = idle_triggers(dir, virtual_time, random, tasks, 123456u64, None)
     let (starts, pending): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -560,7 +560,7 @@ pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
 
 @test
 fn test_atomic_migration(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    let mut name = string.with_capacity(32)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
     let good = law_atomic_migration(directory, c, r, tasks)
     result.unwrap(std.dir.remove_all(parent, name))

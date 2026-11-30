@@ -430,7 +430,7 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
 fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
     let (clock, take wall) = provide.clock(0u64, WEBHOOK_TIME)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))

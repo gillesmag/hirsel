@@ -20,14 +20,22 @@ fn nd_state(line: String, epoch: u64, delta: i64) -> bool {
 
 fn itf_state(doc: json.Json, epoch_path: String, delta_path: String, epoch: u64, delta: i64) ->
     bool {
-    let Some(Str(e)) = json.pointer(doc, epoch_path) else {
+    let e_text = match json.pointer(doc, epoch_path) {
+        Some(node) => json.as_text(node),
+        None => None,
+    }
+    let Some(e) = e_text else {
         return false
     }
-    let Some(Str(d)) = json.pointer(doc, delta_path) else {
+    let d_text = match json.pointer(doc, delta_path) {
+        Some(node) => json.as_text(node),
+        None => None,
+    }
+    let Some(d) = d_text else {
         return false
     }
-    let a: Result[u64, ParseError] = int.parse(text.as_string(e))
-    let b: Result[i64, ParseError] = int.parse(text.as_string(d))
+    let a: Result[u64, ParseError] = int.parse(e)
+    let b: Result[i64, ParseError] = int.parse(d)
     result.unwrap(a) == epoch && result.unwrap(b) == delta
 }
 

@@ -26,7 +26,7 @@ fn declaration_law_drop(mut m: store.Migration) -> Result[(), store.Error] {
 @test
 fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    let mut scratch = string.with_capacity(32u64)
+    let mut scratch = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut scratch))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, directory, clock, random, options))

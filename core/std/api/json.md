@@ -6,8 +6,16 @@
 (`Json`, `Member`), its exact sizing pass (`size`), `parse` in one reservation, and the object
 key index (`ObjectIndex`: `index`, `get`, `shown`). Walking and positional access use core's
 `match`, `seq.len` and `indexed.get`. A key or a Str is read through `text.as_string`.
+`text.as_string` also borrows a number's spelling.
 
-`has_duplicates` checks the index for repeated decoded keys. `as_i64` and
+`size` checks the input once and computes the exact budget for `parse`. The
+parser reserves that many bytes once and writes every value at its final offset.
+For an input of n bytes, the document takes at most floor((13n - 1) / 2) bytes.
+Each nested array pair can add 13 bytes. Whitespace and escapes lower the ratio.
+A document larger than 2^32 - 1 bytes returns `Error(Build(Overflow))`.
+
+`has_duplicates` checks the index for repeated decoded keys. `as_text` borrows
+the decoded text from a string node without allocating. `as_i64` and
 `as_u64` read canonical decimal integer nodes in range. `as_f64` reads a
 numeric node as a finite binary64. `pointer` resolves an RFC 6901 JSON Pointer
 to a view of the selected node. The empty pointer selects the root. Invalid

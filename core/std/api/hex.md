@@ -14,5 +14,7 @@ or 255 for any other byte.
 
 `hex.append_from(mut out, n, read)` appends the encoding of `n` bytes read in
 index order by a scoped callback. It reserves all output space before calling
-`read`. `hex.push_u64(mut out, n)` writes exactly sixteen lower-case digits
+`read`. `hex.append_32_reserved(mut out, sum)` writes all 64 lower-case digits
+of a 32-byte digest into spare capacity. It raises Bounds before writing if
+fewer than 64 bytes are available. `hex.push_u64(mut out, n)` writes exactly sixteen lower-case digits
 with leading zeros.

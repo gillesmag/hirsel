@@ -45,7 +45,7 @@ fn host_operations(backend: Backend) {
                 .find(|s| s.modules == ["string"])
                 .unwrap();
             let mut text = std::fs::read_to_string(&module.file).unwrap();
-            text.push_str("\npub fn proof_temp_name() -> String { let b:Bytes = list.with_capacity(32); of_bytes(take b) }\n");
+            text.push_str("\npub fn proof_temp_name() -> String { let b:Bytes = list.with_capacity(host.TEMP_NAME_SPARE_BYTES); of_bytes(take b) }\n");
             module.file = dir.path().join("string.hirsel");
             std::fs::write(&module.file, text).unwrap();
         }

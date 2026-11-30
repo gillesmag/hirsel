@@ -159,7 +159,7 @@ fn run_writer(take job: Writer) waits {
 }
 
 fn reply(code: u16) -> Result[std.http.Outcome, std.http.HandlerError] {
-    Ok(Reply(std.http.response(code, b"", true)?))
+    std.http.empty_reply(code, true)
 }
 
 fn upload_route(req: std.http.Request, _scratch: Region, mut body: std.http.Responder,

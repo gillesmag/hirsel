@@ -108,7 +108,12 @@ fn read_buffered_post(req: http.Request, scratch: Region, mut body: http.Body, s
 
 fn skip_body(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[
     http.Outcome, http.HandlerError] {
-    Ok(Reply(http.response(204, b"", false)?))
+    http.empty_reply(204, false)
+}
+
+fn close_after_post(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
+    http.empty_reply(403, true)
 }
 
 // expect: run http_buffered_binary_post(tasks) = true
@@ -120,7 +125,7 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(read_buffered_post)))
     result.unwrap(router.add(mut routes, "POST", "/skip", router.raw(skip_body)))
-    result.unwrap(router.add(mut routes, "GET", "/", router.raw(skip_body)))
+    result.unwrap(router.add(mut routes, "GET", "/", router.raw(close_after_post)))
     let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), request_config(),
         take routes, ())
     let head = b"POST /echo HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 5\r\n\r\n"
@@ -140,14 +145,12 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     // The fully buffered body exceeds the drain budget but needs no socket reads.
     let pipeline =
-        b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 17\r\n\r\nabcdefghijklmnopqGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+        b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 17\r\n\r\nabcdefghijklmnopqGET / HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
     let replies = exchange(n, c, addr, pipeline, b"")
-    if http1.response(replies, mut reply) != Complete || reply.status != 204 {
-        return false
-    }
-    let second = list.slice(replies, reply.end, list.len(replies))
-    http1.response(second, mut reply) == Complete && reply.status == 204 && reply.end == list.len(
-        second)
+    // RFC 9112: 204 has no length. The empty 403 has length zero and closes,
+    // so a third request on that connection must not get a reply.
+    replies ==
+        b"HTTP/1.1 204 No Content\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\nHTTP/1.1 403 \r\nContent-Length: 0\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"
 }
 
 fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) ->
@@ -163,7 +166,7 @@ fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Respond
     } else {
         500
     }
-    Ok(Reply(http.response(status, b"", false)?))
+    http.empty_reply(status, false)
 }
 
 // expect: run http_peer_and_relay_fields(tasks) = true
@@ -494,17 +497,17 @@ fn http_file_reply_over_handler_budget(dir: Dir, tasks: Tasks) -> bool waits {
 fn inspect_request(req: http.Request, _scratch: Region, mut body: http.Responder, _state: ()) ->
     Result[http.Outcome, http.HandlerError] waits {
     if !http.origin_matches(req, "https://a") {
-        return Ok(Reply(http.response(403, b"", true)?))
+        return http.empty_reply(403, true)
     }
     let Ok(Some(token)) = http.bearer_token(req) else {
-        return Ok(Reply(http.response(401, b"", true)?))
+        return http.empty_reply(401, true)
     }
     if token != b"ab+/==" {
-        return Ok(Reply(http.response(401, b"", true)?))
+        return http.empty_reply(401, true)
     }
     let data = match http.read_body(mut body) {
         Ok(take data) => take data,
-        Error(e) => return Ok(Reply(http.response(e.status, b"", e.close)?)),
+        Error(e) => return http.empty_reply(e.status, e.close),
     }
     Ok(Reply(http.response(200, take data, false)?))
 }
@@ -593,11 +596,12 @@ fn budget_route(req: http.Request, _scratch: Region, mut _body: http.Responder, 
     for i in 0u64 .. 128 {
         sum += i
     }
-    Ok(Reply(http.response(if sum == 8128 {
+    let status: u16 = if sum == 8128 {
         204
     } else {
         500
-    }, b"", true)?))
+    }
+    http.empty_reply(status, true)
 }
 
 fn budget_routes() -> router.Builder[()] {
@@ -837,7 +841,7 @@ fn read_then_unwrap(req: http.Request, scratch: Region, mut b: http.Body, state:
     http.Outcome, http.HandlerError] waits {
     let mut incoming: Bytes = list.with_capacity(1)
     if http.read(mut b, mut incoming) != Ok(1u64) {
-        return Ok(Reply(http.response(400, list.new(), true)?))
+        return http.empty_reply(400, true)
     }
     match incoming[0] {
         b'x' => {
@@ -848,9 +852,9 @@ fn read_then_unwrap(req: http.Request, scratch: Region, mut b: http.Body, state:
             let _ = oversized_buffer()
         },
         b'r' => return Error(Allocation(Capacity(requested: 99, available: 13))),
-        _ => return Ok(Reply(http.response(400, list.new(), true)?)),
+        _ => return http.empty_reply(400, true),
     }
-    Ok(Reply(http.response(204, list.new(), true)?))
+    http.empty_reply(204, true)
 }
 
 fn explicit_failure() {

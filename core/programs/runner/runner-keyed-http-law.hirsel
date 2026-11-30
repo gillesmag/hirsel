@@ -374,7 +374,7 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
 @test
 fn keyed_http_claim_route_and_alias(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let (clock, take wall) = provide.clock(0u64, 100u64)
     keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place), 0u8)
@@ -392,7 +392,7 @@ fn keyed_http_claim_route_and_alias(d: Dir, random: Random, tasks: Tasks, net: N
 @test
 fn keyed_http_quota_refuses_with_503(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let (clock, take wall) = provide.clock(0u64, 100u64)
     keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_quota_place), 3u8)
@@ -480,7 +480,7 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
 fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks, net: Net) ->
     Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
@@ -578,7 +578,7 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
 fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
@@ -724,7 +724,7 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
 fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_join_place)
     // The Tiered plan's floor at a 2 GiB share (STORE-SPEC §1.1, L70).

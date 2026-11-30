@@ -158,7 +158,7 @@ gives `Denied` and creates nothing:
 ```hirsel
 fn scratch(d: Dir) -> Result[(Dir, String), IoError] waits {
   let mut name = string.new()
-  string.reserve(mut name, 34)
+  string.reserve(mut name, 2 + host.TEMP_NAME_SPARE_BYTES)
   string.push(mut name, "t-")
   let dir = host.mkdtemp(d, mut name)?
   Ok((dir, take name))

@@ -1,9 +1,9 @@
-// A private test-package helper provides an empty valid String with capacity 32.
+// A private test-package helper provides an empty String with one temp suffix of spare capacity.
 // The provider fills its name, and the returned Dir designates that exact child.
 pub fn main(d: Dir) -> Result[(), Exit] {
     let mut name = string.proof_temp_name()
     let child = result.unwrap(host.mkdtemp(d, mut name))
-    if string.byte_len(name) == 0u64 || string.byte_len(name) > 32u64 {
+    if string.byte_len(name) == 0u64 || string.byte_len(name) > host.TEMP_NAME_SPARE_BYTES {
         return Error(Exit(status: 1))
     }
     let mut file = result.unwrap(host.open(child, "inside", Write))

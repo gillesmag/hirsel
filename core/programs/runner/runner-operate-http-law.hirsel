@@ -244,7 +244,7 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
         take other_listener, tasks, c, operate_http_law_http())
     let mut over = operate_http_law_config(c, r, tasks, operate_http_law_http(),
         take other_listener_front)
-    let mut name = string.with_capacity(32u64)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     over.backing = disk_backing(dir)
     // Fund the relay on its own so refusal isolates the combined host reservation.
@@ -353,7 +353,7 @@ fn operate_http_law_managed(req: std.http.Request, _scratch: Region, mut _resp: 
         Refused(NotAllowed) => 403u16,
         _ => fail("the managed route returned an unexpected call outcome"),
     }
-    Ok(Reply(std.http.response(status, list.new(), false)?))
+    std.http.empty_reply(status, false)
 }
 
 fn operate_http_law_query_key() -> Bytes {

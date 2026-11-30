@@ -77,7 +77,7 @@ fn request_site(d: Dir, tasks: Tasks, clock: Clock, network: Net, request: Strin
 @test
 fn test_site_request_target_and_head(d: Dir, tasks: Tasks, clock: Clock, network: Net) -> Result[(),
     String] waits {
-    let mut temp = string.with_capacity(32u64)
+    let mut temp = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(std.dir.create_temp(d, mut temp))
     result.unwrap(std.file.write(dir, "app.js", string.as_bytes("test asset")))
     let get = request_site(dir, tasks, clock, network, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
@@ -117,7 +117,7 @@ fn test_site_request_target_and_head(d: Dir, tasks: Tasks, clock: Clock, network
 @test
 fn test_site_streams_large_asset(d: Dir, tasks: Tasks, clock: Clock, network: Net) -> Result[(),
     String] waits {
-    let mut temp = string.with_capacity(32u64)
+    let mut temp = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(std.dir.create_temp(d, mut temp))
     let size = 1048576u64
     let mut payload: Bytes = list.with_capacity(size)

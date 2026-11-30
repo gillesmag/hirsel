@@ -85,7 +85,7 @@ const A: u64 = 0u64
 fn start_local(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
     Capacity], idle_ms: u64, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     LocalRun waits {
-    let mut dir_name = string.with_capacity(32u64)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     start_local_in(dir, take dir_name, make, idle_ms, clock, random, tasks, net)
 }
@@ -441,7 +441,7 @@ fn test_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks:
 // child that cannot start (or it is answered with an untyped failure).
 pub fn law_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     bool waits {
-    let mut dir_name = string.with_capacity(32u64)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let run = start_local_sized(dir, take dir_name, quick_place, 60000u64, 1048576u64, clock,
         random, tasks, net)
@@ -895,7 +895,7 @@ fn long_key(i: u64) -> Bytes {
 
 pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     net: Net) -> Result[(), String] waits {
-    let mut dir_name = string.with_capacity(32u64)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let making: local.Factory[()] = local.factory(quick_place)
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
@@ -979,7 +979,7 @@ fn create_shard_session(d: local.Door, key: Bytes) -> u64 waits {
 // and replies with 41. The 42 can only come from concurrent place execution.
 fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let mut path = string.with_capacity(32u64)
+    let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let (events, reports): (Client[ProgressEvent], Inbox[ProgressEvent]) = result.unwrap(conn.new(
         4u64, bytes 128u64))
@@ -1043,7 +1043,7 @@ fn sized_shard_place(take s: local.Supplied) -> Result[runner.PlaceConfig[(), Hd
 // Thus the large one costs more than 64 MiB and at most 127 MiB.
 fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let mut path = string.with_capacity(32u64)
+    let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(2u64 *
         SHARD_SHARE), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),

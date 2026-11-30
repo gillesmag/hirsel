@@ -673,7 +673,7 @@ pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random) -> bo
 @test
 fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random) ->
     Result[(), u64] waits {
-    let mut label = string.with_capacity(32u64)
+    let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let mut sizes = store.default_settings()
     sizes.group_bytes = Some(65536u64)
@@ -894,7 +894,7 @@ fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) 
 // L33. The store has published new roots, then the frame handoff fails.
 // The head leaves without any Release for the outstanding caller.
 pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut label = string.with_capacity(32)
+    let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let disk = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
         2147483648u64, store.default_settings())))

@@ -3,7 +3,9 @@
 // HTTP-4(11): a field with framing authority or invalid wire syntax is a typed error.
 // expect: run http_response_fields() = true
 fn http_response_fields() -> bool {
-    if let Ok(_) = response(101, list.new(), false) {
+    if let Error(StatusInvalid) = empty_reply(101, false) {
+        ()
+    } else {
         return false
     }
     let mut r = result.unwrap(response(200, list.new(), false))
@@ -185,7 +187,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> Result[Option[String], QueryE
 
 fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[Outcome,
     HandlerError] {
-    Ok(Reply(response(204, b"", false)?))
+    empty_reply(204, false)
 }
 
 // HTTP B-4. Form-decode keys and values after splitting pairs.

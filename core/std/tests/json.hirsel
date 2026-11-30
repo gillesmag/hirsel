@@ -753,9 +753,9 @@ fn typed_json_tuple_schema() -> bool {
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let doc = result.unwrap(json.parse(r, source))
-        schema_description_at(doc, "/type", "array") && schema_description_at(doc,
-            "/prefixItems/0/type", "integer") && schema_description_at(doc, "/prefixItems/1/type",
-            "boolean") && schema_description_at(doc, "/prefixItems/1/description", "Switch") &&
+        pointer_text_matches(doc, "/type", "array") && pointer_text_matches(doc,
+            "/prefixItems/0/type", "integer") && pointer_text_matches(doc, "/prefixItems/1/type",
+            "boolean") && pointer_text_matches(doc, "/prefixItems/1/description", "Switch") &&
             schema_number_at(doc, "/minItems", 2) && schema_number_at(doc, "/maxItems", 2)
     }
 }
@@ -1236,6 +1236,29 @@ fn dom_numbers(doc: json.Json) -> bool {
     }
 }
 
+// A discriminator must treat wrong kinds and ambiguous decoded keys as absent.
+// An unescaped pointer path can read an escaped JSON key without allocating.
+fn pointer_text_matches(doc: json.Json, path: String, expected: String) -> bool {
+    let Some(value) = json.pointer(doc, path) else {
+        return false
+    }
+    let Some(tag) = json.as_text(value) else {
+        return false
+    }
+    tag == expected
+}
+
+fn copy_discriminator() -> String {
+    region r {
+        let doc = result.unwrap(json.parse(r, "{\"kind\":\"ready\"}"))
+        let selected = option.unwrap(json.pointer(doc, "/kind"))
+        let Some(tag) = json.as_text(selected) else {
+            fail("missing string discriminator")
+        }
+        string.from(tag)
+    }
+}
+
 // expect: run json_compact_helpers() = true
 fn json_compact_helpers() -> bool {
     region r {
@@ -1253,10 +1276,18 @@ fn json_compact_helpers() -> bool {
             Some(True) => true,
             _ => false,
         }
-        duplicates && unique && empty && dom_numbers(doc) && missing_pointer(doc, "/copy") &&
-            missing_pointer(doc, "/a~2b") && missing_pointer(doc, "copy") && missing_pointer(doc,
-            "/a~1b/~01/00") && missing_pointer(doc, "/a~1b/~01/-") && missing_pointer(doc,
-            "/a~1b/~01/5")
+        let tags = result.unwrap(json.parse(r,
+            "{\"\\u006bind\":\"ready\",\"number\":1,\"copy\":\"ready\",\"\\u0063opy\":\"ready\",\"a/b\":\"ready\"}"))
+        let borrowed = result.unwrap(bound bytes 0 {
+            pointer_text_matches(tags, "/kind", "ready") && !pointer_text_matches(tags, "/number",
+                "1") && !pointer_text_matches(tags, "/absent", "ready") && !pointer_text_matches(
+                tags, "/copy", "ready")
+        })
+        borrowed && pointer_text_matches(tags, "/a~1b", "ready") && copy_discriminator() ==
+            "ready" && duplicates && unique && empty && dom_numbers(doc) && missing_pointer(doc,
+            "/copy") && missing_pointer(doc, "/a~2b") && missing_pointer(doc, "copy") &&
+            missing_pointer(doc, "/a~1b/~01/00") && missing_pointer(doc, "/a~1b/~01/-") &&
+            missing_pointer(doc, "/a~1b/~01/5")
     }
 }
 
@@ -1362,13 +1393,6 @@ fn schema_text(format: json.Format[SchemaRecord]) -> String {
     result.unwrap(string.from_utf8(take out))
 }
 
-fn schema_description_at(doc: json.Json, path: String, description: String) -> bool {
-    match json.pointer(doc, path) {
-        Some(Str(content)) => text.as_string(content) == description,
-        _ => false,
-    }
-}
-
 type SchemaMember: codec {
     flag: bool
 }
@@ -1380,12 +1404,15 @@ type SchemaMembers: codec {
 
 // Evaluate the draft 2020-12 keywords used by the record membership cases.
 fn schema_admits_members(root: json.Json, schema: json.Json, value: json.Json) -> bool {
-    if let Some(Str(reference)) = json.pointer(schema, "/$ref") {
-        let name = text.as_string(reference)
+    let reference = match json.pointer(schema, "/$ref") {
+        Some(node) => json.as_text(node),
+        None => None,
+    }
+    if let Some(name) = reference {
         let target = option.unwrap(json.pointer(root, string.slice(name, 1, string.byte_len(name))))
         return schema_admits_members(root, target, value)
     }
-    if schema_description_at(schema, "/type", "boolean") {
+    if pointer_text_matches(schema, "/type", "boolean") {
         return match value {
             True => true,
             False => true,
@@ -1422,7 +1449,7 @@ fn schema_admits_members(root: json.Json, schema: json.Json, value: json.Json) -
             }
         }
     }
-    schema_description_at(schema, "/type", "object")
+    pointer_text_matches(schema, "/type", "object")
 }
 
 fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: bool) {
@@ -1466,8 +1493,8 @@ fn typed_json_schema_contract() -> bool {
     let schema = schema_text(format)
     region r {
         let doc = result.unwrap(json.parse(r, schema))
-        if !schema_description_at(doc, "/description", "Tool arguments") || !schema_description_at(
-            doc, "/properties/name/description", "A \"quoted\" name\n") || !schema_description_at(
+        if !pointer_text_matches(doc, "/description", "Tool arguments") || !pointer_text_matches(
+            doc, "/properties/name/description", "A \"quoted\" name\n") || !pointer_text_matches(
             doc, "/properties/choice/oneOf/2/properties/Multiple/prefixItems/1/description",
             "Switch") {
             return false
