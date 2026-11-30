@@ -143,6 +143,20 @@ fn generation_law_request(pool: Sender[WireAllocation[WireSession[TriggerContext
 @test
 fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     ()] waits {
+    generation_law_switch(d, c, r, tasks, false)
+}
+
+// A host lost between the head's durable answer and its publication ends the
+// head. The activated generation never answered, and the next open reads the
+// acknowledged activation.
+@test
+fn resident_head_ends_when_host_is_lost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    generation_law_switch(d, c, r, tasks, true)
+}
+
+fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: bool) -> Result[(),
+    ()] waits {
     let dir = triggers.law_directory(d)
     let options = triggers.law_options()
     let n_place = 1048576u64
@@ -241,6 +255,30 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let (take waiting, early) = generation_law_request(pool, take kept)
     if !none(early) {
         fail("dispatch left the current generation before the host published the new one")
+    }
+    if host_lost {
+        let _ = (take publish_to, take waiting, take releases, calls_from)
+        loop {
+            match next_life_event(events) {
+                Ok(HeadEnded(Error(_))) => break,
+                Ok(HeadEnded(Ok(_))) => fail("a head whose host was lost ended cleanly"),
+                Ok(_) => continue,
+                Error(_) => fail("a head whose host was lost did not report its end"),
+            }
+        }
+        let _ = task.cancel_join(take pooling)
+        result.unwrap(task.join(take server))
+        let mut found = result.unwrap(store.open(tasks, dir, c, r, options))
+        let tables = result.unwrap(open_place_schema(mut found, code.describe(trigger_law_schema)))
+        let durable = result.unwrap(activation_version(found))
+        let kept_record = option.unwrap(result.unwrap(release_record(found, durable)))
+        let last = result.unwrap(store.get(result.unwrap(store.reader(found, 0u64)), store.snapshot(
+            found), tables.effects, 7u64))
+        result.unwrap(store.close(take found))
+        if durable != activated || kept_record.binding != new_binding || last != Some(14u64) {
+            fail("the reopened Store disagrees with the acknowledged activation")
+        }
+        return Ok(())
     }
     result.unwrap(channel.send(publish_to, ()))
     if generation_law_returned(generation_law_call(head_to, birth, 5u64, clone(new_key), 15u64)) !=
