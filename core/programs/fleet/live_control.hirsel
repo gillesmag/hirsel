@@ -221,12 +221,12 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
     observe(mut c, mut db, i)
 }
 
-/// Place the genesis of `place` on a host and record it. A named host must be `Serving`
-/// (a draining, revoked or invited host is `TargetNotServing`), heard, and have a free
-/// slot. With no named host the eligible host with the most free slots takes it.
-/// Answers the host and the incarnation the assignment binds.
-pub fn deploy(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place: u64,
-    named: Option[u64]) -> Result[(u64, u64), MoveError] waits {
+/// The host a deploy goes to, with the incarnation the roster holds for it. A named
+/// host must be `Serving` (a draining, revoked or invited host is `TargetNotServing`),
+/// heard, and have a free slot. With no named host the eligible host with the most free
+/// slots takes it.
+pub fn deploy_target(c: Control, hub: host_links.HostLinks, named: Option[u64]) -> Result[(u64,
+    u64), MoveError] {
     let mut node: u64 = 0
     if let Some(wanted) = named {
         let Some(m) = host_links.member(hub, wanted) else {
@@ -254,7 +254,6 @@ pub fn deploy(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place
     let Some(host) = host_links.member(hub, node) else {
         return Error(TargetNotServing)
     }
-    assign(mut c, mut db, place, node, host.incarnation)?
     Ok((node, host.incarnation))
 }
 
@@ -427,8 +426,7 @@ fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer 
         }
     }
     Transfer(attempt: permit.attempt, target: permit.target_node,
-        target_incarnation: permit.target_incarnation, generation: permit.generation,
-        witness)
+        target_incarnation: permit.target_incarnation, generation: permit.generation, witness)
 }
 
 /// Drain evidence for `node` (FLT-4), or None when the roster has no such member.
@@ -465,7 +463,8 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
     let accepted = m.status == Draining
     Some(DrainStatus(node, incarnation: m.incarnation, controller: host_links.local_node(hub),
         controller_incarnation: host_links.local_incarnation(hub), accepted, completed: accepted &&
-        held == 0 && incoming == 0, held, incoming_permits: incoming, places: take places, as_of_ns: host_links.boot_now(hub)))
+        held == 0 && incoming == 0, held, incoming_permits: incoming, places: take places,
+        as_of_ns: host_links.boot_now(hub)))
 }
 
 /// What an accepted drain returns: the node whose admission closed and the controller
@@ -478,20 +477,26 @@ pub type DrainReceipt: codec + key + send {
 
 /// One operator request to the controller (FLT-4 "Operator requests").
 pub type OperatorAsk: codec + send = FleetStatus | DrainNode(u64) | DrainRecord(DrainReceipt)
-    | Deploy(u64, Option[u64])
+    | Deploy(u64, Option[u64], String) | DeployRecord(u64) | InviteNode(u64,
+    fleet_kernel.roster.Pin, fleet_kernel.roster.Listen)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send = FleetRecord(List[DrainStatus]) | DrainAccepted(DrainReceipt,
     DrainStatus) | DrainRecorded(DrainStatus) | StaleController(u64, u64) | UnknownNode(u64)
     | NotDrainable(u64) | NotController | Deployed(u64, u64) | DeployRefused(MoveError)
+    | DeployRecorded(Order, Option[Outcome]) | NoDeploy(u64) | Invited(fleet_kernel.roster.Member,
+    Bytes) | NotInvitable(u64)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
-/// only the receipt this controller incarnation issued. `Deploy` records the
-/// assignment of a Place before it answers the host that took it.
-pub fn operator(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
-    fleet_kernel.roster.Roster], ask: OperatorAsk) -> OperatorAnswer waits {
+/// only the receipt this controller incarnation issued. `Deploy` commits the Place's
+/// row and its signed order before it answers the host that was chosen, and
+/// `DeployRecord` reads the order and the host's answer to it. `InviteNode` commits the
+/// roster's invitation and answers the join seed: the controller's own row and the
+/// Fleet's assignment public key. The same invitation again answers the same seed.
+pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
+    cell: store.Cell[fleet_kernel.roster.Roster], ask: OperatorAsk) -> OperatorAnswer waits {
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
@@ -525,9 +530,31 @@ pub fn operator(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks,
                 None => UnknownNode(receipt.node),
             }
         },
-        Deploy(place, named) => match deploy(mut c, mut db, hub, place, named) {
+        Deploy(place, named, group) => match deploy(mut c, mut d, mut db, hub, place, named,
+            group) {
             Ok((node, bound_to)) => Deployed(node, bound_to),
             Error(e) => DeployRefused(e),
+        },
+        DeployRecord(place) => match delivery(d, place) {
+            Some(take row) => DeployRecorded(clone(row.order), clone(row.outcome)),
+            None => NoDeploy(place),
+        },
+        InviteNode(node, pin, listen) => {
+            let Some(own) = host_links.member(hub, me) else {
+                return NotController
+            }
+            if let Some(known) = host_links.member(hub, node) {
+                if known.pin == pin && known.listen == listen && known.status != Revoked {
+                    return Invited(own, fleet_key(d))
+                }
+                return NotInvitable(node)
+            }
+            match host_links.configure(mut hub, mut db, cell, Invite(node, pin, listen,
+                compute_egress_bps: None, compute_ingress_bps: None)) {
+                Ok(_) => Invited(own, fleet_key(d)),
+                Error(NotPinned) => NotController,
+                Error(_) => NotInvitable(node),
+            }
         },
     }
 }

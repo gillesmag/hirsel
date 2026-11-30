@@ -2,9 +2,10 @@
 // that asks it (docs/spec/fleet.md FLT-4 "The controller process").
 //
 // `main` is `hirsel fleet control`. Its working directory is the controller's state
-// directory: `store` holds the durable roster, the control table and the controller
-// incarnation, `identity` holds `key.der` and `cert.der`, and `fleet.sock` is the operator
-// socket. Each start commits the next controller incarnation before it opens a link, so a
+// directory: `store` holds the durable roster, the control table, the delivery table and
+// the controller incarnation, `identity` holds the link identity `key.der` and `cert.der`
+// and the Fleet's assignment key `assign.der` and `assign.pub`, and `fleet.sock` is the
+// operator socket. Each start commits the next controller incarnation before it opens a link, so a
 // receipt an earlier process issued never names the process that answers now.
 //
 // `ask` is `hirsel fleet status` and `hirsel fleet drain`. Every exchange is one
@@ -112,6 +113,21 @@ fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
     Some(Identity(chain: take chain, key: take key, alg: P256))
 }
 
+// The Fleet's assignment key: `assign.der` is the PKCS#8 Ed25519 private key and
+// `assign.pub` its 32 raw public bytes, the value hosts pin at enrollment.
+fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
+    let Ok(take raw) = std.file.read(d, "assign.der") else {
+        return None
+    }
+    let Ok(take public) = std.file.read(d, "assign.pub") else {
+        return None
+    }
+    let Ok(take key) = secret.seal(take raw, "sign(ed25519)") else {
+        return None
+    }
+    live.signer(take key, take public, r)
+}
+
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args,
     err: Stderr) -> Result[(), Exit] waits {
     let (Some(node_text), Some(listen_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
@@ -131,6 +147,10 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "STATE/identity/cert.der has no usable public key",
             66u8))
     }
+    let Some(take signer) = read_signer(keys, r) else {
+        return Error(refuse(err, "control",
+            "STATE/identity needs assign.der (PKCS#8 Ed25519) and its public key assign.pub", 66u8))
+    }
     let Ok(take opened) = store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) else {
         return Error(refuse(err, "control", "cannot open STATE/store", 74u8))
@@ -141,9 +161,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     }
     let mut decl = take first
     let words: std.codec.Codec[u64] = std.codec.of()
-    let (Ok(take cell), Ok(take table), Ok(take epoch)) = (host_links.declare(mut decl),
-        live.control_declare(mut decl), store.declare_cell(mut decl, "fleet.controller_incarnation",
-        take words)) else {
+    let (Ok(take cell), Ok(take table), Ok(take sent), Ok(take epoch)) = (host_links.declare(
+        mut decl), live.control_declare(mut decl), live.delivery_declare(mut decl),
+        store.declare_cell(mut decl, "fleet.controller_incarnation", take words)) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }
     if let Error(_) = store.seal(mut db, take decl) {
@@ -185,6 +205,10 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the control table", 74u8))
     }
     let mut control = take opened_control
+    let Ok(take opened_deliveries) = live.delivery_open(db, take sent, take signer) else {
+        return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
+    }
+    let mut deliveries = take opened_deliveries
     let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536)) else {
         return Error(refuse(err, "control", "cannot bind --listen", 75u8))
     }
@@ -211,6 +235,10 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
                         from_node, inc, data) {
                         return Error(refuse(err, "control", "the control table failed", 74u8))
                     }
+                    if let Error(Storage) = live.delivery_message(mut deliveries, mut control,
+                        mut db, from_node, inc, data) {
+                        return Error(refuse(err, "control", "the delivery table failed", 74u8))
+                    }
                 },
                 PlaceMessage(..) => (),
                 Refused(_) => (),
@@ -219,10 +247,14 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         if let Error(Storage) = live.control_pump(mut control, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the control table failed", 74u8))
         }
+        if let Error(Storage) = live.delivery_pump(mut deliveries, mut db, mut hub, c) {
+            return Error(refuse(err, "control", "the delivery table failed", 74u8))
+        }
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
-            reply(mut w, live.operator(mut control, mut db, mut hub, cell, asked), c)
+            reply(mut w, live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
+                c)
         }
     }
 }

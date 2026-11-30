@@ -18,10 +18,11 @@ const RESEND_NS: u64 = 2000000
 const REPORT_NS: u64 = 100000000
 
 pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServing | TargetUnhealthy
-    | TargetFull | Busy | NoHead | MoveSetting(String)
+    | TargetFull | Busy | NoHead | MoveSetting(String) | GroupName
 
 pub type Wire: codec + key + send = MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
-    | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64)
+    | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64) | Assign(u64, Order,
+    Bytes) | Assigned(u64, u64, Outcome)
 
 /// Where one Place's Store lives and how a host opens it.
 pub type PlaceBucket {
@@ -131,8 +132,8 @@ fn open_place(w: Worker, i: u64, clock: Clock, random: Random, create: bool, tak
         w.buckets[i].sizes)
     opening.settings.create = Some(create)
     opening.claim_auth = take auth
-    Ok(store.open_authority(w.tasks, take authority, clock, random,
-        opening) ?=> |store.Refusal(error: take problem, ..)| take problem)
+    Ok(store.open_authority(w.tasks, take authority, clock, random, opening) ?=> |store.Refusal(
+        error: take problem, ..)| take problem)
 }
 
 fn place_schema(mut db: store.Db) -> Result[lease_directory.DirectoryHandles[u64],
@@ -284,8 +285,8 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
         let Some(i) = slot(place) else {
             return Ok(())
         }
-        if from != w.controller || incarnation != host_links.local_incarnation(hub) ||
-            auth.class != Permit {
+        if from != w.controller || incarnation != host_links.local_incarnation(hub) || auth.class !=
+            Permit {
             return Ok(())
         }
         claim_place(mut w, mut hub, clock, random, i, auth)?

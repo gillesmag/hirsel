@@ -256,18 +256,46 @@ window:
   is refused with the answering controller's identity, and the operator must issue the
   drain again. A drain of a node that has stopped answering is accepted and completes
   when a destination has won the head of each Place it held. A fourth request, a deploy,
-  places the genesis of a Place: it names the Place and optionally a host. A named host
+  places the genesis of a Place: it names the Place, the group the host runs for it (1 to
+  128 bytes, else `GroupName`) and optionally a host. A named host
   that is not `Serving` (draining, revoked or only invited) is refused `TargetNotServing`,
   one the controller does not hear `TargetUnhealthy`, one with no free slot `TargetFull`,
   and nothing is recorded. With no named host the eligible host with the most free slots
   takes it. The answer is the host and the host incarnation the assignment binds,
   after the row is durable. The controller learns the head pair from its first head read
   once that host has created the Place's Store. Law `fleet_deploy_skips_draining_host`.
+- **Deploy delivery.** A deploy reaches its host as a signed order on the Fleet link the
+  host dialed. The order is `(group, node, incarnation, generation)`, and its signature is
+  the Fleet key's Ed25519 signature over the assignment bytes of RUNNER-SPEC §14.12.2,
+  which the host verifies under the key it pinned at enrollment. The link and anything
+  that relays the order are therefore untrusted. The controller signs once, at the deploy,
+  and commits the order and signature in the `fleet.deliveries` table in the same
+  transaction as the Place's row. It then sends the same bytes to the host every 50 ms
+  until the host answers `Taken` or a refusal in its own words, and a restarted controller
+  resends from the stored row. The controller hears an answer only from the ordered host,
+  on a link at the ordered incarnation, for the ordered generation, and commits it. A
+  refusal of a Place whose Store was never found also deletes the Place's row in that
+  transaction, so the host's slot is free and the Place can be deployed again. Each deploy
+  of a Place takes the generation after its last order. When the ordered host joins under
+  a later incarnation before it answers, the controller signs the order again for that
+  incarnation at the next generation and commits it before sending. A fifth request reads
+  a Place's order and its answer; with no answer the order is still pending. Law
+  `fleet_deploy_delivers_signed_order`.
+- **Invitations.** A sixth request invites a host: a node number, the SPKI pin of the
+  host's link identity and its listen address. The controller commits the roster's
+  invitation and answers the join seed: its own roster row and the Fleet's assignment
+  public key. The same invitation again answers the same seed. A node number that is
+  taken under another pin or address is refused and nothing changes. A host whose pin the
+  roster does not hold fails the link handshake and gains no row. Law
+  `fleet_invite_admits_only_the_invited_pin`.
 - **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
-  `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table and the
-  controller incarnation. `DIR/identity` holds `key.der` (PKCS#8 P-256) and `cert.der`,
-  which the operator supplies. `DIR/fleet.sock` is the operator socket, open to the
+  `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table, the delivery
+  table and the controller incarnation. `DIR/identity` holds the link identity `key.der`
+  (PKCS#8 P-256) and `cert.der`, and the Fleet's assignment key `assign.der` (PKCS#8
+  Ed25519) with its 32-byte public key `assign.pub`, all of which the operator supplies.
+  Only the controller holds the assignment key, and it refuses to start unless the pair
+  signs and verifies. `DIR/fleet.sock` is the operator socket, open to the
   owner's UID. Each start commits the next controller incarnation before it opens a link,
   so a receipt from an earlier process is stale. A first start enrolls node N under the
   identity's pin and `--listen`. A later start with another key refuses. The process

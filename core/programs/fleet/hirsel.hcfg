@@ -12,6 +12,7 @@ pkg_v1.Package(
         ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
+        ("live_assign.hirsel", "live"),
         ("live_head.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
         ("placement_sim.hirsel", "placement_sim"),
@@ -278,6 +279,32 @@ pkg_v1.Package(
                 ])),
             )),
             ("hirsel.ai/fleet@1/laws/fleet_deploy_skips_draining_host", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_deploy_delivers_signed_order", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_invite_admits_only_the_invited_pin", TestRun(
                 root_limit: Some(268435456),
                 grant_change: Some(ReplaceNonDir([
                     Clock,

@@ -1,0 +1,298 @@
+// Signed delivery of a Place's assignment to its host (docs/spec/fleet.md FLT-4
+// "Deploy delivery"). The controller signs the order once, commits it with the Place
+// row, and repeats the same datagram on the host's Fleet link until the host answers.
+// The host verifies the signature under the Fleet key it pinned at enrollment
+// (RUNNER-SPEC §14.12.2), so the link and whatever relays the order are untrusted.
+/// Longest group name a deploy names, in bytes. An order must fit one link datagram.
+pub const GROUP_BYTES: u64 = 128
+
+const ASSIGN_RESEND_NS: u64 = 50000000
+
+const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"
+
+const SIGNER_PROBE: String = "hirsel fleet assignment key"
+
+/// What the host is asked to run: `group` on `node` at its `incarnation`, at this
+/// `generation` of the group. These are the fields the signature covers.
+pub type Order: codec + key + send {
+    group: String,
+    node: u64,
+    incarnation: u64,
+    generation: u64
+}
+
+/// The host's answer to an order. `Refusal` carries the host's own words.
+pub type Outcome: codec + key + send = Taken | Refusal(String)
+
+/// The durable delivery row of one Place.
+pub type Delivery: codec + key + send {
+    order: Order,
+    signature: Bytes,
+    outcome: Option[Outcome]
+}
+
+/// The Fleet's Ed25519 assignment key. Only the controller holds one.
+pub type Signer {
+    key: Secret,
+    public: Bytes,
+    random: Random
+}
+
+pub type Deliveries {
+    signer: Signer,
+    table: store.Table[u64, Delivery],
+    rows: List[Option[Delivery]],
+    sent_at: List[u64]
+}
+
+fn push_u64_le(mut b: Bytes, v: u64) {
+    for i in 0u64 .. 8u64 {
+        list.push(mut b, int.narrow((v >> (8u64 * i)) & 255u64))
+    }
+}
+
+/// The bytes the Fleet key signs for an order, exactly as the host rebuilds them
+/// (RUNNER-SPEC §14.12.2).
+pub fn order_message(o: Order) -> Bytes {
+    let name = string.as_bytes(o.group)
+    let mut b: Bytes = list.with_capacity(64u64 + list.len(name))
+    list.append(mut b, string.as_bytes(ASSIGNMENT_CONTEXT))
+    list.push(mut b, 0u8)
+    push_u64_le(mut b, o.node)
+    push_u64_le(mut b, o.incarnation)
+    push_u64_le(mut b, o.generation)
+    push_u64_le(mut b, list.len(name))
+    list.append(mut b, name)
+    b
+}
+
+fn sign_bytes(s: Signer, message: Bytes) -> Option[Bytes] {
+    let mut out: Bytes = list.with_capacity(64)
+    match secret.sign(s.key, Ed25519, s.random, message, mut out) {
+        Ok(64u64) => Some(take out),
+        _ => None,
+    }
+}
+
+/// A signer for the PKCS#8 Ed25519 `key` whose public key is `public`. None when the
+/// pair does not sign and verify, so a controller never starts with a key no host pinned.
+pub fn signer(take key: Secret, take public: Bytes, random: Random) -> Option[Signer] {
+    let s = Signer(key: take key, public: take public, random)
+    let probe = string.as_bytes(SIGNER_PROBE)
+    let sig = sign_bytes(s, probe)?
+    if list.len(s.public) != 32 || !ed25519.verify(s.public, probe, sig) {
+        return None
+    }
+    Some(take s)
+}
+
+/// The Fleet's assignment public key, as hosts pin it.
+pub fn fleet_key(d: Deliveries) -> Bytes {
+    clone(d.signer.public)
+}
+
+pub fn delivery_declare(mut d: store.Declare) -> Result[store.Table[u64, Delivery], store.Error] {
+    let co: std.codec.Codec[Delivery] = std.codec.of()
+    let decl = store.declare_table(mut d, "fleet.deliveries", std.codec.key_u64(), take co)?
+    store.finish(mut d, take decl)
+}
+
+/// Load the committed delivery rows. A restarted controller resends the unanswered
+/// ones with the signatures it stored.
+pub fn delivery_open(db: store.Db, take table: store.Table[u64, Delivery], take signs: Signer) ->
+    Result[Deliveries, MoveError] waits {
+    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut rows: List[Option[Delivery]] = list.new()
+    let mut sent_at: List[u64] = list.new()
+    for i in 0u64 .. PLACES {
+        let row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
+        list.push(mut rows, take row)
+        list.push(mut sent_at, 0)
+    }
+    Ok(Deliveries(signer: take signs, table: take table, rows: take rows, sent_at: take sent_at))
+}
+
+/// The delivery of `place`, if it was ever deployed.
+pub fn delivery(d: Deliveries, place: u64) -> Option[Delivery] {
+    let i = slot(place)?
+    clone(d.rows[i])
+}
+
+fn save_delivery(mut d: Deliveries, mut db: store.Db, i: u64, take row: Delivery) -> Result[(),
+    MoveError] waits {
+    let ran = store.run(mut db, None, (store.copy_env(d.table), i + 1, store.copy_env(row)), fn(
+        mut tx, input) -> Result[(), store.Error] {
+        store.put(mut tx, input.0, input.1, clone(input.2))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    d.rows[i] = Some(take row)
+    Ok(())
+}
+
+/// Deploy `group` as `place`: choose the host as `deploy_target` does, sign the order
+/// for the incarnation the roster holds, and commit the Place's row and the delivery
+/// row in one transaction. Both are durable before the first datagram. The Place's row
+/// binds to its Store at the first read of the head, as `assign` leaves it.
+/// Answers the host and the incarnation the order binds.
+pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
+    place: u64, named: Option[u64], group: String) -> Result[(u64, u64), MoveError] waits {
+    let Some(i) = slot(place) else {
+        return Error(UnknownPlace)
+    }
+    let name_bytes = list.len(string.as_bytes(group))
+    if name_bytes == 0 || name_bytes > GROUP_BYTES {
+        return Error(GroupName)
+    }
+    if let Some(_) = c.rows[i] {
+        return Error(Busy)
+    }
+    let (node, incarnation) = deploy_target(c, hub, named)?
+    let generation = match d.rows[i] {
+        Some(earlier) => earlier.order.generation + 1,
+        None => 1u64,
+    }
+    let order = Order(group: clone(group), node, incarnation, generation)
+    let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
+        return Error(Storage)
+    }
+    let unread = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch: 0,
+        holder: fleet_kernel.move_kernel.id16_zero()), origin: None)
+    let row = PlaceRow(kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation,
+        unread), head_store: None)
+    let sent = Delivery(order: take order, signature: take signature, outcome: None)
+    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(row),
+        store.copy_env(d.table), store.copy_env(sent)), fn(mut tx, input) -> Result[(),
+        store.Error] {
+        store.put(mut tx, input.0, input.1, clone(input.2))?
+        store.put(mut tx, input.3, input.1, clone(input.4))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    c.rows[i] = Some(take row)
+    d.rows[i] = Some(take sent)
+    d.sent_at[i] = 0
+    observe(mut c, mut db, i)?
+    Ok((node, incarnation))
+}
+
+/// Repeat the order of every unanswered delivery to its host. When the host has since
+/// joined under a later incarnation, no order signed for the earlier one can be
+/// accepted, so the order is signed again for the roster's incarnation at the next
+/// generation and committed before it is sent.
+pub fn delivery_pump(mut d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
+    clock: Clock) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    for i in 0u64 .. PLACES {
+        let current: Option[Delivery] = clone(d.rows[i])
+        let Some(take stored) = take current else {
+            continue
+        }
+        let mut row = take stored
+        if row.outcome != None {
+            continue
+        }
+        let Some(m) = host_links.member(hub, row.order.node) else {
+            continue
+        }
+        if m.status != Serving && m.status != Draining {
+            continue
+        }
+        if m.incarnation > row.order.incarnation {
+            let order = Order(group: clone(row.order.group), node: m.node,
+                incarnation: m.incarnation, generation: row.order.generation + 1)
+            let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
+                return Error(Storage)
+            }
+            row = Delivery(order: take order, signature: take signature, outcome: None)
+            save_delivery(mut d, mut db, i, clone(row))?
+            d.sent_at[i] = 0
+        }
+        if m.incarnation != row.order.incarnation || now - d.sent_at[i] < ASSIGN_RESEND_NS {
+            continue
+        }
+        d.sent_at[i] = now
+        send(mut hub, m.node, 0, Assign(i + 1, clone(row.order), clone(row.signature)))
+    }
+    Ok(())
+}
+
+// A Place row nothing has touched since its deploy: still on the ordered host, bound to
+// no Store, with no permit.
+fn untouched(row: PlaceRow, order: Order) -> bool {
+    row.head_store == None && row.kernel.incumbent_node == order.node && list.len(
+        row.kernel.open_permits) == 0
+}
+
+/// Record the host's answer to its order. `from` and `incarnation` are link-pinned, and
+/// only the ordered host at the ordered incarnation and generation is heard. A refusal
+/// also removes the Place's row in the same transaction when no Store was ever found for
+/// it, so the host's slot is free and the Place can be deployed again.
+pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, from: u64,
+    incarnation: u64, data: Bytes) -> Result[(), MoveError] waits {
+    let Some(take msg) = decode(data) else {
+        return Ok(())
+    }
+    let Assigned(place, generation, take outcome) = take msg else {
+        return Ok(())
+    }
+    let Some(i) = slot(place) else {
+        return Ok(())
+    }
+    let current: Option[Delivery] = clone(d.rows[i])
+    let Some(take row) = take current else {
+        return Ok(())
+    }
+    if row.outcome != None || from != row.order.node || incarnation != row.order.incarnation ||
+        generation != row.order.generation {
+        return Ok(())
+    }
+    let refused = match outcome {
+        Refusal(_) => true,
+        Taken => false,
+    }
+    let frees = match c.rows[i] {
+        Some(held) => refused && untouched(held, row.order),
+        None => false,
+    }
+    let answered = Delivery(order: clone(row.order), signature: clone(row.signature), outcome: Some(
+        take outcome))
+    if !frees {
+        return save_delivery(mut d, mut db, i, take answered)
+    }
+    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(d.table),
+        store.copy_env(answered)), fn(mut tx, input) -> Result[(), store.Error] {
+        let _ = store.delete(mut tx, input.0, input.1)?
+        store.put(mut tx, input.2, input.1, clone(input.3))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    c.rows[i] = None
+    d.rows[i] = Some(take answered)
+    Ok(())
+}
+
+/// Host side: the order in a datagram from the controller, with its Place and signature.
+/// The host's link endpoint hands it to the platform host and makes no decision itself.
+pub fn assign_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Order, Bytes)] {
+    if from != controller {
+        return None
+    }
+    match decode(data)? {
+        Assign(place, take order, take signature) => Some((place, take order, take signature)),
+        _ => None,
+    }
+}
+
+/// Host side: send the platform host's answer to an order back to the controller.
+pub fn assign_answer(mut hub: host_links.HostLinks, controller: u64, place: u64, generation: u64,
+    take outcome: Outcome) {
+    send(mut hub, controller, 0, Assigned(place, generation, take outcome))
+}
