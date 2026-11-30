@@ -1,4 +1,4 @@
-use super::{AdmissionError, Limit, ObjectKey, ObjectKind, PreparedBodies};
+use super::{AdmissionError, Limit, ObjectKey, ObjectKind, PreparedObjects};
 use crate::code_store::{CodeStore, Object};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
@@ -110,7 +110,7 @@ impl AdmissionStore {
         &self,
         root: ContentHash,
         mut objects: Listing,
-        prepared: Option<PreparedBodies>,
+        prepared: Option<PreparedObjects>,
         max_outstanding: usize,
         budget: &Debit<'_>,
     ) -> Result<Reservation<'_>, AdmissionError> {
@@ -129,10 +129,9 @@ impl AdmissionStore {
             match self.store.open(key.kind, key.hash) {
                 Ok(_) => row.present = true,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    row.installed = key.kind == ObjectKind::Body
-                        && prepared
-                            .as_ref()
-                            .is_some_and(|library| library.contains(key.hash));
+                    row.installed = prepared
+                        .as_ref()
+                        .is_some_and(|library| library.contains(key.kind, key.hash));
                 }
                 Err(error) => return Err(AdmissionError::Io(error)),
             }
@@ -209,7 +208,7 @@ pub(super) struct Reservation<'a> {
     owner: &'a AdmissionStore,
     recipe: ObjectKey,
     pub(super) objects: Listing,
-    pub(super) prepared: Option<PreparedBodies>,
+    pub(super) prepared: Option<PreparedObjects>,
     staging: Option<TempDir>,
     bytes: u64,
 }

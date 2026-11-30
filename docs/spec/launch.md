@@ -391,7 +391,7 @@ version and these parts:
 - the **toolchain packages**: each package of the closure the installed toolchain supplied
   (above), as its name and version, in strictly ascending order; the recipe link sets the
   `place` bit from this part alone;
-- the prepared library directory, a count followed by its strictly ascending 32-byte install record digests. Each record commits to a compiler, checked image, target and the canonical bodies verified for that target. Admission resolves the directory against the host installation before requesting objects. A registered body absent from the host code store is omitted from Need.
+- the prepared library directory, a count followed by its strictly ascending 32-byte install record digests. Each record commits to a compiler, checked image, target and the canonical bodies and closed groups verified for that target. Admission resolves the directory against the host installation before requesting objects. For registered bodies and groups the installation supplies any bytes missing from the host code store. A group verification covers the exact internal and external slot bindings committed by its hash. The install records the transitively reached groups for each such group. Admission projects an export through the prepared directory when it reaches that group. An application still establishes its export roots, admits its engine and grants, and checks its edges into a prepared group.
   Admission reads it from the installation and checks its length and hash. Only bodies verified
   without app-bound constant slots can reuse the recorded Core check. Before publishing the
   recipe the host copies every imported body into its durable store;

@@ -167,6 +167,7 @@ pub(super) fn check_bindings(
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
     closure: &mut ExactClosure<ObjectKey>,
+    prepared: Option<&super::PreparedObjects>,
 ) -> Result<CheckedGroups, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
@@ -250,7 +251,11 @@ pub(super) fn check_bindings(
 
     while let Some(group) = pending.pop() {
         let rows = &groups[group].members;
-        let mut graph = InternalEdges::new(rows.len(), budget)?;
+        let installed = prepared
+            .is_some_and(|library| library.contains(ObjectKind::Group, recipe.groups[group].hash));
+        let mut graph = (!installed)
+            .then(|| InternalEdges::new(rows.len(), budget))
+            .transpose()?;
         let mut previous = None;
         for (member, row) in rows.iter().enumerate() {
             budget.check()?;
@@ -291,7 +296,9 @@ pub(super) fn check_bindings(
                             binding.get_or_insert("internal member index is out of range");
                             continue;
                         }
-                        graph.push(member, target)?;
+                        if let Some(graph) = &mut graph {
+                            graph.push(member, target)?;
+                        }
                         MemberIndex {
                             group,
                             member: target,
@@ -368,13 +375,17 @@ pub(super) fn check_bindings(
                         continue;
                     }
                 };
-                if let (Some(slot), Some(body)) = (slot, members[target.group][target.member].body)
+                if !installed
+                    && let (Some(slot), Some(body)) =
+                        (slot, members[target.group][target.member].body)
                 {
                     check_member(slot, &bodies[body], &mut binding, &mut conflict);
                 }
             }
         }
-        if !graph.strongly_connected()? {
+        if let Some(graph) = graph
+            && !graph.strongly_connected()?
+        {
             binding.get_or_insert("group is not strongly connected");
         }
     }
@@ -467,7 +478,14 @@ pub(super) fn check_bindings(
         budget.reserve(&mut dispatch_roots, 1)?;
         dispatch_roots.push(activation);
     }
-    let mut projections = export_groups(dispatch_roots, &secondary, &out, retained)?;
+    let mut projections = export_groups(
+        dispatch_roots,
+        &secondary,
+        &out,
+        &recipe.groups,
+        prepared,
+        retained,
+    )?;
     let place = activation.map(|_| projections.pop().expect("checked Place roots"));
     if activation.is_none() {
         for &group in &projections[serve_row] {

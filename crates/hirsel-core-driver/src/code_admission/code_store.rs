@@ -910,7 +910,7 @@ fn sender_streams_only_need_in_dependency_order() {
 pub(crate) fn assert_installed_delta(
     fixture: &Fixture,
     installed: &crate::installation::Installed,
-    prepared: ObjectKey,
+    prepared: &[ObjectKey],
 ) {
     let harness = Harness::new(LARGE);
     let bytes = fixture.recipe.encode();
@@ -931,7 +931,7 @@ pub(crate) fn assert_installed_delta(
             .objects
             .keys()
             .copied()
-            .filter(|key| *key != prepared)
+            .filter(|key| !prepared.contains(key))
             .collect();
         assert_eq!(need, expected);
         fixture.send_objects(&mut peer, &need);
@@ -940,6 +940,17 @@ pub(crate) fn assert_installed_delta(
         assert_eq!(admitted.recipe_bytes(), bytes);
         let durable = CodeStore::new(harness.root());
         lease.publish(&durable, &bytes).unwrap();
+        let independent = admit_local_with_verifier(
+            &durable,
+            root,
+            &limits(),
+            &NativeSemantics,
+            HostInstallation::Selected(installed),
+            VerifyCore::Strict,
+        )
+        .unwrap();
+        assert_eq!(admitted.export_groups, independent.export_groups);
+        assert_eq!(admitted.place_groups, independent.place_groups);
         for (key, original) in &fixture.objects {
             assert_eq!(
                 fs::read(durable.path(key.kind, key.hash)).unwrap(),

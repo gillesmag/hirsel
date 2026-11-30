@@ -7,7 +7,7 @@ pub use closure::read_stored_recipe;
 pub(crate) mod code_store;
 mod exchange;
 mod prepared;
-use crate::installation::PreparedBodies;
+use crate::installation::PreparedObjects;
 pub use prepared::admit_local_installed;
 use prepared::{HostInstallation, VerifyCore};
 pub mod incident;
@@ -206,9 +206,31 @@ impl BackendSemantics for NativeSemantics {
     }
 }
 
-struct SlotContract {
-    identity: Identity,
-    signature: Option<ContentHash>,
+pub(crate) struct SlotContract {
+    pub(crate) identity: Identity,
+    pub(crate) signature: Option<ContentHash>,
+}
+
+impl SlotContract {
+    pub(crate) fn read_all(
+        decoded: &mut DecodedBody,
+        budget: &Debit<'_>,
+    ) -> Result<Vec<Self>, DecodeError> {
+        let mut slots = Vec::new();
+        budget.reserve(&mut slots, decoded.slots.len())?;
+        for index in 0..decoded.slots.len() {
+            let identity = decoded.slot_identity(index, budget)?;
+            let signature = match decoded.slots[index] {
+                Slot::External(function) => Some(decoded.signature(function, budget)?),
+                Slot::Builtin(_) => None,
+            };
+            slots.push(SlotContract {
+                identity,
+                signature,
+            });
+        }
+        Ok(slots)
+    }
 }
 
 struct Body {
@@ -228,19 +250,7 @@ impl Body {
     ) -> Result<Self, AdmissionError> {
         let identity = decoded.identity(FuncId(0), budget)?;
         let signature = decoded.signature(FuncId(0), budget)?;
-        charge_rows::<SlotContract>(budget, decoded.slots.len())?;
-        let mut slots = Vec::with_capacity(decoded.slots.len());
-        for index in 0..decoded.slots.len() {
-            let identity = decoded.slot_identity(index, budget)?;
-            let signature = match decoded.slots[index] {
-                Slot::External(function) => Some(decoded.signature(function, budget)?),
-                Slot::Builtin(_) => None,
-            };
-            slots.push(SlotContract {
-                identity,
-                signature,
-            });
-        }
+        let slots = SlotContract::read_all(&mut decoded, budget)?;
         Ok(Self {
             decoded,
             annex,
@@ -508,7 +518,7 @@ fn verify_release(
     budget: &Debit<'_>,
     semantics: &impl BackendSemantics,
     verify_core: VerifyCore,
-    prepared: Option<&PreparedBodies>,
+    prepared: Option<&PreparedObjects>,
     mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let inventory_memory = budget.scratch();
@@ -538,8 +548,19 @@ fn verify_release(
     drop(decode);
     let bindings = crate::meter::trace::span("admission check bindings");
     check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)?;
-    let export_groups =
-        closure::check_bindings(&recipe, &groups, &bodies, semantics, budget, &mut closure)?;
+    let export_groups = closure::check_bindings(
+        &recipe,
+        &groups,
+        &bodies,
+        semantics,
+        budget,
+        &mut closure,
+        match verify_core {
+            VerifyCore::Admission => prepared,
+            #[cfg(test)]
+            VerifyCore::Strict => None,
+        },
+    )?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
         let raw = load(ObjectKind::Value, object, budget)?;
         let (hash, value) = hirsel_core_ir::static_data::decode_value_object(&raw, budget)?;

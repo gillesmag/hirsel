@@ -49,7 +49,11 @@ fn installed_record_checks_the_selected_digest_and_body() {
     };
     fixture.recipe.prepared = vec![digest];
     admit(&fixture.recipe).unwrap();
-    crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, key);
+    let group = ObjectKey {
+        kind: ObjectKind::Group,
+        hash: fixture.recipe.groups[0].hash,
+    };
+    crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &[key, group]);
     fixture.recipe.prepared[0].0[0] ^= 1;
     assert!(matches!(
         admit(&fixture.recipe),
@@ -64,7 +68,7 @@ fn installed_record_checks_the_selected_digest_and_body() {
         deadline: None,
     });
     assert!(matches!(
-        installed.prepared_bodies(TARGET, digest, &budget.debit()),
+        installed.prepared_objects(TARGET, digest, &budget.debit()),
         Err(AdmissionError::Limit(
             crate::code_admission::Limit::DecodeBytes
         ))
@@ -86,9 +90,91 @@ fn installed_record_checks_the_selected_digest_and_body() {
         Err(AdmissionError::Binding("prepared library digest"))
     ));
     fixture.recipe.prepared[0] = digest;
-    std::fs::write(path, [0; 64]).unwrap();
+    let mut damaged = digest.0.to_vec();
+    damaged.resize(132, 0);
+    std::fs::write(path, damaged).unwrap();
     assert!(matches!(
         admit(&fixture.recipe),
         Err(AdmissionError::Binding("prepared library digest"))
+    ));
+}
+
+#[test]
+fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
+    use hirsel_core_ir::address::Binding;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new("f");
+    let uses = |name: &str| format!("inst n1 = app@1/main/{name} [] []\nfn f1 = n1 g0 extern\n");
+    let f = fixture.body("f", "()", &uses("g"), "step\ncall f1 g0 ()\nreturn");
+    let h = fixture.body("h", "()", "", "return");
+    let leaf = fixture.group(&[(h, vec![])], 0);
+    let second = "inst n2 = app@1/main/h [] []\nfn f2 = n2 g0 extern\n";
+    let g = fixture.body(
+        "g",
+        "()",
+        &(uses("f") + second),
+        "step\ncall f1 g0 ()\ncall f2 g0 ()\nreturn",
+    );
+    fixture.recipe.exports[0].address = fixture.group(
+        &[
+            (f, vec![Binding::Internal(1)]),
+            (g, vec![Binding::Internal(0), Binding::External(leaf)]),
+        ],
+        0,
+    );
+    let image = ContentHash::of_bytes(b"checked mutually recursive definitions");
+    let mut library = PreparedLibrary::new(hirsel_compiler_id::IDENTITY.0, image, TARGET);
+    let mut imported = Vec::new();
+    for (&key, bytes) in &fixture.objects {
+        if key.kind == ObjectKind::Body {
+            library
+                .verify_body(&std::sync::Arc::from(bytes.as_slice()))
+                .unwrap();
+            imported.push(key);
+        }
+    }
+    let digest = library.publish(dir.path()).unwrap();
+    let mut registration = Registration::default();
+    registration.prepared.insert(
+        TARGET.into(),
+        PreparedSelection {
+            image,
+            record: digest,
+        },
+    );
+    registration.write(dir.path()).unwrap();
+    let installed = Installed::at(dir.path()).unwrap().unwrap();
+    fixture.recipe.prepared.push(digest);
+    imported.extend(fixture.recipe.groups.iter().map(|row| ObjectKey {
+        kind: ObjectKind::Group,
+        hash: row.hash,
+    }));
+    crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &imported);
+
+    fixture
+        .recipe
+        .groups
+        .retain(|g| hirsel_core_ir::address::Group::member_address(g.hash, 0) == leaf);
+    fixture.recipe.exports[0].address = fixture.group(
+        &[
+            (f, vec![Binding::Internal(0)]),
+            (g, vec![Binding::Internal(0), Binding::External(leaf)]),
+        ],
+        0,
+    );
+    let code = CodeStore::new(dir.path().join("sender"));
+    for (key, bytes) in &fixture.objects {
+        code.put(key.kind, bytes).unwrap();
+    }
+    let root = code
+        .put(ObjectKind::Recipe, &fixture.recipe.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local_installed(&code, root, &limits(), &NativeSemantics, &installed),
+        Err(AdmissionError::Binding(
+            "slot identity differs from its bound member"
+        ))
     ));
 }

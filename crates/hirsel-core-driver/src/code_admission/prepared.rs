@@ -12,7 +12,7 @@ impl HostInstallation<'_> {
         self,
         recipe: &Recipe,
         budget: &Debit<'_>,
-    ) -> Result<Option<PreparedBodies>, AdmissionError> {
+    ) -> Result<Option<PreparedObjects>, AdmissionError> {
         if recipe.prepared.is_empty() {
             return Ok(None);
         }
@@ -28,7 +28,7 @@ impl HostInstallation<'_> {
             }
             Self::Selected(installed) => installed,
         };
-        let library = installed.prepared_bodies(&recipe.launch.target, *expected, budget)?;
+        let library = installed.prepared_objects(&recipe.launch.target, *expected, budget)?;
         for body in &recipe.bodies {
             budget.check()?;
             if library.covers(body) {
@@ -50,7 +50,7 @@ impl VerifyCore {
         &self,
         code: &hirsel_core_ir::release_recipe::BodyRef,
         body: &DecodedBody,
-        prepared: Option<&PreparedBodies>,
+        prepared: Option<&PreparedObjects>,
         budget: &Debit<'_>,
     ) -> Result<(), AdmissionError> {
         match self {

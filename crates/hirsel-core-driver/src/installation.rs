@@ -40,7 +40,7 @@ mod exec_helper;
 mod prepared;
 #[cfg(test)]
 mod prepared_laws;
-pub(crate) use prepared::{PreparedBodies, PreparedLibrary};
+pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
 const FILE: &str = "hirsel-core-toolchain.json";
 const VERSION: u32 = 9;
