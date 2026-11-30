@@ -2634,7 +2634,7 @@ unsafe fn run_root_scheduler(
             unit,
             group,
         )?;
-        let _ = run.turn(false);
+        let _ = run.turn(context, false);
         run.finish()
     }
 }

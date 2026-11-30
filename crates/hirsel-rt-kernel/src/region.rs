@@ -36,6 +36,12 @@ impl Drop for Recycled {
 #[derive(Default)]
 pub struct RegionCache(OnceCell<crate::installed::Installed<Rc<Recycled>>>);
 
+impl RegionCache {
+    pub(crate) fn initialized(&self) -> bool {
+        self.0.get().is_some()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Cursor {
     next: *mut u8,

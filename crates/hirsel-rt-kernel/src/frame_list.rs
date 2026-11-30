@@ -33,6 +33,10 @@ pub struct FrameLists {
 }
 
 impl FrameLists {
+    pub(crate) fn has_backing(&self) -> bool {
+        self.first.get().is_some() || self.charges.get().is_some()
+    }
+
     pub fn new(make_charges: Option<MakeCharges>) -> Self {
         Self {
             make_charges,

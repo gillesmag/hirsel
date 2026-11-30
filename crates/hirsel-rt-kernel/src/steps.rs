@@ -227,6 +227,10 @@ pub struct Ids {
 }
 
 impl Ids {
+    pub(crate) fn has_remaining(&self) -> bool {
+        self.next != self.end
+    }
+
     pub fn take(&mut self) -> u64 {
         if self.next == self.end {
             self.refill();

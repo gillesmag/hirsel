@@ -12,7 +12,6 @@ pub(crate) struct RootRun {
     input_storage: Storage,
     result_storage: Storage,
     _root_member: Option<Member>,
-    context: *mut Context,
     destination: *mut u8,
     result_bytes: usize,
     resume: Resume,
@@ -41,8 +40,8 @@ struct RootContinuation {
 impl RootRun {
     /// Make the run and ready its root.
     /// # Safety
-    /// As for [`run_root`]. The context and result destination stay pinned
-    /// through [`RootRun::finish`]. This call copies the argument into root storage.
+    /// As for [`run_root`]. The caller pins the host registry and result destination through
+    /// [`RootRun::finish`]. This call copies the argument into root storage.
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn begin(
         context: *mut Context,
@@ -121,7 +120,6 @@ impl RootRun {
             input_storage,
             result_storage,
             _root_member: root_member,
-            context,
             destination,
             result_bytes,
             resume: Resume::Fresh,
@@ -141,11 +139,12 @@ impl RootRun {
     /// The caller has sole custody of the run and any supplied open heap.
     pub(crate) unsafe fn bind_helper_heap(
         &mut self,
+        context: &mut Context,
         heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
     ) {
         // SAFETY: the dispatcher keeps all listed tasks and contexts pinned.
         unsafe {
-            self.bind_context(self.context, heap);
+            self.bind_context(context, heap);
             let run = self.run.as_ref().expect("between dispatcher turns");
             run.tasks
                 .children(|task| self.bind_context((*task).running.context, heap));
@@ -172,7 +171,7 @@ impl RootRun {
     /// call with its storage intact.
     /// # Safety
     /// The caller holds this run's sole scheduling turn.
-    pub(crate) unsafe fn turn(&mut self, vacate: bool) -> Turn {
+    pub(crate) unsafe fn turn(&mut self, context: *mut Context, vacate: bool) -> Turn {
         let (continuation, stack) = match self.root.take().expect("root turn") {
             RootPhase::Waiting(waiting) => (waiting, None),
             RootPhase::Start(body, stack) => (
@@ -241,7 +240,7 @@ impl RootRun {
             sanitizer: hirsel_stack::sanitizer::FiberState::new(),
         };
         let pointer = &raw mut root;
-        root.running.context = self.context;
+        root.running.context = context;
         run.tasks.mount_root(pointer);
         // SAFETY: the Unit's claim pins this descriptor throughout dispatch.
         // The directory, host events and Unit forget it before this call returns.
@@ -249,7 +248,7 @@ impl RootRun {
             if !run.lang.is_null() {
                 (*run.lang).root = pointer;
             }
-            (*self.context).events = pointer.expose_provenance();
+            (*context).events = pointer.expose_provenance();
             if first {
                 #[cfg(feature = "record")]
                 run.tape
@@ -268,6 +267,7 @@ impl RootRun {
             let turn = RunPtr(run).dispatch_serial(pointer, vacate.then_some(&mut self.resume));
             self.root = Some(match turn {
                 Turn::Parked(_) => {
+                    root.running.context = ptr::null_mut();
                     debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
                     RootPhase::Waiting(RootContinuation {
                         running: root.running,
@@ -298,7 +298,7 @@ impl RootRun {
                 }
             });
             run.tasks.mount_root(ptr::null_mut());
-            (*self.context).events = 0;
+            (*context).events = 0;
             if !run.lang.is_null() {
                 (*run.lang).root = ptr::null_mut();
                 if matches!(turn, Turn::Done) && run.lang_owned {
@@ -477,7 +477,7 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         )
         .unwrap();
         assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
-        assert!(matches!(run.turn(false), Turn::Done));
+        assert!(matches!(run.turn(&raw mut context, false), Turn::Done));
         assert_eq!(context.events, 0, "worker released its descriptor");
         assert_eq!(run.finish(), Ok(0));
         assert_ne!(entered, 0);

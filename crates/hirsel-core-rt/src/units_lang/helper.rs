@@ -5,7 +5,7 @@ use super::*;
 /// addresses, so the Unit holds no stack while its run waits (PACK-18).
 pub(crate) struct Helper {
     _pins: Vec<hirsel_rt_kernel::code::CodePin>,
-    context: Box<Context>,
+    parked: Option<hirsel_rt_kernel::ParkedContext>,
     files: *mut hirsel_core_net::Sockets,
     lu: Box<LangUnit>,
     run: Box<tasks::RootRun>,
@@ -113,22 +113,26 @@ impl HelperJob {
         self,
         heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
     ) -> Option<(Self, Option<u64>)> {
-        let mut helper = match self {
-            Self::Launch(launch) => Box::new(helper_begin(*launch, heap)?),
+        let (mut helper, mut context) = match self {
+            Self::Launch(launch) => helper_begin(*launch, heap)?,
             Self::Running(mut helper) => {
                 // SAFETY: the previous worker released the Unit after detaching its heap.
-                unsafe { helper.run.bind_helper_heap(heap) };
-                helper
+                let mut context = helper.parked.take().expect("claimed helper").mount();
+                unsafe { helper.run.bind_helper_heap(&mut context, heap) };
+                (helper, context)
             }
         };
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
-        match unsafe { helper.run.turn(heap.is_some()) } {
+        match unsafe { helper.run.turn(&raw mut context, heap.is_some()) } {
             tasks::Turn::Parked(deadline) => {
-                unsafe { helper.run.bind_helper_heap(None) };
+                unsafe {
+                    helper.run.bind_helper_heap(&mut context, None);
+                    helper.parked = Some(context.park());
+                }
                 Some((Self::Running(helper), deadline))
             }
             tasks::Turn::Done => {
-                helper_end(*helper);
+                helper_end(*helper, context);
                 None
             }
         }
@@ -138,7 +142,7 @@ impl HelperJob {
 fn helper_begin(
     launch: Launch,
     heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
-) -> Option<Helper> {
+) -> Option<(Box<Helper>, Context)> {
     let Launch {
         pool,
         hctx,
@@ -163,21 +167,19 @@ fn helper_begin(
     // SAFETY: this Unit owns the helper's context and run for its life.
     unsafe {
         // The task record and primary cell are the owner's (outside n).
-        let mut context = Box::new(context::with_funding(
-            pool.root(n + 256 + 32, &crate::limit::OPERATIONS),
-            map_keys,
-        ));
+        let mut context =
+            context::with_funding(pool.root(n + 256 + 32, &crate::limit::OPERATIONS), map_keys);
         if let Some(heap) = heap {
             context.share_heap(Arc::clone(heap));
         }
-        let grant = crate::steps::install_grant(&mut *context, steps);
+        let grant = crate::steps::install_grant(&mut context, steps);
         context.run = run;
         context.foreign = foreign;
         let files = hirsel_rt_kernel::unit::files::open(registry);
         #[cfg(feature = "record")]
         tape.iter().for_each(|tape| tape.bind_files(files));
         context.host_files = files;
-        if causes::task_start(&mut *context).is_err() {
+        if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
         }
         let mut input = vec![0u8; (xb as usize).max(layout.input.bytes)];
@@ -187,7 +189,7 @@ fn helper_begin(
             stop_static(b"UnitLedger");
         }
         unpack(
-            &mut *context,
+            &mut context,
             payer,
             &data,
             sockets.as_ref(),
@@ -209,7 +211,7 @@ fn helper_begin(
             (*run).scheduler
         };
         let run = match tasks::RootRun::begin(
-            &raw mut *context,
+            &raw mut context,
             body,
             input.as_mut_ptr(),
             result.as_mut_ptr(),
@@ -224,29 +226,32 @@ fn helper_begin(
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                hirsel_rt_kernel::unit::files::close(files, &mut *context);
+                hirsel_rt_kernel::unit::files::close(files, &mut context);
                 return None;
             }
         };
-        Some(Helper {
-            _pins: pins,
+        Some((
+            Box::new(Helper {
+                _pins: pins,
+                parked: None,
+                files,
+                lu,
+                run,
+                grant,
+                result,
+                rb,
+                ro,
+                tape,
+            }),
             context,
-            files,
-            lu,
-            run,
-            grant,
-            result,
-            rb,
-            ro,
-            tape,
-        })
+        ))
     }
 }
 
-pub(super) fn helper_end(helper: Helper) {
+fn helper_end(helper: Helper, mut context: Context) {
     let Helper {
         _pins,
-        mut context,
+        parked: _,
         files,
         mut lu,
         run,
@@ -269,7 +274,7 @@ pub(super) fn helper_end(helper: Helper) {
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                hirsel_rt_kernel::unit::files::close(files, &mut *context);
+                hirsel_rt_kernel::unit::files::close(files, &mut context);
                 return;
             }
         };
@@ -292,7 +297,7 @@ pub(super) fn helper_end(helper: Helper) {
         let rl = live_rows(result.as_ptr(), if failed == 0 { &ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
         let sockets = if failed == 0 {
-            detach_sockets(&mut *context, result.as_ptr(), socket_offsets(&rl))
+            detach_sockets(&mut context, result.as_ptr(), socket_offsets(&rl))
         } else {
             None
         };
@@ -322,7 +327,7 @@ pub(super) fn helper_end(helper: Helper) {
                     result.as_ptr(),
                     rb,
                     &ro,
-                    &raw const *context,
+                    &raw const context,
                     sockets.as_ref(),
                     residual,
                 )
@@ -340,7 +345,7 @@ pub(super) fn helper_end(helper: Helper) {
             .lock()
             .unwrap()
             .insert(Arc::as_ptr(&lu.ctx.port) as usize, ended);
-        hirsel_rt_kernel::unit::files::close(files, &mut *context);
+        hirsel_rt_kernel::unit::files::close(files, &mut context);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.
