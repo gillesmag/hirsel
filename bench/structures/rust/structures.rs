@@ -69,6 +69,7 @@ struct Outcome {
 mod btree;
 mod hashmap;
 mod heap;
+mod radix;
 mod unionfind;
 
 fn main() {
@@ -83,6 +84,7 @@ fn main() {
             "heap" => heap::layout(n),
             "unionfind" => unionfind::layout(n),
             "btree" => btree::layout(n),
+            "radix" => radix::layout(n),
             _ => panic!("unknown structure"),
         };
         println!("LAYOUT {bytes} {entries}");
@@ -109,6 +111,7 @@ fn main() {
         ("btree", "range_short") => btree::range_short(n, &mut g),
         ("btree", "delete_random") => btree::delete_random(n, &mut g),
         ("btree", "mixed") => btree::mixed(n, &mut g),
+        ("radix", case) => radix::run(case, n, &mut g),
         _ => panic!("unknown case"),
     };
     println!("RESULT {} {} {}", o.ops, o.checksum, o.verify);

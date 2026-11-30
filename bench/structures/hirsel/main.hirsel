@@ -15,6 +15,9 @@ fn layout(structure: View[String], n: u64) -> (u64, u64) {
     if structure == "btree" {
         return b_tree.layout(n)
     }
+    if structure == "radix" {
+        return radix_tree.layout(n)
+    }
     fail("unknown structure")
 }
 
@@ -86,6 +89,9 @@ fn run(structure: View[String], case: View[String], n: u64, mut g: support.Gate)
         if case == "mixed" {
             return b_tree.mixed(n, mut g)
         }
+    }
+    if structure == "radix" {
+        return radix_tree.run(case, n, mut g)
     }
     fail("unknown case")
 }

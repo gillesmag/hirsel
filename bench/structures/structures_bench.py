@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Structures: hash map, binary heap, union-find and B-tree, Hirsel against safe Rust.
+"""Structures benchmarks: native Hirsel against matched safe Rust.
 
 prepare  builds both programs into --out (Hirsel through the pinned release
          compiler and runtime of core/tools/measurement_artifacts.py, Rust with rustc).
-check    runs every case at n = 1, 17 and 100000 and requires the Hirsel and Rust
-         RESULT lines (ops, checksum, verify) to be equal. That checksum, computed
-         independently by both programs, is the only correctness oracle.
+check    runs every case at n = 1, 17 and 100000 and compares the Hirsel and Rust
+         results (ops, checksum, verify). Radix also checks the upstream oracle.
 measure  runs from the --out directory alone (it is what goes to a Boat VM):
          instructions:u at 100k with counters only around the op loops (gated),
          op-loop wall time at full size (interleaved samples, median, not gated),
@@ -26,17 +25,61 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
-# structure -> (cases, full size). Upstream demodin-eval sizes, five cases each.
+# structure -> (cases, full size). Upstream demodin-eval sizes.
 STRUCTURES = {
     'hashmap': (['get_hit', 'get_miss', 'insert', 'mixed', 'churn'], 2_000_000),
     'heap': (['hold', 'replace', 'push_random', 'pop_all', 'merge'], 3_000_000),
     'unionfind': (['find_deep', 'random_unions', 'percolation', 'kruskal_small', 'mixed_small'], 4_000_000),
     'btree': (['get_hit', 'insert_random', 'range_short', 'delete_random', 'mixed'], 4_000_000),
+    'radix': (['insert', 'get_hit', 'get_miss', 'longest_prefix', 'prefix_count',
+               'autocomplete', 'scan', 'remove', 'mixed', 'churn'], 1_500_000),
 }
 GATED_N = 100_000
 CHECK_SIZES = (1, 17, GATED_N)
 ARMS = {'hirsel': 'structures-hirsel', 'rust': 'structures-rust'}
 FILL = 'fill'  # a regular file of gate bytes, for ungated runs
+
+# Independent signatures from the upstream C driver and reference solution at
+# ben-chmarks.com (radix driver.c and Gemini 4 Neon High radix.c), pinned by
+# megaalive/demodin at 1a34790. Not produced by either benchmark arm.
+RADIX_REFERENCE = {
+    1: {
+        'insert': [1, 1, 76032582398834394],
+        'get_hit': [1, 14418851681570568579, 76032582398834394],
+        'get_miss': [1, 0, 76032582398834394],
+        'longest_prefix': [1, 0, 76032582398834394],
+        'prefix_count': [4, 4, 76032582398834394],
+        'autocomplete': [2, 10390959289431585542, 76032582398834394],
+        'scan': [3208, 9340698020614477872, 76032582398834394],
+        'remove': [1, 1, 5985327308338969626],
+        'mixed': [1, 14418851681570568579, 76032582398834394],
+        'churn': [3, 2, 14910938023029007362],
+    },
+    17: {
+        'insert': [17, 17, 7329346469365642271],
+        'get_hit': [17, 4169064871573169187, 7329346469365642271],
+        'get_miss': [17, 0, 7329346469365642271],
+        'longest_prefix': [17, 9308723461173071965, 7329346469365642271],
+        'prefix_count': [68, 180, 7329346469365642271],
+        'autocomplete': [34, 16030362235521418692, 7329346469365642271],
+        'scan': [3208, 16588773088355410616, 7329346469365642271],
+        'remove': [17, 17, 5151250407309810481],
+        'mixed': [17, 5156183757712285938, 15513728681147075883],
+        'churn': [51, 23, 740845745266609663],
+    },
+    GATED_N: {
+        'insert': [100000, 100000, 12670050483417303683],
+        'get_hit': [100000, 4057378937163598591, 12670050483417303683],
+        'get_miss': [100000, 0, 12670050483417303683],
+        'longest_prefix': [100000, 2929093192721637913, 12670050483417303683],
+        'prefix_count': [400000, 4546877336, 12670050483417303683],
+        'autocomplete': [200000, 17372063832420835606, 12670050483417303683],
+        'scan': [3208, 17396223801755697048, 12670050483417303683],
+        'remove': [100000, 100000, 7963116375549884192],
+        'mixed': [100000, 15925799273339458440, 3539680469360790853],
+        'churn': [300000, 150470, 14144811049347855998],
+    },
+}
 
 
 def run(argv, **kw):
@@ -99,17 +142,20 @@ def last(stdout, tag):
     return [int(v) for v in rows[-1]]
 
 
-def check(out):
+def check(out, only=None):
     bad = 0
     for structure, (cases, _) in STRUCTURES.items():
+        if only and structure not in only:
+            continue
         for case in cases:
             for n in CHECK_SIZES:
                 got = {arm: last(run(child(out, arm, structure, case, n, FILL), cwd=out,
                                      capture_output=True, text=True).stdout, 'RESULT') for arm in ARMS}
-                same = got['hirsel'] == got['rust']
+                expected = RADIX_REFERENCE[n][case] if structure == 'radix' else got['rust']
+                same = all(result == expected for result in got.values())
                 bad += not same
                 print(('ok   ' if same else 'DIFF ') + f'{structure} {case} {n}'
-                      + ('' if same else f" hirsel={got['hirsel']} rust={got['rust']}"), flush=True)
+                      + ('' if same else f' expected={expected} actual={got}'), flush=True)
     print(f'structures check: {bad} mismatches')
     return 1 if bad else 0
 
@@ -120,7 +166,7 @@ def counter(control, ack, action):
         raise RuntimeError('perf control did not acknowledge ' + action)
 
 
-def gated(out, argv, perf, work, *, counter_times=False, launcher=()):
+def gated(out, argv, perf, work, *, counter_times=False, count_cycles=False, launcher=()):
     """Run one child through its READY/DONE regions; counters only inside them."""
     work.mkdir(parents=True, exist_ok=True)
     fifos = [out / 'gate', work / 'control', work / 'ack']
@@ -130,7 +176,8 @@ def gated(out, argv, perf, work, *, counter_times=False, launcher=()):
     gate = os.open(out / 'gate', os.O_RDWR)
     controls = [os.open(p, os.O_RDWR | os.O_NONBLOCK) for p in fifos[1:]] if perf else []
     csv = work / 'perf.csv'
-    prefix = [*shlex.split(perf), 'stat', '--no-big-num', '-x,', '-e', 'instructions:u', '-D', '-1',
+    events = 'instructions:u,cycles:u' if count_cycles else 'instructions:u'
+    prefix = [*shlex.split(perf), 'stat', '--no-big-num', '-x,', '-e', events, '-D', '-1',
               f'--control=fifo:{fifos[1]},{fifos[2]}', '-o', csv, '--'] if perf else []
     process = subprocess.Popen([str(a) for a in (*launcher, *prefix, *argv)], cwd=out, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
@@ -168,8 +215,14 @@ def gated(out, argv, perf, work, *, counter_times=False, launcher=()):
                 if (fields := re.fullmatch(r'instructions:u: (?:-?\d+: )?\d+ (\d+) (\d+)', line))
                 for enabled, running in [fields.groups()]
             ]
-        value, _, _, running, active = [line.split(',') for line in perf_lines if line[:1].isdigit()][0][:5]
+        counts = [line.split(',') for line in perf_lines if line[:1].isdigit()]
+        value, _, _, running, active = counts[0][:5]
         row.update(instructions=int(value), counter_runtime_ns=int(running), counter_active_percent=float(active))
+        if count_cycles:
+            cycles, _, _, cycle_ns, cycle_active = counts[1][:5]
+            if int(cycle_ns) <= 0 or float(cycle_active) != 100 or int(running) <= 0 or float(active) != 100:
+                raise RuntimeError('Structures PMU counters were not fully active')
+            row['cycles'] = int(cycles)
     return row
 
 
@@ -196,7 +249,8 @@ def ratio(h, r):
     return round(h / r, 3) if r else None
 
 
-def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=None, launcher=()):
+def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=None, launcher=(),
+            count_cycles=False):
     windows, interference = {}, {}
 
     def acquire(arm, repeat):
@@ -210,9 +264,10 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
         return result
 
     def completed(record, **oracle):
+        record.update(oracle)
         print(json.dumps(record), flush=True)
         if emit is not None:
-            emit(record | oracle | {"smt_busy_percent": interference}, windows)
+            emit(record | {"smt_busy_percent": interference}, windows)
         windows.clear()
         interference.clear()
     pin = ['taskset', '-c', str(cpu)] if cpu is not None else []
@@ -224,14 +279,19 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
         for case in cases:
             arms = {arm: acquire(arm, lambda: gated(
                 out, pin + child(out, arm, structure, case, GATED_N, 'gate'), perf,
-                out / 'work' / f'{structure}-{case}-{arm}', counter_times=emit is not None, launcher=launcher)) for arm in ARMS}
-            same = arms['hirsel']['result'] == arms['rust']['result']
+                out / 'work' / f'{structure}-{case}-{arm}', counter_times=emit is not None,
+                count_cycles=count_cycles, launcher=launcher)) for arm in ARMS}
+            expected = RADIX_REFERENCE[GATED_N][case] if structure == 'radix' else arms['rust']['result']
+            same = all(sample['result'] == expected for sample in arms.values())
             rows.append(dict(row=f'structures/{structure}/{case}/100k', metric='instructions:u',
                              hirsel=arms['hirsel']['instructions'], rust=arms['rust']['instructions'],
                              ratio=ratio(arms['hirsel']['instructions'], arms['rust']['instructions']),
                              counters={arm: {key: arms[arm][key] for key in ('counter_runtime_ns', 'counter_active_percent')}
                                        for arm in ARMS},
                              checksum_equal=same, gated=True))
+            if count_cycles:
+                h_cycles, r_cycles = (arms[arm]['cycles'] for arm in ARMS)
+                rows[-1]['cycles'] = dict(hirsel=h_cycles, rust=r_cycles, ratio=ratio(h_cycles, r_cycles))
             completed(rows[-1], n=GATED_N, results={arm: [sample['result']] for arm, sample in arms.items()},
                       pmu_times_ns={arm: sample.get('pmu_times_ns') for arm, sample in arms.items()},
                       regions={arm: [sample['regions']] for arm, sample in arms.items()})
@@ -248,9 +308,10 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
                     results[arm].append(sample['result'])
                     regions[arm].append(sample['regions'])
             med = {arm: statistics.median(v) for arm, v in walls.items()}
+            same = all(value == results['rust'][0] for arm in ARMS for value in results[arm])
             rows.append(dict(row=f'structures/{structure}/{case}/full', metric='op_wall_ns', n=full,
                              hirsel=med['hirsel'], rust=med['rust'], ratio=ratio(med['hirsel'], med['rust']),
-                             samples=walls, checksum_equal=results['hirsel'][-1] == results['rust'][-1], gated=False))
+                             samples=walls, checksum_equal=same, gated=False))
             completed(rows[-1], results=results, regions=regions)
         lay = {arm: acquire(arm, lambda: layout(out, arm, structure, full, launcher=launcher)) for arm in ARMS}
         rows.append(dict(row=f'structures/{structure}/layout', metric='bytes_per_entry', n=full,
@@ -276,14 +337,16 @@ def main():
     parser.add_argument('--cpu', type=int)
     parser.add_argument('--only', nargs='*', choices=list(STRUCTURES))
     parser.add_argument('--no-wall', action='store_true', help='instruction and layout rows only')
+    parser.add_argument('--cycles', action='store_true', help='also record cycles:u in the gated rows')
     args = parser.parse_args()
     out = args.out.resolve()
     if args.mode == 'prepare':
         prepare(out, args.artifacts)
         return 0
     if args.mode == 'check':
-        return check(out)
-    return measure(out, args.perf, args.samples, args.cpu, args.only, wall=not args.no_wall)
+        return check(out, args.only)
+    return measure(out, args.perf, args.samples, args.cpu, args.only, wall=not args.no_wall,
+                   count_cycles=args.cycles)
 
 
 if __name__ == '__main__':

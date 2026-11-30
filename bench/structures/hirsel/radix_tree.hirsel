@@ -1,0 +1,973 @@
+// Path-compressed byte trie. The first byte of each label is stored in the
+// parent's sorted edge array; the child owns the rest. No whole-key index.
+const ROOT: u32 = 0
+
+const MAX_KEY: u64 = 255
+
+type Edge {
+    byte: u8,
+    child: u32
+}
+
+type Node {
+    tail: Bytes,
+    edges: List[Edge],
+    count: u64,
+    value: i64,
+    terminal: bool
+}
+
+type Radix {
+    nodes: List[Node],
+    free: List[u32]
+}
+
+fn empty_node() -> Node {
+    Node(tail: list.new(), edges: list.new(), count: 0, value: 0, terminal: false)
+}
+
+fn new() -> Radix {
+    let mut nodes: List[Node] = list.new()
+    list.push(mut nodes, empty_node())
+    Radix(nodes: nodes, free: list.new())
+}
+
+fn alloc(mut t: Radix, take node: Node) -> u32 {
+    match list.pop(mut t.free) {
+        Some(x) => {
+            t.nodes[x] = take node
+            x
+        },
+        None => {
+            let x: u32 = int.narrow(list.len(t.nodes))
+            list.push(mut t.nodes, take node)
+            x
+        }
+    }
+}
+
+fn lower_bound(edges: List[Edge], byte: u8) -> u64 {
+    let mut lo = 0u64
+    let mut hi = list.len(edges)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if edges[mid].byte < byte {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+fn edge(edges: List[Edge], byte: u8, slot: u64) -> Option[u32] {
+    if slot < list.len(edges) && edges[slot].byte == byte {
+        Some(edges[slot].child)
+    } else {
+        None
+    }
+}
+
+fn child(edges: List[Edge], byte: u8) -> Option[u32] {
+    edge(edges, byte, lower_bound(edges, byte))
+}
+
+fn common(a: Bytes, b: Bytes) -> u64 {
+    let end = support.min(list.len(a), list.len(b))
+    let mut i = 0u64
+    while i < end && a[i] == b[i] {
+        i += 1
+    }
+    i
+}
+
+fn copy_bytes(src: Bytes, lo: u64, hi: u64) -> Bytes {
+    let mut dest: Bytes = list.with_capacity(hi - lo)
+    list.append(mut dest, list.slice(src, lo, hi))
+    dest
+}
+
+fn insert(mut t: Radix, key: Bytes, value: i64) -> bool {
+    if list.len(key) > MAX_KEY {
+        fail("radix key is longer than 255 bytes")
+    }
+    insert_at(mut t, ROOT, key, value)
+}
+
+fn insert_at(mut t: Radix, x: u32, key: Bytes, value: i64) -> bool {
+    let len = list.len(key)
+    if len == 0 {
+        let added = !t.nodes[x].terminal
+        t.nodes[x].terminal = true
+        t.nodes[x].value = value
+        t.nodes[x].count += support.bit(added)
+        return added
+    }
+    let byte = key[0u64]
+    let rest = list.slice(key, 1, len)
+    let slot = lower_bound(t.nodes[x].edges, byte)
+    let added = match edge(t.nodes[x].edges, byte, slot) {
+        Some(c) => {
+            let matched = common(t.nodes[c].tail, rest)
+            let tail_len = list.len(t.nodes[c].tail)
+            let next = if matched == tail_len {
+                c
+            } else {
+                let tail = copy_bytes(t.nodes[c].tail, 0, matched)
+                let mut edges: List[Edge] = list.with_capacity(1)
+                list.push(mut edges, Edge(byte: t.nodes[c].tail[matched], child: c))
+                let count = t.nodes[c].count
+                let suffix = tail_len - matched - 1
+                list.copy_within(mut t.nodes[c].tail, matched + 1, 0, suffix)
+                list.truncate(mut t.nodes[c].tail, suffix)
+                let branch = alloc(mut t, Node(tail: tail, edges: edges, count: count,
+                    value: 0, terminal: false))
+                t.nodes[x].edges[slot].child = branch
+                branch
+            }
+            insert_at(mut t, next, list.slice(rest, matched, list.len(rest)), value)
+        },
+        None => {
+            let tail = copy_bytes(rest, 0, list.len(rest))
+            let leaf = alloc(mut t, Node(tail: tail, edges: list.new(), count: 1,
+                value: value, terminal: true))
+            std.list.insert(mut t.nodes[x].edges, slot, Edge(byte: byte, child: leaf))
+            true
+        }
+    }
+    t.nodes[x].count += support.bit(added)
+    added
+}
+
+fn remove(mut t: Radix, key: Bytes) -> bool {
+    remove_at(mut t, ROOT, key)
+}
+
+fn remove_at(mut t: Radix, x: u32, key: Bytes) -> bool {
+    let len = list.len(key)
+    if len > 0 {
+        let byte = key[0u64]
+        let slot = lower_bound(t.nodes[x].edges, byte)
+        let c = match edge(t.nodes[x].edges, byte, slot) {
+            Some(c) => c,
+            None => return false
+        }
+        let rest = list.slice(key, 1, len)
+        let tail_len = list.len(t.nodes[c].tail)
+        if common(t.nodes[c].tail, rest) != tail_len ||
+            !remove_at(mut t, c, list.slice(rest, tail_len, list.len(rest))) {
+            return false
+        }
+        if t.nodes[c].count == 0 {
+            let _ = std.list.remove(mut t.nodes[x].edges, slot)
+            t.nodes[c] = empty_node()
+            list.push(mut t.free, c)
+        }
+    } else if t.nodes[x].terminal {
+        t.nodes[x].terminal = false
+    } else {
+        return false
+    }
+    t.nodes[x].count -= 1
+    // Promote the only child into this arena slot; the parent link is unchanged.
+    if x != ROOT && !t.nodes[x].terminal && list.len(t.nodes[x].edges) == 1 {
+        let b = t.nodes[x].edges[0u64].byte
+        let c = t.nodes[x].edges[0u64].child
+        let mut promoted = list.set(mut t.nodes, int.widen(c), empty_node())
+        let mut tail = list.set(mut t.nodes, int.widen(x), empty_node())
+        list.push(mut tail.tail, b)
+        list.append(mut tail.tail, promoted.tail)
+        promoted.tail = replace(mut tail.tail, list.new())
+        t.nodes[x] = take promoted
+        list.push(mut t.free, c)
+    }
+    true
+}
+
+// The subtree beneath the last byte, plus whether its node is an exact match.
+// A prefix ending partway through a label still selects the whole subtree.
+fn locate(t: Radix, key: Bytes) -> Option[(u32, bool)] {
+    let mut x = ROOT
+    let mut pos = 0u64
+    let len = list.len(key)
+    while pos < len {
+        x = match child(t.nodes[x].edges, key[pos]) {
+            Some(c) => c,
+            None => return None
+        }
+        pos += 1
+        let matched = common(t.nodes[x].tail, list.slice(key, pos, len))
+        let tail_len = list.len(t.nodes[x].tail)
+        if matched == len - pos {
+            return Some((x, matched == tail_len))
+        }
+        if matched != tail_len {
+            return None
+        }
+        pos += matched
+    }
+    Some((x, true))
+}
+
+fn get(t: Radix, key: Bytes) -> Option[i64] {
+    match locate(t, key) {
+        Some((x, exact)) => {
+            if exact && t.nodes[x].terminal {
+                Some(t.nodes[x].value)
+            } else {
+                None
+            }
+        },
+        None => None
+    }
+}
+
+fn longest(t: Radix, key: Bytes) -> Option[(u64, i64)] {
+    let mut x = ROOT
+    let mut pos = 0u64
+    let mut best: Option[(u64, i64)] = None
+    let len = list.len(key)
+    loop {
+        if t.nodes[x].terminal {
+            best = Some((pos, t.nodes[x].value))
+        }
+        if pos == len {
+            return best
+        }
+        let c = match child(t.nodes[x].edges, key[pos]) {
+            Some(c) => c,
+            None => return best
+        }
+        let tail_len = list.len(t.nodes[c].tail)
+        if common(t.nodes[c].tail, list.slice(key, pos + 1, len)) != tail_len {
+            return best
+        }
+        pos += 1 + tail_len
+        x = c
+    }
+}
+
+fn prefix_count(t: Radix, key: Bytes) -> u64 {
+    match locate(t, key) {
+        Some((x, _)) => t.nodes[x].count,
+        None => 0
+    }
+}
+
+fn values_at(t: Radix, x: u32, start: u64, limit: u64, mut out: List[i64]) -> u64 {
+    let mut used = start
+    if t.nodes[x].terminal {
+        out[used] = t.nodes[x].value
+        used += 1
+    }
+    for i in 0u64 .. list.len(t.nodes[x].edges) {
+        if used == limit {
+            break
+        }
+        used = values_at(t, t.nodes[x].edges[i].child, used, limit, mut out)
+    }
+    used
+}
+
+fn prefix_values(t: Radix, key: Bytes, limit: u64, mut out: List[i64]) -> u64 {
+    if limit == 0 {
+        return 0
+    }
+    match locate(t, key) {
+        Some((x, _)) => values_at(t, x, 0, limit, mut out),
+        None => 0
+    }
+}
+
+fn height(t: Radix, x: u32) -> u64 {
+    let mut h = 0u64
+    for i in 0u64 .. list.len(t.nodes[x].edges) {
+        h = support.max(h, 1 + height(t, t.nodes[x].edges[i].child))
+    }
+    h
+}
+
+fn node_count(t: Radix) -> u64 {
+    list.len(t.nodes) - list.len(t.free)
+}
+
+fn bytes_held(t: Radix) -> u64 {
+    let mut size = option.unwrap(charge.seq(bytes[Node], list.capacity(t.nodes))) +
+        option.unwrap(charge.seq(bytes[u32], list.capacity(t.free)))
+    for i in 0u64 .. list.len(t.nodes) {
+        size += list.capacity(t.nodes[i].tail) +
+            option.unwrap(charge.seq(bytes[Edge], list.capacity(t.nodes[i].edges)))
+    }
+    size
+}
+
+// Upstream workloads use a flat key buffer. All generation, including mixed
+// operation selection and query construction, happens outside READY/DONE.
+type Keys {
+    raw: Bytes,
+    ends: List[u64]
+}
+
+fn key_list() -> Keys {
+    let mut ends: List[u64] = list.new()
+    list.push(mut ends, 0u64)
+    Keys(raw: list.new(), ends: ends)
+}
+
+fn seal(mut k: Keys) {
+    list.push(mut k.ends, list.len(k.raw))
+}
+
+fn key_count(k: Keys) -> u64 {
+    list.len(k.ends) - 1
+}
+
+fn at(k: Keys, i: u64) -> View[Bytes] in k {
+    list.slice(k.raw, k.ends[i], k.ends[i + 1])
+}
+
+fn binary(group: u64) -> bool {
+    group == 3 || group == 14
+}
+
+fn segment(mut out: Bytes, bin: bool, level: u64, digit: u64) {
+    let r = support.rnd(100 + level, digit)
+    for i in 0u64 .. 2 + r % 7 {
+        let x = if i == 0 {
+            digit >> 3
+        } else if i == 1 {
+            digit & 7
+        } else {
+            (r >> (5 * i + 3)) % 26
+        }
+        let byte: u8 = int.narrow(if !bin {
+            97 + x
+        } else if (x & 1) == 0 {
+            x / 2
+        } else {
+            255 - x / 2
+        })
+        list.push(mut out, byte)
+    }
+}
+
+fn decimal(mut out: Bytes, initial: u64) {
+    let mut digits: Inline[u8, 20] = [0; 20]
+    let mut i = 20u64
+    let mut r = initial
+    loop {
+        i -= 1
+        digits[i] = int.narrow(48 + r % 10)
+        r /= 10
+        if r == 0 {
+            break
+        }
+    }
+    for j in i .. 20 {
+        list.push(mut out, digits[j])
+    }
+}
+
+fn append_key(mut out: Bytes, i: u64) {
+    let group = i % 16
+    let mut rest = i / 16
+    let bin = binary(group)
+    segment(mut out, bin, 0, group)
+    for level in 1u64 .. 1 + group % 4 {
+        list.push(mut out, 47)
+        segment(mut out, bin, level, rest % 32)
+        rest /= 32
+    }
+    if rest != 0 {
+        list.push(mut out, 47)
+        decimal(mut out, rest)
+    }
+}
+
+fn workload(n: u64) -> Keys {
+    let mut keys = key_list()
+    for i in 0u64 .. n {
+        append_key(mut keys.raw, i)
+        seal(mut keys)
+    }
+    keys
+}
+
+fn val(i: u64) -> i64 {
+    support.s(support.mix64(i ^ 0x5DEECE66Du64))
+}
+
+fn fill(mut t: Radix, keys: Keys, n: u64) {
+    for i in 0u64 .. n {
+        let _ = insert(mut t, at(keys, i), val(i))
+    }
+}
+
+fn permutation(n: u64, salt: u64) -> List[u64] {
+    let mut out: List[u64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, i)
+    }
+    let mut i = n
+    while i > 1 {
+        list.swap(mut out, i - 1, support.rnd(salt, i) % i)
+        i -= 1
+    }
+    out
+}
+
+fn get_sum(t: Radix, key: Bytes, mut acc: u64) {
+    match get(t, key) {
+        Some(v) => support.add(mut acc, int.wrapping_add(support.u(v), 1)),
+        None => {}
+    }
+}
+
+fn longest_sum(t: Radix, key: Bytes, mut acc: u64) {
+    match longest(t, key) {
+        Some((len, v)) => support.add(mut acc, int.wrapping_add(support.u(v), len << 40)),
+        None => {}
+    }
+}
+
+fn values_sum(t: Radix, key: Bytes, mut out: List[i64], mut acc: u64) {
+    let limit = list.len(out)
+    let got = prefix_values(t, key, limit, mut out)
+    support.add(mut acc, got)
+    for i in 0u64 .. got {
+        support.add(mut acc, support.u(out[i]) ^ i)
+    }
+}
+
+fn fold_match(t: Radix, key: Bytes, mut h: u64) {
+    match longest(t, key) {
+        Some((len, v)) => {
+            support.fold(mut h, 1)
+            support.fold(mut h, len)
+            support.fold(mut h, support.u(v))
+        },
+        None => {
+            support.fold(mut h, 0)
+            support.fold(mut h, 0)
+            support.fold(mut h, 0)
+        }
+    }
+}
+
+fn fold_get(t: Radix, key: Bytes, mut h: u64) {
+    match get(t, key) {
+        Some(v) => {
+            support.fold(mut h, 1)
+            support.fold(mut h, support.u(v))
+        },
+        None => {
+            support.fold(mut h, 0)
+            support.fold(mut h, 0)
+        }
+    }
+}
+
+// Hand-derived behavior checks in the existing Structures verify stream.
+fn small_tree() -> u64 {
+    let mut t = new()
+    let words: Inline[String, 7] = ["romane", "romanus", "romulus", "rubens", "ruber", "rubicon",
+        "rubicundus"]
+    for i in 0u64 .. 7 {
+        let _ = insert(mut t, string.as_bytes(words[i]), int.narrow(i + 1))
+    }
+    let _ = insert(mut t, string.as_bytes("rom"), 10)
+    let _ = insert(mut t, string.as_bytes("ro"), 11)
+    if insert(mut t, string.as_bytes("ro"), 12) {
+        fail("replacement reported a new key")
+    }
+    let mut out: List[i64] = list.with_capacity(9)
+    list.fill(mut out, 9, 0i64)
+    let got = prefix_values(t, string.as_bytes("r"), 9, mut out)
+    let expected: Inline[i64, 9] = [12, 10, 1, 2, 3, 4, 5, 6, 7]
+    if got != 9 {
+        fail("ordered prefix listing omitted a key")
+    }
+    for i in 0u64 .. got {
+        if out[i] != expected[i] {
+            fail("ordered prefix listing misplaced a key")
+        }
+    }
+    if option.unwrap(longest(t, string.as_bytes("romb"))) != (3u64, 10i64) {
+        fail("longest prefix lost a terminal branch")
+    }
+    let deletes: Inline[String, 8] = ["romulus", "rom", "ro", "ruber", "romane", "romanus",
+        "rubens", "rubicon"]
+    for i in 0u64 .. 8 {
+        let _ = remove(mut t, string.as_bytes(deletes[i]))
+    }
+    if option.unwrap(longest(t, string.as_bytes("rubicundusx"))) != (10u64, 7i64) {
+        fail("merging edges lost the remaining key")
+    }
+    let _ = remove(mut t, string.as_bytes("rubicundus"))
+    let empty: Bytes = list.new()
+    let _ = insert(mut t, empty, support.I64_MIN)
+    let _ = insert(mut t, string.as_bytes("a"), support.I64_MAX)
+    if option.unwrap(longest(t, string.as_bytes("b"))) != (0u64, support.I64_MIN) {
+        fail("longest prefix lost the root key")
+    }
+    let _ = remove(mut t, empty)
+    if option.unwrap(get(t, string.as_bytes("a"))) != support.I64_MAX {
+        fail("deleting root key lost a child")
+    }
+    let mut h = support.FOLD_INIT
+    support.fold(mut h, prefix_count(t, empty))
+    h
+}
+
+fn fold_values(t: Radix, k: Bytes, limit: u64, mut out: List[i64], include_count: bool, mut h: u64) {
+    let got = prefix_values(t, k, limit, mut out)
+    if include_count {
+        support.fold(mut h, got)
+    }
+    for i in 0u64 .. got {
+        support.fold(mut h, support.u(out[i]))
+    }
+}
+
+fn special_keys(zeros: Bytes, ones: Bytes) -> Keys {
+    let mut special = key_list()
+    list.push(mut special.raw, 0)
+    seal(mut special)
+    list.push(mut special.raw, 255)
+    seal(mut special)
+    list.append(mut special.raw, list.slice(zeros, 0, 64))
+    seal(mut special)
+    list.append(mut special.raw, zeros)
+    seal(mut special)
+    list.append(mut special.raw, ones)
+    seal(mut special)
+    for _ in 0u64 .. 16 {
+        list.push(mut special.raw, 0)
+        list.push(mut special.raw, 255)
+    }
+    seal(mut special)
+    let start = list.len(special.raw)
+    append_key(mut special.raw, 0)
+    list.push(mut special.raw, 0)
+    seal(mut special)
+    let first = special.raw[start]
+    list.push(mut special.raw, first)
+    seal(mut special)
+    special
+}
+
+fn verify(mut t: Radix, n: u64) -> u64 {
+    let mut h = support.FOLD_INIT
+    let empty: Bytes = list.new()
+    let len = prefix_count(t, empty)
+    support.fold(mut h, len)
+    support.fold(mut h, node_count(t))
+    support.fold(mut h, height(t, ROOT))
+    {
+        let mut all: List[i64] = list.with_capacity(len + 1)
+        list.fill(mut all, len + 1, 0i64)
+        fold_values(t, empty, len + 1, mut all, false, mut h)
+    }
+    let mut out: List[i64] = list.with_capacity(4097)
+    list.fill(mut out, 4097, 0i64)
+    let mut k: Bytes = list.new()
+    for j in 0u64 .. 64 {
+        list.clear(mut k)
+        append_key(mut k, support.rnd(101, j) % (2 * n))
+        fold_get(t, k, mut h)
+        let probe_len = list.len(k)
+        list.push(mut k, 47)
+        decimal(mut k, support.rnd(102, j) % 1000)
+        fold_match(t, k, mut h)
+        list.truncate(mut k, support.rnd(103, j) % (probe_len + 1))
+        let count = prefix_count(t, k)
+        support.fold(mut h, count)
+        fold_values(t, k, 16, mut out, false, mut h)
+        if count < 4096 {
+            fold_values(t, k, 4097, mut out, false, mut h)
+        }
+    }
+    support.fold(mut h, support.bit(support.present(get(t, empty))))
+    support.fold(mut h, support.bit(insert(mut t, empty, support.I64_MIN)))
+    support.fold(mut h, support.bit(insert(mut t, empty, support.I64_MAX)))
+    support.fold(mut h, support.u(option.unwrap(get(t, empty))))
+    list.clear(mut k)
+    append_key(mut k, n)
+    list.push(mut k, 126)
+    fold_match(t, k, mut h)
+    fold_match(t, empty, mut h)
+    support.fold(mut h, prefix_count(t, empty))
+    support.fold(mut h, t.nodes[ROOT].count)
+    for _ in 0u64 .. 2 {
+        support.fold(mut h, support.bit(remove(mut t, empty)))
+    }
+    support.fold(mut h, support.bit(support.present(get(t, empty))))
+
+    let mut zeros: Bytes = list.with_capacity(MAX_KEY)
+    let mut ones: Bytes = list.with_capacity(MAX_KEY)
+    list.fill(mut zeros, MAX_KEY, 0u8)
+    list.fill(mut ones, MAX_KEY, 255u8)
+    let special = special_keys(zeros, ones)
+    let values: Inline[i64, 8] = [support.I64_MIN, support.I64_MAX, -1, 0, 1, support.I64_MIN + 1,
+        42, -42]
+    for i in 0u64 .. 8 {
+        support.fold(mut h, support.bit(insert(mut t, at(special, i), values[i])))
+    }
+    support.fold(mut h, prefix_count(t, empty))
+    support.fold(mut h, node_count(t))
+    support.fold(mut h, height(t, ROOT))
+    for i in 0u64 .. 8 {
+        fold_get(t, at(special, i), mut h)
+    }
+    fold_match(t, zeros, mut h)
+    fold_match(t, list.slice(zeros, 0, 200), mut h)
+    fold_match(t, list.slice(ones, 0, 254), mut h)
+    list.clear(mut k)
+    list.push(mut k, 0)
+    list.push(mut k, 1)
+    fold_match(t, k, mut h)
+    support.fold(mut h, prefix_count(t, list.slice(zeros, 0, 1)))
+    support.fold(mut h, prefix_count(t, list.slice(ones, 0, 1)))
+    support.fold(mut h, prefix_count(t, list.slice(zeros, 0, 64)))
+    support.fold(mut h, prefix_count(t, list.slice(zeros, 0, 65)))
+    fold_values(t, list.slice(zeros, 0, 1), 8, mut out, true, mut h)
+    fold_values(t, list.slice(ones, 0, 1), 8, mut out, true, mut h)
+    for i in 0u64 .. 8 {
+        support.fold(mut h, support.bit(insert(mut t, at(special, i), int.narrow(i))))
+    }
+    for _ in 0u64 .. 2 {
+        for i in 0u64 .. 8 {
+            support.fold(mut h, support.bit(remove(mut t, at(special, i))))
+        }
+    }
+
+    list.clear(mut k)
+    append_key(mut k, 1)
+    list.push(mut k, 33)
+    let same = copy_bytes(k, 0, list.len(k))
+    support.fold(mut h, support.bit(insert(mut t, k, 77)))
+    let k_len = list.len(k)
+    list.fill_slice(mut k, 0, k_len, 120)
+    if option.unwrap(get(t, same)) != 77 {
+        fail("radix tree did not copy the caller's key")
+    }
+    support.fold(mut h, support.bit(remove(mut t, same)))
+    support.fold(mut h, small_tree())
+    h
+}
+
+fn scan_keys() -> Keys {
+    let mut q = key_list()
+    seal(mut q)
+    for group in 0u64 .. 16 {
+        segment(mut q.raw, binary(group), 0, group)
+        seal(mut q)
+    }
+    for group in 0u64 .. 16 {
+        if group % 4 != 0 {
+            let bin = binary(group)
+            for digit in 0u64 .. 32 {
+                segment(mut q.raw, bin, 0, group)
+                list.push(mut q.raw, 47)
+                segment(mut q.raw, bin, 1, digit)
+                seal(mut q)
+            }
+        }
+    }
+    q
+}
+
+fn query_keys(case: String, keys: Keys, n: u64) -> Keys {
+    if case == "scan" {
+        return scan_keys()
+    }
+    let salt = if case == "get_miss" {
+        4u64
+    } else if case == "longest_prefix" {
+        5u64
+    } else if case == "prefix_count" {
+        6u64
+    } else if case == "autocomplete" {
+        7u64
+    } else {
+        fail("unknown radix query")
+    }
+    let mut q = key_list()
+    for j in 0u64 .. n {
+        let r = support.rnd(salt, j)
+        let i = r % n
+        if salt == 4 {
+            let kind = (r >> 32) % 3
+            if kind == 2 {
+                append_key(mut q.raw, n + i)
+            } else {
+                list.append(mut q.raw, at(keys, i))
+                if kind == 0 {
+                    list.push(mut q.raw, 47)
+                    list.push(mut q.raw, 48)
+                } else {
+                    let last = list.len(q.raw) - 1
+                    q.raw[last] = 46
+                }
+            }
+        } else if salt == 5 {
+            append_key(mut q.raw, r % (2 * n))
+            let ext = (r >> 40) % 4
+            if ext == 1 {
+                decimal(mut q.raw, 100 + (r >> 48) % 900)
+            } else if ext == 2 {
+                list.push(mut q.raw, 47)
+                decimal(mut q.raw, 10 + (r >> 48) % 90)
+            } else if ext == 3 {
+                list.push(mut q.raw, 0)
+                list.push(mut q.raw, 255)
+            }
+        } else {
+            let k = at(keys, i)
+            let len = list.len(k)
+            let cut = if salt == 6 {
+                (r >> 32) % (len + 1)
+            } else {
+                1 + (r >> 32) % len
+            }
+            list.append(mut q.raw, list.slice(k, 0, cut))
+        }
+        seal(mut q)
+    }
+    q
+}
+
+fn queries(case: String, t: Radix, keys: Keys, n: u64, mut g: support.Gate) -> (u64, u64) waits {
+    let mut acc = 0u64
+    if case == "get_hit" {
+        let mut indices: List[u64] = list.with_capacity(n)
+        for j in 0u64 .. n {
+            list.push(mut indices, support.rnd(3, j) % n)
+        }
+        let start = support.start(mut g)
+        for j in 0u64 .. n {
+            get_sum(t, at(keys, indices[j]), mut acc)
+        }
+        support.stop(mut g, start)
+        return (n, acc)
+    }
+    let q = query_keys(case, keys, n)
+    if case == "get_miss" {
+        let start = support.start(mut g)
+        for i in 0u64 .. n {
+            get_sum(t, at(q, i), mut acc)
+        }
+        support.stop(mut g, start)
+        return (n, acc)
+    }
+    if case == "longest_prefix" {
+        let start = support.start(mut g)
+        for i in 0u64 .. n {
+            longest_sum(t, at(q, i), mut acc)
+        }
+        support.stop(mut g, start)
+        return (n, acc)
+    }
+    if case == "prefix_count" {
+        let start = support.start(mut g)
+        for _ in 0u64 .. 4 {
+            for i in 0u64 .. n {
+                support.add(mut acc, prefix_count(t, at(q, i)))
+            }
+        }
+        support.stop(mut g, start)
+        return (4 * n, acc)
+    }
+    let (passes, limit) = if case == "scan" {
+        (8u64, n)
+    } else {
+        (2u64, 8u64)
+    }
+    let mut out: List[i64] = list.with_capacity(limit)
+    list.fill(mut out, limit, 0i64)
+    let count = key_count(q)
+    let start = support.start(mut g)
+    for _ in 0u64 .. passes {
+        for i in 0u64 .. count {
+            values_sum(t, at(q, i), mut out, mut acc)
+        }
+    }
+    support.stop(mut g, start)
+    (passes * count, acc)
+}
+
+const GET: u8 = 0
+
+const LONGEST: u8 = 1
+
+const COUNT: u8 = 2
+
+const VALUES: u8 = 3
+
+const INSERT: u8 = 4
+
+const REMOVE: u8 = 5
+
+type Op {
+    kind: u8,
+    index: u64,
+    value: i64
+}
+
+fn mixed(mut t: Radix, keys: Keys, n: u64, mut g: support.Gate) -> (u64, u64) waits {
+    let mut q = key_list()
+    let mut ops: List[Op] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        let r = support.rnd(9, j)
+        let mut i = (r >> 8) % (2 * n)
+        let p = r % 100
+        let mut value = 0i64
+        let kind = if p < 60 {
+            GET
+        } else if p < 80 {
+            let k = at(keys, i)
+            i = key_count(q)
+            if p < 70 {
+                list.append(mut q.raw, k)
+                list.push(mut q.raw, 47)
+                decimal(mut q.raw, 10 + (r >> 48) % 90)
+            } else {
+                list.append(mut q.raw, list.slice(k, 0, list.len(k) - 1))
+            }
+            seal(mut q)
+            if p < 70 {
+                LONGEST
+            } else if p < 75 {
+                COUNT
+            } else {
+                VALUES
+            }
+        } else if p < 90 {
+            value = support.s(support.mix64(r))
+            INSERT
+        } else {
+            REMOVE
+        }
+        list.push(mut ops, Op(kind: kind, index: i, value: value))
+    }
+    let mut out: List[i64] = list.with_capacity(4)
+    list.fill(mut out, 4, 0i64)
+    let mut acc = 0u64
+    let start = support.start(mut g)
+    for j in 0u64 .. n {
+        let kind = ops[j].kind
+        let i = ops[j].index
+        if kind == GET {
+            get_sum(t, at(keys, i), mut acc)
+        } else if kind == LONGEST {
+            longest_sum(t, at(q, i), mut acc)
+        } else if kind == COUNT {
+            support.add(mut acc, prefix_count(t, at(q, i)))
+        } else if kind == VALUES {
+            values_sum(t, at(q, i), mut out, mut acc)
+        } else if kind == INSERT {
+            support.add(mut acc, support.bit(insert(mut t, at(keys, i), ops[j].value)))
+        } else {
+            support.add(mut acc, support.bit(remove(mut t, at(keys, i))))
+        }
+    }
+    support.stop(mut g, start)
+    (n, acc)
+}
+
+fn churn(mut t: Radix, keys: Keys, n: u64, mut g: support.Gate) -> (u64, u64) waits {
+    let count = 3 * n
+    let domain = key_count(keys)
+    let mut ops: List[Op] = list.with_capacity(count)
+    for j in 0u64 .. count {
+        let r = support.rnd(10, j)
+        let i = (r >> 1) % domain
+        if (r & 1) == 1 {
+            list.push(mut ops, Op(kind: INSERT, index: i, value: support.s(support.mix64(r))))
+        } else {
+            list.push(mut ops, Op(kind: REMOVE, index: i, value: 0))
+        }
+    }
+    let mut acc = 0u64
+    let start = support.start(mut g)
+    for j in 0u64 .. count {
+        let k = at(keys, ops[j].index)
+        let changed = if ops[j].kind == INSERT {
+            insert(mut t, k, ops[j].value)
+        } else {
+            remove(mut t, k)
+        }
+        support.add(mut acc, support.bit(changed))
+    }
+    support.stop(mut g, start)
+    (count, acc)
+}
+
+fn insert_case(mut t: Radix, keys: Keys, n: u64, mut g: support.Gate) -> (u64, u64) waits {
+    let order = permutation(n, 1)
+    let mut values: List[i64] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        list.push(mut values, val(order[j]))
+    }
+    let mut acc = 0u64
+    let start = support.start(mut g)
+    for j in 0u64 .. n {
+        support.add(mut acc, support.bit(insert(mut t, at(keys, order[j]), values[j])))
+    }
+    support.stop(mut g, start)
+    (n, acc)
+}
+
+fn remove_case(mut t: Radix, keys: Keys, n: u64, mut g: support.Gate) -> (u64, u64) waits {
+    let order = permutation(n, 8)
+    let mut acc = 0u64
+    let start = support.start(mut g)
+    for j in 0u64 .. n {
+        support.add(mut acc, support.bit(remove(mut t, at(keys, order[j]))))
+    }
+    support.stop(mut g, start)
+    (n, acc)
+}
+
+pub fn run(case: String, n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let seeds = if case == "churn" {
+        support.min(n, 16384)
+    } else {
+        n
+    }
+    let keys = workload(if case == "mixed" || case == "churn" {
+        2 * seeds
+    } else {
+        seeds
+    })
+    let mut t = new()
+    if case != "insert" {
+        fill(mut t, keys, seeds)
+    }
+    let (ops, checksum) = if case == "insert" {
+        insert_case(mut t, keys, n, mut g)
+    } else if case == "remove" {
+        remove_case(mut t, keys, n, mut g)
+    } else if case == "mixed" {
+        mixed(mut t, keys, n, mut g)
+    } else if case == "churn" {
+        churn(mut t, keys, n, mut g)
+    } else {
+        queries(case, t, keys, n, mut g)
+    }
+    let mut h = verify(mut t, n)
+    if case == "remove" {
+        for i in 0u64 .. support.min(n, 100) {
+            support.fold(mut h, support.bit(insert(mut t, at(keys, i), val(i))))
+        }
+        support.fold(mut h, verify(mut t, n))
+    }
+    support.Outcome(ops: ops, checksum: checksum, verify: h)
+}
+
+pub fn layout(n: u64) -> (u64, u64) {
+    let mut t = new()
+    fill(mut t, workload(n), n)
+    let empty: Bytes = list.new()
+    (bytes_held(t), prefix_count(t, empty))
+}
