@@ -284,6 +284,24 @@ pub(super) fn record_static(name: &'static [u8]) {
     hirsel_rt_kernel::run_stop::record(Stop::from_static(name))
 }
 
+/// Rebind the direct guest wait on whichever worker picked it up.
+/// # Safety
+/// The Unit owns the task and resumed on its live stack.
+pub(super) unsafe fn resume_parked_guest(task: *mut Task) {
+    unsafe {
+        let run = &*(*task).run;
+        run.readies.posted.begin_port_drain();
+        super::enter_task_tls(task);
+        crate::abi_tasks::task_resume((*task).running.context);
+        if hirsel_rt_kernel::run_stop::is_ended() {
+            // A refusal or peer stop woke this Unit. The dispatcher owns
+            // teardown; a guest retry could park on a condition nobody will settle.
+            switch_to_idle_exit(task);
+            std::hint::unreachable_unchecked();
+        }
+    }
+}
+
 pub(super) unsafe fn switch_to_idle(task: *mut Task) {
     // SAFETY: the running task is pinned here; only its run's dispatcher owns the idle stack.
     unsafe {

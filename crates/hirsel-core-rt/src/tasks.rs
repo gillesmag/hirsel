@@ -2253,6 +2253,7 @@ pub(crate) unsafe fn park_unit_alone(
             || !run.parked.is_empty()
             || run.readies.outside()
             || run.readies.has_pending()
+            || hirsel_rt_kernel::run_stop::is_ended()
         {
             return false;
         }
@@ -2267,12 +2268,7 @@ pub(crate) unsafe fn park_unit_alone(
         leave_task_tls();
         hirsel_rt_kernel::funding::Funding::unbind();
         crate::units::park(None);
-        // The caller takes its arrivals after resuming. Clear their flag
-        // independently of the scheduler's ready tokens.
-        let run = &*(*task).run;
-        run.readies.posted.begin_port_drain();
-        enter_task_tls(task);
-        abi::task_resume((*task).running.context);
+        stop::resume_parked_guest(task);
     }
     true
 }

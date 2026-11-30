@@ -1175,7 +1175,8 @@ also derives a budget of Units that may be off the CPU on a stack at once: at mo
 4,096, at most a quarter of the host's memory and address envelope, and at least one
 per root. A Unit is counted from its first wait or requeue on its turn's stack until
 that stack returns to the stock. A Unit whose first such wait would exceed the
-budget is refused: its own execution stops with `StackfulUnits`. No other execution
+budget is refused: its own execution stops with `StackfulUnits`. A direct guest
+wait observes the execution end before retrying its condition. No other execution
 stops, and Units that wait without a stack are not counted and still wake. A build
 without returnable waits (the debug engine) holds a stack for every waiting helper
 and so meets this bound at 4,096 waiting helpers.

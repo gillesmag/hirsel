@@ -77,6 +77,10 @@ fn run_host_pool_case() {
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    if case == "guest-park-refusal" {
+        exercise_guest_park_refusal(plan, pollers);
+        return;
+    }
     if case == "stack-budget" {
         exercise_stack_budget(plan, pollers);
         return;
@@ -318,6 +322,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     static FIRST: OnceLock<&Execution> = OnceLock::new();
     static HELD: OnceLock<u32> = OnceLock::new();
     static STACKLESS: AtomicUsize = AtomicUsize::new(0);
+    static PEER_RETURNED: AtomicUsize = AtomicUsize::new(0);
     static REFUSED: AtomicUsize = AtomicUsize::new(0);
     static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);
     static UNIT: [AtomicPtr<crate::units::Unit>; WAITS] =
@@ -325,15 +330,25 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     static SENT: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
     static ANSWER: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
     let named = |owner: &Execution| matches!(owner.end_reason(), Some(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits");
+    unsafe extern "C" fn waiting_peer(_: *mut crate::Context, _: *mut u8, _: *mut u8) -> u8 {
+        let task = crate::tasks::current_task();
+        HELD.set(running().unwrap().id).unwrap();
+        loop {
+            // SAFETY: the guest owns the active task and waits on its empty inbox.
+            let parked = unsafe { crate::tasks::park_unit_alone(task, false, || false) };
+            if !parked || hirsel_rt_kernel::run_stop::is_ended() {
+                PEER_RETURNED.store(1, Ordering::Release);
+                return 0;
+            }
+        }
+    }
+
     // Both roots and one helper.
     plan.stackful_units = 3;
     let first = move || {
         let owner = current_execution().unwrap();
         until(|| STACKLESS.load(Ordering::Acquire) == WAITS);
-        spawn(|| {
-            HELD.set(running().unwrap().id).unwrap();
-            park(None);
-        });
+        spawn(|| assert_guest_stack_stop(waiting_peer));
         until(|| {
             HELD.get()
                 .is_some_and(|&id| pool().units.get(id).unwrap().phase() == crate::units::PARKED)
@@ -395,6 +410,11 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     assert!(FIRST.set(first).is_ok());
     crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
     assert_eq!(FIRST_ENDED.load(Ordering::Acquire), 1);
+    assert_eq!(
+        PEER_RETURNED.load(Ordering::Acquire),
+        0,
+        "stopped peer resumed its guest wait"
+    );
 }
 
 #[test]
@@ -494,4 +514,70 @@ fn exercise_live_admission() {
         assert!(!second.is_ended());
     })
     .unwrap();
+}
+// A stackful connection wait normally returns to its guest-side retry loop.
+// When the stack budget stops its Place, the dispatcher must take control
+// before that loop can commit a second park.
+fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
+    use crate::{run_stop::Execution, tasks};
+    use hirsel_rt_kernel::Context;
+    static ENTERED: AtomicUsize = AtomicUsize::new(0);
+    static RESUMED: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
+        // The setup may itself obtain backing via a host wait. Release that
+        // admission, then occupy the sole slot as a parked peer would.
+        if running().unwrap().stackful.replace(false) {
+            pool().memory.release_stackful();
+        }
+        assert!(pool().memory.admit_stackful(false));
+        ENTERED.store(1, Ordering::Release);
+        // SAFETY: the root task is active throughout this connection wait.
+        unsafe { tasks::park_unit_alone(tasks::current_task(), false, || false) };
+        RESUMED.store(1, Ordering::Release);
+        0
+    }
+
+    plan.stackful_units = 1;
+    let owner = Execution::for_units(&|| {
+        assert_guest_stack_stop(body);
+        0
+    });
+    crate::units::launch::launch_executions(plan, pollers, &[&owner], 0).unwrap();
+    assert_eq!(
+        ENTERED.load(Ordering::Acquire),
+        1,
+        "guest must reach its direct park"
+    );
+    pool().memory.release_stackful();
+    assert_eq!(
+        RESUMED.load(Ordering::Acquire),
+        0,
+        "ended task resumed its guest wait"
+    );
+}
+
+#[test]
+fn stackful_guest_wait_delivers_its_stack_budget_refusal() {
+    check_host_case("guest-park-refusal");
+}
+
+fn assert_guest_stack_stop(body: crate::tasks::Body) {
+    use crate::{context, tasks};
+    use hirsel_rt_kernel::run_stop::EndReason;
+    let mut ctx = context::new(1 << 20);
+    let mut empty = 0;
+    // SAFETY: both zero-size operands stay live until the dispatcher returns.
+    let result = unsafe {
+        tasks::run_root_contained(
+            &mut ctx,
+            body,
+            &mut empty,
+            &mut empty,
+            0,
+            0,
+            Default::default(),
+        )
+    };
+    assert!(matches!(result, Err(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits"));
 }
