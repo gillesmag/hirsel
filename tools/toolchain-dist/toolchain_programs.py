@@ -69,6 +69,8 @@ def helper_args(grants, values):
             args.extend(['--grant', f"Secret:{fields['parameter']}={source}:{binding['fields'][0]} {fields['policy']}"])
         elif kind == 'Dir':
             args.extend(['--dir', fields[0].format_map(values)])
+        elif kind == 'ReadOnlyDir':
+            args.extend(['--grant', 'ReadOnlyDir=' + fields[0].format_map(values)])
         elif not fields:
             args.extend(['--grant', kind])
         else:

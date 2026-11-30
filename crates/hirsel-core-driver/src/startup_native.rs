@@ -116,7 +116,7 @@ fn place_words_are_plain_arguments_to_a_program() {
         (
             "dir",
             &with_dir,
-            vec![a.display().to_string()],
+            vec![hirsel_core_ids::launch::read_only_dir_slot(a.to_str().unwrap()).unwrap()],
             1 << 4,
             [
                 vec!["--hirsel-dry-run", &b, "x.txt"],

@@ -1,11 +1,16 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
 use super::{CRED, Grant, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes, io};
-use hirsel_core_ids::launch::{
-    FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, path_grant_refusal, xdg_slot,
+use crate::os::directory_grant::{self, Directory};
+use hirsel_core_ids::{
+    host_op::DIR_READ_ONLY,
+    launch::{
+        FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, XDG_FORMS, path_grant_refusal,
+        xdg_slot,
+    },
 };
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) fn prepare_host() -> io::Result<()> {
     // Arm the parent-death notification before acquiring store authority.
@@ -200,18 +205,11 @@ pub(crate) unsafe fn open_slots(
     inherited: bool,
     isolated: Option<&std::path::Path>,
 ) -> Result<DirectorySlots, StartupError> {
-    if let Some(path) = isolated {
-        return Ok(DirectorySlots {
-            handles: vec![
-                os.grant(path)
-                    .map_err(|error| directory_error(path, error))?;
-                input.directories_len
-            ],
-            finish: None,
-        });
-    }
     let mut slots = DirectorySlots::default();
-    let mut resolved = Vec::new();
+    let isolated_handle = isolated
+        .map(|path| os.grant(path).map_err(|error| directory_error(path, error)))
+        .transpose()?;
+    let mut pending = Vec::new();
     for index in 0..input.directories_len {
         let slot = if index == 0 && inherited {
             hirsel_rt_kernel::host::sys::INHERITED_STORE
@@ -219,25 +217,45 @@ pub(crate) unsafe fn open_slots(
             // SAFETY: this index names one pinned directory view.
             unsafe { bytes(*input.directories.add(index)) }
         };
-        slots.handles.push(match grant_directory(os, slot, index)? {
-            DirectoryGrant::Open(handle) => handle,
-            DirectoryGrant::Resolved(path) => {
-                resolved.push((index, path));
-                0
+        let (slot, rights) = match slot.strip_prefix(READ_ONLY_DIR_PREFIX.as_bytes()) {
+            Some(path) => (path, DIR_READ_ONLY),
+            None => (slot, 0),
+        };
+        let handle = if let Some(handle) = isolated_handle {
+            handle | rights
+        } else if slot == INHERITED_SLOT.as_bytes() {
+            let fd = FIRST_INHERITED_FD + index as i32;
+            take_inherited(fd)
+                .and_then(|dir| os.adopt(dir))
+                .map_err(|error| directory_error(Path::new(&format!("/dev/fd/{fd}")), error))?
+                | rights
+        } else if rights != 0 {
+            let path = Path::new(std::ffi::OsStr::from_bytes(slot));
+            let fd = directory_grant::open(path).map_err(|error| read_only_error(path, error))?;
+            os.adopt(fd).map_err(|error| directory_error(path, error))? | rights
+        } else {
+            let path = resolve_directory(slot)?;
+            match Directory::prepare(&path).map_err(|error| directory_error(&path, error))? {
+                Directory::Open(fd) => os
+                    .adopt(fd)
+                    .map_err(|error| directory_error(&path, error))?,
+                Directory::Missing { parent, names } => {
+                    let handle = os
+                        .adopt(parent)
+                        .map_err(|error| directory_error(&path, error))?;
+                    pending.push((handle, path, names));
+                    handle
+                }
             }
-        });
+        };
+        slots.handles.push(handle);
     }
-    if !resolved.is_empty() {
+    if !pending.is_empty() {
         slots.finish = Some(Box::new(move |process| {
-            for (index, path) in resolved {
-                let handle = create_resolved(process.os.as_mut().unwrap(), &path)?;
-                let grant = process
-                    ._metadata
-                    .iter_mut()
-                    .filter(|g| g.kind == super::DIR)
-                    .nth(index)
-                    .unwrap();
-                grant.handle = handle;
+            let os = process.os.as_mut().unwrap();
+            for (handle, path, names) in pending {
+                os.create_directory(handle, names)
+                    .map_err(|error| directory_error(&path, error))?;
             }
             Ok(())
         }));
@@ -255,104 +273,45 @@ pub(crate) fn host_scratch(os: &mut OsProvider) -> io::Result<u64> {
     os.grant(path)
 }
 
-/// A directory grant at startup: open, or a launcher-resolved directory
-/// whose path is checked and which is created and opened only after every
-/// other grant is (launch.md, Launcher-resolved directories).
-enum DirectoryGrant {
-    Open(u64),
-    Resolved(std::path::PathBuf),
-}
-
 fn directory_error(path: &Path, error: io::Error) -> StartupError {
     StartupError::path_grant("directory grant", path, error)
 }
 
-/// Open the directory grant `index`, configured as `slot`: a path,
-/// [`INHERITED_SLOT`] for the directory the launch passed at its descriptor,
-/// or a launcher-resolved directory, which is only resolved and checked here.
-fn grant_directory(
-    os: &mut OsProvider,
-    slot: &[u8],
-    index: usize,
-) -> Result<DirectoryGrant, StartupError> {
-    if slot == INHERITED_SLOT.as_bytes() {
-        let fd = FIRST_INHERITED_FD + index as i32;
-        return take_inherited(fd)
-            .and_then(|dir| os.adopt(dir))
-            .map(DirectoryGrant::Open)
-            .map_err(|error| {
-                directory_error(std::path::Path::new(&format!("/dev/fd/{fd}")), error)
-            });
+fn read_only_error(path: &Path, error: io::Error) -> StartupError {
+    if error.kind() == io::ErrorKind::NotFound {
+        let reason = path_grant_refusal(
+            "directory grant",
+            path,
+            Path::new(""),
+            "directory does not exist. Create it before starting the program.",
+        );
+        StartupError::PathGrant(reason, error)
+    } else {
+        directory_error(path, error)
     }
-    if let Some(xdg) = xdg_slot(slot) {
-        let xdg = xdg.map_err(|()| {
-            StartupError::Xdg("a launcher-resolved directory grant names no known form".into())
+}
+
+fn resolve_directory(slot: &[u8]) -> Result<PathBuf, StartupError> {
+    let Some(xdg) = xdg_slot(slot) else {
+        return Ok(Path::new(std::ffi::OsStr::from_bytes(slot)).to_owned());
+    };
+    let xdg = xdg.map_err(|()| {
+        StartupError::Xdg("a launcher-resolved directory grant names no known form".into())
+    })?;
+    let (_, variable, default) = XDG_FORMS[xdg.form];
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let base = absolute(variable)
+        .or_else(|| absolute("HOME").map(|home| home.join(default)))
+        .ok_or_else(|| {
+            StartupError::Xdg(format!(
+                "directory grant `{xdg}` needs ${variable} or $HOME set to an absolute path"
+            ))
         })?;
-        let (_, variable, default) = XDG_FORMS[xdg.form];
-        let absolute = |name: &str| {
-            std::env::var_os(name)
-                .map(std::path::PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
-        let base = absolute(variable)
-            .or_else(|| absolute("HOME").map(|home| home.join(default)))
-            .ok_or_else(|| {
-                StartupError::Xdg(format!(
-                    "directory grant `{xdg}` needs ${variable} or $HOME set to an absolute path"
-                ))
-            })?;
-        let path = base.join(xdg.app);
-        check_resolved(&path).map_err(|error| directory_error(&path, error))?;
-        return Ok(DirectoryGrant::Resolved(path));
-    }
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(slot));
-    os.grant(path).map(DirectoryGrant::Open).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            let reason = path_grant_refusal(
-                "directory grant",
-                path,
-                Path::new(""),
-                "directory does not exist. Create it before starting the program.",
-            );
-            StartupError::PathGrant(reason, error)
-        } else {
-            directory_error(path, error)
-        }
-    })
-}
-
-/// Each existing component of a resolved directory, symlinks followed, is a
-/// directory; a dangling symlink is refused, so nothing is created through it.
-fn check_resolved(path: &std::path::Path) -> io::Result<()> {
-    for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        match std::fs::symlink_metadata(prefix) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
-            Ok(_) if !std::fs::metadata(prefix)?.is_dir() => {
-                return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
-            }
-            Ok(_) => {}
-        }
-    }
-    Ok(())
-}
-
-/// Create a resolved directory's missing components, mode 0700 (an existing
-/// one is success), and open it. The last step before main.
-fn create_resolved(os: &mut OsProvider, path: &std::path::Path) -> Result<u64, StartupError> {
-    let refused = |error| directory_error(path, error);
-    for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        let name = std::ffi::CString::new(prefix.as_os_str().as_bytes())
-            .map_err(|_| refused(io::Error::from_raw_os_error(libc::EINVAL)))?;
-        // SAFETY: the name is a live NUL-terminated path.
-        if unsafe { libc::mkdirat(libc::AT_FDCWD, name.as_ptr(), 0o700) } != 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::EEXIST) {
-                return Err(refused(error));
-            }
-        }
-    }
-    os.grant(path).map_err(refused)
+    Ok(base.join(xdg.app))
 }
 
 impl super::OsProcess {

@@ -149,6 +149,72 @@ unsafe extern "C" fn entered(
     0
 }
 
+unsafe extern "C" fn write_directory_note(
+    context: *mut Context,
+    config: *const Config,
+    _: *mut hirsel_rt_kernel::process::MainResult,
+) -> u8 {
+    use crate::host_ops::hirsel_core_host_op as host;
+    use hirsel_core_ids::host_op::{CLOSE, OPEN, WRITE};
+    let literal = |value: &'static [u8]| Buffer {
+        data: value.as_ptr().cast_mut(),
+        len: value.len(),
+        capacity: 0,
+    };
+    // SAFETY: these cases bind only Dirs, with the directory under test last.
+    unsafe {
+        let dir = *(*config).grants.add((*config).grants_len - 1);
+        let file = host(context, OPEN, dir, &mut literal(b"note"), 3, 0);
+        assert_eq!((file.status, file.error), (0, IoError::OK));
+        let write = host(
+            context,
+            WRITE,
+            file.value,
+            &mut literal(b"grant note"),
+            0,
+            0,
+        );
+        assert_eq!((write.error, write.written), (IoError::OK, 10));
+        assert_eq!(
+            host(context, CLOSE, file.value, std::ptr::null_mut(), 0, 0).error,
+            IoError::OK
+        );
+    }
+    0
+}
+
+unsafe extern "C" fn read_only_directory_note(
+    context: *mut Context,
+    config: *const Config,
+    _: *mut hirsel_rt_kernel::process::MainResult,
+) -> u8 {
+    use crate::host_ops::hirsel_core_host_op as host;
+    use hirsel_core_ids::host_op::{CLOSE, OPEN};
+    let mut note = Buffer {
+        data: b"note".as_ptr().cast_mut(),
+        len: 4,
+        capacity: 0,
+    };
+    let mut other = Buffer {
+        data: b"other".as_ptr().cast_mut(),
+        len: 5,
+        capacity: 0,
+    };
+    // SAFETY: this case binds one Dir and each operand is live for the host call.
+    unsafe {
+        let dir = *(*config).grants;
+        let file = host(context, OPEN, dir, &mut note, 0, 0);
+        assert_eq!((file.status, file.error), (0, IoError::OK));
+        assert_eq!(
+            host(context, CLOSE, file.value, std::ptr::null_mut(), 0, 0).error,
+            IoError::OK
+        );
+        let refused = host(context, OPEN, dir, &mut other, 3, 0);
+        assert_eq!(refused.error, IoError::from_errno(libc::EACCES));
+    }
+    0
+}
+
 #[test]
 fn startup_raises_the_child_descriptor_limit() {
     use std::os::unix::process::CommandExt;
@@ -317,15 +383,69 @@ fn missing_grant_is_a_named_not_started_refusal() {
     );
     assert!(!fixture.root.path().join("main-ran").exists());
 }
-/// A path grant refusal identifies the absolute path even if it cannot be
-/// opened. Dir and Secret use the run's cwd. Exec may have a separate base.
+/// Writable Dir grants create usable roots. ReadOnlyDir keeps the missing-path
+/// diagnostic and refuses writes. Creation cannot cross a link or be redirected
+/// by replacing a parent after the launcher opened it.
 #[test]
 fn path_grant_startup_refusals_name_the_absolute_path() {
+    use hirsel_core_ids::launch::read_only_dir_slot;
+    use std::os::unix::fs::symlink;
+    const TEST: &str =
+        "entry::startup_host_tests::path_grant_startup_refusals_name_the_absolute_path";
+    const CHILD: &str = "HIRSEL_DIR_GRANT_LAW_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap();
+        let output = crate::test_process::command()
+            .args(["--exact", TEST, "--nocapture"])
+            .current_dir(&path)
+            .env(CHILD, "1")
+            .env("XDG_DATA_HOME", path.join("escape"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
     let fixture = Fixture::new();
-    let missing = b"npb-1621-no-such-directory/.data";
+    assert_eq!(
+        fixture.run_in(
+            &[DIR],
+            &[b"state/.data"],
+            &hirsel_core_os_directory_ops,
+            1 << 20,
+            OsProvider::probe_directory,
+            write_directory_note,
+        ),
+        0
+    );
+    assert_eq!(std::fs::read("state/.data/note").unwrap(), b"grant note");
+
+    let fixture = Fixture::new();
+    let read_only = read_only_dir_slot("state/.data").unwrap();
+    assert_eq!(
+        fixture.run_in(
+            &[DIR],
+            &[read_only.as_bytes()],
+            &hirsel_core_os_directory_ops,
+            1 << 20,
+            OsProvider::probe_directory,
+            read_only_directory_note,
+        ),
+        0
+    );
+    assert!(!Path::new("state/.data/other").exists());
+
+    let fixture = Fixture::new();
+    let missing = read_only_dir_slot("npb-1621-no-such-directory/.data").unwrap();
     let status = fixture.run_in(
         &[DIR],
-        &[missing],
+        &[missing.as_bytes()],
         &hirsel_core_os_directory_ops,
         4096,
         |_, _| panic!("an unopened Dir cannot probe"),
@@ -344,6 +464,45 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     );
     assert!(!resolved.exists());
     assert!(!fixture.root.path().join("main-ran").exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), "escape").unwrap();
+    for slot in [b"escape/project".as_slice(), b"\0xdg-data:project"] {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.run_in(
+                &[DIR],
+                &[slot],
+                &hirsel_core_os_directory_ops,
+                4096,
+                |_, _| panic!("a symlinked creation path cannot probe"),
+                entered,
+            ),
+            103
+        );
+        assert!(!outside.path().join("project").exists());
+        assert!(!fixture.root.path().join("main-ran").exists());
+    }
+
+    std::fs::create_dir("parent").unwrap();
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.run_in(
+            &[DIR, DIR],
+            &[b".", b"parent/.data"],
+            &hirsel_core_os_directory_ops,
+            1 << 20,
+            |os, handle| {
+                os.probe_directory(handle)?;
+                std::fs::rename("parent", "pinned")?;
+                symlink(outside.path(), "parent")
+            },
+            write_directory_note,
+        ),
+        0
+    );
+    assert_eq!(std::fs::read("pinned/.data/note").unwrap(), b"grant note");
+    assert!(!outside.path().join(".data").exists());
 
     let mut fixture = Fixture::new();
     fixture.secret_source = Some("file:no-such-secret-grant-file-6108");

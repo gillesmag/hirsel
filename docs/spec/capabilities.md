@@ -82,13 +82,13 @@ program code and has no host effect, and reports as
 [PROG-3](programs.md#prog-3-entry) says. Nothing else in a program receives authority from
 the host. A configuration is refused if it supplies a grant with no matching entry parameter.
 
-A `Dir` parameter is granted a path, or a directory the launcher resolves from the
-invoker's XDG base directories (`xdg-config:<app>`, `xdg-cache:<app>`, `xdg-data:<app>`,
-`xdg-state:<app>`; [launch](launch.md#launcher-resolved-directories)). The launcher creates
-such a directory when it is missing, and only as its last step before `main`, after every
-other grant above is given, so a run that does not start still has no host effect. A run
-whose resolved directory has no base, or whose existing path is not a directory, does not
-start.
+A `Dir` parameter is granted a writable path (`Dir`), a read-only path
+(`ReadOnlyDir`), or a writable directory relative to an XDG base (`ScopedDir`).
+The launcher creates missing writable directories after checking the other entry
+grants. A missing read-only directory refuses startup and tells the invoker to
+create it. A grant whose XDG form has no base or whose path names a non-directory
+also refuses startup. [Launch](launch.md#launcher-resolved-directories) specifies
+how the launcher resolves and creates directory grants.
 
 Native launches resolve relative directory grants and Secret source files against the
 program's working directory. When a startup refusal concerns a path the host could

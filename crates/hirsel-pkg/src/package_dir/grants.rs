@@ -4,8 +4,11 @@ use hirsel_core_net::{self as net, AddressDirection as A, GrantRule, Reach, Unix
 
 pub(super) fn directory(dir: D) -> Result<String, String> {
     match dir {
-        D::Dir(path) if !path.contains('\0') => Ok(path),
-        D::Dir(_) => Err("directory path contains NUL".into()),
+        D::Dir(path) if !path.is_empty() && !path.contains('\0') => Ok(path),
+        D::Dir(_) => Err("Dir requires a nonempty path without NUL".into()),
+        D::ReadOnlyDir(path) => {
+            hirsel_core_ids::launch::read_only_dir_slot(&path).map_err(str::to_owned)
+        }
         D::ScopedDir { kind, app } => {
             let form = match kind {
                 cfg::DirectoryKind::ConfigDir => 0,
@@ -132,6 +135,7 @@ pub(super) fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, Stri
             G::Process => out.mask |= 1 << Kind::Process as u8,
             G::Compiler => out.mask |= 1 << Kind::Compiler as u8,
             G::Dir(p) => out.directories.push(directory(D::Dir(p))?),
+            G::ReadOnlyDir(p) => out.directories.push(directory(D::ReadOnlyDir(p))?),
             G::ScopedDir { kind, app } => {
                 out.directories.push(directory(D::ScopedDir { kind, app })?)
             }

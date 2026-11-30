@@ -35,7 +35,7 @@ library("guest", dependency("rules"), "pub fn tick(x: u64) -> u64 { x }")
 manifest = root / "hostplace/hirsel.hcfg"
 manifest.write_text(manifest.read_text().replace(
     "dependencies: [", f'guest_archives: Some([("template", "guest")]), dependencies: [{dependency("guest")},'
-).replace("Dir(\"web\"),", 'Dir("web"), Compiler, Loader("visitors"),'))
+).replace('ReadOnlyDir("web"),', 'Dir("web"), Compiler, Loader("visitors"),'))
 
 source = root / "hostplace/main.hirsel"
 source.write_text(source.read_text().replace(

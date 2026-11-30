@@ -1,5 +1,5 @@
 //! Publish a checked program's typed export directory and code closure.
-use super::recipe_grants::{grant_name, net_rule};
+use super::recipe_grants::{directory_grant, grant_name, net_rule};
 use super::std_release::{StdSide, std_side};
 use super::*;
 use crate::code_admission::{

@@ -133,7 +133,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
             Grant::Clock | Grant::Random | Grant::Stdout | Grant::Stderr | Grant::Tasks => {
                 return Ok(());
             }
-            Grant::Dir(dir) => {
+            Grant::Dir(dir) | Grant::ReadOnlyDir(dir) => {
                 if !dir.is_empty()
                     && !dir.contains('\0')
                     && Path::new(dir)
@@ -176,6 +176,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
                 for dir in values {
                     let grant = match dir {
                         Directory::Dir(p) => Grant::Dir(p),
+                        Directory::ReadOnlyDir(p) => Grant::ReadOnlyDir(p),
                         Directory::ScopedDir { kind, app } => Grant::ScopedDir { kind, app },
                     };
                     check(&test, &grant)?;

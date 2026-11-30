@@ -61,6 +61,21 @@ pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
 /// its launch passes the directory as an inherited descriptor instead, so the
 /// executable does not depend on where it was built. No path contains NUL.
 pub const INHERITED_SLOT: &str = "\0";
+/// A directory slot with this prefix grants only read authority. The payload
+/// is a literal path or the inherited-slot marker.
+pub const READ_ONLY_DIR_PREFIX: &str = "\0ro:";
+
+pub fn read_only_dir_slot(path: &str) -> Result<String, &'static str> {
+    if path.is_empty() || path.contains('\0') {
+        return Err("ReadOnlyDir requires a nonempty path without NUL");
+    }
+    Ok(format!("{READ_ONLY_DIR_PREFIX}{path}"))
+}
+
+/// The literal path (or inherited marker) in a tagged read-only directory slot.
+pub fn read_only_dir_path(slot: &str) -> Option<&str> {
+    slot.strip_prefix(READ_ONLY_DIR_PREFIX)
+}
 /// The launcher-resolved directory forms (launch.md, Launcher-resolved
 /// directories): each form's name, its base variable and the base's default
 /// under `$HOME`.
@@ -119,6 +134,9 @@ pub fn valid_pool_name(name: &str) -> bool {
 /// `xdg-*:<app>` form as its tagged slot. A path that starts like a form is
 /// written with a leading `./`.
 pub fn dir_slot(text: &str) -> Result<String, String> {
+    if text.is_empty() || text.contains('\0') {
+        return Err("--dir requires a nonempty path without NUL".into());
+    }
     for (form, (name, ..)) in XDG_FORMS.iter().enumerate() {
         if let Some(app) = text
             .strip_prefix(name)

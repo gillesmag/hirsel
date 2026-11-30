@@ -115,7 +115,7 @@ pub type ArchiveFile {
     sha256: String,
 }
 
-pub type Directory = Dir(String) | ScopedDir(kind: DirectoryKind, app: String)
+pub type Directory = Dir(String) | ScopedDir(kind: DirectoryKind, app: String) | ReadOnlyDir(String)
 
 pub type NonDirGrant = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
     NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)

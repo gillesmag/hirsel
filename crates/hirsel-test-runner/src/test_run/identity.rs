@@ -32,7 +32,11 @@ pub(super) fn bindings(decl: &EntryDecl, options: &NativeOptions) -> Bindings {
             .directories
             .iter()
             .map(|directory| {
-                if std::path::Path::new(directory).is_absolute() {
+                let read_only = hirsel_core_ids::launch::read_only_dir_path(directory);
+                if std::path::Path::new(read_only.unwrap_or(directory)).is_absolute() {
+                    if read_only.is_some() {
+                        return "<inherited read-only directory>".into();
+                    }
                     "<inherited directory>".into()
                 } else {
                     directory.clone()

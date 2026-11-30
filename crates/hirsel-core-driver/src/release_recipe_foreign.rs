@@ -441,16 +441,14 @@ pub fn display_grants(recipe: &Recipe) -> Vec<String> {
                     grants.push(format!("Exec={file} {}", names.join(",")));
                 }
             }
-            GrantKind::Dir
-            | GrantKind::Net
-            | GrantKind::Env
-            | GrantKind::Foreign
-            | GrantKind::Loader => grants.extend(
-                grant
-                    .values
-                    .iter()
-                    .map(|v| format!("{}={v}", grant_name(grant.kind))),
-            ),
+            GrantKind::Dir => grants.extend(grant.values.iter().map(|v| directory_grant(v))),
+            GrantKind::Net | GrantKind::Env | GrantKind::Foreign | GrantKind::Loader => grants
+                .extend(
+                    grant
+                        .values
+                        .iter()
+                        .map(|v| format!("{}={v}", grant_name(grant.kind))),
+                ),
             GrantKind::Secret if !grant.values.is_empty() => grants.push("Secret".into()),
             GrantKind::Cred => {
                 if let [source, _] = grant.values.as_slice() {

@@ -7,18 +7,15 @@ use crate::entry::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
     STDIN, STDOUT, TASKS,
 };
+use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
 use hirsel_core_layout::{Os, Target};
 use hirsel_core_net::{GrantRule, exec};
 use hirsel_rt_kernel::entry::Requirement;
 use std::{
     collections::BTreeMap,
-    ffi::CString,
     io,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    },
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
 };
 
@@ -79,6 +76,7 @@ pub(crate) struct OpenedDir {
     pub(crate) spec: String,
     pub(crate) path: PathBuf,
     pub(crate) fd: OwnedFd,
+    pub(crate) read_only: bool,
 }
 
 /// Validated embedded secret grant (`Secret:<param>=file:<abs> <uses>`).
@@ -123,7 +121,7 @@ pub(crate) fn resolve_embedded_grants(
         .map_err(|_| "GrantSyntax(grants is not UTF-8)".to_owned())?;
 
     let mut grant_mask: u64 = 0;
-    let mut dir_specs: Vec<String> = Vec::new();
+    let mut dir_specs = Vec::new();
     let mut net_rules: Vec<String> = Vec::new();
     let mut exec_grants = Vec::new();
     let mut secrets: Vec<ParsedSecret> = Vec::new();
@@ -142,8 +140,8 @@ pub(crate) fn resolve_embedded_grants(
             grant_mask |= 1 << SECRET;
             continue;
         }
-        if let Some(spec) = line.strip_prefix("Dir=") {
-            dir_specs.push(spec.to_owned());
+        if let Some(spec) = directory_spec(line) {
+            dir_specs.push(spec);
             continue;
         }
         if let Some(rule) = line.strip_prefix("Net=") {
@@ -166,8 +164,8 @@ pub(crate) fn resolve_embedded_grants(
             return Err(format!("EnvSource({line})"));
         }
         for token in line.split_whitespace() {
-            if let Some(spec) = token.strip_prefix("Dir=") {
-                dir_specs.push(spec.to_owned());
+            if let Some(spec) = directory_spec(token) {
+                dir_specs.push(spec);
             } else if let Some(rule) = token.strip_prefix("Net=") {
                 check_target_net_rule(target, rule)?;
                 net_rules.extend(rule.split(';').map(str::to_owned));
@@ -215,7 +213,7 @@ pub(crate) fn resolve_embedded_grants(
         ));
     }
 
-    // Check every required parameter has a matching grant BEFORE creating xdg dirs.
+    // Check every required parameter has a matching grant before creating directories.
     let mut secret_by_param: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, s) in secrets.iter().enumerate() {
         secret_by_param.insert(s.param.as_str(), i);
@@ -265,43 +263,6 @@ pub(crate) fn resolve_embedded_grants(
         return Err("GrantOutsideWants(Exec)".into());
     }
 
-    // Validate & resolve directory grant paths before creating xdg-* directories.
-    let mut pending_dirs: Vec<(String, PathBuf, bool)> = Vec::with_capacity(dir_specs.len());
-    for spec in &dir_specs {
-        let (path, create_if_missing) = resolve_dir_spec(spec, &bases)?;
-        pending_dirs.push((spec.clone(), path, create_if_missing));
-    }
-
-    // Open store_dir first (must exist and be a directory, or create? EMB-3: store_dir
-    // is a directory the host provides; open with O_DIRECTORY).
-    let store_fd = open_directory(store_path)
-        .map_err(|e| format!("DirUnavailable({}, {})", store_path.display(), errno_of(&e)))?;
-    let store_ancestors = ancestor_identities(store_fd.as_raw_fd())
-        .map_err(|e| format!("DirUnavailable({}, {})", store_path.display(), errno_of(&e)))?;
-    let store_id = *store_ancestors
-        .first()
-        .ok_or_else(|| format!("DirUnavailable({}, 5)", store_path.display()))?;
-
-    // Open each extra Dir grant and check descriptor-derived StoreOverlapsDir.
-    let mut extra_dirs = Vec::with_capacity(pending_dirs.len());
-    for (spec, path, create_if_missing) in pending_dirs {
-        if create_if_missing {
-            ensure_xdg_dir(&path)
-                .map_err(|e| format!("DirUnavailable({}, {})", path.display(), errno_of(&e)))?;
-        }
-        let fd = open_directory(&path)
-            .map_err(|e| format!("DirUnavailable({}, {})", path.display(), errno_of(&e)))?;
-        let dir_ancestors = ancestor_identities(fd.as_raw_fd())
-            .map_err(|e| format!("DirUnavailable({}, {})", path.display(), errno_of(&e)))?;
-        let dir_id = *dir_ancestors
-            .first()
-            .ok_or_else(|| format!("DirUnavailable({}, 5)", path.display()))?;
-        if dir_ancestors.contains(&store_id) || store_ancestors.contains(&dir_id) {
-            return Err(format!("StoreOverlapsDir({spec})"));
-        }
-        extra_dirs.push(OpenedDir { spec, path, fd });
-    }
-
     // Verify all Secret files are readable and nonempty.
     for secret in &ordered_secrets {
         let bytes = std::fs::read(&secret.path).map_err(|_| {
@@ -320,12 +281,58 @@ pub(crate) fn resolve_embedded_grants(
         }
     }
 
+    let unavailable = |path: &Path, error: io::Error| {
+        format!("DirUnavailable({}, {})", path.display(), errno_of(&error))
+    };
+    let store_fd = directory_grant::open(store_path).map_err(|e| unavailable(store_path, e))?;
+    let store_ancestors =
+        ancestor_identities(store_fd.as_raw_fd()).map_err(|e| unavailable(store_path, e))?;
+    let store_id = store_ancestors[0];
+
+    // Check the pinned directories before any missing grant is created.
+    let mut pending = Vec::with_capacity(dir_specs.len());
+    for (spec, read_only) in dir_specs {
+        let path = resolve_dir_spec(spec, read_only, &bases)?;
+        let directory = if read_only {
+            directory_grant::open(&path).map(Directory::Open)
+        } else {
+            Directory::prepare(&path)
+        }
+        .map_err(|e| unavailable(&path, e))?;
+        let (parent, exists) = match &directory {
+            Directory::Open(fd) => (fd, true),
+            Directory::Missing { parent, .. } => (parent, false),
+        };
+        let ancestors =
+            ancestor_identities(parent.as_raw_fd()).map_err(|e| unavailable(&path, e))?;
+        if ancestors.contains(&store_id) || (exists && store_ancestors.contains(&ancestors[0])) {
+            return Err(format!("StoreOverlapsDir({spec})"));
+        }
+        pending.push((spec, read_only, path, directory));
+    }
+
+    let mut extra_dirs = Vec::with_capacity(pending.len());
+    for (spec, read_only, path, directory) in pending {
+        let fd = directory.finish().map_err(|e| unavailable(&path, e))?;
+        let ancestors = ancestor_identities(fd.as_raw_fd()).map_err(|e| unavailable(&path, e))?;
+        if ancestors.contains(&store_id) || store_ancestors.contains(&ancestors[0]) {
+            return Err(format!("StoreOverlapsDir({spec})"));
+        }
+        extra_dirs.push(OpenedDir {
+            spec: spec.to_owned(),
+            path,
+            fd,
+            read_only,
+        });
+    }
+
     Ok(ResolvedGrants {
         grant_mask,
         store_dir: OpenedDir {
             spec: store_dir_str.to_owned(),
             path: store_path.to_owned(),
             fd: store_fd,
+            read_only: false,
         },
         extra_dirs,
         net_rules,
@@ -390,82 +397,37 @@ fn parse_secret_grant(full: &str, rest: &str) -> Result<ParsedSecret, String> {
     })
 }
 
-fn resolve_dir_spec(spec: &str, bases: &DirBases) -> Result<(PathBuf, bool), String> {
+fn directory_spec(text: &str) -> Option<(&str, bool)> {
+    text.strip_prefix("Dir=")
+        .map(|spec| (spec, false))
+        .or_else(|| text.strip_prefix("ReadOnlyDir=").map(|spec| (spec, true)))
+}
+
+fn resolve_dir_spec(spec: &str, read_only: bool, bases: &DirBases) -> Result<PathBuf, String> {
     if spec.is_empty() || spec.as_bytes().contains(&0) {
         return Err(format!("DirSource({spec})"));
     }
-    if spec.starts_with("env:") || spec.starts_with("fd:") {
-        return Err(format!("DirSource({spec})"));
-    }
-    for (form, (prefix, ..)) in XDG_FORMS.iter().enumerate() {
-        if let Some(app) = spec
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.strip_prefix(':'))
-        {
-            if !valid_app(app) {
-                return Err(format!("DirSource({spec})"));
+    if !read_only {
+        for (form, (prefix, ..)) in XDG_FORMS.iter().enumerate() {
+            if let Some(app) = spec
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_prefix(':'))
+            {
+                if !valid_app(app) {
+                    return Err(format!("DirSource({spec})"));
+                }
+                let Some(base) = bases.for_form(form) else {
+                    return Err(format!("DirBase({prefix})"));
+                };
+                return Ok(base.join(app));
             }
-            let Some(base) = bases.for_form(form) else {
-                return Err(format!("DirBase({prefix})"));
-            };
-            return Ok((base.join(app), true));
         }
     }
     let path = Path::new(spec);
     if !path.is_absolute() {
         return Err(format!("DirSource({spec})"));
     }
-    Ok((path.to_owned(), false))
-}
-
-fn ensure_xdg_dir(path: &Path) -> io::Result<()> {
-    // Reject dangling symlinks or non-directory existing components.
-    for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        if prefix.as_os_str().is_empty() {
-            continue;
-        }
-        match std::fs::symlink_metadata(prefix) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-            Err(e) => return Err(e),
-            Ok(_) => {
-                if !std::fs::metadata(prefix)?.is_dir() {
-                    return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
-                }
-            }
-        }
-    }
-    for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        if prefix.as_os_str().is_empty() || prefix == Path::new("/") {
-            continue;
-        }
-        let name = CString::new(prefix.as_os_str().as_bytes())
-            .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-        // SAFETY: `name` is NUL-terminated.
-        if unsafe { libc::mkdirat(libc::AT_FDCWD, name.as_ptr(), 0o700) } != 0 {
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(libc::EEXIST) {
-                return Err(err);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn open_directory(path: &Path) -> io::Result<OwnedFd> {
-    let cpath = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    // SAFETY: `cpath` is a live NUL-terminated path.
-    let fd = unsafe {
-        libc::open(
-            cpath.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `open` returned a fresh owned descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    Ok(path.to_owned())
 }
 
 /// Walk `(st_dev, st_ino)` parent chain from an opened directory fd to filesystem root.
@@ -522,7 +484,7 @@ fn errno_of(err: &io::Error) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
 
     #[test]
     fn dir_bases_and_xdg_resolution() {

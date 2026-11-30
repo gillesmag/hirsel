@@ -1,6 +1,8 @@
 //! Directory and Exec-workdir grants passed to a test as inherited descriptors.
 use hirsel_core_driver::NativeOptions;
-use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT};
+use hirsel_core_ids::launch::{
+    FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, read_only_dir_path,
+};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -19,7 +21,7 @@ pub(crate) struct InheritedSlots(Vec<(PathBuf, i32)>);
 
 impl InheritedSlots {
     /// A directory that cannot be opened here stays a path, so the test's own
-    /// start refuses it as any launch's does.
+    /// startup applies the path grant's creation or refusal rule.
     pub(crate) fn take(options: &mut NativeOptions) -> Self {
         let mut slots = Vec::new();
         let mut inherit = |path: &Path, slot: usize| {
@@ -28,8 +30,13 @@ impl InheritedSlots {
             })
         };
         for (slot, directory) in options.directories.iter_mut().enumerate() {
-            if inherit(Path::new(directory), slot).is_some() {
-                *directory = INHERITED_SLOT.to_owned();
+            let read_only = read_only_dir_path(directory);
+            if inherit(Path::new(read_only.unwrap_or(directory)), slot).is_some() {
+                *directory = if read_only.is_some() {
+                    format!("{READ_ONLY_DIR_PREFIX}{INHERITED_SLOT}")
+                } else {
+                    INHERITED_SLOT.to_owned()
+                };
             }
         }
         let first = options.directories.len();

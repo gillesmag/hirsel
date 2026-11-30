@@ -67,7 +67,12 @@ impl Grants {
 
     /// Add one `--grant` value.
     pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
-        if let Some(pool) = value.strip_prefix("Loader=") {
+        if let Some(path) = value.strip_prefix("ReadOnlyDir=") {
+            self.directories
+                .push(hirsel_core_ids::launch::read_only_dir_slot(path)?);
+        } else if value == "ReadOnlyDir" {
+            return Err("ReadOnlyDir requires --grant ReadOnlyDir=PATH".into());
+        } else if let Some(pool) = value.strip_prefix("Loader=") {
             self.loader(pool)?;
         } else if value == "Loader" {
             return Err("Loader requires --grant Loader=POOL".into());
@@ -152,6 +157,7 @@ impl Grants {
 /// A directory grant that resolves inside the run's own working directory:
 /// relative, never climbing out of it.
 pub fn private_directory(path: &str) -> bool {
+    let path = hirsel_core_ids::launch::read_only_dir_path(path).unwrap_or(path);
     Path::new(path)
         .components()
         .all(|c| matches!(c, Component::CurDir | Component::Normal(_)))

@@ -120,6 +120,8 @@ pub unsafe extern "C" fn hirsel_core_entry_grant(
                     // Loader operations consume the pool's issued handle directly.
                     return if kind == LOADER {
                         grant.handle
+                    } else if kind == DIR {
+                        (n as u64 + 1) | (grant.handle & hirsel_core_ids::host_op::DIR_READ_ONLY)
                     } else {
                         n as u64 + 1
                     };

@@ -190,6 +190,11 @@ user and can rewrite it, or put another valid tape of the same program in its pl
 compares the program against the tape it is given. A `Sealed` verdict does not say which
 execution produced that tape.
 
+**Directory authority.** A `GRANT` records whether a directory is writable or
+read-only. Replay gives the entry parameter the recorded authority without
+opening a directory. Snapshots of directory values passed to another unit also
+carry their effective authority, including any narrowing by `host.read_only`.
+
 **Terminal bits.** The `GRANT` frame of a `Stdin`, `Stdout` or `Stderr` grant carries one
 byte after its kind: 1 when the stream was a terminal at launch, 0 otherwise
 ([stdin](../core/std/api/stdin.md#terminals)). `is_terminal` reads it and adds no frames, and
@@ -1096,7 +1101,7 @@ receiving stream as a `varint`, then:
 | 2 `Socket` | direction `u8` (0 made by `CONNECT`, 1 by `ACCEPT`); peer address, 19 bytes as a `LISTEN` delivery writes one; TLS `u8` 0, or 1 followed by the `TLS_CONNECT` success payload as `bytes`; state `u8`, bit 0 end of stream received and bit 1 reset received, as the sending unit's stream showed them (sockets that cross, above), other bits `Corrupt`; peer address for `CONNECT` the address it named |
 | 3 `Listener` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes |
 | 4 `UdpSocket` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes; peer `u8` 0, or 1 followed by the connected address, 19 bytes |
-| 5 capability | grant kind `u8` in `GrantKind`'s numbering (`Dir` 0, `Net` 1, `Clock` 2, `Random` 3, `Stdout` 4, `Stderr` 5, `Stdin` 6, `Env` 7, `Process` 8, `Tasks` 9, `Exec` 13, `Cred` 14; a `random_tape` cell is `Random`), as its `GRANT` frame writes it; then `bytes`: for `Net` its rule count `varint` and rules as the header's grant snapshot writes them after the `Net` kind byte; for `Env` its record as the header writes it after the `Env` kind byte; for `Cred` its record after its kind byte; for `Exec` the profile snapshot; for `Stdin`, `Stdout` and `Stderr` the terminal byte; for every other kind nothing |
+| 5 capability | grant kind `u8` as the `GRANT` frame writes it (`Dir` 0, `Net` 1, `Clock` 2, `Random` 3, `Stdout` 4, `Stderr` 5, `Stdin` 6, `Env` 7, `Process` 8, `Tasks` 9, `Exec` 13, `Cred` 14, read-only `Dir` 17; a `random_tape` cell is `Random`); then `bytes`: for `Net` its rule count `varint` and rules as the header's grant snapshot writes them after the `Net` kind byte; for `Env` its record as the header writes it after the `Env` kind byte; for `Cred` its record after its kind byte; for `Exec` the profile snapshot; for `Stdin`, `Stdout` and `Stderr` the terminal byte; for every other kind nothing |
 | 6 virtual capability | grant kind `u8`, as for tag 5; home stream `u32` |
 | 7 `Secret` | designation: origin kind `u8`, stream `u32`, ordinal `varint`; canonical policy text `bytes` |
 | 8 `KeyShare` | media origin (below); group `u8` (`X25519` 0, `P256` 1) |
@@ -1451,6 +1456,8 @@ prefix through the launch arguments to find and verify the pin.
   position for diagnostics and frame references. The host-issued `UdpSocket` close
   carries the literal argument byte `03` and the issuing task.
 - The `GRANT` frame of a `Stdin`, `Stdout` or `Stderr` grant holds its terminal byte.
+- The `GRANT` frame of a writable `Dir` uses kind 0, and a read-only `Dir` uses
+  kind 17. Neither carries a payload.
 - The `GRANT` frame of an `Exec` grant holds the total profile snapshot length, then its
   first payload chunk. `DATA` frames carry the remaining bytes.
 - An `Env` grant record holds the pattern list and the sorted name and value pairs. Values

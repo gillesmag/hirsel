@@ -374,8 +374,8 @@ resolved root is a directory opened with `O_DIRECTORY` and pinned as a descripto
 place serves its first session. Every program access is relative to that descriptor, as for
 any `Dir` grant. The grant sources resolve as follows:
 
-- **An absolute path.** It is accepted, and resolved with the symlink and creation rules of
-  [launch](launch.md#launcher-resolved-directories).
+- **An absolute path.** `Dir=` grants write access and `ReadOnlyDir=` grants read
+  access. Both use the rules in [launch](launch.md#launcher-resolved-directories).
 - **A launcher-resolved form** (`xdg-config:<app>`, `xdg-cache:<app>`, `xdg-data:<app>`,
   `xdg-state:<app>`). It resolves against `dir_bases`, never an environment variable.
   `dir_bases` is UTF-8 text of lines `config=<abs>`, `cache=<abs>`, `data=<abs>` and

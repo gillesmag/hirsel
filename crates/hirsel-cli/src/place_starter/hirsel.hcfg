@@ -14,7 +14,7 @@ pkg_v1.Package(
         exports: Some([("replay", Export(role: Replay, function: "replay"))]),
         grants: Some([
             Dir("."),
-            Dir("web"),
+            ReadOnlyDir("web"),
             Clock,
             Random,
             Tasks,

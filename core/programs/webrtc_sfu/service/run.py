@@ -79,7 +79,7 @@ def build(compiler, work, web, prefix=(), *, runtime=None):
         package = package_workspace(libraries)
         command = [
             *prefix, compiler, "build", package, "--libraries", libraries,
-            "--source-core", "--store", work / "compiler-store", "--dir", web,
+            "--source-core", "--store", work / "compiler-store", "--grant", f"ReadOnlyDir={web}",
             "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
             "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
                        "Connect 127.0.0.1/32 1-65535",

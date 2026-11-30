@@ -8,6 +8,7 @@
 //! reach the receiver's stream.
 use super::super::*;
 use crate::host_file::{DYNAMIC_GRANT, Registry};
+use hirsel_core_ids::host_op::DIR_READ_ONLY;
 use hirsel_core_layout::cross;
 use hirsel_core_net::{CredGrant, exec::ExecRules};
 use hirsel_rt_kernel::recording::group::Group;
@@ -136,6 +137,8 @@ unsafe fn secret(context: *const hirsel_rt_kernel::Context, word: u64) -> Vec<u8
 }
 
 fn grant(registry: &Registry, word: u64) -> Result<Grant, &'static str> {
+    let read_only = word & DIR_READ_ONLY != 0;
+    let word = word & !DIR_READ_ONLY;
     if word & DYNAMIC_GRANT == 0 {
         return Err(UNGRANTED);
     }
@@ -167,6 +170,7 @@ fn grant(registry: &Registry, word: u64) -> Result<Grant, &'static str> {
         Some(CrossGrant::Granted { kind, stored }) => CrossGrant::Granted {
             kind,
             stored: match kind {
+                0 if read_only => vec![1],
                 0 | 2..=6 | 8 | 9 | 13 => stored,
                 // A Net's rules, granted or narrowed, are its source's handle.
                 1 => net_rules(inner.map(|i| i.handle).or(replay_net).ok_or(NET_RULES)?)?,
@@ -268,6 +272,11 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
 /// Tag 5: `ordinal`, then the kind and its stored bytes as the grant
 /// snapshot encodes them.
 fn granted(out: &mut Vec<u8>, ordinal: u64, kind: u8, stored: &[u8]) {
+    let (kind, stored) = if kind == format::DIR_KIND && stored == [1] {
+        (format::READ_ONLY_DIR_KIND, &[][..])
+    } else {
+        (kind, stored)
+    };
     out.push(5);
     put_varint(out, ordinal);
     out.push(kind);
@@ -333,7 +342,7 @@ pub(in crate::tape) fn arrived(
     };
     if let Some(cred) = cred {
         designations.push(Designation {
-            word,
+            word: word & !DIR_READ_ONLY,
             handle: handle(generation, ordinal),
             cred,
         });

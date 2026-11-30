@@ -92,7 +92,9 @@ impl Corpus {
             if hirsel_pkg::package_dir::private_directory(directory) {
                 continue;
             }
-            let path = Path::new(directory);
+            let path = Path::new(
+                hirsel_core_ids::launch::read_only_dir_path(directory).unwrap_or(directory),
+            );
             if !path.is_absolute() {
                 return Err(invalid(
                     "directory grant can escape the private test directory",

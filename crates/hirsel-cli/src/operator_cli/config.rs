@@ -23,6 +23,7 @@ pub(super) fn decode<T: Config>(reader: impl Read) -> Result<T, Failure> {
 fn grant(g: G) -> String {
     match g {
         G::Dir(p) => format!("Dir={p}"),
+        G::ReadOnlyDir(p) => format!("ReadOnlyDir={p}"),
         G::Loader(pool) => format!("Loader={pool}"),
         G::Compiler => "Compiler".into(),
         G::ScopedDir { kind, app } => format!(

@@ -25,7 +25,7 @@ use crate::{
     stop_signals::StopSignals,
     units::{HostCall, off_slot},
 };
-use hirsel_core_ids::launch::Metadata;
+use hirsel_core_ids::{host_op::DIR_READ_ONLY, launch::Metadata};
 use hirsel_rt_kernel::entry::{Grant, Requirement};
 use hirsel_rt_kernel::{
     Context, cause,
@@ -55,7 +55,12 @@ pub(crate) unsafe fn capability_provider_and_handle(
             (grant.provider, grant.handle)
         } else {
             let grant = &*(*(*context).run).capabilities.add((handle - 1) as usize);
-            (grant.provider, grant.handle)
+            let key = if grant.kind == DIR {
+                grant.handle & !DIR_READ_ONLY
+            } else {
+                grant.handle
+            };
+            (grant.provider, key)
         }
     }
 }
@@ -596,28 +601,18 @@ impl OsProcess {
                 host,
             });
             process.bind_parameters(requirements, unread, describe_mode)?;
-            // The host check for Dir (openat2) runs on the first Dir parameter's
-            // root; when that is a launcher-resolved directory, it runs once the
-            // directory is opened, as nothing else can show it.
-            let probe_dir = (!describe_mode)
-                .then(|| requirements.iter().position(|r| r.kind == DIR))
-                .flatten()
-                .map(|n| (process.grants[n] - 1) as usize);
-            let mut probe = Some(probe);
-            if let Some(at) = probe_dir
-                && process._metadata[at].handle != 0
-            {
-                (probe.take().unwrap())(process.os.as_ref().unwrap(), process._metadata[at].handle)
-                    .map_err(StartupError::UnsupportedHostOpenat2)?;
+            // A grant awaiting creation holds its existing parent for this check.
+            if !describe_mode && let Some(n) = requirements.iter().position(|r| r.kind == DIR) {
+                let at = ((process.grants[n] & !DIR_READ_ONLY) - 1) as usize;
+                probe(
+                    process.os.as_ref().unwrap(),
+                    process._metadata[at].handle & !DIR_READ_ONLY,
+                )
+                .map_err(StartupError::UnsupportedHostOpenat2)?;
             }
-            // Every other grant is given: create and open the launcher-resolved
-            // directories, so a run that does not start leaves none behind.
+            // Every other grant is given. Create and open the missing writable directories.
             if let Some(finish) = dirs.finish {
                 finish(&mut process)?;
-            }
-            if let (Some(at), Some(probe)) = (probe_dir, probe) {
-                probe(process.os.as_ref().unwrap(), process._metadata[at].handle)
-                    .map_err(StartupError::UnsupportedHostOpenat2)?;
             }
             process.config.grants = process.grants.as_ptr();
             process.config.grants_len = process.grants.len();

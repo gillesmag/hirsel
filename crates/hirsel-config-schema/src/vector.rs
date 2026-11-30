@@ -51,7 +51,7 @@ fn compose_fragment(
     let checked = pkg_v1::VectorTests::read(spec.as_bytes(), limits)?;
     for (i, grant) in checked.tests.grants.iter().enumerate() {
         let Some(directory) = directory else { break };
-        if let pkg_v1::Grant::Dir(path) = grant {
+        if let pkg_v1::Grant::Dir(path) | pkg_v1::Grant::ReadOnlyDir(path) = grant {
             if Some(path.as_str()) != Path::new(directory).file_name().and_then(|n| n.to_str()) {
                 return Err(format!("unexpected vector directory {path:?}").into());
             }

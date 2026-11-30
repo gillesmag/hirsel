@@ -387,6 +387,7 @@ unsafe extern "C" fn invoke(
                 return stopped(run, "Compiler grant recording and replay are unavailable");
             }
             let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
+            let dir_right = hirsel_core_ids::host_op::DIR_READ_ONLY;
             let value = if req.kind == entry::ARGS {
                 let mut argv = Vec::new();
                 for n in 0..(*config).args_len {
@@ -408,13 +409,20 @@ unsafe extern "C" fn invoke(
             } else {
                 let (provider, handle) = if run.mode == 0 {
                     (
-                        *entry::hirsel_core_capability_provider(context, source),
-                        entry::hirsel_core_capability_handle(context, source),
+                        *entry::hirsel_core_capability_provider(context, source & !dir_right),
+                        entry::hirsel_core_capability_handle(context, source & !dir_right),
                     )
                 } else {
                     (*(*config).provider, 0)
                 };
-                let taped = if format::is_stream_grant(req.kind) {
+                let taped = if req.kind == entry::DIR {
+                    tape.grant(
+                        req.kind,
+                        (source & dir_right != 0).then(|| vec![1]),
+                        Some((provider, handle)),
+                    )
+                    .map(|(p, h, stored)| (p, h, stored == [1]))
+                } else if format::is_stream_grant(req.kind) {
                     let terminal = run.mode == 0
                         && (*(*config).capabilities.add((source - 1) as usize)).terminal;
                     tape.on_tape_stream(req.kind, (provider, handle), terminal)
@@ -426,7 +434,7 @@ unsafe extern "C" fn invoke(
                         .map(|(p, h)| (p, h, false))
                 };
                 match taped {
-                    Ok((p, h, terminal)) => {
+                    Ok((p, h, flag)) => {
                         if req.kind == entry::NET {
                             if run.mode != 0 && !run.launch.is_describe() {
                                 let Some(rules) = &replay_net_rules else {
@@ -505,11 +513,13 @@ unsafe extern "C" fn invoke(
                                 env.handle()
                             };
                             (*files).registry.host_grant(p, handle, entry::ENV)
+                        } else if req.kind == entry::DIR {
+                            (*files).registry.grant(p, h) | if flag { dir_right } else { 0 }
                         } else {
                             (*files).registry.grant_with_terminal(
                                 p,
                                 h,
-                                host_file::Terminal::of(terminal),
+                                host_file::Terminal::of(flag),
                             )
                         }
                     }

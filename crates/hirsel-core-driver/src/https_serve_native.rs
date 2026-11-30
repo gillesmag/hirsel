@@ -45,7 +45,8 @@ mod https_serve_laws {
         .map(|name| 1 << grant_kind(name).unwrap())
         .sum();
         options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
-        options.directories = vec![files.display().to_string()];
+        options.directories =
+            vec![hirsel_core_ids::launch::read_only_dir_slot(files.to_str().unwrap()).unwrap()];
         options.net_rules = rules
             .iter()
             .map(|rule| GrantRule::parse(rule).unwrap())

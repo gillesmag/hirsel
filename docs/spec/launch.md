@@ -103,11 +103,13 @@ schema fingerprints; a mismatch never rejects a compatible call.
 
 ## Launcher-resolved directories
 
-A `Dir` grant is a path, or one of four forms the launcher resolves at startup:
-`xdg-config:<app>`, `xdg-cache:<app>`, `xdg-data:<app>` and `xdg-state:<app>`. A CLI
-keeps its configuration, cache, data and state there without taking `Env` or knowing
-the invoker's home directory, as the XDG Base Directory specification lays them out.
-Each is an end-state grant source, as `env:` is for a `Secret`.
+A manifest grants a writable directory with `Dir("path")` or `ScopedDir(kind, app)`
+and a read-only directory with `ReadOnlyDir("path")`. On the command line,
+`--dir path` and `--grant ReadOnlyDir=path` give the two path forms, and
+`--dir xdg-config:<app>`, `xdg-cache:<app>`, `xdg-data:<app>` and
+`xdg-state:<app>` give the writable scoped forms. Scoped forms let a program
+use the invoker's XDG directories without taking `Env`. Read-only path grants
+give the entry parameter the same authority as `host.read_only`.
 
 - **Name.** `<app>` matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, so it is never `.`,
   `..`, a hidden name, a path or a flag. `hirsel build`, `run` and `test` refuse
@@ -117,7 +119,7 @@ Each is an end-state grant source, as `env:` is for a `Secret`.
   never recognises one by reading a path. A relative directory whose name starts
   like a form is written with `./`: `--dir ./xdg-config:foo` is that path. Displays
   (`Dir=` in the release manifest, `--dir` in a refusal) write the form as `--dir`
-  takes it.
+  takes it. A read-only slot has its own tag and always names a literal path.
 - **Base.** For `xdg-config` it is `$XDG_CONFIG_HOME` when that is set and absolute,
   else `$HOME/.config`; for `xdg-cache`, `$XDG_CACHE_HOME` or `$HOME/.cache`; for
   `xdg-data`, `$XDG_DATA_HOME` or `$HOME/.local/share`; for `xdg-state`,
@@ -130,16 +132,20 @@ Each is an end-state grant source, as `env:` is for a `Secret`.
   launch reads no environment: each form's base comes from the embedder's `dir_bases`
   ([EMB-3](embed.md#emb-3-embedded-launch)), and a form whose base is not given refuses
   `start`.
-- **Symlinks.** Each component is followed, as a path grant's open is. Every existing
-  component must be a directory once followed: a symlink to a directory is that
-  directory, and a dangling symlink or a file is refused (status 103, the `directory
-  grant` line with the resolved path), with nothing created through it.
-- **Creation.** The missing components are created with `mkdirat`, mode 0700, and an
-  `EEXIST` counts as success. They are created last: after every other grant is
-  given and every refusal [CAP-4](capabilities.md#cap-4-entry-grants) names has
-  passed, just before `main`, so a run that does not start leaves no directory behind.
+- **Creation.** The launcher opens an existing directory as named and keeps its
+  descriptor. Missing writable directories use the same creation rule for paths
+  and scoped forms. During creation, the opened directory stays within the
+  directory tree named by the grant because the launcher refuses symlinks and
+  `..` and opens each component relative to a pinned parent. Replacing a
+  parent's path leaves the walk on the opened parent. The launcher creates each
+  missing component with `mkdirat` and mode 0700. If a concurrent creator wins
+  that name, the launcher opens it only if it is a real directory. A symlink or
+  other non-directory gives the directory-grant diagnostic with the resolved path.
+  Principals with write access inside the named path's ancestors can populate the tree.
+  Creation runs after the other entry grants are checked, just before `main`.
   A replay, a describe launch and a launch whose directories are rebound (the dry
-  run and the prepare launch) create nothing.
+  run and the prepare launch) create nothing. A missing read-only path refuses
+  with status 103 and the startup diagnostic tells the invoker to create it.
 - **Recording.** The directory is the `Dir` grant's root, as a path grant's is; a
   recording holds the grant, not where it was resolved.
 

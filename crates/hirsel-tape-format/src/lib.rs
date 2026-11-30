@@ -271,6 +271,9 @@ pub const fn is_stream_grant(kind: u8) -> bool {
 }
 
 const SECRET_KIND: u8 = 11;
+pub const DIR_KIND: u8 = 0;
+/// The wire spelling of a Dir grant whose entry operand carries read-only authority.
+pub const READ_ONLY_DIR_KIND: u8 = 17;
 /// The nine call words that lead a delivered call's `PORT_NEXT` payload.
 const PORT_CALL_WORDS: usize = 9 * 8;
 const EXEC_KIND: u8 = 13;

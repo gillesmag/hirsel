@@ -341,12 +341,20 @@ fn build_embed_process(
     let adopt_dir = |os: &mut OsProvider, d: OpenedDir| -> Result<u64, String> {
         let path_disp = d.path.display().to_string();
         let fd: OwnedFd = d.fd;
-        (dir_ops.adopt)(os, fd).map_err(|e| {
-            format!(
-                "DirUnavailable({path_disp}, {})",
-                e.raw_os_error().unwrap_or(libc::EIO)
-            )
-        })
+        (dir_ops.adopt)(os, fd)
+            .map(|handle| {
+                if d.read_only {
+                    handle | hirsel_core_ids::host_op::DIR_READ_ONLY
+                } else {
+                    handle
+                }
+            })
+            .map_err(|e| {
+                format!(
+                    "DirUnavailable({path_disp}, {})",
+                    e.raw_os_error().unwrap_or(libc::EIO)
+                )
+            })
     };
     dir_handles.push(adopt_dir(&mut os, resolved.store_dir)?);
     for extra in resolved.extra_dirs {

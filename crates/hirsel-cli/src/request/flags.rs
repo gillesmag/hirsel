@@ -198,15 +198,7 @@ impl CompilerFlags {
                 Opt::Name(value) => flags.product_name = Some(value),
                 Opt::CoreProduct(value) => flags.core_product = Some(PathBuf::from(value)),
                 Opt::Dir(value) => {
-                    let mut slot = hirsel_core_ids::launch::dir_slot(&value)?;
-                    if command == "test"
-                        && hirsel_core_ids::launch::xdg_slot(slot.as_bytes()).is_none()
-                    {
-                        slot = std::path::absolute(slot)?
-                            .into_os_string()
-                            .into_string()
-                            .map_err(|_| "directory path is not UTF-8")?;
-                    }
+                    let slot = hirsel_core_ids::launch::dir_slot(&value)?;
                     flags.grants.directories.push(slot);
                 }
                 Opt::Grant(value) => flags.grants.grant(&value)?,
@@ -285,6 +277,24 @@ impl CompilerFlags {
                 | Opt::ProfTasks
                 | Opt::Transitive
                 | Opt::Unused => unreachable!("CLI early command option"),
+            }
+        }
+        if command == "test" {
+            use hirsel_core_ids::launch::{read_only_dir_path, read_only_dir_slot, xdg_slot};
+            for slot in &mut flags.grants.directories {
+                let read_only = read_only_dir_path(slot);
+                if read_only.is_none() && xdg_slot(slot.as_bytes()).is_some() {
+                    continue;
+                }
+                let path = std::path::absolute(read_only.unwrap_or(slot))?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "directory path is not UTF-8")?;
+                *slot = if read_only.is_some() {
+                    read_only_dir_slot(&path)?
+                } else {
+                    path
+                };
             }
         }
         if flags.test_since.is_some() && !flags.test_explain {

@@ -2,7 +2,7 @@ pub type Grant: codec = Dir(String) | ScopedDir(kind: DirectoryKind, app: String
     | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(NetRule) | Env(List[String])
     | Secret(parameter: String, source: Binding, policy: String) | Cred(parameter: String,
     source: String, policy: String) | Foreign(String) | Exec(policy: String, profiles: List[String])
-    | Loader(String)
+    | Loader(String) | ReadOnlyDir(String)
 
 pub type NetRule: codec = Listen(cidr: String, first_port: u16, last_port: u16) | Connect(
     cidr: String, first_port: u16, last_port: u16, public_only: Option[bool]) | UdpBind(

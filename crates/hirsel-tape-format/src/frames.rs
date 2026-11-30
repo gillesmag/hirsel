@@ -167,7 +167,12 @@ impl Encoder {
             Frame::Grant { gap, kind, args } => {
                 out.push(F_GRANT);
                 put_varint(out, *gap);
-                out.push(*kind);
+                let wire_kind = if *kind == DIR_KIND && args.as_deref() == Some(&[1]) {
+                    READ_ONLY_DIR_KIND
+                } else {
+                    *kind
+                };
+                out.push(wire_kind);
                 if *kind == ARGS_KIND {
                     put_bytes(
                         out,
@@ -573,7 +578,9 @@ impl Decoder {
                 }
                 F_GRANT => {
                     let gap = c.varint()?;
-                    let kind = c.u8()?;
+                    let wire_kind = c.u8()?;
+                    let read_only = wire_kind == READ_ONLY_DIR_KIND;
+                    let kind = if read_only { DIR_KIND } else { wire_kind };
                     if kind > SECRET_KIND && !matches!(kind, EXEC_KIND | CRED_KIND) {
                         return Err(Corrupt);
                     }
@@ -595,7 +602,9 @@ impl Decoder {
                         frames.push(frame);
                         continue;
                     }
-                    let args = if kind == ARGS_KIND {
+                    let args = if read_only {
+                        Some(vec![1])
+                    } else if kind == ARGS_KIND {
                         Some(c.bytes()?.to_vec())
                     } else if is_stream_grant(kind) {
                         let terminal = c.u8()?;
