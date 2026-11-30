@@ -89,6 +89,18 @@ pub(crate) enum HostCommand {
     Abort(Vec<u8>, Option<Vec<u8>>),
     StoreAccepted,
     Backup(Vec<u8>),
+    /// Stage the registration the host leased on the resident Execution.
+    Stage {
+        revision: Vec<u8>,
+        digest: Vec<u8>,
+        target: String,
+        store: (u64, u64),
+        activation: u64,
+        predecessor: Vec<u8>,
+        max_pause_ms: u64,
+    },
+    /// The host published the staged checkout and routes.
+    Published,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -59,32 +59,23 @@ fn generation_law_returned(outcome: Outcome) -> Option[u64] {
 fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext,
     TriggerLawTables]]], head_to: Sender[HeadInput], store_id: (u64, u64), activation: u64,
     take predecessor: Bytes, revision: u8, pool: Sender[WireAllocation[WireSession[
-    TriggerContext]]]) -> (Result[u64, GenerationRefusal], Bytes) waits {
+    TriggerContext]]]) -> (HostReply, Bytes, Sender[()]) waits {
     let n_place = 1048576u64
-    let (take sessions, _, _) = result.unwrap(stage_resident(code.describe(generation_law_new), c,
-        code.describe(trigger_law_schema), n_place, ReleaseImage(revision: trigger_scan_law_bytes(
-        32u64, revision), digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())))
-    let serving = Some(SessionGeneration(pool: channel.sender(pool), allocate: wire_allocator_at(
-        take sessions, n_place, 7u64)))
     let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
         digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())
-    let (take next, take description, take record) = result.unwrap(stage_resident(code.describe(
-        generation_law_new), c, code.describe(trigger_law_schema), n_place, take image))
-    let (take reads, _, _) = result.unwrap(stage_resident(code.describe(generation_law_new), c,
-        code.describe(trigger_law_schema), n_place, ReleaseImage(revision: trigger_scan_law_bytes(
-        32u64, revision), digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())))
-    let binding: Bytes = clone(record.binding)
-    let stamp = result.unwrap(generation_stamp(next, n_place, trigger_scan_law_bytes(32u64,
-        revision)))
-    let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
-        GenerationRefusal]]) = channel.new(1u64)
-    result.unwrap(channel.send(to, box.new(StagedGeneration(head: take next, publisher: take reads,
-        sessions: take serving, expected: store_id, activation: activation,
-        predecessor: take predecessor, fates: fate.Fates(all: Some(Release), entries: list.new()),
-        description: take description, record: take record, stamp: take stamp,
-        deadline: host.mono_ns(c) + 5000000000u64, answer: take answer))))
-    result.unwrap(channel.send(head_to, StageGeneration))
-    (result.unwrap(channel.receive(verdict)), take binding)
+    let (_, _, take record) = result.unwrap(stage_resident(code.describe(generation_law_new), c,
+        code.describe(trigger_law_schema), n_place, ReleaseImage(revision: clone(image.revision),
+        digest: clone(image.digest), target: string.new())))
+    let made = placing_at(code.describe(generation_law_new), n_place)
+    let candidate = ServingActivation(placing: share_placing(made), registries: ServingRegistries(
+        head: LocalRegistration(share_placing(made)), publisher: LocalRegistration(share_placing(
+        made)), sessions: LocalRegistration(take made)))
+    let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let reply = stage_candidate(take candidate, take image, store_id, activation, take predecessor,
+        5000u64, take published, StagePorts(staged: channel.sender(to), head: channel.sender(
+        head_to), pool: Some(channel.sender(pool)), schema: code.describe(trigger_law_schema),
+        clock: c, n_place: n_place))
+    (take reply, clone(record.binding), take publish_to)
 }
 
 fn generation_law_want(identity: View[Bytes]) -> Want {
@@ -202,15 +193,6 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     result.unwrap(channel.send(head_to, HeadContinue))
     match next_life_event(events) {
         Ok(Published(_)) => (),
-        Ok(HeadEnded(Error(Open(Place(_))))) => fail("DBG place"),
-        Ok(HeadEnded(Error(Open(Store(Full(_)))))) => fail("DBG store full"),
-        Ok(HeadEnded(Error(Open(Store(Missing(_)))))) => fail("DBG store missing"),
-        Ok(HeadEnded(Error(Open(Store(Stale(_)))))) => fail("DBG store stale"),
-        Ok(HeadEnded(Error(Open(Store(Io(_)))))) => fail("DBG store io"),
-        Ok(HeadEnded(Error(Open(Store(_))))) => fail("DBG store"),
-        Ok(HeadEnded(Error(Open(_)))) => fail("DBG open other"),
-        Ok(HeadEnded(Error(_))) => fail("DBG start error"),
-        Ok(HeadEnded(Ok(_))) => fail("DBG ended ok"),
         _ => fail("resident head did not publish"),
     }
     result.unwrap(channel.send(head_to, HeadContinue))
@@ -225,7 +207,7 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         12u64))) {
         fail("a generation that is not staged answered")
     }
-    let (stale, new_binding) = generation_law_stage(c, stage_to, head_to, store_id, installed,
+    let (stale, new_binding, _) = generation_law_stage(c, stage_to, head_to, store_id, installed,
         trigger_scan_law_bytes(32u64, 9u8), 23u8, pool)
     let (take first, first_old, first_new) = generation_law_hello(pool, r, c, tasks, socket_config,
         calls_to)
@@ -236,7 +218,7 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     if !none(kept_refused) {
         fail("a refused candidate closed a session of the current generation")
     }
-    if let Error(GenerationRefused(PredecessorChanged(found))) = stale {
+    if let PlaceInstallRefused(InstallPredecessor(found)) = stale {
         if found != old_record.binding {
             fail("stale predecessor refusal lost the resident binding")
         }
@@ -251,11 +233,16 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         Some(1u64) {
         fail("a refused candidate stopped the current generation")
     }
-    let (switched, _) = generation_law_stage(c, stage_to, head_to, store_id, installed, clone(
-        old_record.binding), 23u8, pool)
-    let Ok(activated) = switched else {
+    let (switched, _, publish_to) = generation_law_stage(c, stage_to, head_to, store_id, installed,
+        clone(old_record.binding), 23u8, pool)
+    let PlaceInstalled(activated, _) = switched else {
         fail("the head refused the staged generation")
     }
+    let (take waiting, early) = generation_law_request(pool, take kept)
+    if !none(early) {
+        fail("dispatch left the current generation before the host published the new one")
+    }
+    result.unwrap(channel.send(publish_to, ()))
     if generation_law_returned(generation_law_call(head_to, birth, 5u64, clone(new_key), 15u64)) !=
         Some(2u64) {
         fail("the head did not dispatch to the activated generation")
@@ -264,7 +251,7 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         16u64))) {
         fail("the replaced generation still answers")
     }
-    let (take replaced, closed) = generation_law_request(pool, take kept)
+    let (take replaced, closed) = generation_law_request(pool, take waiting)
     if closed != Some(1012u16) {
         fail("a session of the replaced generation stayed open")
     }

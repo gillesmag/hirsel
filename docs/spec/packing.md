@@ -1053,6 +1053,25 @@ switch together, and the predecessor keeps dispatching until its lease drops. A
 candidate that Runner never took cannot publish. Dropping a stage, or a refused
 publication, removes the candidate and leaves the current generation unchanged.
 
+The host asks the resident Runner for the switch with two frames. `HostStage` names
+the candidate's release image (revision, digest, target), the Store identity, the
+activation to install, the predecessor binding and the longest write pause in
+milliseconds. Runner takes the staged candidate, checks it against those words and
+hands it to the head. The head fences new writes, installs at its own write
+boundary and answers once: `PlaceInstalled(v, false)` after the Store acknowledged,
+`PlaceInstallRefused(cause)` for a typed refusal, `PlaceRefused("StageBusy")` while
+another candidate is staged, `PlaceRefused("StageExpired")` when the pause ran out
+before the write boundary, or `PlaceUncertain` when the commit's outcome is unknown.
+A refusal leaves the current generation serving and writing. A host that staged
+nothing gets `PlaceInstallRefused(InstallPlace)`.
+
+After `PlaceInstalled` the head keeps the fence and keeps dispatching to the
+predecessor until the host sends `HostPublished`. The host sends it after it
+published the checkout and routes. Only then does the head move its Registry, the
+publisher and the session pool to the candidate and resume writes. A host that is
+lost between the answer and `HostPublished` ends the head; the next open reads the
+durable activation. `HostPublished` with no installed candidate is ignored.
+
 The launcher keeps a stop handle for each installed Place. For a registration
 whose captures freeze into host storage, that handle names the dormant successor.
 Taking the handle or checking for a stop leaves the Place dormant. A Kill before

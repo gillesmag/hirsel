@@ -311,7 +311,7 @@ fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n
 
 // The image a release names. A launched process reads its own from its launch
 // words. A resident process takes a staged candidate's from the admitted recipe.
-type ReleaseImage {
+type ReleaseImage: send {
     revision: Bytes,
     digest: Bytes,
     target: String

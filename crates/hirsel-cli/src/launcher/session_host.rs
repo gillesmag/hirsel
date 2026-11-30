@@ -33,6 +33,26 @@ impl Wire for HostCommand {
                 w.u32(5);
                 w.bytes(a);
             }
+            Self::Stage {
+                revision,
+                digest,
+                target,
+                store,
+                activation,
+                predecessor,
+                max_pause_ms,
+            } => {
+                w.u32(6);
+                w.bytes(revision);
+                w.bytes(digest);
+                w.bytes(target.as_bytes());
+                w.u64(store.0);
+                w.u64(store.1);
+                w.u64(*activation);
+                w.bytes(predecessor);
+                w.u64(*max_pause_ms);
+            }
+            Self::Published => w.u32(7),
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -43,6 +63,16 @@ impl Wire for HostCommand {
             3 => Self::Abort(r.bytes()?, r.option(Reader::bytes)?),
             4 => Self::StoreAccepted,
             5 => Self::Backup(r.bytes()?),
+            6 => Self::Stage {
+                revision: r.bytes()?,
+                digest: r.bytes()?,
+                target: r.string()?,
+                store: (r.u64()?, r.u64()?),
+                activation: r.u64()?,
+                predecessor: r.bytes()?,
+                max_pause_ms: r.u64()?,
+            },
+            7 => Self::Published,
             _ => return Err(malformed("host command tag")),
         })
     }

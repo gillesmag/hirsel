@@ -24,6 +24,8 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
     stamp: Bytes,
     deadline: u64,
     answer: Sender[Result[u64, GenerationRefusal]],
+    // The host sends here once it published the checkout and routes.
+    published: Receiver[()],
 }
 
 // The head's ends: candidates arrive on `staged`, and the activated generation's
@@ -105,8 +107,10 @@ fn restamp_triggers[G: send, H: shareable + inert + send](mut head: Head[G, H],
 
 // The writer boundary of a generation switch. Outstanding syncs and parked
 // attempts finish on the current generation first. A refusal before the Store
-// commit leaves the current generation serving. An uncertain commit ends the
-// head, and the next open reads which activation is durable.
+// commit leaves the current generation serving. After the commit the head answers
+// and waits for the host's publication; a host that never publishes ends the head.
+// An uncertain commit also ends it, and the next open reads which activation is
+// durable.
 fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     mut state: HeadLoop, control: HeadDrain, ports: Generations[G, H], mut staged: Option[Box[
     StagedGeneration[G, H]]]) -> Result[(), store.Error] waits {
@@ -131,7 +135,8 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     let StagedGeneration(head: take reg, publisher: take reads, sessions: take serving,
         expected: expected, activation: activation, predecessor: take predecessor,
         fates: take fates, description: take description, record: take record, stamp: take stamp,
-        answer: take answer, ..) = box.unbox(option.unwrap(replace(mut staged, None)))
+        answer: take answer, published: take published, ..) = box.unbox(option.unwrap(replace(
+        mut staged, None)))
     let mut next = take reg
     if let Error(cap) = prepare_event_writers(mut next) {
         let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
@@ -148,6 +153,12 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
         fates, description, record)
     match take installed {
         Ok(version) => {
+            let _ = channel.try_send(answer, Ok(version))
+            // The host's dispatch finds this generation only after it published the
+            // checkout and routes. No Registry moves and no write resumes before that.
+            if let Error(_) = channel.receive(published) {
+                return Error(Lost)
+            }
             head.r = take next
             // The publisher takes the Registry before the wake that follows it.
             if let Ok(()) = channel.send(ports.publisher, box.new(take queries)) {
@@ -159,7 +170,6 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             }
             restamp_triggers(mut head, take stamp)
             resume_generation_writes(mut head, mut state, control)
-            let _ = channel.try_send(answer, Ok(version))
             Ok(())
         },
         Error(InstallUncertain(take problem)) => {
@@ -176,4 +186,124 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             Ok(())
         },
     }
+}
+
+// The candidate the host staged on this Execution, as its lifecycle frame names it.
+type StageRequest: send {
+    image: ReleaseImage,
+    store: (u64, u64),
+    activation: u64,
+    predecessor: Bytes,
+    pause_ms: u64,
+    published: Receiver[()],
+    answer: Sender[HostReply],
+}
+
+// The serving supervisor's ends of one generation switch.
+type StagePorts[G: send, H: shareable + inert + send]: send {
+    staged: Sender[Box[StagedGeneration[G, H]]],
+    head: Sender[HeadInput],
+    pool: Option[Sender[WireAllocation[WireSession[G]]]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    clock: Clock,
+    n_place: u64,
+}
+
+type StageJob[G: send, H: shareable + inert + send]: send {
+    request: Box[StageRequest],
+    ports: StagePorts[G, H],
+}
+
+fn install_refusal(problem: OpenError) -> InstallRefusal {
+    match problem {
+        Store(Held) => InstallHeld,
+        Store(Full(_)) => InstallCapacity,
+        Store(_) => InstallStore,
+        Place(_) => InstallPlace,
+        Migrate(_) => InstallMigration,
+        NotCurrent(_) => InstallCurrent,
+        IdentityUnknown => InstallIdentity,
+        InstallVersion(next) => InstallWrongVersion(next),
+        PredecessorChanged(found) => InstallPredecessor(clone(found)),
+        Unsettled(_) => InstallUnsettled,
+        _ => InstallConfig,
+    }
+}
+
+// Describes one taken candidate from its own bound rows and the image the host
+// names, hands it to the head with the session pool, and reports the head's
+// verdict. `PlaceInstalled` means the activation is durable and the head now
+// waits for the host's publication.
+fn stage_candidate[G: send, H: shareable + inert + send](take activation: ServingActivation[G, H],
+    take image: ReleaseImage, expected: (u64, u64), version: u64, take predecessor: Bytes,
+    pause_ms: u64, take published: Receiver[()], take ports: StagePorts[G, H]) -> HostReply waits {
+    let ServingActivation(placing: made, registries: take registries) = take activation
+    let StagePorts(staged: take staged, head: take head, pool: take serving_pool, schema: schema,
+        clock: clock, n_place: n_place) = take ports
+    if made.n_place != n_place {
+        return PlaceInstallRefused(InstallPlace)
+    }
+    let ServingRegistries(head: take head_source, publisher: take publisher_source,
+        sessions: take session_source) = take registries
+    let Ok(take next) = task_registry(take head_source) else {
+        return PlaceInstallRefused(InstallPlace)
+    }
+    let Ok(take reads) = task_registry(take publisher_source) else {
+        return PlaceInstallRefused(InstallPlace)
+    }
+    let Ok(take serving) = task_registry(take session_source) else {
+        return PlaceInstallRefused(InstallPlace)
+    }
+    let Ok(take tables) = store.describe_declarations(clock, schema) else {
+        return PlaceInstallRefused(InstallMigration)
+    }
+    let revision: Bytes = clone(image.revision)
+    let Ok((take description, take record)) = activation_of(next, n_place, take tables,
+        take image) else {
+        return PlaceInstallRefused(InstallPlace)
+    }
+    let Ok(take stamp) = generation_stamp(next, n_place, take revision) else {
+        return PlaceInstallRefused(InstallIdentity)
+    }
+    let Some(take pool) = take serving_pool else {
+        return PlaceRefused("StageBusy")
+    }
+    // Activation versions only grow, so each switched generation gets its own stamp.
+    let sessions = SessionGeneration(pool: take pool, allocate: wire_allocator_at(take serving,
+        n_place, version + 1u64))
+    let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
+        GenerationRefusal]]) = channel.new(1u64)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), pause_ms)
+    let candidate = StagedGeneration(head: take next, publisher: take reads, sessions: Some(
+        take sessions), expected: expected, activation: version, predecessor: take predecessor,
+        fates: fate.Fates(all: Some(Release), entries: list.new()), description: take description,
+        record: take record, stamp: take stamp, deadline: deadline, answer: take answer,
+        published: take published)
+    if let Error(_) = channel.try_send(staged, box.new(take candidate)) {
+        return PlaceRefused("StageBusy")
+    }
+    if let Error(_) = channel.send(head, StageGeneration) {
+        return PlaceRefused("StageBusy")
+    }
+    match channel.receive(verdict) {
+        Ok(Ok(installed)) => PlaceInstalled(installed, false),
+        Ok(Error(GenerationRefused(why))) => PlaceInstallRefused(install_refusal(why)),
+        Ok(Error(GenerationBusy)) => PlaceRefused("StageBusy"),
+        Ok(Error(GenerationExpired)) => PlaceRefused("StageExpired"),
+        // A head that ended without a verdict may have reached the commit.
+        _ => PlaceUncertain,
+    }
+}
+
+// Takes the registration the host staged on this Execution and stages it. A host
+// that staged nothing fails this task, and the lifecycle reader answers for it.
+fn stage_installed[G: send, H: shareable + inert + send](take job: StageJob[G, H]) -> () waits {
+    let StageJob(request: take asked, ports: take ports) = take job
+    let StageRequest(image: take image, store: expected, activation: version,
+        predecessor: take predecessor, pause_ms: pause_ms, published: take published,
+        answer: take answer) = box.unbox(take asked)
+    let activation: ServingActivation[G, H] = installed_bindings(bound_adapter(bound_handoff))
+    let reply = stage_candidate(take activation, take image, expected, version, take predecessor,
+        pause_ms, take published, take ports)
+    let _ = channel.send(answer, take reply)
 }

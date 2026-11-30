@@ -111,3 +111,79 @@ fn host_writer(take writer: HostWriter) -> bool waits {
     }
     false
 }
+
+fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, clock: Clock,
+    n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent]) -> Result[Option[
+    HostControl], StartError] {
+    let Some(LifecycleStartup(stream: take control, scratch)) = take startup else {
+        return Ok(None)
+    }
+    let (take input, take output) = net.split(take control)
+    let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
+    let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES, HostWriter(output: take output,
+        responses: take responses, sent: take notice), host_writer)
+    let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input,
+        to_head: channel.sender(to_head), life: channel.sender(life), answer: channel.sender(
+        answer), scratch: scratch, clock: clock, maximum: n_place), host_reader)
+    let (ack, take first_write): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let request = (take first_write, channel.sender(answer))
+    let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
+    Ok(Some(HostControl(answer: take answer, sent: take sent, reading: take reader,
+        writing: take writer, ack: take ack, acknowledging: take acknowledging)))
+}
+
+fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]) -> Result[
+    HeadInput, Capacity]) -> Option[T] waits {
+    let (host_result, response): (Sender[T], Receiver[T]) = channel.new(1u64)
+    let message = match request(take host_result) {
+        Ok(take command) => take command,
+        Error(_) => return None
+    }
+    if let Error(_) = channel.send(head, take message) {
+        return None
+    }
+    match channel.receive(response) {
+        Ok(take value) => Some(take value),
+        Error(_) => None
+    }
+}
+
+fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: bool) -> Result[
+    store.Exported, store.DeployError] waits {
+    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy,
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
+        let payload = ExportCommand(scratch: scratch, attempt: clone(attempt), retry: retry,
+            answer: take answer)
+        let command = box.new(take payload)
+        Ok(ExportCommand(take command))
+    })
+    let Some(take started) = take response else {
+        return Error(AttemptBusy)
+    }
+    store.export_copy(started?)
+}
+
+fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) ->
+    HostReply waits {
+    if list.len(attempt) != 16u64 || list.len(digest) != 32u64 {
+        return PlaceRefused("ExportMismatch")
+    }
+    let mut hash: Inline[u8, 32] =[0u8; 32]
+    for i in 0u64 .. 32u64 {
+        hash[i] = digest[i]
+    }
+    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
+        let request = store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline)
+        let command = box.new(CutoverWork(request: take request, result_to: take host_result))
+        Ok(StartCutover(take command))
+    })
+    match take response {
+        Some(Ok((version, waiting))) => PlaceInstalled(version, waiting),
+        Some(Error(Drift)) => PlaceDrift,
+        Some(Error(Store(Poisoned(_)))) => PlaceUncertain,
+        Some(Error(why)) => PlaceRefused(host_refusal(why)),
+        None => PlaceUncertain,
+    }
+}

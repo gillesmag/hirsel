@@ -134,6 +134,25 @@ fn session_vectors() {
             "07000000010000006703000000000000000100000007000000000000000500000001000000aa".into(),
         ),
         (
+            Request::Command(
+                serving(),
+                HostCommand::Stage {
+                    revision: vec![0xaa],
+                    digest: vec![0xbb],
+                    target: "t".into(),
+                    store: (1, 2),
+                    activation: 3,
+                    predecessor: vec![0xcc],
+                    max_pause_ms: 2000,
+                },
+            ),
+            "07000000010000006703000000000000000100000007000000000000000600000001000000aa01000000bb010000007401000000000000000200000000000000030000000000000001000000ccd007000000000000".into(),
+        ),
+        (
+            Request::Command(serving(), HostCommand::Published),
+            "070000000100000067030000000000000001000000070000000000000007000000".into(),
+        ),
+        (
             Request::Retire(group()),
             "0800000001000000670300000000000000".into(),
         ),

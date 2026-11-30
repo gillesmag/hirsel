@@ -220,6 +220,8 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     idle: Option[u64],
     first_write: Option[Sender[u64]],
     report: Option[Stderr],
+    // Where the serve task leaves its session pool for a generation switch.
+    pool: Option[Sender[Sender[WireAllocation[WireSession[G]]]]],
 }
 
 fn run_serve_place[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> () waits {
@@ -235,7 +237,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         proxies: take proxies, target: take target, publisher: take pub_to,
         registration: take source, digest: take digest, n_place: n_place, rooms, head: take head_to,
         inbox: take inbox, to: take to, events: take events, drain: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report) = take seed
+        idle: idle, first_write: take first_write, report: report, pool: take announce) = take seed
     let registered = match task_registry(take source) {
         Ok(take r) => take r,
         Error(take problem) => return Error(Open(Place(take problem)))
@@ -272,7 +274,8 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     }
     let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
         window: take drain, status: take status, idle: idle, first_write: take first_write,
-        report: report)), make, wire_allocator(take registered, n_place), take sessions)
+        report: report)), make, wire_allocator(take registered, n_place), take sessions,
+        take announce)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
     }
@@ -289,8 +292,9 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
 
 fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners]) ->
-    Result[u64, std.wsock.Error] waits {
+    take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
+    take announce: Option[Sender[Sender[WireAllocation[C]]]]) -> Result[u64,
+    std.wsock.Error] waits {
     let hooked = !none(sessions)
     let mut session_owners = take sessions
     let ServeTransport(listener: take listener, config: config, window, tasks: tasks, clock: time,
@@ -305,6 +309,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let (allocation, returns, allocation_task) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),
+    }
+    if let Some(take leave) = take announce {
+        let _ = channel.try_send(leave, channel.sender(allocation))
     }
     if let Some(control) = lifecycle {
         if let Error(_) = channel.send(control.events, ServePrepared) {
@@ -631,7 +638,7 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
             bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
             inbox: take inbox, to: take to)
-        match serve_sockets(take transport, None, make, take allocate, None) {
+        match serve_sockets(take transport, None, make, take allocate, None, None) {
             Ok(_) => Ok(()),
             Error(problem) => Error(problem)
         }
