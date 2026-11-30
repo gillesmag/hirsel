@@ -44,43 +44,7 @@ fn in_text(arch: Arch, text: &mut [u8], t: u64, d: u64, data: usize, fixup: Fixu
             }
             let field = word(text, site)?;
             let old = u32::from_le_bytes(*field);
-            let low = (to & 0xfff) as u32;
-            let new = match fixup.kind {
-                Kind::PageData => {
-                    let pages = (to >> 12) as i64 - (p >> 12) as i64;
-                    if old & 0x9f00_0000 != 0x9000_0000 || !(-(1 << 20)..1 << 20).contains(&pages) {
-                        return None;
-                    }
-                    let pages = pages as u32 & 0x1f_ffff;
-                    old & 0x9f00_001f | (pages & 3) << 29 | (pages >> 2) << 5
-                }
-                Kind::Low12AddData => {
-                    if old & 0x7fc0_0000 != 0x1100_0000 {
-                        return None;
-                    }
-                    old & !(0xfff << 10) | low << 10
-                }
-                Kind::Low12LoadData => {
-                    if old & 0x3b00_0000 != 0x3900_0000 {
-                        return None;
-                    }
-                    // A vector register's 128-bit access has size 0 and the high
-                    // operation bit set.
-                    let wide = old & 0x0480_0000 == 0x0480_0000;
-                    let scale = match (wide, old >> 30) {
-                        (true, 0) => 4,
-                        (true, _) => return None,
-                        (false, size) => size,
-                    };
-                    if low & ((1 << scale) - 1) != 0 {
-                        return None;
-                    }
-                    old & !(0xfff << 10) | (low >> scale) << 10
-                }
-                Kind::Abs64Text | Kind::Abs64Data | Kind::Rel64Text | Kind::Rel32Data => {
-                    return None;
-                }
-            };
+            let new = fixup.kind.patch_aarch64(old, p, to)?;
             *field = new.to_le_bytes();
         }
     }

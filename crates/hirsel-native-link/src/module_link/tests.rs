@@ -249,15 +249,18 @@ fn a_link_resolves_the_aarch64_reference_forms() {
         (BinaryFormat::MachO, Target::Aarch64Darwin),
     ] {
         let mut object = Object::new(format, Architecture::Aarch64, Endianness::Little);
-        let words: [u32; 6] = [
+        let words: [u32; 8] = [
             0x9400_0000, // 0: bl b
             0x9000_0000, // 4: adrp x0, slot of alloc
             0xf940_0000, // 8: ldr x0, [x0, low 12 of the slot]
             0x9000_0001, // 12: adrp x1, slot of &k
             0xf940_0021, // 16: ldr x1, [x1, low 12 of the slot]
             0xd65f_03c0, // 20: ret
+            0x9000_0002, // 24: adrp x2, b
+            0x9100_0042, // 28: add x2, x2, low 12 of b
         ];
-        let a: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut a: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        a.resize(4104, 0);
         let code = section(&mut object, ".text.a", SectionKind::Text, &a, 4);
         let other = section(
             &mut object,
@@ -273,7 +276,7 @@ fn a_link_resolves_the_aarch64_reference_forms() {
             &[0x11; 8],
             8,
         );
-        symbol(&mut object, ENTRY, Some((code, 24)), true);
+        symbol(&mut object, ENTRY, Some((code, 32)), true);
         let b = symbol(&mut object, "b", Some((other, 4)), false);
         let k = symbol(&mut object, "k", Some((constant, 8)), false);
         let alloc = symbol(&mut object, "hirsel_core_alloc", None, true);
@@ -313,6 +316,20 @@ fn a_link_resolves_the_aarch64_reference_forms() {
                 object::macho::ARM64_RELOC_GOT_LOAD_PAGEOFF12,
                 false,
             ),
+            (
+                24,
+                b,
+                elf::R_AARCH64_ADR_PREL_PG_HI21,
+                object::macho::ARM64_RELOC_PAGE21,
+                true,
+            ),
+            (
+                28,
+                b,
+                elf::R_AARCH64_ADD_ABS_LO12_NC,
+                object::macho::ARM64_RELOC_PAGEOFF12,
+                false,
+            ),
         ] {
             let flags = match target.object_format() {
                 ObjectFormat::Elf => RelocationFlags::Elf { r_type: elf_kind },
@@ -342,13 +359,16 @@ fn a_link_resolves_the_aarch64_reference_forms() {
             .encode();
         let module = Module::parse(&image).unwrap();
         let text = module.text();
-        assert_eq!(text.len(), 36);
-        // 32 bytes ahead is 8 instructions.
-        assert_eq!(text[0..4], 0x9400_0008u32.to_le_bytes());
+        assert_eq!(text.len(), 4116);
+        // b starts at 0x1010: 0x404 instructions ahead, one page plus 16 bytes.
+        assert_eq!(text[0..4], 0x9400_0404u32.to_le_bytes());
+        assert_eq!(module.header.text_align, 4096);
+        assert_eq!(text[24..28], 0xb000_0002u32.to_le_bytes());
+        assert_eq!(text[28..32], 0x9100_4042u32.to_le_bytes());
         // The pointer loads stay loads, and the gap is two `brk #0`.
         assert_eq!(text[4..24], a[4..24]);
-        assert_eq!(text[24..28], 0xd420_0000u32.to_le_bytes());
-        assert_eq!(text[28..32], 0xd420_0000u32.to_le_bytes());
+        assert_eq!(text[4104..4108], 0xd420_0000u32.to_le_bytes());
+        assert_eq!(text[4108..4112], 0xd420_0000u32.to_le_bytes());
         assert_eq!(
             module.text_fixups().collect::<Vec<_>>(),
             [

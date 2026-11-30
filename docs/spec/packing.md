@@ -179,7 +179,9 @@ and `P` the address of the site.
 | 7 `Rel64Text` | data | any | 64-bit `T + addend - P` |
 
 That is the whole set. Calls and branches inside the module are resolved by the `Compiler`
-and need no fixup. A reference the code makes through a global-offset entry reads a
+and need no fixup. When AArch64 code addresses local text with page and low-12
+instructions, the compiler aligns the module text to 4 KiB and resolves those fields
+before installation. A reference the code makes through a global-offset entry reads a
 **pointer slot**: 8 bytes of `data` after the import slots that an `Abs64Text` or
 `Abs64Data` fixup fills. On x86-64 a `mov` from such an entry becomes a `lea` of the target
 instead and needs no slot. The loader refuses any other kind, a kind on the wrong target or in the

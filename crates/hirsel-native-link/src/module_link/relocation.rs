@@ -9,8 +9,8 @@ pub(super) enum Use {
     Pointer,
     /// The second instruction of an aarch64 pointer load.
     PointerLow,
-    /// Direct AArch64 address of a local data symbol, with no pointer slot.
-    Data(Kind),
+    /// Direct AArch64 page or low-12 reference to a local symbol.
+    Direct(Kind),
     /// A 64-bit address word.
     Word,
     /// A 64-bit distance from a data field to its target (a PROG-9
@@ -43,8 +43,8 @@ fn elf_use(arch: Arch, r_type: u32) -> Result<Use, String> {
             R_AARCH64_CALL26 | R_AARCH64_JUMP26 => Use::Branch,
             R_AARCH64_ADR_GOT_PAGE => Use::Pointer,
             R_AARCH64_LD64_GOT_LO12_NC => Use::PointerLow,
-            r if r == elf::R_AARCH64_ADR_PREL_PG_HI21.0 => Use::Data(Kind::PageData),
-            r if r == elf::R_AARCH64_ADD_ABS_LO12_NC.0 => Use::Data(Kind::Low12AddData),
+            r if r == elf::R_AARCH64_ADR_PREL_PG_HI21.0 => Use::Direct(Kind::PageData),
+            r if r == elf::R_AARCH64_ADD_ABS_LO12_NC.0 => Use::Direct(Kind::Low12AddData),
             r if [
                 elf::R_AARCH64_LDST8_ABS_LO12_NC,
                 elf::R_AARCH64_LDST16_ABS_LO12_NC,
@@ -55,7 +55,7 @@ fn elf_use(arch: Arch, r_type: u32) -> Result<Use, String> {
             .iter()
             .any(|kind| kind.0 == r) =>
             {
-                Use::Data(Kind::Low12LoadData)
+                Use::Direct(Kind::Low12LoadData)
             }
             R_AARCH64_ABS64 => Use::Word,
             r if r == elf::R_AARCH64_PREL64.0 => Use::Distance,
@@ -96,12 +96,12 @@ impl member::Reloc {
                     (ARM64_RELOC_PAGE21, true, 2) => {
                         let imm = ((word >> 5) & 0x7ffff) << 2 | ((word >> 29) & 3);
                         (
-                            Use::Data(Kind::PageData),
+                            Use::Direct(Kind::PageData),
                             (i64::from(imm) << 43 >> 43) << 12,
                         )
                     }
                     (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x7fc0_0000 == 0x1100_0000 => (
-                        Use::Data(Kind::Low12AddData),
+                        Use::Direct(Kind::Low12AddData),
                         i64::from((word >> 10) & 0xfff),
                     ),
                     (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x3b00_0000 == 0x3900_0000 => {
@@ -111,7 +111,7 @@ impl member::Reloc {
                             word >> 30
                         };
                         (
-                            Use::Data(Kind::Low12LoadData),
+                            Use::Direct(Kind::Low12LoadData),
                             i64::from((word >> 10) & 0xfff) << scale,
                         )
                     }

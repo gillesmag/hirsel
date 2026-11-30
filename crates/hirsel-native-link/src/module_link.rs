@@ -379,7 +379,7 @@ pub fn link_members(
             match (kind, band, target) {
                 (Use::Word, Band::Data, Target::Place(..) | Target::Absolute(_)) => {}
                 (Use::Distance, Band::Data, Target::Place(..)) => {}
-                (Use::Data(_) | Use::Branch, Band::Text, Target::Place(..)) => {}
+                (Use::Direct(_) | Use::Branch, Band::Text, Target::Place(..)) => {}
                 (Use::Branch, Band::Text, Target::Row(row)) => {
                     link.rows.insert(row, 0);
                     row_stubs.insert(row, 0);
@@ -549,23 +549,36 @@ pub fn link_members(
                     &mut data_fixups,
                 )?;
             }
-            Use::Data(kind) => {
+            Use::Direct(kind) => {
                 let (to, offset) = link.place(target)?;
-                if to != Band::Data {
-                    return refuse("AArch64 local-data relocation outside data");
+                match to {
+                    Band::Data => text_fixups.push(Fixup {
+                        site: offset32(at, "text")?,
+                        kind,
+                        bias: 0,
+                        addend: data_target(
+                            offset,
+                            addend,
+                            0,
+                            slots + data.len() as u64,
+                            "AArch64 local-data",
+                        )?,
+                    }),
+                    Band::Text => {
+                        // With T on a 4 KiB boundary, ADRP page differences and
+                        // low-12 fields inside text are independent of T.
+                        text_align = text_align.max(4096);
+                        let target = offset
+                            .checked_add_signed(addend)
+                            .filter(|&n| n <= text.len() as u64)
+                            .ok_or("AArch64 local address outside text")?;
+                        let word: &mut [u8; 4] = (&mut text[field..field + 4]).try_into().unwrap();
+                        *word = kind
+                            .patch_aarch64(u32::from_le_bytes(*word), at, target)
+                            .ok_or("invalid AArch64 local-text instruction or address")?
+                            .to_le_bytes();
+                    }
                 }
-                text_fixups.push(Fixup {
-                    site: offset32(at, "text")?,
-                    kind,
-                    bias: 0,
-                    addend: data_target(
-                        offset,
-                        addend,
-                        0,
-                        slots + data.len() as u64,
-                        "AArch64 local-data",
-                    )?,
-                });
             }
             Use::Branch => {
                 let (to, offset) = match target {
