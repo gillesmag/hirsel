@@ -136,7 +136,26 @@ fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
     let _ = take completion
 }
 
+// Only the Wire route upgrades. An exchange on any other route is answered within its
+// request deadline, so its owner holds a session slot only in passing.
+fn passing_exchange(arrival: Arrival) -> bool {
+    let Web(exchange) = view arrival else {
+        return false
+    }
+    passing_target(exchange.target.target)
+}
+
+fn passing_target(uri: Bytes) -> bool {
+    let route = b"/hirsel"
+    let n = list.len(route)
+    if list.len(uri) < n || list.slice(uri, 0u64, n) != route {
+        return true
+    }
+    list.len(uri) > n && option.unwrap(list.get(uri, n)) != b'?'
+}
+
 type SessionTask {
+    passing: bool,
     handle: Task[Result[(), std.wsock.Error]],
     wake: Option[Sender[WireEvent]],
     retirement: Option[WireRetirement]
@@ -344,7 +363,15 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let mut idle = false
     let mut checking_idle = false
     let mut deferred: Option[ServeInput] = None
+    // The Front admits one connection beyond the session limit, so one arrival can wait.
+    let mut held: Option[(Arrival, u64)] = None
+    let mut passing = 0u64
     loop {
+        if map.len(owners) < limit && none(deferred) {
+            if let Some((take waited, at)) = replace(mut held, None) {
+                deferred = Some(Arrived(take waited, at))
+            }
+        }
         if retiring || serve_closing(lifecycle, time) {
             if let Some(take accept_task) = replace(mut accepting, None) {
                 let mut counted = take accept_task
@@ -477,8 +504,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             },
             OwnerEnded(id, count) => {
                 abandoned += count
-                if let Some(SessionTask(handle: take handle, wake: _,
+                if let Some(SessionTask(passing: brief, handle: take handle, wake: _,
                     retirement: take retirement)) = map.remove(mut owners, id) {
+                    if brief {
+                        passing -= 1u64
+                    }
                     let _ = task.join(take handle)
                     wire_retire(take retirement)
                     if let Some(mut tracked) = session_owners {
@@ -499,6 +529,12 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             },
             Arrived(take arrival, at) => {
                 if retiring || serve_closing(lifecycle, time) {
+                    continue
+                }
+                // A full place refuses only when sessions hold every slot. While a
+                // passing exchange holds one, the arrival waits for it to end.
+                if map.len(owners) >= limit && passing != 0u64 && none(held) {
+                    held = Some((take arrival, at))
                     continue
                 }
                 if idle {
@@ -563,6 +599,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         first_write: copy_write_notice(life.first_write))),
                     _ => None,
                 }
+                let brief = passing_exchange(arrival)
                 let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
                     proxies: take prefixes, service: take boxed, publisher: share_post(pub_to),
                     c: clone(config), reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks,
@@ -582,8 +619,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 } else {
                     task.spawn(tasks, bytes owner_bytes, take job, wire_accepted)
                 }
-                map.insert(mut owners, id, SessionTask(handle: take handle, wake: None,
-                    retirement: take retirement))
+                if brief {
+                    passing += 1u64
+                }
+                map.insert(mut owners, id, SessionTask(passing: brief, handle: take handle,
+                    wake: None, retirement: take retirement))
             },
         }
     }

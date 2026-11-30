@@ -322,6 +322,8 @@ scratch are separate. At m=262144 and q=4 the child allowance is 10,892,544 byte
 `runner.serve_wire` owns a bounded accept loop and an owner, reader and writer per connection.
 `max_sessions` bounds active owners independently of `socket.pending_max`.
 The listener can respond with HTTP 503 while a refusal worker is available.
+It refuses only when sessions hold every owner. While a site or status request
+holds one, the next connection waits for that request to end.
 
 `runner.admitted` carries the bound `Caller`, attenuated entry keys,
 recorded arrival and decision times, and byte allowances. The transport binds the

@@ -2535,6 +2535,9 @@ takes the Front stream, the lifecycle control stream, the group's scoped scratch
 directory, the typed serving launch fields and the opaque installed-bindings handle once. It passes its checked startup
 values to the serving factory. Both executors use the lifecycle stream and the
 scratch directory for export and backup. The Front stream carries ingress.
+A directly launched executable, such as a dev Place, serves through its own
+local Front. Runner then takes only the lifecycle stream and the scratch
+directory from the record, and answers the open on that stream.
 The serving fields include the child generation that the launcher assigned to
 this stream. Dev supplies its serving generation and a local Front uses its
 own generation. Runner uses that value for the acceptor fence. A Store
