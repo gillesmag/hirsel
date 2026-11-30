@@ -57,8 +57,8 @@ pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[()
 
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
     | LocallyUnknown | Decode(std.codec.DecodeError) | Full(Capacity) | ConnectDenied
-    | ConnectUnavailable | Unbound | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(
-    WorkerShortage)
+    | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16]) | CallerChanged
+    | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -103,6 +103,7 @@ pub opaque type Client {
     sig: Sender[wire_client.Incoming],
     pending_wake: bool,
     expired: bool,
+    last_close_code: Option[u16],
     tasks: Tasks,
     destination: wire_client.Destination,
     auth: credential.Session,
@@ -255,22 +256,26 @@ pub fn client_dial(tasks: Tasks, budget: WorkerBudget, dialer: std.wsock.Dialer,
 fn retry_open(e: CallError) -> bool {
     match e {
         Closed => true,
-        ConnectUnavailable => true,
+        ConnectUnavailable(_) => true,
+        PeerClosed(_) => true,
         _ => false,
     }
 }
 
-fn open_error(take e: wire_client.OpenError) -> CallError {
+fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallError {
     match e {
-        Unbound => Unbound,
+        Unbound(code) => Unbound(code),
         Fenced => CallerChanged,
         Underfunded(shortage) => Underfunded(shortage),
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
-        Transport(Protocol(4403u16)) => ConnectDenied,
-        Transport(Protocol(1013u16)) => ConnectUnavailable,
-        Transport(Http(503u16)) => ConnectUnavailable,
+        Transport(Protocol(4403u16)) if close_code == Some(4403u16) => ConnectDenied,
+        Transport(Protocol(1013u16)) => ConnectUnavailable(close_code),
+        Transport(Http(503u16)) => ConnectUnavailable(None),
         Transport(Allocation(cap)) => Full(cap),
-        _ => Closed,
+        Transport(_) => match close_code {
+            Some(code) => PeerClosed(code),
+            None => Closed,
+        },
     }
 }
 
@@ -279,8 +284,9 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     CallError] waits {
     let mut auth = take session
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
-    let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms,
-        mut inbox) ?=> open_error
+    let mut close_code: Option[u16] = None
+    let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms, mut inbox,
+        mut close_code) ?=> |e| open_error(e, close_code)
     let sig = channel.sender(conn.wake)
     let caller: store.Caller = clone(conn.caller)
     let clock = d.clock
@@ -295,9 +301,13 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     }
     let window = cell.get(conn.window)
     Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
-        expired: false, tasks, destination: take d, auth: take auth, caller: take caller,
-        keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32, subs: map.new(),
-        handles: map.new(), event_mode: false, version: 0u64, clock, window))
+        expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
+        caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32,
+        subs: map.new(), handles: map.new(), event_mode: false, version: 0u64, clock, window))
+}
+
+pub fn last_close_code(c: Client) -> Option[u16] {
+    c.last_close_code
 }
 
 // Where a later connection of this Caller continues this client's stream.
@@ -428,7 +438,8 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
     let Some(take conn) = replace(mut c.conn, None) else {
         return
     }
-    c.expired = wire_client.shut_code(conn) == Some(4401u16)
+    c.last_close_code = wire_client.shut_code(conn)
+    c.expired = c.last_close_code == Some(4401u16)
     let wire_client.Conn(from: take inbox, reading: take reader, writing: take writer, ..) =
         take conn
     let _ = task.cancel_join(take reader)
@@ -463,7 +474,7 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
 fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     let expired = replace(mut c.expired, false)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
-        mut c.mailbox) ?=> open_error
+        mut c.mailbox, mut c.last_close_code) ?=> |e| open_error(e, c.last_close_code)
     let changed = conn.caller != c.caller
     if changed {
         c.stream = conn.stream

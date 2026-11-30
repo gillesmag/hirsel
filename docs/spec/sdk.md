@@ -59,6 +59,8 @@ transact entries) appear under `call`; queries appear under `subscribe` and
 For a same-origin browser connection, `openPlace(path, options)` in `place.js`
 returns every namespace from `bind` together with `http`, `observe`,
 `whenReady` and `close`.
+It accepts the same options as `Client.open`, including `socket`, with browser
+storage, the generated bindings and same-origin endpoints supplied by default.
 
 The production profile is the default. It requires an HTTPS page and endpoint
 with the same origin and a `credential` source for Hello bytes.
@@ -539,6 +541,11 @@ bind (RUNNER-SPEC §15.6, J2). It is not a credential failure (J5). The client
 reconnects with jittered backoff and asks the source for the next Hello. The
 source may return the same bytes. An SSE consumer that gets a 503 with no
 body before the head re-requests the same way with the same credential.
+The client exposes the latest loss's peer Close code through `lastCloseCode`
+in TypeScript (also the second `onState` argument) and Swift, and
+`last_close_code` in Hirsel, with no code when none arrived, including an
+HTTP-rejected upgrade that the browser reports as WebSocket 1006 without its
+HTTP status.
 
 An SSE subscription (http.md B-9) shares the same credential source and the
 same refresh in flight. Its final event `expired`, and a 401 on any SSE

@@ -16,7 +16,8 @@ type Connection =
   | (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
   | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
   | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>});
-type Loss = {tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} | {tag: 'CredentialLost'; cause: string};
+type Loss = ({tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
+  {tag: 'CredentialLost'; cause: string}) & {closeCode?: number};
 
 export type Phase =
   | Connection
@@ -47,7 +48,8 @@ export type Event =
   | {tag: 'Stop'; state: Stopped; outcome?: LostCall; diagnostic?: string};
 
 export type Action =
-  | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'RecordLoss' | 'ResetReady' | 'ContinueFrame'}
+  | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
+  | {tag: 'RecordLoss'; closeCode?: number}
   | {tag: 'Begin' | 'SendPending'}
   | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
   | {tag: 'RefreshCredential'}
@@ -135,12 +137,13 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
 }
 
 function socketLoss(phase: Connection, code?: number): Loss {
-  if (code === 4403) return {tag: 'ConnectDenied'};
-  if (code === 4401) return {tag: 'CredentialLost', cause: 'Close 4401'};
+  if (code === 4403) return {tag: 'ConnectDenied', closeCode: code};
+  if (code === 4401) return {tag: 'CredentialLost', cause: 'Close 4401', closeCode: code};
   if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
-    return {tag: 'CredentialLost', cause: 'Close 1008 before Welcome'};
-  if (code === 1007 || code === 1008 || code === 1009) return {tag: 'Incompatible', code};
-  return {tag: 'Transient'};
+    return {tag: 'CredentialLost', cause: 'Close 1008 before Welcome', closeCode: code};
+  if (code === 1007 || code === 1008 || code === 1009) return {tag: 'Incompatible', code, closeCode: code};
+  const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
+  return {tag: 'Transient', closeCode};
 }
 
 const connected = (phase: Phase): phase is Connection =>
@@ -205,8 +208,9 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
     case 'SocketLost':
       if (connected(phase)) {
         const {credential, backoff} = phase;
-        return change({tag: 'Losing', epoch: phase.epoch + 1, credential, backoff, loss: socketLoss(phase, event.code)},
-          ...teardown, {tag: 'RecordLoss'});
+        const loss = socketLoss(phase, event.code);
+        return change({tag: 'Losing', epoch: phase.epoch + 1, credential, backoff, loss},
+          ...teardown, {tag: 'RecordLoss', closeCode: loss.closeCode});
       }
       break;
     case 'LossRecorded':

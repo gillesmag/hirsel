@@ -236,9 +236,10 @@ fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: L
         let (take handle, take refresh_task) = result.unwrap(credential.source(tasks,
             client.worker_cost(CredentialSource), RejectSource(replies: take replies,
             asks: take asks), sdk_rejected))
-        if let Error(Unbound) = client.client_at(tasks, client.worker_cost(SocketWorkers), net,
-            clock, random, keys, std.wsock.defaults(std.http_origin.native_origin()), address,
-            b"127.0.0.1", credential.shared(handle), None, 5000u64) {} else {
+        if let Error(Unbound(Some(1008u16))) = client.client_at(tasks, client.worker_cost(
+            SocketWorkers), net, clock, random, keys, std.wsock.defaults(
+            std.http_origin.native_origin()), address, b"127.0.0.1", credential.shared(handle),
+            None, 5000u64) {} else {
             fail("credential refusal did not end in Unbound")
         }
         result.unwrap(channel.try_receive(observed))

@@ -41,6 +41,8 @@ const gone: Outcome<Uint8Array> = {tag: 'Failed', value: {tag: 'Gone'}};
 
 export class Client implements EventTransport {
   state: State = 'Connecting';
+  private closeCode?: number;
+  get lastCloseCode(): number | undefined { return this.closeCode; }
   readonly generation: bigint;
   private readonly installationId: bigint;
   private readonly recovery: RecoveryDriver;
@@ -180,7 +182,7 @@ export class Client implements EventTransport {
       for (const call of this.calls) this.publications.reject(call, connectionError(this.phase, state));
       this.calls.clear();
     }
-    this.options.onState?.(state);
+    this.options.onState?.(state, this.lastCloseCode);
   }
   private async unavailable(error: unknown): Promise<void> {
     if (this.phase.tag === 'Closed') return;
@@ -282,6 +284,7 @@ export class Client implements EventTransport {
           break;
         }
         case 'RecordLoss':
+          this.closeCode = action.closeCode;
           void this.enqueue(async () => {
             if (!current(this.phase, scope)) return;
             await this.noteLost([...this.lanes.values()]);
@@ -355,7 +358,7 @@ export class Client implements EventTransport {
     socket.onclose = ({code}) => {
       void this.enqueue(() => this.apply({tag: 'Lost', values: [attempt, code]}));
     };
-    // The Close event supplies the peer code, including 1006 for a refused handshake.
+    // The Close event distinguishes a peer Close from browser status 1006.
     socket.onerror = () => {};
   }
   private incompatible(code: number, epoch = this.phase.epoch): Promise<void> {

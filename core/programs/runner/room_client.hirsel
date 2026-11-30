@@ -76,6 +76,7 @@ pub opaque type Membership[S, M] {
     conn: Option[wire_client.Conn],
     dial: Dial,
     auth: credential.Session,
+    last_close_code: Option[u16],
     caller: Option[store.Caller],
     message: std.codec.Codec[M],
     state: std.codec.Codec[S],
@@ -264,16 +265,16 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     Ok(())
 }
 
-fn connect(d: Dial, mut auth: credential.Session, expired: bool) -> Result[wire_client.Conn,
-    RoomError] waits {
+fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code: Option[u16]) ->
+    Result[wire_client.Conn, RoomError] waits {
     let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1"),
         clock: d.clock, random: d.random, socket: clone(d.socket), within_ms: d.within_ms,
         idle_ms: d.idle_ms)
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
-        d.within_ms, mut inbox) {
+        d.within_ms, mut inbox, mut close_code) {
         Ok(take c) => take c,
-        Error(Unbound) => return Error(Unbound),
+        Error(Unbound(_)) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
@@ -300,9 +301,13 @@ pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M
     let mut d = take dial
     let auth = credential.session(d.tasks, d.budget, replace(mut d.credential,
         Anonymous)) ?=> Underfunded
-    Ok(Membership(conn: None, dial: take d, auth: take auth, caller: None, message: std.codec.of(),
-        state: std.codec.of(), grant: None, member: new_member(), playback: None, stored: None,
-        pending: None))
+    Ok(Membership(conn: None, dial: take d, auth: take auth, last_close_code: None, caller: None,
+        message: std.codec.of(), state: std.codec.of(), grant: None, member: new_member(),
+        playback: None, stored: None, pending: None))
+}
+
+pub fn last_close_code[S, M](room: Membership[S, M]) -> Option[u16] {
+    room.last_close_code
 }
 
 // A new session starts without a roster. The stored local state survives the reconnect.
@@ -319,7 +324,7 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
     clear_playback(mut room.playback)
     room.grant = None
     room.pending = None
-    let conn = connect(room.dial, mut room.auth, expired)?
+    let conn = connect(room.dial, mut room.auth, expired, mut room.last_close_code)?
     if let Some(previous) = room.caller {
         if previous != conn.caller {
             room.stored = None
@@ -484,10 +489,11 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
         },
         Ok(_) => return Ok(true),
         Error(_) => {
-            let expired = match view room.conn {
-                Some(conn) => wire_client.shut_code(conn) == Some(4401u16),
-                None => false,
+            room.last_close_code = match view room.conn {
+                Some(conn) => wire_client.shut_code(conn),
+                None => None,
             }
+            let expired = room.last_close_code == Some(4401u16)
             ended(mut room, mut into)
             reopen(mut room, expired)?
             return Ok(true)

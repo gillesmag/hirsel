@@ -69,7 +69,7 @@ export interface Options {
   http?: HttpOptions;
   onHttpRecovered?: (reply: HttpReply) => void;
   socket?: (url: string, protocol: string) => Socket; clock?: Clock;
-  onState?: (state: State) => void;
+  onState?: (state: State, lastCloseCode?: number) => void;
   onDiagnostic?: (diagnostic: string) => void;
   onRecovered?: (outcome: Outcome<Uint8Array>) => void;
   onPublication?: (unit: Publication) => void;

@@ -486,10 +486,12 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
     let mut serial = 1u64
     for mode in[3u64, 1u64, 2u64] {
         send_mode(mut log, modes.binds, 3u64, mode)
-        let closed = match wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
-            address, clock, random, clone(mn_keys), Some(b"\x02"), std.wsock.defaults(
-            std.http_origin.native_origin()), 5000u64, 5000u64) {
-            Error(Transport(Protocol(1013u16))) => {
+        let closed = match client.client_at(tasks, client.worker_cost(SocketWithProvider), net,
+            clock, random, clone(mn_keys), std.wsock.defaults(std.http_origin.native_origin()),
+            address, b"127.0.0.1", Provider(fn() -> Option[Bytes] {
+            Some(b"\x02")
+        }), None, 5000u64) {
+            Error(ConnectUnavailable(Some(1013u16))) => {
                 let record = next_report(clock, reports)
                 list.push(mut log, MintStart(record))
                 list.push(mut log, MintAnswer(record, SawClosed))

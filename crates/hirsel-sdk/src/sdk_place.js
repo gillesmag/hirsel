@@ -12,16 +12,32 @@ export function passkeyChallenge(text) {
 
 export async function openPlace(path, options = {}) {
   const url = new URL(path, location.href);
-  const dev = options.profile === 'dev';
+  const {profile, ...clientOptions} = options;
+  const dev = profile === 'dev';
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' ||
     /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
+  const allowed = (endpoint, origin) => endpoint.origin === origin &&
+    !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash;
   if ((dev ? !loopback || !['http:', 'https:'].includes(url.protocol) : url.protocol !== 'https:') ||
-      url.origin !== location.origin || url.username ||
-      url.password || url.search || url.hash) throw new ClientError('InvalidPlaceOrigin');
-  const {credential} = options;
+      !allowed(url, location.origin)) throw new ClientError('InvalidPlaceOrigin');
+  const {credential} = clientOptions;
   if (!dev && typeof credential !== 'function') throw new ClientError('CredentialNeeded');
   const socket = new URL(url);
   socket.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const {
+    url: socketUrl = socket.href, http: httpOptions = {url: url.href},
+    crashDurable = true, storage,
+    wants = want, kinds = kind, identity: expected = identity, ...forwarded
+  } = clientOptions;
+  const socketEndpoint = new URL(socketUrl);
+  const httpUrl = new URL(httpOptions.url);
+  if (socketEndpoint.protocol !== socket.protocol || httpUrl.protocol !== url.protocol ||
+      !allowed(socketEndpoint, socket.origin) || !allowed(httpUrl, url.origin))
+    throw new ClientError('InvalidPlaceOrigin');
+  const installation = socketEndpoint.href === socket.href && httpUrl.href === url.href
+    ? url.href : JSON.stringify([socketEndpoint.href, httpUrl.href]);
+  const installStorage = storage ?? new BrowserStorage('hirsel:' + installation + ':' + expected.n_place);
+  const fetchPlace = httpOptions.fetch ?? fetch;
   let client;
   const send = async (input, init) => {
     const request = new Request(input, init);
@@ -35,21 +51,21 @@ export async function openPlace(path, options = {}) {
         throw new ClientError('CredentialNeeded');
       }
       headers.set('Authorization', current.authorization);
-      return fetch(request, {headers, signal: AbortSignal.any([request.signal, current.signal]),
+      return fetchPlace(request, {headers, signal: AbortSignal.any([request.signal, current.signal]),
         mode: 'same-origin', credentials: 'omit', redirect: 'error'});
     }
-    return fetch(request, {mode: 'same-origin', credentials: 'same-origin', redirect: 'error'});
+    return fetchPlace(request, {mode: 'same-origin', credentials: 'same-origin', redirect: 'error'});
   };
 
+  const httpOptionsForClient = {...httpOptions, url: httpUrl.href, fetch: send};
   const connection = await Client.open({
-    settings: options.settings, crashDurable: true, url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
-    wants: want, kinds: kind, identity, credential,
-    http: {url: url.href, fetch: send}, onState: options.onState, onRecovered: options.onRecovered,
-    onCallTiming: options.onCallTiming, onPublication: options.onPublication,
+    ...forwarded, crashDurable, url: socketUrl, storage: installStorage, wants, kinds, identity: expected,
+    http: httpOptionsForClient,
   });
   client = connection;
   const entries = bind(connection);
-  const http = bindHttp(connection, {url: url.href, fetch: send});
-  return {...entries, http, observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
+  const http = bindHttp(connection, httpOptionsForClient);
+  return {...entries, http, get lastCloseCode() { return connection.lastCloseCode; },
+    observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
     close: () => connection.close()};
 }

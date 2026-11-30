@@ -100,7 +100,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
   }
 }
 
-export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned}) {
+export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}) {
   const queries=new Set();
   for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
     const f=codec.decode(unhex(step.up)); if(f.tag==='Subscribe')queries.add(f.values[1]);
@@ -262,6 +262,39 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
     }
   }
   const out={corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
+  out.corpus_close_loss_before_welcome=async()=>{
+    const cases=JSON.parse(await readFile(new URL('./client-close-loss.json',import.meta.url),'utf8'));
+    for (const {name,transportCode,peerCode} of cases) {
+      const delays=[];
+      for (const draw of [0.25,0.75]) {
+        let clock;
+        const requests=[], states=[];
+        const h=await setup(undefined,{
+          credential:async()=>{requests.push(clock?.now());return credential;},
+          onState:(state,code)=>states.push([state,code]),
+          prepare:server=>{server.welcome=false;},
+        });
+        clock=h.time;
+        clock.random=()=>draw;
+        const first=h.server.sent.find(frame=>frame.tag==='Hello');
+        assert.deepEqual(first.values[0],{tag:'Some',value:credential},name);
+        h.server.close(h.server.sockets[0],transportCode);
+        await clock.advance(0);
+        assert.deepEqual(states.at(-1),['Backoff',peerCode ?? undefined],name);
+        assert.equal(h.client.lastCloseCode,peerCode ?? undefined,name);
+        assert.equal(requests.length,1,name);
+        assert.equal(h.server.sockets.length,1,name);
+        h.server.welcome=true;
+        await clock.advance(120000);
+        await ready(h);
+        assert.equal(requests.length,2,name);
+        const next=h.server.sent.filter(frame=>frame.tag==='Hello').at(-1);
+        assert.deepEqual(next.values[0],first.values[0],name);
+        delays.push(requests[1]);
+      }
+      assert(delays[0]>0 && delays[1]>delays[0],`${name}: the retry delay varies with jitter`);
+    }
+  };
   for(const test of corpus.cases) {
     if(unsupported[test.name])continue;
     out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };

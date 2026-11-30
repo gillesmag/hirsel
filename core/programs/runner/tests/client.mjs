@@ -722,18 +722,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.client.state,'ConnectDenied');assert.equal(h.server.sockets.length,1);
     assert.equal(c.asks.length,1);
   };
-  // RUNNER-SPEC §15.6: Close 1013 before Welcome is a binding that cannot decide now. The
-  // client reconnects after jittered backoff. The next Hello may present the same bytes.
-  tests.binding_unavailable_before_welcome_backs_off=async()=>{
-    const c=source();let refuse=true;
-    const h=await setup(new Memory(),{credential:c.fn,prepare:server=>{server.onHello=s=>{if(refuse)server.close(s,1013);};}});
-    await c.give(0,credential);await settle();
-    assert.equal(h.client.state,'Backoff');assert.equal(c.asks.length,1);
-    refuse=false;h.server.onHello=undefined;await h.time.advance(120000);
-    assert.equal(c.asks.length,2);await c.give(1,credential);await ready(h);
-    assert.equal(h.client.state,'Ready');
-    assert.deepEqual(helloCredential(h,1),helloCredential(h,0));
-  };
   if (http) {
     for (const name of ['http.js', 'codec.js', 'entries.js']) {
       await writeFile(join(runtime.dir, name), await readFile(new URL(name, http)));
@@ -1703,7 +1691,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout'];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_close_loss_before_welcome'];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

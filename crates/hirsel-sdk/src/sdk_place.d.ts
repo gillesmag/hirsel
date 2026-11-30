@@ -4,15 +4,7 @@ import type {bind} from './entries.js';
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
 export function passkeyChallenge(text: string): Uint8Array<ArrayBuffer>;
 
-interface PlaceHooks {
-  settings?: Options['settings'];
-  onState?: Options['onState'];
-  onRecovered?: Options['onRecovered'];
-  onCallTiming?: Options['onCallTiming'];
-  onPublication?: Options['onPublication'];
-}
-
-export type PlaceOptions = PlaceHooks & (
+export type PlaceOptions = Partial<Omit<Options, 'credential'>> & (
   | {profile?: 'production'; credential: NonNullable<Options['credential']>}
   | {profile: 'dev'; credential?: Options['credential']}
 );
@@ -20,6 +12,7 @@ export type PlaceOptions = PlaceHooks & (
 export function openPlace(path: string | URL, options: PlaceOptions): Promise<
   ReturnType<typeof bind> & {
     http: PlaceHttp;
+    readonly lastCloseCode: Client['lastCloseCode'];
     observe: Client['observe'];
     whenReady: Client['whenReady'];
     close(): Promise<void>;

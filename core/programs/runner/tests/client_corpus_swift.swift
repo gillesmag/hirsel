@@ -64,6 +64,12 @@ struct Transcript: Decodable {
     let cases: [Case]
 }
 
+struct CloseLossCase: Decodable {
+    let name: String
+    let transportCode: UInt32
+    let peerCode: UInt32?
+}
+
 struct RoomGrantCase: Decodable {
     enum Grant: String, Decodable {
         case denied = "Denied", watch = "Watch", join = "Join"
@@ -144,6 +150,7 @@ struct Peer {
     var calls: [String: (CallItem, Data)] = [:]
     var nextCall: UInt64 = 1
     var now: UInt64 = 1_369_353_600_000
+    var credential: Data?
 
     init(place: PlaceConfiguration = memoryPlace) {
         self.place = place
@@ -157,7 +164,7 @@ struct Peer {
         for effect in output.effects {
             switch effect.request {
             case .credential:
-                _ = try input(.completed(effect.operation, .credential(nil)))
+                _ = try input(.completed(effect.operation, .credential(credential)))
             case .connect:
                 attempt = effect.operation
                 _ = try input(.completed(effect.operation, .done))
@@ -174,11 +181,16 @@ struct Peer {
         return output.pull
     }
 
-    mutating func open(reconnecting: Bool = false, configuration: Open = config) throws {
+    mutating func hello(reconnecting: Bool = false, configuration: Open = config) throws -> Data? {
         _ = try input(.host(reconnecting ? .reconnect : .open(configuration)))
-        guard case let .hello(_, wants, _)? = sends.first else { throw LawFailure("Hello missing") }
+        guard case let .hello(bytes, wants, _)? = sends.first else { throw LawFailure("Hello missing") }
         try require(wants == place.entries.map(\.want), "Hello changed Want.recovery")
         sends.removeAll()
+        return bytes
+    }
+
+    mutating func open(reconnecting: Bool = false, configuration: Open = config) throws {
+        _ = try hello(reconnecting: reconnecting, configuration: configuration)
         let grant = CallCredit(calls: 100_000, byte_count: 10_000_000, share_calls: 256, share_bytes: 1_000_000)
         _ = try input(.received(attempt, .welcome(Caller(issuer: 2, subject: Data([1])), attempt,
             grant, 262_144, 0, digest, "corpus", 1_048_576, 1_369_353_600_000, 100_000)))
@@ -545,6 +557,19 @@ struct ClientCorpus {
             } catch {
                 throw LawFailure("\(test.name): \(error)")
             }
+        }
+        let losses = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-close-loss.json")
+        for test in try JSONDecoder().decode([CloseLossCase].self, from: Data(contentsOf: losses)) {
+            var peer = Peer()
+            let credential = Data([17, 21])
+            peer.credential = credential
+            try require(try peer.hello() == credential, "\(test.name): wrong initial credential")
+            _ = try peer.input(.lost(peer.attempt, test.transportCode))
+            try require(peer.state.isOffline && peer.state.lastCloseCode == test.peerCode,
+                        "\(test.name): wrong offline state or peer close code")
+            _ = try peer.page()
+            try require(try peer.hello(reconnecting: true) == credential, "\(test.name): wrong retry credential")
+            print("PASS \(test.name)")
         }
         try malformedAndBudget()
         print("PASS malformed_peers and budgeted_pull")

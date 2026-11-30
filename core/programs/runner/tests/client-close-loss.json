@@ -1,0 +1,4 @@
+[
+  {"name": "binding_unavailable_before_welcome", "transportCode": 1013, "peerCode": 1013},
+  {"name": "transport_drop_before_welcome", "transportCode": 1006, "peerCode": null}
+]

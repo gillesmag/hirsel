@@ -46,7 +46,7 @@ type Connection = (Dormant & {
     version: bigint;
     attempts: Map<number, Lane>;
 });
-type Loss = {
+type Loss = ({
     tag: 'ConnectDenied';
 } | {
     tag: 'Transient';
@@ -56,6 +56,8 @@ type Loss = {
 } | {
     tag: 'CredentialLost';
     cause: string;
+}) & {
+    closeCode?: number;
 };
 export type Phase = Connection | Reconnectable | (Dormant & {
     tag: 'Starting';
@@ -136,7 +138,10 @@ export type Event = {
     diagnostic?: string;
 };
 export type Action = {
-    tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'RecordLoss' | 'ResetReady' | 'ContinueFrame';
+    tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame';
+} | {
+    tag: 'RecordLoss';
+    closeCode?: number;
 } | {
     tag: 'Begin' | 'SendPending';
 } | {

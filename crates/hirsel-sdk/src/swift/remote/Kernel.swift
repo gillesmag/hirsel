@@ -116,6 +116,7 @@ public struct ClientState: Sendable {
 
     public var isEnded: Bool { phase == .ended }
     public var isOffline: Bool { phase == .offline }
+    public private(set) var lastCloseCode: UInt32?
 
     public var pendingIDs: [Data] { intents.map(\.id) }
 
@@ -156,7 +157,8 @@ public struct ClientState: Sendable {
         step(prior, input, arrivalUs: 0)
     }
 
-    package static func step(_ prior: Self, _ input: StepInput, arrivalUs: UInt64) -> (Self, StepOutput) {
+    package static func step(_ prior: Self, _ input: StepInput, arrivalUs: UInt64,
+                             fromPeer: Bool = true) -> (Self, StepOutput) {
         var state = prior
         var effects: [StepEffect] = []
         var pull: PullResult?
@@ -170,7 +172,7 @@ public struct ClientState: Sendable {
             case let .received(attempt, frame):
                 if attempt == state.attempt { try state.receive(frame, arrivalUs, &effects) }
             case let .lost(attempt, code):
-                if attempt == state.attempt { try state.lost(code, &effects) }
+                if attempt == state.attempt { try state.lost(code, &effects, fromPeer: fromPeer) }
             case .leaseLost:
                 break
             }
@@ -224,7 +226,7 @@ public struct ClientState: Sendable {
             end(.closed, &effects)
         case .reconnect:
             if attempt != nil {
-                try lost(1006, &effects)
+                try lost(1006, &effects, fromPeer: false)
                 _ = effect(.hangup, &effects)
             }
             guard phase == .offline else { return (nil, nil) }
@@ -680,7 +682,8 @@ public struct ClientState: Sendable {
         return affected
     }
 
-    private mutating func lost(_ code: UInt32, _ effects: inout [StepEffect]) throws {
+    private mutating func lost(_ code: UInt32, _ effects: inout [StepEffect], fromPeer: Bool) throws {
+        lastCloseCode = fromPeer && ![0, 1005, 1006, 1015].contains(code) ? code : nil
         attempt = nil
         inFlight.removeAll()
         if [1002, 1003, 1007, 1009].contains(code) {

@@ -11,13 +11,14 @@ pub type Destination {
 
 pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
-pub type OpenError = Transport(std.wsock.Error) | Unbound | Fenced | SubjectTooLong(u64, u64)
-    | Underfunded(client.WorkerShortage)
+pub type OpenError = Transport(std.wsock.Error) | Unbound(Option[u16]) | Fenced | SubjectTooLong(
+    u64, u64) | Underfunded(client.WorkerShortage)
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
 pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
-    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox]) -> Result[Conn, OpenError] waits {
+    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox], mut last_close_code: Option[
+    u16]) -> Result[Conn, OpenError] waits {
     if credential.fenced(auth) {
         return Error(Fenced)
     }
@@ -28,21 +29,25 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
         credential.refused(mut auth)
     } else {
         credential.current(mut auth)
-    } ?=> |_| Unbound
+    } ?=> |_| Unbound(None)
     loop {
         let mut greeting = Greeting(welcomed: false, close_code: None)
         let made = handshake(d, keys, take bytes_out, within_ms, mut greeting)
         if greeting.welcomed {
-            credential.welcomed(mut auth) ?=> |_| Unbound
+            credential.welcomed(mut auth) ?=> |_| Unbound(None)
         }
         match take made {
             Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
             Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
             Error(Transport(_)) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
                 greeting.close_code == Some(4401u16) => {
-                bytes_out = credential.refused(mut auth) ?=> |_| Unbound
+                last_close_code = greeting.close_code
+                bytes_out = credential.refused(mut auth) ?=> |_| Unbound(greeting.close_code)
             },
-            Error(Transport(e)) => return Error(Transport(e)),
+            Error(Transport(e)) => {
+                last_close_code = greeting.close_code
+                return Error(Transport(e))
+            },
             Ok(take opened) => {
                 if !credential.accepts(mut auth, opened.3) {
                     return Error(Fenced)

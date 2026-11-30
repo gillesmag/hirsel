@@ -74,6 +74,7 @@ public actor RemoteSession {
     deinit { session?.invalidateAndCancel() }
 
     public var isOffline: Bool { state.isOffline }
+    public var lastCloseCode: UInt32? { state.lastCloseCode }
 
     public func pending() -> [PendingIntent] { state.pending }
 
@@ -128,8 +129,8 @@ public actor RemoteSession {
     public func close() { _ = apply(.host(.close)) }
 
     @discardableResult
-    private func apply(_ input: StepInput, arrivalUs: UInt64 = 0) -> StepOutput {
-        let (next, output) = ClientState.step(state, input, arrivalUs: arrivalUs)
+    private func apply(_ input: StepInput, arrivalUs: UInt64 = 0, fromPeer: Bool = true) -> StepOutput {
+        let (next, output) = ClientState.step(state, input, arrivalUs: arrivalUs, fromPeer: fromPeer)
         state = next
         for effect in output.effects { perform(effect) }
         readIfReady()
@@ -177,7 +178,7 @@ public actor RemoteSession {
 
     private func opened(_ id: UInt64, _ name: String?) {
         guard attempt == id else { return }
-        guard name == subprotocolName else { lost(id, 1007); return }
+        guard name == subprotocolName else { lost(id, 1007, fromPeer: false); return }
         connected = true
         _ = apply(.completed(id, .done))
     }
@@ -216,11 +217,11 @@ public actor RemoteSession {
                 switch try await socket.receive() {
                 case let .data(bytes):
                     do { try await self?.received(id, FrameCodec.decode(bytes)) }
-                    catch { await self?.lost(id, 1007) }
+                    catch { await self?.lost(id, 1007, fromPeer: false) }
                 case .string:
-                    await self?.lost(id, 1003)
+                    await self?.lost(id, 1003, fromPeer: false)
                 @unknown default:
-                    await self?.lost(id, 1003)
+                    await self?.lost(id, 1003, fromPeer: false)
                 }
             } catch {
                 await self?.lost(id, closeCode(socket))
@@ -234,10 +235,10 @@ public actor RemoteSession {
         _ = apply(.received(id, frame), arrivalUs: DispatchTime.now().uptimeNanoseconds / 1000)
     }
 
-    private func lost(_ id: UInt64, _ code: UInt32) {
+    private func lost(_ id: UInt64, _ code: UInt32, fromPeer: Bool = true) {
         guard attempt == id else { return }
         hangup()
-        _ = apply(.lost(id, code))
+        _ = apply(.lost(id, code), fromPeer: fromPeer)
     }
 
     private func hangup() {

@@ -28,6 +28,8 @@ export declare class Client implements EventTransport {
     private readonly kinds;
     private readonly settings;
     state: State;
+    private closeCode?;
+    get lastCloseCode(): number | undefined;
     readonly generation: bigint;
     private readonly installationId;
     private readonly recovery;

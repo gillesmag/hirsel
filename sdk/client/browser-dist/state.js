@@ -44,14 +44,15 @@ function lose(phase, loss, ctx) {
 }
 function socketLoss(phase, code) {
     if (code === 4403)
-        return { tag: 'ConnectDenied' };
+        return { tag: 'ConnectDenied', closeCode: code };
     if (code === 4401)
-        return { tag: 'CredentialLost', cause: 'Close 4401' };
+        return { tag: 'CredentialLost', cause: 'Close 4401', closeCode: code };
     if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
-        return { tag: 'CredentialLost', cause: 'Close 1008 before Welcome' };
+        return { tag: 'CredentialLost', cause: 'Close 1008 before Welcome', closeCode: code };
     if (code === 1007 || code === 1008 || code === 1009)
-        return { tag: 'Incompatible', code };
-    return { tag: 'Transient' };
+        return { tag: 'Incompatible', code, closeCode: code };
+    const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
+    return { tag: 'Transient', closeCode };
 }
 const connected = (phase) => phase.tag === 'Opening' || phase.tag === 'AwaitWelcome' || phase.tag === 'Binding' ||
     phase.tag === 'Placing' || phase.tag === 'Ready';
@@ -112,7 +113,8 @@ export function transition(phase, event, ctx) {
         case 'SocketLost':
             if (connected(phase)) {
                 const { credential, backoff } = phase;
-                return change({ tag: 'Losing', epoch: phase.epoch + 1, credential, backoff, loss: socketLoss(phase, event.code) }, ...teardown, { tag: 'RecordLoss' });
+                const loss = socketLoss(phase, event.code);
+                return change({ tag: 'Losing', epoch: phase.epoch + 1, credential, backoff, loss }, ...teardown, { tag: 'RecordLoss', closeCode: loss.closeCode });
             }
             break;
         case 'LossRecorded':

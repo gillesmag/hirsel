@@ -23,6 +23,8 @@ export class Client {
     kinds;
     settings;
     state = 'Connecting';
+    closeCode;
+    get lastCloseCode() { return this.closeCode; }
     generation;
     installationId;
     recovery;
@@ -175,7 +177,7 @@ export class Client {
                 this.publications.reject(call, connectionError(this.phase, state));
             this.calls.clear();
         }
-        this.options.onState?.(state);
+        this.options.onState?.(state, this.lastCloseCode);
     }
     async unavailable(error) {
         if (this.phase.tag === 'Closed')
@@ -297,6 +299,7 @@ export class Client {
                     break;
                 }
                 case 'RecordLoss':
+                    this.closeCode = action.closeCode;
                     void this.enqueue(async () => {
                         if (!current(this.phase, scope))
                             return;
@@ -402,7 +405,7 @@ export class Client {
         socket.onclose = ({ code }) => {
             void this.enqueue(() => this.apply({ tag: 'Lost', values: [attempt, code] }));
         };
-        // The Close event supplies the peer code, including 1006 for a refused handshake.
+        // The Close event distinguishes a peer Close from browser status 1006.
         socket.onerror = () => { };
     }
     incompatible(code, epoch = this.phase.epoch) {
