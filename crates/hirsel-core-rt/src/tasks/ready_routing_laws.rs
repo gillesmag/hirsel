@@ -3,6 +3,7 @@ use crate::provider::*;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::provider::*;
 use hirsel_rt_kernel::readiness::arms::ROUTE_WORK;
+#[cfg(feature = "record")]
 use hirsel_rt_kernel::tasks::ChannelTape;
 use hirsel_rt_kernel::tasks::LIVE_PROBE_INTERVAL;
 use hirsel_rt_kernel::tasks::POLLS_PER_TURN;
