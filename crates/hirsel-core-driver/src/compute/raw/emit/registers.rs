@@ -62,7 +62,7 @@ fn saved(body: &Body) -> Vec<bool> {
             for &u in &uses {
                 touch(u, region);
             }
-            if matches!(inst, Inst::Drop { .. }) {
+            if matches!(inst, Inst::Drop { .. } | Inst::Release { .. }) {
                 region += 1;
                 // The resumed finalizer continues to access its original place.
                 for u in uses {

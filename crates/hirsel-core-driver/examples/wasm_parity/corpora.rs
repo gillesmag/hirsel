@@ -140,6 +140,11 @@ pub fn run_core_ir(
             if sig.dest.is_some() || sig.has_vectors() {
                 continue;
             }
+            let fn_key = format!("{name}:f{f_idx}");
+            if let Some(reason) = exclusions.core_ir.get(&fn_key) {
+                report.excluded_items.push((fn_key, reason.clone()));
+                continue;
+            }
             let mut scalar_ok = true;
             let mut args = Vec::new();
             for (a, p) in args_str
@@ -405,13 +410,13 @@ pub fn run_front_cases(
             hirsel_core_driver::package("core"),
             true,
         )?];
+        let mut std_pkg =
+            PackageManifest::directory(&std_dir, hirsel_core_driver::package("std"), false)?;
+        std_pkg
+            .dependencies
+            .push(hirsel_core_driver::package("core"));
+        packages.push(std_pkg);
         if uses_std {
-            let mut std_pkg =
-                PackageManifest::directory(&std_dir, hirsel_core_driver::package("std"), false)?;
-            std_pkg
-                .dependencies
-                .push(hirsel_core_driver::package("core"));
-            packages.push(std_pkg);
             deps.push(hirsel_core_driver::package("std"));
         }
         let app_pkg_id = hirsel_core_driver::package("app");
@@ -588,11 +593,16 @@ pub fn run_std_laws(
                     && !want.starts_with("stop ")
                     && !is_waits_fn(&source, fn_name);
                 if is_pure {
-                    pure_cases.push((
-                        fn_name.to_owned(),
-                        pending_limit,
-                        parse_expect_outcome(want),
-                    ));
+                    let fn_key = format!("{stem}:{fn_name}");
+                    if let Some(reason) = exclusions.std_laws.get(&fn_key) {
+                        report.excluded_items.push((fn_key, reason.clone()));
+                    } else {
+                        pure_cases.push((
+                            fn_name.to_owned(),
+                            pending_limit,
+                            parse_expect_outcome(want),
+                        ));
+                    }
                 } else {
                     impure_count += 1;
                 }
@@ -671,11 +681,7 @@ pub fn run_std_laws(
             module
         };
 
-        let roots: Vec<DefPath> = unique_names
-            .iter()
-            .map(|n| DefPath::from_full(&format!("std@1/{mod_name}/{n}")).unwrap())
-            .collect();
-        let calls: Vec<SourceCall> = pure_cases
+        let all_calls: Vec<SourceCall> = pure_cases
             .into_iter()
             .map(|(n, limit, expected)| SourceCall {
                 label: format!("std.{stem}:{n}"),
@@ -686,19 +692,46 @@ pub fn run_std_laws(
             })
             .collect();
 
+        // Split very large law files (e.g. float with 80+ laws) into moderate chunks so
+        // clang -Oz compiles each wasm module quickly without O(N^2) LTO blowup.
+        const MAX_BATCH_ROOTS: usize = 20;
+        let mut file_failed = false;
         report.executed += 1;
-        match run_source_batch(env, request, &std_pkg_id, &roots, &calls, DEFAULT_PROFILE) {
-            Ok(fails) if fails.is_empty() => report.passed += 1,
-            Ok(fails) => {
-                report.failed += 1;
-                for f in fails {
-                    report.failures.push(format!("{}: {}", f.label, f.detail));
+        for chunk in all_calls.chunks(MAX_BATCH_ROOTS) {
+            let chunk_roots: Vec<DefPath> = chunk
+                .iter()
+                .map(|c| c.export.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            match run_source_batch(
+                env,
+                request.clone(),
+                &std_pkg_id,
+                &chunk_roots,
+                chunk,
+                DEFAULT_PROFILE,
+            ) {
+                Ok(fails) if fails.is_empty() => {}
+                Ok(fails) => {
+                    file_failed = true;
+                    for f in fails {
+                        report.failures.push(format!("{}: {}", f.label, f.detail));
+                    }
+                }
+                Err(err) => {
+                    file_failed = true;
+                    report.failures.push(format!("std.{stem}: {err}"));
+                    if !filter.keep_going {
+                        break;
+                    }
                 }
             }
-            Err(err) => {
-                report.failed += 1;
-                report.failures.push(format!("std.{stem}: {err}"));
-            }
+        }
+        if file_failed {
+            report.failed += 1;
+        } else {
+            report.passed += 1;
         }
         if !filter.keep_going && report.failed > 0 {
             break;

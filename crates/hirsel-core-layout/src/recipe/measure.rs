@@ -113,7 +113,7 @@ pub(super) fn measure<'r>(
             ));
         }
         FieldTy::RegionRef(_) => (pointer, pointer, 16),
-        FieldTy::Locator(target) if locates(shapes, target) => (2 * pointer, pointer, 16),
+        FieldTy::Locator(target) if locates(shapes, target) => (16, 8, 16),
         FieldTy::Locator(_) => {
             return Err(MeasureError::Field(
                 "a locator names compact data: Text, a span or a compact type",
@@ -134,9 +134,7 @@ pub(super) fn measure<'r>(
         // A compact value has no native field form; its view is its locator. So a
         // template's `View[$i]` is right for every argument by substitution alone.
         FieldTy::View(t) => match **t {
-            FieldTy::Inline(c) if matches!(shapes[c.index()].repr, Repr::Compact(_)) => {
-                (2 * pointer, pointer, 16)
-            }
+            FieldTy::Inline(c) if matches!(shapes[c.index()].repr, Repr::Compact(_)) => (16, 8, 16),
             _ => measure(physical, shapes, Repr::Own, t, get)?,
         },
         FieldTy::Handle(Handle::Capability) => (8, 8, 8),

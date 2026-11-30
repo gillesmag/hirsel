@@ -143,6 +143,15 @@ impl Code<'_> {
                 let n = query.physical(PHYSICAL, &self.module.types, self.recipes);
                 writeln!(self.out, "{} = {n}ull;", self.registers.value(result)).unwrap();
             }
+            Inst::CompactWidth { result, word, .. } => {
+                writeln!(
+                    self.out,
+                    "{} = {};",
+                    self.registers.value(result),
+                    self.registers.value(word)
+                )
+                .unwrap();
+            }
             Inst::Case { address, .. } | Inst::SetCase { address, .. } => {
                 let PlaceTy::Declared(t) = self.body.addresses[address.index()].ty else {
                     return Err(io::Error::other("case of scalar"));
@@ -225,6 +234,48 @@ impl Code<'_> {
             Inst::Alloc {
                 result,
                 available,
+                kind: AllocKind::Own { ref edge },
+                ..
+            } if **edge == FieldTy::FrozenBytes => {
+                writeln!(
+                    self.out,
+                    "{} = {}ull; {} = 0;",
+                    self.registers.value(result),
+                    hirsel_core_layout::FROZEN_STATIC_UNCHARGED,
+                    self.registers.value(available)
+                )
+                .unwrap();
+            }
+            Inst::Alloc {
+                result,
+                available,
+                region_entry,
+                place: AllocPlace::Region(region),
+                charge,
+                overflow,
+                size,
+                align,
+                ..
+            } => {
+                let entry_arg = region_entry.map_or_else(
+                    || "0".into(),
+                    |tok| format!("&{}", self.registers.value(tok)),
+                );
+                writeln!(
+                    self.out,
+                    "{} = region_alloc((addr){}, {}, {}, {align}u, {}, &{}, {entry_arg}); if (invocation.status==2) return;",
+                    self.registers.value(result),
+                    self.registers.value(region),
+                    self.registers.value(charge),
+                    self.registers.value(size),
+                    overflow.map_or_else(|| "0".into(), |id| self.registers.value(id)),
+                    self.registers.value(available),
+                )
+                .unwrap();
+            }
+            Inst::Alloc {
+                result,
+                available,
                 ref kind,
                 place,
                 charge,
@@ -232,7 +283,7 @@ impl Code<'_> {
                 size,
                 align,
                 region_entry: None,
-            } if matches!(kind, AllocKind::Own { .. })
+            } if matches!(kind, AllocKind::Own { .. } | AllocKind::Environment { .. })
                 && matches!(
                     place,
                     AllocPlace::Current
@@ -259,7 +310,70 @@ impl Code<'_> {
                         self.registers.value(result)
                     )
                     .unwrap();
+                } else if let AllocKind::Environment { ty } = *kind {
+                    writeln!(
+                        self.out,
+                        "if ({}) store({},{}ull,8);",
+                        self.registers.value(result),
+                        self.registers.value(result),
+                        ty.0
+                    )
+                    .unwrap();
                 }
+            }
+            Inst::RegionOpen { result } => {
+                writeln!(
+                    self.out,
+                    "{} = region_open(); if (stopped()) return;",
+                    self.registers.value(result)
+                )
+                .unwrap();
+            }
+            Inst::RegionClose { region } => {
+                writeln!(
+                    self.out,
+                    "region_close((addr){});",
+                    self.registers.value(region)
+                )
+                .unwrap();
+            }
+            Inst::Trim {
+                block,
+                region,
+                entry,
+                previous,
+                charge,
+            } => {
+                writeln!(
+                    self.out,
+                    "region_trim((addr){}, (addr){}, {}, {}, {});",
+                    self.registers.value(block),
+                    self.registers.value(region),
+                    self.registers.value(entry),
+                    self.registers.value(previous),
+                    self.registers.value(charge),
+                )
+                .unwrap();
+            }
+            Inst::Share { node, .. } => {
+                writeln!(
+                    self.out,
+                    "{{ addr n = (addr){}; word c = load(n, 8); if (stopped()) return; store(n, c + 1, 8); if (stopped()) return; }}",
+                    self.registers.value(node)
+                )
+                .unwrap();
+            }
+            Inst::TryUnwrap { result, node, .. } => {
+                writeln!(
+                    self.out,
+                    "{} = (load((addr){}, 8) == 1); if (stopped()) return;",
+                    self.registers.value(result),
+                    self.registers.value(node)
+                )
+                .unwrap();
+            }
+            Inst::Release { node, ty, .. } => {
+                self.release_counted(i, node, ty, &at)?;
             }
             Inst::Alloc {
                 result,

@@ -269,14 +269,19 @@ pub fn link_module(
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
     profile.admit(Boundary::Words)?;
-    link(
-        module,
-        exports,
-        kit,
-        profile,
-        Boundary::Words,
-        &Revisions::new(),
-    )
+    let mut revisions = Revisions::new();
+    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
+        for inst in &body.insts {
+            if let hirsel_core_ir::Inst::DescriptorRef { function, .. } = *inst
+                && let hirsel_core_ir::RevisionRoot::Item(root) = module.revision_root(function)
+            {
+                revisions
+                    .entry(root)
+                    .or_insert_with(|| module.code_identity(function));
+            }
+        }
+    }
+    link(module, exports, kit, profile, Boundary::Words, &revisions)
 }
 
 pub(super) fn link(

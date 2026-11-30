@@ -19,9 +19,19 @@ pub(crate) enum Origin {
     Parameter(u32, u64),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum ValueOrigin {
+    Function(FuncId),
+    Parameter(u32, u64),
+    Null,
+    CallResult(FuncId, usize),
+    DestWord(FuncId, u64),
+    Local(ValueId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Root {
     Slot(SlotId),
     Parameter(u32),
+    Dest,
 }
 #[derive(Clone, Copy, Debug)]
 struct Location {
@@ -32,6 +42,9 @@ struct Location {
 enum Source {
     Value(ValueId),
     Copy(AddressId),
+    Null,
+    Opaque,
+    DestCall(FuncId),
 }
 #[derive(Clone, Copy)]
 struct Write {
@@ -46,31 +59,41 @@ enum Def {
     Function(FuncId),
     Pointer(AddressId),
     Read(AddressId),
+    CallResult(FuncId, usize),
 }
 
 /// Byte offsets of the code words of a value of declared type `t`: each
-/// plain `fn`, `own fn` and borrowed field, through inline records.
+/// plain `fn`, `own fn` and borrowed field, through inline records and variants.
 pub(crate) fn code_words(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Vec<u64> {
     fn walk(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef, base: u64, out: &mut Vec<u64>) {
-        let (Some(fields), Some(Layout::Fixed(layout))) = (
-            shapes.get(t.index()).and_then(|s| s.fields(None)),
-            recipes.get(t.index()).map(|r| &r.layout),
-        ) else {
+        let Some(Layout::Fixed(layout)) = recipes.get(t.index()).map(|r| &r.layout) else {
             return;
         };
-        let Some(offsets) = layout.offsets.first() else {
+        let Some(shape) = shapes.get(t.index()) else {
             return;
         };
-        for (field, &offset) in fields.iter().zip(offsets) {
-            match field.ty {
-                FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => out.push(base + offset),
-                FieldTy::Inline(r) => walk(shapes, recipes, r, base + offset, out),
-                _ => {}
+        for (case, offsets) in layout.offsets.iter().enumerate() {
+            let fields = if layout.offsets.len() == 1 {
+                shape.fields(None).or_else(|| shape.fields(Some(0)))
+            } else {
+                shape.fields(Some(case as u32))
+            };
+            let Some(fields) = fields else {
+                continue;
+            };
+            for (field, &offset) in fields.iter().zip(offsets) {
+                match field.ty {
+                    FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => out.push(base + offset),
+                    FieldTy::Inline(r) => walk(shapes, recipes, r, base + offset, out),
+                    _ => {}
+                }
             }
         }
     }
     let mut out = vec![];
     walk(shapes, recipes, t, 0, &mut out);
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -100,13 +123,19 @@ pub(super) fn holds_code(shapes: &[Row], t: TypeRef) -> bool {
     let mut visited = BTreeSet::new();
     while let Some(t) = pending.pop() {
         if visited.insert(t)
-            && let Some(fields) = shapes.get(t.index()).and_then(|s| s.fields(None))
+            && let Some(shape) = shapes.get(t.index())
         {
-            for field in fields {
-                match field.ty {
-                    FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => return true,
-                    FieldTy::Inline(row) => pending.push(row),
-                    _ => {}
+            let rows = shape
+                .fields(None)
+                .into_iter()
+                .chain((0u32..).map_while(|c| shape.fields(Some(c))));
+            for fields in rows {
+                for field in fields {
+                    match field.ty {
+                        FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => return true,
+                        FieldTy::Inline(row) => pending.push(row),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -155,6 +184,8 @@ pub(crate) struct Origins<'a> {
     callables: BTreeMap<ValueId, u32>,
     /// Entry pointers to frozen places, with the place's declared type.
     frozen: BTreeMap<ValueId, (u32, Option<TypeId>)>,
+    /// Entry pointer to the function's return destination place, if any.
+    dest_param: Option<(ValueId, TypeId)>,
     addresses: Vec<Option<Location>>,
     writes: BTreeMap<Root, Vec<Write>>,
     escaped: BTreeSet<Root>,
@@ -163,6 +194,8 @@ pub(crate) struct Origins<'a> {
     used: BTreeSet<u32>,
     cells: BTreeMap<(Root, u64), Option<Origin>>,
     visiting: BTreeSet<(Root, u64)>,
+    cell_sets: BTreeMap<(Root, u64), Option<BTreeSet<ValueOrigin>>>,
+    visiting_sets: BTreeSet<(Root, u64)>,
 }
 impl<'a> Origins<'a> {
     pub(super) fn new(
@@ -199,6 +232,20 @@ impl<'a> Origins<'a> {
                 Inst::Read {
                     result, address, ..
                 } => defs[result.index()] = Def::Read(address),
+                Inst::Call { call } => {
+                    let c = &body.calls[call.index()];
+                    if let Callee::Direct(target) = c.callee {
+                        for (k, &res) in c
+                            .results
+                            .get(&body.pools.values)
+                            .unwrap()
+                            .iter()
+                            .enumerate()
+                        {
+                            defs[res.index()] = Def::CallResult(target, k);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -212,6 +259,9 @@ impl<'a> Origins<'a> {
             .into_iter()
             .map(|(v, p, t)| (v, (p, t)))
             .collect();
+        let dest_param = signature
+            .dest
+            .and_then(|ty| entry.first().copied().map(|v| (v, ty)));
         let mut s = Self {
             body,
             physical,
@@ -220,12 +270,15 @@ impl<'a> Origins<'a> {
             defs,
             callables,
             frozen,
+            dest_param,
             addresses: vec![None; body.addresses.len()],
             writes: BTreeMap::new(),
             escaped: BTreeSet::new(),
             used: BTreeSet::new(),
             cells: BTreeMap::new(),
             visiting: BTreeSet::new(),
+            cell_sets: BTreeMap::new(),
+            visiting_sets: BTreeSet::new(),
         };
         let mut visiting = vec![false; body.addresses.len()];
         for i in 0..body.addresses.len() {
@@ -242,6 +295,22 @@ impl<'a> Origins<'a> {
                 | Inst::Read { .. }
                 | Inst::Case { .. } => {
                     followed.extend(extent::operands(body, inst).0);
+                }
+                Inst::SetCase { address, case } => {
+                    followed.insert(values + address.index());
+                    if let PlaceTy::Declared(t) = body.addresses[address.index()].ty
+                        && let Some(Layout::Fixed(layout)) =
+                            recipes.get(t.index()).map(|r| &r.layout)
+                        && let Some(tag) = layout.tag
+                        && let Some(word) = hirsel_core_layout::case_word(&tag, case)
+                    {
+                        let src = if word == 0 {
+                            Source::Null
+                        } else {
+                            Source::Opaque
+                        };
+                        s.write_at(address, tag.offset, Some(tag.width), src);
+                    }
                 }
                 Inst::Store { address, value } => {
                     followed.insert(values + address.index());
@@ -286,6 +355,21 @@ impl<'a> Origins<'a> {
                         {
                             s.used.insert(p);
                         }
+                        if i == 0
+                            && let Some(dest_ty) = sig.dest
+                            && let Callee::Direct(target) = c.callee
+                            && let Some(Layout::Fixed(layout)) =
+                                recipes.get(dest_ty.index()).map(|r| &r.layout)
+                        {
+                            followed.insert(match *arg {
+                                Arg::Address(a) => values + a.index(),
+                                Arg::Value(v) => v.index(),
+                            });
+                            if let Some(loc) = loc {
+                                s.write_loc(loc, Some(layout.size), Source::DestCall(target));
+                            }
+                            continue;
+                        }
                         let frozen = matches!(
                             i.checked_sub(dest).and_then(|i| sig.params.get(i)),
                             Some(Param::Address {
@@ -325,7 +409,7 @@ impl<'a> Origins<'a> {
             self.addresses[name - values]
         };
         if let Some(Location {
-            root: root @ Root::Slot(_),
+            root: root @ (Root::Slot(_) | Root::Dest),
             ..
         }) = loc
         {
@@ -336,6 +420,16 @@ impl<'a> Origins<'a> {
         let Some(loc) = self.addresses[to.index()] else {
             return;
         };
+        self.write_loc(loc, len, source);
+    }
+    fn write_at(&mut self, to: AddressId, delta: u64, len: Option<u64>, source: Source) {
+        let Some(mut loc) = self.addresses[to.index()] else {
+            return;
+        };
+        loc.offset = loc.offset.and_then(|o| o.checked_add(delta));
+        self.write_loc(loc, len, source);
+    }
+    fn write_loc(&mut self, loc: Location, len: Option<u64>, source: Source) {
         match (loc.offset, len) {
             (Some(start), Some(len)) => {
                 self.writes
@@ -361,20 +455,31 @@ impl<'a> Origins<'a> {
                 offset: Some(0),
             });
         }
+        if self.dest_param.is_some_and(|(dv, _)| dv == v) {
+            return Some(Location {
+                root: Root::Dest,
+                offset: Some(0),
+            });
+        }
         match self.defs[v.index()] {
             Def::Pointer(a) => self.addresses[a.index()],
             _ => None,
         }
     }
-    /// The byte offset and type of field `i` of a place of type `ty`.
-    fn field(&self, ty: Option<PlaceTy>, i: u32) -> (Option<u64>, Option<PlaceTy>) {
+    /// The byte offset and type of field `i` of a place of type `ty` (or case `case`).
+    fn field(
+        &self,
+        ty: Option<PlaceTy>,
+        case: Option<u32>,
+        i: u32,
+    ) -> (Option<u64>, Option<PlaceTy>) {
         let Some(PlaceTy::Declared(t)) = ty else {
             return (None, None);
         };
         let offset = match self.recipes.get(t.index()).map(|r| &r.layout) {
             Some(Layout::Fixed(layout)) => layout
                 .offsets
-                .first()
+                .get(case.unwrap_or(0) as usize)
                 .and_then(|row| row.get(i as usize))
                 .copied(),
             _ => None,
@@ -382,7 +487,7 @@ impl<'a> Origins<'a> {
         let field = self
             .shapes
             .get(t.index())
-            .and_then(|s| s.fields(None))
+            .and_then(|s| s.fields(case))
             .and_then(|f| f.get(i as usize));
         let ty = match field.map(|f| &f.ty) {
             Some(FieldTy::Inline(r)) => Some(PlaceTy::Declared(TypeId(r.0))),
@@ -414,15 +519,29 @@ impl<'a> Origins<'a> {
                 Def::Pointer(b) => self
                     .address(b, visiting)
                     .map(|l| (l, Some(self.body.addresses[b.index()].ty))),
-                _ => self.frozen.get(&v).map(|&(p, t)| {
-                    (
-                        Location {
-                            root: Root::Parameter(p),
-                            offset: Some(0),
-                        },
-                        t.map(PlaceTy::Declared),
-                    )
-                }),
+                _ => self
+                    .frozen
+                    .get(&v)
+                    .map(|&(p, t)| {
+                        (
+                            Location {
+                                root: Root::Parameter(p),
+                                offset: Some(0),
+                            },
+                            t.map(PlaceTy::Declared),
+                        )
+                    })
+                    .or_else(|| {
+                        self.dest_param.filter(|&(dv, _)| dv == v).map(|(_, ty)| {
+                            (
+                                Location {
+                                    root: Root::Dest,
+                                    offset: Some(0),
+                                },
+                                Some(PlaceTy::Declared(ty)),
+                            )
+                        })
+                    }),
             },
         };
         let mut loc = None;
@@ -432,7 +551,8 @@ impl<'a> Origins<'a> {
                 let (offset, next) = match *step {
                     Step::Byte(v) => (self.constant(v), None),
                     Step::Seq(w) => (Some(w.offset()), None),
-                    Step::Field(i) => self.field(ty, i),
+                    Step::Field(i) => self.field(ty, None, i),
+                    Step::CaseField { case, field } => self.field(ty, Some(case), field),
                     Step::Deref => {
                         loc = None;
                         break;
@@ -482,6 +602,91 @@ impl<'a> Origins<'a> {
             _ => None,
         }
     }
+    pub(crate) fn word_origins(&mut self, a: Arg, k: u64) -> Option<BTreeSet<ValueOrigin>> {
+        let loc = match a {
+            Arg::Value(v) => {
+                if k == 0
+                    && let Some(origins) = self.value_origins(v)
+                {
+                    return Some(origins);
+                }
+                self.pointer(v)
+            }
+            Arg::Address(a) => self.addresses[a.index()],
+        }?;
+        self.cell_set(loc.root, loc.offset?.checked_add(k)?)
+    }
+    pub(crate) fn dest_origins(&mut self, k: u64) -> Option<BTreeSet<ValueOrigin>> {
+        self.cell_set(Root::Dest, k)
+    }
+    pub(crate) fn value_origins(&mut self, v: ValueId) -> Option<BTreeSet<ValueOrigin>> {
+        if let Some(&p) = self.callables.get(&v) {
+            return Some([ValueOrigin::Parameter(p, 0)].into());
+        }
+        match self.defs[v.index()] {
+            Def::Function(f) => Some([ValueOrigin::Function(f)].into()),
+            Def::Const(0) => Some([ValueOrigin::Null].into()),
+            Def::CallResult(f, k) => Some([ValueOrigin::CallResult(f, k)].into()),
+            Def::Read(a) => {
+                let loc = self.addresses[a.index()]?;
+                self.cell_set(loc.root, loc.offset?)
+            }
+            Def::Unknown => Some([ValueOrigin::Local(v)].into()),
+            _ => None,
+        }
+    }
+    fn cell_set(&mut self, root: Root, offset: u64) -> Option<BTreeSet<ValueOrigin>> {
+        if let Root::Parameter(p) = root {
+            return Some([ValueOrigin::Parameter(p, offset)].into());
+        }
+        if self.escaped.contains(&root) {
+            return None;
+        }
+        let key = (root, offset);
+        if let Some(origins) = self.cell_sets.get(&key) {
+            return origins.clone();
+        }
+        if !self.visiting_sets.insert(key) {
+            return None;
+        }
+        let ptr_bytes = self.physical.pointer_bytes();
+        let end = offset.checked_add(ptr_bytes);
+        let writes = self.writes.get(&root).cloned().unwrap_or_default();
+        let mut result = BTreeSet::new();
+        let mut ok = true;
+        for w in writes {
+            let w_end = w.start.checked_add(w.len);
+            if end.is_some_and(|e| e <= w.start) || w_end.is_some_and(|e| e <= offset) {
+                continue;
+            }
+            let covers = w.start <= offset && end.zip(w_end).is_some_and(|(e, we)| e <= we);
+            let origins = match w.source {
+                _ if !covers => None,
+                Source::Null => Some([ValueOrigin::Null].into()),
+                Source::Opaque => None,
+                Source::Value(v) if w.start == offset && w.len == ptr_bytes => {
+                    self.value_origins(v)
+                }
+                Source::Value(_) => None,
+                Source::Copy(from) => self.addresses[from.index()].and_then(|l| {
+                    let at = l.offset?.checked_add(offset - w.start)?;
+                    self.cell_set(l.root, at)
+                }),
+                Source::DestCall(target) => {
+                    Some([ValueOrigin::DestWord(target, offset - w.start)].into())
+                }
+            };
+            let Some(origins) = origins else {
+                ok = false;
+                break;
+            };
+            result.extend(origins);
+        }
+        self.visiting_sets.remove(&key);
+        let out = (ok && !result.is_empty()).then_some(result);
+        self.cell_sets.insert(key, out.clone());
+        out
+    }
     fn cell(&mut self, root: Root, offset: u64) -> Option<Origin> {
         if let Root::Parameter(p) = root {
             return Some(Origin::Parameter(p, offset));
@@ -512,7 +717,7 @@ impl<'a> Origins<'a> {
                 Source::Value(v) if w.start == offset && w.len == self.physical.pointer_bytes() => {
                     self.value(v)
                 }
-                Source::Value(_) => None,
+                Source::Value(_) | Source::Null | Source::Opaque | Source::DestCall(_) => None,
                 Source::Copy(from) => self.addresses[from.index()].and_then(|l| {
                     let at = l.offset?.checked_add(offset - w.start)?;
                     self.cell(l.root, at)

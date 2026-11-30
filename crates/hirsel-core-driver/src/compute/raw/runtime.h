@@ -21,6 +21,7 @@ struct Frame {
 #if USES_MAP_KEY
 typedef struct { word lanes[4], bytes; } MapHash;
 #endif
+typedef struct { word w[4]; } GlueEntry;
 typedef struct {
     Frame *top;
     unsigned stack_used;
@@ -28,6 +29,9 @@ typedef struct {
     unsigned status;
     unsigned failed;
     word next_dest_id;
+    GlueEntry *glue_items;
+    size_t glue_len, glue_cap;
+    GlueEntry glue_pop_buf;
 #if USES_MAP_KEY
     MapHash map_hash;
     MapHash map_strong;

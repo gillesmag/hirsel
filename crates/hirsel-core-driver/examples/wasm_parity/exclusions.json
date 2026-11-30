@@ -6,7 +6,8 @@
     "log.core": "uses Task/Channel/Sender/Receiver concurrency operations (not pure)",
     "kernel.core": "uses Task/Spawn/Channel/Send/Receive kernel scheduler operations (not pure)",
     "receiver-chain.core": "uses Receiver channel handles and task scheduler operations (not pure)",
-    "isolate.core": "uses Task/Spawn/Cancel concurrency isolation operations (not pure)"
+    "isolate.core": "uses Task/Spawn/Cancel concurrency isolation operations (not pure)",
+    "cleanup.core:f6": "uses HostFile handle (not pure)"
   },
   "front_cases": {},
   "std_laws": {},

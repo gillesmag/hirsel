@@ -186,7 +186,9 @@ impl Code<'_> {
                 {
                     writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
                 }
-                Inst::Drop { ty, .. } if cleanup::needs_drop(self.module, self.recipes, *ty) => {
+                Inst::Drop { ty, .. } | Inst::Release { ty, .. }
+                    if cleanup::needs_drop(self.module, self.recipes, *ty) =>
+                {
                     writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
                 }
                 _ => {}

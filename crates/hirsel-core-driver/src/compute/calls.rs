@@ -1,16 +1,19 @@
 //! Provenance of callable SSA values across control-flow edges and direct calls.
 use super::*;
 use crate::callable_variants::origins::{self, Origins};
-use hirsel_core_ir::{Arg, Callee, FuncId, Inst, Module, ValueId};
+use hirsel_core_ir::{Arg, Callee, FuncId, Inst, Module, Terminator, ValueId};
 use hirsel_core_ir::{Loan, Param, PlaceTy, ReadMode, Signature};
 use hirsel_core_layout::{PhysicalLayout, TypeRef};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Origin {
     Code(ContentHash),
+    Null,
     Value(ContentHash, ValueId),
     Parameter(ContentHash, usize),
     PlaceWord(ContentHash, usize, u64),
+    ReturnValue(ContentHash, usize),
+    DestWord(ContentHash, u64),
     /// A typed entry word. Its constructors are all in the checked image.
     Carrier(Carrier),
     Unknown,
@@ -70,9 +73,10 @@ impl Calls {
             let own = module.code_identity(FuncId(index as u32));
             let signature = &module.signatures[fun.signature.index()];
             let mut origins = Origins::for_layout(module, &recipes, signature, body, physical);
-            let origin = |o| match o {
-                origins::Origin::Function(f) => Origin::Code(module.code_identity(f)),
-                origins::Origin::Parameter(p, off)
+            let map_origin = |o: origins::ValueOrigin| match o {
+                origins::ValueOrigin::Function(f) => Origin::Code(module.code_identity(f)),
+                origins::ValueOrigin::Null => Origin::Null,
+                origins::ValueOrigin::Parameter(p, off)
                     if matches!(
                         parameter(signature, p as usize),
                         Some(Param::Address { .. })
@@ -80,7 +84,14 @@ impl Calls {
                 {
                     Origin::PlaceWord(own, p as usize, off)
                 }
-                origins::Origin::Parameter(p, 0) => Origin::Parameter(own, p as usize),
+                origins::ValueOrigin::Parameter(p, 0) => Origin::Parameter(own, p as usize),
+                origins::ValueOrigin::CallResult(f, k) => {
+                    Origin::ReturnValue(module.code_identity(f), k)
+                }
+                origins::ValueOrigin::DestWord(f, off) => {
+                    Origin::DestWord(module.code_identity(f), off)
+                }
+                origins::ValueOrigin::Local(v) => Origin::Value(own, v),
                 _ => Origin::Unknown,
             };
             let value = |v| Origin::Value(own, v);
@@ -103,9 +114,24 @@ impl Calls {
                     self.edge(value(param), value(arg));
                 }
             }
+            if let Some(dest_ty) = signature.dest {
+                for off in origins::code_words(&module.types, &recipes, TypeRef(dest_ty.0)) {
+                    match origins.dest_origins(off) {
+                        Some(set) => {
+                            for o in set {
+                                self.edge(Origin::DestWord(own, off), map_origin(o));
+                            }
+                        }
+                        None => self.edge(Origin::DestWord(own, off), Origin::Unknown),
+                    }
+                }
+            }
             let mut carriers = BTreeMap::new();
             for (i, inst) in body.insts.iter().enumerate() {
                 match *inst {
+                    Inst::Const { result, bits: 0 } => {
+                        self.edge(value(result), Origin::Null);
+                    }
                     Inst::FunctionRef { result, function } => {
                         let code = module.code_identity(function);
                         self.addressed.insert(code);
@@ -143,12 +169,31 @@ impl Calls {
                         carriers.insert(result, carrier);
                         self.edge(value(result), Origin::Carrier(carrier));
                     }
+                    Inst::Read { result, .. } => {
+                        if let Some(set) = origins.value_origins(result) {
+                            for o in set {
+                                let mapped = map_origin(o);
+                                if mapped != value(result) {
+                                    self.edge(value(result), mapped);
+                                }
+                            }
+                        }
+                    }
                     Inst::Call { call } => {
                         let call = &body.calls[call.index()];
                         match call.callee {
                             Callee::Direct(target) => {
                                 let target = module.code_identity(target);
                                 self.direct.entry(own).or_default().insert(target);
+                                for (k, &res) in call
+                                    .results
+                                    .get(&body.pools.values)
+                                    .unwrap()
+                                    .iter()
+                                    .enumerate()
+                                {
+                                    self.edge(value(res), Origin::ReturnValue(target, k));
+                                }
                                 for (n, arg) in
                                     call.args.get(&body.pools.args).unwrap().iter().enumerate()
                                 {
@@ -165,11 +210,20 @@ impl Calls {
                                             &recipes,
                                             TypeRef(t.0),
                                         ) {
-                                            let input = origins
-                                                .word(*arg, off)
-                                                .map(&origin)
-                                                .unwrap_or(Origin::Unknown);
-                                            self.edge(Origin::PlaceWord(target, n, off), input);
+                                            match origins.word_origins(*arg, off) {
+                                                Some(set) => {
+                                                    for o in set {
+                                                        self.edge(
+                                                            Origin::PlaceWord(target, n, off),
+                                                            map_origin(o),
+                                                        );
+                                                    }
+                                                }
+                                                None => self.edge(
+                                                    Origin::PlaceWord(target, n, off),
+                                                    Origin::Unknown,
+                                                ),
+                                            }
                                         }
                                     }
                                     let input = match *arg {
@@ -191,12 +245,11 @@ impl Calls {
                                     || format!("instruction {i}"),
                                     |a| format!("byte {}", a.start),
                                 );
-                                let input = carriers
-                                    .get(&v)
-                                    .copied()
-                                    .map(Origin::Carrier)
-                                    .or_else(|| origins.value(v).map(&origin))
-                                    .unwrap_or_else(|| value(v));
+                                let input = if let Some(&carrier) = carriers.get(&v) {
+                                    Origin::Carrier(carrier)
+                                } else {
+                                    value(v)
+                                };
                                 self.indirect.entry(own).or_default().push(Use {
                                     instruction: i,
                                     value: input,
@@ -211,6 +264,13 @@ impl Calls {
                         }
                     }
                     _ => {}
+                }
+            }
+            for term in &body.terminators {
+                if let Terminator::Return(values) = *term {
+                    for (k, &v) in values.get(&body.pools.values).unwrap().iter().enumerate() {
+                        self.edge(Origin::ReturnValue(own, k), value(v));
+                    }
                 }
             }
         }
@@ -249,20 +309,24 @@ impl Calls {
         let mut pending = vec![site.value];
         let mut seen = BTreeSet::new();
         let mut targets = BTreeSet::new();
+        let mut closed_leaf = false;
         while let Some(at) = pending.pop() {
             if !seen.insert(at) {
                 continue;
             }
             match at {
                 Origin::Code(target) => {
+                    closed_leaf = true;
                     targets.insert(target);
                 }
+                Origin::Null => {
+                    closed_leaf = true;
+                }
                 Origin::Carrier(carrier) => {
-                    let group = self
-                        .constructors
-                        .get(&(carrier, site.signature))
-                        .ok_or_else(refusal)?;
-                    targets.extend(group);
+                    closed_leaf = true;
+                    if let Some(group) = self.constructors.get(&(carrier, site.signature)) {
+                        targets.extend(group);
+                    }
                 }
                 Origin::Parameter(owner, _) | Origin::PlaceWord(owner, _, _)
                     if self.addressed.contains(&owner) =>
@@ -272,7 +336,7 @@ impl Calls {
                 other => pending.extend(self.inputs.get(&other).ok_or_else(refusal)?),
             }
         }
-        if targets.is_empty() {
+        if !closed_leaf {
             return Err(refusal());
         }
         Ok(targets)

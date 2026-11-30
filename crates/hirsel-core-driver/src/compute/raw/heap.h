@@ -211,3 +211,88 @@ static void promote_frame(addr carrier, word stride) {
     store(carrier,copy,4);
     *link = entry->next;
 }
+
+typedef struct RegionNode RegionNode;
+struct RegionNode {
+    RegionNode *next;
+    addr block;
+};
+typedef struct {
+    RegionNode *head;
+} Region;
+
+static addr region_open(void) {
+    Region *r = physical_alloc(sizeof(Region), _Alignof(Region), 0);
+    if (!r) return 0;
+    r->head = 0;
+    return (addr)(uintptr_t)r;
+}
+
+static addr region_alloc(addr reg, word charge, word size, unsigned align,
+                         word overflow, word *available, word *entry_out) {
+    if (entry_out) *entry_out = 0;
+    addr ptr = allocate(charge, size, align, overflow, available);
+    if (!ptr) return 0;
+    RegionNode *node = physical_alloc(sizeof(RegionNode), _Alignof(RegionNode), 0);
+    if (!node) {
+        free_owned(ptr, charge);
+        return 0;
+    }
+    Region *r = (Region *)(uintptr_t)reg;
+    node->block = ptr;
+    node->next = r->head;
+    r->head = node;
+    if (entry_out) *entry_out = (word)(uintptr_t)node;
+    return ptr;
+}
+
+static void region_trim(addr block, addr reg, word entry, word previous, word charge) {
+    (void)reg;
+    (void)entry;
+    Block *b = owner(block);
+    b->payer->room += previous - charge;
+    b->charge = charge;
+}
+
+static void region_close(addr reg) {
+    if (!reg) return;
+    Region *r = (Region *)(uintptr_t)reg;
+    RegionNode *n = r->head;
+    while (n) {
+        RegionNode *next = n->next;
+        free_owned(n->block, owned_charge(n->block));
+        physical_free(owner((addr)(uintptr_t)n));
+        n = next;
+    }
+    physical_free(owner(reg));
+}
+
+static word glue_mark(void) {
+    return (word)invocation.glue_len;
+}
+
+static void glue_push(word a, word b, word c, word d) {
+    if (stopped()) return;
+    if (invocation.glue_len == invocation.glue_cap) {
+        size_t next_cap = invocation.glue_cap ? invocation.glue_cap * 2 : 32;
+        GlueEntry *next = physical_alloc((word)next_cap * sizeof(GlueEntry), _Alignof(GlueEntry), 0);
+        if (!next) return;
+        if (invocation.glue_items) {
+            __builtin_memcpy(next, invocation.glue_items, invocation.glue_len * sizeof(GlueEntry));
+            physical_free(owner((addr)(uintptr_t)invocation.glue_items));
+        }
+        invocation.glue_items = next;
+        invocation.glue_cap = next_cap;
+    }
+    invocation.glue_items[invocation.glue_len++] = (GlueEntry){{a, b, c, d}};
+}
+
+static addr glue_pop(word mark) {
+    if ((word)invocation.glue_len <= mark) return 0;
+    invocation.glue_pop_buf = invocation.glue_items[--invocation.glue_len];
+    return (addr)(uintptr_t)&invocation.glue_pop_buf;
+}
+
+static void glue_cut(word mark) {
+    if (mark < (word)invocation.glue_len) invocation.glue_len = (size_t)mark;
+}

@@ -63,6 +63,18 @@ impl Code<'_> {
                 writeln!(self.out, "if (stopped()) return;").unwrap();
             }
             RtOp::ZeroBytes => writeln!(self.out,"if (!fits({},{})) {{ invocation.status=2; return; }} if ({}) __builtin_memset((void *)(uintptr_t){},0,{});",arg(1),arg(2),arg(2),arg(1),arg(2)).unwrap(),
+            RtOp::GlueMark => result(0, "glue_mark()".into()),
+            RtOp::GluePush => writeln!(
+                self.out,
+                "glue_push({}, {}, {}, {}); if (stopped()) return;",
+                arg(0),
+                arg(1),
+                arg(2),
+                arg(3)
+            )
+            .unwrap(),
+            RtOp::GluePop => result(0, format!("glue_pop({})", arg(0))),
+            RtOp::GlueCut => writeln!(self.out, "glue_cut({});", arg(0)).unwrap(),
             RtOp::StaticString => {
                 result(0, arg(0));
                 result(1, "0".into());

@@ -19,6 +19,8 @@ const DROP_COUNTED: u32 = 10;
 const DROP_CAUSES: u32 = 11;
 const DROP_FROZEN_BYTES: u32 = 12;
 const DROP_FREE_BOX: u32 = 13;
+const DROP_OWN_FN: u32 = 14;
+const DROP_RELEASE_NODE: u32 = 15;
 
 pub(super) fn needs_drop(module: &Module, recipes: &[RecipeRow], ty: TypeId) -> bool {
     module.types[ty.index()].repr == Repr::Resource || recipes[ty.index()].drop.is_some()
@@ -28,6 +30,7 @@ struct Plan {
     types: BTreeSet<TypeRef>,
     box_types: BTreeSet<TypeRef>,
     counted_types: BTreeSet<TypeRef>,
+    env_types: BTreeSet<TypeRef>,
     seq_elems: Vec<FieldTy>,
     map_entries: Vec<(FieldTy, FieldTy)>,
 }
@@ -38,6 +41,7 @@ impl Plan {
             types: BTreeSet::new(),
             box_types: BTreeSet::new(),
             counted_types: BTreeSet::new(),
+            env_types: BTreeSet::new(),
             seq_elems: Vec::new(),
             map_entries: Vec::new(),
         }
@@ -102,7 +106,8 @@ impl Plan {
             | FieldTy::Text
             | FieldTy::Handle(Handle::Capability)
             | FieldTy::Handle(Handle::Causes)
-            | FieldTy::FrozenBytes => Ok(()),
+            | FieldTy::FrozenBytes
+            | FieldTy::OwnFn => Ok(()),
             FieldTy::Inline(t) => self.visit_type(module, recipes, *t),
             FieldTy::Box(t) => {
                 self.box_types.insert(*t);
@@ -164,6 +169,13 @@ impl Plan {
                 writeln!(
                     out,
                     "drop_push(d, (DropItem){{{DROP_FROZEN_BYTES}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
+            }
+            FieldTy::OwnFn => {
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{DROP_OWN_FN}u, 0u, (addr)({addr_expr}), 0, 0}});"
                 )
                 .unwrap();
             }
@@ -259,12 +271,26 @@ pub(super) fn emit_worklist(
     for fun in &module.functions {
         let Some(body) = &fun.body else { continue };
         for inst in &body.insts {
-            if let Inst::Drop { ty, .. } = *inst {
-                plan.visit_type(module, recipes, TypeRef(ty.0))?;
+            match *inst {
+                Inst::Drop { ty, .. } => {
+                    plan.visit_type(module, recipes, TypeRef(ty.0))?;
+                }
+                Inst::Release { ty, .. } => {
+                    plan.counted_types.insert(TypeRef(ty.0));
+                    plan.visit_type(module, recipes, TypeRef(ty.0))?;
+                }
+                Inst::Alloc {
+                    kind: AllocKind::Environment { ty },
+                    ..
+                } => {
+                    plan.env_types.insert(ty);
+                    plan.visit_type(module, recipes, ty)?;
+                }
+                _ => {}
             }
         }
     }
-    if plan.types.is_empty() {
+    if plan.types.is_empty() && plan.counted_types.is_empty() {
         return Ok(false);
     }
 
@@ -297,6 +323,12 @@ pub(super) fn emit_worklist(
              if (!d) return;\n\
              d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
              drop_push(d, (DropItem){0u, ty, at, 0, 0});\n\
+         }\n\
+         static void enter_release(addr node, unsigned ty, word site) {\n\
+             DropFrame *d = (DropFrame *)push(drop_step, sizeof(DropFrame), site);\n\
+             if (!d) return;\n\
+             d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
+             drop_push(d, (DropItem){15u, ty, node, 0, 0});\n\
          }\n\
          static void drop_step(Frame *frame) {\n\
              DropFrame *d = (DropFrame *)frame;\n\
@@ -469,11 +501,15 @@ pub(super) fn emit_worklist(
     )
     .unwrap();
 
-    // DROP_COUNTED (Rc / Arc)
+    // DROP_COUNTED (Rc / Arc field) & DROP_RELEASE_NODE (direct counted node pointer)
     writeln!(
         out,
         "case {DROP_COUNTED}u: {{\n\
              addr node = (addr)load(item.at, 4);\n\
+             if (!stopped() && node) drop_push(d, (DropItem){{{DROP_RELEASE_NODE}u, item.aux, node, 0, 0}});\n\
+         }} break;\n\
+         case {DROP_RELEASE_NODE}u: {{\n\
+             addr node = item.at;\n\
              if (!stopped() && node) {{\n\
                  word cnt = load(node, 8);\n\
                  if (!stopped()) {{\n\
@@ -497,6 +533,38 @@ pub(super) fn emit_worklist(
         out,
         "default: free_owned(node, owned_charge(node)); break;\n\
                          }}\n\
+                     }}\n\
+                 }}\n\
+             }}\n\
+         }} break;"
+    )
+    .unwrap();
+
+    // DROP_OWN_FN (own fn closure carrier: code @0, env @pointer_bytes)
+    let env_offset = PHYSICAL.pointer_bytes();
+    writeln!(
+        out,
+        "case {DROP_OWN_FN}u: {{\n\
+             addr env = (addr)load(item.at + {env_offset}, 4);\n\
+             if (!stopped() && env) {{\n\
+                 word ty = load(env, 8);\n\
+                 if (!stopped()) {{\n\
+                     switch (ty) {{"
+    )
+    .unwrap();
+    for &t in &plan.env_types {
+        if plan.types.contains(&t) {
+            writeln!(
+                out,
+                "case {}ull: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, env, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)(env + 8), 0, 0}}); break;",
+                t.0, t.0
+            )
+            .unwrap();
+        }
+    }
+    writeln!(
+        out,
+        "default: free_owned(env, owned_charge(env)); break;\n\
                      }}\n\
                  }}\n\
              }}\n\
@@ -622,6 +690,33 @@ impl Code<'_> {
             self.registers.address(address),
             ty.0,
             failure(fail)
+        )
+        .unwrap();
+        Ok(())
+    }
+
+    pub(super) fn release_counted(
+        &mut self,
+        i: usize,
+        node: ValueId,
+        ty: TypeId,
+        site: &str,
+    ) -> Result<()> {
+        if !needs_drop(self.module, self.recipes, ty) {
+            writeln!(
+                self.out,
+                "{{ addr n = (addr){}; if (n) {{ word c = load(n, 8); if (stopped()) return; c -= 1; store(n, c, 8); if (c == 0) free_owned(n, owned_charge(n)); }} }}",
+                self.registers.value(node)
+            )
+            .unwrap();
+            return Ok(());
+        }
+        writeln!(
+            self.out,
+            "frame->pc = {}; enter_release((addr){}, {}u, {site}); return;\nresume{i}: ;",
+            i + 1,
+            self.registers.value(node),
+            ty.0
         )
         .unwrap();
         Ok(())

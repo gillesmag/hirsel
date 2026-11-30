@@ -63,6 +63,17 @@ fn find_test_functions(source: &str) -> Vec<(String, bool)> {
     out
 }
 
+fn strip_test_annotations(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        if line.trim() != "@test" {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 pub fn run_packages(
     env: &ParityEnv,
     exclusions: &Exclusions,
@@ -133,11 +144,20 @@ pub fn run_packages(
             }
             let text = String::from_utf8(src.read()?.to_vec())?;
             let tests = find_test_functions(&text);
+            let stripped = strip_test_annotations(&text);
             if let Some(cap) = &mut src.captured {
+                cap.bytes = stripped.into_bytes().into();
                 cap.test = false;
             }
-            for (fn_name, _waits) in tests {
+            for (fn_name, waits) in tests {
                 let key = format!("{pkg_dir_name}:{fn_name}");
+                if waits {
+                    report.excluded_items.push((
+                        key,
+                        "async waits @test function (requires host scheduler/capabilities)".into(),
+                    ));
+                    continue;
+                }
                 if let Some(reason) = exclusions.packages.get(&key) {
                     report.excluded_items.push((key, reason.clone()));
                     continue;
@@ -521,7 +541,7 @@ pub fn run_langarena(
             let p = entry?.path();
             if p.extension().is_some_and(|e| e == "hirsel") {
                 let stem = p.file_stem().unwrap().to_string_lossy().to_string();
-                if stem == "helper" || stem == module {
+                if stem == "helper" || stem == "harness" || stem == module {
                     sources.push(ModuleSource {
                         file: p,
                         modules: vec![stem],

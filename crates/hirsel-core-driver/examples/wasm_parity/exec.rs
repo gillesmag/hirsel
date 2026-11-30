@@ -672,7 +672,23 @@ pub fn run_source_batch(
         }
         let mut mismatch = eval_out != native_out || eval_out != wasm_out;
         if let Some(expected) = &call.expected {
-            if &eval_out != expected || &native_out != expected || &wasm_out != expected {
+            let expected = match expected {
+                Outcome::Returned(words) => Outcome::Returned(
+                    words
+                        .iter()
+                        .zip(&sig.results)
+                        .map(|(&w, &ty)| {
+                            let masked = match ty {
+                                Ty::Scalar(s) if s.size() < 8 => w & ((1u64 << (s.size() * 8)) - 1),
+                                _ => w,
+                            };
+                            eval::observed(ty, masked)
+                        })
+                        .collect(),
+                ),
+                other => other.clone(),
+            };
+            if eval_out != expected || native_out != expected || wasm_out != expected {
                 mismatch = true;
             }
         }
