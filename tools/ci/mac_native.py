@@ -3,11 +3,13 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -53,6 +55,19 @@ CLI_DIR = ROOT / "crates/hirsel-cli"
 ARGS_DIR = ROOT / "crates/hirsel-cli-args"
 RUNNER_DIR = ROOT / "crates/hirsel-test-runner"
 DRIVER_WORKERS = 2
+# A recovery law can build four distinct requests. Each can take 158 seconds
+# on the Mac runner even with all checked bodies and native objects cached.
+MULTI_BUILD_DEV_CASES = {
+    f"native::tests::dev_laws::{case}"
+    for case in (
+        "package_dev_s1_persistence_and_fencing",
+        "package_dev_s1_recovers_after_store_install",
+        "package_dev_s1_recovers_before_state_publication_and_after_refused_edits",
+        "package_dev_s1_recovers_before_store_install",
+        "package_dev_s1_store_ownership",
+        "package_dev_releases_held_runs",
+    )
+}
 COMMAND = "hirsel-driver-tests"
 COMMAND_DIR = ROOT / "crates" / COMMAND
 LINUX_ONLY = "launcher::laws::cgroup_lifecycle"
@@ -246,13 +261,20 @@ def driver_cases(harness, env, *, cwd=DRIVER_DIR):
 
 def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
     command = [harness, "--exact", case, "--test-threads=1"]
+    timeout = 720 if case in MULTI_BUILD_DEV_CASES else 300
+    if case == "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows":
+        env = dict(env, RUST_TEST_NOCAPTURE="1")
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
-        try:
-            result = subprocess.run(command, cwd=cwd, env=env, stdout=log,
-                                    stderr=subprocess.STDOUT, timeout=300)
-            status = result.returncode
-        except subprocess.TimeoutExpired:
-            status = "timeout"
+        with subprocess.Popen(command, cwd=cwd, env=env, stdout=log,
+                              stderr=subprocess.STDOUT, start_new_session=True) as process:
+            try:
+                status = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # A compiler worker can still be writing when its law times out.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                status = "timeout"
         log.seek(0)
         output = log.read()
     summary = re.findall(r"^test result: (.*)$", output, re.MULTILINE)

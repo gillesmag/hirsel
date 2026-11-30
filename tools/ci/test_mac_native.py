@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,7 +28,7 @@ elif args == ["--list"] and os.path.basename(sys.argv[0]) == "record":
 elif args == ["--list"] and os.getcwd().endswith("hirsel-driver-tests"):
     print("command_case: test\\n\\n1 test, 0 benchmarks")
 elif args == ["--list"] and os.getcwd().endswith("hirsel-test-runner"):
-    print("runner_case: test\n\n1 test, 0 benchmarks")
+    print("runner_case: test\\n\\n1 test, 0 benchmarks")
 elif args == ["--list"] and os.getcwd().endswith("hirsel-cli-args"):
     print("grammar_case: test\\n\\n1 test, 0 benchmarks")
 elif args == ["--list"] and os.getcwd().endswith("hirsel-cli"):
@@ -88,6 +90,24 @@ class NativeDriverTest(unittest.TestCase):
             self.assertTrue(mac_native.run_driver(self.binaries, self.inputs))
         self.assertIn("FAIL first (exit 0)", self.output.getvalue())
         self.assertIn("9/10 default driver tests passed (shard 1/1, inventory 10).", self.output.getvalue())
+
+    def test_case_timeout_stops_its_compiler_process_group(self):
+        for case, timeout in (
+            ("first", 300),
+            ("native::tests::dev_laws::package_dev_s1_recovers_before_store_install", 720),
+        ):
+            with (self.subTest(case=case),
+                  patch.object(mac_native.subprocess, "Popen") as popen,
+                  patch.object(mac_native.os, "killpg") as kill):
+                process = popen.return_value.__enter__.return_value
+                process.pid = 1234
+                process.wait.side_effect = [subprocess.TimeoutExpired([], timeout), 0]
+                failure = mac_native.run_driver_case(self.harness, {}, case)
+                self.assertIn(f"{case} (exit timeout)", failure)
+                self.assertTrue(popen.call_args.kwargs["start_new_session"])
+                kill.assert_called_once_with(1234, signal.SIGKILL)
+                self.assertEqual(process.wait.call_count, 2)
+                self.assertEqual(process.wait.call_args_list[0].kwargs, {"timeout": timeout})
 
     def test_shards_run_each_selector_once(self):
         for shard in range(2):

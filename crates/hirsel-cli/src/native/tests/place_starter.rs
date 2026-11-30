@@ -2,6 +2,7 @@ use super::{Dev, File, PackageLaw, Path, fs};
 use std::{process::Command, time::Instant};
 
 fn checked(command: &mut Command) {
+    eprintln!("{command:?} started");
     let started = Instant::now();
     let output = command
         .output()
