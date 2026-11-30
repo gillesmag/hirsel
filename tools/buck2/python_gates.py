@@ -190,7 +190,10 @@ def python_gates(out, call, Raw):
     out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
                             data=["tools/board-history.py", "tools/tests/fixtures/board-toolchain-events.json-lines",
                                   "//tools/buck2:event_logs.py", "tools/perf-board", "tools/perf_board/catalog.py",
-                                  "tools/perf_board/store.py", "tools/perf_board/wire.py"], needs_llvm=False))
+                                  "tools/perf_board/store.py", "tools/perf_board/wire.py", "tools/perf_board/projection.py",
+                                  "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
+                                  "bench/awfy/receipt_identity.py", "tools/perf_sr.py", "bench/awfy/sr_perf_fixture.py"],
+                            needs_llvm=False))
     # These suites use a local checkout, Git, host paths or host CPU affinity.
     for target, script in [
         ("test-capped", "tools/tests/capped.py"),

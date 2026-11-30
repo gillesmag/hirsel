@@ -32,8 +32,8 @@ def main():
         owner = args.owner or pwd.getpwuid(os.geteuid()).pw_name
         state = args.state if args.state is not None else Path.home() / ".local/share/hirsel-perf"
         store = Store(state)
-        store.recover()
         if args.command == "claim":
+            store.recover()
             catalog = Catalog.load(args.catalog or state / "catalog.json")
             result = store.claim(catalog, owner, args.suite, args.shard, args.commit,
                                  diagnostic=args.diagnostic, host_class=args.host_class, attempt_id=args.attempt_id)

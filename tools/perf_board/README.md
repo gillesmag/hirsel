@@ -74,3 +74,48 @@ declares its `unit`, `direction` (`cost` or `rate`), `aggregation`, and flags
 number of `failures`. The catalog controls which rows and arms a ticket
 accepts. Each producer owns the evidence that proves its measurement and
 oracle.
+
+## Publication and alerts
+
+`Store.board_snapshot(catalog=None, *, db=None)` reads one SQLite snapshot. Pass the
+open connection from `Store.snapshot()` to read correctness status in the same
+transaction. A correctness writer can call `Store.enqueue_page(db)` in its transaction. Pass the
+installed catalog to include expected scopes before their first claim. Each
+scope gives its attempt, terminal delivery and arm coverage, and rows keyed by
+catalog row. Each row gives its policy and arms keyed by engine. An arm has
+`current` and `last_eligible` records. Those records carry the original
+`sample`, `arrived_at`, an `eligible` publication flag, and per-metric
+`comparisons`. A comparison names its `verdict`, frozen `anchor` value and
+attempt, `advances_anchor`, and `trend` and `trend_count`. Positive trend is
+worse regardless of metric direction. Use `arm.metrics[metric]` for the current
+and last-eligible records for that metric and its `freshness` state. A metric
+omitted by an arm has a null current record and can retain its previous value.
+Match peers using the sample's attempt, cohort, full host, contract and metric.
+
+The snapshot includes the publication `generation`, `active_alert_ids`,
+`active_alerts`, pending transition `alerts` ordered by ID, and
+`acknowledged_alert_id`. Call `Store.acknowledge_alerts(through_id)` after
+durably exporting that prefix. The renderer owns the file replacement and
+delivery deduplication by ID. Call `Store.acknowledge_page(generation)` after
+the atomic page replacement. The snapshot's `rendered_generation` tracks the
+last acknowledged generation. An older acknowledgment leaves newer work pending.
+
+`Store.evaluate_freshness(catalog, policies, *, now=None)` takes a policy per
+`(suite, shard, host_class)`, with `initial_due` (an absolute RFC 3339 UTC
+deadline for the first scheduled measurement) and `stale_after` (positive
+seconds). The first supplied deadline for a metric and contract in each epoch
+persists across ticks. Freshness uses the measurement timestamp and changes
+the page generation in the same transaction as any alert transition.
+
+Mark a timeout with `Store.fence(attempt_id, reason, disposition="timed-out")`.
+Terminal lookup includes `missing_delivery` and `missing_arms`. A fenced or
+superseded ticket can still append history. An ordinary claim freezes eligible
+first-parent anchors. If the scheduler leaves `ancestors` unset, the store
+checks first-parent ancestry in its checkout. Call
+`Store.reanchor(suite, shard, host_class, generation)` when changing ancestry.
+
+Catalog rows may declare `comparison_pins`, `required_peers`,
+`receipt_identity`, or `seed_samples`. A metric may declare `trend` or a
+`gate` with `percent` (exclusive), `increase` (inclusive), `minimum`,
+`maximum`, or `guard_b` (the cycles metric used with the instruction
+threshold). Gate values live in the catalog.

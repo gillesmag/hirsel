@@ -26,6 +26,84 @@ def board_history():
     return module
 
 
+def perf_row(contract, *, peers=(), trend=False):
+    return {
+        "contract": contract * 64, "rounds": 1,
+        "engines": {"hirsel": {"toolchain": None}, **{peer: {"engine": "d" * 40} for peer in peers}},
+        "required_peers": list(peers),
+        "metrics": {"instructions": {"unit": "instructions:u", "direction": "cost", "aggregation": "single",
+                                     "integer": True, "zero": False,
+                                     **({"trend": True} if trend else {"gate": {"percent": 2}})}},
+    }
+
+
+class PerfFixture:
+    def __init__(self, base, rows):
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+
+        self.now = "2026-11-30T08:04:00Z"
+        self.store = Store(base, clock=lambda: self.now)
+        self.catalog = Catalog({
+            "hosts": {"boat": {"cpu_model": "EPYC"}},
+            "suites": {"store": {"owner": "store", "shards": {"r1": {"hosts": ["boat"], "rows": rows}}}},
+        })
+        self.generation = 0
+        self.delivered = {}
+
+    def claim(self, commit, *, ancestors=(), retry_of=None):
+        if retry_of:
+            generation, slot, retry = (retry_of[key] for key in ("generation", "slot", "retry"))
+        else:
+            self.generation += 1
+            generation, slot, retry = self.generation, f"slot{self.generation}", -1
+        booking = self.store.register_ticket(self.catalog, str(uuid4()), "store", "r1", commit,
+                                             "boat", generation, slot, ancestors=ancestors, retry=retry + 1)
+        ticket = self.store.claim(self.catalog, "store", "store", "r1", commit, attempt_id=booking["attempt_id"])
+        self.delivered[ticket["attempt_id"]] = []
+        return ticket
+
+    @staticmethod
+    def event(ticket, kind):
+        fields = {key: ticket[key] for key in ("attempt_id", "catalog_revision", "suite", "shard", "commit")}
+        return dict(fields, schema="hirsel.perf/1", kind=kind, event_id=str(uuid4()))
+
+    def document(self, ticket, row, value, *, engine="hirsel", evidence=None, cycles=None):
+        recipe = self.catalog.shard("store", "r1")["rows"][row]
+        event = self.event(ticket, "sample")
+        metrics = {"instructions": {"value": value, "unit": "instructions:u"}}
+        if cycles is not None:
+            metrics["cycles"] = {"value": cycles, "unit": "cycles:u"}
+        return dict(event, row=row, engine=engine, cohort=ticket["cohort"], contract=recipe["contract"],
+                    host={"class": "boat", "id": "vm-1", "cpu_model": "EPYC", "core_kind": "physical",
+                          "cpus": {"measure": [2]}, "kernel": "6.18", "environment": "2" * 64},
+                    pins={"toolchain": ticket["commit"]} if engine == "hirsel" else {"engine": "d" * 40},
+                    started_at=self.now, measured_at=self.now,
+                    rounds=1, failures=0, status="ok", evidence=evidence or f"runs/{event['event_id']}.json",
+                    metrics=metrics)
+
+    def sample(self, ticket, row, value, **kwargs):
+        event = self.document(ticket, row, value, **kwargs)
+        raw = json.dumps(event).encode()
+        self.store.submit("store", raw)
+        self.delivered[ticket["attempt_id"]].append(event["event_id"])
+        return event, raw
+
+    def finish(self, ticket):
+        event = dict(self.event(ticket, "finish"), finished_at=self.now, disposition="ok",
+                     sample_event_ids=self.delivered[ticket["attempt_id"]])
+        self.store.submit("store", json.dumps(event).encode())
+
+    def result(self, row, commit, metric="instructions"):
+        with self.store.snapshot() as db:
+            result = db.execute("""SELECT value,verdict,baseline_attempt_id FROM row_result
+                WHERE row=? AND commit_sha=? AND engine='hirsel' AND metric=?""", (row, commit, metric)).fetchone()
+            return (json.loads(result[0]), result[1], result[2]) if result else None
+
+    def alerts(self):
+        return [(alert["details"]["row"], alert["transition"]) for alert in self.store.board_snapshot()["alerts"]]
+
+
 class BoardHistoryTest(unittest.TestCase):
     def test_store_runner_contract_matrix_reaches_the_receiver(self):
         from perf_board import wire
@@ -180,7 +258,9 @@ class BoardHistoryTest(unittest.TestCase):
             late_id = str(uuid4())
             store.register_ticket(catalog, late_id, "store", "r1", commit, "boat", 8, "09:00Z")
             late = store.claim(catalog, "store", "store", "r1", commit, attempt_id=late_id)
-            store.fence(late_id, "worker lost")
+            timeout = store.fence(late_id, "worker exceeded its lease", disposition="timed-out")
+            self.assertEqual((timeout["disposition"], timeout["missing_arms"]),
+                             ("timed-out", [{"row": "store/r1/dev", "engine": "hirsel"}]))
             store.register_ticket(catalog, str(uuid4()), "store", "r1", commit, "boat", 8, "09:00Z", retry=1)
             store.claim(catalog, "store", "store", "r1", commit)
             late_sample = dict(sample, attempt_id=late_id, cohort=late["cohort"], event_id=str(uuid4()))
@@ -193,6 +273,144 @@ class BoardHistoryTest(unittest.TestCase):
                 self.assertEqual([int(row["value"]) for row in db.execute(
                     "SELECT value FROM observation WHERE attempt_id=?", (attempt_id,))],
                                  [8380121643])
+
+    def test_perf_baselines_hold_independently_of_repeats_peers_and_contracts(self):
+        from perf_board.catalog import Catalog
+
+        with tempfile.TemporaryDirectory() as temporary:
+            paired = perf_row("2", peers=["rust"])
+            paired["metrics"]["cycles"] = dict(unit="cycles:u", direction="cost", aggregation="single",
+                                                integer=True, zero=False)
+            fixture = PerfFixture(temporary, {
+                "plain/r1": perf_row("1"),
+                "paired/r1": paired,
+                "method/r1": perf_row("3"),
+            })
+            a, b, c = (letter * 40 for letter in "abc")
+            first = fixture.claim(a)
+            fixture.sample(first, "plain/r1", 100)
+            fixture.sample(first, "paired/r1", 100, cycles=90)
+            fixture.sample(first, "paired/r1", 100, engine="rust", cycles=91)
+            fixture.sample(first, "method/r1", 100)
+            fixture.finish(first)
+
+            repeat = fixture.claim(a)
+            fixture.sample(repeat, "plain/r1", 300)
+            self.assertEqual(fixture.result("plain/r1", a), (300, "seed", None))
+            fixture.finish(repeat)
+
+            document = json.loads(fixture.catalog.raw)
+            document["suites"]["store"]["shards"]["r1"]["rows"]["method/r1"]["contract"] = "4" * 64
+            fixture.catalog = Catalog(document)
+            second = fixture.claim(b, ancestors=[a])
+            fixture.sample(second, "plain/r1", 110)
+            fixture.sample(second, "paired/r1", 101)
+            fixture.sample(second, "method/r1", 200)
+            self.assertEqual(fixture.result("plain/r1", b), (110, "regression", first["attempt_id"]))
+            self.assertEqual(fixture.result("paired/r1", b), (101, "pending-peer", None))
+            self.assertEqual(fixture.result("method/r1", b), (200, "seed", None))
+            fixture.finish(second)
+
+            late = fixture.claim(c, ancestors=[a, b])
+            fixture.store.fence(late["attempt_id"], "worker disappeared")
+            newer = fixture.claim(c, ancestors=[a, b], retry_of=late)
+            fixture.sample(newer, "plain/r1", 108)
+            fixture.sample(newer, "paired/r1", 102, engine="rust")
+            fixture.sample(newer, "paired/r1", 102, cycles=92)
+            fixture.sample(newer, "method/r1", 201)
+            fixture.sample(late, "plain/r1", 80)
+            self.assertEqual(fixture.result("plain/r1", c), (108, "regression", first["attempt_id"]))
+            self.assertEqual(fixture.result("paired/r1", c), (102, "pass", first["attempt_id"]))
+            self.assertEqual(fixture.result("method/r1", c), (201, "pass", second["attempt_id"]))
+            self.assertEqual(fixture.alerts(), [("plain/r1", "opened")])
+            board = fixture.store.board_snapshot()
+            arm = board["scopes"][0]["rows"]["plain/r1"]["arms"]["hirsel"]
+            self.assertEqual(arm["current"]["sample"]["metrics"]["instructions"]["value"], 108)
+            comparison = arm["last_eligible"]["comparisons"]["instructions"]
+            self.assertEqual((comparison["verdict"], comparison["anchor"]["value"]), ("regression", 100))
+            peer_arms = board["scopes"][0]["rows"]["paired/r1"]["arms"]
+            rust_cycles = peer_arms["rust"]["metrics"]["cycles"]
+            self.assertIsNone(rust_cycles["current"])
+            self.assertEqual(rust_cycles["last_eligible"]["sample"]["metrics"]["cycles"]["value"], 91)
+            self.assertEqual(peer_arms["hirsel"]["current"]["comparisons"]["cycles"]["verdict"], "pending-peer")
+            alert_id = board["alerts"][0]["id"]
+            fixture.store.acknowledge_alerts(alert_id)
+            acknowledged = fixture.store.board_snapshot()
+            self.assertEqual((acknowledged["generation"], acknowledged["active_alert_ids"], acknowledged["alerts"]),
+                             (board["generation"], [alert_id], []))
+
+    def test_perf_spool_recovery_commits_value_and_alert_once(self):
+        crash = """
+import os
+import sys
+from contextlib import contextmanager
+from perf_board.store import Store
+class CrashingStore(Store):
+    @contextmanager
+    def _write(self):
+        with super()._write() as db:
+            yield db
+            if sys.argv[2] == "before":
+                os._exit(81)
+        os._exit(82)
+CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store", sys.stdin.buffer.read())
+"""
+        from perf_board.store import Store
+        for boundary, code in (("before", 81), ("after", 82)):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                fixture = PerfFixture(temporary, {"plain/r1": perf_row("1")})
+                a, b = "a" * 40, "b" * 40
+                first = fixture.claim(a)
+                fixture.sample(first, "plain/r1", 100)
+                fixture.finish(first)
+                second = fixture.claim(b, ancestors=[a])
+                sample = fixture.document(second, "plain/r1", 150)
+                raw = json.dumps(sample).encode()
+                child = subprocess.run([PYTHON, "-c", crash, temporary, boundary], cwd=SCRIPT.parent, input=raw)
+                self.assertEqual(child.returncode, code)
+                self.assertEqual(fixture.result("plain/r1", b),
+                                 None if boundary == "before" else (150, "regression", first["attempt_id"]))
+                fixture.store = Store(temporary, clock=lambda: "2026-11-30T08:04:00Z")
+                fixture.store.recover()
+                fixture.store.submit("store", raw)
+                fixture.store.recover()
+                self.assertEqual(fixture.result("plain/r1", b), (150, "regression", first["attempt_id"]))
+                self.assertEqual(fixture.alerts(), [("plain/r1", "opened")])
+
+    def test_perf_freshness_uses_the_booked_due_window_and_measurement_time(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = PerfFixture(temporary, {"plain/r1": perf_row("1")})
+            scope = ("store", "r1", "boat")
+            fixture.now = "2026-11-30T08:00:00Z"
+            policies = {scope: {"initial_due": "2026-11-30T08:10:00Z", "stale_after": 600}}
+            fixture.store.evaluate_freshness(fixture.catalog, policies)
+            board = fixture.store.board_snapshot(fixture.catalog)
+            self.assertEqual(board["alerts"], [])
+            policies[scope]["initial_due"] = "2026-11-30T08:20:00Z"
+            fixture.now = "2026-11-30T08:11:00Z"
+            fixture.store.evaluate_freshness(fixture.catalog, policies)
+            due = fixture.store.board_snapshot(fixture.catalog)
+            self.assertEqual([(alert["rule"], alert["transition"]) for alert in due["alerts"]],
+                             [("missing-initial", "opened")])
+            fixture.store.acknowledge_page(board["generation"])
+            self.assertGreater(due["generation"], fixture.store.board_snapshot()["rendered_generation"])
+
+            attempt = fixture.claim("a" * 40)
+            sample = fixture.document(attempt, "plain/r1", 100)
+            sample["started_at"] = sample["measured_at"] = "2026-11-30T08:00:00Z"
+            fixture.store.submit("store", json.dumps(sample).encode())
+            with fixture.store.snapshot() as db:
+                older = fixture.store.board_snapshot(fixture.catalog, db=db)
+                fixture.store.evaluate_freshness(fixture.catalog, policies)
+                self.assertEqual(fixture.store.board_snapshot(fixture.catalog, db=db), older)
+            after = fixture.store.board_snapshot(fixture.catalog)
+            self.assertEqual([(alert["rule"], alert["transition"]) for alert in after["alerts"]],
+                             [("missing-initial", "opened"), ("missing-initial", "recovered"), ("stale", "opened")])
+            fixture.store.acknowledge_page(after["generation"])
+            fixture.store.evaluate_freshness(fixture.catalog, policies)
+            rendered = fixture.store.board_snapshot(fixture.catalog)
+            self.assertEqual((rendered["generation"], rendered["rendered_generation"]),
+                             (after["generation"], after["generation"]))
 
     def test_flat_series_and_seven_sample_wall_time_trend(self):
         with tempfile.TemporaryDirectory() as temporary:

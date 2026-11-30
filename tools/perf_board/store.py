@@ -1,6 +1,7 @@
 """Controller-owned SQLite tickets and immutable performance observations."""
 
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 from uuid import uuid4
 
 from perf_board.catalog import Catalog
-from perf_board import wire
+from perf_board import freshness, projection, reader, wire
 from perf_board.wire import require
 
 SCHEMA = """
@@ -74,6 +75,9 @@ class Store:
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            db.executescript(projection.SCHEMA)
+            db.executescript(reader.SCHEMA)
+            db.executescript(freshness.SCHEMA)
 
     @contextmanager
     def _connection(self):
@@ -92,6 +96,42 @@ class Store:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             yield db
+
+    def board_snapshot(self, catalog=None, *, db=None):
+        """Read renderer inputs and pending alert transitions from one SQLite snapshot."""
+        if db is not None:
+            return reader.snapshot(db, catalog, self._terminal)
+        with self.snapshot() as connection:
+            return reader.snapshot(connection, catalog, self._terminal)
+
+    @staticmethod
+    def enqueue_page(db):
+        """Request a render in the transaction that changed correctness or performance."""
+        projection.bump(db)
+
+    def acknowledge_page(self, generation):
+        """Acknowledge a page generation after its file has been replaced."""
+        wire.count(generation, "page generation")
+        with self._write() as db:
+            latest = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
+            require(generation <= latest, "cannot acknowledge a page generation that has not been committed")
+            db.execute("UPDATE page_render SET acknowledged_generation=MAX(acknowledged_generation,?) WHERE id=1",
+                       (generation,))
+
+    def evaluate_freshness(self, catalog, policies, *, now=None):
+        """Evaluate freshness using per-scope deadlines and positive age limits in seconds."""
+        now = wire.utc(now) if now is not None else self._now()
+        with self._write() as db:
+            freshness.evaluate(db, self.board_snapshot(catalog, db=db), policies, now)
+
+    def acknowledge_alerts(self, through_id):
+        """Record an exported alert prefix. Retry is safe after exporter restart."""
+        wire.count(through_id, "alert ID")
+        with self._write() as db:
+            last = db.execute("SELECT COALESCE(max(id),0) FROM alert").fetchone()[0]
+            require(through_id <= last, "cannot acknowledge an alert that has not been committed")
+            db.execute("UPDATE alert_export SET acknowledged_through=MAX(acknowledged_through,?) WHERE id=1",
+                       (through_id,))
 
     @contextmanager
     def _write(self):
@@ -229,7 +269,15 @@ class Store:
                 require(active is None, "an ordinary attempt already holds this slot")
             db.execute("UPDATE attempt SET claimed_at=?, lease_until=? WHERE attempt_id=?",
                        (now, lease_until, attempt_id))
-            return self._ticket(self._attempt(db, attempt_id))
+            attempt = self._attempt(db, attempt_id)
+            projection.select(db, attempt)
+            return self._ticket(attempt)
+
+    def reanchor(self, suite, shard, host_class, generation):
+        """Start a new comparison epoch after an explicit change in main ancestry."""
+        wire.count(generation, "generation")
+        with self._write() as db:
+            projection.reanchor(db, suite, shard, host_class, generation)
 
     def terminal(self, attempt_id):
         """Read the controller disposition and the sample event IDs currently committed."""
@@ -237,33 +285,49 @@ class Store:
         with self.snapshot() as db:
             return self._terminal(db, self._attempt(db, attempt_id))
 
-    def fence(self, attempt_id, reason="lease reclaimed"):
+    def fence(self, attempt_id, reason="lease reclaimed", *, disposition="lost"):
         """Release a booking before reclaiming it. Late events remain admissible as history."""
         wire.uuid(attempt_id, "attempt ID")
         wire.text(reason, "fence reason")
+        require(disposition in wire.FINISH_STATUS - {"ok"}, "invalid fence disposition")
         with self._write() as db:
             attempt = self._attempt(db, attempt_id)
             if attempt["released_at"] is None:
                 now = self._now()
                 db.execute("""UPDATE attempt SET fenced_at=?, released_at=?, fence_reason=?
                            WHERE attempt_id=?""", (now, now, reason, attempt_id))
+                db.execute("INSERT INTO fence_outcome VALUES (?,?)", (attempt_id, disposition))
+                if projection.is_head(db, attempt_id) is not None:
+                    projection.bump(db)
             return self._terminal(db, self._attempt(db, attempt_id))
 
     @staticmethod
     def _terminal(db, attempt):
         attempt_id = attempt["attempt_id"]
         finish = db.execute("SELECT * FROM finish WHERE attempt_id=?", (attempt_id,)).fetchone()
-        received = [row[0] for row in db.execute(
-            "SELECT event_id FROM sample WHERE attempt_id=? ORDER BY event_id", (attempt_id,))]
+        samples = db.execute("SELECT event_id,row,engine FROM sample WHERE attempt_id=? ORDER BY event_id",
+                             (attempt_id,)).fetchall()
+        received = {row["event_id"] for row in samples}
+        have = {(row["row"], row["engine"]) for row in samples}
+        document = db.execute("SELECT document FROM catalog WHERE revision=?", (attempt["catalog_revision"],)).fetchone()[0]
+        shard = Catalog(wire.decode(document)).shard(attempt["suite"], attempt["shard"])
+        expected = {(name, engine) for name, row in shard["rows"].items()
+                    if attempt["host_class"] in row.get("hosts", shard["hosts"]) for engine in row["engines"]}
+        delivery = {row[0] for row in db.execute("SELECT event_id FROM expected_delivery WHERE attempt_id=?", (attempt_id,))}
         state = "open"
+        disposition = reason = None
         if attempt["fenced_at"] is not None:
             state = "fenced"
+            outcome = db.execute("SELECT disposition FROM fence_outcome WHERE attempt_id=?", (attempt_id,)).fetchone()
+            disposition, reason = (outcome[0] if outcome else "lost"), attempt["fence_reason"]
         elif finish is not None:
             state = "finished"
-        return {"state": state, "received_event_ids": received,
+            disposition, reason = finish["disposition"], finish["reason"]
+        return {"state": state, "received_event_ids": sorted(received),
                 "finish_event_id": finish["event_id"] if finish else None,
-                "disposition": finish["disposition"] if finish else None,
-                "reason": attempt["fence_reason"] if state == "fenced" else finish["reason"] if finish else None}
+                "disposition": disposition, "reason": reason,
+                "missing_delivery": sorted(delivery - received),
+                "missing_arms": [{"row": row, "engine": engine} for row, engine in sorted(expected - have)]}
 
     def _stage(self, attempt_id, event_id, raw):
         directory = self.inbox / attempt_id
@@ -287,8 +351,13 @@ class Store:
             Path(temporary).unlink(missing_ok=True)
         return path
 
-    def recover(self):
-        """Re-submit inbox entries left between spool rename and commit or acknowledgment."""
+    @contextmanager
+    def _spool_lock(self):
+        with (self.inbox / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _recover(self):
         for path in sorted(self.inbox.glob("*/*.json")):
             try:
                 raw = path.read_bytes()
@@ -298,9 +367,41 @@ class Store:
             require((path.parent.name, path.stem) == (event["attempt_id"], event["event_id"]), "misfiled inbox event")
             with self.snapshot() as db:
                 owner = self._attempt(db, event["attempt_id"])["owner"]
-            self.submit(owner, raw)
+            self._submit(owner, raw)
+        # A process may have died while writing a temporary spool file.
+        for path in self.inbox.glob("*/.pending-*"):
+            path.unlink(missing_ok=True)
+
+    def recover(self):
+        """Re-submit inbox entries left between spool rename and commit or acknowledgment."""
+        with self._spool_lock():
+            self._recover()
 
     def submit(self, owner, raw):
+        with self._spool_lock():
+            self._recover()
+            try:
+                return self._submit(owner, raw)
+            except ValueError as error:
+                self._record_refusal(owner, raw, str(error))
+                raise
+
+    def _record_refusal(self, owner, raw, reason):
+        try:
+            envelope = wire.decode(raw)
+            attempt_id = wire.uuid(envelope.get("attempt_id") if isinstance(envelope, dict) else None, "attempt ID")
+        except ValueError:
+            return
+        with self._write() as db:
+            attempt = db.execute(
+                "SELECT suite FROM attempt WHERE attempt_id=? AND claimed_at IS NOT NULL AND owner=?",
+                (attempt_id, owner)).fetchone()
+            if attempt is not None:
+                details = dict(suite=attempt["suite"], attempt_id=attempt_id, reason=reason)
+                if projection.transition(db, "receiver", attempt["suite"], True, self._now(), details):
+                    projection.bump(db)
+
+    def _submit(self, owner, raw):
         event = wire.event(raw)
         attempt_id, event_id = event["attempt_id"], event["event_id"]
         staged = None
@@ -325,6 +426,11 @@ class Store:
                     self._record_sample(db, event)
                 else:
                     self._record_finish(db, attempt_id, event, now)
+                projection.received(db, attempt, catalog, event, now)
+                if attempt["purpose"] == "ordinary" and projection.transition(
+                    db, "receiver", attempt["suite"], False, now, dict(suite=attempt["suite"], attempt_id=attempt_id)
+                ):
+                    projection.bump(db)
             receipt = self._receipt(db, attempt_id, event_id)
         path = staged or self.inbox / attempt_id / (event_id + ".json")
         path.unlink(missing_ok=True)
@@ -339,6 +445,9 @@ class Store:
                 "event ID belongs to a different delivery")
         if event["kind"] == "sample":
             catalog.validate_sample(attempt, event)
+            policy = catalog.shard(attempt["suite"], attempt["shard"])["rows"][event["row"]]
+            if event["engine"] == "hirsel" and event["status"] == "ok" and policy.get("receipt_identity"):
+                projection.validate_identity(event.get("identity"))
             prior = db.execute("SELECT event_id FROM sample WHERE attempt_id=? AND row=? AND engine=?",
                                (attempt_id, event["row"], event["engine"])).fetchone()
             require(prior is None, "different event ID for an immutable attempt/row/engine")
