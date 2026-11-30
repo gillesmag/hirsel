@@ -77,11 +77,49 @@ struct Link<'a> {
     objects: &'a [Arc<LinkMember>],
     /// The definition every global name resolves to.
     globals: BTreeMap<&'a [u8], (usize, SymbolIndex)>,
+    at: Placement,
+}
+
+/// Where a link put its kept sections and slots. A retained layout keeps it to
+/// relocate a replaced section again without resolving a symbol.
+#[derive(Default)]
+struct Placement {
     bands: BTreeMap<Part, Band>,
     /// Where each kept section starts in its band.
     starts: BTreeMap<Part, u64>,
     rows: BTreeMap<u32, u32>,
     pointers: BTreeMap<Target, u32>,
+    /// The text offset of each runtime row's indirect-jump stub.
+    row_stubs: BTreeMap<u32, u64>,
+}
+
+/// One resolved relocation of a kept section.
+#[derive(Clone, Copy)]
+struct Reference {
+    part: Part,
+    site: u64,
+    kind: Use,
+    target: Target,
+    addend: i64,
+    subtract: Option<Target>,
+    takes_address: bool,
+}
+
+/// The relocations of one section and the fixups they produced, as ranges of
+/// the link's reference and fixup sequences.
+struct Applied {
+    references: std::ops::Range<usize>,
+    text_fixups: std::ops::Range<usize>,
+    data_fixups: std::ops::Range<usize>,
+}
+
+/// The relocated bands and their fixups.
+struct Bands<'a> {
+    text: &'a mut [u8],
+    data: &'a mut [u8],
+    text_fixups: &'a mut Vec<Fixup>,
+    data_fixups: &'a mut Vec<Fixup>,
+    text_align: &'a mut u64,
 }
 
 fn refuse<T>(reason: impl std::fmt::Display) -> Result<T, String> {
@@ -134,7 +172,9 @@ impl<'a> Link<'a> {
             other => refuse(format_args!("a symbol in {other:?}")),
         }
     }
+}
 
+impl Placement {
     fn place(&self, target: Target) -> Result<(Band, u64), String> {
         let Target::Place(part, offset) = target else {
             unreachable!("only a place has an offset")
@@ -151,6 +191,172 @@ impl<'a> Link<'a> {
             Target::Row(row) => 8 * u64::from(self.rows[&row]),
             _ => 8 * (self.rows.len() as u64 + u64::from(self.pointers[&target])),
         }
+    }
+
+    /// Write one resolved relocation into the bands.
+    fn apply(
+        &self,
+        arch: Arch,
+        objects: &[Arc<LinkMember>],
+        slots: u64,
+        reference: &Reference,
+        out: &mut Bands<'_>,
+    ) -> Result<(), String> {
+        let Reference {
+            part,
+            site,
+            kind,
+            target,
+            addend,
+            subtract,
+            takes_address,
+        } = *reference;
+        let band = self.bands[&part];
+        let at = self.starts[&part] + site;
+        let field = match band {
+            Band::Text => at as usize,
+            Band::Data => (at - slots) as usize,
+        };
+        match kind {
+            Use::Word | Use::Distance => {
+                let base = if kind == Use::Distance {
+                    Some(Target::Place(part, site))
+                } else {
+                    subtract
+                };
+                relocation::write_word(
+                    self,
+                    target,
+                    base,
+                    addend,
+                    at,
+                    &mut out.data[field..field + 8],
+                    out.data_fixups,
+                )?;
+            }
+            Use::Direct(kind) => {
+                let (to, offset) = self.place(target)?;
+                match to {
+                    Band::Data => out.text_fixups.push(Fixup {
+                        site: offset32(at, "text")?,
+                        kind,
+                        bias: 0,
+                        addend: data_target(
+                            offset,
+                            addend,
+                            0,
+                            slots + out.data.len() as u64,
+                            "AArch64 local-data",
+                        )?,
+                    }),
+                    Band::Text => {
+                        // With T on a 4 KiB boundary, ADRP page differences and
+                        // low-12 fields inside text are independent of T.
+                        *out.text_align = (*out.text_align).max(4096);
+                        let target = offset
+                            .checked_add_signed(addend)
+                            .filter(|&n| n <= out.text.len() as u64)
+                            .ok_or("AArch64 local address outside text")?;
+                        let word: &mut [u8; 4] =
+                            (&mut out.text[field..field + 4]).try_into().unwrap();
+                        *word = kind
+                            .patch_aarch64(u32::from_le_bytes(*word), at, target)
+                            .ok_or("invalid AArch64 local-text instruction or address")?
+                            .to_le_bytes();
+                    }
+                }
+            }
+            Use::Branch => {
+                let (to, offset) = match target {
+                    Target::Row(row) => (Band::Text, self.row_stubs[&row]),
+                    other => self.place(other)?,
+                };
+                match (to, arch) {
+                    (Band::Data, Arch::X86_64) => {
+                        // x86-64 PIC `R_X86_64_PC32` addressing local data (`[rip + disp32]`).
+                        // `S + A - P = (D + offset + addend + bias) - (T + at + bias)`.
+                        let fields = objects[part.0].section(part.1)?.rip_fields()?;
+                        let bias = *fields
+                            .get(&site)
+                            .ok_or("PC32 is not a RIP-relative displacement")?;
+                        out.text_fixups.push(Fixup {
+                            site: offset32(at, "text")?,
+                            kind: Kind::Rel32Data,
+                            bias,
+                            addend: data_target(
+                                offset,
+                                addend,
+                                bias,
+                                slots + out.data.len() as u64,
+                                "PC32",
+                            )?,
+                        });
+                        return Ok(());
+                    }
+                    (Band::Data, Arch::Aarch64) => return refuse("a branch into data"),
+                    (Band::Text, Arch::X86_64) => {
+                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
+                        let Ok(value) = i32::try_from(distance) else {
+                            return refuse("a branch farther than 2 GiB");
+                        };
+                        out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                    }
+                    (Band::Text, Arch::Aarch64) => {
+                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
+                        if distance % 4 != 0 || !(-(1 << 27)..1 << 27).contains(&distance) {
+                            return refuse("a branch farther than 128 MiB");
+                        }
+                        let word =
+                            u32::from_le_bytes(out.text[field..field + 4].try_into().unwrap());
+                        let word = word & 0xfc00_0000 | (distance >> 2) as u32 & 0x03ff_ffff;
+                        out.text[field..field + 4].copy_from_slice(&word.to_le_bytes());
+                    }
+                }
+            }
+            Use::Pointer | Use::PointerLow => {
+                let fixed = offset32(at, "text")?;
+                let x86 = match arch {
+                    Arch::X86_64 => true,
+                    Arch::Aarch64 => false,
+                };
+                let bias = match u8::try_from(-i128::from(addend)) {
+                    Ok(bias) if x86 && (4..=8).contains(&bias) => bias,
+                    Ok(0) if !x86 => 0,
+                    _ => return refuse("a pointer load's addend"),
+                };
+                if takes_address {
+                    let (to, offset) = self.place(target)?;
+                    out.text[field - 2] = 0x8d;
+                    match to {
+                        Band::Text => {
+                            let distance = offset as i64 - (at as i64 + i64::from(bias));
+                            let Ok(value) = i32::try_from(distance) else {
+                                return refuse("code farther than 2 GiB");
+                            };
+                            out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                        }
+                        Band::Data => out.text_fixups.push(Fixup {
+                            site: fixed,
+                            kind: Kind::Rel32Data,
+                            bias,
+                            addend: offset as i64,
+                        }),
+                    }
+                } else {
+                    out.text_fixups.push(Fixup {
+                        site: fixed,
+                        kind: match (x86, kind) {
+                            (true, _) => Kind::Rel32Data,
+                            (false, Use::Pointer) => Kind::PageData,
+                            (false, _) => Kind::Low12LoadData,
+                        },
+                        bias,
+                        addend: self.slot(target) as i64,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -256,10 +462,7 @@ pub fn link_members(
     let mut link = Link {
         objects,
         globals: BTreeMap::new(),
-        bands: BTreeMap::new(),
-        starts: BTreeMap::new(),
-        rows: BTreeMap::new(),
-        pointers: BTreeMap::new(),
+        at: Placement::default(),
     };
     for member in objects {
         let expected = match arch {
@@ -328,14 +531,13 @@ pub fn link_members(
         entries.push((root, (object, symbol)));
     }
     let mut uses = Vec::new();
-    let mut row_stubs: BTreeMap<u32, u64> = BTreeMap::new();
     while let Some(part) = pending.pop() {
-        if link.bands.contains_key(&part) {
+        if link.at.bands.contains_key(&part) {
             continue;
         }
         let section = link.objects[part.0].section(part.1)?;
         let band = section.band(part.0)?;
-        link.bands.insert(part, band);
+        link.at.bands.insert(part, band);
         for relocation in &section.relocations {
             let site = relocation.site;
             let (kind, mut addend) = relocation.decode(arch, section)?;
@@ -381,15 +583,15 @@ pub fn link_members(
                 (Use::Distance, Band::Data, Target::Place(..)) => {}
                 (Use::Direct(_) | Use::Branch, Band::Text, Target::Place(..)) => {}
                 (Use::Branch, Band::Text, Target::Row(row)) => {
-                    link.rows.insert(row, 0);
-                    row_stubs.insert(row, 0);
+                    link.at.rows.insert(row, 0);
+                    link.at.row_stubs.insert(row, 0);
                 }
                 (Use::Pointer | Use::PointerLow, Band::Text, Target::Row(row)) => {
-                    link.rows.insert(row, 0);
+                    link.at.rows.insert(row, 0);
                 }
                 (Use::Pointer | Use::PointerLow, Band::Text, _) => {
                     if !takes_address {
-                        link.pointers.insert(target, 0);
+                        link.at.pointers.insert(target, 0);
                     }
                 }
                 _ => {
@@ -399,24 +601,32 @@ pub fn link_members(
                     ));
                 }
             }
-            uses.push((part, site, kind, target, addend, subtract, takes_address));
+            uses.push(Reference {
+                part,
+                site,
+                kind,
+                target,
+                addend,
+                subtract,
+                takes_address,
+            });
         }
     }
-    for (i, slot) in link.rows.values_mut().enumerate() {
+    for (i, slot) in link.at.rows.values_mut().enumerate() {
         *slot = i as u32;
     }
-    for (i, slot) in link.pointers.values_mut().enumerate() {
+    for (i, slot) in link.at.pointers.values_mut().enumerate() {
         *slot = i as u32;
     }
 
     // Lay the kept sections out, in object and section order.
     let mut text = Vec::new();
-    let mut data = vec![0u8; 8 * link.pointers.len()];
-    let slots = 8 * link.rows.len() as u64;
+    let mut data = vec![0u8; 8 * link.at.pointers.len()];
+    let slots = 8 * link.at.rows.len() as u64;
     let (mut text_align, mut data_align) = (64u64, 64u64);
     let mut spans = BTreeMap::new();
     let mut ranges = layout.as_ref().map(|_| BTreeMap::new());
-    for (&part, &band) in &link.bands {
+    for (&part, &band) in &link.at.bands {
         let file = &link.objects[part.0];
         let section = file.section(part.1)?;
         let align = section.align.max(1);
@@ -434,7 +644,7 @@ pub fn link_members(
                     part.1,
                     section,
                 )?;
-                link.starts.insert(part, start as u64);
+                link.at.starts.insert(part, start as u64);
                 for function in &section.functions {
                     if function.size != 0 {
                         let name = std::str::from_utf8(&file.symbol(function.name)?.name)
@@ -458,7 +668,7 @@ pub fn link_members(
                     part.1,
                     section,
                 )?;
-                link.starts.insert(part, start as u64);
+                link.at.starts.insert(part, start as u64);
             }
         }
     }
@@ -468,11 +678,11 @@ pub fn link_members(
     let mut data_fixups = Vec::new();
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
     // direct PLT/PC-relative branch (e.g. LLVM PIC calls / synthesized libcalls).
-    for (&row, stub_offset) in &mut row_stubs {
+    for (&row, stub_offset) in &mut link.at.row_stubs {
         let start = text.len().next_multiple_of(16);
         trap(arch, &mut text, start);
         *stub_offset = start as u64;
-        let slot_off = 8 * i64::from(link.rows[&row]);
+        let slot_off = 8 * i64::from(link.at.rows[&row]);
         match arch {
             Arch::X86_64 => {
                 // `jmp qword ptr [rip + slot]`
@@ -504,7 +714,7 @@ pub fn link_members(
             }
         }
     }
-    for (target, slot) in &link.pointers {
+    for (target, slot) in &link.at.pointers {
         let site = offset32(slots + 8 * u64::from(*slot), "data")?;
         match *target {
             Target::Absolute(value) => {
@@ -512,7 +722,7 @@ pub fn link_members(
                 data[at..at + 8].copy_from_slice(&value.to_le_bytes());
             }
             target => {
-                let (band, offset) = link.place(target)?;
+                let (band, offset) = link.at.place(target)?;
                 data_fixups.push(Fixup {
                     site,
                     kind: match band {
@@ -525,150 +735,34 @@ pub fn link_members(
             }
         }
     }
-    for (part, site, kind, target, addend, subtract, takes_address) in uses {
-        let band = link.bands[&part];
-        let at = link.starts[&part] + site;
-        let field = match band {
-            Band::Text => at as usize,
-            Band::Data => (at - slots) as usize,
-        };
-        match kind {
-            Use::Word | Use::Distance => {
-                let base = if kind == Use::Distance {
-                    Some(Target::Place(part, site))
-                } else {
-                    subtract
-                };
-                relocation::write_word(
-                    &link,
-                    target,
-                    base,
-                    addend,
-                    at,
-                    &mut data[field..field + 8],
-                    &mut data_fixups,
-                )?;
-            }
-            Use::Direct(kind) => {
-                let (to, offset) = link.place(target)?;
-                match to {
-                    Band::Data => text_fixups.push(Fixup {
-                        site: offset32(at, "text")?,
-                        kind,
-                        bias: 0,
-                        addend: data_target(
-                            offset,
-                            addend,
-                            0,
-                            slots + data.len() as u64,
-                            "AArch64 local-data",
-                        )?,
-                    }),
-                    Band::Text => {
-                        // With T on a 4 KiB boundary, ADRP page differences and
-                        // low-12 fields inside text are independent of T.
-                        text_align = text_align.max(4096);
-                        let target = offset
-                            .checked_add_signed(addend)
-                            .filter(|&n| n <= text.len() as u64)
-                            .ok_or("AArch64 local address outside text")?;
-                        let word: &mut [u8; 4] = (&mut text[field..field + 4]).try_into().unwrap();
-                        *word = kind
-                            .patch_aarch64(u32::from_le_bytes(*word), at, target)
-                            .ok_or("invalid AArch64 local-text instruction or address")?
-                            .to_le_bytes();
-                    }
-                }
-            }
-            Use::Branch => {
-                let (to, offset) = match target {
-                    Target::Row(row) => (Band::Text, row_stubs[&row]),
-                    other => link.place(other)?,
-                };
-                match (to, arch) {
-                    (Band::Data, Arch::X86_64) => {
-                        // x86-64 PIC `R_X86_64_PC32` addressing local data (`[rip + disp32]`).
-                        // `S + A - P = (D + offset + addend + bias) - (T + at + bias)`.
-                        let fields = link.objects[part.0].section(part.1)?.rip_fields()?;
-                        let bias = *fields
-                            .get(&site)
-                            .ok_or("PC32 is not a RIP-relative displacement")?;
-                        text_fixups.push(Fixup {
-                            site: offset32(at, "text")?,
-                            kind: Kind::Rel32Data,
-                            bias,
-                            addend: data_target(
-                                offset,
-                                addend,
-                                bias,
-                                slots + data.len() as u64,
-                                "PC32",
-                            )?,
-                        });
-                        continue;
-                    }
-                    (Band::Data, Arch::Aarch64) => return refuse("a branch into data"),
-                    (Band::Text, Arch::X86_64) => {
-                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
-                        let Ok(value) = i32::try_from(distance) else {
-                            return refuse("a branch farther than 2 GiB");
-                        };
-                        text[field..field + 4].copy_from_slice(&value.to_le_bytes());
-                    }
-                    (Band::Text, Arch::Aarch64) => {
-                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
-                        if distance % 4 != 0 || !(-(1 << 27)..1 << 27).contains(&distance) {
-                            return refuse("a branch farther than 128 MiB");
-                        }
-                        let word = u32::from_le_bytes(text[field..field + 4].try_into().unwrap());
-                        let word = word & 0xfc00_0000 | (distance >> 2) as u32 & 0x03ff_ffff;
-                        text[field..field + 4].copy_from_slice(&word.to_le_bytes());
-                    }
-                }
-            }
-            Use::Pointer | Use::PointerLow => {
-                let fixed = offset32(at, "text")?;
-                let x86 = match arch {
-                    Arch::X86_64 => true,
-                    Arch::Aarch64 => false,
-                };
-                let bias = match u8::try_from(-i128::from(addend)) {
-                    Ok(bias) if x86 && (4..=8).contains(&bias) => bias,
-                    Ok(0) if !x86 => 0,
-                    _ => return refuse("a pointer load's addend"),
-                };
-                if takes_address {
-                    let (to, offset) = link.place(target)?;
-                    text[field - 2] = 0x8d;
-                    match to {
-                        Band::Text => {
-                            let distance = offset as i64 - (at as i64 + i64::from(bias));
-                            let Ok(value) = i32::try_from(distance) else {
-                                return refuse("code farther than 2 GiB");
-                            };
-                            text[field..field + 4].copy_from_slice(&value.to_le_bytes());
-                        }
-                        Band::Data => text_fixups.push(Fixup {
-                            site: fixed,
-                            kind: Kind::Rel32Data,
-                            bias,
-                            addend: offset as i64,
-                        }),
-                    }
-                } else {
-                    text_fixups.push(Fixup {
-                        site: fixed,
-                        kind: match (x86, kind) {
-                            (true, _) => Kind::Rel32Data,
-                            (false, Use::Pointer) => Kind::PageData,
-                            (false, _) => Kind::Low12LoadData,
-                        },
-                        bias,
-                        addend: link.slot(target) as i64,
-                    });
-                }
-            }
+    let mut applied = BTreeMap::new();
+    let mut first = 0;
+    for group in uses.chunk_by(|a, b| a.part == b.part) {
+        let fixups = (text_fixups.len(), data_fixups.len());
+        for reference in group {
+            link.at.apply(
+                arch,
+                objects,
+                slots,
+                reference,
+                &mut Bands {
+                    text: &mut text,
+                    data: &mut data,
+                    text_fixups: &mut text_fixups,
+                    data_fixups: &mut data_fixups,
+                    text_align: &mut text_align,
+                },
+            )?;
         }
+        applied.insert(
+            group[0].part,
+            Applied {
+                references: first..first + group.len(),
+                text_fixups: fixups.0..text_fixups.len(),
+                data_fixups: fixups.1..data_fixups.len(),
+            },
+        );
+        first += group.len();
     }
 
     let mut image = Image {
@@ -677,7 +771,7 @@ pub fn link_members(
             data_align: offset32(data_align, "data alignment")?,
             ..header
         },
-        imports: link.rows.keys().map(|row| Import::Row(*row)).collect(),
+        imports: link.at.rows.keys().map(|row| Import::Row(*row)).collect(),
         text_fixups,
         data_fixups,
         entries: Vec::new(),
@@ -691,7 +785,7 @@ pub fn link_members(
     offset32(image.text.len() as u64, "text")?;
     offset32(slots + image.data.len() as u64, "data")?;
     if let Some((object, symbol)) = activation {
-        let (band, address) = link.place(link.resolve(object, symbol, 0)?)?;
+        let (band, address) = link.at.place(link.resolve(object, symbol, 0)?)?;
         let (size, name) = spans
             .get_mut(&address)
             .ok_or("activation has no function span")?;
@@ -716,7 +810,7 @@ pub fn link_members(
         let Some(identity) = root.identity.or_else(|| identity(root.symbol)) else {
             return refuse(format_args!("entry {} has no code identity", root.symbol));
         };
-        let (band, offset) = link.place(link.resolve(object, symbol, 0)?)?;
+        let (band, offset) = link.at.place(link.resolve(object, symbol, 0)?)?;
         if band != Band::Text {
             return refuse(format_args!("entry {} is not code", root.symbol));
         }
@@ -725,7 +819,7 @@ pub fn link_members(
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{}$static", root.symbol));
         let descriptor = match link.globals.get(descriptor.as_bytes()) {
-            Some(&(object, symbol)) => link.place(link.resolve(object, symbol, 0)?)?.1 as u32,
+            Some(&(object, symbol)) => link.at.place(link.resolve(object, symbol, 0)?)?.1 as u32,
             None => NO_DESCRIPTOR,
         };
         let text = if root.role == hirsel_mod::EntryRole::Activation {
@@ -749,7 +843,7 @@ pub fn link_members(
     }
     local_callables(&link, &mut image)?;
     if let Some(next) = &mut next_layout {
-        next.remember(roots, &image);
+        next.remember(roots, &image, link.at, uses, applied);
     }
     image.sites = sites;
     finish_bindings(&mut image, activation.is_some(), binding)?;
@@ -836,7 +930,7 @@ fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
         let Target::Place(part, offset) = link.resolve(object, symbol, 0)? else {
             continue;
         };
-        let Some(start) = link.starts.get(&part) else {
+        let Some(start) = link.at.starts.get(&part) else {
             continue;
         };
         let descriptor = offset32(start + offset, "local callable descriptor")?;

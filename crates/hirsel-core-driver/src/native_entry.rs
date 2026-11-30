@@ -586,6 +586,28 @@ pub(crate) fn emit_module_support_with_sites(
     emit_support(target, sources, release_sites, revisions, None)
 }
 
+/// A Place link's revision carriers alone: one fixed-width row per symbol of
+/// `revisions`. No source enters it, so a source edit changes only the rows
+/// of the revisions it moves.
+pub(crate) fn emit_revision_carriers(
+    target: Target,
+    revisions: &[(String, [u8; 32])],
+) -> Result<Vec<u8>> {
+    let mut object = object(target)?;
+    for (symbol, revision) in revisions {
+        data::carrier(&mut object, symbol, revision)?;
+    }
+    object.finish().object.write().map_err(error)
+}
+
+/// A Place link's site words alone: the absolute symbol of each item
+/// `sources` binds. File contents do not enter it.
+pub(crate) fn emit_site_symbols(target: Target, sources: &SourceMap) -> Result<Vec<u8>> {
+    let mut product = object(target)?.finish();
+    sites::define(&mut product.object, sources)?;
+    product.object.write().map_err(error)
+}
+
 pub(crate) fn emit_store_retain_support(
     target: Target,
     sources: &SourceMap,

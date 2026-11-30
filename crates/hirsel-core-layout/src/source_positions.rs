@@ -226,6 +226,13 @@ pub fn encode_source_rows(rows: &[(&str, u64, &[u8], [u8; 32])]) -> Vec<u8> {
     body
 }
 
+/// Replace the content digest of file `index` in a `.hirsel-mod` `sites`
+/// table: a file count, then the fixed-width rows of [`encode_source_rows`].
+pub fn replace_source_digest(table: &mut [u8], index: usize, digest: [u8; 32]) {
+    let row = 8 + SOURCE_ROW_BYTES * index;
+    table[row + DIGEST_OFFSET..row + SOURCE_ROW_BYTES].copy_from_slice(&digest);
+}
+
 /// Validate `.hirsel-mod` section 8 (`sites`), returning `(file_count, body_bytes)`
 /// where `body_bytes` begins with `file_count` `SourceFile` rows whose
 /// offsets are relative to the start of `body_bytes`.

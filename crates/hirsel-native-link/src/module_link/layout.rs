@@ -32,6 +32,9 @@ impl Layout {
 struct Linked {
     roots: Vec<RootSpec>,
     image: Image,
+    at: Placement,
+    references: Vec<Reference>,
+    applied: BTreeMap<Part, Applied>,
 }
 
 #[derive(PartialEq)]
@@ -58,18 +61,30 @@ impl From<&Root<'_>> for RootSpec {
 }
 
 impl Layout {
-    pub(super) fn remember(&mut self, roots: &[Root<'_>], image: &Image) {
+    pub(super) fn remember(
+        &mut self,
+        roots: &[Root<'_>],
+        image: &Image,
+        at: Placement,
+        references: Vec<Reference>,
+        applied: BTreeMap<Part, Applied>,
+    ) {
         self.linked = Some(Linked {
             roots: roots.iter().map(RootSpec::from).collect(),
             image: image.clone(),
+            at,
+            references,
+            applied,
         });
     }
 
-    /// An equal-sized edit outside relocated sections leaves every symbol
+    /// An equal-sized edit with the same symbols and relocations leaves every
     /// address, displacement and descriptor in place. Compare the complete
     /// symbol and relocation inputs of each replacement before copying its
-    /// bytes into a clone of the relocated image. Roots and binding tables
-    /// come from the new verified publication.
+    /// bytes into a clone of the relocated image. A replaced section with
+    /// relocations takes them again at the retained placement, and its
+    /// fixups replace the ones it had. Roots and binding tables come from the
+    /// new verified publication.
     pub(super) fn edit(
         &self,
         header: Header,
@@ -88,7 +103,7 @@ impl Layout {
             return None;
         }
         let mut patches = Vec::new();
-        for (prior, next) in self.members.iter().zip(members) {
+        for (object, (prior, next)) in self.members.iter().zip(members).enumerate() {
             if Arc::ptr_eq(prior, next) {
                 continue;
             }
@@ -123,12 +138,21 @@ impl Layout {
                 if raw == original {
                     continue;
                 }
-                // A changed zero-filled section or one with instruction- or
-                // data-dependent relocation semantics takes the full linker.
-                if raw.len() != range.len() || !section.relocations.is_empty() {
+                // A changed zero-filled section takes the full linker.
+                if raw.len() != range.len() {
                     return None;
                 }
-                patches.push((*band, range.clone(), raw));
+                let relocated = if section.relocations.is_empty() {
+                    None
+                } else {
+                    match next.format {
+                        ObjectFormat::Elf => Some(linked.applied.get(&(object, index))?),
+                        // A Mach-O relocation reads its addend from the bytes it
+                        // relocates, so the retained references name the old ones.
+                        ObjectFormat::MachO => return None,
+                    }
+                };
+                patches.push((*band, range.clone(), raw, relocated));
             }
         }
         let mut image = linked.image.clone();
@@ -137,12 +161,41 @@ impl Layout {
             data_align: image.header.data_align,
             ..header
         };
-        for (band, range, raw) in patches {
+        let slots = 8 * linked.at.rows.len() as u64;
+        let mut text_align = u64::from(image.header.text_align);
+        for (band, range, raw, relocated) in patches {
             let bytes = match band {
                 Band::Text => &mut image.text,
                 Band::Data => &mut image.data,
             };
             bytes[range].copy_from_slice(raw);
+            let Some(applied) = relocated else {
+                continue;
+            };
+            let (mut text_fixups, mut data_fixups) = (Vec::new(), Vec::new());
+            for reference in &linked.references[applied.references.clone()] {
+                let mut out = Bands {
+                    text: &mut image.text,
+                    data: &mut image.data,
+                    text_fixups: &mut text_fixups,
+                    data_fixups: &mut data_fixups,
+                    text_align: &mut text_align,
+                };
+                linked
+                    .at
+                    .apply(header.target.arch(), members, slots, reference, &mut out)
+                    .ok()?;
+            }
+            if text_fixups.len() != applied.text_fixups.len()
+                || data_fixups.len() != applied.data_fixups.len()
+            {
+                return None;
+            }
+            image.text_fixups[applied.text_fixups.clone()].copy_from_slice(&text_fixups);
+            image.data_fixups[applied.data_fixups.clone()].copy_from_slice(&data_fixups);
+        }
+        if text_align != u64::from(image.header.text_align) {
+            return None;
         }
         Some(image)
     }

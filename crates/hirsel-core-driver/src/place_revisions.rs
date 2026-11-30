@@ -1,6 +1,6 @@
-//! The ELF emitted for Place support contains one fixed-width revision per
-//! named carrier. With the same target, source bindings and ordered symbols,
-//! the revision words are the only variable inputs to that emission.
+//! The ELF emitted for a Place's revision carriers contains one fixed-width
+//! revision per named carrier. With the same target and ordered symbols, the
+//! revision words are the only variable inputs to that emission.
 use super::*;
 use hirsel_core_layout::Target;
 use object::{Object, ObjectSection, ObjectSymbol};
@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 pub(super) struct Carriers {
     target: Target,
-    sources: ContentHash,
     rows: Vec<(String, usize)>,
     bytes: Vec<u8>,
 }
@@ -16,7 +15,6 @@ pub(super) struct Carriers {
 impl Carriers {
     pub(super) fn capture(
         target: Target,
-        sources: ContentHash,
         revisions: &[(String, [u8; 32])],
         bytes: Vec<u8>,
     ) -> Result<Self, NativeStop> {
@@ -63,20 +61,19 @@ impl Carriers {
             .collect();
         Ok(Self {
             target,
-            sources,
             rows,
             bytes,
         })
     }
 
+    /// Write `revisions` over the carriers of the same symbols and say
+    /// whether a word changed. `None` when the target or a symbol differs.
     pub(super) fn replace(
         &mut self,
         target: Target,
-        sources: ContentHash,
         revisions: &[(String, [u8; 32])],
-    ) -> bool {
+    ) -> Option<bool> {
         if self.target != target
-            || self.sources != sources
             || self.rows.len() != revisions.len()
             || self
                 .rows
@@ -84,12 +81,17 @@ impl Carriers {
                 .zip(revisions)
                 .any(|((name, _), (next, _))| name != next)
         {
-            return false;
+            return None;
         }
+        let mut changed = false;
         for ((_, at), (_, value)) in self.rows.iter().zip(revisions) {
-            self.bytes[*at..*at + 32].copy_from_slice(value);
+            let row = &mut self.bytes[*at..*at + 32];
+            if *row != value[..] {
+                row.copy_from_slice(value);
+                changed = true;
+            }
         }
-        true
+        Some(changed)
     }
 
     pub(super) fn bytes(&self) -> &[u8] {
@@ -105,27 +107,22 @@ mod tests {
     fn replacing_revision_carriers_matches_independent_emission() {
         for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
             let target = Target::from_triple(triple).unwrap();
-            let map = SourceMap::default();
-            let sources = key("hirsel.place-source-map.v1", &map).unwrap();
             let mut revisions = vec![
                 (String::from("h_first_revision"), [1; 32]),
                 (String::from("h_second_revision"), [2; 32]),
             ];
             let emit = |rows: &[(String, [u8; 32])]| {
-                crate::native_entry::emit_module_support_with_sites(target, &map, &[], rows)
-                    .unwrap()
+                crate::native_entry::emit_revision_carriers(target, rows).unwrap()
             };
-            let mut carriers =
-                Carriers::capture(target, sources, &revisions, emit(&revisions)).unwrap();
+            let mut carriers = Carriers::capture(target, &revisions, emit(&revisions)).unwrap();
             for value in [0, 7, 255, 2] {
                 revisions[1].1 = [value; 32];
-                assert!(carriers.replace(target, sources, &revisions));
+                assert_eq!(carriers.replace(target, &revisions), Some(true));
                 assert_eq!(carriers.bytes(), emit(&revisions));
             }
+            assert_eq!(carriers.replace(target, &revisions), Some(false));
             revisions.swap(0, 1);
-            assert!(!carriers.replace(target, sources, &revisions));
-            revisions.swap(0, 1);
-            assert!(!carriers.replace(target, ContentHash([9; 32]), &revisions));
+            assert_eq!(carriers.replace(target, &revisions), None);
         }
     }
 }

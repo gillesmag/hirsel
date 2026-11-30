@@ -199,7 +199,7 @@ impl VerifiedRelease {
             bound.insert(identity, sites);
         }
         drop(phase);
-        let phase = crate::meter::trace::span("Place sites and support");
+        let phase = crate::meter::trace::span("Place carriers and sites");
         let revisions = export
             .addresses
             .iter()
@@ -210,12 +210,14 @@ impl VerifiedRelease {
                 )
             })
             .collect::<Vec<_>>();
+        let carriers = members.revision_carriers(retained.as_deref_mut(), target, &revisions)?;
         let sources = place_members::ProjectionSources::for_members(
             retained.as_deref_mut().and_then(|link| link.sources.take()),
+            target,
             bound,
+            &mut members.reads,
         )?;
-        let support =
-            members.revision_support(retained.as_deref_mut(), target, &sources, &revisions)?;
+        let symbols = sources.table.clone();
         let sites = if let Some(link) = retained.as_deref_mut() {
             let bytes = sources.encoded.clone();
             link.sources = Some(sources);
@@ -224,7 +226,7 @@ impl VerifiedRelease {
             sources.encoded
         };
         drop(phase);
-        let mut inputs = vec![support, wrapper];
+        let mut inputs = vec![carriers, symbols, wrapper];
         if let Some(bytes) = baseline_fma(target) {
             let key = key("hirsel.place-baseline.v1", &target.triple())?;
             inputs.push(members.support(retained.as_deref(), key, || Ok(bytes.to_vec()))?);

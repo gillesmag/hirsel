@@ -132,7 +132,7 @@ impl member::Reloc {
 /// For a data word S - B + A, bases in the same band cancel. A text
 /// address measured from data needs the loader's T - D at publication.
 pub(super) fn write_word(
-    link: &Link<'_>,
+    at: &Placement,
     target: Target,
     base: Option<Target>,
     addend: i64,
@@ -143,7 +143,7 @@ pub(super) fn write_word(
     let coordinate = |target| -> Result<(Option<Band>, u64), String> {
         match target {
             Target::Absolute(n) => Ok((None, n)),
-            Target::Place(..) => link.place(target).map(|(band, n)| (Some(band), n)),
+            Target::Place(..) => at.place(target).map(|(band, n)| (Some(band), n)),
             Target::Row(_) => refuse("an import address in a data word"),
         }
     };

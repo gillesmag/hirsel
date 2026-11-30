@@ -688,4 +688,47 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     let actual = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
     let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
     assert_eq!(actual.encode(), expected.encode());
+
+    // A replaced section with the same relocations takes them again: its new
+    // bytes get the call's displacement, and a stale copy would keep the old
+    // immediate or drop the data reference's fixup.
+    let relocated = |value: u8| {
+        let mut obj = x86();
+        let bytes = [
+            0xb0, value, 0xe8, 0, 0, 0, 0, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3,
+        ];
+        let text = section(&mut obj, ".text", SectionKind::Text, &bytes, 1);
+        symbol(&mut obj, ENTRY, Some((text, 15)), true);
+        let code = section(&mut obj, ".text.callee", SectionKind::Text, &[0xc3], 1);
+        let callee = symbol(&mut obj, "callee", Some((code, 1)), true);
+        let data = section(
+            &mut obj,
+            ".rodata",
+            SectionKind::ReadOnlyData,
+            &[value; 8],
+            8,
+        );
+        let k = symbol(&mut obj, "k", Some((data, 8)), false);
+        relocate(&mut obj, text, 3, callee, elf::R_X86_64_PLT32, -4);
+        relocate(&mut obj, text, 10, k, elf::R_X86_64_PC32, -4);
+        obj.write().unwrap()
+    };
+    let original = relocated(1);
+    link_members(
+        h,
+        &[Arc::new(LinkMember::read(&original).unwrap())],
+        &root(),
+        vec![],
+        None,
+        Some(&mut layout),
+    )
+    .unwrap();
+    for value in [2, 3] {
+        let replacement = relocated(value);
+        let members = [Arc::new(LinkMember::read(&replacement).unwrap())];
+        assert!(layout.edit(h, &members, &root()).is_some());
+        let actual = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+        let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
+        assert_eq!(actual.encode(), expected.encode());
+    }
 }
