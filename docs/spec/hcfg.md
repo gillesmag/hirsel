@@ -79,8 +79,10 @@ version, the cost schedule version, the type's path and the hook's code address
 schema source map lists the byte range of the declaration, its rule, its hook
 and each field. It has its own version and digest and is no part of the
 artifact identity, so a comment or a moved declaration changes only the map.
-A witness of a type with a hook is not built until a reader runs hooks; a host
-reader refuses a descriptor that declares one.
+The witness of a hooked type carries a rule image: the closed core code of
+each hook its descriptor declares, in descriptor order, addressed by those
+artifact identities. Every engine runs that image on the same executor. A host
+reader refuses a descriptor that declares a hook.
 
 **Admission.** Parse one document through EOF and check the whole root's
 structure. After a bad slot, continue only at a known sibling boundary.
@@ -157,11 +159,12 @@ A change to any price or rule below changes that version.
 *Steps.* Entering a block charges one step for its terminator. Each
 instruction, a constant included, charges one step before it runs. Entering
 an activation enters its first block. Charge one additional step per byte
-transferred across the invocation boundary or visited by a variable-width
-intrinsic. For a byte comparison, charge the equal prefix and the first
-unequal byte pair once per pair examined. For copying, charge once per byte
-copied. Apply the charge before reading or writing the next byte. Scalar
-operations have fixed width. Zero steps cannot enter a hook.
+transferred across the invocation boundary, and one per unit of a
+variable-width operation's work row (docs/spec/budgets.md, "Work steps")
+instead of that row's quantum and weight: a byte comparison's units are the
+bytes of both operands, a copy's the bytes copied. Charge each operation's
+units before its work. Scalar operations have fixed width. Zero steps cannot
+enter a hook.
 
 *Bytes.* Count sizes in octets. `validation_bytes` bounds the sum of the
 four live quantities below at every point of the invocation.
@@ -180,8 +183,12 @@ sizes in the fixed logical layout. The price covers the frame's registers,
 slots, return continuation and call scratch. It depends on neither the
 arguments nor the target. In the canonical argument image a list or map has
 an eight-byte count. Store each list element or map pair in visitation order.
-A string has an eight-byte length followed by its UTF-8 bytes. An integer of
-type `u64` takes eight bytes in little-endian order, even on a 32-bit caller.
+A map key, string or `Bytes` value has an eight-byte length followed by its
+bytes. A record, tuple or case payload stores its fields or slots in schema
+order with no padding. A sum or option has an eight-byte case index before its
+active payload. Unit takes no bytes. `bool`, `u8` and `i8` take one byte,
+16-bit integers two, 32-bit integers, `char` and `f32` four, and other scalars
+eight, in little-endian order, even on a 32-bit caller.
 The executor keeps suspended activations in this priced workspace and runs
 on its caller's thread. It reserves no host stack of its own, and its host
 stack use does not grow with the activation count.

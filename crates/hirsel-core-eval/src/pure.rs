@@ -146,6 +146,9 @@ pub struct PureInput {
     /// from it larger than it has left, or a refused admission against the root
     /// limit stops the run (`OutOfTime`, `Capacity`), which nothing in it sees.
     pub steps: Option<u64>,
+    /// Price work at one step per unit, as a validation hook's schedule does,
+    /// instead of MEM-30's quanta.
+    pub unit_work: bool,
 }
 
 impl PureInput {
@@ -170,6 +173,7 @@ impl Default for PureInput {
             engine: Engine::Flat,
             map_hash_key: None,
             steps: None,
+            unit_work: false,
         }
     }
 }
@@ -182,6 +186,21 @@ pub struct PureModule<'a> {
     recipes: Vec<RecipeRow>,
     sites: Vec<u64>,
     lowered: flat::Cache,
+}
+
+impl PureModule<'static> {
+    /// Prepare a module the run owns.
+    pub fn owned(m: Module) -> Self {
+        let recipes = compute(&m.types).expect("layouts");
+        let module = hirsel_core_ir::native_layout::resolve(std::borrow::Cow::Owned(m), &recipes);
+        let sites = hirsel_core_ir::source::module_sites(&module);
+        Self {
+            lowered: flat::cache(&module),
+            module,
+            recipes,
+            sites,
+        }
+    }
 }
 
 impl<'a> PureModule<'a> {
@@ -202,7 +221,7 @@ impl<'a> PureModule<'a> {
 /// Run `f` on the pure core alone: no scheduler, threads, network or provider,
 /// so a world operation or handle stops the run.
 pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -> PureRun {
-    pure_root(m, f, args, &input, None)
+    pure_root(m, f, args, &input, None, None)
 }
 
 /// Execute inside an enclosing task. An enclosing refusal is terminal and
@@ -218,15 +237,72 @@ pub fn run_pure_scoped(
         engine: Engine::Flat,
         ..input
     };
-    pure_root(m, f, args, &input, Some(scope))
+    pure_root(m, f, args, &input, Some(scope), None)
 }
 
-fn pure_root(
-    prepared: &PureModule<'_>,
+/// A run embedded in a host reader (HCFG-VALIDATE-1): it installs its own
+/// arguments, its heap, frames and cleanup share one byte account, and it
+/// reads the run's memory once the run ends.
+pub(super) trait Embed<'m> {
+    /// The one account the run's storage and workspace are charged to.
+    fn root(&self) -> Limit;
+    /// Place the arguments in the run's memory and return its argument words.
+    fn install(&mut self, m: &mut Machine<'m, Pure<'m>>) -> Vec<u64>;
+    /// Read the run's memory after it returned, failed or stopped.
+    fn finish(&mut self, m: &Machine<'m, Pure<'m>>);
+}
+
+/// Each function's HCFG-VALIDATE-1 activation price, `64 + 8 × values + 16 ×
+/// addresses + slots`; `None` for a function without a body.
+pub(super) fn frame_prices(prepared: &PureModule<'_>) -> Vec<Option<u64>> {
+    let core = Core::default();
+    let m = prepared.module.as_ref();
+    let recipes = std::borrow::Cow::Borrowed(prepared.recipes.as_slice());
+    let host = Pure {
+        lowered: &prepared.lowered,
+        scope: None,
+        pending: None,
+        budget: false,
+        unit_work: false,
+        reached: None,
+        foreign: None,
+        calls: Vec::new(),
+        stopped_calls: None,
+    };
+    let mach = Machine::with_host(m, recipes, 0, &core, host);
+    m.functions
+        .iter()
+        .map(|f| {
+            let b = f.body.as_ref()?;
+            let slots = b.slots.iter().map(|&p| mach.place_size(p)).sum::<u64>();
+            Some(
+                64 + 8 * b.values.len() as u64 + 16 * b.addresses.len() as u64 + slots,
+            )
+        })
+        .collect()
+}
+
+pub(super) fn run_embedded<'m>(
+    m: &'m PureModule<'_>,
+    f: FuncId,
+    input: PureInput,
+    scope: &'m dyn PureScope,
+    embed: &mut dyn Embed<'m>,
+) -> PureRun {
+    let input = PureInput {
+        engine: Engine::Flat,
+        ..input
+    };
+    pure_root(m, f, &[], &input, Some(scope), Some(embed))
+}
+
+fn pure_root<'m>(
+    prepared: &'m PureModule<'_>,
     f: FuncId,
     args: &[u64],
     input: &PureInput,
-    scope: Option<&dyn PureScope>,
+    scope: Option<&'m dyn PureScope>,
+    mut embed: Option<&mut dyn Embed<'m>>,
 ) -> PureRun {
     #[cfg(feature = "host-instructions")]
     let (counter, before) = {
@@ -274,12 +350,16 @@ fn pure_root(
         scope,
         pending,
         budget: input.steps.is_some(),
+        unit_work: input.unit_work,
         reached: None,
         foreign: None,
         calls: Vec::new(),
         stopped_calls: None,
     };
     let mut mach = Machine::with_host(m, recipes, input.limit, &core, host);
+    if let Some(embed) = &embed {
+        mach.root = Some(embed.root());
+    }
     let mut t = mach.root_task(0);
     if let Some(left) = input.steps {
         let id = mach.open_steps(Some(ROOT_STEPS), left - entry_steps, None);
@@ -292,16 +372,20 @@ fn pure_root(
         mach.install_statics();
         mach.install_descriptors(None);
         destination = mach.destination(f, None);
-        let arguments: Vec<u64> = destination
-            .into_iter()
-            .chain(args.iter().copied())
-            .collect();
+        let installed = match &mut embed {
+            Some(embed) => embed.install(&mut mach),
+            None => args.to_vec(),
+        };
+        let arguments: Vec<u64> = destination.into_iter().chain(installed).collect();
         match input.engine {
             Engine::Flat => mach.execute(&mut t, f, &arguments),
             #[cfg(any(test, feature = "map-observation"))]
             Engine::Tree => mach.call(&mut t, f, &arguments),
         }
     })();
+    if let Some(embed) = &mut embed {
+        embed.finish(&mach);
+    }
     let outcome = match run {
         Ok(()) => Outcome::Returned(std::mem::take(&mut mach.results)),
         Err(Stop::Run(reason)) => Outcome::Stopped(reason),
@@ -388,6 +472,8 @@ pub(super) struct Pure<'m> {
     pub(super) pending: Option<FrameReservation<'m>>,
     /// The run is a constant's (MEM-34): a refused root admission stops it.
     budget: bool,
+    /// Work takes one step per unit (`PureInput::unit_work`).
+    unit_work: bool,
     /// The closed-list function that stopped the run.
     reached: Option<u8>,
     /// The foreign function that stopped the run.
@@ -454,6 +540,13 @@ impl<'m> Host<'m> for Pure<'m> {
     const PURE: bool = true;
     fn admit_operation(&self, operation: PureOperation) -> X<()> {
         self.admit(operation)
+    }
+    fn work_steps(&self, work: hirsel_core_ids::work_steps::Work, units: &[u64]) -> u64 {
+        if self.unit_work {
+            units.iter().fold(0, |sum: u64, &n| sum.saturating_add(n))
+        } else {
+            work.steps_sum(units)
+        }
     }
     fn prepare_finalizer(m: &mut Machine<'m, Self>, t: &Task, f: FuncId) -> X<()> {
         m.reserve_frame(t, f)

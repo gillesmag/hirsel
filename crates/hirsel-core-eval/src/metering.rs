@@ -207,7 +207,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         units: &[u64],
     ) -> X<()> {
         let before = self.steps_left(t).unwrap_or(self.steps);
-        self.take_steps(t, work.steps_sum(units))?;
+        let steps = self.host.work_steps(work, units);
+        self.take_steps(t, steps)?;
         if hirsel_core_ids::work_steps::Work::check_ceiling() {
             let charged = match self.steps_left(t) {
                 Some(left) => before - left,

@@ -1,7 +1,7 @@
 // library: std
-// HCFG-VALIDATE-1: a hooked type's witness binds its validation artifact. Until a
-// reader runs hooks, building the witness without one would decode unvalidated values.
-// expect: gap data witness of a type with a validation hook
+// HCFG-VALIDATE-1: a hooked type's witness binds the rule image of its hooks, so
+// a witness that dropped it would decode values its hook refuses.
+// expect: accept
 @validate(check_site)
 type Site { retries: u64 }
 fn check_site(s: Site, mut c: std.data.Check[Site]) -> () {

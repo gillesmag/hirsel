@@ -435,7 +435,7 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
 @test
 fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0, validation_bytes: 0)
     for source in[b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
         b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
         b"store.Settings(tiered_scan_window: Some(8))",
@@ -487,7 +487,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
 fn store_setting_refusals() -> Result[(), ()] {
     let lanes = bucket_law_lanes(1)
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0, validation_bytes: 0)
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)

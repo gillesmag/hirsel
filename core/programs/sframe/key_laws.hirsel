@@ -280,7 +280,7 @@ fn receiver_operator_settings() -> Result[(), ()] {
         _ => fail("a receiver admitted more retained keys than slots"),
     }
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let decoded = result.unwrap(sframe.read_limits(b"sframe.Settings(frame_bytes: Some(1))",
         decode))
     let base = base_of(5)

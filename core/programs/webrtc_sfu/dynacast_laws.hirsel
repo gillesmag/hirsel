@@ -175,7 +175,7 @@ fn w11_heard(s: u64, k: u64) -> List[u8] {
 
 fn read_room_profile(input: Bytes) -> router.RoomProfile {
     result.unwrap(router.read_room(input, std.data.Limits(input_bytes: 256, depth: 8, nodes: 32,
-        collection: 16, decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)))
+        collection: 16, decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)))
 }
 
 /// bug: keep one remote mask instead of the per-unit union, drop an encoding's bit when a down-track's pending switch starts instead of when it ends, turn a bit off before or after the pause delay or raise an event when a target returns inside it, price an audio down-track's rate or lower it, pause a down-track whose base layer does not fit (so it never resumes), or forward a packet outside the mask.

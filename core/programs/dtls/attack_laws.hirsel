@@ -721,7 +721,7 @@ fn atk_cookie_expires_after_two_buckets() -> Result[(), ()] {
         fail("Cookie server admitted a cookie from two buckets ago")
     }
     let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 64, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let bad = result.unwrap(dtls.read_host_settings(b"dtls.HostSettings(cookie_age: Some(1))",
         doc_limits))
     if let Error(Age) = dtls.cookie_listener(cookie_key(), bad) {} else {

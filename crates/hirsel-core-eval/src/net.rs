@@ -1,6 +1,35 @@
 use super::*;
 use hirsel_core_net::{AddressDirection, GrantRule};
 
+/// Harness-owned socket descriptors and explicit rules. Never constructed by source code.
+#[derive(Default)]
+pub struct Network {
+    pub grants: BTreeMap<u64, Vec<hirsel_core_net::GrantRule>>,
+    pub sockets: hirsel_core_net::Sockets,
+}
+/// Run with the network harness's configured authority and owned descriptors.
+pub fn run_network_into(
+    m: &Module,
+    f: FuncId,
+    args: &[u64],
+    limit: u64,
+    network: Network,
+    remaining: &mut Network,
+) -> Report {
+    run_world(
+        m,
+        f,
+        args,
+        limit,
+        WorldInput {
+            network: Some(network),
+            network_out: Some(remaining),
+            ..WorldInput::default()
+        },
+    )
+    .0
+}
+
 impl Machine<'_> {
     /// A Net operation on a served Net or its socket: its words and data
     /// fields (native `Port::net_words`, `field_bytes`).

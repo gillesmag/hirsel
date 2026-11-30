@@ -175,7 +175,7 @@ fn reclaimed_audio_sends_at_arrival() -> Result[(), ()] {
 
 fn rtp_profile(input: Bytes) -> Result[profile.Profile, profile.Error] {
     profile.read(input, std.data.Limits(input_bytes: 1024, depth: 8, nodes: 64, collection: 16,
-        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1))
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1, validation_steps: 0, validation_bytes: 0))
 }
 
 /// bug: A profile can admit an inverted RED threshold or zero time, or accepted values can be ignored by the packet policies.

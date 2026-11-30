@@ -403,7 +403,7 @@ fn pool_empty_room_reclaimed(tasks: Tasks) -> Result[(), router.RouterError] wai
 
 fn pool_timing(input: Bytes) -> Result[signal.ServiceTiming, signal.TimingReadError] {
     signal.read_timing(input, std.data.Limits(input_bytes: 1024, depth: 8, nodes: 32,
-        collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1))
+        collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1, validation_steps: 0, validation_bytes: 0))
 }
 
 /// bug: Invalid intervals can stall recovery after a lost unit doorbell or delay rejoin past its configured backoff.

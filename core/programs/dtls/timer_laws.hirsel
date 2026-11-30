@@ -40,7 +40,7 @@ fn lost_client(seed: u64, c: dtls.Config, resends: Bytes, closes: u64) {
 @test
 fn transport_settings_bind_before_flight() -> Result[(), ()] {
     let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let settings = result.unwrap(dtls.read_transport_settings(
         b"dtls.TransportSettings(start_rto_ns: Some(2000000000), handshake_ns: Some(5000000000))",
         doc_limits))

@@ -691,7 +691,7 @@ fn kd_home_task(take cfg: K6HomePlan) -> KDHomeOut waits {
         pins: take pins, ..) = take cfg
     let mut sock = take given
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let lim = result.unwrap(cascade.read_link(b"cascade.LinkSettings(drain_events: Some(100))",
         decode))
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(6101), lim, rebuild_id(take k,

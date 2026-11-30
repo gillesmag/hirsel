@@ -8,6 +8,19 @@ pub struct Plan {
     pub nodes: Vec<Node>,
     /// Root row of Result[T, Report] in the construction plan.
     pub result: usize,
+    /// HCFG-VALIDATE-1: one row per hooked nominal, in descriptor order. The
+    /// witness's rule image holds their code in the same order.
+    pub hooks: Vec<Hook>,
+}
+
+/// A hooked nominal and the construction rows of its hook's two arguments.
+pub struct Hook {
+    /// The descriptor index of the annotated nominal.
+    pub nominal: usize,
+    /// The row of the occurrence `T`.
+    pub value: usize,
+    /// The row of the issue sink `data.Check[T]`.
+    pub check: usize,
 }
 
 pub struct Node {

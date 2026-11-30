@@ -227,7 +227,7 @@ fn token_lifetime(mut server: quic.Endpoint, life: u64) {
 
 fn retry_with_settings() {
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let mut bad_life = endpoint_config()
     bad_life.retry = quic.Retry(life_ns: 0, policy: Always)
     if let Error(RetrySetting(RetryLife)) = quic.endpoint(provide.random(18), take bad_life,

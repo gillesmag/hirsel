@@ -24,6 +24,9 @@ type Pay<'a> = dyn FnMut(u64) -> Result<()> + 'a;
 type Place = (usize, usize);
 
 impl Image {
+    /// Read `bytes` into `Result[T, data.Report]`. On a valid root, each
+    /// hook of the plan runs through `rules` before `T` is built; the hooks'
+    /// `validation_bytes` are paid as scratch first.
     pub fn prepare(
         descriptor: &Descriptor,
         plan: &Plan,
@@ -31,16 +34,23 @@ impl Image {
         limits: Limits,
         key: map_hash::PreparedKey,
         pay: &mut Pay<'_>,
+        rules: &mut dyn crate::validate::Rules,
     ) -> Result<Self> {
         let root = &plan.nodes[plan.result];
-        let mut out = Builder {
-            image: Image { blocks: Vec::new() },
-            plan,
-            key,
-            pay,
-        };
+        let mut out = Builder::new(plan, key, pay);
         out.block(None, root.size, root.align, Some(0), false)?;
-        match crate::read::guest_with_budget(bytes, descriptor, limits, out.pay, |value, _| value) {
+        let read = crate::read::guest_with_budget(bytes, descriptor, limits, out.pay, |v, i| (v, i));
+        let read = match read {
+            Ok((value, index)) if !plan.hooks.is_empty() => {
+                (out.pay)(limits.validation_bytes)?;
+                match crate::validate::admit(descriptor, plan, &value, &index, limits, rules)? {
+                    None => Ok(value),
+                    Some(report) => Err(report),
+                }
+            }
+            other => other.map(|(value, _)| value),
+        };
+        match read {
             Ok(value) => {
                 let fields = out.case((0, 0), plan.result, "Ok");
                 out.value((0, fields[0].offset as usize), fields[0].node, &value)?;
@@ -68,8 +78,8 @@ impl Image {
     }
 }
 
-struct Builder<'s, 'a> {
-    image: Image,
+pub(crate) struct Builder<'s, 'a> {
+    pub(crate) image: Image,
     plan: &'s Plan,
     key: map_hash::PreparedKey,
     pay: &'a mut Pay<'a>,
@@ -79,8 +89,16 @@ fn add((block, off): Place, n: u64) -> Place {
     (block, off + n as usize)
 }
 
-impl<'s> Builder<'s, '_> {
-    fn block(
+impl<'s, 'a> Builder<'s, 'a> {
+    pub(crate) fn new(plan: &'s Plan, key: map_hash::PreparedKey, pay: &'a mut Pay<'a>) -> Self {
+        Self {
+            image: Image { blocks: Vec::new() },
+            plan,
+            key,
+            pay,
+        }
+    }
+    pub(crate) fn block(
         &mut self,
         parent: Option<Place>,
         size: u64,
@@ -110,7 +128,7 @@ impl<'s> Builder<'s, '_> {
     fn write(&mut self, (b, i): Place, bytes: &[u8]) {
         self.image.blocks[b].bytes[i..i + bytes.len()].copy_from_slice(bytes);
     }
-    fn word(&mut self, at: Place, size: u64, word: u64) {
+    pub(crate) fn word(&mut self, at: Place, size: u64, word: u64) {
         self.write(at, &word.to_le_bytes()[..size as usize]);
     }
     fn length(&mut self, at: Place, n: u64) {
@@ -183,7 +201,7 @@ impl<'s> Builder<'s, '_> {
         }
         Ok(())
     }
-    fn value(&mut self, at: Place, node: usize, val: &Decoded) -> Result<()> {
+    pub(crate) fn value(&mut self, at: Place, node: usize, val: &Decoded) -> Result<()> {
         use Construction as C;
         let target = &self.plan.nodes[node];
         match (&target.body, val) {

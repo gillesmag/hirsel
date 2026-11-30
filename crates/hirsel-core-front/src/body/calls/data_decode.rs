@@ -2,7 +2,7 @@
 //! offsets and niche tags. No function from an executable codec is consulted.
 use super::*;
 use crate::FieldDecl;
-use hirsel_data::guest::{Construction, Field, Node, Plan};
+use hirsel_data::guest::{Construction, Field, Hook, Node, Plan};
 
 impl Cx<'_, '_, '_> {
     /// A call of a `std.data` function the front lowers or checks itself: the
@@ -63,7 +63,7 @@ impl Cx<'_, '_, '_> {
             return None;
         };
         let alias = String::from_utf8(alias_bytes).ok()?;
-        let schema = match self.p.data_descriptor(path, &alias) {
+        let (schema, owners) = match self.p.data_schema(path, &alias) {
             Ok(schema) => schema,
             Err(error) => {
                 self.refuse(
@@ -74,26 +74,55 @@ impl Cx<'_, '_, '_> {
                 return None;
             }
         };
-        if schema.hooked().is_some() {
-            // HCFG-VALIDATE-1: a hooked witness binds its validation artifact,
-            // which no reader runs yet. It is not built without one.
-            self.gap(n, "data witness of a type with a validation hook");
-            return None;
-        }
-        let mut decoder = self.p.decls[match self.t.kind(result) {
+        let witness = self.p.decls[match self.t.kind(result) {
             TyKind::Adt(id, _) => id.index(),
             _ => return None,
         }]
         .path
         .clone();
+        let mut decoder = witness.clone();
         decoder.0.name = "decode".into();
         let output = self.p.fns[self.p.function_id(&decoder)?].result;
         let output = subst(&mut self.t, output, &[root]);
         let mut nodes = Vec::new();
-        let result_row = self.data_node(output, &mut nodes, &mut HashMap::default(), n)?;
+        let mut seen = HashMap::default();
+        let result_row = self.data_node(output, &mut nodes, &mut seen, n)?;
+        // HCFG-VALIDATE-1: each hooked nominal's argument rows, and the rule
+        // image entry naming its hook, in descriptor order.
+        let mut hooks = Vec::new();
+        let mut entries = Vec::new();
+        for i in schema.hooks() {
+            let d = owners[i];
+            if d.index() < self.p.decls.base_len() {
+                self.gap(n, "data witness of a library type with a validation hook");
+                return None;
+            }
+            let decl = &self.p.decls[d.index()];
+            let hook = decl.validate_hook()?.function?;
+            let hook = &self.p.fns[hook as usize].path;
+            entries.push(format!(
+                "{}:{}:{}",
+                decl.path.0.modules.join("."),
+                decl.path.0.name,
+                hook.0.name
+            ));
+            let value = self.t.mk(TyKind::Adt(d, vec![]));
+            let mut check = witness.clone();
+            check.0.name = "Check".into();
+            let Some(Def::Type(check)) = self.p.def(&check) else {
+                return None;
+            };
+            let check = self.t.mk(TyKind::Adt(check, vec![value]));
+            hooks.push(Hook {
+                nominal: i,
+                value: self.data_node(value, &mut nodes, &mut seen, n)?,
+                check: self.data_node(check, &mut nodes, &mut seen, n)?,
+            });
+        }
         let bytes = Plan {
             nodes,
             result: result_row,
+            hooks,
         }
         .witness(&schema);
         let dest = self.runtime_type(result, n)?;
@@ -104,9 +133,45 @@ impl Cx<'_, '_, '_> {
         let rep = self.rep_at(string, n)?;
         let field = self.runtime_field(dest, &[Step::Field(0)], string, n)?;
         self.install(field, rep, Some(value), n);
+        let rules = if entries.is_empty() {
+            self.static_string(&[], string, true, n)?
+        } else {
+            self.rule_image(path, &entries, string, n)?
+        };
+        let field = self.runtime_field(dest, &[Step::Field(1)], string, n)?;
+        self.install(field, rep, Some(rules), n);
         let ptr = self.pointer(dest, n);
         self.temp(result, Some(ptr));
         Some(ptr)
+    }
+
+    /// The witness's rule image: a computed constant the driver builds from
+    /// the hooks `entries` name (`hirsel_core_driver::validation::RULES`).
+    fn rule_image(
+        &mut self,
+        root: &DefPath,
+        entries: &[String],
+        string: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let mut constant = root.clone();
+        constant.0.name = format!("#rules:{}", entries.join(","));
+        let row = self.runtime_type(string, n)?;
+        self.out.computed.insert(constant.clone());
+        let data = hirsel_core_ir::StaticId(self.e.module.statics.len() as u32);
+        self.e.module.statics.push(hirsel_core_ir::Static::Computed {
+            ty: hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row.0)),
+            constant,
+        });
+        let pointer = self.value(Ty::Ptr);
+        self.inst(
+            Inst::ReadStatic {
+                result: pointer,
+                data,
+            },
+            n,
+        );
+        self.computed_bytes(pointer, string, false, true, n)
     }
 
     /// HCFG-VALIDATE-1: check the literal selector of `data.path` or
@@ -373,7 +438,7 @@ impl Cx<'_, '_, '_> {
             n,
         );
         let u = Ty::Scalar(Scalar::U64);
-        for i in 0..7 {
+        for i in 0..9 {
             let at = self.address(
                 AddressBase::Address(limits),
                 &[Step::Field(i)],

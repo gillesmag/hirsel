@@ -91,8 +91,8 @@ impl<'a, 's> Collector<'a, 's> {
         }
         self.issues.try_reserve(1).map_err(|_| host_memory())?;
         self.issues.push(Issue {
-            code,
-            message,
+            code: code.into(),
+            message: message.into(),
             path,
             primary,
             related,
@@ -161,7 +161,14 @@ pub fn decode_with_root<'s>(
     let result = (|| {
         input_limit(bytes, limits)?;
         let syntax = parse_data_file(bytes).map_err(parse_error)?;
-        let checked = semantic(syntax.item(0), roots, limits, &mut collector, selected)?;
+        let checked = semantic(
+            syntax.item(0),
+            roots,
+            limits,
+            &mut collector,
+            selected,
+            false,
+        )?;
         Ok(checked.map(|(schema, value, index)| (schema, syntax, value, index)))
     })();
     collector
@@ -206,6 +213,7 @@ pub(crate) fn guest_with_budget<'s, T>(
             limits,
             &mut collector,
             &mut |_| (),
+            true,
         )?
         .map(|(_, value, index)| (value, index)))
     })();
@@ -220,6 +228,7 @@ fn semantic<'s>(
     limits: Limits,
     collector: &mut Collector<'_, 's>,
     selected: &mut dyn FnMut(&Descriptor),
+    hooks: bool,
 ) -> Walk<Option<(&'s Descriptor, Decoded<'s>, Index<'s>)>> {
     let root = Site(item, item.root);
     if item.tree.nodes.len() > limits.nodes {
@@ -228,7 +237,7 @@ fn semantic<'s>(
     let mut kids = root.kids();
     let head = kids.next().unwrap();
     let schema = nominal(head, roots)?;
-    if schema.hooked().is_some() {
+    if !hooks && schema.hooked().is_some() {
         // HCFG-VALIDATE-1: a hooked schema is read only with its validation
         // artifact. This reader runs no hook, so it accepts no such document.
         return Err(head

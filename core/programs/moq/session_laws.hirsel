@@ -1528,7 +1528,7 @@ fn two_sessions_preserve_peer(tasks: Tasks) -> Result[(), ()] waits {
 @test
 fn duplicate_evidence_settings() -> Result[(), ()] {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     match moq.read_limits(b"moq.SessionSettings(duplicate_entries: Some(0))", decode) {
         Error(Range(key)) if key == "place.moq.duplicate_entries" => {},
         _ => fail("a zero-entry evidence limit was accepted"),
@@ -1587,7 +1587,7 @@ fn duplicate_evidence_settings() -> Result[(), ()] {
 
 fn refused_setting(text: Bytes, name: String) {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     match moq.read_limits(text, decode) {
         Error(Range(key)) if key == name => {},
         _ => fail("a MoQ session bound was accepted or refused under another name"),
@@ -1599,7 +1599,7 @@ fn refused_setting(text: Bytes, name: String) {
 @test
 fn funded_session() -> Result[(), ()] {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     refused_setting(b"moq.SessionSettings(tracks: Some(0))", "place.moq.tracks")
     refused_setting(b"moq.SessionSettings(control_bytes: Some(65534))", "place.moq.control_bytes")
     refused_setting(b"moq.SessionSettings(object_bytes: Some(0))", "place.moq.object_bytes")

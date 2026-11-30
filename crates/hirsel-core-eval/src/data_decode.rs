@@ -3,7 +3,7 @@ use hirsel_data::{ErrorKind, Limits, ReadFault, guest::Plan, image::Image};
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn data_decode(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
-        let limits = Limits::from(<[u64; 7]>::try_from(&a[2..9]).unwrap());
+        let limits = Limits::from(<[u64; 9]>::try_from(&a[2..11]).unwrap());
         let witness_len = self.load(a[0] + 8, 8) as usize;
         let input_len = self.load(a[1] + 8, 8) as usize;
         self.take_steps(t, hirsel_data::guest::steps(witness_len, input_len, limits))?;
@@ -41,6 +41,17 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         } else {
             &backing[offset..offset + input_len]
         };
+        // The witness's rule image follows its plan string.
+        let mut rules = (!plan.hooks.is_empty()).then(|| {
+            let len = self.load(a[0] + 32, 8) as usize;
+            let image = self.get(self.load(a[0] + 24, 8), len).to_vec();
+            super::validate::Executor::new(&image, &limits)
+        });
+        let mut no_rules = hirsel_data::validate::NoRules;
+        let executor: &mut dyn hirsel_data::validate::Rules = match &mut rules {
+            Some(rules) => rules,
+            None => &mut no_rules,
+        };
         let mut run_stop = None;
         let image = Image::prepare(&schema, &plan, source, limits, key, &mut |requested| {
             let admission = self
@@ -57,9 +68,16 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             })?;
             scratch += requested;
             Ok(())
-        });
+        }, executor);
         if input_len != 0 {
             self.mem[id].bytes = backing;
+        }
+        // The hooks' steps are the enclosing task's: its own refusal wins.
+        if let Some(spent) = rules.as_ref().map(|rules| rules.spent) {
+            if let Err(stop) = self.take_steps(t, spent) {
+                self.refund(payer, scratch);
+                return Err(stop);
+            }
         }
         let result = match image {
             Ok(mut image) => {
@@ -105,7 +123,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     }
                 }
                 if result.is_ok() {
-                    self.put(a[9], &image.blocks[0].bytes);
+                    self.put(a[11], &image.blocks[0].bytes);
                 }
                 result
             }

@@ -526,7 +526,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
 
 fn recovery_settings_limits() -> std.data.Limits {
     std.data.Limits(input_bytes: 4096u64, depth: 32u64, nodes: 256u64, collection: 16u64,
-        decoded_bytes: 8192u64, comparison_bytes: 8192u64, diagnostics: 1u64)
+        decoded_bytes: 8192u64, comparison_bytes: 8192u64, diagnostics: 1u64, validation_steps: 0u64, validation_bytes: 0u64)
 }
 
 @test

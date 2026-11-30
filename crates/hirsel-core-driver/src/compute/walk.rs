@@ -138,7 +138,13 @@ impl<'a, 'p> Proof<'a, 'p> {
             .collect();
         // A published constant value cannot substitute for proving its initializer.
         children.extend(made.code.described.iter().cloned());
-        for path in &made.code.constants {
+        // A rule image's hooks are admitted with their witness's check.
+        let initialized = made
+            .code
+            .constants
+            .iter()
+            .filter(|path| !path.0.name.starts_with(crate::validation::RULES));
+        for path in initialized {
             let init = Identity::plain(path.clone());
             self.calls.entry(init.digest());
             children.push(init);

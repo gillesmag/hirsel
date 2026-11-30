@@ -104,20 +104,23 @@ impl Descriptor {
                 }
             },
         )
+        .map(|(descriptor, _)| descriptor)
     }
-    /// Lower a root using the caller's binding for each written type path.
+    /// Lower a root using the caller's binding for each written type path,
+    /// with the declaration of each nominal in descriptor order.
     pub fn lower_resolved<'a, D: Copy>(
         module: &str,
         root: D,
         limits: SchemaLimits,
         item: impl Fn(D) -> Item<'a>,
         resolve: impl Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
-    ) -> Result<Self, ReadFault> {
+    ) -> Result<(Self, Vec<D>), ReadFault> {
         let mut cx = Lower {
             item: &item,
             resolve: &resolve,
             instances: BTreeMap::new(),
             types: Vec::new(),
+            owners: Vec::new(),
             work: limits.nodes,
             depth: limits.depth,
         };
@@ -132,7 +135,7 @@ impl Descriptor {
             digest: String::new(),
         };
         descriptor.digest = digest_hex(&descriptor.bytes());
-        Ok(descriptor)
+        Ok((descriptor, cx.owners))
     }
 }
 pub enum ResolvedType<'a, D> {
@@ -144,6 +147,7 @@ struct Lower<'a, 'm, D> {
     resolve: &'m dyn Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
     instances: BTreeMap<(String, String, Vec<Shape>), usize>,
     types: Vec<Nominal>,
+    owners: Vec<D>,
     work: usize,
     depth: usize,
 }
@@ -217,6 +221,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
             .collect();
         let index = self.types.len();
         self.instances.insert(key, index);
+        self.owners.push(owner);
         self.types.push(Nominal {
             module: module.into(),
             name: name.to_owned(),

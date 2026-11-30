@@ -312,7 +312,7 @@ fn keyframe_interval_profile() -> Result[(), router.RouterError] {
     for k in 0u64 .. 2 {
         let timing = result.unwrap(signal.read_timing(inputs[k], std.data.Limits(input_bytes: 1024,
             depth: 8, nodes: 32, collection: 16, decoded_bytes: 2048, comparison_bytes: 2048,
-            diagnostics: 1)))
+            diagnostics: 1, validation_steps: 0, validation_bytes: 0)))
         let mut r = router.router(provide.random(120 + 16 * k), test_lease_clock())
         router.set_keyframe_min(mut r, timing.keyframe_min_ns)
         result.unwrap(router.open_room(mut r, room_id(), room_limits()))

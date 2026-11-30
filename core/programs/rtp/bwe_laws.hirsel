@@ -343,7 +343,7 @@ fn loss_vector() -> Result[(), ()] {
 @test
 fn funded_estimator() -> Result[(), ()] {
     let envelope = std.data.Limits(input_bytes: 1024, depth: 8, nodes: 64, collection: 16,
-        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let selected = result.unwrap(profile.read(
         b"profile.Settings(bwe: Some(Estimator(start_ns: Some(0), probe_packets: Some(7), probe_min_ns: Some(10000000), probe_life_ns: Some(20000000))))",
         envelope))

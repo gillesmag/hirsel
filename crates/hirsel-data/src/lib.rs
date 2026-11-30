@@ -6,6 +6,7 @@ mod edit;
 pub mod guest;
 pub mod image;
 mod read;
+pub mod validate;
 mod report;
 pub use report::{Issue, Origin, Outcome, Report, Role, RuleSite};
 mod scalar;
@@ -29,26 +30,24 @@ pub struct Limits {
     pub decoded_bytes: usize,
     pub comparison_bytes: usize,
     pub diagnostics: usize,
+    /// HCFG-VALIDATE-1: the steps all hooks on one document share.
+    pub validation_steps: u64,
+    /// HCFG-VALIDATE-1: the live bytes of one hook invocation.
+    pub validation_bytes: u64,
 }
-impl From<[u64; 7]> for Limits {
-    fn from(words: [u64; 7]) -> Self {
-        let [
-            input_bytes,
-            depth,
-            nodes,
-            collection,
-            decoded_bytes,
-            comparison_bytes,
-            diagnostics,
-        ] = words.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+impl From<[u64; 9]> for Limits {
+    fn from(words: [u64; 9]) -> Self {
+        let size = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
         Self {
-            input_bytes,
-            depth,
-            nodes,
-            collection,
-            decoded_bytes,
-            comparison_bytes,
-            diagnostics,
+            input_bytes: size(words[0]),
+            depth: size(words[1]),
+            nodes: size(words[2]),
+            collection: size(words[3]),
+            decoded_bytes: size(words[4]),
+            comparison_bytes: size(words[5]),
+            diagnostics: size(words[6]),
+            validation_steps: words[7],
+            validation_bytes: words[8],
         }
     }
 }
@@ -62,6 +61,8 @@ impl Default for Limits {
             decoded_bytes: 1 << 22,
             comparison_bytes: 1 << 24,
             diagnostics: 1,
+            validation_steps: 1 << 22,
+            validation_bytes: 1 << 22,
         }
     }
 }
@@ -175,6 +176,10 @@ impl Descriptor {
     /// The first reachable nominal that declares a validation hook.
     pub fn hooked(&self) -> Option<&Nominal> {
         self.types.iter().find(|t| t.validate.is_some())
+    }
+    /// The index of each type with a validation hook, in descriptor order.
+    pub fn hooks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.types.len()).filter(|&i| self.types[i].validate.is_some())
     }
     pub fn bytes(&self) -> Vec<u8> {
         serde_json::to_vec(&(1u8, &self.module, &self.types)).unwrap()

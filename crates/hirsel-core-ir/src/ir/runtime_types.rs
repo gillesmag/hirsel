@@ -330,7 +330,7 @@ pub enum RtOp {
     ShareStaticFrozen,
     /// Release the count encoded in a loaded String capacity.
     ReleaseStaticBytes,
-    /// Borrow the compiler witness and input. The next seven words are the
+    /// Borrow the compiler witness and input. The next nine words are the
     /// data limits in declaration order. Commit the owned result only on the
     /// normal edge. On a capacity or step failure the operation frees every
     /// staged block and the destination remains uninitialized.
@@ -728,7 +728,7 @@ impl RtOp {
                     loan: Loan::View,
                 };
                 let mut params = vec![view(witness), view(bytes)];
-                params.extend((0..7).map(|_| V(u64_)));
+                params.extend((0..9).map(|_| V(u64_)));
                 params.push(out(output));
                 (params, vec![])
             }

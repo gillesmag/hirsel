@@ -325,7 +325,7 @@ fn refused_row(take l: Profile, control: Bytes, fields: List[qpack.Field], statu
 
 fn explicit_endpoint_settings(control: Bytes) {
     let envelope = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let mut admission_fields: List[String] = list.new()
     list.push(mut admission_fields, "authorities: [\"server\"]")
     let mut origins: List[String] = list.new()

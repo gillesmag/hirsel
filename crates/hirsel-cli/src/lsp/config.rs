@@ -48,7 +48,7 @@ pub(super) fn check(path: &Path, text: &Text) -> Vec<Diagnostic> {
         .iter()
         .map(|issue| {
             let message = if issue.path.is_empty() {
-                issue.message.into()
+                issue.message.clone()
             } else {
                 format!("{}: {}", issue.path.join("."), issue.message)
             };

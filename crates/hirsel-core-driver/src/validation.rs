@@ -80,7 +80,10 @@ impl CheckProduct {
         for hook in hooks {
             let runs: Vec<_> = Target::ALL
                 .iter()
-                .map(|&target| self.validation_code(&hook.function, target))
+                .map(|&target| {
+                    self.validation_code(&hook.function, target)
+                        .map(|(address, ..)| address)
+                })
                 .collect();
             let refused = runs.iter().find_map(|run| match run {
                 Err(Refused::Code(cause)) => Some(cause),
@@ -104,17 +107,7 @@ impl CheckProduct {
                 hook: hook.function.clone(),
                 digests: runs
                     .into_iter()
-                    .map(|code| {
-                        Some(ContentHash::of_parts(
-                            ARTIFACT_DOMAIN,
-                            [
-                                REPORT_ABI.to_le_bytes().as_slice(),
-                                COST_SCHEDULE.to_le_bytes().as_slice(),
-                                ty.as_bytes(),
-                                code.ok()?.0.as_slice(),
-                            ],
-                        ))
-                    })
+                    .map(|code| Some(artifact_digest(&ty, code.ok()?)))
                     .collect(),
                 source_map: SourceMap::new(hook.sites.clone()),
             });
@@ -123,9 +116,24 @@ impl CheckProduct {
     }
 
     /// The code address of `hook`'s closure on `target`, once every function
-    /// it reaches is admitted.
-    fn validation_code(&self, hook: &DefPath, target: Target) -> Result<ContentHash, Refused> {
-        let root = Identity::plain(hook.clone());
+    /// it reaches is admitted, with its joined module and entry.
+    fn validation_code(
+        &self,
+        hook: &DefPath,
+        target: Target,
+    ) -> Result<(ContentHash, Module, FuncId), Refused> {
+        let (address, module, entry) = self.joined(hook, target)?;
+        admit(&module, entry).map_err(Refused::Code)?;
+        Ok((address.ok_or(Refused::Elsewhere)?, module, entry))
+    }
+
+    /// The closed module of `function` on `target`, and its code address.
+    fn joined(
+        &self,
+        function: &DefPath,
+        target: Target,
+    ) -> Result<(Option<ContentHash>, Module, FuncId), Refused> {
+        let root = Identity::plain(function.clone());
         let mut set = InstanceSet::for_reach(false).for_target(Some(target));
         let reached = self
             .instances_into(
@@ -144,9 +152,126 @@ impl CheckProduct {
         let modules = units.modules().map_err(|_| Refused::Elsewhere)?;
         let (module, entry) =
             hirsel_core_materialize::join(&modules, &root).map_err(|_| Refused::Elsewhere)?;
-        admit(&module, entry).map_err(Refused::Code)?;
-        address.ok_or(Refused::Elsewhere)
+        Ok((address, module, entry))
     }
+
+    /// The closure hash and row of `core.String` in `module`, if it reaches it.
+    fn string_row(module: &Module) -> Option<(ContentHash, usize)> {
+        module
+            .types
+            .iter()
+            .position(|row| row.name == "core@1/core/String")
+            .map(|i| (module.closure(hirsel_core_ir::TypeId(i as u32)).hash, i))
+    }
+
+    /// The rule image a witness's [`RULES`] constant names on `target`: each
+    /// hook's closed module with its constants bound, in plan order. Its
+    /// address follows the hooks' artifact identities.
+    pub(crate) fn rule_image(&self, path: &DefPath, target: Target) -> Rules {
+        let entries = path.0.name.strip_prefix(RULES).expect("a rules constant");
+        let mut digests = Vec::new();
+        let mut rules = Vec::new();
+        let mut string = None;
+        for entry in entries.split(',') {
+            let mut parts = entry.splitn(3, ':');
+            let (modules, ty, hook) = (
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+            );
+            let at = |name: &str| {
+                DefPath(hirsel_core_ids::ItemPath {
+                    package: path.0.package.clone(),
+                    modules: modules
+                        .split('.')
+                        .filter(|m| !m.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                    name: name.to_owned(),
+                })
+            };
+            let (ty, hook) = (at(ty), at(hook));
+            let (address, mut module, entry) = match self.validation_code(&hook, target) {
+                Ok(code) => code,
+                Err(Refused::Code(cause)) => {
+                    return Rules::refused(format!("validation hook {hook} is refused: {cause}"), false);
+                }
+                Err(Refused::Elsewhere) => {
+                    return Rules::refused(format!("validation hook {hook} is not built"), true);
+                }
+            };
+            let bound = module.bind_constants(|p| {
+                self.computed(p, target)
+                    .value
+                    .ok()
+                    .map(|v| v.value.clone())
+            });
+            if let Err(constant) = bound {
+                return Rules::refused(format!("{hook} reads {constant}, which has no value"), true);
+            }
+            digests.push(artifact_digest(&ty.to_string(), address));
+            if string.is_none() {
+                string = Self::string_row(&module);
+            }
+            rules.push((entry, hirsel_core_ir::text::print(&module)));
+        }
+        let image = hirsel_core_eval::validate::encode_rules(&rules);
+        let address = ContentHash::of_parts(RULES_DOMAIN, digests.iter().map(|d| d.0.as_slice()));
+        // A hook that never touches a String reaches no String row; the image's
+        // own type is then read from `core.string.from`, whose result is one.
+        if string.is_none() {
+            string = match self.joined(&DefPath::core("string.from"), target) {
+                Ok((_, module, _)) => Self::string_row(&module),
+                Err(_) => return Rules::refused("core.string.from is not built".into(), true),
+            };
+        }
+        let (closure, row) = string.expect("core.string.from returns a String");
+        let ty = hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row as u32));
+        let value = hirsel_core_ir::StaticValue::Bytes(image);
+        let hash = hirsel_core_ir::static_data::value_hash(closure, &ty, &value, &[], &[]);
+        Rules {
+            address: Some(address),
+            value: Ok((value, hash)),
+            refused_elsewhere: false,
+        }
+    }
+}
+
+/// The prefix of the computed constant naming a witness's rule image. The
+/// rest lists its hooks in plan order, comma-separated, each as
+/// `modules:Type:hook`, the modules dot-separated, in the witness's package.
+pub const RULES: &str = "#rules:";
+const RULES_DOMAIN: &str = "hirsel validation rules";
+
+/// A rule image on one target, or why it is refused.
+pub(crate) struct Rules {
+    pub address: Option<ContentHash>,
+    pub value: Result<(hirsel_core_ir::StaticValue, ContentHash), String>,
+    pub refused_elsewhere: bool,
+}
+
+impl Rules {
+    fn refused(cause: String, refused_elsewhere: bool) -> Self {
+        Self {
+            address: None,
+            value: Err(cause),
+            refused_elsewhere,
+        }
+    }
+}
+
+/// A hook's artifact identity: its code address with the report ABI, the cost
+/// schedule and the validated type.
+fn artifact_digest(ty: &str, code: ContentHash) -> ContentHash {
+    ContentHash::of_parts(
+        ARTIFACT_DOMAIN,
+        [
+            REPORT_ABI.to_le_bytes().as_slice(),
+            COST_SCHEDULE.to_le_bytes().as_slice(),
+            ty.as_bytes(),
+            code.0.as_slice(),
+        ],
+    )
 }
 
 enum Refused {

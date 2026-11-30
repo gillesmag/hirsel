@@ -42,7 +42,7 @@ fn stopped_code(events: List[quic.Event], id: quic.StreamId) -> u64 {
 fn early_stream_settings_deadline() -> Result[(), ()] {
     let l = limits(1024, 4, false)
     let input_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 64, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let invalid = result.unwrap(webtransport.read_settings(
         b"webtransport.Settings(early_expiry: Some(0))", input_limits))
     if let Error(EarlyExpiry) = test_endpoint(clone(l), invalid) {} else {

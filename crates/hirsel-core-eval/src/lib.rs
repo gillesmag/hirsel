@@ -59,6 +59,7 @@ use crc::{crc_combine, crc_zero_byte};
 use sha256::sha256_blocks;
 mod serving;
 mod sha512;
+pub mod validate;
 mod signature;
 mod simd;
 mod step_accounts;
@@ -73,6 +74,7 @@ pub use map::run_map_hash;
 pub use map::run_map_observed;
 
 mod net;
+pub use net::{Network, run_network_into};
 #[cfg(test)]
 mod net_tests;
 #[cfg(test)]
@@ -890,6 +892,11 @@ trait Host<'m>: Sized {
     fn admit_operation(&self, _: PureOperation) -> X<()> {
         Ok(())
     }
+    /// The steps a work charge takes: MEM-30's quantized row, or one per unit
+    /// under a validation hook's price schedule (docs/spec/hcfg.md).
+    fn work_steps(&self, work: hirsel_core_ids::work_steps::Work, units: &[u64]) -> u64 {
+        work.steps_sum(units)
+    }
     fn prepare_finalizer(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> X<()> {
         Ok(())
     }
@@ -1193,34 +1200,6 @@ pub fn run_launch(
         WorldInput {
             argv,
             launch: Some(launch),
-            ..WorldInput::default()
-        },
-    )
-    .0
-}
-/// Harness-owned socket descriptors and explicit rules. Never constructed by source code.
-#[derive(Default)]
-pub struct Network {
-    pub grants: BTreeMap<u64, Vec<hirsel_core_net::GrantRule>>,
-    pub sockets: hirsel_core_net::Sockets,
-}
-/// Run with the network harness's configured authority and owned descriptors.
-pub fn run_network_into(
-    m: &Module,
-    f: FuncId,
-    args: &[u64],
-    limit: u64,
-    network: Network,
-    remaining: &mut Network,
-) -> Report {
-    run_world(
-        m,
-        f,
-        args,
-        limit,
-        WorldInput {
-            network: Some(network),
-            network_out: Some(remaining),
             ..WorldInput::default()
         },
     )

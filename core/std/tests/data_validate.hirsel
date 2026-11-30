@@ -1,0 +1,343 @@
+// HCFG-VALIDATE-1 executor laws. Every oracle is the price schedule or the
+// admission order in docs/spec/hcfg.md, applied by hand to the document.
+fn limits() -> data.Limits {
+    data.Limits(input_bytes: 1048576, depth: 64, nodes: 131072, collection: 65536,
+        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 8, validation_steps: 4194304, validation_bytes: 65536)
+}
+
+// The decode's result: OK, INVALID, FAULT, or the stopping limit.
+const OK: u64 = 0
+const INVALID: u64 = 1
+const FAULT: u64 = 2
+const STEPS: u64 = 3
+const BYTES: u64 = 4
+const ACTIVATIONS: u64 = 5
+const OTHER: u64 = 6
+
+fn verdict[T](w: data.Witness[T], source: Bytes, step_cap: u64, byte_cap: u64) -> u64 {
+    let mut l = limits()
+    l.validation_steps = step_cap
+    l.validation_bytes = byte_cap
+    match data.decode(w, source, l) {
+        Ok(_) => OK,
+        Error(e) => match e.outcome {
+            Invalid => INVALID,
+            ValidatorFault(_) => FAULT,
+            Limit(kind) => if kind == "validation_steps" {
+                STEPS
+            } else if kind == "validation_bytes" {
+                BYTES
+            } else if kind == "activations" {
+                ACTIVATIONS
+            } else {
+                OTHER
+            },
+        },
+    }
+}
+
+// The fewest validation steps that admit the document, after checking that one
+// fewer stops with `Limit(validation_steps)`. Zero marks a broken boundary.
+fn need_steps[T](w: data.Witness[T], source: Bytes) -> u64 {
+    let mut lo: u64 = 0
+    let mut hi: u64 = 1048576
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if verdict(w, source, mid, 65536) == OK {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+    if verdict(w, source, hi - 1, 65536) == STEPS { hi } else { 0 }
+}
+
+// The same boundary for `validation_bytes`.
+fn need_bytes[T](w: data.Witness[T], source: Bytes) -> u64 {
+    let mut lo: u64 = 0
+    let mut hi: u64 = 1048576
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if verdict(w, source, 4194304, mid) == OK {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+    if verdict(w, source, 4194304, hi - 1) == BYTES { hi } else { 0 }
+}
+
+@validate(check_port)
+type Port { n: u64 }
+
+fn check_port(p: Port, mut c: data.Check[Port]) -> () {
+    if p.n > 100 {
+        data.issue(mut c, "port.range", "Use at most 100", data.path(p, "n"), None)
+    }
+}
+
+// Bug: a decoder that publishes the value before its hook runs, or ignores the
+// hook's issue, hands the caller a value the schema rejects.
+// expect: run no_invalid_escape() = true
+fn no_invalid_escape() -> bool {
+    let w: data.Witness[Port] = data.witness("app")
+    let Ok(p) = data.decode(w, b"app.Port(n: 7)", limits()) else {
+        return false
+    }
+    let Error(e) = data.decode(w, b"app.Port(n: 101)", limits()) else {
+        return false
+    }
+    match e.outcome {
+        Invalid => p.n == 7 && list.len(e.issues) == 1 && e.issues[0].code == "port.range" &&
+            e.issues[0].path[0] == "n" && e.issues[0].primary.span.start == 12 &&
+            e.issues[0].primary.span.end == 15 && !e.truncated,
+        _ => false,
+    }
+}
+
+@validate(check_bag)
+type Bag { xs: List[u64] }
+
+fn check_bag(b: Bag, mut c: data.Check[Bag]) -> () {}
+
+// Bug: an argument image priced by native word size or element count instead of
+// its canonical size. Each `u64` element adds eight canonical bytes, so it adds
+// eight transfer steps and eight bytes to a hook whose body is the same.
+// expect: run transfer_prices() = true
+fn transfer_prices() -> bool {
+    let w: data.Witness[Bag] = data.witness("app")
+    let one = b"app.Bag(xs: [1])"
+    let two = b"app.Bag(xs: [1, 2])"
+    let three = b"app.Bag(xs: [1, 2, 3])"
+    let s1 = need_steps(w, one)
+    let s2 = need_steps(w, two)
+    let s3 = need_steps(w, three)
+    let b1 = need_bytes(w, one)
+    let b2 = need_bytes(w, two)
+    let b3 = need_bytes(w, three)
+    s1 > 0 && b1 > 0 && s2 == s1 + 8 && s3 == s2 + 8 && b2 == b1 + 8 && b3 == b2 + 8 &&
+        verdict(w, one, 0, 4194304) == STEPS
+}
+
+@validate(check_pair)
+type Pair { a: String, b: String }
+
+fn check_pair(p: Pair, mut c: data.Check[Pair]) -> () {
+    if p.a == p.b {
+        data.issue(mut c, "pair.same", "Use two names", data.path(p, "b"), None)
+    }
+}
+
+// Bug: a string comparison priced by MEM-30's quantum instead of per byte. One
+// more shared prefix byte adds two transfer bytes and two compared bytes.
+// expect: run comparison_prices() = true
+fn comparison_prices() -> bool {
+    let w: data.Witness[Pair] = data.witness("app")
+    let s8 = need_steps(w, b"app.Pair(a: \"xxxxxxxxy\", b: \"xxxxxxxxz\")")
+    let s9 = need_steps(w, b"app.Pair(a: \"xxxxxxxxxy\", b: \"xxxxxxxxxz\")")
+    let s10 = need_steps(w, b"app.Pair(a: \"xxxxxxxxxxy\", b: \"xxxxxxxxxxz\")")
+    s8 > 0 && s9 == s8 + 4 && s10 == s9 + 4
+}
+
+@validate(check_spin)
+type Spin { n: u64 }
+
+fn check_spin(s: Spin, mut c: data.Check[Spin]) -> () {
+    let mut i: u64 = 0
+    while i != s.n {
+        i += 1
+    }
+}
+
+// Bug: an unmetered loop in a hook never ends, or ends differently per engine.
+// A loop costs the same steps per turn, so the step boundary is linear in turns.
+// expect: run looping_rule() = true
+fn looping_rule() -> bool {
+    let w: data.Witness[Spin] = data.witness("app")
+    let s1 = need_steps(w, b"app.Spin(n: 1)")
+    let s2 = need_steps(w, b"app.Spin(n: 2)")
+    let s3 = need_steps(w, b"app.Spin(n: 3)")
+    s1 > 0 && s2 > s1 && s3 - s2 == s2 - s1 &&
+        verdict(w, b"app.Spin(n: 1152921504606846976)", 65536, 4194304) == STEPS
+}
+
+@validate(check_grow)
+type Grow { n: u64 }
+
+fn check_grow(g: Grow, mut c: data.Check[Grow]) -> () {
+    let xs: List[u64] = list.with_capacity(g.n)
+    if list.capacity(xs) < g.n {
+        data.issue(mut c, "grow.short", "Short list", data.path(g, "n"), None)
+    }
+}
+
+// Bug: hook storage outside `validation_bytes`, or charged by host size. A
+// list of `n` u64s holds `8 × n` logical bytes, so one more element needs eight
+// more bytes and no more transfer.
+// expect: run allocating_rule() = true
+fn allocating_rule() -> bool {
+    let w: data.Witness[Grow] = data.witness("app")
+    let b4 = need_bytes(w, b"app.Grow(n: 4)")
+    let b5 = need_bytes(w, b"app.Grow(n: 5)")
+    let b6 = need_bytes(w, b"app.Grow(n: 6)")
+    b4 > 0 && b5 == b4 + 8 && b6 == b5 + 8 &&
+        verdict(w, b"app.Grow(n: 1048576)", 4194304, 4194304) == BYTES
+}
+
+fn depth(k: u64) -> u64 {
+    if k == 0 { 0 } else { 1 + depth(k - 1) }
+}
+
+@validate(check_deep)
+type Deep { n: u64 }
+
+fn check_deep(d: Deep, mut c: data.Check[Deep]) -> () {
+    if depth(d.n) != d.n {
+        data.issue(mut c, "deep.depth", "Depth differs", data.path(d, "n"), None)
+    }
+}
+
+// Bug: an activation stack bounded by the host stack, or a count that omits the
+// root. `depth(n)` holds n + 1 activations under the hook's own, so n = 62
+// fills the 64 allowed and n = 63 needs a 65th.
+// expect: run recursive_rule() = true
+fn recursive_rule() -> bool {
+    let w: data.Witness[Deep] = data.witness("app")
+    verdict(w, b"app.Deep(n: 62)", 4194304, 4194304) == OK &&
+        verdict(w, b"app.Deep(n: 63)", 4194304, 4194304) == ACTIVATIONS
+}
+
+@validate(check_leaf)
+type Leaf { n: u64 }
+
+fn check_leaf(l: Leaf, mut c: data.Check[Leaf]) -> () {
+    if l.n == 0 {
+        data.issue(mut c, "leaf.zero", "Use a positive count", data.path(l, "n"), None)
+    }
+}
+
+type Tree { leaves: List[Leaf] }
+
+// Bug: a hook run once per type instead of once per occurrence, or out of
+// document order. Each zero leaf is its own issue at its own value.
+// expect: run nested_occurrences() = true
+fn nested_occurrences() -> bool {
+    let w: data.Witness[Tree] = data.witness("app")
+    let Ok(t) = data.decode(w, b"app.Tree(leaves: [Leaf(n: 1), Leaf(n: 2)])", limits()) else {
+        return false
+    }
+    let Error(e) = data.decode(w, b"app.Tree(leaves: [Leaf(n: 1), Leaf(n: 0), Leaf(n: 2), Leaf(n: 0)])",
+        limits()) else {
+        return false
+    }
+    match e.outcome {
+        Invalid => t.leaves[0].n == 1 && t.leaves[1].n == 2 && list.len(e.issues) == 2 &&
+            e.issues[0].primary.span.start == 38 && e.issues[1].primary.span.start == 62 &&
+            e.issues[0].code == "leaf.zero" && e.issues[1].code == "leaf.zero",
+        _ => false,
+    }
+}
+
+@validate(check_many)
+type Many { n: u64 }
+
+fn check_many(m: Many, mut c: data.Check[Many]) -> () {
+    data.issue(mut c, "many.a", "First", data.path(m, "n"), None)
+    data.issue(mut c, "many.b", "Second", data.path(m, "n"), None)
+    data.issue(mut c, "many.c", "Third", data.path(m, "n"), None)
+}
+
+// Bug: issues past `diagnostics` kept, reordered or reported as untruncated.
+// expect: run issue_overflow() = true
+fn issue_overflow() -> bool {
+    let w: data.Witness[Many] = data.witness("app")
+    let mut l = limits()
+    l.diagnostics = 2
+    let Error(e) = data.decode(w, b"app.Many(n: 1)", l) else {
+        return false
+    }
+    match e.outcome {
+        Invalid => e.truncated && list.len(e.issues) == 2 && e.issues[0].code == "many.a" &&
+            e.issues[1].code == "many.b",
+        _ => false,
+    }
+}
+
+@validate(check_trap)
+type Trap { n: u64 }
+
+fn check_trap(t: Trap, mut c: data.Check[Trap]) -> () {
+    if 10 / t.n == 1 {
+        data.issue(mut c, "trap.ten", "Use another divisor", data.path(t, "n"), None)
+    }
+}
+
+// Bug: a hook's arithmetic fault ends the caller's task, or publishes the value.
+// expect: run trap_is_a_fault() = true
+fn trap_is_a_fault() -> bool {
+    let w: data.Witness[Trap] = data.witness("app")
+    let fault = match data.decode(w, b"app.Trap(n: 0)", limits()) {
+        Error(e) => match e.outcome {
+            ValidatorFault(site) => string.ends_with(site.source, "check_trap"),
+            _ => false
+        },
+        Ok(_) => false,
+    }
+    fault && verdict(w, b"app.Trap(n: 5)", 4194304, 4194304) == OK &&
+        verdict(w, b"app.Trap(n: 10)", 4194304, 4194304) == INVALID
+}
+
+fn fits[T](w: data.Witness[T], source: Bytes, room: u64) -> bool {
+    let attempt = isolate(fn() -> Result[bool, Capacity] {
+        bound bytes room {
+            match data.decode(w, source, limits()) {
+                Ok(_) => true,
+                _ => false
+            }
+        }
+    })
+    match attempt {
+        Ok(Ok(Ok(answer))) => answer,
+        _ => false
+    }
+}
+
+fn least_room[T](w: data.Witness[T], source: Bytes) -> u64 {
+    let mut lo: u64 = 0
+    let mut hi: u64 = 1048576
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if fits(w, source, mid) {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+    hi
+}
+
+// Bug: a validator stop that keeps its reservations or steps, so the same caller
+// cannot validate again with its full allowance. After every kind of refusal,
+// the passing document needs exactly the room and steps it needed before.
+// expect: run refusals_refund() = true
+fn refusals_refund() -> bool {
+    let deep: data.Witness[Deep] = data.witness("app")
+    let trap: data.Witness[Trap] = data.witness("app")
+    let many: data.Witness[Many] = data.witness("app")
+    let spin: data.Witness[Spin] = data.witness("app")
+    let pass = b"app.Deep(n: 3)"
+    result.unwrap(bound bytes 4194304 {
+        let _ = isolate(fn() -> bool {
+            fail("prime cause cell")
+        })
+        let room = least_room(deep, pass)
+        let steps = need_steps(deep, pass)
+        let refused = verdict(deep, b"app.Deep(n: 63)", 4194304, 65536) == ACTIVATIONS &&
+            verdict(deep, pass, steps - 1, 65536) == STEPS &&
+            verdict(deep, pass, 4194304, 64) == BYTES &&
+            verdict(trap, b"app.Trap(n: 0)", 4194304, 65536) == FAULT &&
+            verdict(many, b"app.Many(n: 1)", 4194304, 65536) == INVALID &&
+            verdict(spin, b"app.Spin(n: 1152921504606846976)", 4096, 65536) == STEPS
+        refused && fits(deep, pass, room) && !fits(deep, pass, room - 1) && need_steps(deep, pass) == steps
+    })
+}

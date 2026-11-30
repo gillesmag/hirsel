@@ -3,7 +3,7 @@
 @test
 fn funded_signal_pool() -> Result[(), ()] {
     let envelope = std.data.Limits(input_bytes: 512, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let f = result.unwrap(read_funding(
         b"signal.FundingSettings(roster_bytes: Some(0), builds_bytes: Some(32032), hello_bytes: Some(0), finished_bytes: Some(64000), inflight: Some(3))",
         envelope))
@@ -72,7 +72,7 @@ fn funding_refused(f: Funding, name: String) {
 @test
 fn funded_room_client() -> Result[(), ()] {
     let envelope = std.data.Limits(input_bytes: 256, depth: 6, nodes: 24, collection: 8,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let f = result.unwrap(read_funding(
         b"signal.FundingSettings(room_client_bytes: Some(4096), room_out: Some(2))", envelope))
     let message: Option[u8] = None

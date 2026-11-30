@@ -53,6 +53,8 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     decoded: u64,
     comparison: u64,
     diagnostics: u64,
+    validation_steps: u64,
+    validation_bytes: u64,
     output: *mut u8,
     site: u64,
 ) -> u8 {
@@ -64,9 +66,12 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
         decoded,
         comparison,
         diagnostics,
+        validation_steps,
+        validation_bytes,
     ]);
-    // SAFETY: both headers and their buffers remain borrowed across any slice boundary.
-    let (witness, bytes) = unsafe { (borrowed(witness), borrowed(bytes)) };
+    // SAFETY: both headers and their buffers remain borrowed across any slice
+    // boundary. The witness's rule image is the string after its plan.
+    let (rules, witness, bytes) = unsafe { (borrowed(witness.add(1)), borrowed(witness), borrowed(bytes)) };
     let work = hirsel_data::guest::steps(witness.len(), bytes.len(), limits);
     // SAFETY: debit on the task fiber, before any host-stack frame or live scratch.
     if !unsafe { steps::take_many(cx, work, site) } {
@@ -81,8 +86,10 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     }));
     let payer = unsafe { context.current.payer() };
     let key = context.map_strong_key;
+    let mut spent = 0;
     // SAFETY: preparation borrows the inputs synchronously. It admits scratch
     // without scheduling. The only data returned on the stack is a status.
+    // Hooks run on this host stack in the evaluator's priced workspace.
     let result = unsafe {
         hirsel_rt_kernel::tasks::on_host_stack(
             false,
@@ -101,12 +108,27 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
                 };
                 pay(hirsel_data::guest::witness_charge(witness.len()))?;
                 let (schema, plan) = Plan::from_compiler(witness)?;
-                let image = Image::prepare(&schema, &plan, bytes, limits, key, &mut pay)?;
-                journal(context).as_mut().unwrap().image = image;
+                let mut executor = (!plan.hooks.is_empty())
+                    .then(|| hirsel_core_eval::validate::Executor::new(rules, &limits));
+                let mut none = hirsel_data::validate::NoRules;
+                let run: &mut dyn hirsel_data::validate::Rules = match &mut executor {
+                    Some(executor) => executor,
+                    None => &mut none,
+                };
+                let image = Image::prepare(&schema, &plan, bytes, limits, key, &mut pay, run);
+                spent = executor.map_or(0, |executor| executor.spent);
+                journal(context).as_mut().unwrap().image = image?;
                 Ok::<_, ReadFault>(())
             },
         )
     };
+    // The hooks' steps are the enclosing task's: its own refusal wins.
+    // SAFETY: back on the task fiber, with the image journalled.
+    if spent != 0 && !unsafe { steps::take_many(cx, spent, site) } {
+        discard(unsafe { &mut *cx });
+        return 1;
+    }
+    let context = unsafe { &mut *cx };
     if let Err(error) = result {
         discard(context);
         return refusal(context, error.kind, site);

@@ -800,7 +800,7 @@ fn client_channel_budget(take c: turn.ClientConfig) -> bool {
 @test
 fn client_settings_before_transaction(tasks: Tasks) -> Result[(), turn.TurnError] waits {
     let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     for input in[b"turn.ClientSettings(transport: Some(UnknownTransport))",
         b"turn.ClientSettings(family: Some(UnknownFamily))"] {
         if let Error(std.data.Report(outcome: Invalid, ..)) = turn.read_client_settings(input,

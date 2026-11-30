@@ -18,8 +18,8 @@ pub struct Origin {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
-    pub code: &'static str,
-    pub message: &'static str,
+    pub code: String,
+    pub message: String,
     pub path: Vec<String>,
     pub primary: Origin,
     pub related: Option<Origin>,
@@ -96,8 +96,8 @@ impl From<ReadFault> for Report {
         };
         let issues = match fault.kind {
             ErrorKind::Invalid(message) => vec![Issue {
-                code: "data.invalid",
-                message,
+                code: "data.invalid".into(),
+                message: message.into(),
                 path: Vec::new(),
                 primary: Origin {
                     role: Role::Value,

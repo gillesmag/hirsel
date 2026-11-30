@@ -22,6 +22,15 @@ impl Program<'_> {
     /// Describe an authored concrete record in a checked program. The document
     /// uses the caller's module alias. Other modules retain their full identities.
     pub fn data_descriptor(&self, root: &DefPath, alias: &str) -> Result<Descriptor, ReadFault> {
+        self.data_schema(root, alias).map(|(descriptor, _)| descriptor)
+    }
+
+    /// [`Self::data_descriptor`], with the declaration of each descriptor type.
+    pub fn data_schema(
+        &self,
+        root: &DefPath,
+        alias: &str,
+    ) -> Result<(Descriptor, Vec<DeclId>), ReadFault> {
         let Some(Def::Type(root_id)) = self.def(root) else {
             return Err(ReadFault::resource(ErrorKind::Invalid(
                 "data root declaration is unavailable",

@@ -104,6 +104,19 @@ impl CheckProduct {
     }
 
     fn evaluate(&self, path: &DefPath, target: Target) -> Evaluation {
+        if path.0.name.starts_with(crate::validation::RULES) {
+            // HCFG-VALIDATE-1: a witness's rule image, built from its hooks.
+            let rules = self.rule_image(path, target);
+            return Evaluation {
+                address: rules.address,
+                value: rules
+                    .value
+                    .map(|(value, hash)| Arc::new(Value { value, hash, steps: 0 }))
+                    .map_err(Into::into),
+                refused_elsewhere: rules.refused_elsewhere,
+                target_independent: false,
+            };
+        }
         let root = Identity::plain(path.clone());
         let mut set = InstanceSet::for_reach(false).for_target(Some(target));
         let reached = match self.instances_into(

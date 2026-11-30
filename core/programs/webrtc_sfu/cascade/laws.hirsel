@@ -618,7 +618,7 @@ fn listed_node_hello_bound_to_pin(tasks: Tasks) -> Result[(), ()] waits {
 fn cascade_path_floor(tasks: Tasks) -> Result[(), ()] waits {
     let (_, clock) = std.sim.world.new(918, 0, 0)
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let lower = result.unwrap(cascade.read_link(b"cascade.LinkSettings(mtu: Some(19))", decode))
     let upper = result.unwrap(cascade.read_link(b"cascade.LinkSettings(mtu: Some(1441))", decode))
     let node = cascade.node_id(b"unusable")
@@ -642,7 +642,7 @@ fn cascade_path_floor(tasks: Tasks) -> Result[(), ()] waits {
 fn funded_link_hub() -> Result[(), ()] {
     let (_, clock) = std.sim.world.new(919, 0, 0)
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let node = cascade.node_id(b"funded")
     let limits = result.unwrap(cascade.read_link(
         b"cascade.LinkSettings(drain_events: Some(3), send_batch: Some(2))", decode))

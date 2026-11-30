@@ -505,7 +505,7 @@ fn audio_forward_without_level() -> Result[(), router.RouterError] {
 
 fn profiled(seed: u64, input: Bytes) -> (router.Router, Client, router.PublicationId) {
     let timing = match signal.read_timing(input, std.data.Limits(input_bytes: 1024, depth: 8,
-        nodes: 32, collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)) {
+        nodes: 32, collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1, validation_steps: 0, validation_bytes: 0)) {
         Ok(t) => t,
         Error(_) => fail("a speaker profile inside its bounds was refused"),
     }

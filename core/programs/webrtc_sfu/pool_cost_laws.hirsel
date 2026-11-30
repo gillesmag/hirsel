@@ -452,7 +452,7 @@ fn topology_room(participants: u16, sections: u8, tracks: u16) -> Result[router.
 
 fn refused_session(text: Bytes, name: String) {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     match peer.read_session(text, decode) {
         Error(Range(key)) if key == name => {},
         _ => fail("a peer session bound was accepted or refused under another name"),
@@ -486,7 +486,7 @@ fn peer_session_profile() -> Result[(), ()] {
     refused_session(b"peer.SessionSettings(max_bps: Some(29999))", "place.sfu.min_bps")
     refused_session(b"peer.SessionSettings(max_bps: Some(352547473664))", "place.sfu.max_bps")
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let most = result.unwrap(peer.read_session(
         b"peer.SessionSettings(nack_pairs: Some(288), rewrite_ranges: Some(65))", decode))
     if most.nack_pairs != 288 || most.rewrite_ranges != 65 || most.rewrite_frames != 64 ||
@@ -539,7 +539,7 @@ fn peer_session_profile() -> Result[(), ()] {
 
 fn refused_repair(text: Bytes, name: String) {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     match peer.read_repair(text, decode) {
         Error(Range(key)) if key == name => {},
         _ => fail("a repair bound was accepted or refused under another name"),
@@ -561,7 +561,7 @@ fn peer_repair_profile() -> Result[(), ()] {
     refused_repair(b"peer.RepairSettings(repair_feedback_ns: Some(1000000001))",
         "place.sfu.repair_feedback_ns")
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let least = result.unwrap(peer.read_repair(
         b"peer.RepairSettings(repair_history_ns: Some(3906250), repair_feedback_ns: Some(1000000))",
         decode))

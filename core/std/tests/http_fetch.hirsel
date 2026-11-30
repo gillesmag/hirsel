@@ -571,7 +571,7 @@ fn wait_for_lease(take w: Waiter) -> bool waits {
 // expect: run fetch_pool_waiters(network) = true
 fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let budget = data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0, validation_bytes: 0)
     for text in[b"redirects: Some(Follow(256))", b"redirects: Some(Skip)",
         b"waiters_max: Some(65536)", b"conns_max: Some(65536)", b"idle_ns: Some(-1)",
         b"decode: Some(1)", b"body_max: Some(-1)"] {

@@ -109,7 +109,7 @@ fn application_ack_settings(tasks: Tasks) -> Result[(), ()] waits {
         fail("the ACK history cannot be funded under 512 bytes")
     }
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     let settings = result.unwrap(quic.read_ack_settings(
         b"quic.AckSettings(ack_every: Some(2), max_ack_delay: Some(7), ack_ranges: Some(16))",
         limits))
@@ -802,7 +802,7 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
         fail("524288 route entries cannot fit in 256 KiB")
     }
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     if let Ok(_) = quic.read_flow_settings(
         b"quic.FlowSettings(max_gaps: Some(65536), congestion_controller: None)", limits) {
         fail("gap count exceeded its u16 representation")

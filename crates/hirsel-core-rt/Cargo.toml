@@ -33,6 +33,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-rt-crash-model = { path = "../hirsel-rt-crash-model", optional = true }
 hirsel-data = { path = "../hirsel-data" }
+hirsel-core-eval = { path = "../hirsel-core-eval" }
 foldhash = { version = "0.2.0", default-features = false }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }

@@ -1,6 +1,6 @@
 //! Internal compiler-to-runtime representation. Counts precede lists so an
 //! engine can reserve each allocation fallibly. The carrier is static UTF-8.
-use super::{Construction, Field, Node, Plan};
+use super::{Construction, Field, Hook, Node, Plan};
 use crate::{
     self as data, Body, Case, Descriptor, Fields, Nominal, Scalar, Shape,
     decoded::{host_memory, storage},
@@ -192,24 +192,12 @@ impl Wire for Value {
         }
     }
 }
-// A witness carries no hooked nominal: the compiler builds none until a
-// validation executor exists (HCFG-VALIDATE-1), so the wire has no hook word.
-impl Wire for Nominal {
-    fn read(r: &mut Reader<'_>) -> Result<Self> {
-        Ok(Self {
-            module: Wire::read(r)?,
-            name: Wire::read(r)?,
-            body: Wire::read(r)?,
-            validate: None,
-        })
-    }
-    fn write(&self, w: &mut Writer) {
-        assert!(self.validate.is_none(), "a hooked nominal has no witness");
-        self.module.write(w);
-        self.name.write(w);
-        self.body.write(w);
-    }
-}
+record!(Nominal {
+    module,
+    name,
+    body,
+    validate
+});
 record!(Case { name, fields });
 record!(data::Field {
     name,
@@ -219,7 +207,16 @@ record!(data::Field {
 variants!(Body {0=>Record(fields),1=>Sum(cases)});
 variants!(Fields {0=>Labelled(fields),1=>Positional(shapes)});
 variants!(Shape {0=>Scalar(scalar),1=>Unit,2=>List(item),3=>Map(item),4=>Option(item),5=>Tuple(fields),6=>Named(index)});
-record!(Plan { nodes, result });
+record!(Plan {
+    nodes,
+    result,
+    hooks
+});
+record!(Hook {
+    nominal,
+    value,
+    check
+});
 record!(Node {
     size,
     logical,

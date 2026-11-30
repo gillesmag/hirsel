@@ -1,6 +1,8 @@
 /// Compiler-produced descriptor and construction plan for a concrete record.
 pub opaque type Witness[T] {
     plan: String,
+    /// HCFG-VALIDATE-1: the code of T's validation hooks, empty without one.
+    rules: String,
 }
 
 pub type Limits {
@@ -11,6 +13,10 @@ pub type Limits {
     decoded_bytes: u64,
     comparison_bytes: u64,
     diagnostics: u64,
+    /// HCFG-VALIDATE-1: the steps all hooks on one document share.
+    validation_steps: u64,
+    /// HCFG-VALIDATE-1: the live bytes of one hook invocation.
+    validation_bytes: u64,
 }
 
 pub type Span {

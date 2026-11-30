@@ -134,12 +134,12 @@ impl Function<'_, '_, '_> {
                 1
             }
             RtOp::DataDecode { .. } => {
-                let mut operands = [self.context; 12];
-                operands[1..11].copy_from_slice(&args[..10]);
-                operands[11] = site;
+                let mut operands = [self.context; 14];
+                operands[1..13].copy_from_slice(&args[..12]);
+                operands[13] = site;
                 let status = self.c_call(
                     hirsel_core_data_decode,
-                    &[P, P, P, U, U, U, U, U, U, U, P, U],
+                    &[P, P, P, U, U, U, U, U, U, U, U, U, P, U],
                     &[K],
                     &operands,
                 )?[0];

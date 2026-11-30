@@ -358,7 +358,7 @@ fn relay_table_budget(take case: BudgetCase) -> bool {
 @test
 fn relay_settings_before_admission(tasks: Tasks) -> Result[(), turn.TurnError] waits {
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
     for input in[b"turn.RelaySettings(challenge_per_s: Some(65536))",
         b"turn.RelaySettings(derive_per_source_s: Some(65536))"] {
         if let Error(std.data.Report(outcome: Invalid, ..)) = turn.read_relay_settings(input,

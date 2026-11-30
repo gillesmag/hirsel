@@ -1348,6 +1348,7 @@ dependencies = [
  "bumpalo",
  "foldhash",
  "hirsel-compiler",
+ "hirsel-core-eval",
  "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-net",

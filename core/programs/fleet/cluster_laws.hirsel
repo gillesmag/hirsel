@@ -229,7 +229,7 @@ fn queue_create_burst(mut hub: host_links.HostLinks) {
 fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Identity,
     members: fleet_kernel.roster.Roster) -> host_links.TransportSettings {
     let budget = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0, validation_bytes: 0)
     for field in[b"max_idle_ms: Some(-1)", b"max_gaps: Some(65536)",
         b"congestion_controller: Some(Unknown)", b"connections: Some(4294967296)"] {
         let mut doc: Bytes = clone(b"host_fleet.TransportSettings(")
