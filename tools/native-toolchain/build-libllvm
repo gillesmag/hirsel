@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the compiler's engine libLLVM (`engine_llvm` in llvm-23.lock): PGO + ThinLTO + BOLT.
 #
-#   build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|guard|plain
+#   build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|reference|guard|plain
 #
 # ARTIFACTS is a core/tools/measurement_artifacts.py identity (compiler and runtime
 # archive). For IR train and guard, set HIRSEL_LLVM_PROFILE_SOURCE to the checkout
@@ -15,6 +15,7 @@
 #   opt    the profile-guided ThinLTO libLLVM.so.23.1 with relocations in DIR/opt/lib
 #   bolt-tools  build and package llvm-bolt and merge-fdata from the same source pin
 #   bolt   instrument that library, train on release builds, and write DIR/libLLVM.so.23.1
+#   reference  extract the host's retained guard comparator and its loader dependencies
 #   guard  the locked apt.llvm.org deb against DIR/libLLVM.so.23.1 on the training
 #          and held-out programs. Fails unless every .text is byte-identical and the warm build
 #          cost geomean is below the stock library's and no worse than the lock's previous
@@ -43,7 +44,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/llvm-23.lock"
 fail() { echo "build-libllvm: $*" >&2; exit 1; }
-(( $# == 3 )) || { echo "usage: build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|guard|plain" >&2; exit 2; }
+(( $# == 3 )) || { echo "usage: build-libllvm DIR ARTIFACTS bootstrap|package|instr|train|opt|bolt-tools|bolt|reference|guard|plain" >&2; exit 2; }
 lock_value() {
   awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' "$lock" \
     || fail "llvm-23.lock has no '$1' record"
@@ -54,8 +55,18 @@ dir="$(cd "$1" && pwd)"
 artifacts="$(realpath "$2")"
 jobs=${JOBS:-4}
 version="$(lock_value llvm_version)"
-library_path="$(python3 "$here/../toolchain-dist/product.py" llvm-path x86_64-unknown-linux-gnu)"
-soname="${library_path##*/}"
+arch=$(uname -m)
+case $arch in
+  x86_64) record_suffix="" ;;
+  aarch64) record_suffix=_aarch64 ;;
+  *) fail "unsupported Linux architecture $arch" ;;
+esac
+case $3 in
+  train|bolt|guard)
+    library_path=$(python3 "$here/../toolchain-dist/product.py" llvm-path "$arch-unknown-linux-gnu")
+    soname=${library_path##*/}
+    ;;
+esac
 cc="$(command -v "${CC:-clang}")"
 cxx="$(command -v "${CXX:-clang++}")"
 tool_bin="$(dirname "$cc")"
@@ -111,7 +122,7 @@ bootstrap_tools=(clang llvm-ar llvm-config llvm-nm llvm-objcopy llvm-objdump llv
 bootstrap() {
   source_tree
   local build="$dir/bootstrap"
-  configure "$build" -DLLVM_ENABLE_PROJECTS=clang -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-unknown-linux-gnu \
+  configure "$build" -DLLVM_ENABLE_PROJECTS=clang -DLLVM_DEFAULT_TARGET_TRIPLE="$arch-unknown-linux-gnu" \
     -DCMAKE_SKIP_RPATH=OFF "-DCMAKE_INSTALL_RPATH=\$ORIGIN/../lib"
   capped ninja -C "$build" -j "$jobs" LLVM clang-resource-headers "${bootstrap_tools[@]}" > "$build.ninja.log"
   package
@@ -135,7 +146,7 @@ package() {
   done
   cp -r "$here/../toolchain-dist/licenses/"almalinux-* "$stage/share/licenses/"
   tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cJf "$dir/llvm-bootstrap.tar.xz" -C "$stage" .
-  echo "bootstrap_llvm $(sha256sum "$dir/llvm-bootstrap.tar.xz" | cut -d ' ' -f 1) $(stat -c %s "$dir/llvm-bootstrap.tar.xz") llvm-$version-bootstrap-manylinux_2_28-x86_64.tar.xz"
+  echo "bootstrap_llvm$record_suffix $(sha256sum "$dir/llvm-bootstrap.tar.xz" | cut -d ' ' -f 1) $(stat -c %s "$dir/llvm-bootstrap.tar.xz") llvm-$version-bootstrap-manylinux_2_28-$arch.tar.xz"
 }
 
 instr() {
@@ -225,22 +236,35 @@ bolt() (
   mv "$library" "$dir/$soname"
 )
 
+reference() (
+  local destination="$dir/reference"
+  local keys=("engine_llvm_guard_deb$record_suffix")
+  if [[ "$arch" == aarch64 ]]; then
+    keys+=(engine_llvm_guard_xml_aarch64 engine_llvm_guard_z3_aarch64)
+  fi
+  local key digest size asset
+  local scratch
+  scratch=$(mktemp -d "$dir/.guard-reference.XXXXXXXX")
+  trap 'rm -rf "$scratch"' EXIT
+  for key in "${keys[@]}"; do
+    read -r digest size asset <<< "$(lock_value "$key")"
+    curl -fsSL "$(lock_value asset_pool)/$asset" -o "$scratch/$asset"
+    [[ "$(stat -c %s "$scratch/$asset")" == "$size" ]] || fail "$asset has the wrong size"
+    printf '%s  %s\n' "$digest" "$scratch/$asset" | sha256sum -c --status || fail "$asset has the wrong SHA-256"
+    dpkg-deb -x "$scratch/$asset" "$scratch/root"
+  done
+  rm -rf "$destination"
+  mv "$scratch/root" "$destination"
+)
+
 guard() (
   [[ -f "$dir/$soname" ]] || fail "no engine library: run the bolt stage"
-  local benchmark reference sha256 size asset package
+  local benchmark
   benchmark=$(benchmark_script)
-  reference=$(mktemp -d "$dir/.guard-deb.XXXXXXXX")
-  trap 'rm -rf "$reference"' EXIT
-  read -r sha256 size asset <<< "$(lock_value engine_llvm_guard_deb)"
-  package="$reference/$asset"
-  curl -fsSL "$(lock_value asset_pool)/$asset" -o "$package"
-  [[ "$(stat -c %s "$package")" == "$size" ]] || fail "the guard reference deb has the wrong size"
-  printf '%s  %s\n' "$sha256" "$package" | sha256sum -c --status \
-    || fail "the guard reference deb has the wrong SHA-256"
-  dpkg-deb -x "$package" "$reference/root"
+  reference
   ulimit -Sn "$(ulimit -Hn)"
   systemd-run --quiet --user --scope -p MemoryMax=2G -p MemorySwapMax=0 \
-    python3 "$benchmark" guard "$reference/root/usr/lib/x86_64-linux-gnu" "$dir" "$dir/guard" \
+    python3 "$benchmark" guard "$dir/reference/usr/lib/$arch-linux-gnu" "$dir" "$dir/guard" \
     --artifacts "$artifacts" --previous-warm "$(lock_value engine_llvm_guard)" \
     || fail "the engine library fails its guard (see $dir/guard/guard.json)"
   echo "engine_llvm $(sha256sum "$dir/$soname" | cut -d ' ' -f 1) $(stat -c %s "$dir/$soname") libLLVM-$version-engine-bolt-manylinux_2_28-x86_64.so"
@@ -253,6 +277,6 @@ plain() {
 }
 
 case $3 in
-  bootstrap | package | instr | train | opt | bolt-tools | bolt | guard | plain) "$3" ;;
+  bootstrap | package | instr | train | opt | bolt-tools | bolt | reference | guard | plain) "$3" ;;
   *) fail "unknown stage '$3'" ;;
 esac

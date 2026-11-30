@@ -3,6 +3,8 @@
 # Format: one record per line, fields separated by single spaces; `#` starts a comment.
 #   key <value>                       pinned scalar facts
 #   bootstrap_llvm <sha256> <size> <asset>  clang, tools and stock libLLVM
+#   bootstrap_llvm_aarch64 <sha256> <size> <asset>  ARM64 build of the bootstrap tools
+#   static_lld_aarch64 <sha256> <size> <asset>  ARM64 static PIE for ELF, Mach-O and Wasm links
 #   bolt_tools <sha256> <size> <asset>     llvm-bolt, merge-fdata and BOLT instrumentation runtime
 #   static_lld <sha256> <size> <asset>   the image's bin/ld.lld, built from source_url
 #                                        by build-static-lld (README.md)
@@ -18,6 +20,8 @@
 #   darwin_clang <sha256> <size> <url>  upstream macOS arm64 clang, its resources and ld64.lld
 #   engine_llvm_guard <ratio>            warm build cost geomean against the apt.llvm.org deb
 #   engine_llvm_guard_deb <sha256> <size> <asset>   the reference deb, retained in asset_pool
+#   engine_llvm_guard_deb_aarch64 <sha256> <size> <asset>  Debian Snapshot ARM64 reference
+#   engine_llvm_guard_xml_aarch64, engine_llvm_guard_z3_aarch64: the reference deb's Noble loader dependencies
 #   engine_llvm_guard_source <commit>    the compiler and workloads used to set the guard
 # This is the 23.1.5 snapshot at release_commit, not an upstream release tag.
 
@@ -33,12 +37,17 @@ source_url https://github.com/SamGalanakis/hirsel-lang/releases/download/toolcha
 source_sha256 51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5
 asset_pool https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5
 bootstrap_llvm 54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4 41391580 llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz
+bootstrap_llvm_aarch64 5f8619381bb7bb462c533cb80b6efdbc5c9a0245a1dbd7970a86e63d39f71ce5 38138256 llvm-23.1.5-bootstrap-manylinux_2_28-aarch64.tar.xz
 bolt_tools b108a9575324c8989c9ba5ca85796feeb8f26b59c08ac4b7f4f04a3817ab8311 12513160 llvm-bolt-23.1.5-manylinux_2_28-x86_64.tar.xz
 static_lld b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df 80753904 ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64
+static_lld_aarch64 4279f5e42ec9b812293c8dbc144540665247318000e0dd0da90f8a4770ff03cb 73169672 ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-aarch64-armgnu14
 wasm_lld e3e306e6ff83a6e79b2391f2e748d100121bfe3d5c6a6fa2d1559191f4efde60 81792568 wasm-ld-23.1.5-manylinux_2_28-x86_64
 engine_llvm 79f22f6dfa99adb6681e5850356e64d48f7f7d5c8e4a1f7c0d73ba7d3db87ad5 137286992 libLLVM-23.1.5-engine-bolt-manylinux_2_28-x86_64.so
 darwin_llvm 0b85435bf6a88dd1763a6fac6d5f04d5158c8e6d96558e78b6bdecb767160a6a 22061236 llvm-23.1.5-darwin-tools-macos26.0-arm64-objcopy.tar.xz
 darwin_clang aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff 1569733272 https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.xz
 engine_llvm_guard 0.6470
 engine_llvm_guard_deb 3ac14e55c6349f3d7bf7ebc5fc6f753404c9fc592339306c1ddaa5683ca228a5 33737044 libllvm23_23.1.5.++20261028083854+a738f2737189-1.exp1.20261028203912.92_amd64.deb
+engine_llvm_guard_deb_aarch64 494e6073d08575a78e17751d40b7316b9099791352e3f471110b80299171429e 27569732 libllvm23_23.1.5-1_arm64.deb
+engine_llvm_guard_xml_aarch64 2ea43ec29012ec2ee53848215caf06d582d37cdd2fb91c219e49a97dbd75d50a 600532 libxml2-16_2.14.6.dfsg-0.1_arm64.deb
+engine_llvm_guard_z3_aarch64 29a7b924a5a38c9ac4e2a64aa11586a9c54f26b579b18e4f75adf8f7c1106e45 7506868 libz3-4_4.13.3-1_arm64.deb
 engine_llvm_guard_source 8b13c2585ac114773d28d7dcef8b43e3a131c026

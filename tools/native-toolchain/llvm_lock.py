@@ -6,8 +6,9 @@ import sys
 
 def parse_lock(text: str) -> dict[str, list[str]]:
     assets = {
-        "bootstrap_llvm", "bolt_tools", "static_lld", "wasm_lld", "engine_llvm",
-        "darwin_llvm", "darwin_clang", "engine_llvm_guard_deb",
+        "bootstrap_llvm", "bootstrap_llvm_aarch64", "static_lld_aarch64", "bolt_tools", "static_lld", "wasm_lld", "engine_llvm",
+        "engine_llvm_guard_xml_aarch64", "engine_llvm_guard_z3_aarch64",
+        "darwin_llvm", "darwin_clang", "engine_llvm_guard_deb", "engine_llvm_guard_deb_aarch64",
     }
     scalars = {
         "llvm_version", "llvm_sys_version", "llvm_sys_checksum", "prefix", "shared_library",

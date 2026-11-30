@@ -119,6 +119,21 @@ engine, the static linker, and the dynamic inputs of the pinned link kit.
 A Linux host takes the kit's static linker for all targets, including
 `aarch64-apple-darwin`.
 
+## Linux ARM64 producer inputs
+
+Run `build-libllvm DIR /dev/null bootstrap` and `build-static-lld DIR` on
+Ubuntu 24.04 ARM in the native manylinux_2_28 container. The bootstrap archive
+contains the stock library, clang, headers and LLVM tools. The static linker
+uses the pinned native Arm GNU compiler and static PIE sysroot. Its producer
+checks an ELF, Mach-O and Wasm link before printing the asset record.
+
+On the Ubuntu 24.04 ARM measurement host, `build-libllvm DIR /dev/null reference`
+extracts the retained Debian Snapshot libllvm23 23.1.5-1 and its pinned
+libxml2 and Z3 dependencies. apt.llvm.org rotated the matching ARM package out
+of its Noble archive. The x86-64 comparator still uses its retained
+apt.llvm.org package. The comparator runs on the measurement host. The
+bootstrap and linker run at glibc 2.28.
+
 ## Darwin host
 
 A Mac-hosted compiler uses the `darwin_llvm` archive, built from the same

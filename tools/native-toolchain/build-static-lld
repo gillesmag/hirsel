@@ -11,7 +11,7 @@
 # (about 10 M instructions per run). A static PIE also refuses DT_RUNPATH, so the
 # build has no rpath and no plugin exports. Nothing is loaded at run time.
 #
-# Run once per pin change in the manylinux_2_28 x86_64 image (with glibc-static
+# Run once per pin change in the native manylinux_2_28 image (with glibc-static
 # and the image's GCC toolset on PATH), then
 # upload DIR/ld.lld to the release in `asset_pool` under the printed asset name and
 # write the record into llvm-23.lock. The build runs under tools/capped with
@@ -34,6 +34,12 @@ mkdir -p "$1"
 dir="$(cd "$1" && pwd)"
 jobs=${JOBS:-2}
 version="$(lock_value llvm_version)"
+arch=$(uname -m)
+case $arch in
+  x86_64) record=static_lld ;;
+  aarch64) record=static_lld_aarch64 ;;
+  *) fail "unsupported Linux architecture $arch" ;;
+esac
 if (( $# == 1 )); then
   archive="$dir/llvm-project-$version.src.tar.xz"
   [[ -f "$archive" ]] || curl -fsSL "$(lock_value source_url)" -o "$archive" || fail "could not download the source archive"
@@ -43,6 +49,27 @@ if (( $# == 1 )); then
   tar xf "$archive" --strip-components=1 -C "$dir/src"
   patch -d "$dir/src" -p1 < "$here/lld-ports.patch"
 
+  cmake_args=()
+  if [[ "$arch" == aarch64 ]]; then
+    # Keep the compiler, C++ runtime and static PIE startup files in one
+    # Arm GNU toolchain. AlmaLinux 8's native glibc-static omits rcrt1.o.
+    read -r sdk_url sdk_size sdk_sha < <(python3 - "$here/native.lock.json" <<'PYARM'
+import json, sys
+with open(sys.argv[1]) as stream:
+    pin = json.load(stream)["arm_aarch64"]
+print(pin["url"], pin["size"], pin["sha256"])
+PYARM
+    )
+    sdk="$dir/${sdk_url##*/}"
+    [[ -f "$sdk" ]] || curl -fsSL "$sdk_url" -o "$sdk"
+    [[ "$(stat -c %s "$sdk")" == "$sdk_size" ]] || fail "wrong Arm GNU archive size"
+    printf '%s  %s\n' "$sdk_sha" "$sdk" | sha256sum -c --status || fail "wrong Arm GNU archive digest"
+    mkdir -p "$dir/arm"
+    tar xf "$sdk" -C "$dir/arm" --strip-components=1
+    cmake_args=(-DCMAKE_C_COMPILER="$dir/arm/bin/aarch64-none-linux-gnu-gcc"
+                -DCMAKE_CXX_COMPILER="$dir/arm/bin/aarch64-none-linux-gnu-g++")
+  fi
+
   cmake -S "$dir/src/llvm" -B "$dir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=OFF \
     -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD='X86;AArch64;WebAssembly' \
@@ -51,8 +78,8 @@ if (( $# == 1 )); then
     -DCMAKE_EXE_LINKER_FLAGS=-static-pie -DCMAKE_SKIP_RPATH=ON -DLLVM_ENABLE_PLUGINS=OFF \
     -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
     -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
-    -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF > "$dir/cmake.log"
-  HIRSEL_JOBS=$jobs "$here/../capped" --long ninja -C "$dir/build" -j "$jobs" lld > "$dir/ninja.log"
+    -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF "${cmake_args[@]}" > "$dir/cmake.log"
+  HIRSEL_JOBS=$jobs "$here/../capped" --long ninja -C "$dir/build" -j "$jobs" lld llvm-mc > "$dir/ninja.log"
 fi
 strip --strip-all -o "$dir/ld.lld" "$dir/build/bin/lld"
 
@@ -62,4 +89,19 @@ strip --strip-all -o "$dir/ld.lld" "$dir/build/bin/lld"
 [[ "$("$dir/ld.lld" --version)" == *" $version "* ]] || fail "ld.lld does not report $version"
 [[ "$("$dir/ld.lld" -flavor darwin --version)" == *" $version"* ]] || fail "ld.lld has no Mach-O port"
 [[ "$("$dir/ld.lld" -flavor wasm --version)" == *" $version"* ]] || fail "ld.lld has no WebAssembly port"
-echo "static_lld $(sha256sum "$dir/ld.lld" | cut -d ' ' -f 1) $(stat -c %s "$dir/ld.lld") ld.lld-$version-elf-macho-wasm-static-pie-manylinux_2_28-x86_64"
+# Version output does not exercise LLD's thread pool or input object readers.
+smoke=$(mktemp -d "$dir/link-smoke.XXXXXXXX")
+trap 'rm -rf "$smoke"' EXIT
+ln -s "$dir/ld.lld" "$smoke/wasm-ld"
+printf '.globl answer\nanswer:\n.functype answer () -> (i32)\ni32.const 42\nend_function\n' |
+  "$dir/build/bin/llvm-mc" -triple=wasm32 -filetype=obj -o "$smoke/answer.o"
+"$smoke/wasm-ld" --no-entry --export=answer "$smoke/answer.o" -o "$smoke/answer.wasm"
+[[ "$(od -An -tx1 -N8 "$smoke/answer.wasm" | xargs)" == "00 61 73 6d 01 00 00 00" ]] || fail "invalid Wasm module"
+printf '.globl _main\n_main:\nret\n' | "$dir/build/bin/llvm-mc" -triple=arm64-apple-macos -filetype=obj -o "$smoke/main.o"
+"$dir/ld.lld" -flavor darwin -arch arm64 -platform_version macos 26.0 26.0 -e _main "$smoke/main.o" -o "$smoke/app"
+printf '.globl _start\n_start:\nret\n' | "$dir/build/bin/llvm-mc" -triple="$arch-linux-gnu" -filetype=obj -o "$smoke/start.o"
+"$dir/ld.lld" "$smoke/start.o" -o "$smoke/elf"
+readelf -h "$smoke/elf"
+variant=$arch
+[[ "$arch" != aarch64 ]] || variant=$arch-armgnu14
+echo "$record $(sha256sum "$dir/ld.lld" | cut -d ' ' -f 1) $(stat -c %s "$dir/ld.lld") ld.lld-$version-elf-macho-wasm-static-pie-manylinux_2_28-$variant"

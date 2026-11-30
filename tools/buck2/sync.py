@@ -967,7 +967,7 @@ def native_toolchain_pins() -> str:
             + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
-            + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")
+            + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k not in {"schema", "arm_aarch64"}}, indent=4) + "\n")
 
 
 def main() -> int:
