@@ -633,16 +633,17 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         types.copied(attempt))), 0)?
     let _ = deploy_result(checkpoint(mut db))?
     let saved_calls = export_copy(take calls)?
-    // HEADER(72), put(77), FORK(46), then two reply frames of 157 bytes.
-    // Each reply frame has a 26-byte stream key and an 80-byte stream value.
+    // HEADER(72), put(77), FORK(46), then two reply frames of 137 bytes.
+    // Each reply frame has a 26-byte stream key and a 60-byte AH3 stream value:
+    // 16 + 21 + 5 + (1 + 4 + 26 + 4 + 60) = 137.
     let name = deploy_result(failure_result_from_rep(types.capacity(manifest.disk_path("j-",
         saved_calls.stamp.terminal, ""))))?
     let wire = deploy_result(failure_result_from_rep(manifest.disk_read_file(saved_calls.dir, name,
-        509)))?
-    if list.len(wire) != 509 || format.read_le(wire, 149, 2) != 19 || format.read_le(wire, 195,
-        2) != 17 || format.read_le(wire, 211, 4) != 0 || format.read_le(wire, 352, 2) != 17 ||
-        format.read_le(wire, 368, 4) != 1 || format.read_le(wire, 215, 8) != 3 || format.read_le(
-        wire, 372, 8) != 3 {
+        469)))?
+    if list.len(wire) != 469 || format.read_le(wire, 149, 2) != 19 || format.read_le(wire, 195,
+        2) != 17 || format.read_le(wire, 211, 4) != 0 || format.read_le(wire, 332, 2) != 17 ||
+        format.read_le(wire, 348, 4) != 1 || format.read_le(wire, 215, 8) != 3 || format.read_le(
+        wire, 352, 8) != 3 {
         return Error(ExportMismatch)
     }
     release_export(mut db, attempt)

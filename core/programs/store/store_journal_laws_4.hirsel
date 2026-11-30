@@ -69,7 +69,7 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let terminal = untried(take reserved)
     match conclude(mut db, take terminal, list.new(), Resident) {
-        Error(Before(Full(Journal(problem)), Some(_))) if problem.requested == 16781568 &&
+        Error(Before(Full(Journal(problem)), Some(_))) if problem.requested == 16781580 &&
             problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }

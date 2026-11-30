@@ -7,8 +7,11 @@ pub fn journal_law_call_vector() -> bool {
     pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)),
         trim: None, prior: None))
     let mut stream_value: Bytes = list.new()
+    // AH3: position, request digest, reply_max 8, an empty entry key, then an 8-byte reply.
     result.unwrap(format.le(mut stream_value, 1, 8))
     list.fill(mut stream_value, 32, 5u8)
+    result.unwrap(format.le(mut stream_value, 8, 8))
+    result.unwrap(format.le(mut stream_value, 0, 4))
     list.fill(mut stream_value, 8, 3u8)
     let stream = law_stream_bytes(b"stream00", 0u64)
     let mut streams: pages.DataRows = pages.new_data_rows()
@@ -17,19 +20,20 @@ pub fn journal_law_call_vector() -> bool {
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234,
         seed: 0)
     let raw = result.unwrap(encode_sections(ci, mut data, streams, 7, 72))
-    // L29 (d): 101 bytes for data, then an 88-byte Streams section.
+    // L29 (d): 101 bytes for data, then a 100-byte Streams section (AH3 value of 60).
     // Independently sealed with libxxhash XXH3.
-    let expected: Inline[u8, 189] =[17, 0, 1, 0, 173, 0, 0, 0, 147, 167, 27, 143, 9, 196, 116, 177,
+    let expected: Inline[u8, 201] =[17, 0, 1, 0, 185, 0, 0, 0, 84, 90, 255, 126, 1, 139, 127, 152,
         0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 210, 4, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 12, 0, 0,
         0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4,
         4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 1,
         26, 0, 0, 0, 2, 8, 115, 116, 114, 101, 97, 109, 48, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 48, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 3, 3, 3, 3, 3, 3, 3, 3]
-    if list.len(raw) != 189u64 {
+        0, 0, 0, 0, 60, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+        3, 3, 3, 3, 3, 3, 3]
+    if list.len(raw) != 201u64 {
         return false
     }
-    for i in 0u64 .. 189u64 {
+    for i in 0u64 .. 201u64 {
         if raw[i] != expected[i] {
             return false
         }
@@ -43,7 +47,7 @@ pub fn journal_law_call_vector() -> bool {
     let Some(reply) = view decoded.streams[0u64].value else {
         return false
     }
-    if list.len(reply) != 48u64 {
+    if list.len(reply) != 60u64 {
         return false
     }
     let mut retired: Bytes = clone(payload)
@@ -52,8 +56,8 @@ pub fn journal_law_call_vector() -> bool {
         return false
     }
     let mut short: Bytes = clone(payload)
-    list.set_word_le(mut short, 121u64, 39u32)
-    list.truncate(mut short, 164u64)
+    list.set_word_le(mut short, 121u64, 51u32)
+    list.truncate(mut short, 176u64)
     let Error(Corrupt(Fault(why: Malformed, ..))) = journal_decode_commit("j-7", short) else {
         return false
     }
@@ -78,7 +82,8 @@ fn journal_fixture_reply(mut db: Db, i: u64) -> Result[Ticket, Error] waits {
     let mut value: Bytes = list.new()
     result.unwrap(format.le(mut value, 1, 8))
     list.fill(mut value, 32, 0u8)
-    list.fill(mut value, 32, 0u8)
+    result.unwrap(format.le(mut value, 8, 8))
+    result.unwrap(format.le(mut value, 0, 4))
     list.fill(mut value, 8u64, 3u8)
     let mut streams: pages.DataRows = pages.new_data_rows()
     pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
@@ -120,15 +125,16 @@ fn fixture_reply_present(db: Db, i: u64) -> bool {
     let Some(row) = pages.get_page_row(pages.holder_heads(db.holders)[i].roots.streams, key) else {
         return false
     }
-    if list.len(row) != 80u64 || format.read_le(row, 0, 8) != 1u64 {
+    if list.len(row) != 60u64 || format.read_le(row, 0, 8) != 1u64 || format.read_le(row, 40, 8) !=
+        8u64 || format.read_le(row, 48, 4) != 0u64 {
         return false
     }
-    for byte in list.slice(row, 8, 72) {
+    for byte in list.slice(row, 8, 40) {
         if byte != 0u8 {
             return false
         }
     }
-    for byte in list.slice(row, 72, 80) {
+    for byte in list.slice(row, 52, 60) {
         if byte != 3u8 {
             return false
         }

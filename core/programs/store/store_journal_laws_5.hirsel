@@ -19,8 +19,11 @@ pub fn journal_law_payload() -> bool {
     result.unwrap(format.le(mut payload, 1, 1))
     let stream = journal_vector_stream()
     result.unwrap(format.blob(mut payload, stream))
+    // AH3: zero position and digest, reply_max 5, an empty entry key, then the reply.
     let mut replied: Bytes = list.new()
     list.fill(mut replied, 40, 0u8)
+    result.unwrap(format.le(mut replied, 5, 8))
+    result.unwrap(format.le(mut replied, 0, 4))
     list.append(mut replied, string.as_bytes("reply"))
     result.unwrap(format.blob(mut payload, replied))
     let got = result.unwrap(journal_decode_commit("j-7", payload))
