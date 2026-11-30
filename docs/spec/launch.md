@@ -2570,10 +2570,26 @@ owners)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover
 stop. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
 `Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
 finished. A withdrawn group stops accepting and keeps its open exchanges. The
-launcher's copy of the listener keeps the backlog. When the ingress Execution ends,
-every Place stream it held closes: the launcher restarts each attached serving child
-and starts a new ingress with new pairs and a new receiver number. A launcher loss
-ends the ingress with its control session.
+launcher's copy of the listener keeps the backlog.
+
+The launcher attaches a group's selected serving child once that child's Store is
+accepted, and never before the ingress has answered its challenge. It starts every
+serving child with `--hirsel-generation=<child generation>`<!-- doc-ref: external --> and orders the attachment
+with the same generation, so the Place and its Front refuse each other's frames from any
+other generation. It gives each group 256 Wire owners. The Place holds its own session
+limit. At most one transfer accepts on a group's listener: when the selection moves, or
+the group retires or closes, the launcher orders `Withdraw` and attaches the next
+selected child only after `Withdrawn`, `Refused` or `Ended` for the old transfer. After
+the attachment the launcher closes its copy of the Front end, so the ingress holds the
+only host-side end of that Place stream. A serving child whose attachment is refused,
+or whose group ends while it still accepts, receives SIGTERM.
+
+When the ingress Execution ends, every Place stream it held closes. The launcher sends
+SIGTERM to each serving child whose Front end it had sent, reports each `Ended` to the
+catalog host as usual, and starts a new ingress with new pairs and a new receiver
+number: at once the first time, then after 250 ms doubling to 8 s, reset by an answered
+challenge. A child whose Front end the launcher still holds keeps running and is
+attached to the new ingress. A launcher loss ends the ingress with its control session.
 
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's

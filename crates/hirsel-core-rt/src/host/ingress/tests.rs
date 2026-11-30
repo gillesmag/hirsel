@@ -1,5 +1,7 @@
 use super::*;
+use hirsel_core_net::ingress::send_attachment;
 use std::io::Read;
+use std::os::fd::AsFd;
 
 fn closed(mut peer: UnixStream) {
     peer.set_nonblocking(true).unwrap();

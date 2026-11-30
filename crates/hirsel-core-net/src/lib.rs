@@ -14,6 +14,7 @@ pub mod own_address;
 pub mod resolver;
 pub mod udp;
 pub use env::{EnvPatterns, EnvSnapshot};
+pub use host::ingress;
 pub use host::unix;
 
 /// The public grant spelling, also used in configuration diagnostics.

@@ -23,6 +23,8 @@ use linux::unix::open_beneath;
 #[path = "unix_api.rs"]
 pub mod unix;
 
+pub mod ingress;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod exec_image;
 pub mod exec_api {

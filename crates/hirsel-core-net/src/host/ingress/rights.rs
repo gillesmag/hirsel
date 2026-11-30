@@ -14,11 +14,7 @@ fn invalid() -> io::Error {
     )
 }
 
-pub(super) fn send(
-    socket: &UnixDatagram,
-    record: &[u8],
-    rights: &[BorrowedFd<'_>],
-) -> io::Result<()> {
+pub fn send(socket: &UnixDatagram, record: &[u8], rights: &[BorrowedFd<'_>]) -> io::Result<()> {
     if rights.is_empty() {
         return match socket.send(record)? == record.len() {
             true => Ok(()),
@@ -69,19 +65,13 @@ pub(super) fn send(
     }
 }
 
-pub(super) fn receive(
-    socket: &UnixDatagram,
-    record: &mut [u8],
-) -> io::Result<(usize, Vec<OwnedFd>)> {
+pub fn receive(socket: &UnixDatagram, record: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
     let mut control = [0u64; 8];
     let mut data = libc::iovec {
         iov_base: record.as_mut_ptr().cast(),
         iov_len: record.len(),
     };
-    #[cfg(target_os = "linux")]
-    let flags = libc::MSG_CMSG_CLOEXEC;
-    #[cfg(target_os = "macos")]
-    let flags = 0;
+    let flags = super::super::RIGHTS_FLAGS;
     // SAFETY: recvmsg fills only these two buffers. Each returned SCM_RIGHTS
     // integer denotes a fresh descriptor owned by this process, including on truncation.
     unsafe {
@@ -122,10 +112,12 @@ pub(super) fn receive(
             if !valid || fds.len() > 2 {
                 return Err(invalid());
             }
-            #[cfg(target_os = "macos")]
-            for fd in &fds {
-                if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                    return Err(io::Error::last_os_error());
+            // A host without an atomic close-on-exec receive marks each right here.
+            if flags == 0 {
+                for fd in &fds {
+                    if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
                 }
             }
             return Ok((n as usize, fds));
@@ -133,7 +125,7 @@ pub(super) fn receive(
     }
 }
 
-pub(super) fn expect(socket: &UnixDatagram, expected: &[u8]) -> io::Result<Vec<OwnedFd>> {
+pub fn expect(socket: &UnixDatagram, expected: &[u8]) -> io::Result<Vec<OwnedFd>> {
     let mut bytes = vec![0; expected.len()];
     let (count, fds) = receive(socket, &mut bytes)?;
     if count != bytes.len() || bytes != expected {
@@ -142,7 +134,7 @@ pub(super) fn expect(socket: &UnixDatagram, expected: &[u8]) -> io::Result<Vec<O
     Ok(fds)
 }
 
-pub(super) fn option(fd: impl AsFd, level: i32, name: i32) -> io::Result<i32> {
+pub fn option(fd: impl AsFd, level: i32, name: i32) -> io::Result<i32> {
     let mut kind = 0i32;
     let mut len = size_of_val(&kind) as libc::socklen_t;
     // SAFETY: the output word and its size remain live through getsockopt.

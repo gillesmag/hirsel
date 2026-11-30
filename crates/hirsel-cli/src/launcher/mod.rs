@@ -19,6 +19,7 @@ mod embedded_host;
 mod grants;
 #[cfg(test)]
 mod incident_law;
+mod ingress;
 #[cfg(test)]
 mod laws;
 mod lifecycle;
@@ -578,6 +579,12 @@ impl<I: Images> Launcher<I> {
         self.emit(Event::Collected(removed));
     }
 
+    /// Run the host-side Front in an ingress Execution of the platform host at `program`.
+    pub(super) fn supervise_ingress(&mut self, program: PathBuf, cwd: PathBuf) {
+        self.supervisor
+            .supervise_ingress(ingress::Ingress::new(program, cwd));
+    }
+
     /// One wait for the host session, child lifecycle, endpoints and cold listeners.
     pub(super) fn wait_turn(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         let backlogged = self.backlogged();
@@ -586,10 +593,14 @@ impl<I: Images> Launcher<I> {
             admitting.watch()?;
         }
         let mut events = [ReadyEvent::EMPTY; 64];
-        let timeout = match (timeout, self.bootstrap.as_ref().and_then(|b| b.timeout())) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let timeout = [
+            timeout,
+            self.bootstrap.as_ref().and_then(|b| b.timeout()),
+            self.supervisor.ingress_timeout(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
         if let Some(bootstrap) = &mut self.bootstrap {

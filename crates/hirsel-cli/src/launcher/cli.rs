@@ -125,6 +125,7 @@ pub(crate) fn run(
             );
             std::process::exit(74);
         }
+        launcher.supervise_ingress(program.clone(), state.clone());
         let operator = std::path::absolute(operator)?;
         let operator_name = operator
             .file_name()

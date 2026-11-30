@@ -1,19 +1,14 @@
 /// `child_mode_authority`, launcher half (launch.md "Child modes"): the serving child holds
-/// the listener on 3, its endpoint on 4 and its Front on 7; no other mode holds a
+/// its endpoint on 4 and its Front on 7 and no listener; no other mode holds a
 /// descriptor past 2; no child holds the control socket; a prepare child is pointed at its
 /// export directory in the group's scratch; describe and preview answer on standard output.
 #[test]
 fn child_mode_authority() {
-    // Darwin can report inode zero for both a TCP socket and the first Unix
-    // socket it stats. Check the listener's address and the endpoint's peer.
+    // Darwin can report inode zero for the first Unix socket it stats. Check each
+    // stream's family and peer.
     let serving_sockets = r#"
 python3 -c '
 import socket
-listener = socket.socket(fileno=3)
-host, port = listener.getsockname()
-probe, _ = listener.accept()
-probe.close()
-print(f"listener {host}:{port}")
 endpoint = socket.socket(fileno=4)
 assert endpoint.family == socket.AF_UNIX
 endpoint.getpeername()
@@ -49,7 +44,7 @@ print("connected Front stream")
     let mut rig = rig(&scripts);
     rig.launcher.objects.images.compiler = Some(4);
     let work = rig.work();
-    let address = rig.bind();
+    rig.bind();
     rig.launcher
         .listen(UnixListener::bind(work.join("control")).unwrap())
         .unwrap();
@@ -121,7 +116,6 @@ print("connected Front stream")
         )]
     );
 
-    let _probe = TcpStream::connect(address).unwrap();
     rig.ask(forwarding(0, Mode::Serving(1, serve(5, None))));
     let end = Instant::now() + Duration::from_secs(10);
     while !fs::read_to_string(work.join("fds-serving")).is_ok_and(|s| s.contains("args")) {
@@ -129,14 +123,12 @@ print("connected Front stream")
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
     let lines = held("serving");
-    assert_eq!(lines.len(), 7, "{lines:?}");
-    assert!(lines[0].starts_with("3 socket:[") && lines[1].starts_with("4 socket:["));
-    assert!(lines[2].starts_with("7 socket:["));
-    assert_eq!(lines[3], format!("listener {address}"), "control {control}");
-    assert_eq!(lines[4], "connected Unix endpoint", "control {control}");
-    assert_eq!(lines[5], "connected Front stream");
-    assert!(lines[6].starts_with("args --hirsel-wake --hirsel-idle=250 "));
-    assert!(lines[6].ends_with("--hirsel-activation=5 app worker=unset"));
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert!(lines[0].starts_with("4 socket:[") && lines[1].starts_with("7 socket:["));
+    assert_eq!(lines[2], "connected Unix endpoint", "control {control}");
+    assert_eq!(lines[3], "connected Front stream");
+    assert!(lines[4].starts_with("args --hirsel-wake --hirsel-generation=1 --hirsel-idle=250 "));
+    assert!(lines[4].ends_with("--hirsel-activation=5 app worker=unset"));
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }

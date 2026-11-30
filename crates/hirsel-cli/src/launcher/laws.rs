@@ -198,7 +198,6 @@ fn launch_identity_is_the_verified_image() {
     use hirsel_core_ids::{ContentHash, DefPath};
     use hirsel_core_ir::{Identity, release_recipe};
     use rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
-    use std::io::Read;
     use std::process::Command;
 
     // The replacement happens after the real store has checked the image and
@@ -235,8 +234,8 @@ fn launch_identity_is_the_verified_image() {
         &source,
         r#"
 #include "hirsel_core_rt_host.h"
+#include <fcntl.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 static uint8_t entry(HirselCoreContext *ctx, const HirselCoreProcessConfig *cfg,
@@ -245,8 +244,9 @@ static uint8_t entry(HirselCoreContext *ctx, const HirselCoreProcessConfig *cfg,
     if (hirsel_core_launch_word(ctx, 1, 0) != sizeof(digest)) return 1;
     for (size_t i = 0; i < sizeof(digest); ++i)
         digest[i] = hirsel_core_launch_word(ctx, 2, i);
-    int client = hirsel_core_launch_word(ctx, 12, 0) ? accept(3, NULL, NULL) : 1;
-    if (client < 0 || write(client, digest, sizeof(digest)) != sizeof(digest)) return 1;
+    int out = hirsel_core_launch_word(ctx, 12, 0)
+        ? open("observed", O_WRONLY | O_CREAT | O_EXCL, 0600) : 1;
+    if (out < 0 || write(out, digest, sizeof(digest)) != sizeof(digest)) return 1;
     result->kind = 0;
     return 0;
 }
@@ -347,7 +347,7 @@ int main(int argc, char **argv) {
     })
     .unwrap();
     let mut rig = Rig { dir, launcher };
-    let address = rig.bind();
+    rig.bind();
     let start = |generation| {
         Request::Start(Launch {
             group: group(),
@@ -359,18 +359,13 @@ int main(int argc, char **argv) {
         })
     };
     let (first, second) = (start(1), start(2));
-    let mut peer = TcpStream::connect(address).unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
     let child = serving(1);
     assert_eq!(
         rig.ask(first),
         [Event::Launched(child.clone(), Phase::Started)]
     );
-    let mut observed = [0; 32];
-    peer.read_exact(&mut observed).unwrap();
-    assert_eq!(observed, digest.0);
     rig.until(|events| ended(events, &child));
+    assert_eq!(fs::read(rig.work().join("observed")).unwrap(), digest.0);
     assert_eq!(
         rig.ask(second),
         [Event::Refused(
@@ -637,6 +632,7 @@ fn launcher_restart_stateless() {
 include!("collection_laws.rs");
 
 include!("child_mode_law.rs");
+include!("front_law.rs");
 
 include!("../host/linux/cgroup_law.rs");
 

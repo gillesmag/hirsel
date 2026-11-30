@@ -1,106 +1,15 @@
-//! A fresh challenge is addressed to the process returned by the ingress spawn.
-//! Only that child inherits the peer endpoint through its explicit descriptor table.
-use super::{VERSION, rights};
-use ring::rand::{SecureRandom, SystemRandom};
+//! The receiver: the runtime of the ingress child verifies its launcher and answers
+//! the challenge before any worker or guest code runs.
+use hirsel_core_net::ingress::{
+    CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, INGRESS_ENV, RIGHTS_FD, VERSION, challenge,
+    refusal, rights,
+};
 use std::{
     io,
-    net::TcpListener,
     os::fd::{AsRawFd, OwnedFd},
     os::unix::net::{UnixDatagram, UnixStream},
     sync::Mutex,
 };
-
-/// `PPID:RIGHTS_FD:CONTROL_FD`, set only for the ingress child the launcher spawned.
-pub const INGRESS_ENV: &str = "HIRSEL_INGRESS";
-pub const RIGHTS_FD: i32 = 3;
-pub const CONTROL_FD: i32 = 4;
-
-const CHALLENGE: u8 = 2;
-const CONFIRM: u8 = 3;
-const CHALLENGE_LEN: usize = 22;
-
-enum Phase {
-    Fresh,
-    Challenged(u32),
-    Connected,
-}
-
-pub struct IngressStart {
-    phase: Phase,
-    socket: UnixDatagram,
-    nonce: [u8; 16],
-}
-
-impl IngressStart {
-    /// Transfer the second endpoint through the ingress child's exec table only.
-    pub fn pair() -> io::Result<(Self, OwnedFd)> {
-        let (socket, receiver) = UnixDatagram::pair()?;
-        socket.set_nonblocking(true)?;
-        let mut nonce = [0; 16];
-        SystemRandom::new()
-            .fill(&mut nonce)
-            .map_err(|_| io::Error::other("Front challenge entropy unavailable"))?;
-        Ok((
-            Self {
-                socket,
-                nonce,
-                phase: Phase::Fresh,
-            },
-            receiver.into(),
-        ))
-    }
-
-    pub fn challenge(&mut self, ingress_pid: u32) -> io::Result<()> {
-        if !matches!(self.phase, Phase::Fresh) {
-            return Err(refusal());
-        }
-        rights::send(
-            &self.socket,
-            &challenge(CHALLENGE, ingress_pid, self.nonce),
-            &[],
-        )?;
-        self.phase = Phase::Challenged(ingress_pid);
-        Ok(())
-    }
-
-    /// WouldBlock keeps the start pending in the supervisor's readiness loop.
-    pub fn confirm(&mut self) -> io::Result<()> {
-        let Phase::Challenged(ingress_pid) = self.phase else {
-            return Err(refusal());
-        };
-        let rights = rights::expect(&self.socket, &challenge(CONFIRM, ingress_pid, self.nonce))?;
-        if !rights.is_empty() {
-            return Err(refusal());
-        }
-        self.phase = Phase::Connected;
-        Ok(())
-    }
-
-    /// Send one transfer's two rights. The caller never reuses a transfer number.
-    pub fn attach(
-        &self,
-        transfer: u64,
-        listener: &TcpListener,
-        stream: &UnixStream,
-    ) -> io::Result<()> {
-        if !matches!(self.phase, Phase::Connected) {
-            return Err(refusal());
-        }
-        super::send_attachment(&self.socket, self.nonce, transfer, listener, stream)
-    }
-}
-
-fn challenge(kind: u8, pid: u32, nonce: [u8; 16]) -> [u8; CHALLENGE_LEN] {
-    let mut record = [0; CHALLENGE_LEN];
-    record[..2].copy_from_slice(&[VERSION, kind]);
-    record[2..6].copy_from_slice(&pid.to_le_bytes());
-    record[6..].copy_from_slice(&nonce);
-    record
-}
-
-fn refusal() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, "invalid Front bootstrap")
-}
 
 pub(super) struct Receiver {
     socket: UnixDatagram,

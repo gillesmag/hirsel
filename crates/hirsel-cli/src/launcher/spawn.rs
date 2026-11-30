@@ -222,7 +222,6 @@ pub(super) fn spawn_child(
     scratch: &Path,
     launch: &Launch,
     image: &Image,
-    listener_fd: RawFd,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = Path::new(&launch.workdir);
@@ -240,8 +239,9 @@ pub(super) fn spawn_child(
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
     match &launch.mode {
-        Mode::Serving(_, serve) => {
+        Mode::Serving(generation, serve) => {
             command.arg("--hirsel-wake");
+            command.arg(format!("--hirsel-generation={generation}"));
             if serve.idle != 0 {
                 command.arg(format!("--hirsel-idle={}", serve.idle));
             }
@@ -268,7 +268,6 @@ pub(super) fn spawn_child(
                     .env("HIRSEL_RECORD_ID", hex::encode(&recording.id));
             }
             let (ours, theirs) = UnixStream::pair()?;
-            slots.push((above_launch_slots(listener_fd)?, 3));
             let control = if image.services.resolver.needed() {
                 image.services.resolver.start(&mut command, Some(&theirs))?
             } else {
@@ -354,9 +353,6 @@ pub(super) fn spawn_child(
             .env_remove("HIRSEL_RECORD")
             .env_remove("HIRSEL_RECORD_ID");
     }
-    if serving {
-        command.env("LISTEN_FDS", "1");
-    }
     match &image.executable {
         ImageFile::Verified(file) => {
             let slot = IMAGE_FD;
@@ -375,7 +371,7 @@ pub(super) fn spawn_child(
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        begin(&command, workdir, &slots, directory.as_ref(), serving)
+        begin(&command, workdir, &slots, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((

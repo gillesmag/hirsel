@@ -1,0 +1,209 @@
+//! Front attachment (docs/spec/launch.md "Ingress rights"): the selected serving child
+//! of each group, once its Store is accepted, has the Front end of its stream sent to
+//! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
+//! the old generation and attaches the new one only after the ingress has answered.
+use super::super::ingress::{Ingress, Notice};
+use super::super::ready::{Readiness, ReadyEvent};
+use super::super::session::{Child, Group, Role};
+use super::ChildSupervisor;
+use rustc_hash::FxHashMap;
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+/// Wire owners the ingress funds for one group. The Place holds its own session limit
+/// and refuses an open past it.
+const GROUP_OWNERS: u64 = 256;
+
+/// The launcher's end of a serving child's Front stream.
+pub(super) enum FrontEnd {
+    /// Not a serving child.
+    Absent,
+    /// Held until the child is selected with an accepted Store.
+    Held(UnixStream),
+    /// Sent to the ingress Execution, which now holds the only host-side copy.
+    Sent,
+}
+
+struct Accepting {
+    transfer: u64,
+    child: Child,
+    withdrawing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Fronts {
+    ingress: Option<Ingress>,
+    /// The transfer that accepts on each group's listener.
+    accepting: FxHashMap<Group, Accepting>,
+}
+
+impl ChildSupervisor {
+    pub(in crate::launcher) fn select_serving(&mut self, child: &Child, cut: u64) {
+        if child.role == Role::Serving(cut)
+            && let Some(listener) = self.listeners.get_mut(&child.group)
+            && !listener.retiring
+            && listener.selected.is_none_or(|held| held <= cut)
+        {
+            listener.selected = Some(cut);
+            self.sync_front(&child.group);
+        }
+    }
+
+    pub(in crate::launcher) fn supervise_ingress(&mut self, ingress: Ingress) {
+        self.fronts.ingress = Some(ingress);
+    }
+
+    pub(in crate::launcher) fn ingress_timeout(&self) -> Option<Duration> {
+        self.fronts.ingress.as_ref().and_then(Ingress::timeout)
+    }
+
+    fn attachable(&self, child: &Child) -> bool {
+        self.children.get(child).is_some_and(|kept| {
+            kept.state.store_accepted
+                && kept
+                    .process
+                    .as_ref()
+                    .is_some_and(|process| matches!(process.front, FrontEnd::Held(_)))
+        })
+    }
+
+    /// Move the group's Front toward its selected child.
+    pub(super) fn sync_front(&mut self, group: &Group) {
+        let Some(listener) = self.listeners.get(group).filter(|l| !l.retiring) else {
+            return;
+        };
+        let Some(cut) = listener.selected else {
+            return;
+        };
+        let wanted = Child {
+            group: group.clone(),
+            role: Role::Serving(cut),
+        };
+        if !self.attachable(&wanted) {
+            return;
+        }
+        let Some(ingress) = self.fronts.ingress.as_mut().filter(|i| i.ready()) else {
+            return;
+        };
+        if let Some(held) = self.fronts.accepting.get_mut(group) {
+            if !held.withdrawing {
+                ingress.withdraw(held.transfer);
+                held.withdrawing = true;
+            }
+            return;
+        }
+        let process = self
+            .children
+            .get_mut(&wanted)
+            .and_then(|kept| kept.process.as_mut())
+            .expect("attachable");
+        let FrontEnd::Held(stream) = &process.front else {
+            unreachable!("attachable")
+        };
+        match ingress.attach(&listener.socket, stream, cut, GROUP_OWNERS) {
+            Ok(transfer) => {
+                process.front = FrontEnd::Sent;
+                self.fronts.accepting.insert(
+                    group.clone(),
+                    Accepting {
+                        transfer,
+                        child: wanted,
+                        withdrawing: false,
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("hirsel launcher: cannot attach a Front: {error}");
+                if let Some(running) = &process.child {
+                    let _ = running.signal(libc::SIGTERM);
+                }
+            }
+        }
+    }
+
+    /// The group stops accepting: its listener retires or closes.
+    pub(super) fn withdraw_front(&mut self, group: &Group) {
+        if let Some(held) = self.fronts.accepting.get_mut(group)
+            && !held.withdrawing
+            && let Some(ingress) = &mut self.fronts.ingress
+        {
+            ingress.withdraw(held.transfer);
+            held.withdrawing = true;
+        }
+    }
+
+    /// A serving child ended: its Front group ends with its stream.
+    pub(super) fn front_ended(&mut self, child: &Child) {
+        if self
+            .fronts
+            .accepting
+            .get(&child.group)
+            .is_some_and(|held| &held.child == child)
+        {
+            let held = self.fronts.accepting.remove(&child.group).expect("held");
+            if !held.withdrawing
+                && let Some(ingress) = &mut self.fronts.ingress
+            {
+                ingress.withdraw(held.transfer);
+            }
+            self.sync_front(&child.group);
+        }
+    }
+
+    /// One launcher turn of the ingress Execution. When it is lost, every child whose
+    /// Front it held is stopped, because that child's stream ended with it.
+    pub(super) fn turn_ingress(
+        &mut self,
+        poll: &Readiness,
+        events: &[ReadyEvent],
+    ) -> io::Result<()> {
+        let Some(ingress) = &mut self.fronts.ingress else {
+            return Ok(());
+        };
+        let was_ready = ingress.ready();
+        let mut notices = Vec::new();
+        if ingress.turn(poll, events, &mut notices)? {
+            self.fronts.accepting.clear();
+            for process in self.children.values().filter_map(|k| k.process.as_ref()) {
+                if matches!(process.front, FrontEnd::Sent)
+                    && let Some(running) = &process.child
+                {
+                    let _ = running.signal(libc::SIGTERM);
+                }
+            }
+            return Ok(());
+        }
+        let ready = ingress.ready();
+        for notice in notices {
+            let (transfer, finished) = match notice {
+                Notice::Attached(_) => continue,
+                Notice::Withdrawn(transfer) => (transfer, false),
+                Notice::Refused(transfer) | Notice::Ended(transfer) => (transfer, true),
+            };
+            let Some(group) = self
+                .fronts
+                .accepting
+                .iter()
+                .find(|(_, held)| held.transfer == transfer)
+                .map(|(group, _)| group.clone())
+            else {
+                continue;
+            };
+            let held = self.fronts.accepting.remove(&group).expect("found above");
+            // A refused attachment closed both rights, and an ended group closed its
+            // Place stream: the child has no Front left.
+            if finished && !held.withdrawing {
+                self.signal(&held.child, libc::SIGTERM);
+            }
+            self.sync_front(&group);
+        }
+        if ready && !was_ready {
+            let groups: Vec<Group> = self.listeners.keys().cloned().collect();
+            for group in groups {
+                self.sync_front(&group);
+            }
+        }
+        Ok(())
+    }
+}

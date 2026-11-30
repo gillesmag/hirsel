@@ -1,47 +1,16 @@
-//! The launcher's private descriptor transfer to the supervised ingress Execution
+//! The ingress Execution's half of the launcher's descriptor transfer
 //! (docs/spec/launch.md "Ingress rights"). The launcher keeps every group listener and
 //! sends a duplicate, with the Front end of one serving child's stream, in one datagram.
 mod bootstrap;
-mod rights;
-pub use bootstrap::{CONTROL_FD, INGRESS_ENV, IngressStart, RIGHTS_FD};
 pub(crate) use bootstrap::{bootstrap, take_right};
+use hirsel_core_net::ingress::{attach_record, rights};
 use hirsel_rt_kernel::host::sys;
 use std::{
     io,
     net::TcpListener,
-    os::fd::{AsFd, AsRawFd, OwnedFd},
+    os::fd::{AsRawFd, OwnedFd},
     os::unix::net::{UnixDatagram, UnixStream},
 };
-
-const VERSION: u8 = 1;
-const ATTACH: u8 = 1;
-const ATTACH_LEN: usize = 26;
-
-/// The record of one transfer: the receiver incarnation it is addressed to and its
-/// single-use number. The supervisor's control frame names the child under the same number.
-fn attach_record(receiver: [u8; 16], transfer: u64) -> [u8; ATTACH_LEN] {
-    let mut record = [0; ATTACH_LEN];
-    record[..2].copy_from_slice(&[VERSION, ATTACH]);
-    record[2..18].copy_from_slice(&receiver);
-    record[18..].copy_from_slice(&transfer.to_le_bytes());
-    record
-}
-
-/// Send the listener and the Front end of the Place stream. WouldBlock leaves both
-/// with the launcher.
-fn send_attachment(
-    socket: &UnixDatagram,
-    receiver: [u8; 16],
-    transfer: u64,
-    listener: &TcpListener,
-    stream: &UnixStream,
-) -> io::Result<()> {
-    rights::send(
-        socket,
-        &attach_record(receiver, transfer),
-        &[listener.as_fd(), stream.as_fd()],
-    )
-}
 
 /// Consume the next datagram. Every delivered descriptor is closed unless the record
 /// names this receiver and transfer and carries a listening TCP socket followed by a

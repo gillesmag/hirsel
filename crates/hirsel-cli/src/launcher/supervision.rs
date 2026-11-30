@@ -28,6 +28,7 @@ pub(super) enum GroupAdmitState {
     Active,
 }
 
+mod front;
 mod start;
 pub(super) use start::StartCheck;
 
@@ -62,7 +63,7 @@ struct Process {
     child: Option<RunningChild>,
     /// A serving child's private endpoint (descriptor 4).
     endpoint: Option<Conn>,
-    _front: Option<std::os::unix::net::UnixStream>,
+    front: front::FrontEnd,
     /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
     opened: Option<(HostReply, HostCommand)>,
     opening: Option<super::store_open::ServingOpen>,
@@ -109,6 +110,7 @@ pub(super) struct ChildSupervisor {
     group_serving: FxHashMap<Group, usize>,
     tokens: FxHashMap<u64, WatchTarget>,
     already_exited: Vec<Child>,
+    fronts: front::Fronts,
 }
 
 impl ChildSupervisor {
@@ -128,6 +130,7 @@ impl ChildSupervisor {
             group_serving: FxHashMap::default(),
             tokens: FxHashMap::default(),
             already_exited: Vec::new(),
+            fronts: front::Fronts::default(),
         }
     }
 
@@ -231,17 +234,8 @@ impl ChildSupervisor {
         }
     }
 
-    pub(super) fn select_serving(&mut self, child: &Child, cut: u64) {
-        if child.role == Role::Serving(cut)
-            && let Some(listener) = self.listeners.get_mut(&child.group)
-            && !listener.retiring
-            && listener.selected.is_none_or(|held| held <= cut)
-        {
-            listener.selected = Some(cut);
-        }
-    }
-
     pub(super) fn close(&mut self, group: Group) -> Event {
+        self.withdraw_front(&group);
         if let Some(listener) = self.listeners.remove(&group) {
             self.listener_by_name.remove(&group.name);
             self.tokens.remove(&listener.watch.token());
@@ -255,6 +249,7 @@ impl ChildSupervisor {
             listener.retiring = true;
             let _ = listener.watch.set(NONE);
         }
+        self.withdraw_front(group);
         self.check_retired(group, notices);
     }
 
@@ -313,13 +308,9 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) {
         let child = launch.child();
-        let Some(listener_fd) = self
-            .listeners
-            .get(&launch.group)
-            .map(|l| l.socket.as_raw_fd())
-        else {
+        if !self.listeners.contains_key(&launch.group) {
             return self.fail_active_start(&child, Refusal::UnknownGroup, notices);
-        };
+        }
         let scratch = self.scratch_of(&launch.group);
         match spawn_child(
             poll,
@@ -327,7 +318,6 @@ impl ChildSupervisor {
             &scratch,
             &launch,
             &image,
-            listener_fd,
             #[cfg(test)]
             self.stderr.as_ref(),
         ) {
@@ -482,7 +472,10 @@ impl ChildSupervisor {
             watch: Some(watch),
             child: Some(running),
             endpoint: prepared.endpoint.take(),
-            _front: prepared.front.take(),
+            front: match prepared.front.take() {
+                Some(stream) => front::FrontEnd::Held(stream),
+                None => front::FrontEnd::Absent,
+            },
             opened: None,
             opening: prepared.opening.take(),
             report: ChildReport::default(),
@@ -663,6 +656,7 @@ impl ChildSupervisor {
         if accepting {
             process.opened = None;
             kept.state.store_accepted = true;
+            self.sync_front(&child.group);
         }
         true
     }
@@ -732,6 +726,7 @@ impl ChildSupervisor {
         let mut endpoints = Vec::new();
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
+        self.turn_ingress(poll, events)?;
 
         for event in events {
             match self.tokens.get(&event.token()) {
@@ -937,6 +932,7 @@ impl ChildSupervisor {
             kept.state.phase = Phase::Exited(end.clone());
         }
         self.dec_active(child)?;
+        self.front_ended(child);
         notices.push(ChildNotice::Exited(child.clone()));
         notices.push(ChildNotice::ClaimReleased(child.clone()));
         notices.push(ChildNotice::Event(Event::Ended(child.clone(), end)));
