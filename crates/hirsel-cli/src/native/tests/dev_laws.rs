@@ -862,6 +862,23 @@ fn package_dev_takes_grants_from_program() {
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     let status: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(status["phase"], "ready");
+    let help = Command::new(&fixture.compiler)
+        .args([
+            "call",
+            "--url",
+            &format!("ws://{address}/hirsel"),
+            "--",
+            "--help",
+        ])
+        .current_dir(fixture.law.dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        help.status.success(),
+        "{}",
+        String::from_utf8_lossy(&help.stderr)
+    );
+    assert!(String::from_utf8_lossy(&help.stdout).contains("runner/dev_fixture_read"));
     assert!(dev.stop().contains("activation 1,"));
 }
 

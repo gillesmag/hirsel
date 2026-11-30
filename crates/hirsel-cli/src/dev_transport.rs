@@ -207,6 +207,37 @@ impl Request {
         Ok(Self { reader, head })
     }
 
+    pub(super) fn manifest_request(&self) -> Option<bool> {
+        let head_only = match self.head.split(|&byte| byte == b'\n').next()? {
+            b"GET /hirsel/manifest.json HTTP/1.1\r" => false,
+            b"HEAD /hirsel/manifest.json HTTP/1.1\r" => true,
+            _ => return None,
+        };
+        (!is_websocket(&self.head)).then_some(head_only)
+    }
+
+    pub(super) fn serve_manifest(
+        mut self,
+        head_only: bool,
+        describe: Option<&hirsel_sdk::Describe>,
+    ) -> Result<(), Error> {
+        let manifest = describe.map(hirsel_sdk::manifest_json).transpose();
+        let (status, body) = match &manifest {
+            Ok(Some(body)) => ("200 OK", body.as_str()),
+            Ok(None) => ("503 Service Unavailable", ""),
+            Err(_) => ("500 Internal Server Error", ""),
+        };
+        write!(
+            self.reader.stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )?;
+        if !head_only {
+            self.reader.stream.write_all(body.as_bytes())?;
+        }
+        manifest.map(|_| ())
+    }
+
     pub(super) fn forward(self, backend: SocketAddr) -> Result<Option<Upgrade>, Error> {
         let Self { mut reader, head } = self;
         if !is_websocket(&head) {

@@ -249,6 +249,12 @@ pub(super) fn serve(
 ) -> Result<(), Error> {
     let incoming = Request::read(stream)?;
     let mut observed = current.lock().unwrap().clone();
+    if let Some(head_only) = incoming.manifest_request() {
+        return incoming.serve_manifest(
+            head_only,
+            observed.as_ref().map(|release| release.describe.as_ref()),
+        );
+    }
     let Some(Upgrade {
         client,
         upstream,

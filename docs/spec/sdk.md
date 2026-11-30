@@ -630,8 +630,9 @@ to recover a retained outcome. `wss://` is refused as unsupported.
 **Schemas.** With SERVER, the CLI builds the SDK manifest from its Describe.
 The Describe registration allowance must match the serving Place. Without
 SERVER, the CLI fetches the v2 manifest published alongside the WebSocket
-ingress at the HTTP path with `/manifest.json` appended. The Frame codec is the same one the SDK
-uses, from the checked-in Runner frame schema. Before sending a Call, the CLI
+ingress at the HTTP path with `/manifest.json` appended. `hirsel dev` serves
+`/hirsel/manifest.json` from the active generation's Describe. The Frame codec
+is the same one the SDK uses, from the checked-in Runner frame schema. Before sending a Call, the CLI
 checks two things:
 
 - If Welcome names a launch digest, the digest, target and `n_place` must equal
