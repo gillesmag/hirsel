@@ -93,9 +93,11 @@ an authenticated launcher update or independent operator provisioning.
 A root-signed key authorization contains `schema`, a positive `sequence`, and `keys`, an array
 of grants. Each grant contains `public_key` (standard base64 of 32 raw bytes), `role` (either
 `record` or `pointer`) and `scope`. A record scope is a canonical tag or `*`. A pointer scope
-is an exact selector or `*`. The wildcard applies only to the granted role. Duplicate public
-keys and delegation to the root itself are invalid. A key ID, role, scope or signature mismatch
-refuses the statement.
+is an exact selector, `channel-and-series`, or `*`. The `channel-and-series` scope covers
+`stable`, `pre`, `latest` and every canonical `major.minor` selector. The wildcard applies
+only to the granted role. A public key may have one grant per role. Duplicate grants for
+the same key and role and delegation to the root itself are invalid. A key ID, role, scope or
+signature mismatch refuses the statement.
 
 Every accepted authorization replaces the entire prior grant list. Persist its sequence and
 payload digest with the verified bytes. A downloaded update must have a strictly greater
@@ -114,17 +116,27 @@ the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
 ## Qualification
 
-`tools/toolchain-dist/sign-release` binds the published tag, Git commit, complete checksum
-inventory, public asset metadata and per-host successful qualification jobs to the record.
-It hashes every asset and reads each archive's source identity and bundled runtime inventory.
-For new releases it requires the exact-tag qualification artifact for the workflow attempt and
-checks each published artifact's GitHub attestation against the repository, release workflow,
-tag ref, source commit and subject bytes. Refuse missing receipts or any digest disagreement.
-For `v0.4.2-pre`, the two archived site receipts identify the exact host validation job IDs and
-archive hashes. The historical record binds only the assets that release actually published.
+For every release cut starting with `v0.4.3-pre`, run `tools/toolchain-dist/sign-release` on
+the signing host after GitHub publishes and qualifies the tag and before promoting the catalog.
+Use the run ID from the tag's Release workflow and the path to the built `hirsel-release` binary.
 
-The release workflow supplies a verified record to the catalog producer after qualification.
-Pointer publication and consumer installation are separate operations. The shared fixture corpus
+```sh
+tools/toolchain-dist/sign-release --tag "$tag" --run "$release_run_id" \
+  --tool "$hirsel_release_binary" --key "$HOME/.config/hirsel/hirsel-release-signer.der" \
+  --output "$tag.json"
+```
+
+The command requires the exact-tag qualification artifact from the workflow attempt and both
+successful host jobs. It downloads the published assets, checks them against GitHub's metadata
+and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
+repository, release workflow, tag ref and source commit. It checks each archive's source identity
+and bundled runtime inventory. Only then does it use the host-held signer to write the envelope
+and print the payload digest. GitHub Actions publishes the assets, attestations and receipts.
+The operator supplies the signed record to the catalog producer.
+
+The trust directory retains the authorization and signed record for `v0.4.2-pre`. The active
+authorization retains the historical tag grant, so the catalog can verify that record directly.
+The shared fixture corpus
 under `crates/hirsel-distribution/src/statements/fixtures/` contains original envelope strings
 and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of the UTF-8
 string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next`, `pointer`,

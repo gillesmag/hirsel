@@ -10,6 +10,7 @@ pub const ENVELOPE_LIMIT: usize = 128 * 1024;
 const RECORD: &[u8] = b"hirsel.release.record.v2\0";
 const POINTER: &[u8] = b"hirsel.release.pointer.v2\0";
 const KEYS: &[u8] = b"hirsel.release.keys.v2\0";
+const CHANNEL_AND_SERIES: &str = "channel-and-series";
 
 fn require(condition: bool, reason: &'static str) -> Result<()> {
     if condition {
@@ -99,7 +100,7 @@ fn seal(domain: &[u8], key: &Ed25519KeyPair, bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(result)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Record,
@@ -141,12 +142,12 @@ impl Trust {
         for grant in &keys.keys {
             let public = b64(&grant.public_key)?;
             require(
-                public.len() == 32 && public != root && ids.insert(public),
+                public.len() == 32 && public != root && ids.insert((public, grant.role)),
                 "invalid or duplicate delegated key",
             )?;
             let valid = match grant.role {
                 Role::Record => Tag::try_from(grant.scope.clone()).is_ok(),
-                Role::Pointer => valid_selector(&grant.scope),
+                Role::Pointer => grant.scope == CHANNEL_AND_SERIES || valid_selector(&grant.scope),
             };
             require(grant.scope == "*" || valid, "invalid key scope")?;
         }
@@ -170,7 +171,12 @@ impl Trust {
     fn open(&self, bytes: &[u8], role: Role, scope: &str, domain: &[u8]) -> Result<Vec<u8>> {
         let envelope = Envelope::read(bytes)?;
         for grant in &self.keys.keys {
-            if grant.role == role && (grant.scope == "*" || grant.scope == scope) {
+            let in_scope = grant.scope == "*"
+                || grant.scope == scope
+                || (role == Role::Pointer
+                    && grant.scope == CHANNEL_AND_SERIES
+                    && channel_or_series(scope));
+            if grant.role == role && in_scope {
                 let public: [u8; 32] = b64(&grant.public_key)?
                     .try_into()
                     .map_err(|_| Failure::integrity("invalid Ed25519 key"))?;
@@ -351,14 +357,16 @@ pub struct Pointer {
 }
 
 fn valid_selector(s: &str) -> bool {
-    if matches!(s, "stable" | "latest" | "pre") || s.strip_prefix("commit:").is_some_and(commit) {
-        return true;
-    }
-    s.split_once('.').is_some_and(|(major, minor)| {
-        [major, minor]
-            .iter()
-            .all(|s| s.parse::<u64>().is_ok_and(|n| n.to_string() == **s))
-    })
+    channel_or_series(s) || s.strip_prefix("commit:").is_some_and(commit)
+}
+
+fn channel_or_series(s: &str) -> bool {
+    matches!(s, "stable" | "latest" | "pre")
+        || s.split_once('.').is_some_and(|(major, minor)| {
+            [major, minor]
+                .iter()
+                .all(|s| s.parse::<u64>().is_ok_and(|n| n.to_string() == **s))
+        })
 }
 impl Pointer {
     fn matches_tag(&self) -> bool {

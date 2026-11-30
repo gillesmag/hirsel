@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Sign published bytes after checking exact-tag qualification on both hosts."""
+"""Sign a published release on the host after verifying qualification and provenance."""
 import argparse
 from datetime import datetime
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -12,13 +13,15 @@ import sys
 import tarfile
 import tempfile
 from urllib.parse import quote
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 REPO = "hirsel-lang/hirsel"
+HOSTNAME = "github.com"
+WORKFLOW = ".github/workflows/release.yml"
+TRUST = Path(__file__).resolve().parent / "release-trust"
 HOST_JOBS = {"aarch64-apple-darwin": "validate / darwin", "x86_64-unknown-linux-gnu": "validate / linux"}
-HISTORICAL_TAG = "v0.4.2-pre"
-HISTORICAL_SITE_COMMIT = "14f470c7804907e37e9afa3385ee9ba31d77dc29"
 HEX = r"[0-9a-f]{64}"
+TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
 
 
 def check(ok, message):
@@ -39,7 +42,11 @@ def decode(data):
 
 
 def api(path):
-    return decode(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"]))
+    return decode(api_bytes(path))
+
+
+def api_bytes(path):
+    return subprocess.check_output(["gh", "api", "--hostname", HOSTNAME, f"repos/{REPO}/{path}"])
 
 
 def sha(path):
@@ -67,42 +74,31 @@ def targets(archive, commit):
     return sorted({row["target"] for row in runtimes})
 
 
-def evidence(tag, commit, run_id, historical):
+def evidence(tag, commit, run_id):
     run = api(f"actions/runs/{run_id}")
-    check(run["path"] == ".github/workflows/release.yml" and run["head_sha"] == commit
+    check(run["path"] == WORKFLOW and run["head_sha"] == commit
           and run["head_branch"] == tag and run["event"] in ("push", "workflow_dispatch"),
           "qualification run does not match release workflow, commit and tag")
-    jobs = api(f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
-    check(len(jobs) < 100, "incomplete qualification job list")
-    if historical:
-        check(tag == HISTORICAL_TAG, "unsupported historical qualification source")
-        path = f"repos/hirsel-lang/hirsel-site/contents/releases/{tag}.json?ref={HISTORICAL_SITE_COMMIT}"
-        data = decode(subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", path]))
-        check(data["commit"] == commit and data["validation_run"] == run_id, "historical receipt identity mismatch")
-    else:
-        name = f"qualified-{tag}-attempt-{run['run_attempt']}"
-        artifacts = api(f"actions/runs/{run_id}/artifacts?name={quote(name)}")["artifacts"]
-        matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
-        check(len(matches) == 1 and matches[0]["size_in_bytes"] <= 65536, "missing qualification receipt artifact")
-        blob = subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/artifacts/{matches[0]['id']}/zip"])
-        with ZipFile(io.BytesIO(blob)) as archive:
-            check(archive.namelist() == ["qualified.json"] and archive.infolist()[0].file_size <= 16384,
-                  "unexpected qualification artifact inventory")
-            data = decode(archive.read("qualified.json"))
-        check(data["v"] == 1 and data["managed"] is True, "incomplete installer qualification")
+    job_list = api(f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")
+    jobs = job_list["jobs"]
+    check(len(jobs) == job_list["total_count"], "incomplete qualification job list")
+    name = f"qualified-{tag}-attempt-{run['run_attempt']}"
+    artifacts = api(f"actions/runs/{run_id}/artifacts?name={quote(name)}")["artifacts"]
+    matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
+    check(len(matches) == 1 and matches[0]["size_in_bytes"] <= 65536, "missing qualification receipt artifact")
+    blob = api_bytes(f"actions/artifacts/{matches[0]['id']}/zip")
+    with ZipFile(io.BytesIO(blob)) as archive:
+        check(len(blob) <= 65536 and archive.namelist() == ["qualified.json"]
+              and archive.infolist()[0].file_size <= 16384,
+              "unexpected qualification artifact inventory")
+        data = decode(archive.read("qualified.json"))
+    check(data["v"] == 1 and data["managed"] is True, "incomplete installer qualification")
     check(data["tag"] == tag and set(data["hosts"]) == HOST_JOBS.keys(), "missing host qualification receipt")
-    hashes = {}
     for host, job_name in HOST_JOBS.items():
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
                   and job["head_sha"] == commit]
         check(len(passed) == 1, f"{host} qualification job missing")
-        row = data["hosts"][host]
-        if historical:
-            check(row["validation_job"] == passed[0]["id"], f"{host} historical job mismatch")
-            hashes[host] = row["archive_sha256"]
-        else:
-            hashes[host] = row
-    return data["sums_sha256"], hashes
+    return data["sums_sha256"], data["hosts"]
 
 
 def inventory(directory, release, expected_sums):
@@ -117,6 +113,7 @@ def inventory(directory, release, expected_sums):
         digest = sha(path)
         check(asset["digest"] == f"sha256:{digest}", f"published SHA-256 differs for {name}")
         assets[name] = digest
+    check({path.name for path in directory.iterdir()} == assets.keys(), "downloaded assets differ from release")
     check(assets["SHA256SUMS"] == expected_sums, "qualified checksum inventory differs from release")
     body = (directory / "SHA256SUMS").read_bytes()
     check(len(body) <= 1 << 20 and body.endswith(b"\n"), "invalid checksum inventory")
@@ -130,20 +127,19 @@ def inventory(directory, release, expected_sums):
     return sums
 
 
-def produce(args):
-    tag = args.tag
-    path_tag = quote(tag, safe="")
-    release = api(f"releases/tags/{path_tag}")
-    check(release["tag_name"] == tag and not release["draft"] and release["published_at"], "unpublished release")
-    commit = api(f"commits/{path_tag}")["sha"]
-    sums_digest, receipts = evidence(tag, commit, args.run, args.historical)
-    sums = inventory(args.assets, release, sums_digest)
+def qualified_hosts(tag, commit, release, directory, sums_digest, receipts):
+    sums = inventory(directory, release, sums_digest)
+    for asset in release["assets"]:
+        subprocess.run(["gh", "attestation", "verify", directory / asset["name"], "--hostname", HOSTNAME,
+                        "--repo", REPO, "--signer-workflow", f"{REPO}/{WORKFLOW}",
+                        "--source-ref", f"refs/tags/{tag}", "--source-digest", commit],
+                       check=True, stdout=sys.stderr)
     hosts = []
     used = {"install.sh"}
     for host, qualified in receipts.items():
         name = f"hirsel-{tag}-{host}.tar.gz"
         check(sums[name] == qualified, f"{host} qualification digest differs from archive")
-        archive = args.assets / name
+        archive = directory / name
         assets = []
         used.update([name, f"hirsel-fixtures-{tag}-{host}.tar.gz"])
         for role, prefix in (("worker", "hirsel-install"), ("launcher", "hirsel-launcher")):
@@ -151,28 +147,40 @@ def produce(args):
             if helper in sums:
                 assets.append(dict(role=role, host=host, name=helper, sha256=sums[helper]))
                 used.add(helper)
-            elif role == "worker" and not args.historical:
+            elif role == "worker":
                 raise ValueError(f"missing qualified worker {helper}")
         hosts.append(dict(host=host, name=name, size=archive.stat().st_size, sha256=qualified,
                           targets=targets(archive, commit), assets=assets))
     check(used == sums.keys(), "unrecognized or absent checksummed assets")
-    if not args.historical:
-        for asset in release["assets"]:
-            subprocess.run(["gh", "attestation", "verify", args.assets / asset["name"], "--repo", REPO,
-                            "--signer-workflow", f"{REPO}/.github/workflows/release.yml",
-                            "--source-ref", f"refs/tags/{tag}", "--source-digest", commit],
-                           check=True, stdout=sys.stderr)
+    return sorted(hosts, key=lambda h: h["host"])
+
+
+def produce(args):
+    tag = args.tag
+    check(re.fullmatch(TAG, tag) and args.run > 0, "expected an exact release tag and positive run ID")
+    release = api(f"releases/tags/{quote(tag, safe='')}")
+    check(release["tag_name"] == tag and not release["draft"] and release["published_at"], "unpublished release")
+    ref = quote(f"refs/tags/{tag}", safe="")
+    commit = api(f"commits/{ref}")["sha"]
+    sums_digest, receipts = evidence(tag, commit, args.run)
+    with tempfile.TemporaryDirectory(prefix="hirsel-release-") as scratch:
+        subprocess.run(["gh", "release", "download", "--repo", f"{HOSTNAME}/{REPO}",
+                        "--dir", scratch, "--pattern", "*", "--", tag], check=True)
+        hosts = qualified_hosts(tag, commit, release, Path(scratch), sums_digest, receipts)
     payload = dict(schema=2, tag=tag, commit=commit, published_at=int(datetime.fromisoformat(
         release["published_at"].replace("Z", "+00:00")).timestamp()), sums_sha256=sums_digest,
-        hosts=sorted(hosts, key=lambda h: h["host"]))
+        hosts=hosts)
     payload["class"] = "pre" if release["prerelease"] else "stable"
     data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     with tempfile.NamedTemporaryFile() as temp:
         temp.write(data)
         temp.flush()
-        wire = subprocess.check_output([args.tool, "sign-record", args.root, args.keys, args.key, tag, temp.name])
-    with args.output.open("xb") as output:
+        wire = subprocess.check_output([args.tool.resolve(), "sign-record", TRUST / "root.pub",
+                                        TRUST / "keys.json", args.key, tag, temp.name])
+    with tempfile.NamedTemporaryFile(dir=args.output.parent) as output:
         output.write(wire)
+        output.flush()
+        os.link(output.name, args.output)
     print(hashlib.sha256(data).hexdigest())
 
 
@@ -180,10 +188,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--run", required=True, type=int)
-    parser.add_argument("--historical", action="store_true")
-    for name in ["tool", "root", "keys", "key", "assets", "output"]:
+    for name in ["tool", "key", "output"]:
         parser.add_argument("--" + name, required=True, type=Path)
     try:
         produce(parser.parse_args())
-    except (KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
+    except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(f"sign-release: {error}")

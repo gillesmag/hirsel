@@ -258,5 +258,44 @@
     "input": "release",
     "expect": "helper digest mismatch",
     "body": "substituted worker"
+  },
+  {
+    "name": "host signer stable",
+    "op": "pointer",
+    "input": "host signer stable",
+    "selector": "stable",
+    "trust": "keys2-host",
+    "expect": "ok"
+  },
+  {
+    "name": "host signer 2.3",
+    "op": "pointer",
+    "input": "host signer 2.3",
+    "selector": "2.3",
+    "trust": "keys2-host",
+    "expect": "ok"
+  },
+  {
+    "name": "host signer commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "op": "pointer",
+    "input": "host signer commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "selector": "commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "trust": "keys2-host",
+    "expect": "unauthorized signer"
+  },
+  {
+    "name": "duplicate key in one role",
+    "op": "keys",
+    "input": "duplicate-grant-role",
+    "expect": "invalid or duplicate delegated key",
+    "previous": 1
+  },
+  {
+    "name": "host signer record",
+    "op": "record",
+    "input": "next-release",
+    "trust": "keys2-host",
+    "expect": "ok",
+    "pin": "988988a35a4c9702583939ddbba810e54efb87c750e9c5f14985f84871baa790"
   }
 ]
