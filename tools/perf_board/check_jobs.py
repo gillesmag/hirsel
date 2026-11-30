@@ -238,13 +238,16 @@ def launcher_cgroup(w):
 
 
 def law_receipt(logs, code):
+    sys.path.insert(0, str(ROOT / "core/tools"))
+    from law_report import read_test_report
+
     checked = expected = 0
     first_red = None
     timed_out = code == 124
     reports = 0
-    for path in sorted(logs.rglob("tests.json")) + sorted(logs.rglob("repeat.json")):
+    for path in sorted(logs.rglob("tests.jsonl")) + sorted(logs.rglob("repeat.jsonl")):
         try:
-            report = json.loads(path.read_text())
+            report, _ = read_test_report(path)
             tests = report["tests"]
         except (OSError, ValueError, KeyError):
             continue
@@ -307,7 +310,7 @@ def law_package(w, subject, output, seconds):
                             complete=True)
         return result
     if kind == "pins":
-        for output in sorted((logs / "pins" / package).glob("*/tests.json")):
+        for output in sorted((logs / "pins" / package).glob("*/tests.jsonl")):
             exit_file = output.parent / "exit.json"
             report = law_receipt(output.parent, json.loads(exit_file.read_text()) if exit_file.exists() else code)
             lock_error = evidence_line(output.parent / "lock-error.log")

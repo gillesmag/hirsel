@@ -801,7 +801,7 @@ impl Publication {
                     schema: UNIT_INDEX_SCHEMA,
                     units: kept,
                 };
-                publish(&store, index.key, &crate::encode(&written)?)?;
+                store.put_keyed(index.key, &crate::encode(&written)?)?;
             }
             (objects, false, false)
         };

@@ -13,6 +13,8 @@ pub mod foreign_settings;
 pub mod hex;
 pub mod host_op;
 pub mod launch;
+#[cfg(unix)]
+pub mod law_report;
 pub mod module_build;
 #[allow(non_upper_case_globals)]
 pub mod native_import;

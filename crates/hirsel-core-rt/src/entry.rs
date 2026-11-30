@@ -869,8 +869,6 @@ pub unsafe extern "C" fn hirsel_core_os_run_without_digest(
     }
 }
 
-// The entry selects the runner at compile time. Each launcher links through
-// to the process lifecycle it needs.
 unsafe fn run_os_with_sources<const UNITS: bool>(
     input: *const OsConfig,
     parameter_names: *const View,
@@ -879,6 +877,8 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     launch_metadata: fn(&str, u64, bool) -> Metadata,
     run: impl Fn(&Config, hirsel_rt_kernel::process::Entry) -> u8 + Sync,
 ) -> u8 {
+    // SAFETY: the generated OS entry is still on its original thread.
+    unsafe { crate::law_timing::init() };
     #[cfg(feature = "prof")]
     let _profile = crate::prof::Run::start();
     if UNITS && let Some(w) = crate::units::workers() {

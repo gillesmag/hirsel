@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
+pub mod law_report;
 pub mod trace;
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Stage {

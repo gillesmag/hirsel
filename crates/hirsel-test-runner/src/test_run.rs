@@ -440,6 +440,7 @@ impl<'product> TestProduct<'product> {
         laws: Option<Option<&Path>>,
         planning: bool,
     ) -> Result<CheckedLaunch<'product>, NativeStop> {
+        let _timing = hirsel_core_driver::meter::law_report::span("compile_check");
         let decl = self
             .0
             .test_entry(test)

@@ -47,6 +47,7 @@ fn run_compiler_request(
     mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let _reads = hirsel_core_driver::meter::trace::code_reads();
+    let discovery = hirsel_core_driver::meter::law_report::span("discovery");
     let historical = capture.is_some();
     let conclude = |outcome| {
         if historical {
@@ -411,16 +412,10 @@ fn run_compiler_request(
         installed.as_ref(),
         dev.as_deref_mut(),
     )?;
-    // A checkout supplies sources when requested. Default native builds
-    // use the bundled libraries even when invoked from the checkout.
-    let libraries = libraries.as_deref().or_else(|| {
-        ((source_libraries || installed.is_none()) && Path::new("core/std").is_dir())
-            .then_some(Path::new("core"))
-    });
     let directory = dir.as_deref().unwrap_or(Path::new("."));
-    let store = store
-        .or_else(|| install_root.as_ref().map(|root| root.join("core-packages")))
-        .unwrap_or_else(|| hirsel_core_driver::store::default_path(directory));
+    let libraries =
+        environment::libraries(libraries.as_deref(), source_libraries, installed.is_some());
+    let store = environment::store(store, install_root.as_deref(), directory);
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
     let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
     let select_runtime = || {
@@ -736,6 +731,8 @@ fn run_compiler_request(
         root_limit.get_or_insert(header.limit);
     }
     meter.finish("startup/discovery");
+    drop(discovery);
+    let check_time = hirsel_core_driver::meter::law_report::span("compile_check");
     // Concurrent requests share keyed artifacts. Their launch paths are private.
     let temporary_output =
         (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
@@ -854,6 +851,8 @@ fn run_compiler_request(
         let checked = output::check_result(checked, &sources, command, json)?;
         (checked, None)
     };
+    drop(check_time);
+    let request_setup = hirsel_core_driver::meter::law_report::span("request_setup");
     let (product, key) = match checked {
         hirsel_core_driver::checked::Checked::Product(product, key) => (product, key),
         hirsel_core_driver::checked::Checked::Unchanged => return conclude(Outcome::Exit(0)),
@@ -999,7 +998,8 @@ fn run_compiler_request(
             temporary_output,
             capture,
         };
-        return conclude(request.prepare()?);
+        let outcome = request.prepare().inspect(|_| drop(request_setup));
+        return conclude(outcome?);
     }
     let mut stopped = None;
     let mut module_unsupported = None;

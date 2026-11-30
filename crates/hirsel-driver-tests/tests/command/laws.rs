@@ -201,6 +201,77 @@ fn model_law_package(tests: &str) -> PackageLaw {
 }
 
 #[test]
+fn law_report_keeps_completed_phases_when_the_package_is_killed() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let law = PackageLaw::new();
+    law.app(
+        "app",
+        "tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])), dependencies: [],",
+    );
+    law.write(
+        "app/main.hirsel",
+        "@test fn first() -> Result[(), ()] { Ok(()) }\n\
+         @test fn second() -> Result[(), ()] { loop {} }\n",
+    );
+    let report = law.path("tests.jsonl");
+    std::fs::File::create(&report).unwrap();
+    let read = || {
+        std::fs::read_to_string(&report)
+            .unwrap()
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'))
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut child = law
+        .command(&["test", "app", "--laws", "--json", "-j", "1"], "packages")
+        .env(hirsel_core_ids::law_report::OUTPUT_ENV, &report)
+        .stdout(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let started = loop {
+        let reached_second = read()
+            .iter()
+            .filter(|row| row["phase"] == "worker_startup")
+            .count()
+            == 2;
+        if reached_second || Instant::now() >= deadline || child.try_wait().unwrap().is_some() {
+            break reached_second;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    if child.try_wait().unwrap().is_none() {
+        // SAFETY: this test created a separate group for the compiler and its
+        // test workers. Stop the blocked worker along with its supervisor.
+        let group = -i32::try_from(child.id()).unwrap();
+        assert_eq!(unsafe { libc::kill(group, libc::SIGKILL) }, 0);
+    }
+    let status = child.wait().unwrap();
+    let rows = read();
+    assert!(started, "exit {status}, records {rows:?}");
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    assert!(!rows.iter().any(|row| row.get("tests").is_some()));
+    let bodies = rows
+        .iter()
+        .filter(|row| row["phase"] == "body")
+        .collect::<Vec<_>>();
+    let [body] = bodies.as_slice() else {
+        panic!("the first body must survive the kill: {rows:?}");
+    };
+    let second = rows
+        .iter()
+        .rfind(|row| row["phase"] == "worker_startup")
+        .unwrap();
+    assert!(body["end_ns"].as_u64().unwrap() <= second["start_ns"].as_u64().unwrap());
+    assert!(rows.iter().any(|row| row["phase"] == "compile_check"));
+}
+
+#[test]
 fn model_law_table_reports_handler_failure() {
     let law = model_law_package(
         r#"

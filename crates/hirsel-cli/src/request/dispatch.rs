@@ -413,12 +413,22 @@ pub fn main(mut args: Vec<String>) -> ! {
     if let Some(worker) = compiler_worker(&args) {
         std::process::exit(worker());
     }
+    let report = if args.first().is_some_and(|arg| arg == "test") {
+        match hirsel_core_driver::meter::law_report::Report::from_env() {
+            Ok(report) => report,
+            Err(error) => std::process::exit(report_request_error(&error)),
+        }
+    } else {
+        None
+    };
     let structured = structured_execution(&args);
-    if structured.is_none()
+    if report.is_none()
+        && structured.is_none()
         && let Some(code) = crate::resident::submit(&args)
     {
         std::process::exit(code);
     }
+    let _timing = hirsel_core_driver::meter::law_report::enter(report);
     let error = match run(args) {
         Ok(outcome) => match conclude(outcome) {
             Ok(_) => unreachable!("a one-shot request exits in conclude"),

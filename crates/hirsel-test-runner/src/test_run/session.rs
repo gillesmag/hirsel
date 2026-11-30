@@ -573,6 +573,7 @@ impl TestSession {
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),
         };
+        let _timing = hirsel_core_driver::meter::law_report::span("test_preparation");
         let result = match self.units.get_mut(unit)?.step(&self.product, &cx, ran) {
             Ok(spec) => return Some(spec),
             Err(result) => result,
@@ -594,13 +595,16 @@ impl TestSession {
                 exclusive: Vec::new(),
             },
         );
+        let execution = hirsel_core_driver::meter::law_report::span("scheduler");
         super::launch::drive(&plan, &mut self)?;
+        drop(execution);
         self.finish()
     }
 
     /// Fold the law lock, baseline and coverage, print the report, and give
     /// the request's exit status.
     pub fn finish(mut self) -> Result<i32, Box<dyn std::error::Error>> {
+        let timing = hirsel_core_driver::meter::law_report::span("reporting");
         if let Some(current) = &self.law_inventory {
             crate::law_lock::update(&self.law_directory, |lock| {
                 lock.record(current, &self.observations)
@@ -618,6 +622,7 @@ impl TestSession {
         let summary = Summary::from_rows(&self.rows);
         let failed = law_red || summary.failed != 0 || summary.timed_out != 0;
         let passed = !self.no_tests && !failed;
+        drop(timing);
         self.reporter.finish(
             self.json,
             passed,

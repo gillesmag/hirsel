@@ -101,15 +101,6 @@ pub(crate) fn debug_alias(content: &[u8]) -> ContentHash {
 pub fn selection(hash: ContentHash) -> String {
     hash.to_string()
 }
-/// A keyed record, an executable or an entry record, is stored framed under
-/// its key: its bytes are a function of the key's inputs and are checked on
-/// every read, so no digest of them names them.
-fn cached(store: &Store, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
-    store.get(key)
-}
-fn publish(store: &Store, key: ContentHash, bytes: &[u8]) -> io::Result<()> {
-    store.put_keyed(key, bytes)
-}
 pub(crate) use options::environment;
 use options::{emit_bound, emit_unit};
 /// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
@@ -888,7 +879,7 @@ impl CheckProduct {
                         .and_then(|(_, m)| m.as_ref())
                         .map(cleanup_identity),
                 };
-                publish(&store, entry_key, &encode(&record)?)?;
+                store.put_keyed(entry_key, &encode(&record)?)?;
                 computed = bound.ok().and_then(|(_, m)| m);
                 record
             }
@@ -1014,9 +1005,8 @@ struct EntryRecord {
 }
 const ENTRY_SCHEMA: u32 = 2;
 fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryRecord>> {
-    Ok(cached(store, key)?
-        .and_then(|bytes| crate::decode::<EntryRecord>(&bytes))
-        .filter(|r| r.schema == ENTRY_SCHEMA))
+    let record: Option<EntryRecord> = store.get(key)?.as_deref().and_then(crate::decode);
+    Ok(record.filter(|r| r.schema == ENTRY_SCHEMA))
 }
 /// A cleanup module's own instance: its last.
 fn cleanup_identity(module: &Module) -> Identity {
@@ -1269,6 +1259,7 @@ fn link_objects(
         (binary, false)
     } else {
         let _phase = crate::meter::trace::span("executable link");
+        let _timing = crate::meter::law_report::span("link");
         let (sources, sources_key) = sources()?;
         let temp = store.scratch()?;
         let entry = temp.path().join("entry.o");

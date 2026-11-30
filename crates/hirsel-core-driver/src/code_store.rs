@@ -241,24 +241,33 @@ impl CodeStore {
     /// The `kind` object named `hash`: a pack's whole row, else, in a durable
     /// store, the loose file. A damaged row is not found.
     pub fn open(&self, kind: ObjectKind, hash: ContentHash) -> io::Result<Object> {
-        if let Some(bytes) = self.packs.lock().unwrap().read(kind, hash)? {
-            return Ok(Object {
-                len: bytes.len() as u64,
-                source: Source::Packed(io::Cursor::new(bytes)),
-                loose_key: None,
-            });
-        }
-        if self.cache.is_some() {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        let mut object = Object::file(
-            OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(self.path(kind, hash))?,
-        )?;
-        object.loose_key = Some((kind.code(), hash));
-        Ok(object)
+        crate::meter::law_report::lookup(
+            || -> io::Result<Object> {
+                if let Some(bytes) = self.packs.lock().unwrap().read(kind, hash)? {
+                    return Ok(Object {
+                        len: bytes.len() as u64,
+                        source: Source::Packed(io::Cursor::new(bytes)),
+                        loose_key: None,
+                    });
+                }
+                if self.cache.is_some() {
+                    return Err(io::ErrorKind::NotFound.into());
+                }
+                let mut object = Object::file(
+                    OpenOptions::new()
+                        .read(true)
+                        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                        .open(self.path(kind, hash))?,
+                )?;
+                object.loose_key = Some((kind.code(), hash));
+                Ok(object)
+            },
+            |result| match result {
+                Ok(_) => Some(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(false),
+                Err(_) => None,
+            },
+        )
     }
 
     /// Whether the store holds `object`: a whole pack row of its length, or,
@@ -281,6 +290,7 @@ impl CodeStore {
     /// Write a cache store's pending objects as one pack. A durable store's
     /// objects are written by `put`.
     pub(crate) fn commit(&self) -> io::Result<()> {
+        let _timing = crate::meter::law_report::span("store_write");
         self.packs.lock().unwrap().commit()
     }
 

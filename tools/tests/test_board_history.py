@@ -139,11 +139,11 @@ class BoardHistoryTest(unittest.TestCase):
             def package_result(w, code):
                 result = w.out / "laws/archive"
                 result.mkdir()
-                (result / "tests.json").write_bytes(wire.canonical({"tests": [
+                (result / "tests.jsonl").write_bytes(wire.canonical({"tests": [
                     {"definition": "archive@1/archive/read", "passed": True, "timed_out": False},
                     *([{"definition": "archive@1/archive/replay", "passed": False,
                         "timed_out": True}] if code else []),
-                ]}))
+                ]}) + b"\n")
                 return code
 
             with patch.dict(os.environ, {"HIRSEL_PERF_EMIT": ""}):

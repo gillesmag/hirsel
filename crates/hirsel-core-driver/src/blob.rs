@@ -36,6 +36,7 @@ impl Store {
     /// blob; returns the published file, open for reading, which holds
     /// exactly those bytes whatever later replaces or evicts the name.
     pub(crate) fn write_blob(&self, bare: Bare, bytes: &[u8]) -> io::Result<File> {
+        let _timing = crate::meter::law_report::span("store_write");
         let file = self.publish_to(|file| {
             write_bounded(file, &[bytes])?;
             Ok((self.blob_path(bare.address), file.try_clone()?))
@@ -85,12 +86,14 @@ impl Store {
     /// read from: whatever later replaces or evicts the name, that file
     /// holds the checked bytes.
     pub(crate) fn open_blob(&self, bare: Bare) -> io::Result<Option<(Vec<u8>, File)>> {
-        for (path, own) in self.layers(self.blob_path(bare.address)) {
-            if let Some(blob) = self.open_blob_at(&path, own, bare)? {
-                return Ok(Some(blob));
+        crate::meter::law_report::store_read(|| {
+            for (path, own) in self.layers(self.blob_path(bare.address)) {
+                if let Some(blob) = self.open_blob_at(&path, own, bare)? {
+                    return Ok(Some(blob));
+                }
             }
-        }
-        Ok(None)
+            Ok(None)
+        })
     }
     fn open_blob_at(
         &self,

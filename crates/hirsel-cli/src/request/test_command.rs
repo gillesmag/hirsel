@@ -49,6 +49,7 @@ pub(super) struct Request<'a> {
 
 impl Request<'_> {
     pub(super) fn prepare(self) -> Result<Outcome, Box<dyn std::error::Error>> {
+        let _timing = hirsel_core_driver::meter::law_report::span("test_planning");
         let Self {
             product,
             runs,

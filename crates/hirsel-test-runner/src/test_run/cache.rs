@@ -200,6 +200,7 @@ impl TestCache {
     }
 
     pub(super) fn get(&self, key: ContentHash, observe: bool, coverage: bool) -> Option<Pass> {
+        let _timing = hirsel_core_driver::meter::law_report::span("pass_cache");
         self.lookup(key, observe, coverage).ok()
     }
 

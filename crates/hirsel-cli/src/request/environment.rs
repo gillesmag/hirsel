@@ -2,7 +2,29 @@ use hirsel_core_driver::installation::{
     DOCS_URL, Environment, Flavour, Installed, Observation, version,
 };
 use hirsel_host_tools::compiler_executable;
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+pub(super) fn libraries(
+    explicit: Option<&Path>,
+    source_libraries: bool,
+    installed: bool,
+) -> Option<&Path> {
+    // A checkout supplies sources when requested. Default native builds
+    // use the bundled libraries even when invoked from the checkout.
+    explicit.or_else(|| {
+        ((source_libraries || !installed) && Path::new("core/std").is_dir())
+            .then_some(Path::new("core"))
+    })
+}
+
+pub(super) fn store(explicit: Option<PathBuf>, install: Option<&Path>, dir: &Path) -> PathBuf {
+    explicit
+        .or_else(|| install.map(|root| root.join("core-packages")))
+        .unwrap_or_else(|| hirsel_core_driver::store::default_path(dir))
+}
 
 fn label(flavour: Flavour) -> &'static str {
     if flavour.embedded {

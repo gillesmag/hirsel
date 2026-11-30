@@ -50,6 +50,7 @@ pub mod isa;
 pub mod latest;
 #[cfg(feature = "record")]
 mod law;
+mod law_timing;
 pub mod limit;
 mod media;
 #[cfg(feature = "prof")]

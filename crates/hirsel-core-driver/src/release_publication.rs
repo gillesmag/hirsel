@@ -828,7 +828,8 @@ impl Memos {
             return Ok(None);
         }
         let key = key("hirsel.recipe-unit-index.v2", &(options.compiler.0, entry))?;
-        let read = cached(&Store::cas(&options.cas)?, key)?
+        let read = Store::cas(&options.cas)?
+            .get(key)?
             .and_then(|bytes| crate::decode::<UnitIndex>(&bytes))
             .filter(|index| index.schema == UNIT_INDEX_SCHEMA)
             .unwrap_or_default();

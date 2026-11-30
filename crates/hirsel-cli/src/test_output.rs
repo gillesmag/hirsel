@@ -76,7 +76,7 @@ impl Reporter for Output {
             if let Some(regressions) = regressions {
                 report["law_regressions"] = serde_json::json!(regressions);
             }
-            writeln!(io::stdout().lock(), "{report}")
+            hirsel_core_driver::meter::law_report::finish(&report)
                 .map_err(|error| format!("write test report: {error}"))?;
         } else {
             for red in regressions.into_iter().flatten() {

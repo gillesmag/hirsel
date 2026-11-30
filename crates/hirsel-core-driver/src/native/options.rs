@@ -338,6 +338,7 @@ pub(super) fn emit_bound(
     instance: &Identity,
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
+    let _timing = crate::meter::law_report::span("codegen");
     // The compiler identity in the cache key covers slot sharing and verification.
     let mut shared = module.clone();
     shared.law_observation = options.recording;

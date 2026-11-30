@@ -32,6 +32,7 @@ import tempfile
 import time
 
 import external_pins
+from law_report import read_test_report, render_timing
 import sdk_package
 import scratch_owner
 
@@ -263,6 +264,20 @@ def check_packages(args, selected, compiler_scratch):
     return status
 
 
+def run_test_report(command, env, output, errors):
+    output.write_bytes(b"")
+    env = env | {"HIRSEL_LAW_REPORT": str(output)}
+    with errors.open("w") as stderr:
+        start_ns = time.monotonic_ns()
+        status = subprocess.run(command, cwd=ROOT, env=env, stdout=stderr, stderr=stderr).returncode
+        wall_ns = time.monotonic_ns() - start_ns
+    report, phases = read_test_report(output)
+    render_timing(report, phases, wall_ns)
+    if not report:
+        print("  test report incomplete", flush=True)
+    return status or int(not report), report
+
+
 def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     package = WORKSPACE / member
     inputs = [str(package), "--libraries", str(ROOT / "core")]
@@ -300,15 +315,9 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
 
 
 def run_tests(args, label, command, baseline_options, env, logs):
-    """One package's test run with its law comparison, and the nightly's rotated repeat."""
-    output = logs / "tests.json"
-    with output.open("w") as stdout, (logs / "stderr.log").open("w") as stderr:
-        status = subprocess.run(command + baseline_options, cwd=ROOT, env=env,
-                                stdout=stdout, stderr=stderr).returncode
-    try:
-        report = json.loads(output.read_text())
-    except ValueError:
-        report = {}
+    """Run a package and, if it used the pass cache, repeat one cached test."""
+    status, report = run_test_report(command + baseline_options, env, logs / "tests.jsonl",
+                                     logs / "stderr.log")
     regressions = report.get("law_regressions", [])
     empty = status == 2 and report.get("tests") == [] and not regressions
     print(f"{label}: {'no tests' if empty else f'exit {status}'}", flush=True)
@@ -320,10 +329,9 @@ def run_tests(args, label, command, baseline_options, env, logs):
         if cached:
             test = cached[date.today().toordinal() % len(cached)]
             print(f"  repeat {test}", flush=True)
-            with (logs / "repeat.json").open("w") as stdout, (logs / "repeat.stderr").open("w") as stderr:
-                repeated = subprocess.run(command + ["--exact", test, "--rerun"],
-                                          cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
-            status = status or repeated.returncode
+            repeated, _ = run_test_report(command + ["--exact", test, "--rerun"], env,
+                                          logs / "repeat.jsonl", logs / "repeat.stderr")
+            status = status or repeated
     return 0 if empty else status
 
 

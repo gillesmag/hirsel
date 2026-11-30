@@ -514,6 +514,7 @@ impl Store {
         kind: &str,
         parts: [&[u8]; N],
     ) -> io::Result<()> {
+        let _timing = crate::meter::law_report::span("store_write");
         if let Some(records) = &self.records {
             return records.write(path, &parts);
         }
@@ -656,14 +657,16 @@ impl Store {
     /// A body record read back under its address. Nothing escapes until both
     /// its checksums check; a short, long, foreign or damaged file is `None`.
     pub(crate) fn get_body(&self, key: ContentHash) -> io::Result<Option<Body>> {
-        let image = crate::meter::ImageRead::start(self.image);
-        let Some(bytes) = self.read_whole(&self.path(key), true, image.as_ref(), None)? else {
-            return Ok(None);
-        };
-        if self.image {
-            crate::meter::count(crate::meter::Count::ImageBodyBytes, bytes.len() as u64);
-        }
-        Ok(Body::split(bytes, key, image.as_ref()))
+        crate::meter::law_report::store_read(|| {
+            let image = crate::meter::ImageRead::start(self.image);
+            let Some(bytes) = self.read_whole(&self.path(key), true, image.as_ref(), None)? else {
+                return Ok(None);
+            };
+            if self.image {
+                crate::meter::count(crate::meter::Count::ImageBodyBytes, bytes.len() as u64);
+            }
+            Ok(Body::split(bytes, key, image.as_ref()))
+        })
     }
     /// Remove a record whose IR failed its check behind a valid head, so the
     /// next request misses it and checks the body again.
@@ -735,13 +738,14 @@ impl Store {
     /// Read and verify a record whose payload fits the supplied byte limit.
     pub fn get_bounded(&self, key: ContentHash, payload_limit: u64) -> io::Result<Option<Vec<u8>>> {
         let limit = payload_limit.saturating_add((HEADER + TRAILER) as u64);
-        Ok(self
-            .checked_at(&self.path(key), true, key, Some(limit))?
-            .map(|(mut bytes, end)| {
-                bytes.truncate(end);
-                bytes.drain(..HEADER);
-                bytes
-            }))
+        let checked = crate::meter::law_report::store_read(|| {
+            self.checked_at(&self.path(key), true, key, Some(limit))
+        })?;
+        Ok(checked.map(|(mut bytes, end)| {
+            bytes.truncate(end);
+            bytes.drain(..HEADER);
+            bytes
+        }))
     }
     /// A record's payload in one shared copy, never moved within its read
     /// buffer first.
@@ -753,12 +757,14 @@ impl Store {
     /// A framed record's bytes when they pass their check, and where its
     /// payload ends.
     fn checked(&self, key: ContentHash) -> io::Result<Option<(Vec<u8>, usize)>> {
-        for (path, own) in self.layers(self.path(key)) {
-            if let Some(checked) = self.checked_at(&path, own, key, None)? {
-                return Ok(Some(checked));
+        crate::meter::law_report::store_read(|| {
+            for (path, own) in self.layers(self.path(key)) {
+                if let Some(checked) = self.checked_at(&path, own, key, None)? {
+                    return Ok(Some(checked));
+                }
             }
-        }
-        Ok(None)
+            Ok(None)
+        })
     }
     fn checked_at(
         &self,

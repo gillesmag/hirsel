@@ -430,6 +430,7 @@ impl<'a> Plan<'a> {
         revisions: &[(String, [u8; 32])],
         (live_sites, uses, (members, keys)): (Option<&BTreeSet<u64>>, RuntimeUses, Inputs<'_>),
     ) -> Result<Vec<u8>> {
+        let _timing = crate::meter::law_report::span("codegen");
         let target = Target::from_triple(target)
             .ok_or_else(|| error(format!("{target} is not a Hirsel target")))?;
         let format = target.object_format();

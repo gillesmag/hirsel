@@ -111,6 +111,7 @@ impl LaunchSpec {
     /// Run the launch here: in a fresh private working directory, under this
     /// process's environment with the launch's changes, within its deadline.
     pub(crate) fn run(self) -> io::Result<Ran> {
+        let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
         let mut command = Command::new(&self.program);
         command.args(&self.args);
         for (name, value) in &self.env {
@@ -142,7 +143,14 @@ impl LaunchSpec {
         let execution = cache
             .as_ref()
             .and_then(|cache| cache.begin(self.pass.as_ref()?.1).ok());
+        drop(setup);
+        let process = hirsel_core_driver::meter::law_report::span("worker_process");
+        if let Some(process) = &process {
+            process.worker(&mut command);
+        }
         let (output, timed_out, wall_time) = execute(&mut command, self.timeout)?;
+        drop(process);
+        let _timing = hirsel_core_driver::meter::law_report::span("worker_cleanup");
         let laws = if self.foreign {
             LawReport::Foreign
         } else {
@@ -218,7 +226,9 @@ pub fn drive(plan: &Plan, steps: &mut impl Steps) -> io::Result<()> {
                 continue;
             }
             let completed = completed.clone();
+            let timing = hirsel_core_driver::meter::law_report::active();
             std::thread::Builder::new().spawn(move || {
+                let _timing = hirsel_core_driver::meter::law_report::enter(timing);
                 // A panic is a stop of this run, not of the session.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(spec)))
                     .unwrap_or_else(|_| Err("the test runner panicked".into()));
