@@ -1342,22 +1342,34 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
     // "rows" and its descriptor charge 260. One u64 -> u64 row is
     // 62 + round8(4 + 8) + round8(2 + 8) = 94.
     let policy = claim_law_policy()
+    let args = b"args"
     let codec: std.codec.Codec[KeyedPolicy] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, policy, mut raw) ?=> |_| Limit(Value)
+    // HTTP K-4: state, digest, expiry and encoded reply bound, then arguments.
+    // AP15 rounds each value's length up to a multiple of eight bytes.
+    let claim_header = 1u64 + 32 + 8 + 8
+    let admitted_value = ((claim_header + list.len(args) + 7) / 8) * 8
     // Op policy, admitted claim, open index, op count, principal count.
     let claim_rows = if keyed {
-        5 * 62 + 8 + ((list.len(raw) + 7) / 8) * 8 + 16 + 48 + 16 + 8 + 8 + 16 + 8
+        5 * 62 + 8 + ((list.len(raw) + 7) / 8) * 8 + 16 + admitted_value + 16 + 8 + 8 + 16 + 8
     } else {
         0u64
     }
+    // HTTP K-7 and AP1a: frame, COMMIT and section headers, three puts and
+    // a delete. The policy's reply_max is the Store's encoded Outcome bound.
+    let frame = 16 + 21 + 5 + (10 + 387 + claim_header + policy.reply_max) + (10 + 460) + (10 +
+        526) + (6 + 387)
+    // The keyed arm's ceiling lies between 70 * 2^21 and 70 * (2^22 - 1),
+    // so h = 1 + ceil(log2(floor(r / 70) + 1)) = 23.
     let reserved = if keyed {
-        526u64 + 590 + 10071 + 4 * (6 * 23 + 2) * 32768
+        526u64 + 590 + frame + 4 * (6 * 23 + 2) * 32768
     } else {
         0u64
     }
     let padding = if keyed {
-        8240u64 - 48
+        let max_value = claim_header + order.max(policy.arg_max, policy.reply_max)
+        ((max_value + 7) / 8) * 8 - admitted_value
     } else {
         0u64
     }
@@ -1399,7 +1411,7 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let pending = if keyed {
         let Accepted(take claim) = admit_claim(mut db, claim_law_key(b"one"), request_digest(
-            b"charge", b"args"), b"args", Some(clone(policy)))? else {
+            b"charge", args), args, Some(clone(policy)))? else {
             fail("expected an open claim")
         }
         Some(take claim)
