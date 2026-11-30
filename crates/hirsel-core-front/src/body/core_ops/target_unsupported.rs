@@ -7,10 +7,9 @@ use super::*;
 impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn target_unsupported(&mut self, n: NodeId) -> Option<Option<ValueId>> {
         let argument = self.kids(n).get(1).copied().unwrap_or(n);
-        let literal = self.kind(argument) == NodeKind::Literal
-            && self.token_kind(argument) == Some(TokenKind::String);
+        let literal = self.kind(argument) == NodeKind::Literal;
         let Some(why) = literal
-            .then(|| values::quoted_bytes(self.token_text(argument), false))
+            .then(|| self.string_literal_bytes(argument))
             .flatten()
         else {
             self.refuse(

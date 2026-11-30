@@ -3,6 +3,7 @@ use super::patterns::{Head, Subject};
 use super::*;
 use crate::BuildTarget;
 use hirsel_core_ir::{LayoutQuery, SwitchArm};
+use hirsel_core_syntax::quoted_bytes;
 
 impl Cx<'_, '_, '_> {
     /// Store a published aggregate once per module, before native layout.

@@ -290,7 +290,7 @@ impl ConstCx<'_, '_> {
             NodeKind::Literal
                 if node
                     .token
-                    .is_some_and(|t| item.tree.tokens[t.0 as usize].kind == TokenKind::String) =>
+                    .is_some_and(|t| item.tree.tokens[t.0 as usize].kind.is_string_literal()) =>
             {
                 return self.literal(n, Some(ty), false);
             }
@@ -700,12 +700,12 @@ impl ConstCx<'_, '_> {
             _ => None,
         });
         let (s, bits) = match item.tree.tokens[token.0 as usize].kind {
-            TokenKind::String if !negative => {
+            kind if !negative && kind.is_string_literal() => {
                 let Some(d) = self.p.core_decl("String") else {
                     return self.fail(n, "a string literal needs the core String type");
                 };
                 let ty = self.p.types.intern(TyKind::Adt(d, vec![]));
-                let bytes = crate::body::quoted_bytes(text, false)?;
+                let bytes = item.tree.string_literal_bytes(item.text, n)?;
                 let id = self.p.constant_strings.len() as u32;
                 self.p.constant_strings.push(bytes);
                 return Some(ConstValue {

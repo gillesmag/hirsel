@@ -1,7 +1,12 @@
 use super::*;
+use hirsel_core_syntax::quoted_bytes;
 mod tuple;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn string_literal_bytes(&self, n: NodeId) -> Option<Vec<u8>> {
+        self.item.tree.string_literal_bytes(self.item.text, n)
+    }
+
     pub(super) fn unsuffixed_number(&self, n: NodeId) -> bool {
         match self.token_kind(n) {
             Some(TokenKind::Integer) => int_suffix(self.token_text(n)).1.is_none(),
@@ -258,10 +263,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// view of its frame slot.
     fn static_literal(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let p = self.p;
-        let (Some(data), Some(decl)) = (
-            quoted_bytes(self.token_text(n), false),
-            p.core_decl("String"),
-        ) else {
+        let (Some(data), Some(decl)) = (self.string_literal_bytes(n), p.core_decl("String")) else {
             return self.gap_ty(n, "string literal form is not built");
         };
         let ty = self.t.mk(TyKind::Adt(decl, vec![]));
@@ -364,7 +366,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 (s, bits)
             }
             Some(TokenKind::Bytes) => return self.byte_string(n, want),
-            Some(TokenKind::String) => return self.static_literal(n, want),
+            Some(kind) if kind.is_string_literal() => return self.static_literal(n, want),
             _ => return self.gap_ty(n, "literal form is not built"),
         };
         let v = self.konst(Ty::Scalar(ty), bits, n);
@@ -986,5 +988,3 @@ fn field_step(case: Option<u32>, field: usize) -> Step {
         None => Step::Field(field),
     }
 }
-
-pub(crate) use hirsel_core_syntax::quoted_bytes;

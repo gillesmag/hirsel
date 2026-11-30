@@ -135,6 +135,7 @@
   (format_end)
   (string_literal)
   (raw_string_literal)
+  (raw_line)
   (byte_string_literal)
   (raw_byte_string_literal)
 ] @string

@@ -1,4 +1,32 @@
 //! Scalar decoding extracted from hirsel-syntax, adjusted to LANG-3 byte escapes.
+use crate::{NodeId, TokenId, TokenKind, Tree};
+
+impl Tree {
+    /// Decode the static bytes denoted by a string literal expression.
+    pub fn string_literal_bytes(&self, source: &str, node: NodeId) -> Option<Vec<u8>> {
+        let node = self.node(node);
+        let first = node.token?;
+        match self.tokens[first.0 as usize].kind {
+            TokenKind::String => quoted_bytes(self.token_text(source, first), false),
+            TokenKind::RawLine => {
+                let mut bytes = Vec::new();
+                bytes
+                    .try_reserve_exact((node.origin.span.end - node.origin.span.start) as usize)
+                    .ok()?;
+                for index in first.0..node.origin.tokens.end {
+                    if index != first.0 {
+                        bytes.push(b'\n');
+                    }
+                    let line = self.token_text(source, TokenId(index));
+                    bytes.extend_from_slice(&line.as_bytes()[2..]);
+                }
+                Some(bytes)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub fn character_value(spelling: &str) -> Option<char> {
     quoted_scalar(spelling.strip_prefix('\'')?.strip_suffix('\'')?, false)
 }

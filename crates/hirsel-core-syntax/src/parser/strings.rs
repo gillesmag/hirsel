@@ -1,7 +1,26 @@
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
-    pub(super) fn missing_field_expression<T>(&mut self) -> Parsed<T> {
+    pub(super) fn string_expression(&mut self, start: usize) -> Parsed<NodeId> {
+        match self.current.kind {
+            TokenKind::FormatStart => self.interpolation(start),
+            TokenKind::RawLine => self.raw_lines(start),
+            _ => self.missing_field_expression(),
+        }
+    }
+
+    fn raw_lines(&mut self, start: usize) -> Parsed<NodeId> {
+        if self.mode == ParseMode::Data {
+            return self.fail("LANG-3", "a data string cannot use raw lines");
+        }
+        let first = self.bump();
+        while self.current.kind == TokenKind::RawLineContinuation {
+            self.bump();
+        }
+        self.node(start, NodeKind::Literal, Some(first), &[])
+    }
+
+    fn missing_field_expression<T>(&mut self) -> Parsed<T> {
         let start = self.current.span.start;
         self.diagnostics.push(Diagnostic::error(
             "LANG-3",
@@ -13,7 +32,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         ));
         Err(())
     }
-    pub(super) fn interpolation(&mut self, s: usize) -> Parsed<NodeId> {
+    fn interpolation(&mut self, s: usize) -> Parsed<NodeId> {
         if self.mode == ParseMode::Data {
             return self.fail("LANG-3", "a data string cannot contain format fields");
         }

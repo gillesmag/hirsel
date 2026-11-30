@@ -314,6 +314,7 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     let mut column = 0;
     let mut wrap = None;
     let mut line = false;
+    let mut raw_indent = 0;
     let mut previous: Option<(TokenKind, Role)> = None;
     let mut entries = tokens.iter().zip(roles);
     while let Some((token, &role)) = entries.next() {
@@ -343,20 +344,34 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         }
         let comment = token.kind.is_trivia();
         let trailing = comment && !original_newline;
+        let raw_line = token.kind.is_raw_line();
+        let previous_raw_line = previous.is_some_and(|(kind, _)| kind.is_raw_line());
+        if token.kind == TokenKind::RawLine {
+            raw_indent = usize::from(!role.line_before);
+        }
         // A trailing comment belongs before the previous token's pending break.
         // An indented group opener always puts its contents on a new line.
         let after_open = previous.is_some_and(|(_, r)| r.open);
-        let break_here = role.line_before
+        let break_here = raw_line
+            || role.line_before
             || (line && (!trailing || after_open))
             || (comment && original_newline);
         if break_here && !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if token.kind == TokenKind::RawLine && previous_raw_line {
             out.push('\n');
         }
         if out.is_empty() || out.ends_with('\n') {
             let continued = !role.line_before
                 && (grammar::line_continuation(token.symbol)
                     || grammar::ASSIGN.contains(&token.symbol));
-            let depth = indent + usize::from(continued);
+            let depth = indent
+                + if raw_line {
+                    raw_indent
+                } else {
+                    usize::from(continued)
+                };
             out.push_str(&INDENT.repeat(depth));
             column = INDENT.len() * depth;
             wrap = None;
@@ -387,7 +402,8 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
             indent += 1;
         }
         // Every comment runs to its line end (LANG-1), and no token spans a line.
-        line = (trailing && line)
+        line = raw_line
+            || (trailing && line)
             || role.line_after
             || (token.kind == TokenKind::Semicolon && !role.inline_semicolon)
             || comment;

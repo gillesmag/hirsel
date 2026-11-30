@@ -21,19 +21,15 @@ impl Cx<'_, '_, '_> {
             return None;
         };
         let path = &self.p.decls[decl.index()].path;
-        if self.token_kind(alias) != Some(TokenKind::String) {
+        let Some(alias_bytes) = self.string_literal_bytes(alias) else {
             self.refuse(
                 "LANG-12",
                 alias,
                 "a data witness requires a literal module alias",
             );
             return None;
-        }
-        let alias = String::from_utf8(hirsel_core_syntax::quoted_bytes(
-            self.token_text(alias),
-            false,
-        )?)
-        .ok()?;
+        };
+        let alias = String::from_utf8(alias_bytes).ok()?;
         let schema = match self.p.data_descriptor(path, &alias) {
             Ok(schema) => schema,
             Err(error) => {

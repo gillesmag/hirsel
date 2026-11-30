@@ -14,13 +14,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let f = self.named_callee(callee)?;
-        if !self.p.fns[f].path.is_core("string.from")
-            || self.kind(argument) != NodeKind::Literal
-            || self.token_kind(argument) != Some(TokenKind::String)
-        {
+        if !self.p.fns[f].path.is_core("string.from") || self.kind(argument) != NodeKind::Literal {
             return None;
         }
-        let len = values::quoted_bytes(self.token_text(argument), false)?.len() as u64;
+        let len = self.string_literal_bytes(argument)?.len() as u64;
         (len != 0 && len <= FRAME_LIST_BYTES).then_some(len)
     }
 

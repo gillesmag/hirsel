@@ -29,6 +29,24 @@ test("the compiled grammar and staged query produce UTF-16 ranges", async () => 
   }
 });
 
+test("raw line highlighting preserves payload spaces and stops at CRLF", async () => {
+  const { parser, query } = await createHighlighter(grammar);
+  const source = 'fn f() {\r\n  #|  "é😀" // text\r\n\t#|\r\n  // comment\r\n  42\r\n}';
+  const tree = parser.parse(source);
+  assert.ok(tree);
+  try {
+    assert.equal(tree.rootNode.hasError, false);
+    const highlighted = highlightRanges(query, tree)
+      .filter((range) => tokenTypes[range.type] === "string" || tokenTypes[range.type] === "comment")
+      .map((range) => source.slice(range.start, range.end));
+    assert.deepEqual(highlighted, ['#|  "é😀" // text', "#|", "// comment"]);
+  } finally {
+    tree.delete();
+    query.delete();
+    parser.delete();
+  }
+});
+
 test("an attribute token splits at CRLF and skips empty lines", async () => {
   const { parser, query } = await createHighlighter(grammar);
   const source = "@compact(\r\n\r\nu32) type T {}";

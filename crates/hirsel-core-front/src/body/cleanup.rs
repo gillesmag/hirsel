@@ -240,7 +240,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 if args.is_empty() && self.p.decls[d.index()].role == Some(Role::String) =>
             {
                 let literal = match self.kind(value) {
-                    NodeKind::Literal => self.token_kind(value) == Some(TokenKind::String),
+                    NodeKind::Literal => self
+                        .token_kind(value)
+                        .is_some_and(TokenKind::is_string_literal),
                     NodeKind::Path => self.p.resolved(self.at, value).is_some_and(|use_| {
                         use_.projections.is_empty()
                             && matches!(use_.target, Target::Definition(id)

@@ -3362,6 +3362,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "raw_string_lines"
+        },
+        {
+          "type": "SYMBOL",
           "name": "identifier"
         },
         {
@@ -4990,6 +4994,31 @@
         ]
       }
     },
+    "raw_string_lines": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "raw_line"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_raw_line_break"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "raw_line"
+              }
+            ]
+          }
+        }
+      ]
+    },
     "format_literal": {
       "type": "SEQ",
       "members": [
@@ -5533,6 +5562,14 @@
     {
       "type": "SYMBOL",
       "name": "_bytes_mode"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "raw_line"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_raw_line_break"
     }
   ],
   "inline": [],

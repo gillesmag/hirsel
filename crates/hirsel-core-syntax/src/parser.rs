@@ -5,8 +5,8 @@ mod borrowed;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
 mod document;
-mod interpolation;
 mod recovery;
+mod strings;
 mod subject;
 
 use crate::{grammar::*, *};
@@ -1063,12 +1063,12 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         let s = self.pos;
         if matches!(
             self.current.kind,
-            TokenKind::FormatEnd | TokenKind::FormatMiddle
+            TokenKind::FormatStart
+                | TokenKind::FormatEnd
+                | TokenKind::FormatMiddle
+                | TokenKind::RawLine
         ) {
-            return self.missing_field_expression();
-        }
-        if self.current.kind == TokenKind::FormatStart {
-            return self.interpolation(s);
+            return self.string_expression(s);
         }
         if self.at(sym::BYTES) && self.word(1) == sym::LBRACKET {
             return self.bytes_of();

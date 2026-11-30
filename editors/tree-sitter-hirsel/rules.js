@@ -91,6 +91,7 @@ module.exports = (name, entry, data = false) => grammar({
     $.line_comment, $.raw_string_literal, $.raw_byte_string_literal,
     $._expression_newline, $._entry_newline, $._exit_newline, $._trivia_newline,
     $._item_newline, $.steps_mode, $._projection_dot, $._error_recovery, $._bytes_mode,
+    $.raw_line, $._raw_line_break,
   ],
 
   conflicts: $ => [
@@ -239,7 +240,8 @@ module.exports = (name, entry, data = false) => grammar({
     mapper_arm: $ => seq('|', field('pattern', $._pattern), '|', field('value', $._prefix)),
 
     _primary: $ => choice(
-      $._literal, ...(data ? [] : [$.format_literal]), $.identifier, $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
+      $._literal, ...(data ? [] : [$.format_literal, $.raw_string_lines]), $.identifier,
+      $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
       $.tuple_expression, $.array_expression, $.repeat_array_expression,
       $.block, $.labelled_expression, $._loop, $.if_expression, $.match_expression,
       $.closure, $.region_expression, $.bound_expression,
@@ -326,6 +328,7 @@ module.exports = (name, entry, data = false) => grammar({
     )),
     string_literal: _ => token(seq('"', stringContents, '"')),
     ...(data ? {} : {
+      raw_string_lines: $ => seq($.raw_line, repeat(seq($._raw_line_break, $.raw_line))),
       format_literal: $ => seq(
         $.format_start, $.format_field, repeat(seq($.format_middle, $.format_field)), $.format_end,
       ),

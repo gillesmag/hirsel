@@ -59,6 +59,40 @@ fn zst_list_and_literal_capacity() {
 }
 
 #[test]
+fn raw_string_line_bytes() {
+    use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse};
+    let fixture = super::root().join("cases/body/raw-string-lines.hirsel");
+    let source = std::fs::read_to_string(&fixture).unwrap();
+    let mode = ParseMode::Source;
+    let mut symbols = Symbols::default();
+    for source in [source.clone(), source.replace('\n', "\r\n")] {
+        let failures = super::run_source_case(&fixture, source.clone());
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        let parsed = parse(&source, mode, &mut symbols);
+        let formatted = format_verified(&parsed, mode, &mut symbols)
+            .unwrap()
+            .unwrap();
+        let parsed = parse(&formatted, mode, &mut symbols);
+        assert_eq!(
+            format_verified(&parsed, mode, &mut symbols).unwrap(),
+            Some(formatted)
+        );
+    }
+    for (source, bad) in [
+        ("const BAD: String = #|inline\n", "#|"),
+        ("const BAD: String =\n    #|a\u{202e}b\n", "\u{202e}"),
+    ] {
+        let parsed = parse(source, mode, &mut symbols);
+        let diagnostics: Vec<_> = parsed
+            .diagnostics
+            .iter()
+            .map(|d| &source[d.primary.start as usize..d.primary.end as usize])
+            .collect();
+        assert_eq!(diagnostics, [bad], "{source:?}");
+    }
+}
+
+#[test]
 fn format_literal_bytes_and_admission() {
     use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse};
     let root = super::root().join("cases/body");

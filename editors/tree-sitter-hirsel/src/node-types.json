@@ -139,6 +139,10 @@
           "named": true
         },
         {
+          "type": "raw_string_lines",
+          "named": true
+        },
+        {
           "type": "raw_string_literal",
           "named": true
         },
@@ -295,6 +299,10 @@
         },
         {
           "type": "raw_byte_string_literal",
+          "named": true
+        },
+        {
+          "type": "raw_string_lines",
           "named": true
         },
         {
@@ -467,6 +475,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -616,6 +628,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -819,6 +835,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -973,6 +993,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -1204,6 +1228,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -1384,6 +1412,10 @@
           "named": true
         },
         {
+          "type": "raw_string_lines",
+          "named": true
+        },
+        {
           "type": "raw_string_literal",
           "named": true
         },
@@ -1555,6 +1587,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -1747,6 +1783,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -1908,6 +1948,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -2331,6 +2375,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -2655,6 +2703,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -2862,6 +2914,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -3023,6 +3079,10 @@
         },
         {
           "type": "raw_byte_string_literal",
+          "named": true
+        },
+        {
+          "type": "raw_string_lines",
           "named": true
         },
         {
@@ -3446,6 +3506,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -3616,6 +3680,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -3755,6 +3823,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -3975,6 +4047,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -4209,6 +4285,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -4461,6 +4541,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -4646,6 +4730,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -4803,6 +4891,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -4994,6 +5086,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -5151,6 +5247,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -5347,6 +5447,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -5588,6 +5692,10 @@
         },
         {
           "type": "raw_byte_string_literal",
+          "named": true
+        },
+        {
+          "type": "raw_string_lines",
           "named": true
         },
         {
@@ -5838,6 +5946,21 @@
     }
   },
   {
+    "type": "raw_string_lines",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "raw_line",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "region_expression",
     "named": true,
     "fields": {
@@ -5987,6 +6110,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -6152,6 +6279,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -6335,6 +6466,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -6485,6 +6620,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -6630,6 +6769,10 @@
         },
         {
           "type": "raw_byte_string_literal",
+          "named": true
+        },
+        {
+          "type": "raw_string_lines",
           "named": true
         },
         {
@@ -6948,6 +7091,10 @@
             "named": true
           },
           {
+            "type": "raw_string_lines",
+            "named": true
+          },
+          {
             "type": "raw_string_literal",
             "named": true
           },
@@ -7210,6 +7357,10 @@
           },
           {
             "type": "raw_byte_string_literal",
+            "named": true
+          },
+          {
+            "type": "raw_string_lines",
             "named": true
           },
           {
@@ -7628,6 +7779,10 @@
   },
   {
     "type": "raw_byte_string_literal",
+    "named": true
+  },
+  {
+    "type": "raw_line",
     "named": true
   },
   {

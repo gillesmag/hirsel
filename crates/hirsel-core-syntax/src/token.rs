@@ -97,8 +97,17 @@ pub enum TokenKind {
     FormatMiddle,
     FormatEnd,
     FormatSpec,
+    RawLine,
+    /// A marked line immediately following another marked line.
+    RawLineContinuation,
 }
 impl TokenKind {
+    pub fn is_string_literal(self) -> bool {
+        matches!(self, Self::String | Self::RawLine)
+    }
+    pub(crate) fn is_raw_line(self) -> bool {
+        matches!(self, Self::RawLine | Self::RawLineContinuation)
+    }
     #[inline]
     pub fn symbol(self) -> Symbol {
         if (self as u8) <= 76 {

@@ -248,6 +248,7 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         let kind = match self.bytes[self.pos] {
             b'/' if self.starts(b"//") => self.line_comment(),
             b'/' if self.starts(b"/*") => self.block_comment_refusal(),
+            b'#' if self.starts(b"#|") => self.raw_line(),
             b'r' if self.raw_start(false).is_some() => self.raw_string(false),
             b'b' if self.raw_start(true).is_some() => self.raw_string(true),
             b')' if self.holes.last().is_some_and(|&(_, depth)| depth == 0) => {
@@ -392,28 +393,52 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
         kind
     }
-    // Validate a source scalar while traversing a comment to its line end.
-    fn comment_scalar(&mut self) {
-        let start = self.pos;
-        if self.bytes[start].is_ascii() {
-            self.pos += 1;
-            return;
-        }
-        let (ch, len) = scalar(&self.bytes[start..]);
-        self.pos += len;
-        if ch.is_none_or(bidi) {
-            self.error("LANG-1", start, self.pos, "forbidden character in comment");
+    fn skip_to_line_end(&mut self, message: &str) {
+        while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b'\r' | b'\n') {
+            let start = self.pos;
+            if self.bytes[start].is_ascii() {
+                self.pos += 1;
+                continue;
+            }
+            let (ch, len) = scalar(&self.bytes[start..]);
+            self.pos += len;
+            if ch.is_none_or(bidi) {
+                self.error("LANG-1", start, self.pos, message);
+            }
         }
     }
-    fn skip_to_line_end(&mut self) {
-        while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b'\r' | b'\n') {
-            self.comment_scalar();
+    fn raw_line(&mut self) -> TokenKind {
+        let start = self.pos;
+        if !self.newline && !self.output.tokens.is_empty() {
+            self.error(
+                "LANG-3",
+                start,
+                start + 2,
+                "a raw line must start after indentation",
+            );
+        }
+        // Put adjacency on the token tape so the canonical reuse key distinguishes
+        // two expressions separated by a blank line from one raw string.
+        let continues = self.output.tokens.last().is_some_and(|previous| {
+            previous.kind.is_raw_line()
+                && self.bytes[previous.span.end as usize..start]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
+                    == 1
+        });
+        self.pos += 2;
+        self.skip_to_line_end("forbidden character in raw line");
+        if continues {
+            TokenKind::RawLineContinuation
+        } else {
+            TokenKind::RawLine
         }
     }
     fn line_comment(&mut self) -> TokenKind {
         let doc = self.starts(b"///");
         self.pos += 2;
-        self.skip_to_line_end();
+        self.skip_to_line_end("forbidden character in comment");
         if doc {
             TokenKind::DocLine
         } else {
@@ -424,7 +449,7 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
     fn block_comment_refusal(&mut self) -> TokenKind {
         let start = self.pos;
         self.pos += 2;
-        self.skip_to_line_end();
+        self.skip_to_line_end("forbidden character in comment");
         self.error(
             "LANG-1",
             start,

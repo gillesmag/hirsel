@@ -97,7 +97,6 @@ use types::*;
 pub(crate) use types::{
     float_binary_bits, float_negate_bits, float_suffix, int_magnitude, int_suffix, parse_float_bits,
 };
-pub(crate) use values::quoted_bytes;
 
 /// Source conventions survive physical sealing. Generated fixed-ABI glue has the
 /// same source and physical convention, recorded unchanged here.
