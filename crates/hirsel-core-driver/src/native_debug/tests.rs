@@ -454,50 +454,39 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                     .unwrap();
                 let base = BaseAddresses::default().set_eh_frame(frame.address());
                 let eh = EhFrame::new(frame.data().unwrap(), LittleEndian);
-                // ELF collects whole sections; Mach-O objects are split into
-                // atoms at every symbol, so the unreferenced one goes either way.
-                let stripped = match target.object_format() {
-                    ObjectFormat::Elf => split,
-                    ObjectFormat::MachO => true,
-                };
-                assert_eq!(image.symbol_by_name(&dead_name).is_none(), stripped);
-                let names: &[&str] = if stripped {
-                    &[&live_name]
-                } else {
-                    &[&live_name, &dead_name]
-                };
+                // Cranelift emits each function in its own section, even in a
+                // whole object, so the link collects the unreferenced function.
+                assert!(image.symbol_by_name(&dead_name).is_none(), "{target:?}");
                 let text = image.section_by_name(match target.object_format() {
                     ObjectFormat::Elf => ".text",
                     ObjectFormat::MachO => "__text",
                 });
-                for name in names {
-                    let symbol = image.symbol_by_name(name).unwrap();
-                    // Mach-O records no symbol sizes; a function runs to the
-                    // next symbol or the end of its section.
-                    let size = match target.object_format() {
-                        ObjectFormat::Elf => symbol.size(),
-                        ObjectFormat::MachO => {
-                            let text = text.as_ref().unwrap();
-                            image
-                                .symbols()
-                                .map(|other| other.address())
-                                .filter(|&address| address > symbol.address())
-                                .min()
-                                .unwrap_or(text.address() + text.size())
-                                .min(text.address() + text.size())
-                                - symbol.address()
-                        }
-                    };
-                    let fde = eh
-                        .fde_for_address(&base, symbol.address(), EhFrame::cie_from_offset)
-                        .unwrap();
-                    assert_eq!(
-                        (fde.initial_address(), fde.len()),
-                        (symbol.address(), size),
-                        "{target:?} {name}"
-                    );
-                    assert_eq!(fde.cie().fde_address_encoding().unwrap().0, 0x1b);
-                }
+                let symbol = image.symbol_by_name(&live_name).unwrap();
+                // Mach-O records no symbol sizes. A function runs to the
+                // next symbol or the end of its section.
+                let size = match target.object_format() {
+                    ObjectFormat::Elf => symbol.size(),
+                    ObjectFormat::MachO => {
+                        let text = text.as_ref().unwrap();
+                        image
+                            .symbols()
+                            .map(|other| other.address())
+                            .filter(|&address| address > symbol.address())
+                            .min()
+                            .unwrap_or(text.address() + text.size())
+                            .min(text.address() + text.size())
+                            - symbol.address()
+                    }
+                };
+                let fde = eh
+                    .fde_for_address(&base, symbol.address(), EhFrame::cie_from_offset)
+                    .unwrap();
+                assert_eq!(
+                    (fde.initial_address(), fde.len()),
+                    (symbol.address(), size),
+                    "{target:?} {live_name}"
+                );
+                assert_eq!(fde.cie().fde_address_encoding().unwrap().0, 0x1b);
                 match target.object_format() {
                     ObjectFormat::Elf => {}
                     ObjectFormat::MachO => macho_structure(&bytes),
@@ -514,19 +503,17 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                             .find(|segment| segment.name() == Ok(Some("__TEXT")))
                             .unwrap()
                             .address();
-                        for name in names {
-                            let address = image.symbol_by_name(name).unwrap().address();
-                            let encoding = entries[&(address - text_base)];
-                            assert_eq!(encoding & 0x0f00_0000, 0x0300_0000, "{name}:\n{dump}");
-                            let fde = eh
-                                .fde_from_offset(
-                                    &base,
-                                    gimli::EhFrameOffset((encoding & 0x00ff_ffff) as usize),
-                                    EhFrame::cie_from_offset,
-                                )
-                                .unwrap();
-                            assert_eq!(fde.initial_address(), address, "{name}");
-                        }
+                        let address = symbol.address();
+                        let encoding = entries[&(address - text_base)];
+                        assert_eq!(encoding & 0x0f00_0000, 0x0300_0000, "{live_name}:\n{dump}");
+                        let fde = eh
+                            .fde_from_offset(
+                                &base,
+                                gimli::EhFrameOffset((encoding & 0x00ff_ffff) as usize),
+                                EhFrame::cie_from_offset,
+                            )
+                            .unwrap();
+                        assert_eq!(fde.initial_address(), address, "{live_name}");
                     }
                 }
             }
