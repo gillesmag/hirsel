@@ -15,8 +15,11 @@ const RPC_BODY_MAX: u64 = 1024
 // PlaceFrame has the largest envelope: four u64 fields, the case tag and the byte count.
 const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4
 
+// Bind proves the sender's live incarnation on a fresh link before a Compute link may
+// ride on it; the peer that does not dial answers it once.
 type Body: codec + send = Join | Fetch(u64) | Row(fleet_kernel.roster.Member,
     fleet_kernel.health.Observation) | Rpc(nonce: u64, data: Bytes) | PlaceFrame(u64, u64, Bytes)
+    | Bind
 
 type Envelope: codec + send {
     node: u64,
@@ -119,6 +122,11 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
         forget(mut h, fleet_kernel.advisory.roster_slot(m.node))
         return
     }
+    if msg.incarnation == m.incarnation {
+        if let Some(mut live) = h.links[fleet_kernel.advisory.roster_slot(m.node)] {
+            live.verified = true
+        }
+    }
     if let Join = msg.body {
         if h.local.node == h.local.controller {
             if msg.incarnation < m.incarnation {
@@ -175,6 +183,11 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
                 }
             }
         },
+        Bind => {
+            if !dialer(h, m.node) {
+                let _ = transmit(mut h, m.node, Bind)
+            }
+        },
         Join => (),
     }
 }
@@ -214,19 +227,28 @@ fn sync_rows(mut h: HostLinks, now: u64) {
 
 /// Run a bounded IO round. The caller consumes one round of messages at a time.
 /// The timer also wakes idle sockets for reconnect, membership polling and expiry.
+/// Control is committed and handled before Compute (COMP-10); Compute link events are
+/// collected for `compute_events`.
 pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, mut out: List[
     Incoming]) -> Result[(), LinkError] waits {
     list.clear(mut out)
     let now = host.mono_ns(clock)
     maintain(mut h, now)
+    compute_maintain(mut h, now)
     sync_rows(mut h, now)
+    refill_reads(mut h)
     let mut events: List[quic.Event] = list.new()
-    let wake = order.min(until, int.saturating_add(now, 10000000))
-    quic.drive(mut h.ep, clock, mut socket, wake, mut events) ?=> |e| Network(e)
+    quic.timeout(mut h.ep, now, mut events)
+    let next = send_round(mut h, clock, mut socket, now) ?=> |e| Network(e)
+    let wake = order.min(next, order.min(until, int.saturating_add(now, 10000000)))
+    receive_round(mut h, clock, mut socket, wake, mut events) ?=> |e| Network(e)
     let at = host.mono_ns(clock)
     for event in events {
         match event {
             Connected(c: c, alpn: protocol) => {
+                if protocol == COMPUTE_ALPN {
+                    continue
+                }
                 if protocol != ALPN || !self_allowed(h) || !accept_link(mut h, c) {
                     quic.close(mut h.ep, c, 2, b"unrecognized fleet peer")
                 } else if h.local.node == h.local.controller {
@@ -238,6 +260,9 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                 }
             },
             Closed(c, why) => {
+                if let Some(_) = compute_slot(h, c) {
+                    continue
+                }
                 if let Refused(Pin) = why {
                     list.push(mut out, Refused(NotPinned))
                 }
@@ -246,6 +271,7 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                         if link.handle == c {
                             h.links[i] = None
                             h.retry[i] = int.saturating_add(at, RETRY_NS)
+                            close_compute(mut h, i)
                             break
                         }
                     }
@@ -254,6 +280,9 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
             Datagram(c, packet) => receive_frame(mut h, c, packet, mut out),
             _ => (),
         }
+    }
+    for event in events {
+        compute_event(mut h, event, at)
     }
     Ok(())
 }

@@ -513,11 +513,15 @@ decoder.
 
 - **One Compute link per peer pair.** A Compute link is a second pinned QUIC connection
   between two enrolled hosts, with ALPN `hirsel-compute-1`. It is dialed in the same
-  direction as the pair's Fleet link. Each end authenticates the roster pin and binds it
-  to the peer's `NodeId` and incarnation exactly as FLT-6 requires. A Compute link is
-  admitted only while both members are `Serving` or `Draining`, and it closes when the
-  peer's row is withdrawn or its live handle expires. No frame carries an identity that
-  the receiver trusts.
+  direction as the pair's Fleet link, from the same endpoint and UDP socket through a
+  second listener profile (QUIC-3). Each end authenticates the roster pin and binds it
+  to the peer's `NodeId` and incarnation exactly as FLT-6 requires: a Compute link rides
+  on a live Fleet link that has carried an envelope at the peer's enrolled incarnation.
+  The dialer proves its incarnation with a `Bind` envelope on the Fleet link when no other
+  envelope has, and the other end answers with one. A Compute link is admitted only
+  while both members are `Serving` or `Draining`, and it closes when the peer's row is
+  withdrawn or changes incarnation, or when its Fleet link closes or expires. No frame
+  carries an identity that the receiver trusts.
 - **Control admission.** A Fleet link carries datagrams only and grants no streams. Its
   send budget and the endpoint's datagram receive room are charged only for Fleet
   envelopes. No Compute frame is ever sent on a Fleet link.
@@ -621,7 +625,8 @@ Nothing in the transport blocks or queues beyond a budget.
 ## COMP-9: Verification
 
 The [Fleet placement simulator](../../core/programs/fleet/placement_sim.hirsel) exercises
-the reducers. [Compute verification](../../core/programs/fleet/COMPUTE-VERIFICATION.md)
+the reducers. The [cluster laws](../../core/programs/fleet/cluster_laws.hirsel) run Compute
+links between kernel loopback hosts. [Compute verification](../../core/programs/fleet/COMPUTE-VERIFICATION.md)
 lists the safety obligations and placement oracles.
 
 ## Settings

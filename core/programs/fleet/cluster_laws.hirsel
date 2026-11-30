@@ -3,7 +3,8 @@
 type TestHost {
     hub: host_links.HostLinks,
     socket: UdpSocket,
-    incoming: List[host_links.Incoming]
+    incoming: List[host_links.Incoming],
+    compute: List[host_links.ComputeEvent]
 }
 
 fn cluster_key(random: Random) -> quic.handshake.Identity {
@@ -39,13 +40,31 @@ fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64,
     take key: quic.handshake.Identity, take sock: UdpSocket,
     take initial: fleet_kernel.roster.Roster) -> TestHost {
     let hub = result.unwrap(host_links.open_links(clock, random, node, incarnation, 0, take key,
-        take initial, host_links.transport_defaults()))
-    TestHost(hub: take hub, socket: take sock, incoming: list.new())
+        take initial, host_links.transport_defaults(), host_links.compute_transport_defaults()))
+    TestHost(hub: take hub, socket: take sock, incoming: list.new(), compute: list.new())
 }
 
 fn tick(mut h: TestHost, clock: Clock) waits {
     result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock),
         mut h.incoming))
+    host_links.compute_events(mut h.hub, mut h.compute)
+}
+
+// Every Compute link of the three hosts is open.
+fn compute_meshed(root: TestHost, b: TestHost, c: TestHost) -> bool {
+    host_links.compute_connected(root.hub, 1) && host_links.compute_connected(root.hub, 2) &&
+        host_links.compute_connected(b.hub, 0) && host_links.compute_connected(b.hub, 2) &&
+        host_links.compute_connected(c.hub, 0) && host_links.compute_connected(c.hub, 1)
+}
+
+fn no_fleet_message(h: TestHost) {
+    for e in h.incoming {
+        match e {
+            Message(..) => fail("a Compute frame became a Fleet message"),
+            PlaceMessage(..) => fail("a Compute frame became a Place message"),
+            _ => (),
+        }
+    }
 }
 
 type DirectoryFixture {
@@ -238,7 +257,7 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
     for (document, expected) in rejected {
         let cfg = result.unwrap(host_links.read_transport_settings(document, budget))
         if let Error(Settings(actual)) = host_links.open_links(clock, random, 0, 5, 0, copy_key(
-            key), clone(members), cfg) {
+            key), clone(members), cfg, host_links.compute_transport_defaults()) {
             if actual != expected {
                 fail("wrong Fleet transport refusal")
             }
@@ -250,7 +269,7 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
         b"host_fleet.TransportSettings(unvalidated: Some(4), retry_policy: Some(Above(4)))",
         budget))
     if let Error(Transport(RetrySetting(RetryThreshold))) = host_links.open_links(clock, random, 0,
-        5, 0, copy_key(key), clone(members), retry) {
+        5, 0, copy_key(key), clone(members), retry, host_links.compute_transport_defaults()) {
         ()
     } else {
         fail("unreachable Retry threshold opened")
@@ -260,7 +279,8 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
     let many = result.unwrap(host_links.read_transport_settings(
         b"host_fleet.TransportSettings(connections: Some(65535))", budget))
     let refusal = bound bytes 32768 {
-        host_links.open_links(clock, random, 0, 5, 0, take copied, take roster_copy, many)
+        host_links.open_links(clock, random, 0, 5, 0, take copied, take roster_copy, many,
+            host_links.compute_transport_defaults())
     }
     if let Ok(Error(Transport(Capacity(_)))) = refusal {
         ()
@@ -268,7 +288,7 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
         fail("unfunded QUIC route table opened")
     }
     result.unwrap(host_links.read_transport_settings(
-        b"host_fleet.TransportSettings( max_idle_ms: Some(4500), max_datagram_frame: Some(1067), max_gaps: Some(0), congestion_controller: Some(NewReno), connections: Some(16), unvalidated: Some(4), datagram_bytes: Some(2048), retry_policy: Some(Always), max_mtu: Some(1200))",
+        b"host_fleet.TransportSettings( max_idle_ms: Some(4500), max_datagram_frame: Some(1067), max_gaps: Some(0), congestion_controller: Some(NewReno), connections: Some(126), unvalidated: Some(4), datagram_bytes: Some(2048), retry_policy: Some(Always), max_mtu: Some(1200))",
         budget))
 }
 
@@ -284,6 +304,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)
     let old_key = copy_key(k2)
+    let ghost_key = copy_key(k2)
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
         store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
@@ -291,22 +312,24 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let _ = result.unwrap(store.seal(mut db, take decl))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
         host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
-        compute_egress_bps: None, compute_ingress_bps: None)))
+        compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
         host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
-        compute_egress_bps: None, compute_ingress_bps: None)))
+        compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
         host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
-        compute_egress_bps: None, compute_ingress_bps: None)))
+        compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
     let initial_root = result.unwrap(host_links.load(db, cell))
     let policy = fleet_transport_settings(clock, random, k0, initial_root)
     let root_links = result.unwrap(host_links.open_links(clock, random, 0, 5, 0, take k0,
-        take initial_root, policy))
-    let mut root = TestHost(hub: take root_links, socket: take s0, incoming: list.new())
+        take initial_root, policy, host_links.compute_transport_defaults()))
+    let mut root = TestHost(hub: take root_links, socket: take s0, incoming: list.new(),
+        compute: list.new())
     let own = result.unwrap(host_links.bootstrap(root.hub))
     let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
     let mut initial = fleet_kernel.roster.empty()
     result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
+    let ghost_initial: fleet_kernel.roster.Roster = clone(initial)
     let before = result.unwrap(host_links.load(db, cell))
     let co: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
     let mut original: Bytes = list.new()
@@ -366,6 +389,35 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         tick(mut c, clock)
         check_time(clock, start, "three pinned nodes did not converge")
     }
+    let meshing = host.mono_ns(clock)
+    while !compute_meshed(root, b, c) {
+        tick(mut root, clock)
+        tick(mut b, clock)
+        tick(mut c, clock)
+        check_time(clock, meshing, "Serving peers did not open their Compute links")
+    }
+    let stream = result.unwrap(host_links.compute_open(mut b.hub, 0))
+    let framed = result.unwrap(host_links.encode_compute_frame(std.codec.of(), 101u64, 64, Some(
+        DeskSession)))
+    result.unwrap(host_links.compute_send(mut b.hub, 0, stream, clone(framed)))
+    let carrying = host.mono_ns(clock)
+    let mut carried: Bytes = list.new()
+    while list.len(carried) < list.len(framed) {
+        tick(mut b, clock)
+        tick(mut root, clock)
+        no_fleet_message(root)
+        for e in root.compute {
+            if let ComputeReadable(node: 1, stream: s) = e {
+                let mut part: Bytes = list.with_capacity(64)
+                let _ = result.unwrap(host_links.compute_read(mut root.hub, 1, s, mut part))
+                list.append(mut carried, part)
+            }
+        }
+        check_time(clock, carrying, "a Compute frame did not cross its link")
+    }
+    if carried != framed {
+        fail("the Compute link changed a frame")
+    }
     let mut full: Bytes = list.with_capacity(1024)
     list.fill(mut full, 1024, b'f')
     result.unwrap(host_links.rpc(mut b.hub, 0, 101, clone(full)))
@@ -414,6 +466,9 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     if draining.status != Draining || !host_links.connected(c.hub, 1) {
         fail("drain disconnected a serving peer")
     }
+    if !host_links.compute_connected(root.hub, 1) || !host_links.compute_connected(c.hub, 1) {
+        fail("drain closed a Draining peer's Compute link")
+    }
     let removed = result.unwrap(host_links.configure(mut root.hub, mut db, cell, Revoke(1)))
     let revoking = host.mono_ns(clock)
     while host_links.member(c.hub, 1) != Some(removed) {
@@ -428,6 +483,13 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     if let Ok(()) = host_links.rpc(mut c.hub, 1, 101, b"x") {
         fail("revoked link accepted a send")
+    }
+    if host_links.compute_connected(root.hub, 1) || host_links.compute_connected(c.hub, 1) ||
+        !host_links.compute_connected(root.hub, 2) {
+        fail("revocation did not close exactly the removed node's Compute links")
+    }
+    if let Ok(_) = host_links.compute_open(mut c.hub, 1) {
+        fail("a withdrawn peer's Compute link opened a stream")
     }
     let durable = result.unwrap(host_links.load(db, cell))
     list.clear(mut original)
@@ -459,6 +521,39 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
     if list.compare_bytes(original, after) != Equal {
         fail("stale restart mutated durable state")
+    }
+    // A stale process that still believes it serves at incarnation 6 completes the pinned
+    // Compute handshake, but the controller binds no Compute link to it.
+    let mut stale_row = option.unwrap(host_links.member(root.hub, 2))
+    stale_row.incarnation = 6
+    let mut ghost_roster: fleet_kernel.roster.Roster = clone(ghost_initial)
+    result.unwrap(fleet_kernel.roster.apply(mut ghost_roster, stale_row))
+    let (take ghost_socket, _) = bind_host(network, V4(127, 0, 0, 5))
+    let mut ghost = test_host(clock, random, 2, 6, take ghost_key, take ghost_socket,
+        take ghost_roster)
+    let haunting = host.mono_ns(clock)
+    let mut dialed = false
+    let mut dropped = false
+    while !dropped {
+        tick(mut ghost, clock)
+        tick(mut root, clock)
+        for e in root.compute {
+            if let ComputeUp(node: 2, ..) = e {
+                fail("a stale incarnation's Compute link was admitted")
+            }
+        }
+        for e in ghost.compute {
+            match e {
+                ComputeUp(node: 0, ..) => {
+                    dialed = true
+                },
+                ComputeDown(node: 0) => {
+                    dropped = dialed
+                },
+                _ => (),
+            }
+        }
+        check_time(clock, haunting, "a stale incarnation's Compute link stayed open")
     }
     Ok(())
 }

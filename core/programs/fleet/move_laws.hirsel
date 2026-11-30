@@ -461,7 +461,8 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     cl.pump_moves = false
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(host_links.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
-        clone(cl.initial), host_links.transport_defaults()))
+        clone(cl.initial), host_links.transport_defaults(),
+        host_links.compute_transport_defaults()))
     let restart = host.mono_ns(clock)
     while !live.move_sealed(cl.control, 2) || !host_links.connected(cl.b.hub, 0) || option.unwrap(
         host_links.member(cl.root.hub, 1)).incarnation != 9 {
@@ -614,7 +615,8 @@ fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random)
     begin_sealed_move(mut cl, clock, random)
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(host_links.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
-        clone(cl.initial), host_links.transport_defaults()))
+        clone(cl.initial), host_links.transport_defaults(),
+        host_links.compute_transport_defaults()))
     let start = host.mono_ns(clock)
     while option.unwrap(host_links.member(cl.root.hub, 1)).incarnation != 9 ||
         !host_links.connected(cl.root.hub, 1) || !host_links.connected(cl.b.hub, 2) {

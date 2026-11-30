@@ -1,5 +1,7 @@
 const ALPN: String = "hirsel-fleet-3"
 
+const COMPUTE_ALPN: String = "hirsel-compute-1"
+
 const RETRY_NS: u64 = 250000000
 
 // Room for 64 maximum-size RPCs on an empty link. Each charge covers up to
@@ -100,6 +102,8 @@ fn bind_transport(cfg: TransportSettings) -> Result[LinkPolicy, LinkError] {
 type Link {
     handle: quic.ConnectionHandle,
     ready: bool,
+    // A current-incarnation envelope arrived on this link (FLT-6 binding).
+    verified: bool,
     expires: u64
 }
 
@@ -114,11 +118,13 @@ pub opaque type HostLinks {
     links: List[Option[Link]],
     retry: List[u64],
     cursor: u64,
-    sync_after: u64
+    sync_after: u64,
+    compute: ComputeLinks
 }
 
 pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(
-    fleet_kernel.roster.RosterError) | Settings(TransportError) | NotConnected | BadFrame
+    fleet_kernel.roster.RosterError) | Settings(TransportError) | ComputeSettings(
+    ComputeTransportError) | NotConnected | BadFrame
 
 fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {
@@ -171,8 +177,10 @@ fn transport(policy: LinkPolicy, take accepted: Option[List[quic.handshake.Pin]]
 
 pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64,
     take id: quic.handshake.Identity, take members: fleet_kernel.roster.Roster,
-    settings: TransportSettings) -> Result[HostLinks, LinkError] {
+    settings: TransportSettings, compute: ComputeTransportSettings) -> Result[HostLinks,
+    LinkError] {
     let policy = bind_transport(settings)?
+    let compute_policy = bind_compute_transport(compute) ?=> |e| ComputeSettings(e)
     let Some(seed) = fleet_kernel.roster.lookup(members, controller) else {
         return Error(Membership(Unknown))
     }
@@ -187,9 +195,11 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
         max_mtu: policy.max_mtu, retry: policy.retry, ack: quic.ack_defaults(),
         path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(take reset, "mac")),
         token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
-    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(2)
     list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id), transport: transport(
         policy, Some(pins(members, local)))))
+    list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id),
+        transport: compute_transport(compute_policy, Some(pins(members, local)))))
     let ep = quic.endpoint(random, take config, take profiles) ?=> |e| Transport(e)
     let mut links: List[Option[Link]] = list.with_capacity(
         fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
@@ -197,9 +207,11 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     list.fill(mut links, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
     list.fill(mut retry, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, 0u64)
     let local_host = fleet_kernel.health.LocalHost(node: local, incarnation, controller)
+    let connections: u64 = int.widen(policy.limits.connections)
+    let funded = connections >= 2 * INCOMING_LINKS
     Ok(HostLinks(ep: take ep, policy, clock, health: fleet_kernel.health.empty(), identity: take id,
         local: local_host, members: take members, links: take links, retry: take retry, cursor: 0,
-        sync_after: 0))
+        sync_after: 0, compute: compute_links(compute_policy, funded, policy.max_mtu)))
 }
 
 pub fn member(h: HostLinks, node: u64) -> Option[fleet_kernel.roster.Member] {
@@ -240,6 +252,8 @@ fn forget(mut h: HostLinks, slot: u64) {
         quic.close(mut h.ep, link.handle, 1, b"fleet membership changed")
         h.links[slot] = None
     }
+    // A Compute link is bound to the Fleet session that verified its peer.
+    close_compute(mut h, slot)
 }
 
 /// Install the controller's committed row and invalidate any previous session
@@ -271,8 +285,15 @@ pub fn install(mut h: HostLinks, m: fleet_kernel.roster.Member) -> Result[(),
             forget(mut h, slot)
         }
     }
-    // `host` listens with the ALPN profile, so the profile exists.
+    // `host` listens with both ALPN profiles, so they exist.
     result.unwrap(quic.set_client_pins(mut h.ep, ALPN, Some(pins(h.members, h.local.node))))
+    result.unwrap(quic.set_client_pins(mut h.ep, COMPUTE_ALPN, Some(pins(h.members, h.local.node))))
+    // A withdrawn or changed row closes its Compute link before any request observes it.
+    for i in 0u64 .. list.len(h.links) {
+        if !compute_link_valid(h, i) {
+            close_compute(mut h, i)
+        }
+    }
     Ok(())
 }
 
@@ -313,8 +334,9 @@ fn maintain(mut h: HostLinks, now: u64) {
         list.push(mut expected, Spki(fleet_kernel.roster.pin_digest(m.pin)))
         if let Ok(handle) = quic.connect(mut h.ep, now, fleet_kernel.roster.socket_addr(m.listen),
             "fleet", take expected, Some(identity_copy(h.identity)), transport(h.policy, None)) {
-            h.links[i] = Some(Link(handle, ready: false, expires: int.saturating_add(
-                std.clock.boot_ns(h.clock), fleet_kernel.health.SESSION_NS)))
+            h.links[i] = Some(Link(handle, ready: false, verified: false,
+                expires: int.saturating_add(std.clock.boot_ns(h.clock),
+                fleet_kernel.health.SESSION_NS)))
         }
     }
 }
@@ -350,8 +372,8 @@ fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     } else if dialer(h, m.node) {
         return false
     }
-    h.links[slot] = Some(Link(handle, ready: true, expires: int.saturating_add(std.clock.boot_ns(
-        h.clock), fleet_kernel.health.SESSION_NS)))
+    h.links[slot] = Some(Link(handle, ready: true, verified: false, expires: int.saturating_add(
+        std.clock.boot_ns(h.clock), fleet_kernel.health.SESSION_NS)))
     true
 }
 
