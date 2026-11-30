@@ -319,7 +319,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 if let Some(from) = generations {
                     if let Some(control) = drain {
                         stage_generation(mut head, mut state, control, from, mut staged)
-                    } else if let Ok(take unserved) = channel.try_receive(from) {
+                    } else if let Ok(take unserved) = channel.try_receive(from.staged) {
                         refuse_generation(take unserved, GenerationBusy)
                     }
                 }
@@ -378,7 +378,9 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         }
         if let Some(control) = drain {
             if !none(staged) {
-                switch_generation(mut head, mut state, control, mut staged)?
+                if let Some(ports) = generations {
+                    switch_generation(mut head, mut state, control, ports, mut staged)?
+                }
                 continue
             }
             if pause_has_work(state.pause) {

@@ -442,7 +442,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
         n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
         finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
         head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
-        granting: take granting, idle: idle, expected_store: launch.store_id, generations: None)
+        granting: take granting, idle: idle, expected_store: launch.store_id, generations: None,
+        publishing: None)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
@@ -1162,7 +1163,7 @@ pub opaque type Release: send {
 pub opaque type PubIn: send = Released(Release) | RelayJoined(List[Option[RelayTell]])
     | RebindReader(Box[store.Reader]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32,
     Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64,
-    u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]])
+    u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]]) | Regenerate
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -1416,40 +1417,6 @@ type Head[G: send, H: shareable + inert + send] {
     upkeep: Upkeep
 }
 
-type Publish[G: send, H: shareable + inert + send]: send {
-    placing: Placing[G, H],
-    n_place: u64,
-    staging: u64,
-    h: Arc[H],
-    read_handle: store.Reader,
-    base: PublisherBase,
-    from: PublisherInbox,
-    rounds: RoundRegister,
-    ready: Sender[Option[RegisterError]]
-}
-
-// The publisher task replays `place` against the shared Template and tells the head
-// whether it could.
-fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
-    let Publish(placing: take placing, staging: staging, h: take h, read_handle: take read_handle,
-        base: take base, from: take from, rounds: take rounds, ready: take ready, ..) = take p
-    let mut r = match instantiate(placing) {
-        Ok(take x) => take x,
-        Error(take e) => {
-            let _ = channel.send(ready, Some(take e))
-            return
-        },
-    }
-    if let Error(take e) = bind_query_slots(mut r, h) {
-        let _ = channel.send(ready, Some(take e))
-        return
-    }
-    if let Error(_) = channel.send(ready, None) {
-        return
-    }
-    publisher(take r, take h, take read_handle, take base, take from, take rounds, staging)
-}
-
 // The head selects the release under the store's LOCK before opening handles.
 pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
     mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(
@@ -1508,14 +1475,15 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
 
 fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
     placing: Placing[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
-    n_publisher: u64) -> Result[(PublisherPost, Task[()]), OpenError] waits {
+    n_publisher: u64, take generations: Option[PublisherGenerations[G, H]]) -> Result[(
+    PublisherPost, Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
     let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let p = Publish(placing: share_placing(placing), n_place: n_place, staging: n_publisher / 2u64,
         h: take shared, read_handle: (store.reader(owned, store.VALUE_LIMIT +
         1048576u64) ?=> Store), base: publisher_base(owned, images), from: take from,
-        rounds: take rounds, ready: take ready)
+        rounds: take rounds, ready: take ready, generations: take generations)
     let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {

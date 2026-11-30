@@ -1,17 +1,62 @@
+type Publish[G: send, H: shareable + inert + send]: send {
+    placing: Placing[G, H],
+    n_place: u64,
+    staging: u64,
+    h: Arc[H],
+    read_handle: store.Reader,
+    base: PublisherBase,
+    from: PublisherInbox,
+    rounds: RoundRegister,
+    ready: Sender[Option[RegisterError]],
+    generations: Option[PublisherGenerations[G, H]]
+}
+
+// The publisher task replays `place` against the shared Template and tells the head
+// whether it could.
+fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
+    let Publish(placing: take placing, staging: staging, h: take h, read_handle: take read_handle,
+        base: take base, from: take from, rounds: take rounds, ready: take ready,
+        generations: take generations, ..) = take p
+    let mut r = match instantiate(placing) {
+        Ok(take x) => take x,
+        Error(take e) => {
+            let _ = channel.send(ready, Some(take e))
+            return
+        },
+    }
+    if let Error(take e) = bind_query_slots(mut r, h) {
+        let _ = channel.send(ready, Some(take e))
+        return
+    }
+    if let Error(_) = channel.send(ready, None) {
+        return
+    }
+    publisher_of(take r, take h, take read_handle, take base, take from, take rounds, staging,
+        take generations)
+}
+
 fn publisher[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
     take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
     take register: RoundRegister, staging: u64) -> () waits {
+    publisher_of(take r, take h, take read_handle, take base, take from, take register, staging,
+        None)
+}
+
+fn publisher_of[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
+    take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
+    take register: RoundRegister, staging: u64, take generations: Option[PublisherGenerations[G,
+    H]]) -> () waits {
     match take from {
         EventInbox(take events) => {
             let topics = publication_topics(r, staging)
             run_publisher(take r, take h, take read_handle, take base, take events, take register,
                 staging, take topics, event_join, event_unsubscribe, event_left, event_forget,
-                event_settle, publish_event_boundary)
+                event_settle, publish_event_boundary, take generations)
         },
         PlainInbox(take plain) => {
             run_publisher(take r, take h, take read_handle, take base, take plain, take register,
                 staging, (), plain_join, plain_unsubscribe, plain_left, plain_forget, plain_settle,
-                no_event_release)
+                no_event_release, take generations)
         },
     }
 }
@@ -24,7 +69,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
     mut T, mut Subscriptions, mut List[Joiner], u64), leaving: fn(mut T, Subscriptions, u64),
     settle_round: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], take List[Owe],
     u64), release: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], mut List[Option[
-    RelayTell]], mut RoundRegister, take E, u64) -> u64 waits) waits {
+    RelayTell]], mut RoundRegister, take E, u64) -> u64 waits, take generations: Option[
+    PublisherGenerations[G, H]]) waits {
     let mut mode = take selected
     let mut at = published_version(base)
     let mut b = Board(r: take r, h: take h, read_handle: take read_handle, reads: publisher_reads(),
@@ -82,6 +128,18 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 sweep_retiring(mut b.subs, mut joined, mut mode, leaving)
                 staged = stage_round(b, newest, staging)
                 continue
+            },
+            // The head sent the activated generation's Registry before this wake. Every
+            // subscription ran on the replaced generation's code, so each session is reset
+            // and subscribes again.
+            Regenerate => {
+                let _ = take previous
+                if let Some(next) = generations {
+                    if let Ok(take boxed) = channel.try_receive(next) {
+                        b.r = box.unbox(take boxed)
+                        reset_subscriptions(mut b.subs, mut owes, at)
+                    }
+                }
             },
             Halt => {
                 for i in 0u64 .. list.len(joined) {

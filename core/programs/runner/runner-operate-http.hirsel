@@ -419,7 +419,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     }
     let mint_handles: H = clone(handles)
     let (take head, take publishing) = match start_head(take owned, take registered, take handles,
-        placing, n_place, take mail, tasks, n_publisher, take drive) {
+        placing, n_place, take mail, tasks, n_publisher, take drive, None) {
         Ok(take started) => take started,
         Error(take problem) => {
             let _ = task.cancel_join(take relaying)

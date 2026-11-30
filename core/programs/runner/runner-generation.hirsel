@@ -7,6 +7,7 @@ pub type GenerationRefusal: send = GenerationBusy | GenerationExpired | Generati
 
 type StagedGeneration[G: send, H: shareable + inert + send]: send {
     head: Registry[G, H],
+    publisher: Registry[G, H],
     expected: (u64, u64),
     activation: u64,
     predecessor: Bytes,
@@ -18,7 +19,14 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
     answer: Sender[Result[u64, GenerationRefusal]],
 }
 
-type Generations[G: send, H: shareable + inert + send] = Receiver[Box[StagedGeneration[G, H]]]
+// The head's ends: candidates arrive on `staged`, and the activated generation's
+// publisher Registry leaves on `publisher` ahead of the publisher's `Regenerate`.
+type Generations[G: send, H: shareable + inert + send]: send {
+    staged: Receiver[Box[StagedGeneration[G, H]]],
+    publisher: Sender[Box[Registry[G, H]]],
+}
+
+type PublisherGenerations[G: send, H: shareable + inert + send] = Receiver[Box[Registry[G, H]]]
 
 fn refuse_generation[G: send, H: shareable + inert + send](take boxed: Box[StagedGeneration[G, H]],
     take why: GenerationRefusal) {
@@ -32,7 +40,7 @@ fn refuse_generation[G: send, H: shareable + inert + send](take boxed: Box[Stage
 fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], mut state: HeadLoop,
     control: HeadDrain, from: Generations[G, H], mut staged: Option[Box[StagedGeneration[G, H]]]) ->
     () waits {
-    let Ok(take boxed) = channel.try_receive(from) else {
+    let Ok(take boxed) = channel.try_receive(from.staged) else {
         return
     }
     if state.closed || !none(state.pause) || !none(staged) || !none(drain_window(latest.read(
@@ -93,8 +101,8 @@ fn restamp_triggers[G: send, H: shareable + inert + send](mut head: Head[G, H],
 // commit leaves the current generation serving. An uncertain commit ends the
 // head, and the next open reads which activation is durable.
 fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
-    mut state: HeadLoop, control: HeadDrain, mut staged: Option[Box[StagedGeneration[G, H]]]) ->
-    Result[(), store.Error] waits {
+    mut state: HeadLoop, control: HeadDrain, ports: Generations[G, H], mut staged: Option[Box[
+    StagedGeneration[G, H]]]) -> Result[(), store.Error] waits {
     let now = host.mono_ns(control.clock)
     if none(state.pause) {
         let ended = option.unwrap(replace(mut staged, None))
@@ -113,13 +121,19 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     if unreleased(head) {
         gate(mut head)?
     }
-    let StagedGeneration(head: take reg, expected: expected, activation: activation,
-        predecessor: take predecessor, fates: take fates, description: take description,
-        record: take record, stamp: take stamp, answer: take answer, ..) = box.unbox(option.unwrap(
-        replace(mut staged, None)))
+    let StagedGeneration(head: take reg, publisher: take reads, expected: expected,
+        activation: activation, predecessor: take predecessor, fates: take fates,
+        description: take description, record: take record, stamp: take stamp, answer: take answer,
+        ..) = box.unbox(option.unwrap(replace(mut staged, None)))
     let mut next = take reg
     if let Error(cap) = prepare_event_writers(mut next) {
         let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
+        resume_generation_writes(mut head, mut state, control)
+        return Ok(())
+    }
+    let mut queries = take reads
+    if let Error(take e) = bind_query_slots(mut queries, head.h) {
+        let _ = channel.try_send(answer, Error(GenerationRefused(Place(take e))))
         resume_generation_writes(mut head, mut state, control)
         return Ok(())
     }
@@ -128,6 +142,10 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     match take installed {
         Ok(version) => {
             head.r = take next
+            // The publisher takes the Registry before the wake that follows it.
+            if let Ok(()) = channel.send(ports.publisher, box.new(take queries)) {
+                let _ = send_input(head.out, Regenerate)
+            }
             restamp_triggers(mut head, take stamp)
             resume_generation_writes(mut head, mut state, control)
             let _ = channel.try_send(answer, Ok(version))

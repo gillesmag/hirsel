@@ -231,7 +231,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         channel.new(1u64)
     let p = Publish(placing: placing_at(code.describe(subs_place), 1048576u64), n_place: 1048576u64,
         staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(store.reader(db, 0u64)),
-        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to)
+        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to,
+        generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),
@@ -750,7 +751,8 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         channel.new(1u64)
     let p = Publish(placing: placing_at(code.describe(subs_place), 131072u64), n_place: 131072u64,
         staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(store.reader(db, 0u64)),
-        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to)
+        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to,
+        generations: None)
     let publishing = task.spawn(tasks, bytes 524288u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),
@@ -811,7 +813,8 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         channel.new(1u64)
     let p = Publish(placing: placing_at(code.describe(subs_place), 1048576u64), n_place: 1048576u64,
         staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(store.reader(db, 0u64)),
-        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to)
+        base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to,
+        generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),

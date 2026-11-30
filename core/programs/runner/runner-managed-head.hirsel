@@ -101,6 +101,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     idle: Option[u64],
     expected_store: Option[(u64, u64)],
     generations: Option[Generations[G, H]],
+    publishing: Option[PublisherGenerations[G, H]],
 }
 
 fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress: LifeEvent) ->
@@ -269,7 +270,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
-        idle: idle, expected_store: expected_store, ..) = take job
+        idle: idle, expected_store: expected_store, publishing: take reads, ..) = take job
     let persistent = persistent_backing(backing)
     let mut opening = take options
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
@@ -400,7 +401,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
         idle: idle))
     match publish_head(take db, take reg, take local, placing, n_place, inbox, take mail, tasks,
-        n_publisher, closing, take trigger_drive) {
+        n_publisher, closing, take trigger_drive, take reads) {
         Ok(Some((take hd, take publishing))) => Ok(Some(ServingHead(head: take hd,
             publishing: take publishing, inbox: take inbox, drain: take closing, tasks: tasks,
             grants: take running_grants, temporary: take temporary))),
@@ -420,7 +421,7 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
     take mail: Mailbox, tasks: Tasks, n_publisher: u64, take drain: Option[HeadDrain],
     take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[Option[u64], OpenError] waits {
     match publish_head(take db, take r, take h, placing, n_place, inbox, take mail, tasks,
-        n_publisher, drain, take trigger_drive)? {
+        n_publisher, drain, take trigger_drive, None)? {
         Some((take hd, take publisher_task)) => serve_started_head(take hd, take publisher_task,
             take inbox, tasks, take drain),
         None => Ok(None),
@@ -430,9 +431,10 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
 fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
     take h: H, placing: Placing[G, H], n_place: u64, inbox: Receiver[HeadInput], take mail: Mailbox,
     tasks: Tasks, n_publisher: u64, drain: Option[HeadDrain], take trigger_drive: Option[Box[
-    TriggerDrive[G]]]) -> Result[Option[(Head[G, H], Task[()])], OpenError] waits {
+    TriggerDrive[G]]], take generations: Option[PublisherGenerations[G, H]]) -> Result[Option[(Head[
+    G, H], Task[()])], OpenError] waits {
     let (take hd, take publisher_task) = start_head(take db, take r, take h, placing, n_place,
-        take mail, tasks, n_publisher, take trigger_drive)?
+        take mail, tasks, n_publisher, take trigger_drive, take generations)?
     if let Some(control) = drain {
         if !head_advance(control.events, inbox, Published(share_post(hd.out))) {
             let _ = task.cancel_join(take publisher_task)
@@ -446,8 +448,8 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
 
 fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
     take h: H, placing: Placing[G, H], n_place: u64, take mail: Mailbox, tasks: Tasks,
-    n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[(Head[G, H], Task[
-    ()]), OpenError] waits {
+    n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[G]]], take generations: Option[
+    PublisherGenerations[G, H]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, placing.settings) {
         Ok(take prepared) => take prepared,
@@ -476,7 +478,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         }
     }
     let publishing = start_publisher(owned, images, placing, n_place, arc.share(shared), take mail,
-        tasks, n_publisher)
+        tasks, n_publisher, take generations)
     let (out, publisher_task) = match take publishing {
         Ok(take started) => take started,
         Error(take problem) => {
