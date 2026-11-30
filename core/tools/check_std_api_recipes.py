@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
-"""Compile std API recipes as external consumers and check selected Store headers.
+"""Compile std API recipes as external consumers.
 
 The Markdown recipes are examples for application code, not declarations inside std.
 This harness therefore places every usage fence in a small consumer package that depends
-on std and checks it with --source-std. Declaration fences are not consumer code; the
-Store pagination and follower-service headers that duplicate the package interface are
-compared with `hirsel inspect` output.
+on std and checks it with --source-std. Declaration fences are not consumer code.
 """
 
 import argparse
-import json
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 API = ROOT / "core" / "std" / "api"
-STORE_SPEC = ROOT / "core" / "programs" / "store" / "STORE-SPEC.md"
-STORE_PACKAGE = ROOT / "core" / "programs" / "store"
 
 
 def fences(path):
@@ -160,91 +154,6 @@ def compile_recipes(compiler, work, found):
         raise ValueError("std API consumer recipes do not check:\n" + output.strip())
 
 
-def strip_comment(line):
-    return line.split("//", 1)[0].rstrip()
-
-
-def declarations(source):
-    result = []
-    current = []
-    depth = 0
-    for raw in source.splitlines():
-        line = strip_comment(raw)
-        if not current and not line.lstrip().startswith("pub "):
-            continue
-        current.append(line.strip())
-        depth += line.count("{") - line.count("}")
-        if depth <= 0 and current:
-            result.append("\n".join(current))
-            current = []
-            depth = 0
-    if current:
-        result.append("\n".join(current))
-    return result
-
-
-def normalized(source):
-    return " ".join(source.split())
-
-
-def declaration_key(source):
-    compressed = normalized(source)
-    if match := re.match(r"pub fn ([A-Za-z_][A-Za-z0-9_]*)", compressed):
-        return ("fn", match[1])
-    if match := re.match(r"pub (?:opaque )?type ([A-Za-z_][A-Za-z0-9_]*)", compressed):
-        return ("type", match[1])
-    return None
-
-
-def store_interfaces(compiler, work):
-    inspected = run(
-        [compiler, "inspect", str(STORE_PACKAGE), "--interface", "--json", "--libraries", str(ROOT / "core")],
-        cwd=work,
-    )
-    if inspected.returncode:
-        raise ValueError("cannot inspect the store package:\n" + (inspected.stdout + inspected.stderr).strip())
-    interface = json.loads(inspected.stdout)
-    for module in interface["modules"]:
-        if module["path"] == ["store"]:
-            return {("fn" if item["kind"] == "function" else item["kind"], item["name"]): normalized(item["signature"]) for item in module["items"]}
-    raise ValueError("store interface has no store module")
-
-
-def check_store_headers(compiler, work):
-    actual = store_interfaces(compiler, work)
-    wanted = {
-        ("type", "Limits"),
-        ("type", "Resume"),
-        ("type", "Page"),
-        ("type", "Resumed"),
-        ("fn", "scan_page"),
-        ("fn", "find_page"),
-        ("fn", "scan_next"),
-        ("fn", "find_next"),
-        ("fn", "follower_service"),
-    }
-    seen = {}
-    for line, source in fences(STORE_SPEC):
-        for declaration in declarations(source):
-            key = declaration_key(declaration)
-            if key in wanted and key not in seen:
-                seen[key] = (line, normalized(declaration))
-    missing = sorted(key for key in wanted if key not in seen)
-    errors = []
-    if missing:
-        errors.append("missing advertised Store declarations: " + ", ".join(f"{kind} {name}" for kind, name in missing))
-    for key, (line, advertised) in sorted(seen.items()):
-        if key not in actual:
-            errors.append(f"core/programs/store/STORE-SPEC.md:{line}: {key[0]} {key[1]} is not in the store interface")
-        elif advertised != actual[key]:
-            errors.append(
-                f"core/programs/store/STORE-SPEC.md:{line}: advertised {key[0]} {key[1]} does not match the store interface\n"
-                f"advertised: {advertised}\nactual:     {actual[key]}"
-            )
-    if errors:
-        raise ValueError("\n".join(errors))
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", required=True)
@@ -256,8 +165,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="hirsel-std_api_recipes-") as temporary:
             work = pathlib.Path(temporary)
             compile_recipes(args.compiler, work, found)
-            check_store_headers(args.compiler, work)
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         sys.stderr.write(str(error) + "\n")
         return 1
     return 0

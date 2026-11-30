@@ -19,14 +19,25 @@ microseconds and collects events.
 ## 1. Use
 
 ```hirsel
-let mut j = rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: Vp8, window: 128, max_wait_us: 50000))
-let mut events: List[rtp_jitter.jitter.Event] = list.new()
-// for each RTP packet of this SSRC, after SRTP and header parsing:
-rtp_jitter.jitter.push(mut j, h.seq, h.ts, h.marker, take payload, now_us, mut events)
-// on a timer, so holes are given up while the stream is quiet:
-rtp_jitter.jitter.poll(mut j, now_us, mut events)
-// at end of stream:
-rtp_jitter.jitter.finish(mut j, mut events)
+fn open() -> rtp_jitter.jitter.Jitter {
+    rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: Vp8, window: 128, max_wait_us: 50000))
+}
+
+// For each RTP packet of this SSRC, after SRTP and header parsing:
+fn arrive(mut j: rtp_jitter.jitter.Jitter, seq: u16, ts: u32, marker: bool, take payload: Bytes,
+    now_us: u64, mut events: List[rtp_jitter.jitter.Event]) {
+    rtp_jitter.jitter.push(mut j, seq, ts, marker, take payload, now_us, mut events)
+}
+
+// On a timer, so holes are given up while the stream is quiet:
+fn tick(mut j: rtp_jitter.jitter.Jitter, now_us: u64, mut events: List[rtp_jitter.jitter.Event]) {
+    rtp_jitter.jitter.poll(mut j, now_us, mut events)
+}
+
+// At end of stream:
+fn end(mut j: rtp_jitter.jitter.Jitter, mut events: List[rtp_jitter.jitter.Event]) {
+    rtp_jitter.jitter.finish(mut j, mut events)
+}
 ```
 
 Use one `Jitter` per SSRC. `payload` is the RTP payload: the bytes after the header and its

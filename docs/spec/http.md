@@ -115,6 +115,7 @@ whose factory makes each connection its own sender and shares the read-only part
 type Pages: shareable + send { titles: Map[String, String] }
 // Passed to http.serve as `take state`: each handler reads `pages.titles` directly.
 
+type Edit: send { title: String, text: String }
 type Site: send { pages: Arc[Pages], edits: Sender[Edit] }
 
 // The body of a serve_with_factory factory: reads stay direct, an edit is a call.

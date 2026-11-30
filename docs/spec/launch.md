@@ -163,7 +163,7 @@ type Kind: codec + send = Compute | Transact | Query | Granted
 type Described: codec + send { kind: Kind, identity: Bytes, args: Bytes, result: Bytes }
 type Exported: codec + send { described: Described, args_fp: u64, result_fp: u64, revision: Bytes }
 type Describe: codec + send { digest: Bytes, target: String, n_place: u64, revision: Bytes, exported: List[Exported] }
-type ReleaseIdentity: codec + send { revision: Bytes, n_place: u64, exported: List[Exported], bindings: List[HttpDescribe] }
+type ReleaseIdentity: codec + send { revision: Bytes, n_place: u64, exported: List[Exported], bindings: List[runner.HttpDescribe] }
 type ReleaseManifest: codec + send { describe: Describe, release: Bytes, grants: List[String], root_limit: u64, recipe: Bytes }
 ```
 
@@ -2830,9 +2830,9 @@ the accepted socket for the bounded read, then rejoins it under NET-7.
 pub type Header { source: Addr, destination: Addr }  // the client, and the address it dialed
 pub type Refusal = Untrusted | Missing | Malformed | Local | Family | TooLong | Silent | Ended | Failed(NetError)
 pub type Step = Need(u64) | Done(Header, u64)  // total bytes needed so far; or the header and its length
-pub type Config: shareable + send { trusted: List[ingress_policy.Prefix], header_max: u64, header_ms: u64 }
+pub type Config: shareable + send { trusted: List[net.Prefix], header_max: u64, header_ms: u64 }
 
-pub fn config(trusted: List[ingress_policy.Prefix], header_max: u64, header_ms: u64) -> Result[Config, ()]
+pub fn config(trusted: List[net.Prefix], header_max: u64, header_ms: u64) -> Result[Config, ()]
 pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal]  // sans-IO; slice U6
 pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(Socket, Header), Refusal] waits
 ```

@@ -3,9 +3,9 @@
 Hirsel is a systems language with value semantics: loops and local mutation, no garbage
 collector, no raw pointers, no lifetimes to write. This primer is for a programmer who
 knows Rust or OCaml and has the `hirsel` binary. Every `hirsel` block below is checked by
-CI, and a `// refused: ...` comment marks a line the checker rejects and why. When the
-compiler refuses code it prints a short rule code (e.g. `OWN-7`) that `hirsel explain OWN-7`
-explains; `hirsel explain --list` lists them all.
+CI, and a `// refused: RULE, why` comment marks a line the checker rejects, the rule it
+breaks and why. When the compiler refuses code it prints that short rule code (e.g.
+`OWN-7`), which `hirsel explain OWN-7` explains; `hirsel explain --list` lists them all.
 
 ## 1. A first program
 
@@ -52,18 +52,18 @@ Hirsel has **no imports, no methods, no traits and no turbofish**.
   refused:
 
 ```hirsel
-fn count(xs: List[u64]) -> u64 { xs.len() }               // refused: no methods; use list.len(xs)
+fn count(xs: List[u64]) -> u64 { xs.len() }               // refused: PROG-2, no methods; use list.len(xs)
 ```
 
 - Names never shadow. A local may not reuse a visible local's name, a function of its
   module or a prelude function:
 
 ```hirsel
-fn f(x: u64) -> u64 { let x = x + 1; x }                  // refused: shadows x
+fn f(x: u64) -> u64 { let x = x + 1; x }                  // refused: LANG-7, shadows x
 ```
 ```hirsel
 fn width() -> u64 { 8 }
-fn f() -> u64 { let width: u64 = 1; 0 }                   // refused: shadows function width
+fn f() -> u64 { let width: u64 = 1; 0 }                   // refused: LANG-7, shadows function width
 ```
 
 - Generics take bounds from a fixed set: `plain`, `shareable`, `send`, `cross`, `key`, `ordered`,
@@ -97,10 +97,10 @@ fn empty() -> u64 { list.len((list.new() : List[u64])) }  // (e : T) ascribes in
 fn small(n: u64) -> u8 { option.unwrap(int.try_narrow(n)) }
 ```
 ```hirsel
-fn f() -> u64 { let x = 7; x }                            // refused: 7 has no expected type
+fn f() -> u64 { let x = 7; x }                            // refused: LANG-11, 7 has no expected type
 ```
 ```hirsel
-fn g() -> u64 { list.len(list.new()) }                    // refused: element type T is unknown
+fn g() -> u64 { list.len(list.new()) }                    // refused: LANG-12, element type T is unknown
 ```
 
 Type arguments are never written at a call. Fix them with a binding type
@@ -148,7 +148,7 @@ fn pair(take p: Piece) -> (Rc[Piece], Rc[Piece]) {
 }
 ```
 ```hirsel
-fn f(take s: String) -> String { let t = s; s }           // refused: s was moved
+fn f(take s: String) -> String { let t = s; s }           // refused: OWN-5, s was moved
 ```
 
 A counted payload is immutable except through `rc.with_unique` and `arc.with_unique`, so
@@ -167,7 +167,7 @@ fn use_all(take xs: List[u64]) { let n = len(xs); add(mut xs, n); eat(take xs) }
 ```
 ```hirsel
 fn eat(take xs: List[u64]) {}
-fn f(take xs: List[u64]) { eat(xs) }                      // refused: moving place needs take xs
+fn f(take xs: List[u64]) { eat(xs) }                      // refused: OWN-7, moving place needs take xs
 ```
 
 Write `take` when moving from a place of a moving type; pass a fresh value bare. A view is
@@ -179,7 +179,7 @@ lives, nothing may write the place it views:
 type Inbox { items: List[String] }
 fn f(mut m: Inbox) {
   let items = view m.items
-  list.clear(mut m.items)                                 // refused: items view lasts to block end
+  list.clear(mut m.items)                                 // refused: OWN-10, items view lasts to block end
 }
 ```
 
@@ -245,7 +245,7 @@ fn mark(n: u64) -> Result[u64, ReadError] { Ok(half(n) ?=> |_| Short(n)) }
 ```
 ```hirsel
 fn half(n: u64) -> Result[u64, ParseError] { Ok(n / 2) }
-fn quarter(n: u64) -> Result[u64, ParseError] { half(n); Ok(0) }   // refused: unused Result
+fn quarter(n: u64) -> Result[u64, ParseError] { half(n); Ok(0) }   // refused: LANG-18, unused Result
 ```
 
 Discard a `Result` explicitly with `let _ = e`. A **failure** is not a value: integer
@@ -323,11 +323,11 @@ values:
 
 ```hirsel
 @compact(u32) type Entry { id: u64, name: Text, scores: FixedSpan[u32] }
-@compact(u32) type Bad { owner: String }                  // refused: compact type cannot hold an owned field
+@compact(u32) type Bad { owner: String }                  // refused: MEM-9, compact type cannot hold an owned field
 ```
 ```hirsel
 fn leak(s: String) -> u64 {
-  let t = region r { text.copy_in(r, s) }                 // refused: t cannot escape region r
+  let t = region r { text.copy_in(r, s) }                 // refused: MEM-7, t cannot escape region r
   text.len(t)
 }
 ```
@@ -377,7 +377,7 @@ parameters are granted at launch with `--grant` and `--dir`, or listed in
 fn stamp(c: Clock) -> u64 { host.mono_ns(c) }
 ```
 ```hirsel
-fn stamp() -> u64 { host.mono_ns() }                      // refused: missing Clock argument
+fn stamp() -> u64 { host.mono_ns() }                      // refused: CAP-1, missing Clock argument
 ```
 
 Capability arguments stay explicit: there is no implicit context. Three habits keep them
@@ -411,7 +411,7 @@ fn run_helper(tasks: Tasks, take xs: List[u64]) -> Result[Task[u64], (Capacity, 
 ```
 
 ```hirsel
-fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: waits with no waiting call
+fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: LANG-8, waits with no waiting call
 ```
 
 ## 9. Tests and packages

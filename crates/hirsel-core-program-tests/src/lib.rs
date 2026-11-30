@@ -4,7 +4,7 @@ hirsel_guard::install!();
 
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_ids::DefPath;
-use hirsel_core_resolve::{Corpus, CorpusManifest, ModuleSource, PackageManifest};
+use hirsel_core_resolve::{Containment, Corpus, CorpusManifest, ModuleSource, PackageManifest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -33,11 +33,23 @@ fn library_manifest(name: &str) -> PackageManifest {
     let dependencies = std::iter::once(package("core"))
         .chain(manifest.dependencies.iter().map(|(name, _)| package(name)))
         .collect();
+    let foreign = manifest
+        .foreign
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(module, how)| {
+            let how = match how {
+                hirsel_config_schema::pkg_v1::ForeignModule::Native { .. } => Containment::Native,
+                hirsel_config_schema::pkg_v1::ForeignModule::Contained { .. } => Containment::Wasm,
+            };
+            (module, how)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     let sources = manifest
         .sources
         .into_iter()
         .map(|(file, module)| ModuleSource {
-            foreign: None,
+            foreign: foreign.get(&module).copied(),
             captured: None,
             file: root.join(file),
             modules: module.split('/').map(str::to_owned).collect(),

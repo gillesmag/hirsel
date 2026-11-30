@@ -1690,7 +1690,7 @@ A `SharedReceive` takes the bytes of many stream sockets through one holder, so 
 task waits per socket. It is an opaque resource of `core`, neither `send` nor crossable,
 and its operations are in `host`. None of them waits.
 
-```hirsel
+```hirsel signatures core/host
 pub fn shared_receive(tx: Sender[u64], note: u64) -> Result[SharedReceive, NetError]
 pub fn shared_add(mut s: SharedReceive, take r: ReadHalf, key: u64) -> Result[(), NetError]
 pub fn shared_remove(mut s: SharedReceive, key: u64) -> Result[(), NetError]

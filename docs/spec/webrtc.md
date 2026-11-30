@@ -308,7 +308,7 @@ pub type SessionProfile: key {
 pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs | SdpLimit | RidLimit | MinBps | MaxBps
 pub fn read_session(input: Bytes, envelope: std.data.Limits) -> Result[SessionProfile, SessionSettingsError]
 pub fn check_session(p: SessionProfile) -> Result[(), SessionBound]
-pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
+pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig(RepairBound) | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
 pub type Class: key = Stun | Dtls | Rtp | Rtcp | Drop
 pub type Input = Nothing | Replied | Media(MediaIn) | Repair(MediaIn) | Control(ControlIn)
 pub type Poll = Transmit | WakeAt(u64) | Idle
@@ -983,10 +983,10 @@ pub type Build: cross { who: peer.Participant, home: u16, peer: u32, version: u6
 
 pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M]
 pub fn you[M](mut a: Adapter[M], peer: Option[u32])
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
-pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> Result[(), router.RouterError]
-pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> List[Build]
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer, router.RouterError], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
+pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M], mut out: Output[M])
+pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, now: u64, mut out: Output[M]) -> Result[(), router.RouterError]
+pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger[M], mut out: Output[M]) -> List[Build]
+pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer, router.RouterError], mut out: Output[M])
 pub fn peers[M](a: Adapter[M]) -> u64
 pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 ```
@@ -1213,7 +1213,7 @@ pub type PoolLimits {
     unit_bytes: u64,
     rooms: u32,
     sessions: u32,
-    funding: signal.Funding,
+    funding: Funding,
     media_take: u32,
     room_pps: u32,
     open_pps: Option[u32]
@@ -1251,7 +1251,9 @@ pub type ServiceTiming: key {
     active_tick_ns: u64,
     rejoin_initial_ns: u64,
     rejoin_max_ns: u64,
-    empty_idle_ns: u64
+    empty_idle_ns: u64,
+    speaker: router.SpeakerProfile,
+    keyframe_min_ns: u64
 }
 
 pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTiming, TimingReadError]

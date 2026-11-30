@@ -62,7 +62,11 @@ subject, the handle or state it works on, and precedes every input, as in core's
 formatter is named `push` or `push_<what>`. A fresh value is a new buffer and the same call:
 
 ```hirsel
-let mut text = string.new(); hex.encode(mut text, digest)
+fn id_text(id: u64) -> String {
+    let mut text = string.new()
+    std.hex.push_u64(mut text, id)
+    text
+}
 ```
 
 - **Append.** The operation neither reads nor clears what `out` holds. The caller clears a

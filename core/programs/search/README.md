@@ -13,6 +13,14 @@ Call `search.declare(mut d, mut t, name, stop_words, terms)` between
 `fn(K, V) -> Result[search.Terms, Capacity]`, normally
 
 ```hirsel
+type Doc: codec + send { body: String }
+
+fn stop_words() -> List[String] {
+    let mut words: List[String] = list.new()
+    list.push(mut words, "the")
+    words
+}
+
 fn body_terms(_id: u64, doc: Doc) -> Result[search.Terms, Capacity] {
     Ok(search.analyze(search.tokenizer(stop_words()), doc.body))
 }

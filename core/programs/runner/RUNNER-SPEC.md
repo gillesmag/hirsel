@@ -1059,7 +1059,7 @@ The host wakes a cold place for an arrival or a committed due trigger. The wake 
 
 The host's catalog has one row per authority group (one place) in its `wake` table:
 
-```hirsel
+```hirsel signatures platform/platform
 pub type Wake: codec + send = Dirty(u64) | Clean(Option[u64])
 pub type WakeRow: codec + send { wake: Wake, gen: u64 }
 ```

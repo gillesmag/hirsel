@@ -44,16 +44,16 @@ For retained publications and incidents, see [CAC-4](../../../docs/spec/launch.m
 
 ### 1.1 Opening and closing
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Authority
-pub type StoreId { hi: u64, lo: u64 }
-pub type Kind = Memory | Directory | Bucket(std.object.LaneConfig)
-pub type Shortage { need: u64, have: u64, parts: List[(String, u64)] }
-pub fn directory_writer_need(settings: Settings) -> u64
-pub fn place_need(kind: Kind, settings: Settings) -> Result[u64, Shortage]
-pub fn directory_place_need(d: Dir, clock: Clock, settings: Settings) -> Result[u64, Error] waits
+pub type StoreId: codec + key { hi: u64, lo: u64 }
+pub type Kind: send = Memory | Directory | Bucket(std.object.LaneConfig)
+pub type Shortage: send { need: u64, have: u64, parts: List[(String, u64)] }
+pub fn directory_writer_need(o: Settings) -> u64
+pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage]
+pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Error] waits
 pub opaque type PlacePlan: send
-pub fn planned(kind: Kind, share: u64, settings: Settings) -> Result[PlacePlan, Shortage]
+pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortage]
 pub fn planned_bytes(p: PlacePlan) -> u64
 pub fn planned_capture(p: PlacePlan) -> Option[FollowerPlan]
 pub opaque type WriterPlan: send
@@ -61,13 +61,13 @@ pub fn writer_bytes(p: WriterPlan) -> u64
 
 pub opaque type Db                         // not send: holds Task handles (CONC-1/2). RUN db_task.
 pub type Refusal { error: Error, authority: Authority }   // D1: a failed open's error and the Authority it took, handed back whole
-pub fn open_authority(tasks: Tasks, take a: Authority, c: Clock, r: Random, opening: Opening) -> Result[Db, Refusal] waits   // opens; a writer open of objects@1 or sim@1 claims (§12.3); takes `a`, hands it back with every failure
+pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Random, input: Opening) -> Result[Db, Refusal] waits   // opens; a writer open of objects@1 or sim@1 claims (§12.3); takes `authority`, hands it back with every failure
 pub fn close(take db: Db) -> Result[(), Error] waits   // §1.10: always consumes, always releases and joins
 pub fn identity(db: Db) -> StoreId
 ```
 
-**A failed open hands its Authority back.** `open` takes `a`. On success the Db owns the transport: on objects@1 the Client's `Workers` stay in the Db and its `Requests` endpoint moves into the journal task. **Every** failure returns `a` in `Refusal.authority`, whatever the `error` and wherever in §3.4 or §12.3 it arose, whether in §12.1's opening checks, recovery and admission, the claim loop, genesis, or after a won replace whose CLAIM advance failed:
-- memory@1 hands back the value and log@1 its `Dir`. objects@1 hands back the same `std.object.Client`, never split, its lanes running, with the level and `op_ms` it was granted. sim@1 hands back the same way, with its `SimLevels`, its `LevelSync` and `op_ms`.
+**A failed open hands its Authority back.** `open` takes `authority`. On success the Db owns the transport: on objects@1 the Client's `Workers` stay in the Db and its `Requests` endpoint moves into the journal task. **Every** failure returns `authority` in `Refusal.authority`, whatever the `error` and wherever in §3.4 or §12.3 it arose, whether in §12.1's opening checks, recovery and admission, the claim loop, genesis, or after a won replace whose CLAIM advance failed:
+- log@1 hands back its `Dir`. objects@1 hands back the same `std.object.Client`, never split, its lanes running, with the level and `op_ms` it was granted. sim@1 hands back the same way, with its `SimLevels`, its `LevelSync` and `op_ms`.
 - Before `open` returns, the attempt's tasks are joined (CONC-6/8), and every reservation it made is refunded (MEM-23): §12.9's fixed buffers, the journal and timer task limits, a claimant's private state. So the caller holds exactly what it held before the call, plus the error's own storage.
 - The Authority carries no attempt state. The epoch, holder, position, tag and recovered state belong to the attempt and are dropped with it. Another `open` with the returned Authority claims afresh (§12.3), and a `follower` with it only reads (§12.5).
 
@@ -117,9 +117,9 @@ Runner supplies the Store share as specified in RUNNER-SPEC §12.1. The planner 
 
 **A follower's plan.**
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type FollowerPlan: send                                            // effective writer plan, the kind and F; computing or copying it reserves nothing
-pub fn follower_plan(kind: Kind, o: Opening) -> Result[FollowerPlan, Shortage]
+pub fn follower_plan(kind: Kind, input: Opening) -> Result[FollowerPlan, Shortage]
 pub fn plan_bytes(p: FollowerPlan) -> u64                                     // F
 pub fn service_bytes(plans: List[FollowerPlan]) -> Option[u64]                // S + the sum of F; None on overflow
 pub fn follower_starter_bytes() -> u64                                         // D2: the starter's charge outside `budget` (§12.5 "The starter's charges"); 1,899 at the current build's types
@@ -137,8 +137,8 @@ The opener supplies `Opening.share` in bytes. Each call to `reader` or `follower
 
 `open` takes `Random` for the identity: 16 bytes from `host.random(r, mut b)`, drawn once at genesis (D7).
 
-```hirsel
-pub type Error =
+```hirsel signatures store/store
+pub type Error: shareable + cross =
       Held                         // another writer holds LOCK (log@1; objects@1 has no Held, a later claim deposes, §12.3)
     | NotFound                     // no MANIFEST (log@1) or no head (objects@1) and create is false; or no head while `o.expect` or `o.activation ≠ 0` is set (§12.1)
     | Corrupt(Fault)               // bytes from disk failed a check (§2.8)
@@ -149,32 +149,45 @@ pub type Error =
     | Limit(Limit)
     | Schema(u64)                  // codec.resolve: the stored writer schema does not resolve; offset into it (SEM-10)
     | Stale(u32)                   // a handle's id is not live in the catalog it reads (I3), or the write Tx's registry lacks the table id (§1.2)
-    | Conflict(String)             // DX Q3: a Unique index entry is owned by another key (index name); the Tx is abort-only after it (§1.2)
-    | NotReady(String)             // a read of an index whose record is not Public (index name) (§1.2 "Index states")
-    | Drift(String)                // a remove found its index entry absent on a row the index covers; the index is demoted (index name) (§1.2)
+    | Decode(std.codec.DecodeError) // a stored row failed its codec: only a schema bug in user code
+    | Exists(String)
+    | Missing(String)
     | Changed(String)              // DX Q1: Open or Follower: an index's kind, composite identity or projection revision differs from the catalog's (index name)
+    | Conflict(String)             // DX Q3: a Unique index entry is owned by another key (index name); the Tx is abort-only after it (§1.2)
     | Undeclared(String)           // DX Q1: a catalog table or index that the declaration does not name (§1.2)
-    | Decode(codec.DecodeError)    // a stored row failed its codec: only a schema bug in user code
-    | Exists(String) | Missing(String)
-    | Diverged(u32)                // adopt: main moved after the branch forked (branch id)
-    | Foreign                      // a handle of another store, or a Snapshot or Ticket of another open (§1.12); an authority that holds another store (§12.1)
-    | Fenced(u64)                  // another holder's bytes are in the head; the value is this holder's epoch. Whether an outstanding group applied is unknown until the next claim (§12.3)
-    | Lost                         // open's claim lost: another claimant won, a genesis race was lost, or [`store.claim_ms`](../../../docs/operator-settings.md#store-claim-ms) ran out (§12.3)
-    | Retired                      // follower worker or service endpoint closed (§12.5, )
-    | Undecided                    // a head write's outcome stayed unknown after the Q5 rule; the claim is dead and only a later claim decides (§12.3)
-    | Remote(std.object.Error)     // an authority request failed before any byte of it could have applied; the holder stops until reopened (§12.3)
     | NoLevel(String)              // the authority declares no level of this name (§12.4)
-    | Declared(String)             // the grant's level declaration differs from the store's at this level name; nothing written (§12.1, §12.4)
-    | NotCurrent(u64)              // `opening.activation` differs from the head's; the value is the head's (§12.1)
-    | Endpoint(EndpointRefusal)    // the endpoint cannot hold the store: Insecure | Unproven | NotSimulator | IgnoresIfNoneMatch | IgnoresIfMatch (§12.2)
     | Behind(Position)             // a follower reached its deadline; the value is its applied Position on that branch (§12.5)
     | Gone(u32)                    // the branch of a Position was deleted or adopted (§12.5)
     | Unseen(u32)                  // a follower's deadline passed before it applied the branch's creation (§12.5)
-    | Missed                       // a latched Cold miss inside a body attempt (§13.3); seen only by the body, never returned from run, serve or look
+    | Diverged(u32)                // adopt: main moved after the branch forked (branch id)
+    | Foreign                      // a handle of another store, or a Snapshot or Ticket of another open (§1.12); an authority that holds another store (§12.1)
+    | MigrationFault
+    | PreviewSource
+    | PreviewExpired
+    | ExportDirectory
+    | Fenced(u64)                  // another holder's bytes are in the head; the value is this holder's epoch. Whether an outstanding group applied is unknown until the next claim (§12.3)
+    | Lost                         // open's claim lost: another claimant won, a genesis race was lost, or [`store.claim_ms`](../../../docs/operator-settings.md#store-claim-ms) ran out (§12.3)
+    | Superseded(Claim)
+    | Undecided                    // a head write's outcome stayed unknown after the Q5 rule; the claim is dead and only a later claim decides (§12.3)
+    | Declared(String)             // the grant's level declaration differs from the store's at this level name; nothing written (§12.1, §12.4)
+    | NotCurrent(u64)              // `opening.activation` differs from the head's; the value is the head's (§12.1)
+    | Endpoint(EndpointRefusal)    // the endpoint cannot hold the store: Insecure | Unproven | NotSimulator | IgnoresIfNoneMatch | IgnoresIfMatch (§12.2)
+    | HistoryMissing(String, Option[u64])
     | Reclaimed(u64)               // a follower needed an object that reclaim removed; the value is the new floor (§12.5, §12.6)
+    | Retired                      // follower worker or service endpoint closed (§12.5, )
+    | Remote(std.object.Error)     // an authority request failed before any byte of it could have applied; the holder stops until reopened (§12.3)
+    | Missed                       // a latched Cold miss inside a body attempt (§13.3); seen only by the body, never returned from run, serve or look
+    | Tiered(TieredRefusal)
+    | NotReady(String)             // a read of an index whose record is not Public (index name) (§1.2 "Index states")
+    | Drift(String)                // a remove found its index entry absent on a row the index covers; the index is demoted (index name) (§1.2)
+    | LimitsDiffer(StoreLimits)
+    | Attached(Option[HostStreamId]) // a non-streamed opener found ATTACH; the value is `live`'s sid, or None under direct service (§12.11)
+    | Stream(StreamRefusal)        // a host stream configuration refusal (§12.11)
+    | Latched(StreamLatch)         // the Place's host stream latched (§12.11.10)
+    | UnsupportedDescribeVersion(u32, u32)
 pub type Limit: shareable + cross = Key | Value | Transaction | Name | Ids | Manifest | Triggers
-pub type Fault { file: String, offset: u64, why: Why }
-pub type Why = Checksum | Truncated | Flags | Kind(u64) | Header | Gap(u64) | Order | Dangling(u64) | Malformed | Absent   // Absent: a named object that is still live is missing (§12.5)
+pub type Fault: shareable + cross { file: String, offset: u64, why: Why }
+pub type Why: shareable + cross = Checksum | Truncated | Flags | Kind(u64) | Header | Gap(u64) | Order | Dangling(u64) | Absent | Malformed | Regressed   // Absent: a named object that is still live is missing (§12.5)
 ```
 
 There is **no `Cancelled` case.** A cancellation is a failure that `isolate` does not catch, so it never reaches a caller as a value (C5, §3.7).
@@ -187,19 +200,19 @@ A cursor can advance through the entire range.
 
 A table has one handle, and its index extractors live in the registry. A program declares its schema through `Declare` and changes its catalog through `Migration` in `Migrate` mode.
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Readers[V]: shareable + send   // Codec[V], current schema number, List[Option[codec.Reader[V]]] by number
 pub opaque type Table[K, V]: shareable + send  // StoreId, table id, catalog key, Key[K], Arc[Readers[V]]: reads and writes; no extractors, no epoch
 pub opaque type SeqTable[V]: shareable + send
 
 pub opaque type Index[J, K, V, P]: shareable + send // StoreId, index id, catalog key, kind, owning table id, Key[J], Key[K], Arc[Readers[V]], Arc[Readers[P]]
-pub type IndexKind = Many | Unique
+pub type IndexKind: key + shareable + send = Many | Unique
 
 pub type Mode = Migrate | Open | Follower
 pub opaque type Declare                          // not send: the mode, the captured base, the staged catalog, the index registry being built, the names declared
 pub opaque type TableDecl[K, V]                  // not send: a table being declared; unusable for reads and writes until `finish`
-pub fn declare_table[K, V](mut d: Declare, name: String, take key: codec.Key[K], take value: codec.Codec[V]) -> Result[TableDecl[K, V], Error]
-pub fn declare_seq_table[V](mut d: Declare, name: String, take value: codec.Codec[V]) -> Result[TableDecl[u64, V], Error]
+pub fn declare_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[TableDecl[K, V], Error]
+pub fn declare_seq_table[V](mut d: Declare, name: String, take value: std.codec.Codec[V]) -> Result[TableDecl[u64, V], Error]
 pub fn finish_seq[V](mut d: Declare, take t: TableDecl[u64, V]) -> Result[SeqTable[V], Error]
 pub fn seq_table_identity[V](t: SeqTable[V]) -> (StoreId, u32)
 pub fn seq_schemas[V](t: SeqTable[V]) -> Arc[RowSchemas]
@@ -207,12 +220,12 @@ pub fn seq_key_span[V](t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) -> Result
 pub fn declared_table[K, V](t: TableDecl[K, V]) -> Result[Table[K, V], Error]
 
 pub fn index[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
-        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: codec.Key[J]) -> Result[Index[J, K, V, ()], Error]
+        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: std.codec.Key[J]) -> Result[Index[J, K, V, ()], Error]
 pub fn covering[J, K, V, P](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
-        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: codec.Key[J],
-        project: StaticFn[fn(K, V) -> Result[P, Capacity]], take payload: codec.Codec[P]) -> Result[Index[J, K, V, P], Error]
+        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: std.codec.Key[J],
+        project: StaticFn[fn(K, V) -> Result[P, Capacity]], take payload: std.codec.Codec[P]) -> Result[Index[J, K, V, P], Error]
 pub fn covering_row[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
-        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: codec.Key[J]) -> Result[Index[J, K, V, V], Error]   // the identity projection
+        by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: std.codec.Key[J]) -> Result[Index[J, K, V, V], Error]   // the identity projection
 pub fn finish[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[Table[K, V], Error]
 pub fn declare(db: Db, mode: Mode) -> Result[Declare, Error]             // Migrate or Open; Follower is `declare_follower`
 pub fn declare_follower(f: Follower) -> Declare
@@ -226,9 +239,9 @@ pub opaque type Migration                        // not send: made for `on_migra
 pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
 pub type CollectionInfo: send { name: String, kind: CollectionKind }
 pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error]
-pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take key: codec.Key[K], take value: codec.Codec[V],
-        to: String, take key2: codec.Key[K2], take value2: codec.Codec[V2],
-        f: fn(K, V) -> Result[Option[(K2, V2)], Capacity]) -> Result[(), Error]
+pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take from_key: std.codec.Key[K],
+        take from_value: std.codec.Codec[V], to: String, take to_key: std.codec.Key[K2],
+        take to_value: std.codec.Codec[V2], convert: fn(K, V) -> Result[Option[(K2, V2)], Capacity]) -> Result[(), Error]
 pub fn drop_named_table(mut m: Migration, name: String) -> Result[(), Error]
 pub fn rename_table(mut m: Migration, from: String, to: String) -> Result[(), Error]
 ```
@@ -285,8 +298,8 @@ Then, for each `Unique` index in declaration order and each J in the new set but
 
 **Index states.** Every index record carries a build state:
 
-```hirsel
-type IndexState = Backfilling(Option[Bytes]) | Public | Failed(Bytes, Bytes)
+```hirsel signatures store/store
+pub type IndexState: codec + shareable + send = Backfilling(Option[Bytes]) | Public | Failed(Bytes, Bytes)
 ```
 
 - **`Backfilling(cursor)`.** The index is being built. `cursor` is the last primary key whose entries are complete; `None` means no row is done yet. Every read of the index (`find`, `find_page`, `lookup`, the `Reader` forms) is `NotReady(name)`, with nothing read. Writes maintain it as they maintain a `Public` index, ahead of the cursor too, so a chunk that later re-extracts a row only overwrites entries the write already made.
@@ -392,17 +405,17 @@ AP1 selects the grammar. AP14 defines MANIFEST and §12.3 defines ORIGIN.
 
 ### 1.3 Transactions
 
-```hirsel
+```hirsel signatures store/store
 pub opaque scoped type Tx                // VERIFY-5 B2: opaque (PROG-2). Base roots (views), working roots, op list, read Log view, scope, CallInfo
 pub type StoreFailure = Raised(Causes) | Conflict(String) | Drift(String)   // Drift: §1.2
-pub type Outcome[R, A] = Committed(Done[R]) | Aborted(Undone[A]) | Failed(StoreFailure) | Refused(StoreCapacity) | Stopped(core.OutOfTime)   // AC1
+pub type Outcome[R, A] = Committed(Done[R]) | Aborted(Undone[A]) | Failed(StoreFailure) | Refused(StoreCapacity) | Stopped(OutOfTime)   // AC1
 pub type Undone[A] { value: A, ticket: Option[Ticket] }   // F2: the ticket of the kept reply commit, if any
 pub type Done[R] { value: R, ticket: Ticket, info: Option[CallInfo], reads: List[Read] }   // F2: None on a skipped zero-mutation commit
-pub type Read = Point(Bytes) | Span(Bytes, Bytes)   // data-tree keys (§2.4), the bytes of Change.tree_key; span [lo, hi) (I1)
+pub type Read: shareable + send = Point(Bytes) | Span(Bytes, Bytes)   // data-tree keys (§2.4), the bytes of Change.tree_key; span [lo, hi) (I1)
 pub type Bound[K] = Unbounded | Included(K) | Excluded(K)   // std.omap's names (D9); K need not be ordered
 
-pub fn run[R, A](mut db: Db, steps: Option[u64], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits   // None: no step scope (AC1); §13.3: plain fn + inert env, and None is Missing("steps") on a retry-capable call
-pub fn run_on[R, A](mut db: Db, b: Branch, steps: Option[u64], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits
+pub fn run[E: inert, R, A](mut db: Db, steps: Option[u64], env: E, body: fn(mut Tx, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits   // None: no step scope (AC1); §13.3: plain fn + inert env, and None is Missing("steps") on a retry-capable call
+pub fn run_on[E: inert, R, A](mut db: Db, b: Branch, steps: Option[u64], env: E, body: fn(mut Tx, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits
 
 pub fn fetch[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[V], Error]       // a fresh value; F5
 pub fn fetch_many[K, V](tx: Tx, t: Table[K, V], keys: List[K]) -> Result[List[Option[V]], Error]   // fetch per key, in order; Cold misses batched (§13.3)
@@ -416,11 +429,11 @@ pub fn seq_delete[V](mut tx: Tx, t: SeqTable[V], id: u64) -> Result[bool, Error]
 
 pub fn pop_first[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Error]
 pub fn pop_last[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Error]
-pub fn range[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[TxRows[K, V], Error]   // stepped by next_in (§13.4)
-pub fn range_prefix[K, V, Q](tx: Tx, t: Table[K, V], q: Q, take prefix: codec.Key[Q]) -> Result[TxRows[K, V], Error]   // keys whose leading components equal q
+pub fn range[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[TxRows[K, V], Error] in tx   // stepped by next_in (§13.4)
+pub fn range_prefix[K, V, Q](tx: Tx, t: Table[K, V], q: Q, take key: std.codec.Key[Q]) -> Result[TxRows[K, V], Error] in tx   // keys whose leading components equal q
 pub fn count[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[u64, Error]   // one Span, O(log N) (AP11 subtree counts)
 pub fn lookup[J, K, V, P](tx: Tx, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[IndexRows[K, V], Error] in tx   // J1: scoped to the Tx
-pub fn lookup_prefix[J, K, V, P, Q](tx: Tx, ix: Index[J, K, V, P], q: Q, take prefix: codec.Key[Q]) -> Result[IndexRows[K, V], Error] in tx
+pub fn lookup_prefix[J, K, V, P, Q](tx: Tx, ix: Index[J, K, V, P], q: Q, take key: std.codec.Key[Q]) -> Result[IndexRows[K, V], Error] in tx
 pub fn entries[J, K, V, P](tx: Tx, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[IndexEntries[J, K, P], Error] in tx   // index-only (J, K, P), no join
 pub fn info(mut tx: Tx) -> CallInfo      // mut: only a transaction body has CallInfo; a look body cannot call it (G2, OWN-5)
 pub type Plan { n_e: u64, s_e: u64, reply_max: u64 }   // AN1: the body's byte and step allowances, and the longest reply
@@ -429,16 +442,16 @@ pub type Receipt { ticket: Ticket, reply: Bytes }   // AM3: the first delivery, 
 pub type Served = Committed(Receipt) | Kept(Receipt) | Failed(Pending, Stop) | NoRoom(Pending, StoreCapacity) | Parked(Parked)
 pub type ServeError = Before(Error, Option[Pending]) | After(Error)   // conclude returns Some(p) on refusal before publication
 pub opaque type Pending   // AM1: not copy, codec or send; the Completion, and on NoRoom the outcome it would have stored
-pub fn serve(mut db: Db, take c: Completion, plan: Plan,
-        body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits   // §13.3: plain fn + inert env; AN1: one isolated execution, the body's; with `conclude`, the only writer of a reply
-pub fn conclude(mut db: Db, take p: Pending, take r: Bytes, reserve: Reserve) -> Result[Served, ServeError] waits   // AM1, AM6: r in one streams-only commit, no code run; Reserve = Resident | Claim
-pub fn untried(take c: Completion) -> Pending   // AM1: for a position that runs nothing (a gone key)
+pub fn serve[E: inert](mut db: Db, take complete: Completion, plan: Plan, env: E,
+        body: fn(mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits   // §13.3: plain fn + inert env; AN1: one isolated execution, the body's; with `conclude`, the only writer of a reply
+pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reserve: Reserve) -> Result[Served, ServeError] waits   // AM1, AM6: r in one streams-only commit, no code run; Reserve = Resident | Claim
+pub fn untried(take complete: Completion) -> Pending   // AM1: for a position that runs nothing (a gone key)
 
 pub opaque type Rows[K, V]: send         // Arc shares of a path + bounds + Key[K] + Codec[V]
-pub fn next[K, V](mut r: Rows[K, V]) -> Result[Option[(K, V)], Error]   // §13.4: takes a Reader and waits
-pub scoped type IndexRows[K, V]          // index cursor, primary Table, View[Log[Read]] of its Tx (J1)
+pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Error] waits   // §13.4: takes a Reader and waits
+pub scoped type IndexRows[K, V] { rows: PageRows[K, V], reads: Option[View[core.Log[Read]]], low: Bytes, high: Bytes, tiered: Option[TxIndexTiered], tiered_index: Option[u32] }          // index cursor, primary Table, View[Log[Read]] of its Tx (J1)
 pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Error]   // records the index gap it scanned and Point(table id ‖ Key[K]) per row returned
-pub scoped type IndexEntries[J, K, P]
+pub opaque scoped type IndexEntries[J, K, P]
 pub fn next_entry[J, K, P](mut r: IndexEntries[J, K, P]) -> Result[Option[(J, K, P)], Error]   // records the index gap only
 pub scoped type I8Code = Lent(View[Bytes]) | Owned(List[i8])
 pub fn next_i8_entry[K, T](mut r: IndexEntries[(), K, List[i8]], visit: scoped[view] fn(take K, I8Code) -> T) -> Result[Option[T], Error]   // lends current-schema List[i8] codes from the page
@@ -507,7 +520,7 @@ When skipped:
 
 **`rollback_writes_on_overrun` (Spec Q1).**
 
-```hirsel
+```hirsel signatures store/store
 pub fn rollback_writes_on_overrun[R, E](mut tx: Tx, steps: u64, body: scoped[view] fn(mut Tx) -> Result[R, E]) -> Result[Result[R, E], OutOfTime]
 ```
 
@@ -559,19 +572,19 @@ The store does no authorization. A Tx may read and write every key of its store,
 
 Reads that can fetch a frame take a per-task `Reader` and wait. This includes keyset pages and their resumes. See §13.4 for the current signatures and §13.3 for `look` with its `inert` environment and `fn(Tx, E)` body. The listing below records the earlier API shapes.
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Snapshot: shareable + send   // StoreId, open number, branch, version, three Arc roots. RUN snapshot_task.
 pub fn snapshot(db: Db) -> Snapshot                  // main branch head
 pub fn snapshot_of(db: Db, b: Branch) -> Result[Snapshot, Error]
 pub fn version(s: Snapshot) -> u64
 pub fn follow(mut db: Db, b: Branch) -> Result[Latest[Snapshot], Error]   // D5; Full(Capacity) when the root is refused
 
-pub type Looked[R] = Seen(Seen[R]) | Failed(Causes, List[Read]) | Refused(StoreCapacity, List[Read]) | Stopped(core.OutOfTime, List[Read])
+pub type Looked[R] = Seen(Seen[R]) | Failed(Causes, List[Read]) | Refused(StoreCapacity, List[Read]) | Stopped(OutOfTime, List[Read])
 pub type Seen[R] { value: R, version: u64, reads: List[Read] }
-pub type Change { tree_key: Bytes, value: Option[Bytes] }   // the key domain of Read (I1); value is the stored row: u16-LE schema number ‖ codec bytes
+pub type Change { tree_key: Bytes, value: Option[Arc[Bytes]] }   // the key domain of Read (I1); value is the stored row: u16-LE schema number ‖ codec bytes
 pub fn published_value[K, V](t: Table[K, V], c: Change) -> Result[Option[Bytes], Error]   // the row's value in t's current codec, prefix removed (AG3)
-pub fn published_cell[V](c: Cell[V], ch: Change) -> Result[Option[Bytes], Error]   // a Cell's value in its current codec (AG3, §14.8)
-pub fn published_log[V](l: Log[V], ch: Change) -> Result[Option[Bytes], Error]     // a Log row's value in its current codec (AG3, §14.8)
+pub fn published_cell[V](c: Cell[V], change: Change) -> Result[Option[Bytes], Error]   // a Cell's value in its current codec (AG3, §14.8)
+pub fn published_log[V](l: Log[V], change: Change) -> Result[Option[Bytes], Error]     // a Log row's value in its current codec (AG3, §14.8)
 // Section 14.8 defines ChangePage.
 ```
 
@@ -606,7 +619,7 @@ pub fn published_log[V](l: Log[V], ch: Change) -> Result[Option[Bytes], Error]  
 
 **Keyset pages.** A page is a bounded read of a table or an index on a Snapshot, plus an opaque continuation that resumes it exactly.
 
-```hirsel
+```hirsel signatures store/store
 pub type Limits: shareable + send { rows: u64, byte_limit: u64 }
 pub opaque type Resume: send
 pub type Page[K, V]: send { rows: List[(K, V)], byte_count: u64, next: Option[Resume] }
@@ -638,7 +651,7 @@ pub fn find_next[J, K, V, P](read_handle: Reader, s: Snapshot, ix: Index[J, K, V
 
 The ID returned inside a transaction is provisional. The commit ticket covers the row, indexes and counter together, including a counter advance whose row was deleted in the same commit. Recovery and follower apply observe one such prefix. A repeated keyed call returns its recorded reply under the usual durability rules.
 
-```hirsel
+```hirsel signatures store/store
 pub type Mark = Journal(u64, u32, u64) | Cut(u64)   // journal frame sequence with the commit's branch id and version (§12.5); or checkpoint generation
 pub type Ticket { store: StoreId, open: u64, mark: Mark }
 pub fn durable(mut db: Db, t: Ticket) -> Result[(), Error] waits
@@ -659,18 +672,18 @@ pub fn checkpoint(mut db: Db) -> Result[Ticket, Error] waits
 
 **Levels (§12.4).** Each authority declares an ordered list of named levels, recorded at genesis and compared at every open. D[L] is the prefix of the commit order durable at L, and the prefixes nest (stronger is shorter). `durable(t)` is `durable_at(t, strongest)`, so the promise above is the strongest level's, and the runner releases replies, batches and Positions at it (Q2).
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Level: send                                          // bound to its StoreId and declaration; no equality, no order
 pub fn level(db: Db, name: String) -> Result[Level, Error]           // NoLevel(name) if undeclared; never remapped
 pub fn levels(db: Db) -> List[String]                                // weakest first
-pub fn durable_at(mut db: Db, t: Ticket, l: Level) -> Result[(), Error] waits   // Foreign for another store's Level
-pub type Position { store: StoreId, branch: u32, version: u64 }      // a branch version; valid across opens and machines
-pub fn position(mut db: Db, t: Ticket) -> Result[Position, Error] waits   // a Journal ticket only (Cut: Missing("position")); waits durable(t); the branch and version recorded at issue
+pub fn durable_at(mut db: Db, receipt: Ticket, requested: Level) -> Result[(), Error] waits   // Foreign for another store's Level
+pub type Position: shareable + cross { store: StoreId, branch: u32, version: u64 }      // a branch version; valid across opens and machines
+pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits   // a Journal ticket only (Cut: Missing("position")); waits durable(t); the branch and version recorded at issue
 ```
 
 ### 1.7 CallInfo
 
-```hirsel
+```hirsel signatures store/store
 pub type CallId { store: StoreId, branch: u32, version: u64 }
 pub type CallInfo { id: CallId, at: u64, seed: u64 }
 ```
@@ -686,8 +699,8 @@ pub type CallInfo { id: CallId, at: u64, seed: u64 }
 
 ### 1.8 Call streams
 
-```hirsel
-pub opaque type RequestDigest: shareable + send   // 32 bytes; made only by request_digest or read from a streams value; compared with == (AH1)
+```hirsel signatures store/store
+pub opaque type RequestDigest: key + shareable + send   // 32 bytes; made only by request_digest or read from a streams value; compared with == (AH1)
 pub fn request_digest(key: Bytes, args: Bytes) -> RequestDigest
 pub type Admission = Admitted(Completion) | Duplicate(Stored) | Rejected(u64)
                    | RequestMismatch | HistoryUnavailable | StreamFuture(u64) | StreamOverloaded
@@ -747,7 +760,7 @@ Issuer 1 is reserved for anonymous sessions. A head retires an anonymous Caller 
 
 A sequence allocation belongs to one table identity on one branch lineage. Pins keep the captured rows and next ID. Forks and point-in-time restored children start with the counter at their boundary and may independently issue the same numeric ID. Fast-forward adoption takes the child's roots. Main advancing after the fork gives the usual `Diverged`.
 
-```hirsel
+```hirsel signatures store/store
 pub type Branch { store: StoreId, id: u32 }
 pub fn main_branch(db: Db) -> Branch                            // id 0 of this store
 pub fn fork(mut db: Db, name: String, from: Snapshot) -> Result[(Branch, Ticket), Error] waits
@@ -813,8 +826,8 @@ When the Db is poisoned, step 1 is skipped: anything still queued is dropped by 
 
 ### 1.11 Resident memory and its admission bound
 
-```hirsel
-pub type StoreCapacity = Journal(Capacity) | Resident(Capacity) | Allocation(Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity) | OpeningShare(Capacity)
+```hirsel signatures store/store
+pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity) | OpeningShare(Capacity)
 pub type Accounts { directory_grant: u64, directory_used: u64, logical: u64, tiered: u64, exact: bool, frames: u64, journal: u64, resident: u64 }
 pub fn accounts(db: Db) -> Accounts
 ```
@@ -869,19 +882,19 @@ that check.
 
 A projector is a library over `changes_page` and `run`, in package `store`. It keeps derived rows in a derived store `db` current with a source table, which is in `db` itself (`Local`) or in another store read through an M2 follower (`Follower(f)`). The derived state is a short list of **immutable generations**. A step folds only the source's tail into a new small generation, merges generations so that O(log n) of them stay live, and folds the whole source into one generation only on a rebuild. Readers see the generations a committed row names, and a newer generation's row wins, so they read the same rows as one full rebuild at the same position (L72).
 
-```hirsel
-pub type Binding: codec { store: StoreId, branch: u32, table: u32 }            // the source; a table id names one incarnation (I3)
-pub type Generation: codec { id: u32, from: u64, to: u64, rows: u64 }          // the fold of the source's changes in (from, to]; rows: changes folded into it
-pub type Image: codec { position: u64, slot: u8 }                              // the newest position the generations cover, and its Local pin slot
-pub type Pass: codec { generation: u32, delta: bool, target: u64, rows: u64, resume: Option[Bytes] }   // an open fold: the whole source, or (delta) its tail
-pub type Merge: codec { inputs: List[u32], into: u32, masks: bool, resume: Option[Bytes] }            // an open merge of a contiguous run, oldest first
-pub type Projection: codec { binding: Option[Binding], image: Option[Image], generations: List[Generation],
+```hirsel signatures store/store
+pub type Binding: codec + key { store: StoreId, branch: u32, table: u32 }            // the source; a table id names one incarnation (I3)
+pub type Generation: codec + key { id: u32, from: u64, to: u64, rows: u64 }          // the fold of the source's changes in (from, to]; rows: changes folded into it
+pub type Image: codec + key { position: u64, slot: u8 }                              // the newest position the generations cover, and its Local pin slot
+pub type Pass: codec + key { generation: u32, delta: bool, target: u64, rows: u64, resume: Option[Bytes] }   // an open fold: the whole source, or (delta) its tail
+pub type Merge: codec + key { inputs: List[u32], into: u32, masks: bool, resume: Option[Bytes] }            // an open merge of a contiguous run, oldest first
+pub type Projection: codec + key { binding: Option[Binding], image: Option[Image], generations: List[Generation],
         pass: Option[Pass], merge: Option[Merge], retiring: List[u32], next: u32, again: bool }
 pub type Live { generations: List[Generation], position: u64 }
 pub type Cadence { tail: u64, ratio: u64 }
 pub fn cadence() -> Cadence                                                     // Cadence(tail: 1, ratio: 1), calibrated below
 pub type Source = Local | Follower(Follower)
-pub opaque type ProjectionDecl: shareable + inert + send
+pub opaque type ProjectionDecl: shareable + send
 pub type Delta[K, V] { generation: u32, at: u64, key: K, value: Option[V] }    // `at`: the source version the commit makes current
 pub type Fold[E: inert + send, K, V, A]: send { env: E,                          // StaticFn fields, so the store keeps the fold
         apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[(), A]],
@@ -899,7 +912,7 @@ pub fn project_fold_step(mut db: Db, name: String, limits: Limits) -> Result[Ste
 pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits
 pub type Tail[K, V] { rows: List[(K, Option[V])], next: Option[Bytes] }
 pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume: Option[Bytes], l: Limits) -> Result[Option[Tail[K, V]], Error]
-pub fn binding[K, V](source: Table[K, V], b: Branch) -> Binding
+pub fn binding[K, V](input: Table[K, V], b: Branch) -> Binding
 pub fn projection_row(tx: Tx, decl: ProjectionDecl) -> Result[Projection, Error]   // read with derived rows through the same Tx
 pub fn live(row: Projection, b: Binding) -> Option[Live]
 ```
@@ -1861,10 +1874,10 @@ So the payload is 216 + d + q bytes: 84 of `ExportStamp` (20 + 64), 112 + d + q 
 - The key limit is 4096 bytes on the logical key (AP5). The page target is 4096 bytes (AP3). The inline threshold is 1024 bytes (AP8). AP4a limits each Store's COMMIT payload to its recorded frame limit minus the 16-byte envelope. A put of a full key and a full value fits one COMMIT with room for its fixed fields.
 - **Counters.** Branch and table ids are u32. A `fork`, a declared table or index, or a `migrate_table` that would need an id that is not below 2³² − 1 is `Limit(Ids)`, refused before anything is allocated or published (H10). Stamps are u64; a stamp reservation that would pass 2⁶⁴ − 1 is `Limit(Ids)` too.
 
-```hirsel
-pub const VALUE_LIMIT: u64 = 16711680
-pub const FRAME_LIMIT: u64 = 16777296
-pub const READER_PIN_MIN: u64 = VALUE_LIMIT + 1048576
+```hirsel signatures store/store
+pub const VALUE_LIMIT: u64 = types.VALUE_LIMIT
+pub const FRAME_LIMIT: u64 = types.FRAME_LIMIT
+pub const READER_PIN_MIN: u64 = pager.READER_PIN_MIN
 ```
 
 - **AP4a. Per-store limits.** A store's frame limit, value limit and meta limit are its own, chosen at genesis by [`store.limits`](../../../docs/operator-settings.md#store-limits) (`None` is `FRAME_LIMIT`, `VALUE_LIMIT` and `META_LIMIT`), recorded in the MANIFEST (AP14) and read back by every open; a later open whose `Some(l)` differs is `LimitsDiffer(recorded)`. Floors are value ≥ 4,096, meta ≥ 4,096, and frame ≥ value + (`FRAME_LIMIT` − `VALUE_LIMIT`). The frame allowance is 65,616 bytes at the current ceilings. `small_place_limits()` uses `std.wsock.defaults(std.http_origin.native_origin()).max_frame` as its value limit, adds that allowance for the frame limit, and gives MANIFEST metadata 64 KiB. Write admission, the frame encoder and wait, replay, the MANIFEST size check, S10's T, the journal floor and the cut and recovery terms of §13.4's sizes all use the store's limits. The decode ceilings above stay fixed: a store's limits only ever lower what its own writer produces, and replay refuses (`Corrupt(Malformed)`) a COMMIT payload over its recorded frame − 16 or a data value over its recorded value limit.
@@ -2095,7 +2108,7 @@ Sequence allocations use ordinary row, index and Cell data operations. Multiple 
 
 ### 11.8 Reads
 
-```hirsel
+```hirsel signatures store/store
 pub fn fetch_bytes[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[View[Bytes]], Error] in tx
 ```
 
@@ -2544,11 +2557,11 @@ The harnesses are §5's. **S1** is the store's law functions (`law_*`, `disk_law
 
 ### 11.17 Scrub
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Scrub
-pub type ScrubMode = Device | Buffered
-pub type ScrubRead = Direct | BufferedFallback | Buffered
-pub type ScrubReport { generation: u64, checked: u64, next: Option[u64], provenance: Option[ScrubRead], faults: List[Fault] }
+pub type ScrubMode: key + send = Device | Buffered
+pub type ScrubRead: key + send = Direct | BufferedFallback | Buffered
+pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], provenance: Option[ScrubRead], faults: List[Fault] }
 pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
 pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
@@ -2606,7 +2619,7 @@ returns `Missing(name)` when the captured manifest has no such pin.
 
 **Multi-unit shared verified capture (unbuilt).** A program reading one durable head across multiple units (`task.spawn_unit`, `CONC-15`) captures once and hands out unit-local readers over shared immutable backing:
 
-```hirsel
+```hirsel unbuilt
 pub opaque type SharedCapture: shareable + send + cross
 
 pub fn open_shared(d: Dir, c: Clock, opening: Opening) -> Result[SharedCapture, Error] waits
@@ -2639,18 +2652,18 @@ None compares clocks across machines. Each timer only triggers an action that a 
 
 ### 12.1 The authority
 
-An authority keeps a store's history. Each store has exactly one, fixed at genesis and recorded in HEADER `authority`: 0 log, 1 objects, 2 sim. A memory store writes no file. The program receives the authority as a value made from a grant:
+An authority keeps a store's history. Each store has exactly one, fixed at genesis and recorded in HEADER `authority`: 0 log, 1 objects, 2 sim. A memory store has no authority and writes no file: `memory` opens it. The program receives the authority as a value made from a grant:
 
-```hirsel
-pub fn memory_authority() -> Authority                                                        // authority.memory@1
+```hirsel signatures store/store
+pub fn memory(c: Clock, r: Random, input: Opening) -> Result[Db, Error]                     // memory@1: no authority, no file
 pub fn log_authority(d: Dir) -> Authority                                                    // authority.log@1
-pub fn object_authority(take c: std.object.Client, level: String, op_ms: u64) -> Authority   // authority.objects@1
-pub fn sim_authority(take c: std.object.Client, levels: SimLevels, take sync: LevelSync, op_ms: u64) -> Authority   // authority.sim@1
+pub fn object_authority(take c: std.object.Client, level_name: String, op_ms: u64) -> Authority   // authority.objects@1
+pub fn sim_authority(take c: std.object.Client, declared: SimLevels, take sync: LevelSync, op_ms: u64) -> Authority   // authority.sim@1
 ```
 
 **sim@1's grant.** sim@1 is objects@1's protocol over a `std.sim.s3` client (§12.2, §12.4). The level declaration and the weak barriers are the only additions:
 
-```hirsel
+```hirsel signatures store/store
 pub type SimLevels: send { weak: List[String], strongest: String }   // weakest first; each weak level survives 0, the strongest 2
 pub opaque type LevelWorld                  // a law's weak barriers and their ground-truth log
 pub opaque type LevelSync: send             // one open's endpoint to its LevelWorld
@@ -2815,9 +2828,9 @@ The client maps **412** to `Mismatch` (for `If-Match`) and `Exists` (for `If-Non
 
 **Object operations.**
 
-```hirsel
-pub type Conditional = Applied(Meta) | Mismatch
-pub type Precondition = Match(ETag) | Absent
+```hirsel signatures std/object
+pub type Conditional: send = Applied(Meta) | Mismatch
+pub type Precondition: send = Match(ETag) | Absent
 pub fn store_if(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> (Result[Conditional, Error], Bytes) waits
 pub fn store_if_retry(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> (Result[Conditional, Error], Bytes) waits
 pub fn store_if_issue(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> Result[PendingStore, (Bytes, Error)] waits
@@ -2904,7 +2917,7 @@ Progress is conditional, and stated as such. An attempt succeeds when its replac
 
 **ClaimAuth.** Every writer open of an existing objects@1 store, standalone or attached, names the claim it means to replace:
 
-```hirsel
+```hirsel signatures store/store
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }                 // the head pair; holder is 16 bytes
 pub type ClaimClass: codec + key + shareable + cross = Permit | Continue | Adopt
 pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], attempt: Bytes, class: ClaimClass }   // opening.claim_auth
@@ -2928,7 +2941,7 @@ A violation is `Corrupt(Fault)` (`Malformed`, or `Flags` for O2's flags). VP1 (`
 
 **HeadView and Permit settlement.**
 
-```hirsel
+```hirsel signatures store/store
 pub type Origin: codec + key + shareable + cross { epoch: u64, attempt: Bytes, class: ClaimClass, permit_epoch: u64, permit_attempt: Bytes }
 pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, origin: Option[Origin] }
 pub type HeadSettlement: codec + key + shareable + cross = HeadOpen | HeadWon(u64) | HeadDead(Claim)
@@ -2989,8 +3002,8 @@ The poll runs only while the Db is open: a runner that unloads the place (`idle_
 
 **Health.**
 
-```hirsel
-pub type Health = Ok(u32) | Fenced(u64) | Undecided | Poisoned(IoError) | Remote(std.object.Error) | Latched(StreamLatch)   // Ok carries consecutive failed polls (failed register reads on an attached Place); Latched: §12.11.10
+```hirsel signatures store/store
+pub type Health = status.Health   // Ok carries consecutive failed polls (failed register reads on an attached Place); Latched: §12.11.10
 pub fn health(db: Db) -> Health                                              // the current value
 pub fn on_unhealthy[M: send](mut db: Db, take to: Sender[M], take m: M) -> Result[(), Error]   // sends m once, when health leaves Ok
 ```
@@ -3031,7 +3044,7 @@ L55 and L56 run on sim@1.
 
 ### 12.5 Followers and fresh reads
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Follower                                                     // not send: holds the objects@1 Client's task-affine Workers (B)
 pub opaque type Followers
 pub fn followers() -> Followers
@@ -3042,7 +3055,7 @@ pub opaque type FollowerOwner: send                                          // 
 pub fn follower_owner(s: FollowerService) -> Result[FollowerOwner, Error]
 pub opaque type FollowerSlot: send                                           // the sole command endpoint of one provisioned apply worker
 pub fn follower_slot(owner: FollowerOwner, p: FollowerPlan) -> Result[FollowerSlot, Error] waits
-pub fn follower(mut source: Followers, take slot: FollowerSlot, take a: Authority, c: Clock, expect: Option[StoreId]) -> Result[Follower, Error] waits   // B: replaces (tasks, a, c, o)
+pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: Authority, c: Clock, expect: Option[StoreId]) -> Result[Follower, Error] waits   // B: replaces (tasks, a, c, o)
 // `declare_follower(f)` binds handles in mode Follower (§1.2)
 pub fn follower_floor(mut f: Follower, at_most: u64) -> Result[Option[Snapshot], Error] waits   // (M2): the newest retained checkpoint at or below a version, for a projector's base (§1.14)
 pub fn follower_branch(f: Follower, name: String) -> Option[Branch]
@@ -3052,10 +3065,10 @@ pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapsh
 pub fn fresh(mut f: Follower, deadline_ns: u64) -> Result[Snapshot, Error] waits
 pub fn snapshot_follower(f: Follower, b: Branch) -> Result[Snapshot, Error]          // Gone(id) for a deleted branch, Unseen(id) before creation, Foreign for another store
 pub fn fresh_snapshot(mut db: Db, deadline_ns: u64) -> Result[Snapshot, Error] waits   // the holder's fresh read
-pub type Position { store: StoreId, branch: u32, version: u64 }
-pub fn position(mut db: Db, t: Ticket) -> Result[Position, Error] waits
-pub type Claim { epoch: u64, holder: Bytes }                                         // holder: the head's 16 bytes
-pub type HeadView { store: StoreId, activation: u64, binding: Digest, claim: Claim }
+pub type Position: shareable + cross { store: StoreId, branch: u32, version: u64 }
+pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits
+pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }                                         // holder: the head's 16 bytes
+pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, origin: Option[Origin] }
 pub fn follower_head(f: Follower) -> Result[HeadView, Error]                         // the head the published state was loaded from
 pub fn claim_of(db: Db) -> Result[Claim, Error]                                      // this open's pair (objects@1, sim@1)
 ```
@@ -3356,7 +3369,7 @@ below specifies the full acceptance cases.
 - **Host stream** S, named by `sid` (16 bytes). **Incarnation** `inc` (u64) is the stream's epoch, raised by each election (§12.11.7). **Holder** (16 bytes, `Random`) is the service process that holds `inc`. The service's identity is the pair (inc, holder).
 - **Stream root.** Every stream object sits under `<root>/s-<sid>/`, where `root` is the deployment's `StreamPlan.prefix` in the Places' bucket. Every host and every reader of one deployment names the same root.
 
-```hirsel
+```hirsel signatures store/store
 pub type Batching: cross { max_wait_ms: Option[u64], max_batch_bytes: Option[u64] }
 pub type StreamSettings: cross {
     max_slots: Option[u32], max_pins: Option[u32], hold_ms: Option[u64], idle_poll_ms: Option[u64],
@@ -3388,13 +3401,13 @@ pub fn close_journal_service(take s: JournalService) -> Result[(), Error] waits
 
 **Changed types.**
 
-```hirsel
-pub type StreamField = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
-pub type StreamRefusal = WeakLevels | Overlap | Bound(StreamField)
-pub type StreamLatch = Superseded | Batch | Register | Unreachable
-pub type Error = … | Attached(Option[HostStreamId]) | Stream(StreamRefusal) | Latched(StreamLatch) | …   // Attached: a non-streamed opener found ATTACH; the value is `live`'s sid, or None under direct service. Latched: the Place's host stream latched (§12.11.10)
-pub type Why = … | Regressed                                                   // a register body with a lower rev than one already seen
+```hirsel signatures store/store
+pub type StreamField: shareable + cross = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
+pub type StreamRefusal: shareable + cross = WeakLevels | Overlap | Bound(StreamField)
+pub type StreamLatch = status.StreamLatch   // Superseded | Batch | Register | Unreachable
 ```
+
+`Error` gains `Attached(Option[HostStreamId])`, `Stream(StreamRefusal)` and `Latched(StreamLatch)` (§1.1). `Attached` is a non-streamed opener that found ATTACH; its value is `live`'s sid, or None under direct service. `Latched` is the Place's host stream latching (§12.11.10). `Why` gains `Regressed`: a register body with a lower rev than one already seen.
 
 #### 12.11.2 Objects and frames
 
@@ -3901,7 +3914,7 @@ The map is filled as follows:
 
 **Bodies carry no authority and no sink (replaces D-M3-1).** A body the store may run more than once must leave nothing behind when an attempt is discarded, and must read nothing that differs between attempts. Its type carries that rule, with one signature on every store (Q2's one-API rule):
 
-```hirsel
+```hirsel signatures store/store
 pub fn run[E: inert, R, A](mut db: Db, steps: Option[u64], env: E, body: fn(mut Tx, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits
 pub fn run_on[E: inert, R, A](mut db: Db, b: Branch, steps: Option[u64], env: E, body: fn(mut Tx, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits
 pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, body: fn(Tx, E) -> R) -> Result[Looked[R], Error] waits
@@ -3941,7 +3954,7 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
 
 The caller holds the other half, an opaque, move-only `Parked`. It carries the entry's id, the `Completion`, the `Plan`, the reserve, and the `at` taken when the call started (§13.3 "The deciding context"). No closure is stored. `serve`'s body is a plain `fn` and its `env` is `inert` (§13.3 "Bodies carry no authority"), so the caller already has both, and `resume_parked` takes them again. For the runner they are the entry's adapter and the request's bytes, which it keeps beside the `Parked` (RUNNER  rule 4: A is decoded afresh in every attempt).
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Parked   // move-only; not copy, codec or send
 pub fn park_id(p: Parked) -> u64
 pub fn resume_parked[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits
@@ -4035,25 +4048,25 @@ The queue, its pins and its demands are in memory only, and recovery reads none 
 
 ### 13.4 The read API (Q2)
 
-```hirsel
-pub opaque type Reader: send                     // not shareable; owns a Sender[PagerReq], its delivery Receiver and its pin reservation (no CacheDir)
+```hirsel signatures store/store
+pub opaque resource type Reader: send                     // not shareable; owns a Sender[PagerReq], its delivery Receiver and its pin reservation (no CacheDir)
 pub fn reader(db: Db, pin_bytes: u64) -> Result[Reader, Error] waits
 pub fn follower_reader(f: Follower, pin_bytes: u64) -> Result[Reader, Error] waits
 pub fn get[K, V](r: Reader, s: Snapshot, t: Table[K, V], k: K) -> Result[Option[V], Error] waits      // Table, not Shape
-pub fn scan[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[Rows[K, V], Error]
-pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[Rows[K, V], Error]   // Index carries its payload type
-pub fn next[K, V](r: Reader, mut c: Rows[K, V]) -> Result[Option[(K, V)], Error] waits
+pub fn scan[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[Rows[K, V], Error] waits
+pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[Rows[K, V], Error] waits   // Index carries its payload type
+pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Error] waits
 pub fn span_changes(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change], Error] waits
 pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] waits   // rows and trimmed Log spans (§14.8)
 pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: Bytes, l: Limits) -> Result[ChangePage, Error] waits   // (§1.5)
 pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[u64, Error] waits   // AP7's bounded count descends interiors
-pub fn scan_page[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K], l: Limits) -> Result[Page[K, V], Error] waits
-pub fn find_page[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J], l: Limits) -> Result[Page[K, V], Error] waits
-pub fn scan_next[K, V](r: Reader, s: Snapshot, t: Table[K, V], take c: Resume, l: Limits) -> Result[Resumed[K, V], Error] waits
-pub fn find_next[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], take c: Resume, l: Limits) -> Result[Resumed[K, V], Error] waits
+pub fn scan_page[K, V](read_handle: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K], l: Limits) -> Result[Page[K, V], Error] waits
+pub fn find_page[J, K, V, P](read_handle: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J], l: Limits) -> Result[Page[K, V], Error] waits
+pub fn scan_next[K, V](read_handle: Reader, s: Snapshot, t: Table[K, V], take r: Resume, l: Limits) -> Result[Resumed[K, V], Error] waits
+pub fn find_next[J, K, V, P](read_handle: Reader, s: Snapshot, ix: Index[J, K, V, P], take r: Resume, l: Limits) -> Result[Resumed[K, V], Error] waits
 
-pub opaque type TxRows[K, V]                     // a transaction's range cursor; bounds, its Tx's identity, Key[K] and Codec[V]
-pub fn next_in[K, V](tx: Tx, mut c: TxRows[K, V]) -> Result[Option[(K, V)], Error]   // steps through the attempt's resolver; a miss latches (§13.3)
+pub opaque scoped type TxRows[K, V]                     // a transaction's range cursor; bounds, its Tx's identity, Key[K] and Codec[V]
+pub fn next_in[K, V](tx: Tx, mut r: TxRows[K, V]) -> Result[Option[(K, V)], Error]   // steps through the attempt's resolver; a miss latches (§13.3)
 ```
 
 Each constructor uses its own open's pager and pool. Before its open has a funded pager it returns a Reader without contacting a pager, suspending, or reserving cache bytes, for any value of `pin_bytes`. Ordinary allocation of the handle can still return `Full(Allocation(c))`. On a Tiered open, a request below `VALUE_LIMIT + 1_048_576` returns `Missing("pin_bytes")` before contacting the pager.
@@ -4079,7 +4092,7 @@ Moving a Reader transfers its grant. Dropping it releases its ownership mechanic
 
 **Scoped leaf visitor for resident scans (unbuilt).** Resident table scans that project or filter rows without needing owned `(K, V)` copies per row use a synchronous, single-check leaf-run visitor:
 
-```hirsel
+```hirsel unbuilt
 pub type Visit: key = Continue | Stop
 pub opaque scoped type RowView[K, V]
 
@@ -4609,8 +4622,8 @@ A failure is `Corrupt` for that read. It is never a value, and nothing is delete
 
 ### 13.10 Backend and residency refusals
 
-```hirsel
-pub type TieredRefusal = Memory | Export | Shared | Scan   // Shared and Scan are planned
+```hirsel signatures store/store
+pub type TieredRefusal: shareable + cross = Memory | Export   // Shared and Scan are planned
 // Error gains:  | Tiered(TieredRefusal)
 ```
 
@@ -4930,11 +4943,11 @@ A sequence table stores its row catalog record under `3 ‖ application name` wi
 
 The last four bytes of the sequence record hold its private counter collection ID in little-endian order. The counter has a Memory Cell descriptor and no catalog name. Its value uses schema 0 of the built-in u64 codec. A new declaration checks both collection ID draws. Either draw exhausting the u32 collection-ID domain returns `Limit(Ids)` with neither collection published. A prepared creation derives both empty ranges from this record. Rename and schema edits preserve its counter ID. A prepared catalog that names a different counter for an existing sequence table is refused with `ImportMalformed` before installation, so a bound handle never observes a second counter. A malformed pair, a missing descriptor or an invalid counter is corruption.
 
-```hirsel
+```hirsel signatures store/store
 pub opaque type Cell[V]: shareable + send   // StoreId, id, catalog key, Arc[Readers[V]]; reads and writes
 pub opaque type Log[V]: shareable + send    // StoreId, id, catalog key, Arc[Readers[V]]; reads and writes
-pub fn declare_cell[V](mut d: Declare, name: String, take value: codec.Codec[V]) -> Result[Cell[V], Error]
-pub fn declare_log[V](mut d: Declare, name: String, take value: codec.Codec[V], retain: Retain) -> Result[Log[V], Error]
+pub fn declare_cell[V](mut d: Declare, name: String, take value: std.codec.Codec[V]) -> Result[Cell[V], Error]
+pub fn declare_log[V](mut d: Declare, name: String, take value: std.codec.Codec[V], retain: Retain) -> Result[Log[V], Error]
 pub type Retain: codec = Forever | Keep(u64)   // §14.4a
 ```
 
@@ -4947,7 +4960,7 @@ pub type Retain: codec = Forever | Keep(u64)   // §14.4a
 
 ### 14.3 Cell
 
-```hirsel
+```hirsel signatures store/store
 pub fn cell_fetch[V](tx: Tx, c: Cell[V]) -> Result[Option[V], Error]                       // records Point(id)
 pub fn cell_set[V](mut tx: Tx, c: Cell[V], v: V) -> Result[(), Error]                      // elided when equal; records nothing
 pub fn cell_clear[V](mut tx: Tx, c: Cell[V]) -> Result[(), Error]                          // elided when already empty; records nothing
@@ -4967,18 +4980,18 @@ pub fn cell_get[V](r: Reader, s: Snapshot, c: Cell[V]) -> Result[Option[V], Erro
 
 ### 14.4 Log
 
-```hirsel
+```hirsel signatures store/store
 pub type LogBounds: shareable + send { first: u64, next: u64 }
 pub fn append[V](mut tx: Tx, l: Log[V], v: V) -> Result[u64, Error]                               // the seq it takes; no lookup; records nothing
 pub fn trim_before[V](mut tx: Tx, l: Log[V], seq: u64) -> Result[(), Error]                      // records nothing
 pub fn log_fetch[V](tx: Tx, l: Log[V], seq: u64) -> Result[Option[V], Error]                     // records Point(id ‖ seq)
 pub fn last[V](tx: Tx, l: Log[V]) -> Result[Option[(u64, V)], Error]                             // O(height)
 pub fn bounds[V](tx: Tx, l: Log[V]) -> Result[LogBounds, Error]                                  // O(map height)
-pub fn log_range[V](tx: Tx, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[TxRows[u64, V], Error]   // stepped by next_in (§13.4)
+pub fn log_range[V](tx: Tx, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[TxRows[u64, V], Error] in tx   // stepped by next_in (§13.4)
 pub fn log_get[V](r: Reader, s: Snapshot, l: Log[V], seq: u64) -> Result[Option[V], Error] waits
 pub fn log_last[V](r: Reader, s: Snapshot, l: Log[V]) -> Result[Option[(u64, V)], Error] waits
 pub fn log_bounds[V](r: Reader, s: Snapshot, l: Log[V]) -> Result[LogBounds, Error] waits
-pub fn log_scan[V](r: Reader, s: Snapshot, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[Rows[u64, V], Error]   // read with §13.4's `next`
+pub fn log_scan[V](r: Reader, s: Snapshot, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[Rows[u64, V], Error] waits   // read with §13.4's `next`
 ```
 
 **The Tx's Log state.** On a Tx's first write to a Log, the Tx reads that Log's descriptor from its head (O(map height)) and keeps (first, next) for it. Then:
@@ -5016,7 +5029,7 @@ These are logical page visits per attempt, plus the value bytes read or decoded.
 
 ### 14.4a Retention
 
-```hirsel
+```hirsel signatures store/store
 pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] waits
 ```
 
@@ -5100,7 +5113,7 @@ The trim sorts first and the appends follow at next_seq. Example (§14.4's neste
 
 **Types (D-Q2-5).** `changes` and `changes_page` return trimmed spans beside the per-key rows:
 
-```hirsel
+```hirsel signatures store/store
 pub type Trimmed { lo: Bytes, hi: Bytes }            // every Log key k with lo ≤ k < hi was present at a and is absent at b
 pub type Changes { rows: List[Change], trimmed: List[Trimmed], bounds: List[Bytes] }   // bounds = the 4-byte ids of Logs whose bounds differ
 pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] waits
@@ -5142,7 +5155,7 @@ A consumer reads a span's endpoints as bounds on Log keys. Example: with id 7, a
 
 **The tail window.** For a Snapshot s whose Log has bounds (f, n), the tail window of length t ≥ 1 is the sequence range W(s, t) = [n − min(t, n − f), n) (t = 0 is `Missing("n")`). Every term is non-negative because f ≤ n, so t > n needs no unsigned case: a new Log with n = 1 and t = 10 has W = [0, 1).
 
-```hirsel
+```hirsel signatures store/store
 pub fn tail_window[V](r: Reader, s: Snapshot, l: Log[V], t: u64) -> Result[LogBounds, Error] waits                  // O(map height)
 pub fn window_changes[V](r: Reader, a: Snapshot, b: Snapshot, l: Log[V], t: u64) -> Result[List[Change], Error] waits
 ```
@@ -5260,7 +5273,7 @@ Nothing else is copied: no `LOCK`, no `END` file, no `.tmp` file, no retired pac
 
 ### 15.3 Backup API and writable restore
 
-```hirsel
+```hirsel signatures store/store
 pub fn begin_backup(mut db: Db, target: Dir, take attempt: Bytes) -> Result[ExportCopy, DeployError] waits
 pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits     // unchanged entry; also copies a backup
 pub fn release_export(mut db: Db, attempt: Bytes)                                   // unchanged

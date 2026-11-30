@@ -2,7 +2,7 @@
 use crate::{Checked, library_manifest, package, repo, std_manifest};
 use hirsel_core_driver::{SourceSite, line_column};
 use hirsel_core_eval as eval;
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Layout, case_of, compute};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
@@ -25,11 +25,12 @@ struct Fence {
     signature_module: Option<String>,
     /// A `hirsel unbuilt` fence claims what the built checker does not do yet.
     unbuilt: bool,
-    uses_std: bool,
-    uses_store: bool,
+    /// A `hirsel in PACKAGE/MODULE` fence is one more file of that library module.
+    context: Option<(&'static str, ModuleSource)>,
+    /// The packages besides `core` the fence names, each loaded with its dependencies.
+    libraries: BTreeSet<&'static str>,
     entry: bool,
     rules: BTreeSet<String>,
-    refused_any: bool,
     run: Option<Run>,
 }
 
@@ -180,12 +181,40 @@ fn data_error(error: DataParseError) -> String {
     }
 }
 
-fn read_fences(
-    path: &Path,
-    std_by_default: bool,
-    plain_refusals: bool,
-    failures: &mut Vec<String>,
-) -> Vec<Fence> {
+/// The libraries a fence may name; each brings its dependencies.
+const LIBRARIES: [&str; 7] = [
+    "std",
+    "store",
+    "runner",
+    "auth",
+    "search",
+    "rtp_jitter",
+    "sqlite",
+];
+
+/// The Markdown files besides `docs/spec/*.md` whose fences this harness checks, with
+/// whether their fences start from `hirsel new` (which declares std). The skill's
+/// primer is generated from `docs/PRIMER.md` (`tools/skill_primer.py`) and the
+/// `core/std/api` recipes compile under `core/tools/check_std_api_recipes.py`.
+const DOCUMENTS: [(&str, bool); 15] = [
+    ("README.md", false),
+    ("docs/PRIMER.md", true),
+    ("docs/COOKBOOK.md", true),
+    ("docs/examples.md", false),
+    ("docs/coverage.md", false),
+    ("docs/internal/containment-generator.md", false),
+    ("core/std/API.md", true),
+    ("core/programs/auth/README.md", false),
+    ("core/programs/ffi_laws/VERIFICATION.md", false),
+    ("core/programs/rtp_jitter/README.md", false),
+    ("core/programs/runner/RUNNER-SPEC.md", false),
+    ("core/programs/search/README.md", false),
+    ("core/programs/store/MODULES.md", false),
+    ("core/programs/store/STORE-SPEC.md", false),
+    ("crates/hirsel-cli/src/package_add/VERIFICATION.md", false),
+];
+
+fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) -> Vec<Fence> {
     let markdown = fs::read_to_string(path).unwrap();
     let mut lines = markdown.split_inclusive('\n').enumerate();
     let mut fences = Vec::new();
@@ -196,6 +225,22 @@ fn read_fences(
         let location = format!("{}:{}", path.display(), at + 1);
         let source = body(&mut lines, &location);
         let signature_module = info.strip_prefix("hirsel signatures ");
+        let context = info.strip_prefix("hirsel in ").map(|module| {
+            let (name, path) = module
+                .split_once('/')
+                .unwrap_or_else(|| panic!("{location}: expected hirsel in PACKAGE/MODULE"));
+            let library = LIBRARIES
+                .into_iter()
+                .find(|&library| library == name)
+                .unwrap_or_else(|| panic!("{location}: {name} is not a fence library"));
+            let modules = path.split('/').map(str::to_owned).collect::<Vec<_>>();
+            let host = library_manifest(library)
+                .sources
+                .into_iter()
+                .find(|source| source.modules == modules)
+                .unwrap_or_else(|| panic!("{location}: {library} has no module {path}"));
+            (library, host)
+        });
         let mode = match info {
             "hirsel" | "hirsel run" | "hirsel unbuilt" => ParseMode::Source,
             "hirsel core" => ParseMode::Signatures,
@@ -205,8 +250,9 @@ fn read_fences(
                 }
                 continue;
             }
-            "" | "ebnf" | "json" | "sh" | "text" | "toml" => continue,
+            "" | "c" | "ebnf" | "json" | "sh" | "stdout" | "text" | "toml" | "ts" => continue,
             _ if signature_module.is_some() => ParseMode::Signatures,
+            _ if context.is_some() => context.as_ref().unwrap().1.mode(),
             _ => {
                 failures.push(format!("{location}: unknown fence info string {info:?}"));
                 continue;
@@ -229,7 +275,6 @@ fn read_fences(
                 }
             }
         }
-        let mut refused_any = false;
         let rules = parsed
             .syntax
             .tree
@@ -253,9 +298,6 @@ fn read_fences(
                         && number.bytes().all(|c| c.is_ascii_digit())
                 }) {
                     Some(rule.to_owned())
-                } else if plain_refusals {
-                    refused_any = true;
-                    None
                 } else {
                     panic!("{location}: expected a rule ID after // refused:");
                 }
@@ -276,22 +318,30 @@ fn read_fences(
             });
         if run.is_some() {
             assert!(
-                entry && rules.is_empty() && !refused_any,
+                entry && rules.is_empty(),
                 "{location}: run fence needs a public main and no refusal annotations"
             );
         }
         fences.push(Fence {
             path: path.to_owned(),
             line: at + 2,
-            uses_std: std_by_default || names_library(&source, "std"),
-            uses_store: names_library(&source, "store"),
+            libraries: LIBRARIES
+                .into_iter()
+                .filter(|&name| {
+                    (name == "std" && std_by_default)
+                        || names_library(&source, name)
+                        || context
+                            .as_ref()
+                            .is_some_and(|(library, _)| *library == name)
+                })
+                .collect(),
+            context,
             source,
             signatures: info == "hirsel core",
             signature_module: signature_module.map(str::to_owned),
             unbuilt,
             entry,
             rules,
-            refused_any,
             run,
         });
     }
@@ -316,6 +366,8 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         PackageManifest::directory(&repo().join("core/core"), core.clone(), true).unwrap();
     let mut packages = Vec::new();
     let mut origins = BTreeMap::new();
+    let mut libraries = Vec::new();
+    let mut hosted = None;
     let mut entry = None;
     for (i, &fence) in fences.iter().enumerate() {
         let sample = format!("spec_{i}");
@@ -328,18 +380,29 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
             modules: vec![sample.clone()],
             signatures: fence.signatures,
         };
-        let pkg = if fence.signatures {
+        let pkg = if let Some((name, host)) = &fence.context {
+            assert_eq!(fences.len(), 1, "a package-context fence is checked alone");
+            let pkg = package(name);
+            let module = format!("{}@{}/{}", pkg.name, pkg.version, host.modules.join("/"));
+            origins.insert(module, fence);
+            let file = source.file;
+            libraries.push(pkg.clone());
+            hosted = Some((
+                pkg,
+                ModuleSource {
+                    file,
+                    ..host.clone()
+                },
+            ));
+            continue;
+        } else if fence.signatures {
             library.sources.push(source);
             core.clone()
         } else {
             let name = package(&sample);
             let mut dependencies = vec![core.clone()];
-            if fence.uses_std || fence.uses_store {
-                dependencies.push(package("std"));
-            }
-            if fence.uses_store {
-                dependencies.push(package("store"));
-            }
+            dependencies.extend(fence.libraries.iter().map(|&library| package(library)));
+            libraries.extend(fence.libraries.iter().map(|&library| package(library)));
             packages.push(PackageManifest {
                 namespace: None,
                 package: name.clone(),
@@ -357,29 +420,19 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         }
         origins.insert(module, fence);
     }
-    if packages
-        .iter()
-        .any(|p| p.dependencies.contains(&package("std")))
-    {
-        packages.push(std_manifest());
-    }
-    if packages
-        .iter()
-        .any(|p| p.dependencies.contains(&package("store")))
-    {
-        packages.push(library_manifest("store"));
+    packages.extend(load_libraries(libraries));
+    if let Some((pkg, source)) = hosted {
+        let host = packages.iter_mut().find(|p| p.package == pkg).unwrap();
+        host.sources.push(source);
     }
     packages.push(library);
     let checked = Checked::check(CorpusManifest { core, packages }, files, entry.clone());
     let product = &checked.product;
     let mut seen = BTreeSet::new();
-    let mut seen_any = BTreeSet::new();
     for diagnostic in product.machine_diagnostics().unwrap() {
         let fence = origins.get(&diagnostic.primary.module).copied();
         if fence.is_some_and(|f| f.rules.contains(diagnostic.rule)) {
             seen.insert((diagnostic.primary.module, diagnostic.rule));
-        } else if fence.is_some_and(|f| f.refused_any) {
-            seen_any.insert(diagnostic.primary.module);
         } else {
             failures.push((
                 fence,
@@ -398,16 +451,10 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
                 failures.push((Some(fence), format!("{}: missing {rule}", fence.location())));
             }
         }
-        if fence.refused_any && !seen_any.contains(module) {
-            failures.push((
-                Some(fence),
-                format!("{}: expected refusal", fence.location()),
-            ));
-        }
     }
     for gap in product.machine_incomplete().unwrap() {
         let fence = origins.get(&gap.primary.module).copied();
-        if fence.is_none_or(|f| f.rules.is_empty() && !f.refused_any) {
+        if fence.is_none_or(|f| f.rules.is_empty()) {
             failures.push((
                 fence,
                 format!(
@@ -441,6 +488,25 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         }
     }
     failures
+}
+
+/// The manifests of `roots` and everything they depend on, except `core`.
+fn load_libraries(roots: Vec<PackageId>) -> Vec<PackageManifest> {
+    let mut pending = roots;
+    let mut loaded = BTreeSet::new();
+    let mut packages = Vec::new();
+    while let Some(id) = pending.pop() {
+        if id.name == "core" || !loaded.insert(id.clone()) {
+            continue;
+        }
+        let manifest = match id.name.as_str() {
+            "std" => std_manifest(),
+            name => library_manifest(name),
+        };
+        pending.extend(manifest.dependencies.iter().cloned());
+        packages.push(manifest);
+    }
+    packages
 }
 
 fn evaluate(
@@ -557,7 +623,9 @@ fn evaluate(
 
 /// Checks fragments together and each entry alone, as one request selects one entry.
 fn check_all<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
-    let (entries, fragments): (Vec<_>, Vec<_>) = fences.iter().partition(|fence| fence.entry);
+    let (entries, fragments): (Vec<_>, Vec<_>) = fences
+        .iter()
+        .partition(|fence| fence.entry || fence.context.is_some());
     let mut failures = check_fences(&fragments);
     for entry in entries {
         failures.extend(check_fences(&[entry]));
@@ -572,34 +640,26 @@ fn every_live_spec_fence_checks_its_claim() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "md"))
+        // Unicode documents std extensions under the core names `char` and `string`.
+        .map(|path| {
+            (
+                path.file_name().is_some_and(|name| name == "unicode.md"),
+                path,
+            )
+        })
         .collect::<Vec<_>>();
     paths.sort();
-    let primer = repo().join("docs/PRIMER.md");
-    let cookbook = repo().join("docs/COOKBOOK.md");
-    let unicode = spec.join("unicode.md");
-    paths.extend([primer.clone(), cookbook.clone(), repo().join("README.md")]);
+    paths.extend(DOCUMENTS.map(|(path, uses_std)| (uses_std, repo().join(path))));
     let mut failures = Vec::new();
     let fences = paths
         .iter()
-        // The primer and the cookbook start from `hirsel new` (which declares std),
-        // and Unicode documents std extensions under the core names `char` and `string`.
-        .flat_map(|path| {
-            read_fences(
-                path,
-                path == &primer || path == &cookbook || path == &unicode,
-                path == &primer,
-                &mut failures,
-            )
-        })
+        .flat_map(|(uses_std, path)| read_fences(path, *uses_std, &mut failures))
         .collect::<Vec<_>>();
     let (unbuilt, live): (Vec<_>, Vec<_>) = fences.iter().partition(|fence| fence.unbuilt);
     let (api, live): (Vec<_>, Vec<_>) = live
         .into_iter()
         .partition(|fence| fence.signature_module.is_some());
-    let refused = live
-        .iter()
-        .filter(|fence| !fence.rules.is_empty() || fence.refused_any)
-        .count();
+    let refused = live.iter().filter(|fence| !fence.rules.is_empty()).count();
     let runs = live.iter().filter(|fence| fence.run.is_some()).count();
     let positive = live.len() - refused - runs;
     println!(
@@ -622,13 +682,13 @@ fn every_live_spec_fence_checks_its_claim() {
                 .iter()
                 .any(|(failed, _)| failed.is_some_and(|f| std::ptr::eq(f, *fence)))
             {
-                let claim = match (fence.rules.is_empty(), fence.refused_any) {
-                    (true, false) => "accepted".to_owned(),
-                    (true, true) => "refused".to_owned(),
-                    (false, _) => format!(
+                let claim = if fence.rules.is_empty() {
+                    "accepted".to_owned()
+                } else {
+                    format!(
                         "refused for {}",
                         Vec::from_iter(fence.rules.iter().cloned()).join(", ")
-                    ),
+                    )
                 };
                 failures.push(format!(
                     "{}: the `hirsel unbuilt` fence is {claim} as it says; remove the mark",

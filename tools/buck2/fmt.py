@@ -593,9 +593,11 @@ def run(argv, deadline):
         return corpus.returncode, 'no laws', None
     laws = 'no laws'
     try:
-        docs = subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT)
-        if docs.returncode or not check_runners(ROOT):
-            return docs.returncode or 1, laws, None
+        docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
+                or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
+                                  cwd=ROOT).returncode)
+        if docs or not check_runners(ROOT):
+            return docs or 1, laws, None
         status, laws, unchecked = check_compiler_metadata(changed_only, deadline)
         return status or check_cases(changed_cases()), laws, unchecked
     except subprocess.CalledProcessError as error:

@@ -1,4 +1,4 @@
-use super::{Checked, Fence, diagnostic_location, library_manifest, package, repo, std_manifest};
+use super::{Checked, Fence, diagnostic_location, load_libraries, package, repo};
 use hirsel_core_driver::line_column;
 use hirsel_core_resolve::{CorpusManifest, PackageManifest};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, ParseMode, Symbols, TokenId, parse};
@@ -43,21 +43,9 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
     }
 
     let core = package("core");
-    let mut packages = Vec::new();
-    let mut loaded = BTreeSet::new();
-    pending.push(core.clone());
-    while let Some(id) = pending.pop() {
-        if !loaded.insert(id.clone()) {
-            continue;
-        }
-        let manifest = match id.name.as_str() {
-            "core" => PackageManifest::directory(&repo().join("core/core"), id, true).unwrap(),
-            "std" => std_manifest(),
-            name => library_manifest(name),
-        };
-        pending.extend(manifest.dependencies.iter().cloned());
-        packages.push(manifest);
-    }
+    let mut packages = load_libraries(pending);
+    packages
+        .push(PackageManifest::directory(&repo().join("core/core"), core.clone(), true).unwrap());
     let checked = Checked::check(
         CorpusManifest { core, packages },
         tempfile::tempdir().unwrap(),
@@ -134,7 +122,7 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
             }));
             continue;
         }
-        if parsed.syntax.items.is_empty() || !fence.rules.is_empty() || fence.refused_any {
+        if parsed.syntax.items.is_empty() || !fence.rules.is_empty() {
             failures.push(format!(
                 "{}: expected public API declarations",
                 fence.location()

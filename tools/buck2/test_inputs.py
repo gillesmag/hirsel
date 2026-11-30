@@ -118,10 +118,15 @@ TEST_DATA = {
     "hirsel-core-program-tests-unittest": [
         "core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**",
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
-        "README.md", "docs/COOKBOOK.md", "docs/PRIMER.md", "docs/spec/**",
+        "README.md", "docs/COOKBOOK.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
+        "docs/coverage.md", "docs/internal/containment-generator.md",
+        "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/auth/README.md",
+        "core/programs/ffi_laws/VERIFICATION.md", "core/programs/rtp_jitter/README.md",
+        "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
+        "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
         *[f"core/programs/{package}/{pattern}"
-          for package in ("dtls", "lease_directory", "media_bits", "moq", "quic", "rtp", "rtp_jitter",
-                          "runner", "sframe", "srtp", "store", "stun_ice", "turn",
+          for package in ("auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "rtp",
+                          "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "turn",
                           "webrtc_sfu", "webtransport")
           for pattern in ("*.hirsel", "hirsel.hcfg")],
         "core/programs/webrtc_sfu/cascade/*.hirsel",

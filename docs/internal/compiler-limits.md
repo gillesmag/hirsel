@@ -18,13 +18,14 @@ A resource refusal ([PROG-6](../spec/programs.md)) is the implementation declini
 program that passes one of its limits. It names no rule and is not a meaning of the
 program, so the driver keeps it apart from both rule refusals and incomplete (unbuilt)
 features: `CheckProduct.resources` and `Reachable.resources`, each a
-`ResourceRefusal { primary, message }` with no rule field. Four sources feed it, each
+`ResourceRefusal { primary, message }` with no rule field. Five sources feed it, each
 with an exact primary site and a message carrying the measured amount and the limit:
 
 | Source | Limit | Primary site |
 | --- | --- | --- |
 | parser | `PARSER_NESTING_LIMIT` productions; u32-indexed source bytes | the token where the next production starts; the file start |
-| resolver | `RESOLVE_NESTING_LIMIT` expression depth | the expression past the limit |
+| resolver | `RESOLVE_NESTING_LIMIT` (384) expression depth | the expression past the limit |
+| checker type size | per declaration's full expansion: `TYPE_NODES` (65,536) nodes, `TYPE_DEPTH` (256) types on its longest path; `LAYOUT_BYTES` (3,932,160, FAIL-17's single-frame ceiling) native bytes of a declared type without parameters | the declaration past the limit |
 | front layout | the engine's 64-bit native size range | the field whose placement passes it |
 | instance collection | `NativeOptions.instance_limit` (65 536 in the CLI) | the definition of the instance past the limit |
 
@@ -34,7 +35,7 @@ The command exits **2**, as for an incomplete outcome; a rule refusal exits 1.
 "0 gaps" in census reports counts only unbuilt features: the instance limit is not a
 gap stop.
 
-Reuse: the parser, resolver and layout limits are compiler constants (layout recipes
+Reuse: the parser, resolver, type-size and layout limits are compiler constants (layout recipes
 are identical on every supported target), so a stored product, keyed by compiler
 identity, is never served across a change to them. The instance limit belongs to the
 build: instance collection runs per build from the stored product and its refusal is

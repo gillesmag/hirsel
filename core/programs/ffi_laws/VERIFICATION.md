@@ -58,28 +58,30 @@ The [FFI refusal cases](../../front/cases/ffi/) run with a foreign manifest. The
 ## Package-context examples
 
 These examples use their named package and manifest. The native and SQLite
-fixture packages supply the declarations and grants.
+fixture packages supply the declarations and grants. A `hirsel in sqlite/MODULE` block is
+checked as one more file of that module of `core/programs/sqlite`, and a
+`hirsel signatures sqlite/MODULE` block against that module's exports.
 
-```hirsel
+```hirsel signatures sqlite/native
 // native.hirsel, module native of package sqlite, marked foreign
 pub fn open_memory(f: Foreign[sqlite.Sqlite], mut e: Bytes) -> Option[foreign.Ptr[sqlite.DbHandle]] waits
 pub fn exec(f: Foreign[sqlite.Sqlite], db: foreign.Ptr[sqlite.DbHandle], sql: Bytes, mut e: Bytes) -> i32 waits
 pub fn close(f: Foreign[sqlite.Sqlite], take db: foreign.Ptr[sqlite.DbHandle]) -> i32 waits
 ```
 
-```hirsel
+```hirsel in sqlite/native
 // native.hirsel, marked foreign
 pub fn version(f: Foreign[sqlite.Sqlite]) -> i32 { 3 }          // refused: FFI-2, a foreign function has no body
 ```
 
 ```hirsel
 // in package app, which depends on sqlite
-fn v(f: Foreign[sqlite.Sqlite]) -> i32 { sqlite.native.version(f) }   // refused: FFI-2, native is private to sqlite
+fn text(f: Foreign[sqlite.Sqlite], mut e: Bytes) { sqlite.native.errstr(f, 1, mut e) }   // refused: FFI-2, native is private to sqlite
 ```
 
-```hirsel
+```hirsel in sqlite/sqlite
 // in module sqlite of package sqlite
-fn later(f: Foreign[Sqlite]) -> fn(Foreign[Sqlite]) -> i32 { native.version }   // refused: FFI-2, a foreign function is only called
+fn later() -> fn(Foreign[Sqlite], i32, mut Bytes) { native.errstr }   // refused: FFI-2, a foreign function is only called
 ```
 
 ```hirsel
@@ -90,7 +92,7 @@ pub fn main(out: Stdout, db: Foreign[sqlite.Sqlite]) -> Result[(), sqlite.Sqlite
 }
 ```
 
-```hirsel
+```hirsel in sqlite/sqlite
 // in the wrapper: copy a column's bytes out through an exclusive loan
 fn column(f: Foreign[Sqlite], s: foreign.Ptr[StmtHandle], i: u32, mut out: Bytes) -> i32 waits {
   let mut e: Bytes = error_buffer()
@@ -102,38 +104,35 @@ fn column(f: Foreign[Sqlite], s: foreign.Ptr[StmtHandle], i: u32, mut out: Bytes
 }
 ```
 
-```hirsel
+```hirsel in sqlite/native
 // native.hirsel, marked foreign
-pub fn name(f: Foreign[sqlite.Sqlite], s: String) -> i32       // refused: FFI-5, String is not a foreign type
+pub fn label(f: Foreign[sqlite.Sqlite], s: String) -> i32      // refused: FFI-5, String is not a foreign type
 ```
 
-```hirsel
+```hirsel signatures sqlite/sqlite
 // in module sqlite of package sqlite
-pub opaque type DbHandle {}
-pub opaque resource type Db: send { f: Foreign[Sqlite], p: foreign.Ptr[DbHandle] }
-  drop(d) { let _ = native.close(d.f, d.p) }
+pub opaque type DbHandle
+pub opaque resource type Db: send      // { f: Foreign[Sqlite], p: foreign.Ptr[DbHandle] }; drop calls native.close(d.f, d.p)
 ```
 
-```hirsel
+```hirsel in sqlite/sqlite
 // in module sqlite of package sqlite
 pub type Leak { p: foreign.Ptr[DbHandle] }                        // refused: FFI-6, a handle field outside a resource
 ```
 
-```hirsel
+```hirsel in sqlite/sqlite
 // in module sqlite of package sqlite
 pub fn raw(d: Db) -> foreign.Ptr[DbHandle] { d.p }                // refused: FFI-6, a handle in a pub signature
 ```
 
-```hirsel
-pub opaque type Sqlite {}
-pub opaque type DbHandle {}
-pub opaque type StmtHandle {}
+```hirsel signatures sqlite/sqlite
+pub opaque type Sqlite
+pub opaque type DbHandle
+pub opaque type StmtHandle
 pub type SqliteError { code: i32, message: String }
 pub type Step = Row | Done
-pub opaque resource type Db: send { f: Foreign[Sqlite], p: foreign.Ptr[DbHandle] }
-  drop(d) { let _ = native.close(d.f, d.p) }
-pub opaque resource type Stmt: send { f: Foreign[Sqlite], p: foreign.Ptr[StmtHandle] }
-  drop(s) { let _ = native.finalize(s.f, s.p) }
+pub opaque resource type Db: send      // { f: Foreign[Sqlite], p: foreign.Ptr[DbHandle] }; drop calls native.close(d.f, d.p)
+pub opaque resource type Stmt: send    // { f: Foreign[Sqlite], p: foreign.Ptr[StmtHandle] }; drop calls native.finalize(s.f, s.p)
 pub fn open_memory(f: Foreign[Sqlite]) -> Result[Db, SqliteError] waits
 pub fn exec(mut db: Db, sql: String) -> Result[(), SqliteError] waits
 pub fn prepare(mut db: Db, sql: String) -> Result[Stmt, SqliteError] waits
@@ -153,7 +152,7 @@ pub fn close(take db: Db) -> Result[(), SqliteError] waits
 pub type Kind = Integer | Float | Text | Blob | Null
 ```
 
-```hirsel
+```hirsel signatures sqlite/native
 // native.hirsel, module native of package sqlite, marked foreign
 pub fn open_memory(f: Foreign[sqlite.Sqlite], mut e: Bytes) -> Option[foreign.Ptr[sqlite.DbHandle]] waits
 pub fn exec(f: Foreign[sqlite.Sqlite], db: foreign.Ptr[sqlite.DbHandle], sql: Bytes, mut e: Bytes) -> i32 waits
