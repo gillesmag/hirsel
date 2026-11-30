@@ -28,6 +28,14 @@ pub fn seq_table_identity[V](t: SeqTable[V]) -> (StoreId, u32) {
     table_identity(t.rows)
 }
 
+pub fn seq_schemas[V](t: SeqTable[V]) -> Arc[RowSchemas] {
+    row_schemas(t.rows)
+}
+
+pub fn seq_key_span[V](t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) -> Result[Read, Error] {
+    key_span(t.rows, lo, hi)
+}
+
 fn check_other_table_name(tree: pages.PageTree, name: String, tag: catalog.CatalogPrefix) -> Result[
     (), Error] {
     let other: catalog.CatalogPrefix = if tag == SequencePrefix {

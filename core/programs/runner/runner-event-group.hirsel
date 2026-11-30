@@ -23,7 +23,7 @@ fn event_payload_schema(entry: Exported) -> Result[Bytes, std.codec.DecodeError]
         let a = view declarations[i]
         let b = view entry.slots[i]
         if a.name != b.name || a.key != b.key || a.key_json != b.key_json || a.value != b.value ||
-            !same_event_slot(a.kind, b.kind) {
+            a.kind != b.kind {
             return Error(Invalid(0u64))
         }
     }
@@ -32,16 +32,6 @@ fn event_payload_schema(entry: Exported) -> Result[Bytes, std.codec.DecodeError]
 
 fn decode_event_schema(raw: Bytes) -> Result[EventSchema, std.codec.DecodeError] {
     std.codec.decode((std.codec.of() : std.codec.Codec[EventSchema]), raw)
-}
-
-fn same_event_slot(left: SlotKind, right: SlotKind) -> bool {
-    match (left, right) {
-        (Table(), Table()) => true,
-        (Cell(), Cell()) => true,
-        (Log(), Log()) => true,
-        (Groups(), Groups()) => true,
-        _ => false,
-    }
 }
 
 type OrderedEvent: send {

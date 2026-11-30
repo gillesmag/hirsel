@@ -4,7 +4,8 @@ type ImageLawHandles: shareable + send {
     empty: store.Log[u64],
     setting: store.Cell[u64],
     rows: store.Table[u64, u64],
-    by_band: store.Aggregate[u64]
+    by_band: store.Aggregate[u64],
+    journal: store.SeqTable[u64]
 }
 
 // A row (k, v) is in band v / 10 and adds v to it.
@@ -22,9 +23,15 @@ fn image_law_schema(mut d: store.Declare) -> Result[ImageLawHandles, store.Error
     let mut rows_decl = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let by_band = store.aggregate(mut d, mut rows_decl, "by_band", code.describe(image_band),
         std.codec.key_u64())?
+    let _ = store.index(mut d, mut rows_decl, "by_value", Many, code.describe(upkeep_law_keys),
+        std.codec.key_u64())?
+    let seq = store.declare_seq_table(mut d, "journal", std.codec.of_u64())?
+    let journal = store.finish_seq(mut d, take seq)?
+    let _ = store.declare_blobs(mut d, "files", std.codec.key_u64(), store.BlobLimits(chunk: 128,
+        max: 1024))?
     let rows = store.finish(mut d, take rows_decl)?
     Ok(ImageLawHandles(first: take first, second: take second, empty: take empty,
-        setting: take setting, rows: take rows, by_band: take by_band))
+        setting: take setting, rows: take rows, by_band: take by_band, journal: take journal))
 }
 
 fn image_first(h: ImageLawHandles) -> store.Log[u64] {
@@ -47,8 +54,16 @@ fn image_bands(h: ImageLawHandles) -> store.Aggregate[u64] {
     clone(h.by_band)
 }
 
+fn image_journal(h: ImageLawHandles) -> store.SeqTable[u64] {
+    clone(h.journal)
+}
+
+fn image_table(h: ImageLawHandles) -> store.Table[u64, u64] {
+    clone(h.rows)
+}
+
 type ImageLawCase: codec = Mixed | TwoTails | Grow | TailOnly | Move | Bounds | Last | EmptyCover
-    | CellCover | Probe(bool, u64) | FixedTrim | BandCover
+    | CellCover | Probe(bool, u64) | FixedTrim | BandCover | JournalRange
 
 fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) -> Result[Answer[u64],
     Capacity] {
@@ -113,6 +128,11 @@ fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) ->
             result.unwrap(cover_log(mut selected, "first", h.first, 9995u64, 10005u64))
             0u64
         },
+        JournalRange => {
+            result.unwrap(cover_seq(mut selected, "journal", h.journal, Included(1u64), Excluded(
+                3u64)))
+            0u64
+        },
         BandCover => {
             result.unwrap(cover_groups(mut selected, "bands", h.by_band, Included(1u64), Excluded(
                 3u64)))
@@ -122,14 +142,20 @@ fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) ->
     Ok(Answer(value: value, covers: take selected))
 }
 
-fn image_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+fn image_slots() -> Result[Slots[ImageLawHandles], RegisterError] {
     let mut named: Slots[ImageLawHandles] = slots()
     slot_log(mut named, "first", code.describe(image_first))?
     slot_log(mut named, "second", code.describe(image_second))?
     slot_log(mut named, "empty", code.describe(image_empty))?
     slot_cell(mut named, "setting", code.describe(image_setting))?
     slot_groups(mut named, "bands", code.describe(image_bands))?
-    query(mut r, code.describe(image_law_query), take named, 131072u64, DEFAULT_STEPS)
+    slot_seq(mut named, "journal", code.describe(image_journal))?
+    slot(mut named, "rows", code.describe(image_table))?
+    Ok(take named)
+}
+
+fn image_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(image_law_query), image_slots()?, 131072u64, DEFAULT_STEPS)
 }
 
 fn image_law_db(clock: Clock, random: Random) -> (store.Db, ImageLawHandles) waits {
@@ -164,7 +190,7 @@ fn image_law_sub(mut b: Board[(), ImageLawHandles], key: Bytes, session: u64, te
 }
 
 type ImageLawEdit: shareable + send = Fill(u64, u64) | Trim(u64) | Setting(u64) | Clear
-    | AdvanceEmpty | Put(u64, u64) | Remove(u64)
+    | AdvanceEmpty | Put(u64, u64) | Remove(u64) | AppendJournal(u64) | EditJournal
 
 fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) waits {
     let committed = store.run(mut db, None, (store.copy_env(h), edit), fn(mut tx, state) -> Result[
@@ -188,6 +214,17 @@ fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) wai
             AdvanceEmpty => {
                 let _ = store.append(mut tx, handles.empty, 99u64)?
                 store.trim_before(mut tx, handles.empty, 1u64)
+            },
+            AppendJournal(v) => {
+                let _ = store.put_next(mut tx, handles.journal, v)?
+                Ok(())
+            },
+            EditJournal => {
+                if !store.seq_delete(mut tx, handles.journal, 2u64)? || !store.seq_replace(mut tx,
+                    handles.journal, 1u64, 99u64)? {
+                    fail("missing sequence edit fixture")
+                }
+                Ok(())
             },
             Put(k, v) => store.put(mut tx, handles.rows, k, v),
             Remove(k) => {
@@ -501,7 +538,92 @@ fn image_law_groups(clock: Clock, random: Random) -> Result[(), String] waits {
     Ok(())
 }
 
+type Unsubscribable = SecondaryIndexEntries | ChunkedBlobStorage
+
+fn catalog_slot(form: store.EntryForm) -> Result[SlotKind, Unsubscribable] {
+    match form {
+        TableForm => Ok(Table()),
+        CellForm => Ok(Cell()),
+        LogForm => Ok(Log()),
+        AggregateForm => Ok(Groups()),
+        SeqTableForm => Ok(SeqTable()),
+        IndexForm(_) => Error(SecondaryIndexEntries),
+        BlobsForm => Error(ChunkedBlobStorage),
+    }
+}
+
+fn image_law_catalog(db: store.Db, h: ImageLawHandles) -> Result[(), String] {
+    let named = result.unwrap(image_slots())
+    let bindings = result.unwrap(bind_slots(named, h))
+    let at = store.snapshot(db)
+    for record in result.unwrap(store.catalog_entries(at)) {
+        let mut found: Option[SlotKind] = None
+        for i in 0u64 .. list.len(bindings) {
+            if bindings[i].collection == (store.snapshot_identity(at), record.id) {
+                let kind = named.declared[i].description.kind
+                if let SeqTable() = kind {
+                    let mut ordered: Bytes = list.new()
+                    list.put_word_be(mut ordered, 258u64)
+                    let mut canonical: Bytes = list.new()
+                    result.unwrap((bindings[i].http_key)(ordered, mut canonical))
+                    if canonical != image_law_number(258u64) {
+                        return Error("HTTP sequence key differs from its u64 value codec")
+                    }
+                }
+                found = Some(kind)
+            }
+        }
+        match (catalog_slot(record.form), found) {
+            (Ok(expected), Some(actual)) if expected == actual => (),
+            (Error(_), None) => (),
+            _ => return Error(string.from(record.name)),
+        }
+    }
+    Ok(())
+}
+
+fn journal_row(collection: u8, id: u64, value: Option[u64]) -> Row {
+    let row_value = match value {
+        Some(n) => Some(image_law_number(n)),
+        None => None,
+    }
+    Row(slot: 5u16, key: image_law_key(collection, Some(id)), value: take row_value)
+}
+
+fn image_law_sequence(clock: Clock, random: Random) -> Result[(), String] waits {
+    let (take opened, take h) = image_law_db(clock, random)
+    let mut db = take opened
+    image_law_catalog(db, h)?
+    let (_, journal_id) = store.seq_table_identity(h.journal)
+    let collection: u8 = int.truncate(journal_id)
+    let (take configured, take key) = image_law_board(db, h)
+    let mut board = take configured
+    image_law_expect(image_law_sub(mut board, key, 1u64, JournalRange), list.new(), Some(0u64),
+        true, "empty sequence range")?
+    let written: Inline[u64, 4] =[81u64, 23u64, 12u64, 77u64]
+    for value in written {
+        image_law_write(mut db, h, AppendJournal(value))
+    }
+    let mut want: List[Row] = list.new()
+    list.push(mut want, journal_row(collection, 1u64, Some(23u64)))
+    list.push(mut want, journal_row(collection, 2u64, Some(12u64)))
+    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
+        "sequence append range or id order")?
+    image_law_expect(image_law_sub(mut board, key, 2u64, JournalRange), want, Some(0u64), true,
+        "sequence join image")?
+    let _ = remove_sub(mut board.subs, 2u64, 1u32)
+    image_law_write(mut db, h, EditJournal)
+    want = list.new()
+    list.push(mut want, journal_row(collection, 1u64, Some(99u64)))
+    list.push(mut want, journal_row(collection, 2u64, None))
+    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
+        "sequence replacement and deletion")?
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
 fn image_law_cases(clock: Clock, random: Random) -> Result[(), String] waits {
+    image_law_sequence(clock, random)?
     image_law_groups(clock, random)?
     image_law_cover_only(clock, random)?
     image_law_resize(clock, random)?

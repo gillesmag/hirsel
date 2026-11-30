@@ -210,6 +210,8 @@ pub fn declare_table[K, V](mut d: Declare, name: String, take key: codec.Key[K],
 pub fn declare_seq_table[V](mut d: Declare, name: String, take value: codec.Codec[V]) -> Result[TableDecl[u64, V], Error]
 pub fn finish_seq[V](mut d: Declare, take t: TableDecl[u64, V]) -> Result[SeqTable[V], Error]
 pub fn seq_table_identity[V](t: SeqTable[V]) -> (StoreId, u32)
+pub fn seq_schemas[V](t: SeqTable[V]) -> Arc[RowSchemas]
+pub fn seq_key_span[V](t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) -> Result[Read, Error]
 pub fn declared_table[K, V](t: TableDecl[K, V]) -> Result[Table[K, V], Error]
 
 pub fn index[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,

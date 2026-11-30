@@ -305,7 +305,7 @@ byte integers.
 An entry's `args` and `result` are codec ASTs. For a query, `result` is the
 query's value codec, and its `slots` array supplies the rest of the query
 result schema in declaration order. Each slot has `name`, `kind` (`table`,
-`cell`, or `log`), `key` (the ordered key codec), `key_json` (the matching
+`cell`, `log`, `groups`, or `seqtable`), `key` (the ordered key codec), `key_json` (the matching
 value codec for an HTTP JSON projection), and `value` (the row codec). A
 cell has the ordered unit codec for `key`. Calls have an empty `slots` array.
 A room's `result` is its admission view's Grant codec and `slots` its declared

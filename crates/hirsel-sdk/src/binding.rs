@@ -53,6 +53,7 @@ pub enum SlotKind {
     Cell,
     Log,
     Groups,
+    SeqTable,
 }
 
 impl TryFrom<u32> for SlotKind {
@@ -63,6 +64,7 @@ impl TryFrom<u32> for SlotKind {
             1 => Self::Cell,
             2 => Self::Log,
             3 => Self::Groups,
+            4 => Self::SeqTable,
             _ => return Err("Malformed: slot kind".into()),
         })
     }

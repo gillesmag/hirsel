@@ -389,7 +389,9 @@ impl Exported {
         let mut slots = Vec::new();
         for slot in &self.slots {
             let key = match slot.kind {
-                SlotKind::Table | SlotKind::Log | SlotKind::Groups => Schema::read(&slot.key)?,
+                SlotKind::Table | SlotKind::Log | SlotKind::Groups | SlotKind::SeqTable => {
+                    Schema::read(&slot.key)?
+                }
                 SlotKind::Cell if slot.key.is_empty() => Schema::read(&[4, 0, 0, 0, 0, 0])?,
                 SlotKind::Cell => return Err("Malformed: cell slot carries a key schema".into()),
             };
