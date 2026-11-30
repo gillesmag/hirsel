@@ -355,3 +355,68 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     result.unwrap(store.close(take kept))
     Ok(())
 }
+
+@test
+fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let n_place = 1048576u64
+    let (take old, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+    let old_binding = result.unwrap(trigger_stamp(old, n_place))
+    let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
+    let before = fate_law_bytes(db, h.triggers, rows)
+    let version = store.version(store.snapshot(db))
+    let (raw, take current) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let mut description = result.unwrap(decode_description(raw))
+    // The admitted recipe has a different revision. The live writer still runs OLD.
+    description.revision = trigger_scan_law_bytes(32u64, 23u8)
+    let new_binding = result.unwrap(identity_digest(description))
+    if new_binding == old_binding {
+        fail("staged and resident revisions must differ")
+    }
+    let mut record = take current
+    record.binding = clone(new_binding)
+    let payload = result.unwrap(encode_describe(description))
+    for release in[false, true] {
+        let selection = if release {
+            Install(fate.Fates(all: Some(Release), entries: list.new()))
+        } else {
+            Install(fate.none())
+        }
+        let next = placed(code.describe(fate_law_r1), n_place)
+        let outcome = head_prepare_registered(mut db, selection, false, take next, None,
+            code.describe(trigger_law_schema), n_place, tasks, Some((clone(payload), clone(
+            record))))
+        if release {
+            let _ = result.unwrap(take outcome)
+        } else {
+            let Error(Unsettled(_)) = take outcome else {
+                fail("missing fate must refuse the resident install")
+            }
+            if store.version(store.snapshot(db)) != version || fate_law_bytes(db, h.triggers,
+                rows) != before || !triggers.stamped(fate_law_row(db, h.triggers, rows.b),
+                old_binding) {
+                fail("refused resident install changed the held run")
+            }
+        }
+    }
+    let installed = result.unwrap(activation_version(db))
+    if installed != version + 1u64 || !triggers.stamped(fate_law_row(db, h.triggers, rows.b),
+        new_binding) {
+        fail("held run was not released at the staged binding in the activation commit")
+    }
+    result.unwrap(store.close(take db))
+    let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
+    let handles = result.unwrap(open_place_schema(mut reopened, code.describe(trigger_law_schema)))
+    let persisted = option.unwrap(result.unwrap(release_record(reopened, installed)))
+    let row = fate_law_row(reopened, handles.triggers, rows.b)
+    if persisted.binding != new_binding || !triggers.waiting(row) || !triggers.stamped(row,
+        new_binding) || triggers.attempts(row) != 2u64 {
+        fail("reopened held run disagrees with the committed release")
+    }
+    result.unwrap(store.close(take reopened))
+    Ok(())
+}

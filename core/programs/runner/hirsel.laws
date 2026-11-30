@@ -117,6 +117,7 @@ runner@1/runner/refused_duplicate_preserves_argument_budget src=a6d2319c9933bb7e
 runner@1/runner/refused_front_fails_after_recover_max src=3e8c0b41af53ab8b sig=d85f5b48ed8cccd6 run=9f1f0df1049a5f8f bug=- oracle=- rows=pending
 runner@1/runner/relay_handler_expiry_leaves_ask_queued src=9f38376587c1a1c3 sig=8c656f62bbf9bbdf run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/reply_at_done_max_survives_claim_reopen src=4d129e96f5d140a2 sig=8fa29df6bc62e282 run=ea720f3846592392 bug=- oracle=- rows=pending
+runner@1/runner/resident_install_settles_held_at_staged_binding src=87d9d43b975bdaee sig=9267cc695883fdb9 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/restored_child_leaves_parent_work_inert src=b1e87617f8cc78ce sig=4a30145caa831a56 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/retired_quota_checked_before_idle_keyed_recovery src=76ca5f0b2152dfd8 sig=77d1ba15ad71e3c1 run=52846919a3decb1f bug=- oracle=- rows=pending
 runner@1/runner/room_admits_300_funded_peers src=8d5321dfe5248f2c sig=f672fcb468646252 run=6779e2cf5a45ab26 bug=- oracle=- rows=pending

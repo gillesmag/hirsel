@@ -141,7 +141,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
     stage_session_table(reg, mut stage, record.binding) ?=> Migrate
-    settle_held(db, mut stage, selection, reg, h, current, n_place)?
+    settle_held(db, mut stage, selection, reg, h, current, record.binding)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     activation_result(store.stage_activation(mut stage, version, current, description,
@@ -185,12 +185,11 @@ fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
 // rewritten in the activation's own staging, or the install is refused
 // `Unsettled` before it stages any activation.
 fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: store.StagedMigration,
-    selection: Selection, reg: Registry[G, H], h: H, current: Option[Bytes], n_place: u64) ->
+    selection: Selection, reg: Registry[G, H], h: H, current: Option[Bytes], binding: Bytes) ->
     Result[(), OpenError] waits {
     let Some(tables) = (declared_triggers(reg, h, store.snapshot(db)) ?=> Store) else {
         return Ok(())
     }
-    let image = trigger_stamp(reg, n_place) ?=> Store
     let mut registered: List[Bytes] = list.new()
     for entry in reg.t.exported {
         list.push(mut registered, triggers.identity_path(entry.described.identity))
@@ -207,7 +206,7 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
         InstallFrom(f) => clone(f),
         _ => fate.none(),
     }
-    match fate.settle(db, mut stage, tables, image, registered, chosen) ?=> Store {
+    match fate.settle(db, mut stage, tables, binding, registered, chosen) ?=> Store {
         Some(take report) => Error(Unsettled(take report)),
         None => Ok(()),
     }
