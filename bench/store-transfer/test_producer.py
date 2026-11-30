@@ -36,6 +36,16 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(row["status"], "failed")
         self.assertIn("fetches=8191", row["reason"])
 
+    def test_serving_trace_totals_reach_board_without_overwriting_operation_counts(self):
+        import json
+        counts = {"fetches": 8192, "puts": 8192, "admissions": 4096}
+        trace = counts | {"copy_bytes": 123456789, "backing_allocations": 12345}
+        row = law_board.transfer_count_row(json.dumps(
+            producer.evidence(self.args(), trace, None, self.resolved())))
+        self.assertEqual(row["counts"], counts)
+        self.assertEqual(row["observations"]["copy_bytes"], 123456789)
+        self.assertEqual(row["observations"]["backing_allocations"], 12345)
+
     def test_law_board_accepts_exact_row_shape(self):
         import json
         counts = {"fetches": 8192, "puts": 8192, "admissions": 4096}

@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -30,7 +32,10 @@ CALLS = 4096
 INITIAL = 1_000_000_000
 WORKLOAD = "keynote2-distinct-account-pairs-v1"
 EXPECTED = {"fetches": 8192, "puts": 8192, "admissions": 4096}
-OBSERVATION_KEYS = ("instructions_per_transfer", "steps", "copy_bytes", "backing_allocations")
+TRACE_OBSERVATIONS = ("copy_bytes", "backing_allocations")
+COSTS_LAYOUT = struct.Struct("=QQQ")
+LINK_WRAPPERS = ("memcpy", "memmove", "malloc", "calloc", "realloc", "aligned_alloc", "posix_memalign")
+OBSERVATION_KEYS = ("instructions_per_transfer", "steps", *TRACE_OBSERVATIONS)
 
 
 def balances(calls):
@@ -65,7 +70,23 @@ def manifest(out):
     return place_fixture(workspace, document, "local/store_transfer@1/main/main", exports=[])
 
 
-def build_place(args, out, *, directory_grant=None):
+def place_linker(args):
+    return getattr(args, "cc", None) or ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
+
+
+def cost_linker(args, out):
+    compiler = place_linker(args)
+    source = ROOT / "bench/store-transfer/costs.c"
+    obj = out / "costs.o"
+    checked([compiler, "-O2", "-fno-builtin", "-c", source, "-o", obj])
+    flags = [str(obj), *(f"-Wl,--wrap={name}" for name in LINK_WRAPPERS)]
+    wrapper = out / "link-with-costs"
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(compiler))} "$@" {shlex.join(flags)}\n')
+    wrapper.chmod(0o700)
+    return wrapper
+
+
+def build_place(args, out, *, directory_grant=None, linker=None):
     store = out / "store"
     compile_store = args.compile_store or out / "compile-store"
     store.mkdir()
@@ -74,7 +95,7 @@ def build_place(args, out, *, directory_grant=None):
     checked([
         args.compiler, "build", *manifest(out), "--release", "--backend", "llvm",
         "--runtime", args.runtime, "--cc",
-        getattr(args, "cc", None) or ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
+        linker or place_linker(args),
         "--store", compile_store, "--dir", directory_grant or store, "--set", f"build.root_limit={8 << 30}",
         "--set", "place.n_place=1048576",
         "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Process",
@@ -168,20 +189,56 @@ def wait_tcp(child, address, log, deadline_at=None, expired=None):
     raise ValueError(f"Place did not listen (exit {child.poll()}): {log.read_text()[-2000:].strip()}")
 
 
-def trace_counts(place_path, place_pid, client, symbols, out, *, client_output=None, deadline_at=None, expired=None):
+def place_load_base(path, pid):
+    identity = path.stat()
+    for mapping in Path(f"/proc/{pid}/maps").read_text().splitlines():
+        addresses, _, offset, device, inode, *_ = mapping.split(maxsplit=5)
+        major, minor = (int(part, 16) for part in device.split(":"))
+        if int(offset, 16) == 0 and (os.makedev(major, minor), int(inode)) == (identity.st_dev, identity.st_ino):
+            return int(addresses.partition("-")[0], 16)
+    raise ValueError("serving PIE has no offset-zero mapping")
+
+
+def read_costs(path):
+    ready, copy_bytes, allocations = COSTS_LAYOUT.unpack(path.read_bytes())
+    if ready != 1:
+        raise ValueError("serving cost counters did not initialize")
+    return copy_bytes, allocations
+
+
+def trace_counts(place_path, place_pid, client, symbols, out, *, costs=None,
+                 client_output=None, deadline_at=None, expired=None):
     probes = ['BEGIN { printf("ready\\n"); }']
+    pie_base = place_load_base(place_path, place_pid) if any(
+        "@" in site for sites in symbols.values() for site in sites
+    ) else 0
     for metric, names in symbols.items():
+        callers = {}
         for name in names:
-            probes.append(f'uprobe:{place_path}:"{name}" /pid == {place_pid}/ {{ @{metric} = count(); }}')
+            symbol, _, address = name.partition("@")
+            callers.setdefault(symbol, []).append(address)
+        for symbol, addresses in callers.items():
+            condition = ""
+            if addresses[0]:
+                # At a callee's entry the x86-64 stack still holds the caller's return PC.
+                returns = (pie_base + int(address, 16) for address in addresses)
+                condition = " && (" + " || ".join(
+                    f"*(uint64 *)uptr(reg(\"sp\")) == {address:#x}" for address in returns
+                ) + ")"
+            probes.append(f'uprobe:{place_path}:"{symbol}" /pid == {place_pid}{condition}/ '
+                          f'{{ @{metric} = count(); }}')
     script = out / "counts.bt"
     script.write_text("\n".join(probes) + "\n")
     with (out / "bpftrace.log").open("w") as log, running(
-        ["sudo", "-n", "bpftrace", "-q", "-B", "none", script], stdout=subprocess.PIPE, stderr=log
+        ["sudo", "-n", "bpftrace", "-q", "-B", "none", "-p", str(place_pid), script],
+        stdout=subprocess.PIPE, stderr=log
     ) as tracer:
         tracer_output = OutputReader(tracer.stdout) if deadline_at else tracer.stdout
         line(tracer_output, "ready", deadline_at=deadline_at, expired=expired)
+        before = read_costs(costs) if costs else None
         send(client.stdin, "start")
         line(client_output or client.stdout, "settled", deadline_at=deadline_at, expired=expired)
+        after = read_costs(costs) if costs else None
         signal_child(tracer, signal.SIGINT)
         if deadline_at:
             output = tracer_output.read_rest(deadline_at, expired)
@@ -193,8 +250,14 @@ def trace_counts(place_path, place_pid, client, symbols, out, *, client_output=N
     (out / "bpftrace.out").write_text(output)
     if re.search(r"lost|dropped|failed", (out / "bpftrace.log").read_text(), re.I):
         raise ValueError("serving ELF uprobe events were lost or refused")
-    counts = dict(re.findall(r"^@(\w+): (\d+)$", output, flags=re.MULTILINE))
-    return {metric: int(value) for metric, value in counts.items()}
+    counts = {metric: int(value) for metric, value in
+              re.findall(r"^@(\w+): (\d+)$", output, flags=re.MULTILINE)}
+    if costs:
+        for metric, start, end in zip(TRACE_OBSERVATIONS, before, after, strict=True):
+            if end < start:
+                raise ValueError(f"serving cost counter {metric} decreased")
+            counts[metric] = end - start
+    return counts
 
 
 def perf_instructions(place_pid, client, out):
@@ -282,8 +345,12 @@ def cgroup_instructions(group, client, output, out, event, deadline_at, expired)
 
 
 def run_cohort(args, out, place, store, client_js, symbols, measure_instructions=False, *,
-               event=None, deadline_at=None, expired=None):
+               event=None, deadline_at=None, expired=None, costs=None):
     out.mkdir(parents=True, exist_ok=True)
+    server_env = None
+    if costs:
+        costs.write_bytes(bytes(COSTS_LAYOUT.size))
+        server_env = os.environ | {"HIRSEL_S4_COSTS": str(costs)}
     port = free_port()
     address = ("127.0.0.1", port)
     place_log_path = out / "place.log"
@@ -293,14 +360,14 @@ def run_cohort(args, out, place, store, client_js, symbols, measure_instructions
 
         with running([place, "--listen", f"127.0.0.1:{port}"],
                      cwd=store if event else None, preexec_fn=join_group if group else None,
-                     stdout=place_log, stderr=place_log) as server:
+                     env=server_env, stdout=place_log, stderr=place_log) as server:
             return measured_transfer(args, address, out, server, place, client_js, symbols,
                                      measure_instructions, place_log_path, group, event,
-                                     deadline_at, expired)
+                                     deadline_at, expired, costs)
 
 
 def measured_transfer(args, address, out, server, place, client_js, symbols,
-                      measure_instructions, place_log_path, group, event, deadline_at, expired):
+                      measure_instructions, place_log_path, group, event, deadline_at, expired, costs):
     port = address[1]
     accounts = args.calls * 2
     counts = instructions = None
@@ -316,7 +383,7 @@ def measured_transfer(args, address, out, server, place, client_js, symbols,
             elif measure_instructions:
                 instructions = perf_instructions(server.pid, client, out)
             else:
-                counts = trace_counts(place, server.pid, client, symbols, out, client_output=output,
+                counts = trace_counts(place, server.pid, client, symbols, out, costs=costs, client_output=output,
                                       deadline_at=deadline_at, expired=expired)
             send(client.stdin, "verify")
             oracle = json.loads(line(output, deadline_at=deadline_at, expired=expired))
@@ -331,9 +398,13 @@ def measured_transfer(args, address, out, server, place, client_js, symbols,
     return counts, instructions, oracle
 
 
-def evidence(args, counts, instructions, resolved):
+def evidence(args, trace, instructions, resolved):
+    counts = {name: trace[name] for name in EXPECTED if name in trace}
     row = {"status": "ok", "workload": WORKLOAD, "counts": counts,
            "observations": dict.fromkeys(OBSERVATION_KEYS)}
+    # These are totals for the same completed cohort as the operation counts.
+    for name in TRACE_OBSERVATIONS:
+        row["observations"][name] = trace.get(name)
     if instructions is not None:
         row["observations"]["instructions_per_transfer"] = round(instructions / args.calls, 3)
     failures = [f"{metric}={counts.get(metric)}, expected {target}"
@@ -354,14 +425,19 @@ def produce(args):
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"{out}: output directory must be empty")
     out.mkdir(parents=True, exist_ok=True)
+    instrumented = out / "instrumented"
+    instrumented.mkdir()
+    place = build_place(args, instrumented, linker=cost_linker(args, instrumented))
+    client_js = build_client(args, place, instrumented)
+    resolved = write_symbols(place, out / "symbols.json")
+    counts, _unused, oracle = run_cohort(args, out / "counts", place, instrumented / "store",
+                                         client_js, resolved["counts"], costs=instrumented / "costs.bin")
     place = build_place(args, out)
     client_js = build_client(args, place, out)
-    resolved = write_symbols(place, out / "symbols.json")
-    counts, _unused, oracle = run_cohort(args, out / "counts", place, out / "store", client_js, resolved["counts"])
     instructions = None
     try:
-        _counts, instructions, oracle = run_cohort(args, out / "measure", place, out / "store", client_js,
-                                                   resolved["counts"], measure_instructions=True)
+        _counts, instructions, oracle = run_cohort(args, out / "measure", place, out / "store",
+                                                   client_js, None, measure_instructions=True)
     except (OSError, RuntimeError, ValueError) as problem:
         (out / "perf-error.log").write_text(str(problem) + "\n")
     result = evidence(args, counts, instructions, resolved)

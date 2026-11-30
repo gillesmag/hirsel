@@ -20,6 +20,7 @@ def python_gates(out, call, Raw):
                             args=["ToolchainStdClosure.test_only_the_bundle_targets_contribute_release_std"], needs_llvm=False,
                             data=sync_test_sources + ["BUCK", "//third-party:reindeer.toml"], files_env=exporter))
     out.append("\n" + call("filegroup", name="bench-store-transfer", copy=False, srcs={
+        "costs.c": "bench/store-transfer/costs.c",
         "hirsel.hcfg": "bench/store-transfer/hirsel.hcfg",
         "main.hirsel": "bench/store-transfer/main.hirsel",
         "producer.py": "bench/store-transfer/producer.py",

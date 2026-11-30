@@ -12,6 +12,7 @@ OPERATIONS = {
     "admissions": ("store@1/store/admit_while",),
 }
 LINKAGE = re.compile(r"^h[0-9a-f]{64}(?:\.[a-z.]+)?$")
+PROBE_SITE = re.compile(r"h[0-9a-f]{64}(?:\.[a-z.]+)?(?:@0x[0-9a-f]+)?")
 
 
 def sha256(path):
@@ -119,84 +120,43 @@ def stack_switch_symbols(executable):
     return {"switches": sorted(switches.values())}
 
 
-def callees(executable, symbol):
-    """Direct call-target linkage symbols in one executable symbol's disassembly."""
-    try:
-        output = subprocess.check_output([
-            "llvm-objdump", "-d", "--no-show-raw-insn", f"--disassemble-symbols={symbol}", str(executable),
-        ], text=True, stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError:
-        return set()
-    found = set()
+def call_sites(executable, symbol):
+    """Resolve each direct call target and its return address."""
+    output = subprocess.check_output([
+        "llvm-objdump", "-d", "--no-show-raw-insn", f"--disassemble-symbols={symbol}", str(executable),
+    ], text=True)
+    target = None
     for line in output.splitlines():
-        if re.search(r"\b(callq?|jmp)\b", line):
-            for match in re.finditer(r"<(h[0-9a-f]{64}(?:\.[a-z.]+)?)(?:[+-]0x[0-9a-f]+)?>", line):
-                found.add(match[1])
-    return found - {symbol}
+        instruction = re.match(r"\s*([0-9a-f]+):\s+(\S+)(?:\s+(.*))?", line)
+        if not instruction:
+            continue
+        address, opcode, operand = instruction.groups()
+        if target:
+            yield target, f"{target}@0x{address}"
+        target = None
+        if opcode in ("call", "callq") and (direct := re.search(r"<([^>]+)>", operand or "")):
+            target = direct[1]
 
 
 def operation_symbols(executable):
-    """Resolve count symbols from the transfer body's emitted direct calls where possible.
-
-    The release compiler may inline the public typed wrapper. Counting a wrapper and its
-    implementation would double-count one logical operation, so a direct wrapper match wins;
-    otherwise the first distinct operation body the transfer reaches is used. Admissions are
-    not generic: their folded entry has one linkage body, plus optional checked clones. The
-    resolver keeps exactly one spelling of each function instance.
-    """
+    """Count the Store calls in every emitted transfer body, including checked clones."""
     debug = debug_file(executable)
     functions = dwarf_functions(debug)
     present = executable_symbols(executable)
-    by_linkage = {}
-    for name, symbols in functions.items():
-        for symbol in symbols & present:
-            by_linkage.setdefault(symbol, name)
-
     transfer_symbols = sorted({symbol for name, symbols in functions.items()
                                if name.endswith("/transfer") for symbol in symbols & present})
-    selected = {"fetches": [], "puts": [], "admissions": []}
-    if transfer_symbols:
-        seen = set()
-        queue = list(transfer_symbols)
-        fetch_names, put_names = OPERATIONS["fetches"], OPERATIONS["puts"]
-        reached_fetch = reached_put = False
-        while queue and not (reached_fetch and reached_put):
-            current = queue.pop(0)
-            if current in seen:
-                continue
-            seen.add(current)
-            for target in sorted(callees(executable, current)):
-                name = by_linkage.get(target, "")
-                if not reached_fetch and name in fetch_names:
-                    selected["fetches"].append(target)
-                    reached_fetch = True
-                    continue
-                if not reached_put and name in put_names:
-                    selected["puts"].append(target)
-                    reached_put = True
-                    continue
-                queue.append(target)
-
-    # If transfer was inlined past recognition, use the operation bodies that are unique in
-    # this fixture. `fetch` is monomorphised; the account table instantiation is selected by
-    # execution below only when exactly one spelling exists. A release build normally exposes
-    # the transfer direct calls, and an ambiguity is a refusal rather than a guessed count.
-    for metric, names in OPERATIONS.items():
-        if selected[metric]:
-            continue
-        candidates = sorted({symbol for name in names for symbol in functions.get(name, set()) & present})
-        base = [symbol for symbol in candidates if "." not in symbol[65:]]
-        chosen = candidates if metric == "admissions" else base or candidates
-        if len(chosen) == 1 or metric == "admissions" and chosen:
-            # Checked clones are alternative entry spellings, not callees of the base body.
-            # Counting all spellings remains one count per admission because exactly one is entered.
-            selected[metric] = chosen
-
+    entries = {metric: {symbol for name in names for symbol in functions.get(name, ()) if symbol in present}
+               for metric, names in OPERATIONS.items()}
+    sites = [site for symbol in transfer_symbols for site in call_sites(executable, symbol)]
+    # A release body may call the typed fetch wrapper for one read and inline it for
+    # another. Count one call instruction in either case and exclude nested wrapper calls.
+    selected = {metric: sorted({site for target, site in sites if target in entries[metric]})
+                for metric in ("fetches", "puts")}
+    selected["admissions"] = sorted(entries["admissions"])
     missing = [metric for metric, symbols in selected.items() if not symbols]
     if missing:
         raise ValueError(f"could not resolve count symbols for {', '.join(missing)}")
-    if any(not symbols or any(not LINKAGE.fullmatch(symbol) for symbol in symbols)
-           for symbols in selected.values()):
+    if any(not PROBE_SITE.fullmatch(site) for sites in selected.values() for site in sites):
         raise ValueError("invalid resolved ELF symbol list")
     return {"counts": selected, "debug": str(debug),
             "executable_sha256": sha256(executable), "debug_sha256": sha256(debug)}
