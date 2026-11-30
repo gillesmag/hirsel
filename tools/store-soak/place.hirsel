@@ -147,6 +147,18 @@ fn soak_follow(mut db: Db, side: Branch, h: SoakHandles) waits {
     }
 }
 
+fn soak_drain_archive(mut db: Db, site: String) waits {
+    loop {
+        let advanced = match archive_step(mut db) {
+            Error(Remote(Retriable(_))) => soak_stage(site, archive_step(mut db)),
+            outcome => soak_stage(site, take outcome),
+        }
+        if !advanced {
+            return
+        }
+    }
+}
+
 fn soak_cycle(mut db: Db, h: SoakHandles) waits {
     {
         let held = snapshot(db)
@@ -163,10 +175,10 @@ fn soak_cycle(mut db: Db, h: SoakHandles) waits {
     soak_stage("rebuild index", rebuild_index(mut db, h.by_value))
     while let Some(_) = soak_stage("build index step", index_build_step(mut db, 64)) {}
     soak_stage("cut before archive", soak_cut(mut db))
-    while soak_stage("ship archive", archive_step(mut db)) {}
+    soak_drain_archive(mut db, "ship archive")
     // A later cut can release archive holds already acknowledged above.
     soak_stage("cut after archive", soak_cut(mut db))
-    while soak_stage("settle archive", archive_step(mut db)) {}
+    soak_drain_archive(mut db, "settle archive")
 }
 
 fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Error] waits {
@@ -273,6 +285,9 @@ fn soak_error(site: String, problem: Error) -> Never {
         Io(_) => string.push(mut text, "Io"),
         Poisoned(_) => string.push(mut text, "Poisoned"),
         Full(_) => string.push(mut text, "Full"),
+        Remote(Retriable(Deadline)) => string.push(mut text, "Remote deadline"),
+        Remote(Retriable(_)) => string.push(mut text, "Remote retriable"),
+        Remote(Uncertain(_)) => string.push(mut text, "Remote uncertain"),
         Remote(_) => string.push(mut text, "Remote"),
         Corrupt(_) => string.push(mut text, "Corrupt"),
         Stale(id) => {
@@ -350,8 +365,9 @@ pub fn soak_place(d: Dir, n: Net, c: Clock, r: Random, tasks: Tasks, argv: Args,
     let mut options = writer_opening(Directory, 805306368, default_settings())
     options.settings.create = Some(create)
     let authority = if ship {
+        // Keep the two-minute write batch and intervening cuts until the cycle drains them.
         options.settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(
-            1u64), op_ms: Some(12000u64), tick_ms: None, hold_bytes: None, task_bytes: None))
+            1u64), op_ms: Some(12000u64), tick_ms: None, hold_bytes: Some(8388608u64), task_bytes: None))
         result.unwrap(soak_archive(n, d, c, r, tasks, argv, archive))
     } else {
         log_authority(d)

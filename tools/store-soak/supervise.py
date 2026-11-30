@@ -259,6 +259,8 @@ class ArchiveCLI:
         result = self.run("store", "archive", "verify", self.source, "--deep")["result"]
         if result["verification"] != "store_graph" or result["open_gap"]:
             raise ValueError(f"archive failed deep verification: {result}")
+        if any(interval["closed_by_gap"] for interval in result["intervals"]):
+            raise ValueError("archive contains a gap inside the control's recovery window")
         return result
 
     def expire(self, keep_seconds):
