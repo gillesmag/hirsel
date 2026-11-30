@@ -313,6 +313,22 @@ fn front_read(id: u64, maximum: u64, output: Sender[Bytes], mut port: Served[Net
         Recv(room: available, max: limit, ..) => order.min(available, limit),
         _ => return false,
     }
+    // Grant only when no credit is outstanding. The host's reader takes a new
+    // grant only once it has spent the last, and its order queue holds three, so
+    // grants issued while credit is outstanding pile up until the host drops the
+    // client. A Recv that finds only part of its room queued is granted the rest,
+    // so a message the readiness probe split arrives in one more chunk rather
+    // than one probed byte at a time.
+    if wanted != 0u64 && row.credit == 0u64 && !row.disconnected {
+        let grant = order.min(wanted, maximum)
+        let queued = list.len(row.queued)
+        if grant > queued {
+            if !queue_front_output(output, Credit(id, grant - queued)) {
+                return false
+            }
+            row.credit = grant - queued
+        }
+    }
     if wanted == 0u64 || list.len(row.queued) != 0u64 || row.disconnected {
         match provide.net_op(request) {
             Ready(..) => {
@@ -328,13 +344,6 @@ fn front_read(id: u64, maximum: u64, output: Sender[Bytes], mut port: Served[Net
             },
         }
     } else {
-        let grant = order.min(wanted, maximum)
-        if grant > row.credit {
-            if !queue_front_output(output, Credit(id, grant - row.credit)) {
-                return false
-            }
-            row.credit = grant
-        }
         row.reading = Some(take request)
     }
     true

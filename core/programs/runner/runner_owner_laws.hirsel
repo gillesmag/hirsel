@@ -1211,6 +1211,63 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     Ok(())
 }
 
+fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] waits {
+    let (take source, _) = net.split(take stream)
+    let mut input = take source
+    host.recv_ready(mut input, Never)?
+    let mut data: Bytes = list.with_capacity(8u64)
+    let _ = host.recv_bounded(mut input, mut data, 8u64, Never)?
+    host.recv_ready(mut input, Never)?
+    let mut second: Bytes = list.with_capacity(8u64)
+    let _ = host.recv_bounded(mut input, mut second, 8u64, Never)?
+    list.append(mut data, second)
+    Ok(take data)
+}
+
+// A readiness probe is granted one byte. The Recv that follows finds only that
+// byte queued and must grant the rest of its room (8 - 1 queued = 7), or every
+// later byte of a message crosses the Front behind its own probe. The second
+// probe-split Recv finds 6 bytes still granted and must grant nothing: the
+// host's reader takes no grant until it has spent the last, and its order queue
+// holds three, so grants issued over outstanding credit pile up until the host
+// drops the client.
+@test
+fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[(), u64] waits {
+    let (network, take port) = provide.net(bytes 131072u64)
+    let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
+    let service = task.spawn(tasks, bytes 1048576u64, FrontService(port: take port,
+        output: take output, maximum: 1024u64, slots: 1u64), serve_front)
+    let mut control_input = result.unwrap(front_service_input(network))
+    send_law_front_frame(mut control_input, Open(1u64, host_front_peer(std.net.localhost(8000u16)),
+        b"GET", b"/", None, 0u64))
+    let stream = result.unwrap(front_virtual_socket(network))
+    let reader = task.spawn(tasks, bytes 65536u64, take stream, probe_then_read_front_twice)
+    let Some(Credit(1u64, 1u64)) = decode_front_output(result.unwrap(channel.receive(events))) else {
+        return Error(1u64)
+    }
+    let mut first: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut first, (1u64, 1u64))
+    send_law_front_frame(mut control_input, Chunk(take first, b"a"))
+    let Some(Credit(1u64, 7u64)) = decode_front_output(result.unwrap(channel.receive(events))) else {
+        return Error(2u64)
+    }
+    let mut second: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut second, (1u64, 1u64))
+    send_law_front_frame(mut control_input, Chunk(take second, b"b"))
+    let Ok(Ok(data)) = task.join(take reader) else {
+        return Error(3u64)
+    }
+    if data != b"ab" {
+        return Error(4u64)
+    }
+    if let Ok(_) = channel.try_receive(events) {
+        return Error(5u64)
+    }
+    let _ = take control_input
+    result.unwrap(task.join(take service))
+    Ok(())
+}
+
 @test
 fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
     let (take held, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 1u16))
