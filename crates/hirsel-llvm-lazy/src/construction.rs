@@ -135,6 +135,7 @@ pub(crate) struct Api {
 }
 
 pub(crate) struct Context {
+    pub(crate) anonymous_locals: bool,
     raw: Raw,
     pub(crate) api: &'static Api,
 }
@@ -146,7 +147,11 @@ impl Context {
         let api = crate::loader::construction_api()?;
         // SAFETY: this function table comes from the embedded same-build component.
         let raw = unsafe { (api.context_new)(u8::from(anonymous_locals)) };
-        Ok(Self { raw, api })
+        Ok(Self {
+            raw,
+            api,
+            anonymous_locals,
+        })
     }
     /// A fresh unit whose module identifier is the parser's, "hirsel-core".
     pub fn unit(&self) -> Raw {

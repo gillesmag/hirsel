@@ -217,11 +217,14 @@ impl NativeSink {
         v
     }
     fn define(&mut self, local: Local, value: Raw) {
-        self.name.clear();
-        local.write_name(&mut self.name).unwrap();
-        // SAFETY: naming and replacing values of this unit's current function.
+        if !self.context.anonymous_locals {
+            self.name.clear();
+            local.write_name(&mut self.name).unwrap();
+            // SAFETY: the local belongs to this unit's current function.
+            unsafe { (self.api.set_name)(value, self.name.as_ptr().cast(), self.name.len()) };
+        }
+        // SAFETY: replacing placeholders in this unit's current function.
         unsafe {
-            (self.api.set_name)(value, self.name.as_ptr().cast(), self.name.len());
             if let Local::Temp(index) = local {
                 match std::mem::replace(self.temp_slot(index), TempSlot::Defined(value)) {
                     TempSlot::Pending(pending) => {
@@ -298,7 +301,9 @@ impl NativeSink {
             return b;
         }
         self.name.clear();
-        label.write_name(&mut self.name).unwrap();
+        if !self.context.anonymous_locals {
+            label.write_name(&mut self.name).unwrap();
+        }
         // SAFETY: a detached block, placed when the producer begins it.
         let b = unsafe { (self.api.block)(self.unit, self.name.as_ptr().cast(), self.name.len()) };
         self.blocks.insert(label, b);

@@ -124,6 +124,7 @@ static LLVMTypeRef struct_type(HirselLlvmBuilder *u, LLVMTypeRef const *types, s
 }
 static LLVMValueRef integer(LLVMTypeRef type, uint64_t lo, uint64_t hi) {
     unsigned bits = unwrap(type)->getIntegerBitWidth();
+    if (bits <= 64) return wrap(ConstantInt::get(unwrap(type)->getContext(), APInt(bits, lo, false, true)));
     APInt value(128, {lo, hi});
     return wrap(ConstantInt::get(unwrap(type)->getContext(), value.trunc(bits)));
 }

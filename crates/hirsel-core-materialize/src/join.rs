@@ -174,10 +174,13 @@ pub fn join_units(
     entry: &Identity,
 ) -> Result<(Module, FuncId), String> {
     let mut out = Module::default();
-    let mut types = HashMap::default();
+    let mut closed_shapes = HashMap::default();
+    let mut type_closures = HashMap::default();
     let mut signatures = HashMap::default();
     let mut instances = HashMap::default();
     let mut functions = HashMap::default();
+    let mut instance_digests = Vec::new();
+    let mut type_digests = Vec::new();
     let mut statics = HashMap::default();
     let mut aggregates = HashMap::default();
     let mut computed = HashMap::default();
@@ -187,23 +190,35 @@ pub fn join_units(
     for (identity, module, root_function) in &units {
         let mut map = Remap::default();
         for (i, shape) in module.types.iter().enumerate() {
+            // Without row references or hooks, the shape alone determines
+            // its closure digest across all units of this join.
+            let numbered = shape.numbered();
+            let closure = || module.closure(TypeId(i as u32)).hash;
+            let digest = if numbered {
+                closure()
+            } else {
+                *closed_shapes.entry(shape.as_ref()).or_insert_with(closure)
+            };
             let (row, fresh) = intern_shape(
                 &mut out.types,
-                &mut types,
-                module.closure(TypeId(i as u32)).hash,
+                &mut type_closures,
+                digest,
                 Row::clone(shape),
             );
             map.types.push(TypeId(row.0));
             if fresh {
-                map.fresh_types.push(i);
+                type_digests.push(digest);
+                if numbered {
+                    map.fresh_types.push(i);
+                }
             }
         }
         for signature in &module.signatures {
             let mut signature = signature.clone();
             map.signature(&mut signature);
-            let id = *signatures.entry(signature.clone()).or_insert_with(|| {
+            let id = *signatures.entry(signature).or_insert_with_key(|signature| {
                 let id = SigId(out.signatures.len() as u32);
-                out.signatures.push(signature);
+                out.signatures.push(signature.clone());
                 id
             });
             map.signatures.push(id);
@@ -216,29 +231,43 @@ pub fn join_units(
                 key.arguments
                     .iter_mut()
                     .for_each(|t| *t = map.types[t.index()]);
-                *instances.entry(key.clone()).or_insert_with(|| {
+                *instances.entry(key).or_insert_with_key(|key| {
                     let id = InstanceId(out.instances.len() as u32);
-                    out.instances.push(key);
+                    out.instances.push(key.clone());
+                    instance_digests.push(None);
                     id
                 })
             })
             .collect();
         for (i, function) in module.functions.iter().enumerate() {
             let f = FuncId(i as u32);
-            let name = link_symbol(module, f, || {
+            let instance = instance_ids[function.instance.index()];
+            let digest = module.code_variants.get(&f).copied().unwrap_or_else(|| {
                 if f == *root_function {
-                    identity.symbol()
+                    identity.digest()
                 } else {
-                    module.identity(function.instance).symbol()
+                    *instance_digests[instance.index()].get_or_insert_with(|| {
+                        let key = &out.instances[instance.index()];
+                        Identity {
+                            definition: key.definition.clone(),
+                            dictionaries: key.dictionaries.clone(),
+                            closures: key
+                                .arguments
+                                .iter()
+                                .map(|t| type_digests[t.index()])
+                                .collect(),
+                        }
+                        .digest()
+                    })
                 }
             });
-            let id = *functions.entry(name).or_insert_with(|| {
+            let id = *functions.entry(digest).or_insert_with(|| {
                 let id = FuncId(out.functions.len() as u32);
                 out.functions.push(Function {
                     versioned: function.versioned,
                     cold: function.cold,
                     pack_export: function.pack_export,
-                    instance: instance_ids[function.instance.index()],
+                    instance,
                     signature: map.signatures[function.signature.index()],
                     body: None,
                 });
@@ -258,7 +287,7 @@ pub fn join_units(
             let id = match data {
                 Static::Bytes { align, bytes } => {
                     let id = *statics
-                        .entry(bytes.clone())
+                        .entry(bytes.as_slice())
                         .or_insert_with(|| append(data.clone()));
                     let Static::Bytes { align: held, .. } = &mut out.statics[id.index()] else {
                         unreachable!()
@@ -268,7 +297,7 @@ pub fn join_units(
                 }
                 Static::Aggregate { ty, value } => {
                     let ty = map.types[ty.index()];
-                    *aggregates.entry((ty, value.clone())).or_insert_with(|| {
+                    *aggregates.entry((ty, value)).or_insert_with(|| {
                         append(Static::Aggregate {
                             ty,
                             value: value.clone(),
@@ -277,9 +306,9 @@ pub fn join_units(
                 }
                 // One slot per constant: every reader binds the same value.
                 Static::Computed { ty, constant } => {
-                    let mut ty = ty.clone();
-                    ty.map_refs(&mut |r| TypeRef(map.types[r.index()].0));
-                    *computed.entry(constant.clone()).or_insert_with(|| {
+                    *computed.entry(constant).or_insert_with(|| {
+                        let mut ty = ty.clone();
+                        ty.map_refs(&mut |r| TypeRef(map.types[r.index()].0));
                         append(Static::Computed {
                             ty,
                             constant: constant.clone(),
@@ -290,7 +319,7 @@ pub fn join_units(
             map.statics.push(id);
         }
         for item in &module.items {
-            let id = *items.entry(item.clone()).or_insert_with(|| {
+            let id = *items.entry(item).or_insert_with(|| {
                 let id = ItemId(out.items.len() as u32);
                 out.items.push(item.clone());
                 id
@@ -304,9 +333,6 @@ pub fn join_units(
     }
     for ((_, mut module, _), map) in units.into_iter().zip(remaps) {
         for &i in &map.fresh_types {
-            if !module.types[i].numbered() {
-                continue;
-            }
             let mut shape = Shape::clone(&module.types[i]);
             shape.map_refs(&mut |r| TypeRef(map.types[r.index()].0));
             for hook in [
