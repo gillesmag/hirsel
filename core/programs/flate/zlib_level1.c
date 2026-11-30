@@ -96,11 +96,16 @@ static uint64_t fnv(const uint8_t *data, size_t n) {
     return hash;
 }
 
-static size_t pass(const uint8_t *frame, size_t chunk, uint8_t *packed, size_t room) {
+// One pass over the frame, a level 1 raw stream per chunk: a new deflate
+// state per chunk, or one state reset per chunk.
+static size_t pass(const uint8_t *frame, size_t chunk, int reuse, uint8_t *packed, size_t room) {
     size_t size = 0;
+    z_stream s = {0};
+    if (reuse && deflateInit2(&s, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        exit(4);
     for (size_t at = 0; at < BYTES; at += chunk) {
-        z_stream s = {0};
-        if (deflateInit2(&s, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        if (reuse ? deflateReset(&s) != Z_OK
+                  : deflateInit2(&s, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
             exit(4);
         s.next_in = (Bytef *)(frame + at);
         s.avail_in = (uInt)(BYTES - at < chunk ? BYTES - at : chunk);
@@ -109,8 +114,11 @@ static size_t pass(const uint8_t *frame, size_t chunk, uint8_t *packed, size_t r
         if (deflate(&s, Z_FINISH) != Z_STREAM_END)
             exit(4);
         size += s.total_out;
-        deflateEnd(&s);
+        if (!reuse)
+            deflateEnd(&s);
     }
+    if (reuse)
+        deflateEnd(&s);
     return size;
 }
 
@@ -125,10 +133,10 @@ static uint64_t now(void) {
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
 
-// A fifth argument "check" inflates a raw stream from stdin and requires the
-// named frame.
+// A sixth argument "check" inflates the raw streams on stdin, one per chunk,
+// and requires the named frame.
 int main(int argc, char **argv) {
-    if (argc < 5)
+    if (argc < 6)
         return 2;
     uint8_t *frame = malloc(BYTES);
     if (strcmp(argv[1], "screen") == 0)
@@ -141,42 +149,55 @@ int main(int argc, char **argv) {
     if (chunk == 0)
         chunk = BYTES;
     size_t warm = strtoull(argv[3], 0, 10), repetitions = strtoull(argv[4], 0, 10);
+    int reuse = strcmp(argv[5], "reuse") == 0;
+    if (!reuse && strcmp(argv[5], "fresh") != 0)
+        return 2;
     size_t room = deflateBound(0, BYTES) + 65536;
     uint8_t *packed = malloc(room);
-    if (argc > 5 && strcmp(argv[5], "check") == 0) {
-        size_t n = fread(packed, 1, room, stdin);
-        uint8_t *plain = malloc(BYTES + 1);
+    if (argc > 6 && strcmp(argv[6], "check") == 0) {
+        size_t all = 4 * (size_t)BYTES;
+        uint8_t *wire = malloc(all), *plain = malloc(chunk + 1);
+        size_t n = fread(wire, 1, all, stdin), used = 0;
         z_stream s = {0};
         if (inflateInit2(&s, -15) != Z_OK)
             return 4;
-        s.next_in = packed;
-        s.avail_in = (uInt)n;
-        s.next_out = plain;
-        s.avail_out = BYTES + 1;
-        if (inflate(&s, Z_FINISH) != Z_STREAM_END || s.avail_in != 0 || s.total_out != BYTES ||
-            memcmp(plain, frame, BYTES) != 0)
+        for (size_t at = 0; at < BYTES; at += chunk) {
+            size_t want = BYTES - at < chunk ? BYTES - at : chunk;
+            if (inflateReset(&s) != Z_OK)
+                return 4;
+            s.next_in = wire + used;
+            s.avail_in = (uInt)(n - used);
+            s.next_out = plain;
+            s.avail_out = (uInt)(chunk + 1);
+            if (inflate(&s, Z_FINISH) != Z_STREAM_END || s.total_out != want ||
+                memcmp(plain, frame + at, want) != 0)
+                return 1;
+            used += s.total_in;
+        }
+        if (used != n)
             return 1;
-        printf("%s inflates to its input from %zu bytes\n", argv[1], n);
+        printf("%s chunk=%zu inflates to its input from %zu bytes\n", argv[1], chunk, n);
         return 0;
     }
-    size_t size = pass(frame, chunk, packed, room);
+    size_t size = pass(frame, chunk, reuse, packed, room);
     for (size_t i = 0; i < warm; i++)
-        if (pass(frame, chunk, packed, room) != size)
+        if (pass(frame, chunk, reuse, packed, room) != size)
             return 3;
     uint64_t *samples = malloc(repetitions * sizeof *samples);
     for (size_t i = 0; i < repetitions; i++) {
         uint64_t start = now();
-        size_t got = pass(frame, chunk, packed, room);
+        size_t got = pass(frame, chunk, reuse, packed, room);
         samples[i] = now() - start;
         if (got != size)
             return 3;
     }
     qsort(samples, repetitions, sizeof *samples, compare);
     uint64_t median = samples[repetitions / 2];
-    printf("%s input_bytes=%d input_fnv=%llu chunk=%zu output_bytes=%zu median_ns=%llu "
-           "min_ns=%llu kb_per_s=%llu zlib=%s\n", argv[1], BYTES,
-           (unsigned long long)fnv(frame, BYTES), chunk, size, (unsigned long long)median,
+    size_t calls = (BYTES + chunk - 1) / chunk;
+    printf("%s %s input_bytes=%d input_fnv=%llu chunk=%zu output_bytes=%zu median_ns=%llu "
+           "min_ns=%llu kb_per_s=%llu calls=%zu ns_per_call=%llu zlib=%s\n", argv[1], argv[5],
+           BYTES, (unsigned long long)fnv(frame, BYTES), chunk, size, (unsigned long long)median,
            (unsigned long long)samples[0], (unsigned long long)(BYTES * 1000000ull / median),
-           zlibVersion());
+           calls, (unsigned long long)(median / calls), zlibVersion());
     return 0;
 }

@@ -153,10 +153,31 @@ fn fnv(data: Bytes) -> u64 {
     hash
 }
 
-// One pass over the frame: a fresh level 1 raw stream per chunk.
-fn pass(frame: Bytes, chunk: u64, mut hash: u64) -> u64 {
+// Appends one level 1 raw stream of data to out through e.
+fn stream(mut e: std.flate.Encoder, data: Bytes, mut out: Bytes) {
+    std.flate.reset(mut e, Raw(), 1)
+    let end = list.len(data)
+    let mut at: u64 = 0
+    while at < end {
+        list.reserve(mut out, 1)
+        let step = std.flate.encode_step(mut e, data, at, end, mut out)
+        at += step.consumed
+    }
+    while true {
+        list.reserve(mut out, 1)
+        let step = std.flate.finish_step(mut e, mut out)
+        if step.stop == Done {
+            return
+        }
+    }
+}
+
+// One checked pass over the frame, a level 1 raw stream per chunk, appended
+// to all. Every stream must decode to its chunk, and a reused encoder must
+// write the bytes a fresh one does.
+fn pass(frame: Bytes, chunk: u64, reuse: bool, mut all: Bytes, mut hash: u64) {
     let end = list.len(frame)
-    let mut size: u64 = 0
+    let mut e = std.flate.encoder(Raw(), 1)
     let mut at: u64 = 0
     hash = 0xcbf29ce484222325
     while at < end {
@@ -169,14 +190,21 @@ fn pass(frame: Bytes, chunk: u64, mut hash: u64) -> u64 {
         if result.unwrap(std.flate.decode(Raw(), packed, hi - at)) != list.slice(frame, at, hi) {
             fail("level 1 stream does not decode to its input")
         }
-        size += list.len(packed)
+        if reuse {
+            let mut again: Bytes = list.new()
+            stream(mut e, list.slice(frame, at, hi), mut again)
+            if again != packed {
+                fail("a reset encoder writes other bytes than a fresh one")
+            }
+        }
+        list.append(mut all, packed)
         hash = int.wrapping_mul(hash ^ fnv(packed), 0x100000001b3)
         at = hi
     }
-    size
 }
 
-fn timed(frame: Bytes, chunk: u64) -> u64 {
+// One timed pass: a fresh encoder per chunk, or e reset per chunk.
+fn timed(frame: Bytes, chunk: u64, reuse: bool, mut e: std.flate.Encoder, mut out: Bytes) -> u64 {
     let end = list.len(frame)
     let mut size: u64 = 0
     let mut at: u64 = 0
@@ -186,7 +214,13 @@ fn timed(frame: Bytes, chunk: u64) -> u64 {
         } else {
             at + chunk
         }
-        size += list.len(std.flate.encode(Raw(), list.slice(frame, at, hi), 1))
+        if reuse {
+            list.clear(mut out)
+            stream(mut e, list.slice(frame, at, hi), mut out)
+            size += list.len(out)
+        } else {
+            size += list.len(std.flate.encode(Raw(), list.slice(frame, at, hi), 1))
+        }
         at = hi
     }
     size
@@ -222,23 +256,35 @@ pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     } else {
         chunk_arg
     }
-    if args.get(argv, 4) == Some("dump") {
-        return match stdout.write_bytes(out, std.flate.encode(Raw(), frame, 1)) {
+    let mode = option.unwrap(args.get(argv, 4))
+    let reuse = if mode == "reuse" {
+        true
+    } else if mode == "fresh" {
+        false
+    } else {
+        return Error(Exit(status: 2))
+    }
+    let mut all: Bytes = list.new()
+    let mut packed_hash: u64 = 0
+    pass(frame, chunk, reuse, mut all, mut packed_hash)
+    if args.get(argv, 5) == Some("dump") {
+        return match stdout.write_bytes(out, all) {
             Ok(()) => Ok(()),
             Error(_) => Error(Exit(status: 8)),
         }
     }
-    let mut packed_hash: u64 = 0
-    let size = pass(frame, chunk, mut packed_hash)
+    let size = list.len(all)
+    let mut e = std.flate.encoder(Raw(), 1)
+    let mut spare: Bytes = list.with_capacity(chunk + 4096)
     for _ in 0u64 .. warm {
-        if timed(frame, chunk) != size {
+        if timed(frame, chunk, reuse, mut e, mut spare) != size {
             return Error(Exit(status: 3))
         }
     }
     let mut samples: List[u64] = list.with_capacity(repetitions)
     for _ in 0u64 .. repetitions {
         let start = host.mono_ns(clock)
-        let got = timed(frame, chunk)
+        let got = timed(frame, chunk, reuse, mut e, mut spare)
         list.push(mut samples, host.mono_ns(clock) - start)
         if got != size {
             return Error(Exit(status: 3))
@@ -248,8 +294,11 @@ pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
         order.compare(a, b)
     })
     let median = samples[repetitions / 2]
+    let calls = (total + chunk - 1) / chunk
     let mut line = string.new()
     string.push(mut line, name)
+    string.push(mut line, " ")
+    string.push(mut line, mode)
     field(mut line, "input_bytes", total)
     field(mut line, "input_fnv", fnv(frame))
     field(mut line, "chunk", chunk)
@@ -258,6 +307,8 @@ pub fn main(argv: Args, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     field(mut line, "median_ns", median)
     field(mut line, "min_ns", samples[0])
     field(mut line, "kb_per_s", total * 1000000 / median)
+    field(mut line, "calls", calls)
+    field(mut line, "ns_per_call", median / calls)
     string.push(mut line, "\n")
     match stdout.write(out, line) {
         Ok(()) => Ok(()),

@@ -44,6 +44,7 @@ pub type Step { consumed: u64, produced: u64, stop: Stop }
 pub fn flate.decoder(format: Format) -> Decoder
 pub fn flate.decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step, FlateError]
 pub fn flate.encoder(format: Format, level: u8) -> Encoder
+pub fn flate.reset(mut e: Encoder, format: Format, level: u8)
 pub fn flate.encode_step(mut e: Encoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Step
 pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step
 ```
@@ -63,14 +64,23 @@ spare capacity is the step's window, the one exception to the
   `finish_step` returns `Done` once the final block and trailer are written, and
   `NeedOutput` until then.
 
+`reset` starts another stream on an encoder and keeps its buffers, so a caller that writes
+many short streams makes one encoder and resets it for each. The new stream's bytes are those
+of a fresh encoder with the same format and level; an unfinished stream is dropped.
+
+Above level 0, each block of up to 32 KiB is written as stored bytes, fixed codes or dynamic
+codes, whichever is smallest.
+
 A caller branches on `stop`, never on `consumed` or `produced` being zero: a step can
 consume header bytes and still need output room, and a full `out` is not the end of input.
 
 - **Authority.** None. Compression is pure computation over bytes the caller holds.
 - **Charging.** `decoder` admits its 32 KiB window plus its code tables, and `encoder` its
-  window, hash chains and block buffer (level-dependent, at most 512 KiB at level 9). Both
+  block and staging buffers and, above level 0, its hash chains, token buffer and code
+  tables (about 72 KiB at level 0 and 400 KiB above it). Both
   are under the current limit, and the state is refunded when it is dropped. The step
-  operations admit nothing. The whole-buffer operations admit their state and their
+  operations admit nothing. `reset` admits nothing, except that an encoder made at level 0
+  admits the chains, tokens and tables on its first reset to a higher level. The whole-buffer operations admit their state and their
   output, which grows by GROWTH, and on failure they clean and refund it.
   Steps are O(input + output).
 - **Failures.** A refused allocation raises `Capacity`. A decoder that reports a

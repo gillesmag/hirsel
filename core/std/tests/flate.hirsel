@@ -225,8 +225,8 @@ fn hostile_decode() -> bool {
         truncated(Gzip(), old_gzip, 12)
 }
 
-fn split_encode(format: flate.Format, data: Bytes, level: u8) -> Bytes {
-    let mut e = flate.encoder(format, level)
+fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: u8) -> Bytes {
+    flate.reset(mut e, format, level)
     let mut piece: Bytes = list.with_capacity(1)
     let mut out: Bytes = list.new()
     let end = list.len(data)
@@ -248,18 +248,20 @@ fn split_encode(format: flate.Format, data: Bytes, level: u8) -> Bytes {
     take out
 }
 
-// Whole-buffer and one-byte streams agree and decode to their input at every
-// level.
+// Whole-buffer streams and one-byte streams agree and decode to their input
+// at every level. The one-byte streams all come from one encoder, reset for
+// each, so nothing of an earlier stream, format or level may reach a later one.
 // expect: run encode_roundtrip() = true
 fn encode_roundtrip() -> bool {
     let items = originals()
-    for index in 0u64 .. 4 {
+    let mut reused = flate.encoder(Raw(), 0)
+    for index in 0u64 .. 5 {
         let input = items[index]
         for id in 0u8 .. 3 {
             let format = framing(id)
             for level in 0u8 .. 10 {
                 let output = flate.encode(format, input, level)
-                if output != split_encode(format, input, level) || result.unwrap(flate.decode(
+                if output != split_encode(mut reused, format, input, level) || result.unwrap(flate.decode(
                     format, output, list.len(input))) != input {
                     return false
                 }

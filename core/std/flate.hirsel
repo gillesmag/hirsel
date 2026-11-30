@@ -665,13 +665,31 @@ pub fn decode(format: Format, data: Bytes, max_output: u64) -> Result[Bytes, Err
     Error(Data(Truncated()))
 }
 
-// The bounded hash chain follows Go compress/flate/deflate.go. The chain
-// search deepens with level; each block picks fixed codes or stored bytes.
+// The bounded hash chain follows Go compress/flate/deflate.go, and the block
+// choice follows zlib trees.c (_tr_flush_block): each block is scanned into
+// tokens once, then written as stored bytes, fixed codes or dynamic codes,
+// whichever is smallest. Code lengths come from Moffat and Katajainen's
+// in-place minimum-redundancy algorithm, limited as miniz does
+// (tdefl_huffman_enforce_max_code_size).
 const BLOCK_BYTES: u64 = 32768
 
 const STAGED_BYTES: u64 = 36880
 
+// Chain hops, the match length that ends a search, and the longest match
+// whose inner positions are still entered into the chains, by level.
 const SEARCH: Inline[u64, 10] =[0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
+
+const NICE: Inline[u64, 10] =[0, 8, 16, 32, 32, 64, 128, 128, 258, 258]
+
+const ENTERED: Inline[u64, 10] =[0, 4, 8, 16, 258, 258, 258, 258, 258, 258]
+
+// One table holds the three alphabets: literals and lengths, distances, and
+// the code lengths of a dynamic header.
+const DISTANCES: u64 = 288
+
+const HEADER_CODES: u64 = 318
+
+const SYMBOLS: u64 = 337
 
 pub opaque type Encoder {
     format: Format,
@@ -679,8 +697,23 @@ pub opaque type Encoder {
     block: Bytes,
     pending: Bytes,
     scanned: u64,
-    heads: List[u16],
+    // A head is its block's stamp above a position plus one. A head with an
+    // older stamp is empty, so no block and no reset clears the table.
+    heads: List[u32],
     links: List[u16],
+    stamp: u32,
+    // A literal byte, or a distance above a length minus three.
+    tokens: List[u32],
+    counts: List[u32],
+    lengths: Bytes,
+    // A code length above the code's bits in write order.
+    codes: List[u32],
+    fixed: List[u32],
+    sorted: List[u64],
+    work: List[u64],
+    tally: List[u64],
+    runs: List[u16],
+    extra_bits: u64,
     word: u64,
     bits: u64,
     crc: u32,
@@ -691,22 +724,66 @@ pub opaque type Encoder {
 }
 
 /// Start a deterministic DEFLATE stream at level 0 through 9. Allocates the
-/// block and staging buffers and, for levels above zero, the hash chains.
+/// block and staging buffers and, for levels above zero, the hash chains,
+/// token buffer and code tables.
 pub fn encoder(format: Format, level: u8) -> Encoder {
+    let mut e = Encoder(format: format, level: level, block: list.new(), pending: list.new(),
+        scanned: 0, heads: list.new(), links: list.new(), stamp: 0, tokens: list.new(),
+        counts: list.new(), lengths: list.new(), codes: list.new(), fixed: list.new(),
+        sorted: list.new(), work: list.new(), tally: list.new(), runs: list.new(), extra_bits: 0,
+        word: 0, bits: 0, crc: 0, adler_a: 1, adler_b: 0, size: 0, final_written: false)
+    reset(mut e, format, level)
+    take e
+}
+
+/// Start another stream on e, dropping any unfinished one. The stream's bytes
+/// are those of a new encoder with the same format and level.
+/// Alloc: none, unless e was made at level 0 and level is above it.
+pub fn reset(mut e: Encoder, format: Format, level: u8) {
     let depth = SEARCH[level]
-    let mut heads: List[u16] = list.new()
-    let mut links: List[u16] = list.new()
-    if depth != 0 {
-        heads = list.with_capacity(BLOCK_BYTES)
-        links = list.with_capacity(BLOCK_BYTES)
-        list.fill(mut heads, BLOCK_BYTES, 0)
-        list.fill(mut links, BLOCK_BYTES, 0)
+    if list.capacity(e.block) == 0 {
+        e.block = list.with_capacity(BLOCK_BYTES)
+        e.pending = list.with_capacity(STAGED_BYTES)
     }
-    let block: Bytes = list.with_capacity(BLOCK_BYTES)
-    let pending: Bytes = list.with_capacity(STAGED_BYTES)
-    let mut e = Encoder(format: format, level: level, block: take block, pending: take pending,
-        scanned: 0, heads: take heads, links: take links, word: 0, bits: 0, crc: 0, adler_a: 1,
-        adler_b: 0, size: 0, final_written: false)
+    if depth != 0 && list.len(e.heads) == 0 {
+        e.heads = list.with_capacity(BLOCK_BYTES)
+        e.links = list.with_capacity(BLOCK_BYTES)
+        e.tokens = list.with_capacity(BLOCK_BYTES)
+        e.counts = list.with_capacity(SYMBOLS)
+        e.lengths = list.with_capacity(SYMBOLS)
+        e.codes = list.with_capacity(SYMBOLS)
+        e.fixed = list.with_capacity(SYMBOLS)
+        e.sorted = list.with_capacity(DISTANCES)
+        e.work = list.with_capacity(DISTANCES)
+        e.tally = list.with_capacity(16)
+        e.runs = list.with_capacity(HEADER_CODES)
+        list.fill(mut e.heads, BLOCK_BYTES, 0)
+        list.fill(mut e.links, BLOCK_BYTES, 0)
+        list.fill(mut e.counts, SYMBOLS, 0)
+        list.fill(mut e.lengths, SYMBOLS, 0)
+        list.fill(mut e.codes, SYMBOLS, 0)
+        list.fill(mut e.tally, 16, 0)
+        list.fill_slice(mut e.lengths, 0, 144, 8)
+        list.fill_slice(mut e.lengths, 144, 112, 9)
+        list.fill_slice(mut e.lengths, 256, 24, 7)
+        list.fill_slice(mut e.lengths, 280, 8, 8)
+        list.fill_slice(mut e.lengths, DISTANCES, 30, 5)
+        assign_codes(mut e, 0, 288)
+        assign_codes(mut e, DISTANCES, 30)
+        list.append(mut e.fixed, e.codes)
+    }
+    list.clear(mut e.block)
+    list.clear(mut e.pending)
+    e.format = format
+    e.level = level
+    e.scanned = 0
+    e.word = 0
+    e.bits = 0
+    e.crc = 0
+    e.adler_a = 1
+    e.adler_b = 0
+    e.size = 0
+    e.final_written = false
     match format {
         Raw() => (),
         Zlib() => {
@@ -735,89 +812,92 @@ pub fn encoder(format: Format, level: u8) -> Encoder {
             let _ = list.put_word_le(mut e.pending, 0xff00u16 | xfl)
         },
     }
-    take e
 }
 
+// Appends the low n bits of value, n at most 32 and no bit set above them.
 fn write_bits(mut e: Encoder, value: u64, n: u64) {
     e.word |= value << e.bits
     e.bits += n
-    while e.bits >= 8 {
-        let _ = list.push(mut e.pending, int.truncate(e.word))
-        e.word >>= 8
-        e.bits -= 8
+    if e.bits >= 32 {
+        let low: u32 = int.truncate(e.word)
+        let _ = list.put_word_le(mut e.pending, low)
+        e.word >>= 32
+        e.bits -= 32
     }
 }
 
 fn pad_bits(mut e: Encoder) {
-    if e.bits != 0 {
-        let n = 8 - e.bits
-        write_bits(mut e, 0, n)
+    while e.bits != 0 {
+        let _ = list.push(mut e.pending, int.truncate(e.word))
+        e.word >>= 8
+        e.bits = if e.bits > 8 {
+            e.bits - 8
+        } else {
+            0
+        }
     }
 }
 
-fn fixed_code(mut e: Encoder, symbol: u64) {
-    if symbol < 144 {
-        write_bits(mut e, reversed8(symbol + 48), 8)
-    } else if symbol < 256 {
-        let code = symbol + 256
-        write_bits(mut e, (reversed8(code & 255) << 1) | (code >> 8), 9)
-    } else if symbol < 280 {
-        write_bits(mut e, reversed8((symbol - 256) << 1), 7)
+fn write_code(mut e: Encoder, symbol: u64) {
+    let code: u64 = int.widen(e.codes[symbol])
+    write_bits(mut e, code & 0xffff, code >> 16)
+}
+
+// The length symbol above 257 and its extra bit count, for a length minus three.
+fn length_symbol(short: u64) -> (u64, u64) {
+    if short < 8 {
+        (short, 0u64)
+    } else if short == 255 {
+        (28u64, 0u64)
     } else {
-        write_bits(mut e, reversed8(symbol - 88), 8)
+        let zeros: u64 = int.widen(int.leading_zeros(short))
+        let top = 63 - zeros
+        (4 * (top - 1) + ((short >> (top - 2)) & 3), top - 2)
     }
 }
 
-fn write_match(mut e: Encoder, length: u64, distance: u64) {
-    let mut symbol: u64 = if length == 258 {
-        285
+// The distance symbol and its extra bit count, for a distance minus one.
+fn distance_symbol(near: u64) -> (u64, u64) {
+    if near < 4 {
+        (near, 0u64)
     } else {
-        257
+        let zeros: u64 = int.widen(int.leading_zeros(near))
+        let top = 63 - zeros
+        (2 * top + ((near >> (top - 1)) & 1), top - 1)
     }
-    let (base, extra) = length_base(symbol)
-    let mut start = base
-    let mut width = extra
-    while length >= start + (1u64 << width) {
-        symbol += 1
-        let (next, bits) = length_base(symbol)
-        start = next
-        width = bits
-    }
-    fixed_code(mut e, symbol)
-    write_bits(mut e, length - start, width)
-    let mut low = distance - 1
-    let mut more: u64 = 0
-    while low >= 4 {
-        low >>= 1
-        more += 1
-    }
-    let code = low + more * 2
-    write_bits(mut e, reversed8(code << 3), 5)
-    write_bits(mut e, (distance - 1) & ((1u64 << more) - 1), more)
 }
 
-fn hash_key(source: Bytes, at: u64) -> u64 {
-    let a: u64 = int.widen(source[at])
-    let b: u64 = int.widen(source[at + 1])
-    let c: u64 = int.widen(source[at + 2])
-    (((a << 16) + (b << 8) + c) * 0x1e35a7bd) >> 17 & (BLOCK_BYTES - 1)
-}
-
-fn insert_hash(mut e: Encoder, at: u64) -> u64 {
-    let key = hash_key(e.block, at)
-    let previous: u64 = int.widen(e.heads[key])
-    e.links[at] = int.narrow(previous)
-    e.heads[key] = int.narrow(at + 1)
-    previous
-}
-
-fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64) -> (u64, u64) {
-    let available = end - at
-    let limit = if available < 258 {
-        available
+fn smaller(a: u64, b: u64) -> u64 {
+    if a < b {
+        a
     } else {
-        258
+        b
     }
+}
+
+// The length of the common prefix of data at a and at b, a before b, at most limit.
+fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 {
+    let mut n: u64 = 0
+    while n + 8 <= limit {
+        let x: u64 = list.word_le(data, a + n)
+        let y: u64 = list.word_le(data, b + n)
+        let differing = x ^ y
+        if differing != 0 {
+            let zeros: u64 = int.widen(int.trailing_zeros(differing))
+            return n + zeros / 8
+        }
+        n += 8
+    }
+    while n < limit && data[a + n] == data[b + n] {
+        n += 1
+    }
+    n
+}
+
+// The longest match of three bytes or more along the chain from first, as
+// (length, distance). A length of two means none.
+fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64, nice: u64) -> (u64, u64) {
+    let limit = smaller(end - at, 258)
     let mut candidate = first
     let mut hops = depth
     let mut best: u64 = 2
@@ -825,14 +905,11 @@ fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64) -> (u64, u64) 
     while candidate != 0 && hops > 0 {
         let back = candidate - 1
         if e.block[at + best] == e.block[back + best] {
-            let mut n: u64 = 0
-            while n < limit && e.block[at + n] == e.block[back + n] {
-                n += 1
-            }
+            let n = shared(e.block, back, at, limit)
             if n > best {
                 best = n
                 distance = at - back
-                if best == limit {
+                if best >= nice || best == limit {
                     break
                 }
             }
@@ -843,43 +920,347 @@ fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64) -> (u64, u64) 
     (best, distance)
 }
 
-fn fixed_block(mut e: Encoder, last: bool, depth: u64) {
-    write_bits(mut e, if last {
-        3
+// Enters position at into the chain of its first three bytes and returns the
+// chain's earlier head plus one, or zero.
+fn enter(mut e: Encoder, at: u64, tag: u32) -> u64 {
+    let quad: u32 = list.word_le(e.block, at)
+    let wide: u64 = int.widen(quad)
+    let key = (((wide & 0xffffff) * 2654435761) >> 17) & (BLOCK_BYTES - 1)
+    let head = e.heads[key]
+    let previous: u64 = if (head & 0xffff0000) == tag {
+        int.widen(head & 0xffff)
     } else {
-        2
-    }, 3)
+        0
+    }
+    e.links[at] = int.narrow(previous)
+    let here: u32 = int.narrow(at + 1)
+    e.heads[key] = tag | here
+    previous
+}
+
+// Turns the block into tokens and counts their symbols and extra bits.
+fn scan(mut e: Encoder) {
+    let depth = SEARCH[e.level]
+    let nice = NICE[e.level]
+    let entered = ENTERED[e.level]
+    list.clear(mut e.tokens)
+    list.fill_slice(mut e.counts, 0, SYMBOLS, 0)
+    e.extra_bits = 0
+    e.stamp += 1
+    if e.stamp == 65536 {
+        list.fill_slice(mut e.heads, 0, BLOCK_BYTES, 0)
+        e.stamp = 1
+    }
+    let tag = e.stamp << 16
     let end = list.len(e.block)
     let mut at: u64 = 0
-    while end - at >= 3 {
-        let first = insert_hash(mut e, at)
-        let (length, distance) = longest(e, at, first, end, depth)
-        if length >= 3 {
-            write_match(mut e, length, distance)
-            let mut next = at + 1
-            while next < at + length && end - next >= 3 {
-                let _ = insert_hash(mut e, next)
-                next += 1
+    while at + 4 <= end {
+        let first = enter(mut e, at, tag)
+        let (length, distance) = longest(e, at, first, end, depth, nice)
+        // A far three-byte match costs more bits than its literals (zlib
+        // deflate.c TOO_FAR).
+        if length >= 4 || (length == 3 && distance <= 4096) {
+            let short = length - 3
+            let (length_code, length_extra) = length_symbol(short)
+            let (distance_code, distance_extra) = distance_symbol(distance - 1)
+            e.counts[257 + length_code] += 1
+            e.counts[DISTANCES + distance_code] += 1
+            e.extra_bits += length_extra + distance_extra
+            let token: u32 = int.narrow((distance << 8) | short)
+            let _ = list.push(mut e.tokens, token)
+            if length <= entered {
+                let mut inner = at + 1
+                while inner < at + length && inner + 4 <= end {
+                    let _ = enter(mut e, inner, tag)
+                    inner += 1
+                }
             }
             at += length
         } else {
-            let symbol: u64 = int.widen(e.block[at])
-            fixed_code(mut e, symbol)
+            let byte: u32 = int.widen(e.block[at])
+            e.counts[byte] += 1
+            let _ = list.push(mut e.tokens, byte)
             at += 1
         }
     }
     while at < end {
-        let symbol: u64 = int.widen(e.block[at])
-        fixed_code(mut e, symbol)
+        let byte: u32 = int.widen(e.block[at])
+        e.counts[byte] += 1
+        let _ = list.push(mut e.tokens, byte)
         at += 1
     }
-    fixed_code(mut e, 256)
-    if end >= 3 {
-        for i in 0u64 .. (end - 2) {
-            let key = hash_key(e.block, i)
-            e.heads[key] = 0
+    e.counts[256] += 1
+}
+
+fn sort_ascending(mut xs: List[u64]) {
+    let n = list.len(xs)
+    let mut gap: u64 = 1
+    while gap < n / 3 {
+        gap = gap * 3 + 1
+    }
+    while gap > 0 {
+        let mut i = gap
+        while i < n {
+            let x = xs[i]
+            let mut j = i
+            while j >= gap && xs[j - gap] > x {
+                let moved = xs[j - gap]
+                xs[j] = moved
+                j -= gap
+            }
+            xs[j] = x
+            i += 1
+        }
+        gap = gap / 3
+    }
+}
+
+// Replaces two or more ascending weights with their depths in a Huffman tree.
+fn depths(mut a: List[u64]) {
+    let n = list.len(a)
+    a[0] = a[0] + a[1]
+    let mut root: u64 = 0
+    let mut leaf: u64 = 2
+    let mut next: u64 = 1
+    while next + 1 < n {
+        if leaf >= n || a[root] < a[leaf] {
+            a[next] = a[root]
+            a[root] = next
+            root += 1
+        } else {
+            a[next] = a[leaf]
+            leaf += 1
+        }
+        if leaf >= n || (root < next && a[root] < a[leaf]) {
+            a[next] = a[next] + a[root]
+            a[root] = next
+            root += 1
+        } else {
+            a[next] = a[next] + a[leaf]
+            leaf += 1
+        }
+        next += 1
+    }
+    a[n - 2] = 0
+    let mut below = n - 2
+    while below > 0 {
+        below -= 1
+        let parent = a[below]
+        a[below] = a[parent] + 1
+    }
+    let mut available: u64 = 1
+    let mut used: u64 = 0
+    let mut depth: u64 = 0
+    // Both cursors are one above the index they stand for.
+    let mut inner = n - 1
+    let mut slot = n
+    while available > 0 {
+        while inner > 0 && a[inner - 1] == depth {
+            used += 1
+            inner -= 1
+        }
+        while available > used {
+            slot -= 1
+            a[slot] = depth
+            available -= 1
+        }
+        available = 2 * used
+        depth += 1
+        used = 0
+    }
+}
+
+// Sets the code lengths of the n symbols from lo from their counts, none
+// above limit bits. Fewer than two used symbols get two one-bit codes, as
+// zlib writes, so every reader accepts the table.
+fn build_lengths(mut e: Encoder, lo: u64, n: u64, limit: u64) {
+    list.clear(mut e.sorted)
+    for i in 0u64 .. n {
+        e.lengths[lo + i] = 0
+        let count: u64 = int.widen(e.counts[lo + i])
+        if count != 0 {
+            let _ = list.push(mut e.sorted, (count << 16) | i)
         }
     }
+    let used = list.len(e.sorted)
+    if used < 2 {
+        let only: u64 = if used == 1 {
+            e.sorted[0] & 0xffff
+        } else {
+            0
+        }
+        let other: u64 = if only == 0 {
+            1
+        } else {
+            0
+        }
+        e.lengths[lo + only] = 1
+        e.lengths[lo + other] = 1
+        return
+    }
+    sort_ascending(mut e.sorted)
+    list.clear(mut e.work)
+    for i in 0u64 .. used {
+        let weight = e.sorted[i] >> 16
+        let _ = list.push(mut e.work, weight)
+    }
+    depths(mut e.work)
+    list.fill_slice(mut e.tally, 0, 16, 0)
+    for i in 0u64 .. used {
+        let depth = smaller(e.work[i], limit)
+        e.tally[depth] += 1
+    }
+    let mut total: u64 = 0
+    let mut width: u64 = 1
+    while width <= limit {
+        total += e.tally[width] << (limit - width)
+        width += 1
+    }
+    while total != (1u64 << limit) {
+        e.tally[limit] -= 1
+        let mut shorter = limit - 1
+        while shorter > 0 {
+            if e.tally[shorter] != 0 {
+                e.tally[shorter] -= 1
+                e.tally[shorter + 1] += 2
+                break
+            }
+            shorter -= 1
+        }
+        total -= 1
+    }
+    let mut rank = used
+    width = 1
+    while width <= limit {
+        for _ in 0u64 .. e.tally[width] {
+            rank -= 1
+            let symbol = e.sorted[rank] & 0xffff
+            let bits: u8 = int.narrow(width)
+            e.lengths[lo + symbol] = bits
+        }
+        width += 1
+    }
+}
+
+// Sets the canonical codes of the n symbols from lo from their lengths.
+fn assign_codes(mut e: Encoder, lo: u64, n: u64) {
+    list.fill_slice(mut e.tally, 0, 16, 0)
+    for i in 0u64 .. n {
+        let width: u64 = int.widen(e.lengths[lo + i])
+        if width != 0 {
+            e.tally[width] += 1
+        }
+    }
+    list.clear(mut e.work)
+    let _ = list.push(mut e.work, 0u64)
+    let mut code: u64 = 0
+    let mut bits: u64 = 1
+    while bits < 16 {
+        code = (code + e.tally[bits - 1]) << 1
+        let _ = list.push(mut e.work, code)
+        bits += 1
+    }
+    for i in 0u64 .. n {
+        let width: u64 = int.widen(e.lengths[lo + i])
+        if width == 0 {
+            e.codes[lo + i] = 0
+        } else {
+            let value = e.work[width]
+            e.work[width] = value + 1
+            let flipped = ((reversed8(value & 255) << 8) | reversed8(value >> 8)) >> (16 - width)
+            e.codes[lo + i] = int.narrow((width << 16) | flipped)
+        }
+    }
+}
+
+fn header_length(e: Encoder, literals: u64, at: u64) -> u8 {
+    if at < literals {
+        e.lengths[at]
+    } else {
+        e.lengths[DISTANCES + at - literals]
+    }
+}
+
+fn push_run(mut e: Encoder, symbol: u64, extra: u64) {
+    e.counts[HEADER_CODES + symbol] += 1
+    let packed: u16 = int.narrow((extra << 8) | symbol)
+    let _ = list.push(mut e.runs, packed)
+}
+
+// Run-length codes the literal and distance code lengths of a dynamic header
+// (RFC 1951 section 3.2.7) and counts the header symbols.
+fn header_runs(mut e: Encoder, literals: u64, distances: u64) {
+    list.clear(mut e.runs)
+    let total = literals + distances
+    let mut at: u64 = 0
+    while at < total {
+        let width = header_length(e, literals, at)
+        let mut same: u64 = 1
+        while at + same < total && header_length(e, literals, at + same) == width {
+            same += 1
+        }
+        at += same
+        let plain: u64 = int.widen(width)
+        if width == 0 {
+            while same >= 11 {
+                let n = smaller(same, 138)
+                push_run(mut e, 18, n - 11)
+                same -= n
+            }
+            if same >= 3 {
+                push_run(mut e, 17, same - 3)
+                same = 0
+            }
+        } else {
+            push_run(mut e, plain, 0)
+            same -= 1
+            while same >= 3 {
+                let n = smaller(same, 6)
+                push_run(mut e, 16, n - 3)
+                same -= n
+            }
+        }
+        while same > 0 {
+            push_run(mut e, plain, 0)
+            same -= 1
+        }
+    }
+}
+
+fn run_extra(symbol: u64) -> u64 {
+    if symbol == 16 {
+        2
+    } else if symbol == 17 {
+        3
+    } else if symbol == 18 {
+        7
+    } else {
+        0
+    }
+}
+
+fn write_tokens(mut e: Encoder) {
+    let n = list.len(e.tokens)
+    for i in 0u64 .. n {
+        let token: u64 = int.widen(e.tokens[i])
+        if token < 256 {
+            write_code(mut e, token)
+        } else {
+            let short = token & 255
+            let near = (token >> 8) - 1
+            let (length_code, length_extra) = length_symbol(short)
+            let code: u64 = int.widen(e.codes[257 + length_code])
+            let width = code >> 16
+            write_bits(mut e, (code & 0xffff) | ((short & ((1u64 << length_extra) - 1)) << width),
+                width + length_extra)
+            let (distance_code, distance_extra) = distance_symbol(near)
+            let far: u64 = int.widen(e.codes[DISTANCES + distance_code])
+            let far_width = far >> 16
+            write_bits(mut e, (far & 0xffff) | ((near & ((1u64 << distance_extra) - 1)) <<
+                far_width), far_width + distance_extra)
+        }
+    }
+    write_code(mut e, 256)
 }
 
 fn stored_block(mut e: Encoder, last: bool) {
@@ -895,6 +1276,73 @@ fn stored_block(mut e: Encoder, last: bool) {
     let _ = list.append(mut e.pending, e.block)
 }
 
+// Writes the scanned block in the smallest of the three block types.
+fn coded_block(mut e: Encoder, last: bool) {
+    build_lengths(mut e, 0, 286, 15)
+    build_lengths(mut e, DISTANCES, 30, 15)
+    let mut literals: u64 = 286
+    while literals > 257 && e.lengths[literals - 1] == 0 {
+        literals -= 1
+    }
+    let mut distances: u64 = 30
+    while distances > 1 && e.lengths[DISTANCES + distances - 1] == 0 {
+        distances -= 1
+    }
+    header_runs(mut e, literals, distances)
+    build_lengths(mut e, HEADER_CODES, 19, 7)
+    let mut header_codes: u64 = 19
+    while header_codes > 4 && e.lengths[HEADER_CODES + ORDER[header_codes - 1]] == 0 {
+        header_codes -= 1
+    }
+    let mut dynamic = 17 + 3 * header_codes + e.extra_bits
+    let mut fixed = 3 + e.extra_bits
+    for symbol in 0u64 .. 19 {
+        let count: u64 = int.widen(e.counts[HEADER_CODES + symbol])
+        let width: u64 = int.widen(e.lengths[HEADER_CODES + symbol])
+        dynamic += count * (width + run_extra(symbol))
+    }
+    for symbol in 0u64 .. DISTANCES + 30 {
+        let count: u64 = int.widen(e.counts[symbol])
+        let width: u64 = int.widen(e.lengths[symbol])
+        let plain: u64 = int.widen(e.fixed[symbol] >> 16)
+        dynamic += count * width
+        fixed += count * plain
+    }
+    let stored = 3 + (13 - (e.bits & 7)) % 8 + 32 + list.len(e.block) * 8
+    let last_bit: u64 = if last {
+        1
+    } else {
+        0
+    }
+    if stored <= fixed && stored <= dynamic {
+        stored_block(mut e, last)
+    } else if fixed <= dynamic {
+        list.copy_from_slice(mut e.codes, 0, e.fixed)
+        write_bits(mut e, last_bit | 2, 3)
+        write_tokens(mut e)
+    } else {
+        assign_codes(mut e, 0, 286)
+        assign_codes(mut e, DISTANCES, 30)
+        assign_codes(mut e, HEADER_CODES, 19)
+        write_bits(mut e, last_bit | 4, 3)
+        write_bits(mut e, literals - 257, 5)
+        write_bits(mut e, distances - 1, 5)
+        write_bits(mut e, header_codes - 4, 4)
+        for i in 0u64 .. header_codes {
+            let width: u64 = int.widen(e.lengths[HEADER_CODES + ORDER[i]])
+            write_bits(mut e, width, 3)
+        }
+        let n = list.len(e.runs)
+        for i in 0u64 .. n {
+            let packed: u64 = int.widen(e.runs[i])
+            let symbol = packed & 255
+            write_code(mut e, HEADER_CODES + symbol)
+            write_bits(mut e, packed >> 8, run_extra(symbol))
+        }
+        write_tokens(mut e)
+    }
+}
+
 fn encode_block(mut e: Encoder, last: bool) {
     let n = list.len(e.block)
     match e.format {
@@ -905,20 +1353,11 @@ fn encode_block(mut e: Encoder, last: bool) {
         },
     }
     e.size = int.wrapping_add(e.size, int.truncate(n))
-    let depth = SEARCH[e.level]
-    if depth == 0 {
+    if e.level == 0 {
         stored_block(mut e, last)
     } else {
-        let word = e.word
-        let bits = e.bits
-        fixed_block(mut e, last, depth)
-        let stored_bits = ((bits + 10) / 8 + 4 + n) * 8
-        if list.len(e.pending) * 8 + e.bits > stored_bits {
-            list.clear(mut e.pending)
-            e.word = word
-            e.bits = bits
-            stored_block(mut e, last)
-        }
+        scan(mut e)
+        coded_block(mut e, last)
     }
     list.clear(mut e.block)
 }
