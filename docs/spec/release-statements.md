@@ -159,7 +159,7 @@ authorization. Re-sign retained payloads under a surviving grant before planned 
 An offline reader applies its last known authorization until it obtains an authenticated update.
 A publisher retaining grants across updates preserves the validity of historical records.
 
-The shared decoder, signer and verifier are in `hirsel-distribution::statements`. The site
+The shared decoder, signer and verifier are in `hirsel-distribution::statements`. The catalog
 producer invokes `hirsel-release inspect-record ROOT_PUB KEYS TAG RECORD` to obtain the
 verified record and its original payload digest. Use `verify-record` with an expected digest
 for a pinned lookup. Use `inspect-pointer` with the caller's pointer checkpoint to discover the
@@ -257,36 +257,40 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
 2. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.
-3. In a clean, current `hirsel-site` checkout, stage the signed output with
-   `python3 tools/release_channels.py --tool "$hirsel_release_binary" stage "$tag" "$tag.json"`.
-   Commit the staged envelope and push it to site main. Wait for the deploy to pass its
-   HTTPS verification. The stage publishes the exact tag and digest URLs before the
-   floating channels can reference them.
+3. On the signing host, make Python `botocore` available and provision the catalog's R2
+   object credentials through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Set
+   `CLOUDFLARE_ACCOUNT_ID` and `HIRSEL_RELEASE_TOOL` to the account and verifier path.
+   Stage the signed output with `tools/toolchain-dist/catalog stage "$tag" "$tag.json"`.
+   The stage writes the exact tag and digest objects before any pointer can reference them.
 4. Dispatch `release-validate.yml` with the tag and wait for both hosts. This installs the
    release under the production root through the published `install.sh` and launcher. Do not
    promote a tag whose run failed.
-5. From current site main, run
-   `python3 tools/release_channels.py --tool "$hirsel_release_binary" promote "$tag" --sign-release "$hirsel_repo/tools/toolchain-dist/sign-release" --key "$HOME/.config/hirsel/hirsel-release-signer.der"`.
-   The pointer mode of `sign-release` uses the same verifier to sign the new snapshot. The producer checks the
-   published host inventory and both exact URLs before writing the snapshot. Commit it,
-   push it to site main and wait for the deploy to verify the response bytes and headers.
-   After a conflicting promotion, start again from current site main. Apply fixes forward
-   after publication so a deployment cannot restore a retired sequence.
-6. Renew the snapshot before its signed expiry with the same command and
-   `promote --renew` in place of `promote "$tag"`. Renewals retain the selected releases and increase the
-   sequence. The site producer documents the current expiry interval.
+5. Run `tools/toolchain-dist/catalog promote "$tag" --key "$release_signing_key"`.
+   The producer checks the published hosts and both exact URLs, then signs the commit
+   pointer and the affected series and channel pointers. It conditionally writes each
+   object against the version read from the catalog origin. On a conflict, run `promote`
+   again against the new state. Neither stage nor promote deploys the site.
+6. Before expiry, run `tools/toolchain-dist/catalog renew tagged --key "$release_signing_key"`.
+   Renewal keeps the selected records and increases the affected sequences. The default
+   lifetime is 30 days; `--lifetime` and `--after` take seconds.
 
-The site publishes the root-signed authorization at `/releases/v2/keys.json`. Use the
-independently pinned root when verifying it. The `channels.json` object has `stable`,
-`latest` and `pre` entries. Each entry is either a signed pointer envelope or JSON
-`null` if no eligible release has been promoted. Eligibility and the record binding come
-from the signed pointer. Series use `/releases/v2/series/<major.minor>.json`.
+`tools/toolchain-dist/catalog publish-keys` publishes the verified root-signed authorization
+at `/releases/v2/keys.json`; publish it before using its new grants, allowing the previous
+object's cache lifetime to elapse. Readers verify it with the independently pinned root.
+The `channels.json` object has `stable`, `latest` and `pre` entries. Each is a signed pointer
+or JSON `null` if no eligible release has been promoted. Series use
+`/releases/v2/series/<major.minor>.json`. The shared store serves keys, pointers and tags
+with a 60-second TTL, and digest-addressed records as immutable. The site still serves
+`/install.sh` and the v1 channel snapshot independently.
 
 ## Publish rolling releases
 
-Rolling records, the `canary` and `nightly` pointers and every commit pointer are single
-objects in the catalog store, served under `https://hirsel.ai/releases/v2/`. Publishing one
-replaces one object and deploys nothing.
+Records, the `canary` and `nightly` pointers and every commit pointer are single objects in
+the catalog store, served under `https://hirsel.ai/releases/v2/`. Publishing one replaces one
+object and deploys nothing. The signing host uses `tools/toolchain-dist/catalog`: `upload TAG
+DIRECTORY` uploads and verifies the rolling asset inventory before signing; `publish TAG
+ENVELOPE --key KEY` publishes the signed record and its pointers. Use `renew canary` or
+`renew nightly` with `--key KEY`, and `withdraw TAG` for unselected builds beyond retention.
 
 | Path under `/releases/v2/` | Object |
 | --- | --- |
