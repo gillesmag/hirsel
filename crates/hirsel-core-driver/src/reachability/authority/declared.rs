@@ -10,6 +10,8 @@ pub(super) type Exports = BTreeMap<DefPath, BTreeSet<DefPath>>;
 pub(crate) struct Declaration {
     node: Node,
     dependencies: Dependencies,
+    /// The body could not be read: a later read may succeed under the same record.
+    unread: bool,
 }
 
 struct Source<'a> {
@@ -55,8 +57,14 @@ impl Source<'_> {
             let body = self.product.demand_body(path).map_err(|_| {
                 match self.product.body_source_stop(path) {
                     Ok(Some(reason)) => reason,
-                    Ok(None) => self.product.missing_body_reason(path).to_owned(),
-                    Err(error) => error.to_string(),
+                    Ok(None) => {
+                        declaration.unread = true;
+                        self.product.missing_body_reason(path).to_owned()
+                    }
+                    Err(error) => {
+                        declaration.unread = true;
+                        error.to_string()
+                    }
                 }
             })?;
             if let Some(refusal) = body.check.refusals.first() {
@@ -83,7 +91,11 @@ impl Source<'_> {
                 for op in dependencies.runtime.drain(..) {
                     node.runtime(op);
                 }
-                Ok(Arc::new(Declaration { node, dependencies }))
+                Ok(Arc::new(Declaration {
+                    node,
+                    dependencies,
+                    unread: false,
+                }))
             })
         })();
         dependencies.unwrap_or_else(|error| {
@@ -174,49 +186,49 @@ pub(crate) struct Summary {
     key: ContentHash,
     facts: Facts,
     exports: BTreeMap<PackageId, Exports>,
+    /// Each bound package's dependency closure: its facts read only bodies
+    /// of these packages.
+    closures: BTreeMap<PackageId, BTreeSet<PackageId>>,
     bodies: BTreeMap<DefPath, (ContentHash, Arc<Declaration>)>,
 }
 
 impl Summary {
-    fn new(
-        key: ContentHash,
-        facts: Facts,
-        exports: BTreeMap<PackageId, Exports>,
-        source: Source<'_>,
-    ) -> Option<Self> {
-        let mut bodies = BTreeMap::new();
+    /// Record every declaration `source` read under its body's current
+    /// record. False when a read body has no record to key it by or could
+    /// not be read.
+    fn absorb(&mut self, source: Source<'_>) -> bool {
         for (path, declaration) in source.declarations {
             if let Some(body) = source.product.definitions.get(&path) {
-                if body.record == ContentHash::default() {
-                    return None;
+                if body.record == ContentHash::default() || declaration.unread {
+                    return false;
                 }
-                bodies.insert(path, (body.record, declaration));
+                self.bodies.insert(path, (body.record, declaration));
             }
         }
-        Some(Self {
-            key,
-            facts,
-            exports,
-            bodies,
-        })
+        true
     }
 
-    fn refresh(&mut self, source: &mut Source<'_>) -> bool {
-        self.bodies.iter_mut().all(|(path, (record, declaration))| {
-            let Some(body) = source.product.definitions.get(path) else {
-                return false;
-            };
+    /// The packages whose bodies changed declaration since the summary,
+    /// with unchanged bodies moved to their current records. None when a
+    /// remembered body is gone or has no record.
+    fn refresh(&mut self, source: &mut Source<'_>) -> Option<BTreeSet<PackageId>> {
+        let mut changed = BTreeSet::new();
+        for (path, (record, declaration)) in &mut self.bodies {
+            let body = source.product.definitions.get(path)?;
             if *record == body.record {
-                return true;
+                continue;
+            }
+            if body.record == ContentHash::default() {
+                return None;
             }
             let current = source.body(path);
-            if current != *declaration || body.record == ContentHash::default() {
-                return false;
+            if current != *declaration {
+                changed.insert(path.0.package.clone());
             }
             *record = body.record;
             *declaration = current;
-            true
-        })
+        }
+        Some(changed)
     }
 }
 
@@ -308,19 +320,55 @@ pub(super) fn collect(
     }
     let cache = cache.filter(|_| cards.is_none() && product.accepted());
     let Some((prior, key)) = cache else {
-        return Ok(collect_packages(&mut source, inputs, cards, &exports));
+        return Ok(collect_packages(&mut source, inputs, cards, &exports, None).0);
     };
-    if let Some(summary) = prior
-        && summary.key == key
-        && summary.exports == exports
-        && summary.refresh(&mut source)
-    {
-        return Ok(summary.facts.clone());
+    // A body's declaration reaches only the facts of packages whose closure
+    // holds it: solve those again over the remembered declarations.
+    let reuse = match prior {
+        None => Err("authority/summary absent"),
+        Some(summary) if summary.key != key => Err("authority/summary shape differs"),
+        Some(summary) if summary.exports != exports => Err("authority/summary exports differ"),
+        Some(summary) => summary
+            .refresh(&mut source)
+            .map(|changed| (summary, changed))
+            .ok_or("authority/summary body gone"),
+    };
+    if let Err(miss) = &reuse {
+        crate::meter::trace::mark(*miss);
     }
-    let facts = collect_packages(&mut source, inputs, cards, &exports);
-    *prior = if facts.values().all(Result::is_ok) {
-        Summary::new(key, facts.clone(), exports, source)
+    if let Ok((summary, changed)) = reuse {
+        if changed.is_empty() {
+            crate::meter::trace::mark("authority/summary unchanged");
+            return Ok(summary.facts.clone());
+        }
+        let stale = summary
+            .closures
+            .iter()
+            .filter(|(_, closure)| !closure.is_disjoint(&changed))
+            .map(|(package, _)| package.clone())
+            .collect();
+        let (facts, _) = collect_packages(&mut source, inputs, None, &exports, Some(&stale));
+        crate::meter::trace::mark("authority/summary packages solved");
+        summary.facts.extend(facts);
+        let facts = summary.facts.clone();
+        if !summary.absorb(source) {
+            *prior = None;
+        }
+        return Ok(facts);
+    }
+    let (facts, closures) = collect_packages(&mut source, inputs, cards, &exports, None);
+    crate::meter::trace::mark("authority/summary rebuilt");
+    let mut summary = Summary {
+        key,
+        facts: facts.clone(),
+        exports,
+        closures,
+        bodies: BTreeMap::new(),
+    };
+    *prior = if summary.absorb(source) {
+        Some(summary)
     } else {
+        crate::meter::trace::mark("authority/summary not kept: unrecorded body");
         None
     };
     Ok(facts)
@@ -331,10 +379,12 @@ fn collect_packages(
     inputs: &CorpusManifest,
     mut cards: Option<&mut Cards>,
     exports: &BTreeMap<PackageId, Exports>,
-) -> Facts {
+    only: Option<&BTreeSet<PackageId>>,
+) -> (Facts, BTreeMap<PackageId, BTreeSet<PackageId>>) {
     let mut result = Facts::new();
+    let mut closures = BTreeMap::new();
     for bound in &inputs.packages {
-        if bound.namespace.is_none() {
+        if bound.namespace.is_none() || only.is_some_and(|only| !only.contains(&bound.package)) {
             continue;
         }
         let mut closure = BTreeSet::from([crate::package("core"), crate::package("std")]);
@@ -363,6 +413,7 @@ fn collect_packages(
                 .set_reach(&graph, exports, &facts);
         }
         result.insert(bound.package.clone(), facts);
+        closures.insert(bound.package.clone(), closure);
     }
-    result
+    (result, closures)
 }

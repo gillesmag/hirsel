@@ -334,7 +334,7 @@ impl Driver {
         let _check = meter::trace::span("check");
         // Resolutions contain session-wide symbol IDs. Bind their cache to the
         // final interner, independently of the file-local parse identities.
-        let symbol_assignment = resident_parse
+        let symbol_assignment = (resident_parse || dev.is_some())
             .then(|| {
                 native::key(
                     "hirsel.resident-symbols.v2",

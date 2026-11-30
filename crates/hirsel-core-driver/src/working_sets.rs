@@ -597,7 +597,7 @@ pub(crate) fn parse_file(
 pub(crate) static RESOLVED: Memo<
     (ContentHash, ContentHash, ContentHash, ModuleId, SourceId),
     Vec<Arc<Resolution>>,
-> = Memo::new();
+> = Memo::for_dev();
 
 /// Drop, from every memo, the ownerships `drop` names.
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {
