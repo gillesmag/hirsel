@@ -1139,13 +1139,13 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
     }
     for id in 0..case.units {
         let u = unit_raw(id).unwrap();
-        n(addr(&u.state), format!("unit {id} state"));
+        n(addr(u.state()), format!("unit {id} state"));
         n(addr(&u.extensions().pending), format!("unit {id} xpending"));
         n(
             addr(&u.extensions().arrivals),
             format!("unit {id} arrivals"),
         );
-        n(addr(&u.inside), format!("unit {id} inside"));
+        n(addr(&u.wake().inside), format!("unit {id} inside"));
     }
     for (i, f) in FLAG.iter().enumerate() {
         n(addr(f), format!("flag {i}"));

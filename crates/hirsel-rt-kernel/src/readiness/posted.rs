@@ -1,14 +1,16 @@
-//! A provider token or an outstanding host job opens the queue.
+//! A provider token, an outstanding host job or a Unit's own resources open
+//! the port's one optional extension.
 use super::SchedulerWake;
 use std::sync::{Arc, Mutex, MutexGuard, atomic::Ordering};
 
-/// One lock per Place of ports, selected by port address. A port's queue
-/// pointer and the queue behind it are touched only under its Place lock, so
-/// a publisher holding a late pin never reads a queue its owner released.
+/// One lock per Place of ports, selected by port address. A port's extension
+/// pointer and the provider queue behind it are touched only under its Place
+/// lock, so a publisher holding a late pin never reads a queue its owner
+/// released. A kept extension is also read without it.
 static PLACES: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
 
 pub(super) struct Queue<'a> {
-    slot: &'a std::sync::atomic::AtomicPtr<ProviderQueue>,
+    slot: &'a std::sync::atomic::AtomicPtr<Extension>,
     place: std::mem::ManuallyDrop<MutexGuard<'static, ()>>,
 }
 
@@ -20,19 +22,23 @@ impl Drop for Queue<'_> {
     }
 }
 
-/// The slot's low bits, which name the allocation kind and never change.
-pub(super) const KIND: usize = align_of::<ProviderQueue>() - 1;
+/// The slot's low bits that name the allocation kind and never change.
+pub(super) const KIND: usize = 0b11;
+/// Set once the extension serves its Unit: it then stays until the last pin.
+const KEPT: usize = 0b100;
+const TAGS: usize = KIND | KEPT;
+const _: () = assert!(align_of::<Extension>() > TAGS);
 
 impl Queue<'_> {
     #[inline(never)]
-    fn get(&mut self) -> Option<&mut ProviderQueue> {
+    fn get(&mut self) -> Option<&mut Extension> {
         let queue = self.slot.load(Ordering::Relaxed);
         // SAFETY: the Place lock excludes every other reader and the release.
-        unsafe { queue.map_addr(|queue| queue & !KIND).as_mut() }
+        unsafe { queue.map_addr(|queue| queue & !TAGS).as_mut() }
     }
 
     #[inline(never)]
-    fn open(&mut self) -> &mut ProviderQueue {
+    fn open(&mut self) -> &mut Extension {
         if self.get().is_none() {
             self.put(Box::into_raw(Box::default()));
         }
@@ -40,21 +46,22 @@ impl Queue<'_> {
         unsafe { self.get().unwrap_unchecked() }
     }
 
-    fn put(&mut self, queue: *mut ProviderQueue) -> *mut ProviderQueue {
-        let kind = self.slot.load(Ordering::Relaxed).addr() & KIND;
+    fn put(&mut self, queue: *mut Extension) -> *mut Extension {
+        let tags = self.slot.load(Ordering::Relaxed).addr() & TAGS;
         let previous = self
             .slot
-            .swap(queue.map_addr(|queue| queue | kind), Ordering::Relaxed);
-        previous.map_addr(|queue| queue & !KIND)
+            .swap(queue.map_addr(|queue| queue | tags), Ordering::Relaxed);
+        previous.map_addr(|queue| queue & !TAGS)
     }
 
-    pub(super) fn install(&mut self, queue: Box<ProviderQueue>) {
+    pub(super) fn install(&mut self, queue: Box<Extension>) {
         self.release();
         self.put(Box::into_raw(queue));
     }
 
     #[inline(never)]
     fn release(&mut self) {
+        debug_assert_eq!(self.slot.load(Ordering::Relaxed).addr() & KEPT, 0);
         let queue = self.put(std::ptr::null_mut());
         if !queue.is_null() {
             // SAFETY: an opener installed this box; the lock makes this the
@@ -64,8 +71,19 @@ impl Queue<'_> {
     }
 }
 
-#[derive(Default)]
-pub(super) struct ProviderQueue {
+#[repr(C)]
+pub(crate) struct Extension {
+    /// Host work this waiter depends on whose ready is still to come (a
+    /// queued or running sync). It drops only after that ready is pushed, so
+    /// a waiter that reads zero and then no pending ready is quiescent. The
+    /// drop to zero notifies the waiter, which may have taken the ready and
+    /// parked while the count was still one. Through the pool's seam, so the
+    /// pool checker schedules that drop against the waiter's park.
+    outside: crate::unit::atomics::AtomicU32,
+    /// Deadline, socket and worker-local state, installed once its Unit
+    /// keeps this. The Unit's port release frees it, so a port without a
+    /// Unit never links that destructor.
+    unit: std::sync::atomic::AtomicPtr<crate::units::UnitExtensions>,
     values: Vec<u64>,
     thread: Option<ThreadWake>,
 }
@@ -75,15 +93,50 @@ struct ThreadWake {
     poller: Option<Arc<hirsel_core_net::Poller>>,
 }
 
-impl ProviderQueue {
-    pub(super) fn for_thread() -> Box<Self> {
-        Box::new(Self {
+impl Default for Extension {
+    fn default() -> Self {
+        Self {
             values: Vec::new(),
-            thread: Some(ThreadWake {
-                worker: std::thread::current(),
-                poller: None,
-            }),
-        })
+            thread: None,
+            outside: crate::unit::atomics::AtomicU32::new(0),
+            unit: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+}
+
+impl Extension {
+    pub(super) fn for_thread() -> Box<Self> {
+        let mut extension = Box::<Self>::default();
+        extension.thread = Some(ThreadWake {
+            worker: std::thread::current(),
+            poller: None,
+        });
+        extension
+    }
+
+    pub(crate) fn unit(&self) -> Option<&crate::units::UnitExtensions> {
+        // SAFETY: an installed Unit extension lives as long as this one.
+        unsafe { self.unit.load(Ordering::Acquire).as_ref() }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn install_unit(&self) -> &crate::units::UnitExtensions {
+        let fresh = Box::into_raw(Box::default());
+        let installed = self.unit.compare_exchange(
+            std::ptr::null_mut(),
+            fresh,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        // SAFETY: the winner's box lives as long as this extension.
+        unsafe {
+            if let Err(installed) = installed {
+                drop(Box::from_raw(fresh));
+                return &*installed;
+            }
+            &*fresh
+        }
     }
 }
 
@@ -126,17 +179,74 @@ impl SchedulerWake {
         }
     }
 
-    /// The last pin owns whatever queue an opener left installed.
+    /// The last pin owns whatever extension an opener left installed.
     pub(super) fn drop_queue(&mut self) {
-        let queue = self.queue.get_mut().map_addr(|queue| queue & !KIND);
+        let queue = self.queue.get_mut().map_addr(|queue| queue & !TAGS);
         if !queue.is_null() {
             // SAFETY: no other pin can reach the pointer any more.
             drop(unsafe { Box::from_raw(queue) });
         }
     }
 
-    pub fn reserve(&self, outside: u32) {
-        self.lock().open().values.reserve(outside as usize);
+    /// The Unit extension the last pin frees with its port.
+    pub(crate) fn take_unit(&mut self) -> Option<Box<crate::units::UnitExtensions>> {
+        let queue = self.queue.get_mut().map_addr(|queue| queue & !TAGS);
+        // SAFETY: the last pin owns the extension and the box install_unit left.
+        unsafe {
+            let unit = std::mem::replace(queue.as_mut()?.unit.get_mut(), std::ptr::null_mut());
+            (!unit.is_null()).then(|| Box::from_raw(unit))
+        }
+    }
+
+    /// The extension its Unit keeps, read without the Place lock.
+    pub(crate) fn kept(&self) -> Option<&Extension> {
+        let slot = self.queue.load(Ordering::Acquire);
+        // SAFETY: only the last pin's drop frees a kept extension.
+        (slot.addr() & KEPT != 0).then(|| unsafe { &*slot.map_addr(|slot| slot & !TAGS) })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn keep(&self) -> &Extension {
+        let mut queue = self.lock();
+        queue.open();
+        let slot = queue.slot.load(Ordering::Relaxed);
+        queue
+            .slot
+            .store(slot.map_addr(|slot| slot | KEPT), Ordering::Release);
+        drop(queue);
+        self.kept().expect("kept extension")
+    }
+
+    /// The installed extension. Only its owner releases one that is not
+    /// kept, and never while an outside job is open.
+    fn opened(&self) -> Option<&Extension> {
+        let slot = self.queue.load(Ordering::Acquire);
+        // SAFETY: as above; the caller is the owner or holds an outside job.
+        unsafe { slot.map_addr(|slot| slot & !TAGS).as_ref() }
+    }
+
+    pub fn begin_outside(&self) {
+        self.lock().open();
+        let count = self
+            .opened()
+            .expect("opened")
+            .outside
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        self.lock().open().values.reserve(count as usize);
+    }
+
+    pub fn finish_outside(&self) {
+        let opened = self.opened().expect("outside job");
+        if opened.outside.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.notify();
+        }
+    }
+
+    pub fn outside(&self) -> bool {
+        self.opened()
+            .is_some_and(|opened| opened.outside.load(Ordering::SeqCst) != 0)
     }
 
     #[inline(never)]
@@ -158,6 +268,7 @@ impl SchedulerWake {
         if slot
             .get()
             .is_some_and(|q| q.thread.is_none() && q.values.is_empty())
+            && slot.slot.load(Ordering::Relaxed).addr() & KEPT == 0
         {
             slot.release();
         }

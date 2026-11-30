@@ -1,6 +1,7 @@
 //! Provider arrivals and stop notifications shared by all live waiters.
 pub mod arms;
 mod posted;
+pub(crate) use posted::Extension;
 pub mod quiescence;
 use quiescence::RunView;
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -15,17 +16,14 @@ pub struct SchedulerWake {
     port: crate::unit::atomics::AtomicBool,
     /// Whether a scheduler's run idles quiet (tasks/quiet.rs).
     pub quiet: quiescence::Quiet,
-    /// Host work this waiter depends on whose ready is still to come (a
-    /// queued or running sync). It drops only after that ready is pushed, so
-    /// a waiter that reads zero and then no pending ready is quiescent. The
-    /// drop to zero notifies the waiter, which may have taken the ready and
-    /// parked while the count was still one. Through the pool's seam, so the
-    /// pool checker schedules that drop against the waiter's park.
-    outside: crate::unit::atomics::AtomicU32,
-    /// Null until a provider token, an outside job or a thread waiter opens
-    /// it. Read and replaced only under this port's Place lock (posted.rs).
+    /// The scheduling phase of the Unit behind this port, if any.
+    pub(crate) phase: crate::unit::atomics::AtomicU8,
+    /// Law 1: never two workers inside one Unit.
+    pub(crate) inside: crate::unit::atomics::AtomicBool,
+    /// Null until a provider token, an outside job, a thread waiter or its
+    /// Unit opens it. Replaced only under this port's Place lock (posted.rs).
     /// Its low bits name the kind of the allocation this wake's port begins.
-    queue: std::sync::atomic::AtomicPtr<posted::ProviderQueue>,
+    queue: std::sync::atomic::AtomicPtr<posted::Extension>,
     unit: std::sync::atomic::AtomicU64,
     /// One strong count of a scheduler's run, or null.
     run: std::sync::atomic::AtomicPtr<RunView>,
@@ -80,9 +78,8 @@ impl SchedulerWake {
         let run = run.map_or(std::ptr::null(), Arc::into_raw);
         wake.run = std::sync::atomic::AtomicPtr::new(run.cast_mut());
         if unit == crate::unit::UnitKey::NONE {
-            wake.queue = std::sync::atomic::AtomicPtr::new(Box::into_raw(
-                posted::ProviderQueue::for_thread(),
-            ));
+            wake.queue =
+                std::sync::atomic::AtomicPtr::new(Box::into_raw(posted::Extension::for_thread()));
         }
         wake
     }
@@ -105,7 +102,8 @@ impl SchedulerWake {
             pending: crate::unit::atomics::AtomicBool::new(false),
             port: crate::unit::atomics::AtomicBool::new(false),
             quiet: quiescence::Quiet::default(),
-            outside: crate::unit::atomics::AtomicU32::new(0),
+            phase: crate::unit::atomics::AtomicU8::new(0),
+            inside: crate::unit::atomics::AtomicBool::new(false),
             queue: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             unit: std::sync::atomic::AtomicU64::new(crate::unit::UnitKey::NONE.0),
             run: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
@@ -118,7 +116,7 @@ impl SchedulerWake {
                 .compare_exchange(UNBOUND, BINDING, Ordering::Acquire, Ordering::Relaxed);
         assert!(claimed.is_ok());
         if kind == SCHEDULER && unit == crate::unit::UnitKey::NONE {
-            self.lock().install(posted::ProviderQueue::for_thread());
+            self.lock().install(posted::Extension::for_thread());
         }
         self.unit.store(unit.0, Ordering::Relaxed);
         let published = self.run.load(Ordering::Relaxed);
@@ -174,18 +172,6 @@ impl SchedulerWake {
         }
     }
 
-    pub fn begin_outside(&self) {
-        let count = self.outside.fetch_add(1, Ordering::SeqCst) + 1;
-        self.reserve(count);
-    }
-    pub fn finish_outside(&self) {
-        if self.outside.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.notify();
-        }
-    }
-    pub fn outside(&self) -> bool {
-        self.outside.load(Ordering::SeqCst) != 0
-    }
     pub fn unit_key(&self) -> crate::unit::UnitKey {
         crate::unit::UnitKey(self.unit.load(Ordering::Relaxed))
     }

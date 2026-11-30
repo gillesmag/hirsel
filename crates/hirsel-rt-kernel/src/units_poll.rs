@@ -159,7 +159,7 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
     }
     // SAFETY: called by the running unit's scheduler.
     let u = unsafe { &*cur() };
-    let Some(ext) = u.extensions.get() else {
+    let Some(ext) = u.installed_extensions() else {
         return;
     };
     if !ext.pending.load(Ordering::Acquire) {

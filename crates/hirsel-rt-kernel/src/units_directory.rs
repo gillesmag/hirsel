@@ -442,9 +442,6 @@ impl Unit {
             observed_queue_ns: AtomicU64::new(0),
             #[cfg(feature = "testing")]
             observed_queue_cpu: AtomicU32::new(u32::MAX),
-            extensions: OnceBox::new(),
-            state: AtomicU32::new(PARKED),
-            inside: AtomicBool::new(false),
             #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
             observations: Default::default(),
             dispatch: DispatchSlot::default(),
@@ -465,7 +462,7 @@ fn publish_unit(
     // publishes all of these fields before the first lookup or enqueue.
     view.adopt(ptr::from_ref(execution).expose_provenance());
     unit.port().publish_unit(key, view);
-    unit.state.store(QUEUED, Ordering::Relaxed);
+    unit.state().store(QUEUED, Ordering::Relaxed);
     unit.dispatch.set(dispatch);
     if xstats_enabled() {
         // SAFETY: this fresh Unit is unpublished.

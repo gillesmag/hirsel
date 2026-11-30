@@ -12,6 +12,9 @@ use std::{
 /// kind, so a stale pin selects its destructor without a word of its own.
 pub trait PortHeader: Send + Sync + 'static {
     const KIND: usize;
+    /// Frees what the header keeps through its port's wake, before the port
+    /// itself drops.
+    fn release(_wake: &mut SchedulerWake) {}
 }
 
 impl PortHeader for () {
@@ -43,9 +46,11 @@ unsafe fn release_last(port: NonNull<Port>) {
     }
 }
 
-unsafe fn release_boxed<H>(port: NonNull<Port>) {
+unsafe fn release_boxed<H: PortHeader>(port: NonNull<Port>) {
     // SAFETY: the constructor named this kind for its header.
-    drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });
+    let mut header = unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) };
+    H::release(&mut header.port.wake);
+    drop(header);
 }
 
 #[repr(C)]
@@ -190,13 +195,14 @@ pub trait PooledPort<H: 'static>: Send + Sync + Sized + 'static {
     fn released(_address: *const u8, _bytes: usize) {}
 }
 
-impl<H: Send + Sync + 'static, T: PooledPort<H>> PortRecord<H, T> {
+impl<H: PortHeader, T: PooledPort<H>> PortRecord<H, T> {
     pub fn new(record: H, tail: T) -> Self {
-        unsafe fn release<H: 'static, T: PooledPort<H>>(port: NonNull<Port>) {
+        unsafe fn release<H: PortHeader, T: PooledPort<H>>(port: NonNull<Port>) {
             let slot = port.cast::<PortAllocation<H, T>>();
             // SAFETY: the last pin owns the slot. Port is its offset-zero
             // prefix, and the same associated pool allocated every such slot.
             unsafe {
+                H::release(&mut (*slot.as_ptr()).header.port.wake);
                 T::released(slot.as_ptr().cast(), size_of::<PortAllocation<H, T>>());
                 std::ptr::drop_in_place(slot.as_ptr());
                 T::POOL.release(slot.cast());

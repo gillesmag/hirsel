@@ -45,7 +45,7 @@ pub fn add_timer(p: &Pool, ix: usize, at: u64, u: &Unit) {
 /// Clear the previous park before guest entry. Expiry can win before the
 /// claiming worker locks the slot. Only this worker can install another timer.
 pub fn clear_timer(p: &Pool, u: &Unit) {
-    let Some(ext) = u.extensions.get() else {
+    let Some(ext) = u.installed_extensions() else {
         return;
     };
     let ix = ext.timer_slot.load(Ordering::Acquire);
