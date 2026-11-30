@@ -21,7 +21,7 @@ impl NativeInput for Module {
         self
     }
     fn object(&self, target: Target, optimization: Optimization, observing: bool) -> Vec<u8> {
-        emit_object_for_target(self, target, optimization, observing, &self.sites()).unwrap()
+        emit_object_for_target_test(self, target, optimization, observing, &self.sites()).unwrap()
     }
 }
 fn output(command: &mut Command) -> String {
