@@ -288,14 +288,18 @@ impl Port {
 
     pub fn new() -> Arc<Port> {
         Self::install_inbox_drop();
-        Self::readiness_only()
+        Self::allocate(std::sync::OnceLock::new())
     }
 
-    pub(crate) fn readiness_only() -> Arc<Port> {
+    pub(crate) fn with_scheduler(wake: crate::readiness::SchedulerWake) -> Arc<Port> {
+        Self::allocate(std::sync::OnceLock::from(PortWake::Scheduler(wake)))
+    }
+
+    fn allocate(wake: std::sync::OnceLock<PortWake>) -> Arc<Port> {
         Arc::new(Port {
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
-            wake: std::sync::OnceLock::new(),
+            wake,
             last_waker: AtomicU64::new(crate::unit::UnitKey::NONE.0),
         })
     }

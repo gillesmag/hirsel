@@ -27,13 +27,14 @@ use hirsel_core_layout::{
     charge::{self, CONNECTION_MAX_CAPACITY as MAX_CAP, CONNECTION_MAX_ROOM as MAX_ROOM},
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
-use hirsel_rt_kernel::readiness::quiescence::Member;
+use hirsel_rt_kernel::readiness::quiescence::{Member, RunView};
 use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout};
 use hirsel_rt_kernel::{
     Context, block,
     cause::{BOUNDS, CANCELLED, Cause},
     causes::{self, Causes, Cell},
     unit::{
+        UnitKey,
         ledger::{
             Released, Took, UnitCtx, Value,
             conn::{Client, ConnCore, Inbox},
@@ -81,11 +82,13 @@ struct SendWait {
 }
 
 struct SchedulerHooks {
+    bind_readies: fn(&LangUnit, UnitKey, Option<Arc<RunView>>) -> Readies,
     pump: unsafe fn(&mut LangUnit),
     drop_root: unsafe fn(*mut LangUnit),
 }
 
 static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
+    bind_readies: |unit, key, run| Readies::bind(unit.ctx.port.clone(), key, run),
     pump,
     drop_root: drop_root_unit,
 };
@@ -136,7 +139,11 @@ impl LangUnit {
         Some(self.ctx.inbox_handle(key)?.cast::<InboxH>().as_ptr())
     }
 
-    pub(crate) fn run_view(&self) -> Option<Arc<hirsel_rt_kernel::readiness::quiescence::RunView>> {
+    pub(crate) fn bind_readies(&self, key: UnitKey, run: Option<Arc<RunView>>) -> Readies {
+        (self.hooks.bind_readies)(self, key, run)
+    }
+
+    pub(crate) fn run_view(&self) -> Option<Arc<RunView>> {
         self.member.as_ref().map(Member::view)
     }
 

@@ -33,7 +33,9 @@ impl Readies {
     }
 
     pub fn standalone(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
-        Self::bind(crate::unit::ledger::Port::readiness_only(), unit, run)
+        Self(crate::unit::ledger::Port::with_scheduler(
+            SchedulerWake::new(unit, run),
+        ))
     }
 
     pub fn bind(
@@ -41,15 +43,7 @@ impl Readies {
         unit: crate::unit::UnitKey,
         run: Option<Arc<RunView>>,
     ) -> Self {
-        port.install_scheduler(SchedulerWake {
-            posted: Default::default(),
-            worker: std::thread::current(),
-            net: Mutex::new(None),
-            outside: crate::unit::atomics::AtomicUsize::new(0),
-            unit,
-            run,
-            quiet: quiescence::Quiet::default(),
-        });
+        port.install_scheduler(SchedulerWake::new(unit, run));
         Self(port)
     }
 
@@ -67,6 +61,18 @@ impl std::ops::Deref for Readies {
 }
 
 impl SchedulerWake {
+    fn new(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
+        Self {
+            posted: Default::default(),
+            worker: std::thread::current(),
+            net: Mutex::new(None),
+            outside: crate::unit::atomics::AtomicUsize::new(0),
+            unit,
+            run,
+            quiet: quiescence::Quiet::default(),
+        }
+    }
+
     pub fn begin_outside(&self) {
         let count = self.outside.fetch_add(1, Ordering::SeqCst) + 1;
         self.posted.reserve(count);

@@ -59,7 +59,7 @@ impl RootRun {
         let view = view.or_else(|| root_member.as_ref().map(Member::view));
         let key = hirsel_rt_kernel::unit::current_key();
         let readies = match unit.as_ref() {
-            Some(unit) => Readies::bind(unit.ctx.port.clone(), key, view),
+            Some(unit) => unit.bind_readies(key, view),
             None => Readies::standalone(key, view),
         };
         let mut operations = RunOperations {
