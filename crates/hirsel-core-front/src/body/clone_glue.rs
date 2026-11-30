@@ -793,17 +793,15 @@ fn alloc_kind(
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// The address of the first part of `x` matching `u`, through `Box`, `Rc` and
-    /// `Arc` payloads outermost first (MEM-17).
-    fn clone_part(&mut self, x: TyId, u: TyId, v: ValueId, n: NodeId) -> Option<ValueId> {
-        let mut part = self.bare(x);
-        let mut at = match self.rep_at(part, n)? {
-            Rep::Place(_) => v,
-            _ => {
-                let slot = self.slot(part, Some(v), n)?;
-                self.pointer(slot, n)
-            }
-        };
+    /// The address of the first part matching `u`, starting at the source
+    /// place and walking through holder payloads outermost first (MEM-17).
+    fn clone_part(
+        &mut self,
+        mut part: TyId,
+        u: TyId,
+        mut at: ValueId,
+        n: NodeId,
+    ) -> Option<ValueId> {
         loop {
             if part == u {
                 return Some(at);
@@ -836,21 +834,28 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn clone_value(
         &mut self,
         x: TyId,
-        u: TyId,
         v: ValueId,
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let u = self.bare(u);
-        let at = self.clone_part(x, u, v, n)?;
-        let (id, function, _) = self.key_function(KeyOp::Clone, u, n)?;
-        let rid = self.place_row(result, "a built-in result without a place is not built", n)?;
-        if !self.live() {
-            return None;
-        }
+        let x = self.bare(x);
+        let u = self.bare(result);
+        let rep = self.rep_at(result, n)?;
         // MEM-30 work steps for the copy's own bytes; its parts charge in `$clone`.
         let size = self.layout_size(u, true, n)?;
         self.charge_work(table::COPY, size, n)?;
+        let rid = match rep {
+            Rep::None => return None,
+            Rep::Scalar(_) if x == u => return Some(v),
+            Rep::Scalar(ty) => {
+                let at = self.clone_part(x, u, v, n)?;
+                let from = self.address(AddressBase::Value(at), &[], PlaceTy::Value(ty), n);
+                return Some(self.read_bits(from, ty, n));
+            }
+            Rep::Place(id) => id,
+        };
+        let at = self.clone_part(x, u, v, n)?;
+        let (id, function, _) = self.key_function(KeyOp::Clone, u, n)?;
         // The target is lent as the glue's `mut` parameter is (#88): a value place
         // at a scalar-carried row, such as a field-less enum's tag.
         let to = self.new_slot(scalar_abi::mut_place(&self.e.module.types, rid), n);

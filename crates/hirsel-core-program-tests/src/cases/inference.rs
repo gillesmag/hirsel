@@ -9,6 +9,7 @@ fn literal_aggregate_call_inference() {
         "inference-aggregate-tuple",
         "inference-aggregate-record",
         "inference-aggregate-array",
+        "clone-scalar",
     ]
     .into_iter()
     .flat_map(|case| {

@@ -162,6 +162,23 @@ fn clone_own_cranelift() {
 fn clone_own_llvm() {
     clone_own(Backend::Llvm);
 }
+/// MEM-17: clone lowers scalar results inside inline-array literals.
+fn clone_scalar(backend: Backend) {
+    run_lines_native(
+        backend,
+        include_str!("../../../../core/front/cases/body/clone-scalar.hirsel"),
+    );
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn clone_scalar_cranelift() {
+    clone_scalar(Backend::Cranelift);
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn clone_scalar_llvm() {
+    clone_scalar(Backend::Llvm);
+}
 /// MEM-17: clone shares counted edges, on each engine.
 fn clone_counted(backend: Backend) {
     run_lines_native(

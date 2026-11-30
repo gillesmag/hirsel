@@ -990,7 +990,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let name = g.path.0.name.as_str();
         let result = subst(&mut self.t, g.result, tys);
         match (module, name) {
-            ("core", "clone") => self.clone_value(tys[0], tys[1], vals[0]?, result, n),
+            ("core", "clone") => self.clone_value(tys[0], vals[0]?, result, n),
             ("core", "clone_in") => self.clone_region_value(tys[1], vals[0]?, vals[1]?, result, n),
             ("core", "build_in") => {
                 let fty = subst(&mut self.t, g.params[2].ty, tys);

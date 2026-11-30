@@ -8,6 +8,6 @@ fn read[Tag: plain](x: Input[u64, Tag]) -> u64 {
     x.value[0]
 }
 
-fn check(x: u32) -> u64 {
-    read((Input(value: [int.widen(x)], tag: true)))
+fn check(x: u64) -> u64 {
+    read((Input(value: [clone(x)], tag: true)))
 }
