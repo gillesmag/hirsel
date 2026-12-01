@@ -116,7 +116,7 @@ pub(super) fn store_tool(
             .iter()
             .any(|option| matches!(option, hirsel_cli_args::StoreOption::StoreRelease(_)));
     conclude(Outcome::Exit(
-        if invocation.command.name == "store rehearse" || releases {
+        if matches!(invocation.command.name, "store rehearse" | "store snapshot") || releases {
             dry_run::run(invocation)?
         } else {
             store_cli::run(invocation)?

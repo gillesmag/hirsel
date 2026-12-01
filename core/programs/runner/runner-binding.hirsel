@@ -263,14 +263,20 @@ type LaunchEnv {
 }
 
 // Launch word 20: what an isolated store launch does instead of serving.
-// Store repair runs in place. The other operations use a private copy.
-type StoreOp = Serving | DryRun | StoreVerify | StoreRepair
+// Store repair runs in place. Dry run, verify and store snapshot use a
+// private copy. Release snapshot and snapshot dry run open no store; their
+// directory is empty or holds the snapshot file.
+type StoreOp = Serving | DryRun | StoreVerify | StoreRepair | StoreSnapshot | ReleaseSnapshot
+    | SnapshotDryRun
 
 fn store_op(value: u64) -> StoreOp {
     match value {
         1u64 => DryRun,
         2u64 => StoreVerify,
         3u64 => StoreRepair,
+        4u64 => StoreSnapshot,
+        5u64 => ReleaseSnapshot,
+        6u64 => SnapshotDryRun,
         _ => Serving,
     }
 }

@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import time
 import traceback
 
+from wire_migration import dry_run_conflict
 from wire_process import accept_from, start_listening, stop_process
 from wire_wsock import REQUEST, connect, frame, head, read_frame, upgrade_response, wait_ready
 
@@ -835,19 +836,7 @@ def cli_call_fingerprint_mismatch():
 
 
 def cli_dry_run_conflict():
-    store = Path(CLI['server']).with_name('migration-store')
-    subprocess.run([CLI['server'], 'seed'], check=True)
-    before = {file.name: file.read_bytes() for file in store.iterdir()}
-    done = subprocess.run([CLI['compiler'], 'store', 'rehearse', str(store), '--release', CLI['server']],
-                          capture_output=True, text=True)
-    assert done.returncode == 1, (done.stdout, done.stderr)
-    assert 'add index unique' in done.stdout.splitlines(), done.stdout
-    # The fixture inserts 9 and 3 with value 22, plus 5 with value 17.
-    assert 'backfill rows.unique (new index): read 3, wrote 2' in done.stdout.splitlines(), done.stdout
-    assert ('refuse SE301 rows.unique: two rows give one Unique key (3 rows, keys '
-            '0000000000000003 and 0000000000000009); remedy: change one of the two rows, '
-            'or declare the index `Many`') in done.stdout.splitlines(), done.stdout
-    assert {file.name: file.read_bytes() for file in store.iterdir()} == before
+    dry_run_conflict(CLI)
 
 
 def cli_dev_restores_subscription():

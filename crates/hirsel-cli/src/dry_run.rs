@@ -1,6 +1,9 @@
 //! Run a release on a store and print its report: `hirsel store rehearse` and
 //! `hirsel store verify --release` on an isolated image of the store,
 //! `hirsel store repair --release` on the store itself (STORE-SPEC §15.6).
+//! `hirsel store snapshot` writes a catalog snapshot of a store image or of
+//! the release's own schema, and `hirsel store rehearse --snapshot` plans
+//! against one (STORE-SPEC §1.2 "The catalog snapshot").
 
 use hirsel_cli_args::{Request, StoreOption as Opt};
 use std::{
@@ -45,41 +48,53 @@ fn execute(
     machine: Option<&mut crate::operator_cli::finite::Envelope<'_>>,
 ) -> Result<i32, Error> {
     let name = invocation.command.name;
-    // These markers are the installed release protocol. Public command names can change independently.
-    let (flag, header, usage): (&str, &[u8], &str) = match name {
-        "store rehearse" => (
-            "--hirsel-dry-run",
-            b"hirsel dry-run\n",
-            "store rehearse DIR --release EXE",
-        ),
-        "store verify" => (
-            "--hirsel-store-verify",
-            b"hirsel store verify\n",
-            "store verify DIR --release EXE",
-        ),
-        _ => (
-            "--hirsel-store-repair",
-            b"hirsel store repair\n",
-            "store repair DIR --release EXE",
-        ),
+    let usage = match name {
+        "store rehearse" => "store rehearse DIR|--snapshot FILE --release EXE",
+        "store snapshot" => "store snapshot [DIR] --release EXE -o FILE",
+        "store verify" => "store verify DIR --release EXE",
+        _ => "store repair DIR --release EXE",
     };
-    let (mut executable, store) = (None, invocation.positional.map(PathBuf::from));
+    let usage_error = || -> Error { format!("usage: hirsel {usage}").into() };
+    let (mut executable, mut snapshot, mut output) = (None, None, None);
+    let store = invocation.positional.map(PathBuf::from);
     for option in invocation.options {
         let (destination, value) = match option {
             Opt::Json => continue,
             Opt::StoreRelease(value) => (&mut executable, value),
-            _ => return Err(format!("usage: hirsel {usage}").into()),
+            Opt::StoreSnapshot(value) => (&mut snapshot, value),
+            Opt::Output(value) => (&mut output, value),
+            _ => return Err(usage_error()),
         };
         if destination.is_some() {
-            return Err(format!("usage: hirsel {usage}").into());
+            return Err(usage_error());
         }
         *destination = Some(PathBuf::from(value));
     }
-    let (Some(executable), Some(store)) = (executable, store) else {
-        return Err(format!("usage: hirsel {usage}").into());
+    let Some(executable) = executable else {
+        return Err(usage_error());
+    };
+    // These markers are the installed release protocol. Public command names can change independently.
+    let (flag, header): (&str, &[u8]) = match (name, &store, &snapshot, &output) {
+        ("store rehearse", Some(_), None, None) => ("--hirsel-dry-run", b"hirsel dry-run\n"),
+        ("store rehearse", None, Some(_), None) => {
+            ("--hirsel-snapshot-dry-run", b"hirsel dry-run\n")
+        }
+        ("store snapshot", Some(_), None, Some(_)) => {
+            ("--hirsel-store-snapshot", b"hirsel store snapshot\n")
+        }
+        ("store snapshot", None, None, Some(_)) => {
+            ("--hirsel-release-snapshot", b"hirsel store snapshot\n")
+        }
+        ("store verify", Some(_), None, None) => {
+            ("--hirsel-store-verify", b"hirsel store verify\n")
+        }
+        ("store repair", Some(_), None, None) => {
+            ("--hirsel-store-repair", b"hirsel store repair\n")
+        }
+        _ => return Err(usage_error()),
     };
     if name != "store rehearse" && !invocation.arguments.is_empty() {
-        return Err(format!("usage: hirsel {usage}").into());
+        return Err(usage_error());
     }
     let executable = std::path::absolute(executable)?;
     let file = open_executable(&executable)?;
@@ -87,23 +102,31 @@ fn execute(
         eprintln!("hirsel: {} is not a place", executable.display());
         return Ok(NOT_A_PLACE);
     }
-    // A dry run and a verify read a clone and never write the store. A repair
-    // writes it in place, so it needs the store stopped.
+    // A dry run, a verify and a store snapshot read a clone and never write
+    // the store. A repair writes it in place, so it needs the store stopped.
+    // A release snapshot runs on an empty directory, and a snapshot dry run on
+    // one that holds only the snapshot as `catalog.snapshot`.
     let image = tempfile::tempdir()?;
-    let target = if name == "store repair" {
-        match unheld(&store)? {
-            true => std::path::absolute(&store)?,
+    let target = match (&store, &snapshot) {
+        (Some(store), _) if name == "store repair" => match unheld(store)? {
+            true => std::path::absolute(store)?,
             false => {
                 eprintln!("hirsel store: the store is held by a writer");
                 return Ok(HELD);
             }
+        },
+        (Some(store), _) => {
+            if !copy_store(store, image.path())? {
+                eprintln!("hirsel store: the store is held by a writer");
+                return Ok(HELD);
+            }
+            std::path::absolute(image.path())?
         }
-    } else {
-        if !copy_store(&store, image.path())? {
-            eprintln!("hirsel store: the store is held by a writer");
-            return Ok(HELD);
+        (None, Some(snapshot)) => {
+            fs::copy(snapshot, image.path().join("catalog.snapshot"))?;
+            std::path::absolute(image.path())?
         }
-        std::path::absolute(image.path())?
+        (None, None) => std::path::absolute(image.path())?,
     };
 
     let mut report = tempfile::tempfile()?;
@@ -121,7 +144,11 @@ fn execute(
     report.rewind()?;
     let mut seen = vec![0; header.len()];
     if report.read_exact(&mut seen).is_ok() && seen == header {
-        if let Some(env) = machine {
+        if let Some(output) = &output {
+            if status.success() {
+                io::copy(&mut report, &mut File::create(output)?)?;
+            }
+        } else if let Some(env) = machine {
             let mut text = String::new();
             report.read_to_string(&mut text)?;
             env.result = serde_json::json!({"report": text});

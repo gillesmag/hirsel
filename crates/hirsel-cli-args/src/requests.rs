@@ -321,6 +321,8 @@ pub enum StoreOption {
     GroupName(String),
     HostState(String),
     StoreRelease(String),
+    StoreSnapshot(String),
+    Output(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

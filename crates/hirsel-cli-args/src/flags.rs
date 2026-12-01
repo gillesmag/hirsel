@@ -191,6 +191,7 @@ flags! {
     RestoreTarget ["--target"] "SELECTOR" => "Select latest, version:BRANCH,V, at:BRANCH,MS, or boundary:TOKEN.";
     RestoreTo ["--to"] "DEST" => "Publish under a fresh identity at this destination.";
     StoreRelease ["--release"] "EXE" => "The release executable that checks or repairs the store.";
+    StoreSnapshot ["--snapshot"] "FILE" => "Plan against this catalog snapshot instead of a store.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
     ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";

@@ -275,9 +275,11 @@ commands! {
         [PreviewChange] Store(StoreOption), One: HELP, Json as Once;
     "preview status", "preview status CHILD [--json]", "Read the child's exact hold from the archive.";
         [PreviewStatus] Store(StoreOption), One: HELP, Json as Once;
-    "store rehearse", "store rehearse DIR --release EXE [-- arguments...]", "Preview a candidate’s migration against a store.";
-        [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, Json;
-    "store", "store <inspect|stats|verify|repair|backup|restore|rehearse|archive>", "Inspect, verify, repair, back up or restore a store.";
+    "store rehearse", "store rehearse DIR|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store or its catalog snapshot.";
+        [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, Json;
+    "store snapshot", "store snapshot [DIR] --release EXE -o FILE", "Write the catalog snapshot of a copy of the store at DIR, or with no DIR of the release's own schema, to FILE.";
+        Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once;
+    "store", "store <inspect|stats|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
     "store inspect", "store inspect DIR", "List the store's tables, indexes (kind, state, revision), cells and logs, beside a live writer.";
         Store(StoreOption), One: HELP;

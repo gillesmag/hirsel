@@ -337,8 +337,9 @@ impl LaunchOptions<'_> {
         self.install_child.is_some() || self.install_predecessor.is_some()
     }
 
-    /// `--hirsel-dry-run DIR` (1), `--hirsel-store-verify DIR` (2) or
-    /// `--hirsel-store-repair DIR` (3).
+    /// `--hirsel-dry-run DIR` (1), `--hirsel-store-verify DIR` (2),
+    /// `--hirsel-store-repair DIR` (3), `--hirsel-store-snapshot DIR` (4),
+    /// `--hirsel-release-snapshot DIR` (5) or `--hirsel-snapshot-dry-run DIR` (6).
     /// The launch word 20 value and the store
     /// directory the run uses instead of its granted one. Only a `place`
     /// program (one reaching the runner) reads them; any other takes them in
@@ -356,6 +357,9 @@ impl LaunchOptions<'_> {
             Some(b"--hirsel-dry-run") => 1,
             Some(b"--hirsel-store-verify") => 2,
             Some(b"--hirsel-store-repair") => 3,
+            Some(b"--hirsel-store-snapshot") => 4,
+            Some(b"--hirsel-release-snapshot") => 5,
+            Some(b"--hirsel-snapshot-dry-run") => 6,
             _ => return Ok(None),
         };
         let path = args.get(1).map(|value| Path::new(OsStr::from_bytes(value)));

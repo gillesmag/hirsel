@@ -248,7 +248,8 @@ pub struct Metadata {
     witness: Option<u64>,
     move_envelope: Vec<u8>,
     /// Launch word 20: 0 serves, 1 `hirsel dry-run`, 2 `hirsel store verify`,
-    /// 3 `hirsel store repair`.
+    /// 3 `hirsel store repair`, 4 and 5 `hirsel store snapshot` of a store and
+    /// of a release, 6 `hirsel store rehearse --snapshot`.
     store_op: u8,
     /// Launch word 28: 1 when launched through the in-process embed ABI (EMB-3).
     embedded: bool,

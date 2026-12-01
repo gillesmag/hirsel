@@ -6,6 +6,9 @@ fn store_op_header(op: StoreOp) -> Result[(), StartError] {
         DryRun => b"hirsel dry-run\n",
         StoreVerify => b"hirsel store verify\n",
         StoreRepair => b"hirsel store repair\n",
+        StoreSnapshot => b"hirsel store snapshot\n",
+        ReleaseSnapshot => b"hirsel store snapshot\n",
+        SnapshotDryRun => b"hirsel dry-run\n",
     }
     if !launch_emit(line) {
         return Error(Missing("store report output"))
@@ -28,6 +31,9 @@ fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G,
         DryRun => operate_dry_run(p, take options, n_place),
         StoreVerify => operate_store_verify(p, take options, n_place),
         StoreRepair => operate_store_repair(p, take options, n_place),
+        StoreSnapshot => operate_store_snapshot(p, take options, n_place),
+        ReleaseSnapshot => operate_release_snapshot(p, take options, n_place),
+        SnapshotDryRun => operate_snapshot_dry_run(p, take options, n_place),
     }
 }
 
@@ -81,6 +87,12 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     let planned = store.plan_evolution(db, p.tasks, None, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
     let plan = planned ?=> |problem| Open(Migrate(problem))
+    dry_run_report(mut text, plan)
+}
+
+// The dry-run report after its first lines: each step, each refusal, then
+// the rollback verdict. A refusal or a failure ends it with that error.
+fn dry_run_report(mut text: String, plan: store.EvolutionPlan) -> Result[Ended, StartError] {
     // STORE-SPEC §1.2 "The evolution plan": each step, each refusal, then the
     // rollback verdict.
     for each in plan.steps {
@@ -284,4 +296,71 @@ fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     let mut opening = take options
     opening.settings.create = Some(false)
     Ok(store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem)))
+}
+
+// The largest catalog snapshot a dry run reads.
+const SNAPSHOT_BYTES: u64 = 67108864u64
+
+// A store for a release's catalog or a snapshot's: Memory, in the share the
+// launch reserved for the Place's store, so the release writes no file.
+fn snapshot_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    options: store.Opening, n_place: u64) -> Result[store.Db, StartError] {
+    let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
+    Ok(store.memory(p.clock, p.random, store.writer_opening(Memory, options.share,
+        store.default_settings())) ?=> |problem| Open(Store(problem)))
+}
+
+fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
+    let mut out: Bytes = list.new()
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    std.codec.encode(snapshot_codec, taken, mut out) ?=> |_| Missing("catalog snapshot output")
+    if !launch_emit(out) {
+        return Error(Missing("catalog snapshot output"))
+    }
+    Ok(Unstarted)
+}
+
+// `hirsel store snapshot DIR --release EXE` (STORE-SPEC §1.2 "The catalog
+// snapshot"): the release opens a cloned image of DIR and prints its catalog
+// snapshot.
+fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+    let db = open_operator_store(p, take options, n_place)?
+    let taken = store.catalog_snapshot(db)
+    store.close(take db) ?=> |problem| Open(Store(problem))
+    emit_snapshot(taken ?=> |problem| Open(Store(problem)))
+}
+
+// `hirsel store snapshot --release EXE`: the release declares its schema on
+// an empty Memory store and prints that store's snapshot, every row count 0.
+fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+    let mut db = snapshot_store(p, options, n_place)?
+    let _ = store.bind_declaration(mut db, Migrate, code.callable(p.schema)) ?=> |problem| Open(
+        Migrate(problem))
+    let taken = store.catalog_snapshot(db)
+    store.close(take db) ?=> |problem| Open(Store(problem))
+    emit_snapshot(taken ?=> |problem| Open(Store(problem)))
+}
+
+// `hirsel store rehearse --snapshot FILE --release EXE`: the release reads
+// the snapshot the CLI put in its directory as `catalog.snapshot`, loads it
+// into an empty Memory store and prints the dry run's report of its plan.
+fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+    let dir = match p.backing {
+        Disk(d, ..) => d,
+        Temp(d, _) => d,
+        _ => return Error(Missing("directory store")),
+    }
+    let mut raw: Bytes = list.new()
+    std.file.read_bounded(dir, mut raw, "catalog.snapshot", SNAPSHOT_BYTES) ?=> |_| Missing(
+        "catalog snapshot")
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    let taken = std.codec.decode(snapshot_codec, raw) ?=> |_| Missing("catalog snapshot")
+    let mut scratch = snapshot_store(p, options, n_place)?
+    let planned = store.plan_snapshot(mut scratch, taken, p.tasks, None, p.schema)
+    store.close(take scratch) ?=> |problem| Open(Store(problem))
+    let mut text = string.new()
+    dry_run_report(mut text, planned ?=> |problem| Open(Migrate(problem)))
 }
