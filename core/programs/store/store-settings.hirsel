@@ -15,7 +15,7 @@ pub type Settings: cross {
     pack_bytes: Option[u64],
     /// All writers. Defaults to GROUP_BYTES bytes. Accepts 1 through 4294967295. Disk writers must fund both journal buffers and their worker.
     group_bytes: Option[u64],
-    /// All writers. Defaults to GROUP_COMMITS frames per group. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
+    /// All writers. Defaults to GROUP_COMMITS. It bounds a Bucket group's frames, sizes the journal channels and sets the END cadence in groups. A Directory group has no frame count: it seals at write completion or the byte cap. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
     group_commits: Option[u32],
     /// Directory. Defaults to zero milliseconds for one attempt. Refuses an unrepresentable monotonic duration. Only acquisition of LOCK grants the writer.
     lock_wait_ms: Option[u64],
