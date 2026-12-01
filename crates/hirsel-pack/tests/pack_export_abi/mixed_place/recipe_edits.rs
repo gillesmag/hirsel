@@ -202,9 +202,11 @@ fn run(sources: bool) {
             std::io::Read::read_to_string(&mut diagnostics, &mut trace).unwrap();
             trace
         };
+        // An empty reply is end of file: the worker has exited, so name how.
+        let exit = reply.is_empty().then(|| child.wait().unwrap());
         assert!(
             reply.contains("Built"),
-            "dev reply {reply}: {}",
+            "dev reply {reply} (worker exit {exit:?}): {}",
             diagnostic()
         );
         let actual = std::fs::read(output).unwrap();
