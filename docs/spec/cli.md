@@ -1299,8 +1299,10 @@ refusal case.
 
 Phase 1 routes each scoped package by longest whole-component prefix in the invoking user's
 `hirsel/config.hcfg`. A route pins its HTTPS origin, both log keys and a trust policy.
-At `https://pkg.hirsel.ai`, an explicit `Preview` route selects the single-operator signed-log
-wipeable preview (quorum 0). A `Witnessed` route requires two independent witness pins.
+The toolchain ships a built-in `Global` route to `https://pkg.hirsel.ai` with the public log and
+legal keys and the deployed quorum; today that is `Preview`, the single-operator signed-log
+wipeable preview (quorum 0). A user `Global` row replaces it, and longer user prefixes win over
+it. A `Witnessed` route requires two independent witness pins.
 `hirsel build --emit recipe --code-store DIR` keeps its executable recipe meaning.
 Scopes, grants, proofs and the wire are specified in [the registry protocol](registry.md).
 

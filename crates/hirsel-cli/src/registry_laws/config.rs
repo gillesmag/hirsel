@@ -30,13 +30,44 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
     )
 }
 
+/// The deployed discovery document: the oracle for the built-in route's pins.
+const DISCOVERY: &str = include_str!("../../../../deploy/pkg/config/discovery.json");
+
+/// A user `Global` row carrying the deployed discovery document's pins.
+fn discovery_row() -> String {
+    let discovery: serde_json::Value = serde_json::from_str(DISCOVERY).unwrap();
+    assert_eq!(discovery["mode"], "preview");
+    format!(
+        "Route(prefix: Global, url: {:?}, release_key: {:?}, status_key: {:?}, legal_key: {:?}, quorum: Preview),",
+        discovery["origin"].as_str().unwrap(),
+        discovery["release_key"].as_str().unwrap(),
+        discovery["status_key"].as_str().unwrap(),
+        discovery["legal_key"].as_str().unwrap(),
+    )
+}
+
 pub(super) fn route_checks() {
-    let missing = parse_routes(&routes(""))
-        .unwrap()
-        .for_name(TARGET)
-        .err()
-        .unwrap();
-    assert!(missing.contains("https://pkg.hirsel.ai") && missing.contains("routes"));
+    // Bug: a fresh install has no route to the public registry, or ships pins
+    // that differ from the deployed discovery document.
+    let builtin = parse_routes(&routes("")).unwrap();
+    let builtin = builtin.for_name(TARGET).unwrap();
+    let deployed = parse_routes(&routes(&discovery_row())).unwrap();
+    let deployed = deployed.for_name(TARGET).unwrap();
+    assert_eq!(builtin.origin().to_string(), "https://pkg.hirsel.ai");
+    assert!(builtin.preview());
+    assert_eq!(builtin.trust_digest(), deployed.trust_digest());
+    assert_eq!(builtin.legal_key(), deployed.legal_key());
+    // Bug: the built-in route shadows a longer user prefix, or a user prefix
+    // drops the built-in default for every other scope.
+    let tenant = parse_routes(&routes(&route_row("fixture.test/*", BETA, true, 3))).unwrap();
+    assert_eq!(
+        tenant.for_name(TARGET).unwrap().origin().to_string(),
+        format!("https://{BETA}")
+    );
+    assert_eq!(
+        tenant.for_name("another.test/wrap").unwrap().trust_digest(),
+        builtin.trust_digest()
+    );
 
     let rows = route_row("*", "default.test", false, 3)
         + &route_row("fixture.test/*", BETA, false, 3)
@@ -71,6 +102,11 @@ pub(super) fn route_checks() {
         (11, 12, 1, 13)
     );
     let routes = parse_routes(&text).unwrap();
+    // Bug: the built-in `Global` route survives beside a user `Global` row.
+    assert_ne!(
+        routes.for_name("another.test/wrap").unwrap().trust_digest(),
+        builtin.trust_digest()
+    );
     for (name, origin) in [
         (TARGET, ALPHA),
         ("fixture.test/tenant", BETA),
@@ -165,6 +201,19 @@ fn public_preview_requires_the_operator_signature_and_release_proof() {
             .release(0, claim, |_| Ok(bundle(&rows)))
             .unwrap_err(),
         Error::MerkleRoot
+    );
+
+    // Bug: the built-in route accepts a checkpoint for the public log that
+    // the pinned release key did not sign.
+    let builtin = parse_routes(&routes("")).unwrap();
+    assert_eq!(
+        builtin
+            .for_name(TARGET)
+            .unwrap()
+            .trust(log)
+            .authenticate(&signed)
+            .unwrap_err(),
+        Error::Signature
     );
 
     let witnessed = witnessed.trust(log);

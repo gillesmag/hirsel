@@ -784,8 +784,10 @@ Trust configuration belongs to the invoking user's `hirsel/config.hcfg` under XD
 Prefix is `Global`, `HostPrefix(HOST)` or `Tenant(host: HOST, tenant: TENANT)`. Match complete
 components of the canonical name and use the longest match.
 Reject duplicate prefixes, malformed trust or contradictory trust for the same origin.
-The public preview requires a configured route and pinned log keys. The built-in global
-default is the public origin with shipped pins once witnessed selection is activated.
+The toolchain ships a built-in `Global` route: the public origin with the release, status and
+legal keys of its deployed discovery document and that document's quorum, `Preview` until
+witnessed selection is activated. User routes still win by longest prefix, and a user `Global`
+row replaces the built-in one.
 A manifest, remote index, redirect or fetched dependency cannot supply trust or reroute
 a scope. Never fall back from a failing private route to the public one. Key caches and
 verified checkpoints by origin, log and trust policy. Changing a URL for a pinned manifest

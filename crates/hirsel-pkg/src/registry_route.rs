@@ -55,9 +55,41 @@ struct Pin {
     quorum: u8,
 }
 
-const PUBLIC_ORIGIN: &str = "https://pkg.hirsel.ai";
+/// The public origin's deployed discovery document, the one source of the
+/// built-in `Global` route's pins.
+const PUBLIC: &str = include_str!("../../../deploy/pkg/config/discovery.json");
 
 impl Pin {
+    /// The built-in `Global` route: the public origin with its shipped log
+    /// and legal keys, under the deployed quorum (`preview` is quorum 0).
+    fn public() -> Self {
+        #[derive(serde::Deserialize)]
+        struct Discovery {
+            origin: String,
+            release_key: String,
+            status_key: String,
+            legal_key: String,
+            mode: String,
+            witness_keys: Vec<String>,
+        }
+        let discovery: Discovery =
+            serde_json::from_str(PUBLIC).expect("the shipped discovery document decodes");
+        let quorum = match discovery.mode.as_str() {
+            "preview" => 0,
+            "witnessed" => 2,
+            mode => panic!("the shipped discovery document has unknown mode {mode:?}"),
+        };
+        Self {
+            prefix: String::new(),
+            url: discovery.origin,
+            release_key: discovery.release_key,
+            status_key: discovery.status_key,
+            legal_key: discovery.legal_key,
+            witness_keys: discovery.witness_keys,
+            quorum,
+        }
+    }
+
     fn trust(&mut self, origin: Origin, freshness: u64) -> Result<Route, String> {
         self.witness_keys.sort_unstable();
         let operator = |key: &str| {
@@ -178,8 +210,7 @@ impl Routes {
         let policy = ClientPolicy::resolve(&mut cli, file)?;
         cli.finish()?;
         let rows = config.map(|c| c.routes).unwrap_or_default();
-        let mut routes = BTreeMap::new();
-        let mut origins = BTreeMap::<Origin, Arc<Route>>::new();
+        let mut pins = Vec::with_capacity(rows.len() + 1);
         for row in rows {
             let prefix = match row.prefix {
                 Prefix::Global => String::new(),
@@ -199,16 +230,24 @@ impl Routes {
                 Quorum::Preview => (0, vec![]),
                 Quorum::Witnessed { first, second } => (2, vec![first, second]),
             };
-            let mut pin = Pin {
-                prefix: prefix.clone(),
+            pins.push(Pin {
+                prefix,
                 url: row.url,
                 release_key: row.release_key,
                 status_key: row.status_key,
                 legal_key: row.legal_key,
                 witness_keys,
                 quorum,
-            };
-            if routes.contains_key(&prefix) {
+            });
+        }
+        // A user `Global` row replaces the built-in one; longer prefixes win either way.
+        if !pins.iter().any(|pin| pin.prefix.is_empty()) {
+            pins.push(Pin::public());
+        }
+        let mut routes = BTreeMap::new();
+        let mut origins = BTreeMap::<Origin, Arc<Route>>::new();
+        for mut pin in pins {
+            if routes.contains_key(&pin.prefix) {
                 return Err(format!("duplicate registry prefix {:?}", pin.prefix));
             }
             let route = pin
@@ -225,7 +264,7 @@ impl Routes {
                     entry.insert(Arc::new(route)).clone()
                 }
             };
-            routes.insert(prefix, route);
+            routes.insert(pin.prefix, route);
         }
         Ok(Self {
             entries: routes,
@@ -238,39 +277,33 @@ impl Routes {
             return Err(format!("{name:?} is not a canonical scoped package name"));
         }
         let (scope, _) = name.rsplit_once('/').unwrap();
-        self.match_scope(scope).ok_or_else(|| no_route(name))
+        Ok(self.match_scope(scope))
     }
 
     pub fn for_scope(&self, scope: &str) -> Result<&Route, String> {
         if !registry_scope(scope) {
             return Err(format!("{scope:?} is not a canonical registry scope"));
         }
-        self.match_scope(scope).ok_or_else(|| no_route(scope))
+        Ok(self.match_scope(scope))
     }
 
-    fn match_scope(&self, scope: &str) -> Option<&Route> {
+    /// The longest matching prefix; the `Global` row (user or built-in) always matches.
+    fn match_scope(&self, scope: &str) -> &Route {
         let host = scope.split('/').next().unwrap();
         self.entries
             .get(scope)
             .or_else(|| self.entries.get(host))
-            .or_else(|| self.entries.get(""))
-            .map(AsRef::as_ref)
+            .unwrap_or(&self.entries[""])
     }
 
     pub fn for_pin(&self, name: &str, origin: &Origin) -> Result<&Route, String> {
         let selected = self.for_name(name)?;
         if selected.origin() != origin {
             return Err(format!(
-                "{name}: registry source is pinned to {origin}, but the user route selects {}; change the source explicitly",
+                "{name}: registry source is pinned to {origin}, but its route selects {}; change the source explicitly",
                 selected.origin()
             ));
         }
         Ok(selected)
     }
-}
-
-fn no_route(name: &str) -> String {
-    format!(
-        "no registry route for {name}: {PUBLIC_ORIGIN} has no built-in trust pins; configure routes in hirsel/config.hcfg"
-    )
 }
