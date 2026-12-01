@@ -82,6 +82,10 @@ pub fn published_routes[S: send](r: Router[S]) -> List[(String, String)] {
     let mut published: List[(String, String)] = list.with_capacity(list.len(r.entries))
     for entry in r.entries {
         let mut pattern = string.new()
+        if entry.method == "CONNECT" {
+            list.push(mut published, (string.from(entry.method), string.from("*")))
+            continue
+        }
         for part in entry.pattern.pieces {
             string.push(mut pattern, "/")
             match part {
@@ -117,6 +121,18 @@ fn name_valid(name: String) -> bool {
         }
     }
     true
+}
+
+// CONNECT targets an authority, not a path (RFC 9112 §3.2.3). Its one pattern, `*`,
+// matches every authority and selects with the empty path.
+fn method_pattern(method: String, pattern: String) -> Result[Pattern, AddError] {
+    if method != "CONNECT" {
+        return parse(pattern)
+    }
+    if pattern != "*" {
+        return Error(InvalidPattern)
+    }
+    Ok(Pattern(pieces: list.new(), tail: None))
 }
 
 fn parse(pattern: String) -> Result[Pattern, AddError] {
@@ -216,8 +232,8 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
         }
     }
     let entry = Entry(method: string.from(method), registered: string.from(pattern),
-        index: list.len(b.entries), pattern: parse(pattern)?, route: take route, tag: tag,
-        finished: finished)
+        index: list.len(b.entries), pattern: method_pattern(method, pattern)?, route: take route,
+        tag: tag, finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
 }
@@ -356,7 +372,7 @@ pub fn published_index(table: List[(String, String)]) -> Result[RouteIndex, AddE
     let mut index = RouteIndex(methods: map.new())
     for i in 0u64 .. list.len(table) {
         let (method, text) = view table[i]
-        let pattern = parse(text)?
+        let pattern = method_pattern(method, text)?
         index_route(mut index, method, pattern, i)
     }
     Ok(take index)
@@ -455,7 +471,7 @@ fn add_method(mut methods: Bytes, from: u64, method: String) {
 pub fn allow[S: send](r: Router[S], mut out: Bytes, path: List[String], all: bool) {
     let from = list.len(out)
     for entry in r.entries {
-        if all || matches(entry.pattern, path) {
+        if all || entry.method != "CONNECT" && matches(entry.pattern, path) {
             add_method(mut out, from, entry.method)
             if entry.method == "GET" {
                 add_method(mut out, from, "HEAD")

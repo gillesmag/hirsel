@@ -3,7 +3,9 @@
 ## Wire profile
 
 Hirsel serves HTTP/1.0 and HTTP/1.1. For each subject below the cited sections apply with
-the choices and departures in the numbered rules.
+the choices and departures in the numbered rules. The std server speaks neither HTTP/2 nor
+HTTP/3, so CONNECT routes apply only to HTTP/1.x listeners. A Front exchange that carries
+CONNECT gets 501.
 
 | Subject | Normative edition and sections |
 |---|---|
@@ -225,7 +227,10 @@ close. Their numbers also identify the checks used by handlers and bindings.
 8. Enforce RFC 9112 §3.2's single valid `Host` on HTTP/1.1, including absolute form, where
    the target authority wins. Validate both authorities under RFC 3986 §3.2.2–3. A port,
    when present, must be nonempty decimal, within the port digit limit and fit u16. Invalid
-   authority gives 400. CONNECT and authority form give 501. Only OPTIONS admits asterisk form.
+   authority gives 400. CONNECT admits only authority form, `host:port` with a port
+   (RFC 9112 §3.2.3); any other CONNECT target gives 400. Authority form on another method
+   gives 501. A valid CONNECT with no CONNECT route gives 501 (HTTP-10 CONNECT). Only
+   OPTIONS admits asterisk form.
 9. Split the path on slash **before** percent-decoding each segment to UTF-8. A decoded
    slash belongs to its segment. Empty, dot and dot-dot segments before or after decoding
    give 400, except the empty final segment of a trailing slash. Routing excludes the raw
@@ -398,6 +403,25 @@ the halves and tail. An incomplete 101 closes the socket. The runner's `GET /hir
 raw upgrade route. The session's `hello_ms` starts at the 101. HTTP-1 governs both socket
 slots.
 
+**CONNECT.** An application opts in with `router.add(b, "CONNECT", "*", route)`. `*` is
+the only CONNECT pattern and matches every authority, and the route must set
+`upgrade_bytes`. Without such a route a valid CONNECT gives 501. The handler reads the
+target with `http.connect_target(req)` (host, with IP-literal brackets removed, and port)
+and the request fields with `http.field`. It refuses with any non-2xx `Response`, after
+which the connection stays HTTP. It accepts by returning
+`Upgrade(upgrade.tunnel(req, reserve, take session)?)`. A 2xx `Reply` or a `Stream` on
+CONNECT is a handler error and gives 500. Std never dials the target and relays nothing.
+The session owns the tunnel socket and dials with its own `Net` grant.
+
+Acceptance is an upgrade whose head is `HTTP/1.1 200 OK` with the spec's fields and
+`Date`. It has no `Content-Length`, no `Transfer-Encoding` and no body (RFC 9110 §9.3.6).
+CONNECT content has no defined meaning, so a nonzero `Content-Length` or any
+`Transfer-Encoding` gives 400 before the handler. Everything else follows Upgrade above:
+admission against `upgrades_max` before the head, a refused promotion's 503, the route's
+`upgrade_bytes`, `state_max` for the encoded argument and the session's bounds. The
+session's first `upgrade.read` returns the bytes the client sent after the request head,
+in order. After the 200 the connection never returns to HTTP.
+
 #### WebSocket origin policy
 
 Under SPEC-RULE-1128, `std.wsock.Config.origin` and the `origin` argument to
@@ -431,7 +455,8 @@ fail build in either order. Raw and generated routes share this check.
 
 An unknown path gives 404. A known path with an unrouted method gives 405 with `Allow`
 listing the routed methods. HEAD prefers an explicit HEAD route and otherwise runs GET with
-its body suppressed. `OPTIONS *` gives 204 with `Allow`.
+its body suppressed. `OPTIONS *` gives 204 with `Allow`. A CONNECT route registers the
+pattern `*` and appears in `Allow` only for `OPTIONS *`.
 
 ### HTTP-12: Errors are values
 
@@ -1582,4 +1607,5 @@ after jittered backoff, as after a Reset.
 | L15, L16, L9p | B-8, B-9, B-11, B-13 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |
 | L22 | HTTP-10 upgrade |
+| L-connect | HTTP-4(8) and HTTP-10 CONNECT |
 | L23, L23k | §5 and K-4–9 |

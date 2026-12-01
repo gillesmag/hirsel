@@ -10,8 +10,12 @@ pub fn no_session[R: send](_key: u64, _connection: Option[R]) -> Option[Session[
     None
 }
 
+/// How the connection leaves HTTP: a 101 naming the protocol the client offered in
+/// Upgrade, or a 2xx that opens a CONNECT tunnel (RFC 9110 §9.3.6).
+pub type Handshake: send = Protocol(String) | Tunnel
+
 pub type Spec: send {
-    protocol: String,
+    handshake: Handshake,
     fields: List[(Bytes, Bytes)],
     reservation: u64,
     session: Target
@@ -20,8 +24,15 @@ pub type Spec: send {
 pub fn spec(req: http.Request, protocol: String, reserve: u64, take session: Target) -> Result[Spec,
     http.HandlerError] {
     let _ = http.upgrade_offer(req, protocol)?
-    Ok(Spec(protocol: string.from(protocol), fields: list.new(), reservation: reserve,
+    Ok(Spec(handshake: Protocol(string.from(protocol)), fields: list.new(), reservation: reserve,
         session: take session))
+}
+
+/// Accepts a CONNECT. The session's socket carries the raw tunnel bytes after the 200.
+pub fn tunnel(req: http.Request, reserve: u64, take session: Target) -> Result[Spec,
+    http.HandlerError] {
+    let _ = http.tunnel_offer(req)?
+    Ok(Spec(handshake: Tunnel, fields: list.new(), reservation: reserve, session: take session))
 }
 
 /// Encode a route-selected argument for a protocol that decodes it with start.
@@ -57,9 +68,12 @@ pub type Offer: send {
 
 pub fn prepare(mut out: Bytes, req: http.Request, take selected: Spec, max_bytes: Option[u64],
     c: Clock, mut cache: http_writer.DateCache) -> Result[Offer, http.HandlerError] {
-    let Spec(protocol: take protocol, fields: take fields, reservation: reserve,
+    let Spec(handshake: take handshake, fields: take fields, reservation: reserve,
         session: take session) = take selected
-    let limit = http.upgrade_offer(req, protocol)?
+    let limit = match handshake {
+        Protocol(protocol) => http.upgrade_offer(req, protocol)?,
+        Tunnel => http.tunnel_offer(req)?,
+    }
     let Some(authorized) = max_bytes else {
         return Error(InvalidUpgrade)
     }
@@ -74,10 +88,16 @@ pub fn prepare(mut out: Bytes, req: http.Request, take selected: Spec, max_bytes
         return Error(UpgradeLimit(authorized, reserve))
     }
     list.clear(mut out)
-    http_writer.head_text(mut out,
-        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
-    http_writer.head_text(mut out, protocol)?
-    http_writer.head_text(mut out, "\r\n")?
+    // A tunnel's 200 has no framing fields and no body (RFC 9110 §9.3.6).
+    match handshake {
+        Protocol(protocol) => {
+            http_writer.head_text(mut out,
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
+            http_writer.head_text(mut out, protocol)?
+            http_writer.head_text(mut out, "\r\n")?
+        },
+        Tunnel => http_writer.head_text(mut out, "HTTP/1.1 200 OK\r\n")?,
+    }
     for (name, value) in fields {
         if http1.equal_ascii(name, b"upgrade") {
             return Error(HeaderReserved)

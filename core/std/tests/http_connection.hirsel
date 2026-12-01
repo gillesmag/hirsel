@@ -520,6 +520,160 @@ fn http_upgrade_handoff(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     route_wire(n, c, addr, tail, 101, "", "", string.as_bytes("ok"))
 }
 
+// Echoes the first four tunnel bytes once all have arrived.
+fn tunnel_echo(take handover: upgrade.Taken) waits {
+    let started: Result[upgrade.Started[u64], upgrade.StartError] = upgrade.start(take handover)
+    let mut session = match take started {
+        Ok(take session) => take session,
+        Error(_) => return,
+    }
+    if session.argument != 7 || !upgrade.established(mut session.socket) {
+        return
+    }
+    let mut incoming: Bytes = list.with_capacity(4)
+    let until = At(session.clock, after_ms(host.mono_ns(session.clock), 80))
+    while list.len(incoming) < 4 {
+        match upgrade.read(mut session.socket, mut incoming, until) {
+            Ok(0) => return,
+            Ok(_) => {},
+            Error(_) => return,
+        }
+    }
+    let mut sent: u64 = 0
+    while sent < list.len(incoming) {
+        match upgrade.write(mut session.socket, list.slice(incoming, sent, list.len(incoming)),
+            until) {
+            Ok(0) => return,
+            Ok(n) => {
+                sent += n
+            },
+            Error(_) => return,
+        }
+    }
+}
+
+fn connect_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
+    Result[http.Outcome, http.HandlerError] {
+    let Some(target) = http.connect_target(req) else {
+        return http.empty_reply(500, true)
+    }
+    if target.host == "bad.test" {
+        return Ok(Reply(http.response(200, b"", false)?))
+    }
+    if http.field(req, b"proxy-authorization") == None {
+        return http.empty_reply(407, false)
+    }
+    if target.host != "example.test" || target.port != 443 {
+        return http.empty_reply(500, true)
+    }
+    Ok(Upgrade(upgrade.tunnel(req, 4096, upgrade.encoded(req, 7u64, tunnel_echo)?)?))
+}
+
+fn framing_free(received: Bytes, h: http1.Head) -> bool {
+    for i in 0u64 .. h.count {
+        let name = list.slice(received, h.fields[i].name.start, h.fields[i].name.end)
+        if http1.equal_ascii(name, b"content-length") || http1.equal_ascii(name,
+            b"transfer-encoding") {
+            return false
+        }
+    }
+    true
+}
+
+// HTTP-10 CONNECT (RFC 9110 §9.3.6, RFC 9112 §3.2.3). An accepted tunnel answers
+// 200 without framing fields. The byte sent after the head reaches the tunnel
+// first, and the echo returns every byte unchanged. A non-2xx refusal keeps the
+// connection on HTTP for the pipelined request. Origin form and a body give 400,
+// a 2xx Reply gives 500, and a second tunnel past upgrades_max gives 503.
+// expect: run http_connect_tunnel(network) = true
+fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut cfg = test_config()
+    cfg.upgrades_max = 1
+    cfg.conns_max = 1
+    cfg.http_max = 1
+    cfg.state_max = 64
+    let mut routes: router.Builder[EchoState] = router.builder()
+    result.unwrap(router.add(mut routes, "CONNECT", "*", router.Route(handler: connect_route,
+        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
+    let (server, addr) = listen_with_routes(n, c, tasks, take cfg, result.unwrap(router.build(
+        take routes)))
+    if !route_wire(n, c, addr, string.as_bytes(
+        "CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n"),
+        400, "0", "", string.as_bytes("")) || !route_wire(n, c, addr, string.as_bytes(
+        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\nContent-Length: 5\r\n\r\nhello"),
+        400, "0", "", string.as_bytes("")) || !route_wire(n, c, addr, string.as_bytes(
+        "CONNECT bad.test:443 HTTP/1.1\r\nHost: bad.test:443\r\n\r\n"), 500, "0", "",
+        string.as_bytes("")) {
+        return false
+    }
+    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
+    let (r0, w0) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut refused_in = take r0
+    let refused_until = At(c, after_ms(host.mono_ns(c), 90))
+    let refusal = string.as_bytes(
+        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nGET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    let refusing = task.spawn(tasks, bytes 1024, ClientJob(w: take w0, raw: http.copy_bytes(
+        refusal), until: refused_until), client_write)
+    let mut refused: Bytes = list.with_capacity(512)
+    if !client_end(mut refused_in, mut refused, refused_until) {
+        return false
+    }
+    let _ = task.join(take refusing)
+    let mut first = http1.head()
+    if http1.response(refused, mut first) != Complete || first.status != 407 {
+        return false
+    }
+    let rest = list.slice(refused, first.end, list.len(refused))
+    let mut second = http1.head()
+    if http1.response(rest, mut second) != Complete || second.status != 201 || list.slice(rest,
+        second.end, list.len(rest)) != string.as_bytes("fixed") {
+        return false
+    }
+    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut input = take r
+    let mut output = take w
+    let until = after_ms(host.mono_ns(c), 90)
+    let request = string.as_bytes(
+        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\nX")
+    if !client_send(mut output, request, At(c, until)) {
+        return false
+    }
+    let mut received: Bytes = list.with_capacity(512)
+    if client_head(mut input, mut received, c, until) != 200 {
+        return false
+    }
+    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
+    if !route_wire(n, c, addr, request, 503, "0", "", string.as_bytes("")) {
+        return false
+    }
+    if !client_send(mut output, string.as_bytes("abc"), At(c, until)) || !client_end(mut input,
+        mut received, At(c, until)) {
+        return false
+    }
+    let mut h = http1.head()
+    http1.response(received, mut h) == Complete && h.status == 200 && framing_free(received, h) &&
+        list.slice(received, h.end, list.len(received)) == string.as_bytes("Xabc")
+}
+
+// HTTP-4(8). Without a CONNECT route a well-formed CONNECT still gives 501, and
+// a CONNECT route names only the `*` pattern.
+// expect: run http_connect_unrouted(network) = true
+fn http_connect_unrouted(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut probe: router.Builder[EchoState] = router.builder()
+    if let Ok(()) = router.add(mut probe, "CONNECT", "/", router.raw(connect_route)) {
+        return false
+    }
+    let mut routes: router.Builder[EchoState] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
+    let (server, addr) = listen_with_routes(n, c, tasks, test_config(), result.unwrap(router.build(
+        take routes)))
+    route_wire(n, c, addr, string.as_bytes(
+        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n"), 501, "0", "",
+        string.as_bytes(""))
+}
+
 fn next_stream_item(mut index: u64) -> Result[Option[Bytes], Capacity] {
     index += 1
     if index == 1 {

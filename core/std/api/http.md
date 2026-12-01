@@ -96,6 +96,9 @@ before granting the handover and returns 403 for a refused Origin. It returns a 
 an ordinary reply (426 carries `Sec-WebSocket-Version: 13`) or adds the accept
 field and any selected subprotocol to the upgrade spec. The promoted task still calls `upgrade.start`; read-ahead bytes
 remain its first frame input.
+On a CONNECT route, `connect_target(request)` returns the target's host and
+port as a `ConnectTarget`, and `tunnel_offer(request)` admits only CONNECT.
+Accept with `upgrade.tunnel` or refuse with a non-2xx reply.
 The connection parses and routes one request at a time. A worker runs the selected handler. The connection services its body reads and owns the final write.
 
 Build `OriginPolicy` with `origin_policy(take origins, require_origin)`.

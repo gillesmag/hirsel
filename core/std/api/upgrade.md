@@ -25,6 +25,11 @@ Any `S: send` fits the state field. The factory can allocate up to `state_max`.
 The admitted task moves the state into `run` once. A refused spawn drops it.
 For encoded targets, set `PromotionConfig.make_session` to `None`.
 
+`tunnel(request, bytes, take target)` accepts a CONNECT request in the same way.
+The connection writes `200 OK` with the spec's fields and no framing fields, and
+the socket then carries the raw tunnel bytes.
+[CONNECT](../../../docs/spec/http.md#http-10-outcomes).
+
 The protocol's first call is `start(take handover)`. It decodes the argument
 inside the protocol task's reservation and asks the owner to send the full 101. It then returns the
 protocol socket and decoded argument. A contextual entry uses `Started[()]`

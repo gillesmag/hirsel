@@ -518,6 +518,38 @@ pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] 
     Error(InvalidUpgrade)
 }
 
+/// Admits a tunnel only on a CONNECT request. Returns the state limit as upgrade_offer does.
+pub fn tunnel_offer(r: Request) -> Result[u64, HandlerError] {
+    if !r.meta.connect {
+        return Error(InvalidUpgrade)
+    }
+    Ok(r.state_max)
+}
+
+/// The host and port a CONNECT names in its authority-form target (RFC 9112 §3.2.3).
+/// An IP literal's brackets are removed. Other methods give None.
+pub type ConnectTarget: send {
+    host: String,
+    port: u16
+}
+
+pub fn connect_target(r: Request) -> Option[ConnectTarget] {
+    if !r.meta.connect {
+        return None
+    }
+    let authority = part(r.input, r.meta.authority?)
+    let (end, port) = http_connection_fields.authority_port(authority)?
+    let host = if authority[0] == b'[' {
+        list.slice(authority, 1, end - 1)
+    } else {
+        list.slice(authority, 0, end)
+    }
+    match string.from_utf8(copy_bytes(host)) {
+        Ok(take text) => Some(ConnectTarget(host: take text, port)),
+        Error(_) => None,
+    }
+}
+
 pub fn handover_limits(r: Request) -> (u64, u64) {
     (r.out_cap, r.state_max)
 }
@@ -1202,7 +1234,13 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
         }
     }
     match take outcome {
-        Reply(take reply) => respond(take reply, responder),
+        // A 2xx answer to CONNECT opens a tunnel (RFC 9110 §9.3.6). Only upgrade.tunnel does.
+        Reply(take reply) => if meta.connect && reply.status >= 200 && reply.status < 300 {
+            Error(InvalidUpgrade)
+        } else {
+            respond(take reply, responder)
+        },
+        Stream(_) if meta.connect => Error(InvalidUpgrade),
         Upgrade(take spec) => {
             let mut out: Bytes = list.with_capacity(cfg.out_cap)
             let mut cache = http_writer.date_cache()
@@ -1365,6 +1403,9 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     }
     let bytes_left = int.saturating_sub(cfg.handler_bytes, used)
     let Some(entry) = selected else {
+        if meta.connect {
+            return reject(mut b, 501)
+        }
         let made = bound bytes bytes_left {
             route_response(routes, normalized, star)
         }
@@ -1988,7 +2029,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
         // before exposing inline bytes, reading the body or sending Continue.
         let framed = http_connection_fields.frame_fields(input, parsed, fields,
             18446744073709551615u64)
-        let wire: Result[Framing, BodyError] = if policy.upgrade_requested {
+        let wire: Result[Framing, BodyError] = if policy.upgrade_requested || policy.connect {
             match framed {
                 Ok(Empty) => Ok(Empty),
                 Ok(ContentLength(0)) => Ok(Empty),
@@ -2163,6 +2204,9 @@ pub type FrontRequest {
 pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, body_max: u64,
     head_max: u64) -> Result[FrontRequest, u16] {
     let (meta, fields) = http_connection_fields.request_policy(data, view head)?
+    if meta.connect {
+        return Error(501)
+    }
     let wire = http_connection_fields.frame_fields(data, view head, fields,
         body_max) ?=> |problem| problem.status
     let mut decoded_path: List[String] = list.new()

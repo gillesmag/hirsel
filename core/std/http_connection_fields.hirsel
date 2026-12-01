@@ -160,6 +160,26 @@ pub fn valid_authority(b: Bytes) -> bool {
     }
 }
 
+/// Splits an authority-form target (`uri-host ":" port`, RFC 9112 §3.2.3) into the end of
+/// its host and its port. A missing port or an invalid authority gives None.
+pub fn authority_port(b: Bytes) -> Option[(u64, u16)] {
+    if !valid_authority(b) {
+        return None
+    }
+    let n = list.len(b)
+    let from = if b[0] == b'[' {
+        list.find_byte(b, 1, n, b']')?
+    } else {
+        0u64
+    }
+    let colon = list.find_byte(b, from, n, b':')?
+    let port = int.parse_decimal_span(b, colon + 1, n, 65535)
+    match port {
+        Ok(value) => Some((colon, int.narrow(value))),
+        Error(_) => None,
+    }
+}
+
 pub fn reserved_field(name: Bytes) -> bool {
     http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
         string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
@@ -342,6 +362,8 @@ pub type RequestHead {
     query: http1.Span,
     expect_continue: bool,
     upgrade_requested: bool,
+    /// A CONNECT whose authority-form target is `authority` (RFC 9112 §3.2.3).
+    connect: bool,
     close: bool
 }
 
@@ -425,7 +447,14 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
         return Error(400)
     }
     if verb == string.as_bytes("CONNECT") {
-        return Error(501)
+        if authority_port(part(b, h.target)) == None {
+            return Error(400)
+        }
+        let end = h.target.end
+        let head = RequestHead(authority: Some(h.target), path: http1.Span(start: end, end),
+            query: http1.Span(start: end, end), expect_continue: expect, upgrade_requested: false,
+            connect: true, close: close || h.version == 0 && !keep_alive)
+        return Ok((head, wire_fields))
     }
     let mut start = h.target.start
     let end = h.target.end
@@ -478,7 +507,7 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
     let head = RequestHead(authority: host, path: http1.Span(start, end: path_end),
         query: http1.Span(start: query_at, end), expect_continue: expect,
         upgrade_requested: h.version == 1 && upgrade_field && connection_upgrade(b, h, connections),
-        close: close || h.version == 0 && !keep_alive)
+        connect: false, close: close || h.version == 0 && !keep_alive)
     Ok((head, wire_fields))
 }
 

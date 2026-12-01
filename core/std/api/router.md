@@ -28,6 +28,8 @@ A literal hit takes precedence over parameter routes for that method. The
 most specific matching parameter route wins regardless of order.
 
 HEAD selects an explicit HEAD route if one matches, then falls back to GET.
+A `CONNECT` route takes the pattern `*`, which matches every authority-form
+target. Any other CONNECT pattern returns InvalidPattern.
 Both responses omit the body. An unrouted path gives 404. A path with routes
 for other methods gives 405 with Allow. OPTIONS * gives 204 with the server's
 Allow. Allow includes HEAD wherever GET is available.
