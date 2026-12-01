@@ -1121,6 +1121,50 @@ The head task owns the Db, so it drives the store's upkeep itself, one bounded s
 
 <a id="host"></a>
 
+### 12.6 Claimed work
+
+Some work must run in a client process, because that process holds what the Place must not hold. A Place hands such work out through **queue families**. An item is claimed by one client at a time under a lease the client renews, and the claimant completes it in a transaction of its own.
+
+**The item is a trigger row.** A queue item is a row of `store.triggers.pending` whose observer is `Queued`. It has a trigger Id, its outcome is read with `triggers.outcome`, and `triggers.request_cancel` cancels it. Its entry is the family's release entry and its stored argument is `triggers.Released[A] { id, arg }`. The table `store.triggers.ready` holds one row, keyed `(family, key, due, id)` with a unit value, for each item a client may claim now. It also holds one **marker** row per queue, keyed `(family, key, 0, zero Id)`, exactly while that queue has such a row. An item that waits for a claim has no entry in the due index, so the head does not scan it and it never wakes a cold Place.
+
+**Family.** `triggers.family(name, lease_ms, max_attempts, release)` names a family. `release` is a transact entry on the trigger entry list, `fn(mut tx, H, Caller, take Released[A]) -> Result[R, E]`. `lease_ms` and `max_attempts` have no default; `max_attempts = 0` is refused with `AttemptLimit`. Both are copied into each item when it is written, so a later change applies to later items. A queue within a family is a `Bytes` key chosen when an item is written and when it is claimed.
+
+**Calls.** The Place's own transact entries make these calls, so authorization stays in application code (rule 13):
+
+| Call | Effect |
+|---|---|
+| `triggers.enqueue(tx, t, entries, family, key, arg, when)` | Writes one item. Due now, it is claimable when the transaction commits. Due later, the head makes it claimable at its due time. |
+| `triggers.claim(tx, t, family, key, caller)` | Hands the queue's first claimable item, by due time and then Id, to `caller`: `Some(Claimed { id, fence, arg, until })`, or `None` when the queue has none. The fence is the item's hand-out count. The lease ends at `until`, the transaction's wall time plus `lease_ms`. |
+| `triggers.renew(tx, t, id, fence, caller)` | `Until(t)`: the lease now ends `lease_ms` after this transaction's wall time. `Cancelled`: a cancel was requested and the lease is not extended. |
+| `triggers.complete(tx, t, id, fence, caller)` | Consumes the item with outcome `Returned`, in the same transaction as the caller's other writes. |
+| `triggers.ready_answer(t, family, key)` | The answer of the family's ready view. It covers the queue's marker row alone and reads nothing. A change to the queue is a Cover-only hit (§3 G2): the view does not re-run and no session is fenced, whatever the number of claimants. |
+
+**Guarantees.**
+
+- **One holder per hand-out.** An item is held by the `Caller` (issuer and subject) that claimed it. `renew` and `complete` succeed only for that `Caller` with the current fence. Any other fence or `Caller` is `StaleAttempt`, as a stale attempt is for `triggers.fence`.
+- **A session end releases nothing.** The holder may reconnect as the same `Caller` and renew or complete under the same fence.
+- **Release at lease expiry only.** The head releases a held item at its lease end. Until the head has done so, the holder's `renew` and `complete` still succeed. When the item has been handed out fewer than `max_attempts` times it becomes claimable again, and its next hand-out has the next fence. Otherwise the head runs the release entry and consumes the item with that entry's `Returned` outcome. The release entry is the dead-letter outcome; there is no dead-letter table. It settles as an obligation does (§12.1): its `Error`, a refusal or a fault leaves the item for a retry.
+- **Cancel.** A cancelled item that is not held is consumed as `Cancelled` and is never handed out. On a held item, `renew` answers `Cancelled`, `complete` is refused with `CancelRequested`, and the head consumes the item as `Cancelled` at its lease end.
+- **Forks.** A row of `store.triggers.ready` that a fork inherited names an inert trigger. A claim deletes up to 32 of them and then answers `None`. The marker goes with the queue's last row, so a claimant's later `client.claim` continues a longer sweep.
+- **The drive.** Delivery of a later due time, lease expiry and the release entry are trigger work, so they need the Place's trigger drive (§12.1).
+
+**Client.** A client names the family it serves by the family's two registered entries: its ready view, a `query_as` over the slot `triggers.ready_slot()` whose answer is `triggers.ready_answer`, and its take entry, a transact entry that returns `triggers.claim`'s answer. Both take the queue key.
+
+- `client.serve(c, ready_view, take_entry, key, call_ms, within_ms)` subscribes to the ready view once.
+- `client.claim(c, serving, within_ms)` returns `Some(work)`, or `None` when `within_ms` passes. It calls the take entry only while the subscription's image shows the marker. Otherwise it waits in `client.changed` (§1.2 "Waiting for a change"). No timer polls the Place, and a claimant's image holds at most one row, whatever the queue's depth. A take that finds nothing, because other claimants took the queue's last items first, waits for the next change.
+- A take call that ends `Abandoned` gives `Unanswered`. If it committed, the item stays leased to this `Caller` until its lease ends.
+- Renew and complete are `client.call`s on the application's entries.
+- `client.leave(c, serving)` unsubscribes.
+
+**A Place as claimant.** A granted trigger attempt whose `G` carries `Net`, `Tasks`, `Clock`, `Random` and the other Place's address connects with `client.client_at` and uses the same calls. The other Place sees an ordinary session and its bound `Caller`.
+
+**Laws** (`runner-queue-laws.hirsel`, real clients over loopback):
+
+- `queue_lost_claimant`: a claimant that stops renewing loses the item at its lease end. The next claimant gets the next fence, its completion commits once, and the first claimant's completion and renew are refused. A cancelled queued item is never handed out; a cancelled held item answers `Cancelled` to renew and refuses its completion.
+- `queue_reconnect_keeps_claim`: the holder closes its session, connects again as the same `Caller`, renews and completes under the same fence. No other claimant is handed the item, before or after the first lease's end.
+- `queue_no_double_hand_out`: a seeded sweep of three concurrent claimants over one queue, with items due now and later, completed, lapsed once and lapsed to the release entry. Every `(item, fence)` is handed out exactly once, and completions and releases equal the count the family's settings give.
+- `queue_place_claims`: a granted trigger attempt in Place A claims and completes an item of Place B's queue with the client calls a process uses. B counts one completion, and a second claimant on B is handed nothing.
+
 ## 14. Cold places under the platform host
 
 The host wakes a cold place for an arrival or a committed due trigger. The wake protocol also applies to in-process places (§14.9).

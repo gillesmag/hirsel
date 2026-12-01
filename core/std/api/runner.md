@@ -546,6 +546,19 @@ triggers together. If the callback returns a typed error, the transaction
 keeps the error result and rolls back the callback's writes. A park uses this
 form to commit its state and a fresh `At(T)` trigger, then returns from the
 process.
+
+### Claimed work
+
+A queue family hands trigger rows to clients (RUNNER-SPEC §12.6).
+`triggers.family(name, lease_ms, max_attempts, release)` names it; `release` is a listed
+transact entry taking `triggers.Released[A]`. A transaction writes an item with
+`triggers.enqueue(mut tx, tables, entries, family, key, arg, when)`. The Place's own
+entries call `triggers.claim`, `triggers.renew` and `triggers.complete` with the bound
+Caller, and a `query_as` over the slot `triggers.ready_slot()` answers
+`triggers.ready_answer`. A client serves a queue with `client.serve` and waits for work
+with `client.claim`; renew and complete are ordinary calls. `triggers.request_cancel`
+cancels an item as it cancels any trigger.
+
 ### Held runs
 
 A new activation (a deploy, a standalone install or a `hirsel dev` rebuild) would

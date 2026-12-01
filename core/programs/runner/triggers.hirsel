@@ -16,7 +16,8 @@ pub type Hold: codec + send = Request(u64, u64, Bytes, Bytes) | Revision(Bytes, 
 pub type Work: codec + send = Invocation | Obligation(Bytes)
 
 /// A named alarm's argument is its schedule.Tick (name and anchor).
-pub type Observer: codec + send = Run(Work) | NamedAlarm
+/// A queued item is work a client claims (triggers-queue.hirsel).
+pub type Observer: codec + send = Run(Work) | NamedAlarm | Queued(Lease)
 
 pub type Terminal: codec + send = BusinessError(Bytes) | Returned(Bytes) | Raised(u32) | OutOfTime(
     u64) | OutOfBytes(u64, u64) | Gone | Cancelled | Cap
@@ -43,7 +44,8 @@ type SubRow: codec + send {
 pub opaque type Tables: shareable + send {
     rows: store.Table[Id, SubRow],
     due: store.Index[u64, Id, SubRow, ()],
-    outcomes: store.Table[Id, Terminal]
+    outcomes: store.Table[Id, Terminal],
+    ready: store.Table[Slot, ()]
 }
 
 pub opaque type Entry[A] {
@@ -92,6 +94,10 @@ fn outcomes_name() -> String {
     "store.triggers.outcomes"
 }
 
+fn ready_name() -> String {
+    "store.triggers.ready"
+}
+
 fn put_id(id: Id, out: std.codec.KeySink) {
     std.key_sink.write_u64(id.store_hi, out)
     std.key_sink.write_u64(id.store_lo, out)
@@ -125,7 +131,9 @@ fn id_key() -> std.codec.Key[Id] {
 
 fn row_due(_id: Id, row: SubRow) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
-    list.push(mut keys, row.due)
+    if !awaits_claim(row) {
+        list.push(mut keys, row.due)
+    }
     Ok(take keys)
 }
 
@@ -138,7 +146,10 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     let rows = store.finish(mut d, take pending)?
     let completed = store.declare_table(mut d, outcomes_name(), id_key(), terminal)?
     let outcomes = store.finish(mut d, take completed)?
-    Ok(Tables(rows: take rows, due: take due, outcomes: take outcomes))
+    let slot_key: std.codec.Key[Slot] = std.codec.key_of()
+    let claimable = store.declare_table(mut d, ready_name(), take slot_key, std.codec.of_unit())?
+    let ready = store.finish(mut d, take claimable)?
+    Ok(Tables(rows: take rows, due: take due, outcomes: take outcomes, ready: take ready))
 }
 
 pub fn present(snap: store.Snapshot) -> Result[bool, store.Error] {
@@ -645,6 +656,7 @@ pub fn release(mut tx: store.Tx, t: Tables, id: Id, revision: Option[Bytes]) -> 
 
 pub fn request_cancel(mut tx: store.Tx, t: Tables, id: Id) -> Result[(), Error] {
     let mut row = read(mut tx, t, id)?
+    withdraw(mut tx, t, id, row)?
     row.cancel = true
     stored(store.put(mut tx, t.rows, id, row))
 }
@@ -680,7 +692,7 @@ pub fn finish_cancel(mut tx: store.Tx, t: Tables, p: Pending) -> Result[(), Erro
 fn alarm_owner(owner: Observer) -> bool {
     match owner {
         NamedAlarm => true,
-        Run(_) => false
+        _ => false
     }
 }
 

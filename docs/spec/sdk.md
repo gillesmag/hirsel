@@ -129,6 +129,22 @@ fresh complete. Reset and reconnect resubscribe using new wire subscription
 IDs and keep application handle IDs. `Ended` gives the reason and handle ID
 for a subscription that ended. `Room` carries the parts of a Live frame.
 
+### Claimed work
+
+A Place hands work to client processes through queue families
+([RUNNER-SPEC §12.6](../../core/programs/runner/RUNNER-SPEC.md#126-claimed-work)).
+The SDKs add no calls for it. A family appears in the generated API as the
+application's own entries: a ready view and a take entry, both taking the queue
+key, plus the entries that renew and complete.
+
+A TypeScript or Rust client subscribes to the ready view once. When the
+subscription's image shows a row, it calls the take entry and receives
+`{ id, fence, arg, until }` or nothing. It renews before `until` and completes
+with `id` and `fence`. A session end releases nothing: after a reconnect under
+the same Caller, the same `id` and `fence` still renew and complete. An item
+whose lease ends without a renew is handed out again under the next fence, and
+calls under the old fence are refused.
+
 ### Event subscriptions
 
 Call `api.subscribeDecoded.<module>.<feed>(topic)` to subscribe with the

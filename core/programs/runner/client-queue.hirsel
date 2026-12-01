@@ -1,0 +1,77 @@
+// Claimed work (RUNNER-SPEC §12.6). A client names the queue family it serves by the
+// family's two registered entries: its ready view and its take entry, both keyed by the
+// queue's Bytes key.
+pub opaque type Serving[T, E] {
+    ready: Subscription[()],
+    take_entry: Callee[Bytes, Result[Option[T], E]],
+    key: Bytes,
+    call_ms: u32
+}
+
+pub type ClaimError[E] = Link(CallError) | Entry(E) | Faulted(runner.Fault) | Turned(runner.Refusal)
+    | Unanswered
+
+/// Subscribes to the family's ready view for queue `key`. `call_ms` is the deadline of
+/// each take call `claim` makes.
+pub fn serve[T: codec, E: codec](mut c: Client, ready: ViewEntry[Bytes, ()], take_entry: Callee[
+    Bytes, Result[Option[T], E]], key: Bytes, call_ms: u32, within_ms: u64) -> Result[Serving[T, E],
+    CallError] waits {
+    let sub = subscribe(mut c, ready, clone(key), within_ms)?
+    Ok(Serving(ready: take sub, take_entry: clone(take_entry), key: clone(key), call_ms: call_ms))
+}
+
+pub fn leave[T, E](mut c: Client, take s: Serving[T, E]) -> () waits {
+    unsubscribe(mut c, s.ready)
+}
+
+/// Waits up to `within_ms` for an item of the served queue and takes it. None when the
+/// time passes with nothing taken. It calls the take entry only while the ready view's
+/// image shows a slot, and otherwise waits in `changed`; no timer polls the Place.
+/// `Unanswered` means a take call was abandoned: if it committed, the item stays leased
+/// to this Caller until its lease expires.
+pub fn claim[T: codec, E: codec](mut c: Client, s: Serving[T, E], within_ms: u64) -> Result[Option[
+    T], ClaimError[E]] waits {
+    let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
+    let mut after: Option[u64] = None
+    loop {
+        let image = match after {
+            None => current(c, s.ready, 0u64) ?=> Link,
+            Some(version) => {
+                let left = int.saturating_sub(until, host.mono_ns(c.clock))
+                if left == 0u64 {
+                    return Ok(None)
+                }
+                match changed(mut c, s.ready, version, (left + 999999u64) / 1000000u64) {
+                    Ok(take seen) => Some(take seen),
+                    Error(Deadline(_)) => return Ok(None),
+                    Error(take why) => return Error(Link(take why)),
+                }
+            },
+        }
+        let Some(take seen) = take image else {
+            after = Some(0u64)
+            continue
+        }
+        after = Some(seen.version)
+        let mut offered = false
+        for row in seen.rows {
+            offered = offered || match row.value {
+                Some(_) => true,
+                None => false,
+            }
+        }
+        if !offered {
+            continue
+        }
+        let Replied(answer: take answer, ..) = call(mut c, s.take_entry, clone(s.key),
+            s.call_ms) ?=> Link
+        match take answer {
+            Returned(Ok(Some(take work))) => return Ok(Some(take work)),
+            Returned(Ok(None)) => (),
+            Returned(Error(take refusal)) => return Error(Entry(take refusal)),
+            Failed(take fault) => return Error(Faulted(take fault)),
+            Refused(take refusal) => return Error(Turned(take refusal)),
+            Abandoned => return Error(Unanswered),
+        }
+    }
+}

@@ -333,6 +333,20 @@ fn cancel_trigger(mut db: store.Db, tables: triggers.Tables, p: triggers.Pending
     Ok(trigger_commit(take settled)?.ticket)
 }
 
+// A due queue row that is not exhausted becomes claimable. None when the Store's clock
+// has not reached its due time.
+fn requeue_trigger(mut db: store.Db, tables: triggers.Tables, p: triggers.Pending) -> Result[Option[
+    store.Ticket], store.Error] waits {
+    let moved = store.run(mut db, None, (store.copy_env(tables), store.copy_env(p)), fn(mut tx,
+        call_env) -> Result[(), triggers.Error] {
+        triggers.requeue(mut tx, call_env.0, call_env.1)
+    })
+    match take moved {
+        Ok(Aborted(store.Undone(value: NotDue, ..))) => Ok(None),
+        other => Ok(Some(trigger_commit(take other)?.ticket)),
+    }
+}
+
 fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p: triggers.Pending,
     choices: triggers.Entries) -> Result[Option[Bytes], store.Error] {
     match trigger_key(r, p, choices)? {
@@ -342,7 +356,8 @@ fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p:
 }
 
 /// Runs each pending trigger that is due by the Store's clock once, in due order, through the
-/// head's own trigger transaction: a cancelled row settles `Cancelled`; a transact or emitting
+/// head's own trigger transaction: a cancelled row settles `Cancelled`; a queue row that is not
+/// exhausted becomes claimable; a transact or emitting
 /// target decodes its argument, runs, and settles its row with `finish_transact` in the same
 /// transaction; a row whose target is not registered settles `Gone`. Each settlement is durable
 /// before the next row starts. A row whose run asks for a retry stays pending and is not run
@@ -371,6 +386,11 @@ pub fn run_due_triggers[G: send, H: shareable + inert + send](mut db: store.Db, 
         map.insert(mut tried, triggers.pending_id(p), ())
         let ticket = if triggers.cancelling(p) {
             cancel_trigger(mut db, tables, p)?
+        } else if triggers.is_queued(p) && !triggers.exhausted(p) {
+            let Some(ticket) = requeue_trigger(mut db, tables, p)? else {
+                continue
+            }
+            ticket
         } else if triggers.is_granted(p) && !triggers.is_alarm(p) {
             return Error(Missing("granted trigger"))
         } else {
@@ -528,6 +548,14 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
     }
     if triggers.cancelling(p) {
         let ticket = cancel_trigger(mut hd.db, drive.tables, p)?
+        publish_trigger(mut hd, ticket)?
+        return Ok(true)
+    }
+    if triggers.is_queued(p) && !triggers.exhausted(p) {
+        let Some(ticket) = requeue_trigger(mut hd.db, drive.tables, p)? else {
+            arm_trigger_timer(mut drive, due)?
+            return Ok(false)
+        }
         publish_trigger(mut hd, ticket)?
         return Ok(true)
     }

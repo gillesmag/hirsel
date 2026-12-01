@@ -128,7 +128,10 @@ fn law_old_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     let rows = store.finish(mut d, take pending)?
     let completed = store.declare_table(mut d, outcomes_name(), id_key(), terminal)?
     let outcomes = store.finish(mut d, take completed)?
-    Ok(Tables(rows: take rows, due: take due, outcomes: take outcomes))
+    let slot_key: std.codec.Key[Slot] = std.codec.key_of()
+    let claimable = store.declare_table(mut d, ready_name(), take slot_key, std.codec.of_unit())?
+    let ready = store.finish(mut d, take claimable)?
+    Ok(Tables(rows: take rows, due: take due, outcomes: take outcomes, ready: take ready))
 }
 
 // A release whose `due` extractor differs reaches a disk store only as a Migrate
