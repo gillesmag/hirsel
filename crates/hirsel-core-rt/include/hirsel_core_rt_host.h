@@ -346,6 +346,9 @@ HirselCoreHostOutcome hirsel_core_exec_narrow(HirselCoreContext *, uint64_t exec
 /* FORM TLS connect: the outcome and four network-order peer digest words. */
 typedef struct { HirselCoreHostOutcome outcome; uint64_t peer[4]; } HirselCoreTlsConnectOutcome;
 HirselCoreTlsConnectOutcome hirsel_core_tls_connect(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint64_t);
+/* FORM tls.connect_presenting: connect's operands with the chain list and
+   the client key's designation after the roots. */
+HirselCoreTlsConnectOutcome hirsel_core_tls_connect_presenting(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *chain, uint64_t secret, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint64_t);
 /* RECV_BOUNDED (27): max_receive clips the request buffer's writable spare
    capacity. The caller's carrier publishes only the delivered length. */
 HirselCoreHostOutcome hirsel_core_host_recv_bounded(HirselCoreContext *, uint64_t, HirselCoreBuffer *, uint64_t max_receive, uint8_t, uint64_t, uint64_t, uint64_t);
@@ -416,8 +419,11 @@ HirselCoreHostOutcome hirsel_core_host_send_pair(HirselCoreContext *, uint64_t, 
    protocol_out points to a 255-byte buffer with length initially zero.
    peer_out points to 32 writable bytes. binding_out points to a 64-byte
    buffer with length initially zero. Success returns the stream key.
-   NetError tag 9 carries the TLS case in the low byte and detail in the second.
-   The input Socket is consumed on all returns. */
+   chain and key are tls.connect_presenting's: entries, each a u32
+   little-endian length and that many DER bytes, and the client key's
+   designation, whose bytes stay run-owned. Both are empty for tls.connect.
+   NetError tag 9 carries the TLS case in the low byte and detail in the second
+   (Unrequested 10). The input Socket is consumed on all returns. */
 #define HIRSEL_CORE_TLS_CONNECT 22
 typedef struct {
     uint64_t network[21];
@@ -425,12 +431,14 @@ typedef struct {
     uint8_t trust;
     HirselCoreBuffer roots;
     HirselCoreView alpn;
+    HirselCoreView chain;
+    uint64_t key;
     HirselCoreBuffer *protocol_out;
     uint8_t *peer_out;
     HirselCoreBuffer *binding_out;
     void *runtime_state;
 } HirselCoreTlsRequest;
-HirselCoreHostOutcome hirsel_core_host_tls_connect(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreView *, uint8_t, const HirselCoreBuffer *, const HirselCoreView *, HirselCoreBuffer *, uint8_t *, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreHostOutcome hirsel_core_host_tls_connect(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreView *, uint8_t, const HirselCoreBuffer *, const HirselCoreView *, const HirselCoreView *chain, uint64_t key, HirselCoreBuffer *, uint8_t *, uint8_t, uint64_t, uint64_t, uint64_t);
 /* SEND_SECRET (23): buffer is before, the network prefix's first word points
    to after, and secret borrows the run-owned bytes. The operation returns zero
    on success and reports the committed prefix in written on failure. */

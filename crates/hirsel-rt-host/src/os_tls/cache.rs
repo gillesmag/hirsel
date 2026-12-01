@@ -202,6 +202,32 @@ impl Cache {
         Ok(config)
     }
 
+    /// `connect_presenting`'s configuration: TLS 1.3 alone, the credential's
+    /// resolver, and no ticket offered or stored, so no session stands for
+    /// the credential. It is built per handshake and never retained (TLS-1).
+    pub(crate) fn presenting_config(
+        &self,
+        roots: Arc<RootCertStore>,
+        alpn: Vec<Vec<u8>>,
+        presenting: Arc<super::Presenting>,
+    ) -> Result<Arc<ClientConfig>, Outcome> {
+        let mut config =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .map_err(protocol_error)?
+                .with_root_certificates(roots)
+                .with_client_cert_resolver(presenting);
+        #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
+        if let Some(now) = super::platform::test_trust().and_then(|test| test.now) {
+            config.time_provider = Arc::new(super::platform::ProviderClock { now: Some(now) });
+        }
+        config.resumption = Resumption::disabled();
+        config.enable_early_data = false;
+        config.alpn_protocols = alpn;
+        config.enable_secret_extraction = true;
+        Ok(Arc::new(config))
+    }
+
     pub fn refusals(&self) -> u64 {
         self.budget.lock().unwrap().refused
     }

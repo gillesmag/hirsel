@@ -47,6 +47,7 @@ impl HostOp {
             Self::UdpLocalAddr => native_import::hirsel_core_host_udp_local_addr,
             Self::NetNarrowUnix => native_import::hirsel_core_net_narrow_unix,
             Self::TlsConnect => native_import::hirsel_core_tls_connect,
+            Self::TlsConnectPresenting => native_import::hirsel_core_tls_connect_presenting,
             Self::TlsHello => native_import::hirsel_core_host_tls_hello,
             Self::TlsAccept => native_import::hirsel_core_tls_accept,
             Self::TlsServerName => native_import::hirsel_core_tls_server_name,

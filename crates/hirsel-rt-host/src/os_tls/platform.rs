@@ -104,7 +104,10 @@ impl TimeProvider for ProviderClock {
     }
 }
 
-pub(super) fn configure(alpn: Vec<Vec<u8>>) -> Result<(Arc<ClientConfig>, Arc<Deferred>), Outcome> {
+pub(super) fn configure(
+    alpn: Vec<Vec<u8>>,
+    presenting: Option<Arc<super::Presenting>>,
+) -> Result<(Arc<ClientConfig>, Arc<Deferred>), Outcome> {
     let crypto = Arc::new(rustls::crypto::ring::default_provider());
     #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
     let test = test_trust();
@@ -118,12 +121,21 @@ pub(super) fn configure(alpn: Vec<Vec<u8>>) -> Result<(Arc<ClientConfig>, Arc<De
         #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
         test,
     });
-    let mut config = ClientConfig::builder_with_details(crypto, clock)
-        .with_safe_default_protocol_versions()
+    // A presenting client offers TLS 1.3 alone, where its certificate is
+    // encrypted (TLS-1).
+    let versions: &[&rustls::SupportedProtocolVersion] = match presenting {
+        Some(_) => &[&rustls::version::TLS13],
+        None => rustls::DEFAULT_VERSIONS,
+    };
+    let builder = ClientConfig::builder_with_details(crypto, clock)
+        .with_protocol_versions(versions)
         .map_err(protocol_error)?
         .dangerous()
-        .with_custom_certificate_verifier(verifier.clone())
-        .with_no_client_auth();
+        .with_custom_certificate_verifier(verifier.clone());
+    let mut config = match presenting {
+        Some(presenting) => builder.with_client_cert_resolver(presenting),
+        None => builder.with_no_client_auth(),
+    };
     config.resumption = Resumption::disabled();
     config.alpn_protocols = alpn;
     config.enable_secret_extraction = true;

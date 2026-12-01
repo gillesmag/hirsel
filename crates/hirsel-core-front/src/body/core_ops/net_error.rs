@@ -151,7 +151,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         let join = self.new_block(&[]);
         // TlsFailure's cases in declaration order; the runtime sends no other.
-        for i in 0..10 {
+        for i in 0..11 {
             let on = self.runtime_compare(k, case, u64::from(i), n).unwrap();
             let yes = self.new_block(&[]);
             let no = self.new_block(&[]);
@@ -166,7 +166,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             if i == 0 {
                 let (_, certificate) = self.net_case_field(ty, to, 0, 0, n).unwrap();
-                for case in 0..4 {
+                // Every CertFailure but Invalid, which is also the default.
+                for case in [0, 1, 2, 3, 5] {
                     let on = self.runtime_compare(k, detail, u64::from(case), n).unwrap();
                     let yes = self.new_block(&[]);
                     let no = self.new_block(&[]);

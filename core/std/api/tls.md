@@ -10,6 +10,15 @@ of the peer's leaf certificate in four big-endian words. Use `System` for
 the system roots or `Roots(pem)` for an exact PEM bundle. The Net grant must
 cover the verification name, port and trust policy.
 
+To present a client certificate, call `tls.connect_presenting(n, s, name, trust,
+chain, key, alpn, until)` with the chain as DER certificates, leaf first, and a
+`Secret` granted `mtls_client_id(<patterns>)` whose patterns cover `name`, else
+`Denied`. The key takes the kinds `tls.accept` takes and must match the leaf,
+else `Tls(Key)`. Only TLS 1.3 is offered, with no session tickets. A server that
+asks for no certificate gives `Tls(Unrequested)`. Success means the certificate
+was sent; a server that refuses it fails your first receive with
+`Tls(Protocol(alert))`.
+
 Use ordinary `host.recv_bounded` and `host.send_pair` on the returned halves.
 A receive of zero bytes means the peer closed TLS cleanly. Transport EOF
 without a TLS close notification gives `Tls(Truncated)`.

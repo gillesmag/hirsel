@@ -431,6 +431,7 @@ operations! {
     ("net", "class", Lane::Runtime(Kernel::Net(HostOp::NetClass)), "B", "net18-s1-2446", false),
     ("net", "denials", Lane::Runtime(Kernel::Net(HostOp::NetDenials)), "B", "net18-s1-2446", false),
     ("tls", "connect", Lane::Runtime(Kernel::Net(HostOp::TlsConnect)), "B", "tls-t1-1442", false),
+    ("tls", "connect_presenting", Lane::Runtime(Kernel::Net(HostOp::TlsConnectPresenting)), "B", "mtls-client-build-9097", false),
     ("tls", "hello", Lane::Runtime(Kernel::Net(HostOp::TlsHello)), "B", "tls-accept-build-2679", false),
     ("tls", "server_name", Lane::Runtime(Kernel::Env(HostOp::TlsServerName)), "B", "tls-accept-build-2679", false),
     ("tls", "alpn_offers", Lane::Runtime(Kernel::Env(HostOp::TlsAlpnOffers)), "B", "edge-a1-alpn-9029", false),

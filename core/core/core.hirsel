@@ -250,7 +250,7 @@ pub type Handshake {
 }
 
 pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed
-    | Truncated | Chain | Key | Settings(TlsSetting)
+    | Truncated | Chain | Key | Settings(TlsSetting) | Unrequested
 
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 

@@ -84,6 +84,7 @@ impl HostOp {
             HostOp::TlsServerName => "tls_server_name",
             HostOp::TlsAlpnOffers => "tls_alpn_offers",
             HostOp::TlsAcceptVerified => "tls_accept_verified",
+            HostOp::TlsConnectPresenting => "tls_connect_presenting",
             HostOp::TlsVerifiedName => "tls_verified_name",
             HostOp::SendSecret => "send_secret",
             HostOp::SecretSeal => "secret_seal",

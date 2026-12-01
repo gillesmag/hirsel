@@ -361,6 +361,7 @@ macro_rules! native_imports {
             hirsel_core_tls_accept_verified Provider,
             hirsel_core_tls_alpn_offers Provider,
             hirsel_core_tls_connect Provider,
+            hirsel_core_tls_connect_presenting Provider,
             hirsel_core_tls_server_name Provider,
             hirsel_core_tls_verified_name Provider,
             hirsel_core_transfer Metered,

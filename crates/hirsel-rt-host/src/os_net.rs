@@ -741,7 +741,12 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 let protocol = &mut *tls.protocol_out;
                 let out = std::slice::from_raw_parts_mut(protocol.data, protocol.capacity);
                 let (len, binding, stream) =
-                    match s.stream.take().unwrap().finish(out, &mut *tls.peer_out) {
+                    match s
+                        .stream
+                        .take()
+                        .unwrap()
+                        .finish(sockets.fd(key), out, &mut *tls.peer_out)
+                    {
                         Ok(result) => result,
                         Err(outcome) => return tls_finish(tls, key, outcome),
                     };
@@ -800,9 +805,19 @@ unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
     let run = unsafe { &*state.run };
     let cache = crate::os_tls::Cache::run(run);
     let tx_capacity = cache.settings()?.committed_ciphertext;
+    // The credential loads before any byte is sent: `Tls(Key)` (TLS-1).
+    let presenting = match state.client.take() {
+        Some(client) => Some(off_slot(HostCall::Bounded, || {
+            crate::os_tls::Presenting::load(
+                client.chain,
+                client.key.bytes.as_deref().map(|b| &b[..]),
+            )
+        })?),
+        None => None,
+    };
     if state.roots.is_none() && platform_tls() {
         return off_slot(HostCall::Bounded, || {
-            Stream::platform(name, alpn, tx_capacity)
+            Stream::platform(name, alpn, presenting, tx_capacity)
         });
     }
     let roots = match state.roots.take() {
@@ -815,9 +830,11 @@ unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
     // Building a client configuration can take milliseconds of CPU.
     let cacheable = state.cacheable;
     off_slot(HostCall::Bounded, || {
-        cache
-            .client_config(roots, alpn, cacheable)
-            .and_then(|config| Stream::new(name, config, tx_capacity))
+        let config = match &presenting {
+            Some(presenting) => cache.presenting_config(roots, alpn, presenting.clone()),
+            None => cache.client_config(roots, alpn, cacheable),
+        };
+        config.and_then(|config| Stream::new(name, config, presenting, tx_capacity))
     })
 }
 

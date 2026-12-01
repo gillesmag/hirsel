@@ -1,7 +1,7 @@
 //! TLS-9's server half against the OS provider, with a rustls client: the
 //! TL3 and TL7 server cases, TL19's before-issue chain cases and its key
-//! kinds, TL21, and client certificates. The openssl-client laws are in
-//! tools/tests/tls_serve.py.
+//! kinds, TL21, client certificates, and TLS-1's presenting client against
+//! them. The openssl-client laws are in tools/tests/tls_serve.py.
 use super::*;
 use hirsel_rt_host::net::{DENIED, tls_failure};
 use hirsel_rt_host::provider::TLS_ACCEPT;
@@ -15,6 +15,9 @@ use hirsel_rt_kernel::provider::Outcome;
 use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
 use std::ptr;
+
+mod presenting;
+use presenting::{presenting_client, presenting_hellos};
 
 macro_rules! fixtures {
     ($($name:literal),*) => {
@@ -32,8 +35,10 @@ fixtures!(
     "pad-over.der",
     "alpha.der",
     "alpha.p8",
+    "alpha.sha256",
     "beta.der",
     "beta.p8",
+    "beta.sha256",
     "alpha-ed25519.der",
     "alpha-ed25519.p8",
     "alpha-rsa2048.der",
@@ -676,6 +681,8 @@ fn tls_server_loopback_child() {
     handshakes(&mut run, &server);
     tl21(&mut run, &server);
     client_certificates(&mut run, &server);
+    presenting_client(&mut run, &server);
+    presenting_hellos();
     refusals(&mut run, &server);
     release(&mut run, &server);
     assert_eq!(fds(), baseline);

@@ -120,7 +120,10 @@ impl World {
         };
         if matches!(
             op,
-            HostOp::NetJoin | HostOp::TlsConnect | HostOp::TlsAcceptVerified
+            HostOp::NetJoin
+                | HostOp::TlsConnect
+                | HostOp::TlsConnectPresenting
+                | HostOp::TlsAcceptVerified
         ) && stale_key(a[1])
         {
             return true;
@@ -154,6 +157,7 @@ impl World {
             | HostOp::UdpBind
             | HostOp::UdpBindGroup
             | HostOp::TlsConnect
+            | HostOp::TlsConnectPresenting
             | HostOp::TlsAcceptVerified => {
                 (PORT_GRANT..SERVED_BASE).contains(&word) && !self.port_grants.contains_key(&word)
             }

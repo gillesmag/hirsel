@@ -115,6 +115,7 @@ impl FunctionEmitter<'_> {
             | HostOp::TlsServerName
             | HostOp::TlsAlpnOffers
             | HostOp::TlsAcceptVerified
+            | HostOp::TlsConnectPresenting
             | HostOp::TlsVerifiedName
             | HostOp::SendSecret
             | HostOp::ScramSha256

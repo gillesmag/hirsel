@@ -210,6 +210,7 @@ fn held_evaluation(reason: u8, expected: u8) {
         alpn: Vec::new(),
         cacheable: true,
         stream: None,
+        client: None,
         consumed: false,
         pending_write: false,
     };
@@ -241,6 +242,8 @@ fn held_evaluation(reason: u8, expected: u8) {
         trust: 0,
         roots: input(&[]),
         alpn: view(&[]),
+        chain: view(&[]),
+        key: 0,
         protocol_out: std::ptr::null_mut(),
         peer_out: std::ptr::null_mut(),
         binding_out: std::ptr::null_mut(),

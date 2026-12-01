@@ -1,5 +1,6 @@
 //! The OS provider's TLS sessions. Socket reads and writes never block.
 mod cache;
+mod client_auth;
 pub mod gcm;
 pub mod packet_cipher;
 pub mod platform;
@@ -36,6 +37,7 @@ const BULK: usize = Settings::DEFAULT.committed_ciphertext;
 const FREE_BULK: usize = 2;
 
 pub use cache::Cache;
+pub(crate) use client_auth::Presenting;
 
 pub(crate) enum Handshake {
     Done,
@@ -47,6 +49,8 @@ pub struct Stream {
     trust: Option<platform::Job>,
     tls: rustls_stream::RustlsStream,
     verifier: Option<Arc<platform::Deferred>>,
+    /// `connect_presenting`'s credential and the server's request for it.
+    presenting: Option<Arc<Presenting>>,
     tx_capacity: usize,
 }
 
@@ -54,24 +58,27 @@ impl Stream {
     pub(crate) fn new(
         name: Name,
         config: Arc<ClientConfig>,
+        presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
-        Self::with_config(name, config, None, tx_capacity)
+        Self::with_config(name, config, None, presenting, tx_capacity)
     }
 
     pub(crate) fn platform(
         name: Name,
         alpn: Vec<Vec<u8>>,
+        presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
-        let (config, verifier) = platform::configure(alpn)?;
-        Self::with_config(name, config, Some(verifier), tx_capacity)
+        let (config, verifier) = platform::configure(alpn, presenting.clone())?;
+        Self::with_config(name, config, Some(verifier), presenting, tx_capacity)
     }
 
     fn with_config(
         name: Name,
         config: Arc<ClientConfig>,
         verifier: Option<Arc<platform::Deferred>>,
+        presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
         let server_name = match &name {
@@ -85,6 +92,7 @@ impl Stream {
         Ok(Self {
             tls: rustls_stream::RustlsStream::new(connection),
             verifier,
+            presenting,
             trust: None,
             tx_capacity,
         })
@@ -119,11 +127,21 @@ impl Stream {
         })
     }
 
+    /// The verified handshake's results. A presenting client whose server
+    /// asked for no certificate, or for none its key signs, sends
+    /// `close_notify` once and fails with no application byte (TLS-1).
     pub(crate) fn finish(
-        self,
+        mut self,
+        fd: i32,
         protocol: &mut [u8],
         peer: &mut [u8; 32],
     ) -> Result<(usize, Binding, Box<dyn SecureStream>), Outcome> {
+        if let Some(presenting) = self.presenting.take()
+            && let Err(outcome) = presenting.verdict()
+        {
+            self.tls.shutdown(fd);
+            return Err(outcome);
+        }
         let chosen = self.tls.connection.alpn_protocol().unwrap_or_default();
         let len = chosen.len();
         protocol[..len].copy_from_slice(chosen);

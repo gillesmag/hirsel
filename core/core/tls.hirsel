@@ -3,6 +3,10 @@ pub opaque resource type Hello
 pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[String],
     until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
+pub fn connect_presenting(n: Net, take s: Socket, name: String, trust: Trust, chain: List[Bytes],
+    key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake),
+    NetError] waits
+
 pub fn send_secret(mut w: WriteHalf, wire: Bytes, secrets: List[Secret], marks: List[u64],
     until: Until) -> Result[(), NetError] waits
 

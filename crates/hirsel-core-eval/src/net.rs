@@ -346,11 +346,18 @@ impl Machine<'_> {
         Ok(protocols.into_iter().map(<[u8]>::to_vec).collect())
     }
 
-    pub(super) fn tls_connect(&mut self, t: &Task, a: &[u64]) -> X<Vec<u64>> {
+    /// `tls.connect`, or `connect_presenting` with its chain carrier and key
+    /// designation, which follow the roots in its operands.
+    pub(super) fn tls_connect(&mut self, t: &Task, a: &[u64], presenting: bool) -> X<Vec<u64>> {
+        let (a, present) = if presenting {
+            ([&a[..5], &a[7..]].concat(), Some((a[5], a[6])))
+        } else {
+            (a.to_vec(), None)
+        };
         let key = a[1];
         let served = self.host.world.port_grants.get(&a[0]).copied();
         if let Some(&(c, _, peer)) = self.host.world.port_keys.get(&(key & !3)) {
-            return self.port_tls(t, a, c, peer, served);
+            return self.port_tls(t, &a, c, peer, served, present);
         }
         self.host.world.network.sockets.release(key);
         Ok(vec![0, 1, 0, 0, 0, 0, 0, 0])
@@ -565,6 +572,7 @@ impl Machine<'_> {
         c: usize,
         peer: u16,
         served: Option<usize>,
+        present: Option<(u64, u64)>,
     ) -> X<Vec<u64>> {
         let key = a[1];
         let failed = |s: &mut Self, tag: u64, code: u64| {
@@ -585,6 +593,26 @@ impl Machine<'_> {
             Err((tag, code)) => return failed(self, tag, code),
         };
         let name = hirsel_core_net::tls::verification_name(self.carrier_bytes(a[2])).unwrap();
+        if let Some((chain, secret)) = present {
+            // 6. A key whose `mtls_client_id` patterns cover the name.
+            if !self
+                .secret(secret)
+                .is_some_and(|key| key.policy.client().iter().any(|p| p.covers(&name)))
+            {
+                return failed(self, 1, 0);
+            }
+            // 7. A chain within `tls.accept`'s limits.
+            let (data, len) = (self.load(chain, 8), self.load(chain + 8, 8));
+            let entries: Vec<_> = (0..len)
+                .map(|i| self.carrier_bytes(data + i * 24))
+                .collect();
+            if !hirsel_core_net::tls::valid_chain(&entries) {
+                return failed(self, 9, 7);
+            }
+            // A served Net's server answers a presenting client once
+            // `provide.net` carries `Present`; until then it has no TLS for one.
+            return failed(self, 9, 4);
+        }
         let canonical = match &name {
             hirsel_core_net::Name::Dns(name) => name.as_bytes().to_vec(),
             hirsel_core_net::Name::Ip(ip) => ip.to_string().into_bytes(),

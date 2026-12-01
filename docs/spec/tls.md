@@ -45,7 +45,7 @@ The native host resolves the three `host.tls` settings once at a run's first TLS
 ```hirsel
 pub type Trust = System | Roots(Bytes)
 pub type Handshake { protocol: Option[u64], peer: (u64, u64, u64, u64) }
-pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting)
+pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting) | Unrequested
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
 ```
@@ -150,13 +150,14 @@ When the provider is asked to perform the handshake, these failures are possible
 `connect` consumes `s` on every result. Success transfers ownership to the two halves.
 Failure, refusal or cancellation closes the socket exactly once and releases its TLS state.
 
-**Client certificates (specified, not built).**
+**Client certificates.**
 
-```text
+```hirsel core
 pub fn connect_presenting(n: Net, take s: Socket, name: String, trust: Trust, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
-TlsFailure gains Unrequested
-Secret use: mtls_client_id(<patterns>)
 ```
+
+`TlsFailure` gains `Unrequested` (Types), and the `Secret` use is
+`mtls_client_id(<patterns>)` (the use, below).
 
 `tls.connect_presenting` is `tls.connect` with one more requirement: the server must ask
 for a client certificate, and the client answers with `chain` and proves possession of
@@ -400,6 +401,9 @@ operations already use, followed by these fields, which an external provider can
 - `trust`, where 0 is System and 1 is Roots;
 - `roots`, a borrowed buffer that is empty for System;
 - `alpn`, a pointer to a run of length-prefixed entries, and its length;
+- `chain`, `connect_presenting`'s run of entries as in `TlsAcceptRequest`, empty for
+  `connect`;
+- `key`, `connect_presenting`'s key designation, 0 for `connect`;
 - `protocol_out`, a caller buffer of capacity 255;
 - `peer_out`, 32 bytes;
 - `binding_out`, a caller buffer of capacity 64, whose length stays 0 when the leaf gives
@@ -428,7 +432,7 @@ and abort results. TLS-2 defines their plaintext effects.
 **Errors.** `NetError` tag 9 is `Tls`. `IoError.code` carries the `TlsFailure`:
 
 - the low byte is the case: Certificate 0, Name 1, Alpn 2, Roots 3, Protocol 4,
-  Closed 5, Truncated 6, Chain 7, Key 8, Settings 9;
+  Closed 5, Truncated 6, Chain 7, Key 8, Settings 9, Unrequested 10;
 - the second byte is the `CertFailure` case (UnknownIssuer 0, NameMismatch 1, Expired 2,
   NotYetValid 3, Invalid 4, Absent 5), the alert code for `Protocol`, or the `TlsSetting` case
   (Document 0, AlpnCount 1, TicketCache 2, CommittedCiphertext 3) for `Settings`.
@@ -2470,7 +2474,7 @@ SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
 
 ```hirsel core
 pub opaque resource type Hello
-pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting)
+pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting) | Unrequested
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 pub fn server_name(h: Hello) -> View[String] in h
@@ -2911,7 +2915,7 @@ holds for it only in this form: no certificate, credential or key set waits on t
   *Oracle:* a pure model of the five rules. The cases join the credential refresh cases
   in `core/std/tests/object_credentials.hirsel`, one material at a time.
 
-The client certificate laws (TLS-1; specified, not built) are cases of
+The client certificate laws (TLS-1) are cases of
 `tls_server_loopback_laws` in the TLS server laws, where a `tls.connect_presenting` client
 meets the built `tls.accept_verified` server under a `TlsClient` rule, except where a law
 names another harness. The fixture CA signs each client leaf, and its names are written in

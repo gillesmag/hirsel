@@ -727,6 +727,24 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
     }
 }
 
+/// A `List[Bytes]` chain as a run of entries. An entry over u32 cannot be
+/// in a valid chain; the check before issue refuses the run it packs to.
+/// # Safety
+/// `chain` is an initialized FORM carrier pinned through the call.
+pub(crate) unsafe fn pack_chain(chain: &Buffer) -> Vec<u8> {
+    let mut packed = Vec::new();
+    for i in 0..chain.len {
+        // SAFETY: the caller pins the list and its entries.
+        let der = unsafe { bytes(&*chain.data.cast::<Buffer>().add(i)) };
+        let Ok(len) = u32::try_from(der.len()) else {
+            return vec![0; 4];
+        };
+        packed.extend_from_slice(&len.to_le_bytes());
+        packed.extend_from_slice(der);
+    }
+    packed
+}
+
 unsafe fn accept_form(
     context: *mut Context,
     hello: u64,
@@ -737,20 +755,7 @@ unsafe fn accept_form(
     verified: Option<(u64, &Buffer)>,
 ) -> crate::tls::ConnectOutcome {
     unsafe {
-        let entry = |list: *const Buffer, i: usize| bytes(&*(*list).data.cast::<Buffer>().add(i));
-        // An entry over u32 or a list over 8 cannot be a valid chain; the
-        // check before issue refuses the run as packed.
-        let mut packed = Vec::new();
-        for i in 0..(*chain).len {
-            let der = entry(chain, i);
-            let Ok(len) = u32::try_from(der.len()) else {
-                packed.clear();
-                packed.extend_from_slice(&[0; 4]);
-                break;
-            };
-            packed.extend_from_slice(&len.to_le_bytes());
-            packed.extend_from_slice(der);
-        }
+        let packed = pack_chain(&*chain);
         let run = (*host_file::files(context)).registry.run_grants();
         let settings = crate::os_tls::Cache::run(run).settings();
         let encoded = settings

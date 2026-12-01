@@ -221,7 +221,7 @@ designation's delivery position. It holds no byte of the line and no length
 
 | operation | at issue (checked on replay) | at delivery (supplied on replay) |
 |---|---|---|
-| `TLS_CONNECT` | socket ordinal; canonical args = `name`, trust (`System`, or the SHA-256 of the roots bundle), the ALPN entries in order, `until` | the outcome. On success the new stream ordinal, the negotiated protocol, the 32-byte peer digest and the binding value with its length (0 when absent). |
+| `TLS_CONNECT` | socket ordinal; canonical args = `name`, trust (`System`, or the SHA-256 of the roots bundle), the ALPN entries in order, then the byte 0 for `connect`, or 1, the chain's entries in order and the client key's designation and policy for [`connect_presenting`](spec/tls.md#tls-1-client-handshake); `until` | the outcome. On success the new stream ordinal, the negotiated protocol, the 32-byte peer digest and the binding value with its length (0 when absent). Never the client key's bytes or its CertificateVerify: replay delivers the result without a handshake or the key. |
 | `TLS_HELLO` ([server handshake](spec/tls.md#tls-9-server-handshake)) | socket ordinal; canonical args = `until` | the outcome. On success the new `Hello` ordinal, the normalised server name after its one-byte length, and the ALPN offers in wire form. |
 | `TLS_ACCEPT` ([server handshake](spec/tls.md#tls-9-server-handshake)) | `Hello` ordinal; canonical args = the chain's entries in order, the key's designation and policy, the ALPN entries in order, then the byte 0 for `accept`, or 1 and the SHA-256 of the roots for `accept_verified`; `until` | the outcome. On success the new stream ordinal and the chosen ALPN index; for `accept_verified`, then a length byte and the client's verified name (1 to 253 bytes) and its leaf's SHA-256. Never the key's bytes. |
 | `RECV_BOUNDED` on a TLS half | as for a socket | the decrypted plaintext, in its original fragments |
@@ -1316,7 +1316,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 21 (`u16`, `0x0015`) and holds the
+root's header block payload starts with the format word 23 (`u16`, `0x0017`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 

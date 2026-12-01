@@ -16,6 +16,12 @@ pub struct TlsRequest {
     pub trust: u8,
     pub roots: Buffer,
     pub alpn: View,
+    /// `connect_presenting`'s chain: entries, each a `u32` little-endian
+    /// length and that many DER bytes, as in `TLS_ACCEPT`. Empty for `connect`.
+    pub chain: View,
+    /// The client key's designation, 0 for `connect`. Its bytes stay in
+    /// run-owned memory, which only the OS provider reads.
+    pub key: u64,
     pub protocol_out: *mut Buffer,
     pub peer_out: *mut [u8; 32],
     pub binding_out: *mut Buffer,
@@ -32,8 +38,16 @@ pub struct HandshakeState {
     pub alpn: Vec<Vec<u8>>,
     pub cacheable: bool,
     pub stream: Option<crate::os_tls::Stream>,
+    /// `connect_presenting`'s credential, which the provider takes at issue.
+    pub client: Option<Credential>,
     pub consumed: bool,
     pub pending_write: bool,
+}
+
+/// A presenting client's chain and resolved key (TLS-1, client certificates).
+pub struct Credential {
+    pub chain: Vec<rustls::pki_types::CertificateDer<'static>>,
+    pub key: crate::secret::Secret,
 }
 
 pub unsafe fn bytes(buffer: &Buffer) -> &[u8] {
@@ -53,6 +67,12 @@ pub unsafe fn view_bytes(view: &View) -> &[u8] {
 }
 
 impl TlsRequest {
+    /// Whether this is `connect_presenting`'s request: its checked chain is
+    /// never empty.
+    pub fn presents(&self) -> bool {
+        self.chain.len != 0
+    }
+
     pub unsafe fn pin(&self) -> TlsTrust {
         unsafe { (*self.state.cast::<HandshakeState>()).pin }
     }
@@ -124,6 +144,8 @@ pub(crate) fn alpn_index(mut encoded: &[u8], chosen: &[u8]) -> Option<usize> {
     None
 }
 
+/// `chain` and `secret` are `connect_presenting`'s; an empty chain is
+/// `connect`, whose `secret` is ignored.
 /// # Safety
 /// The Socket is uniquely owned and is consumed on every return. Views and
 /// initialized input buffers are pinned through delivery. protocol_out pins
@@ -138,6 +160,8 @@ pub unsafe extern "C" fn hirsel_core_host_tls_connect(
     trust: u8,
     roots: *const Buffer,
     alpn: *const View,
+    chain: *const View,
+    secret: u64,
     protocol_out: *mut Buffer,
     peer_out: *mut [u8; 32],
     until_kind: u8,
@@ -154,6 +178,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_connect(
             trust,
             *roots,
             *alpn,
+            ((*chain).len != 0).then_some((*chain, secret)),
             protocol_out,
             peer_out,
             until_kind,
@@ -174,6 +199,7 @@ unsafe fn connect(
     trust: u8,
     roots: Buffer,
     alpn: View,
+    present: Option<(View, u64)>,
     protocol_out: *mut Buffer,
     peer_out: *mut [u8; 32],
     until_kind: u8,
@@ -187,7 +213,7 @@ unsafe fn connect(
         let files = host_file::files(context);
         let prepared = {
             prepare(
-                context, files, n, key, name, trust, &roots, alpn, bad_alpn, site,
+                context, files, n, key, name, trust, &roots, alpn, present, bad_alpn, site,
             )
         };
         let (address, provider, mut state) = match prepared {
@@ -263,6 +289,14 @@ unsafe fn connect(
             trust,
             roots,
             alpn,
+            chain: present.map_or(
+                View {
+                    data: ptr::null(),
+                    len: 0,
+                },
+                |(chain, _)| chain,
+            ),
+            key: present.map_or(0, |(_, secret)| secret),
             protocol_out,
             peer_out,
             binding_out: &raw mut binding_out,
@@ -283,6 +317,7 @@ unsafe fn connect(
         };
         #[cfg_attr(not(feature = "record"), allow(unused_mut))]
         let mut outcome = hirsel_core_host(context, &provider, &mut request);
+        drop(state.client.take());
         if outcome.status == 0 && outcome.error == IoError::OK {
             #[cfg(feature = "record")]
             if let Some(tape) = tape {
@@ -322,6 +357,7 @@ unsafe fn prepare(
     trust: u8,
     roots: &Buffer,
     alpn: View,
+    present: Option<(View, u64)>,
     bad_alpn: bool,
     site: u64,
 ) -> Result<(net::Address, Provider, HandshakeState), Outcome> {
@@ -384,6 +420,24 @@ unsafe fn prepare(
         ) {
             return Err(DENIED);
         }
+        // 6. A key whose `mtls_client_id` patterns cover the verification
+        // name; 7. a chain within `tls.accept`'s limits.
+        let client = match present {
+            None => None,
+            Some((chain, secret)) => {
+                let key = crate::secret::resolve(context, secret);
+                if !key.policy.client().iter().any(|p| p.covers(&name)) {
+                    return Err(DENIED);
+                }
+                let entries = crate::tls_server::chain_entries(view_bytes(&chain))
+                    .filter(|entries| tls::valid_chain(entries))
+                    .ok_or_else(|| tls_failure(7, 0))?;
+                Some(Credential {
+                    chain: entries.iter().map(|entry| entry.to_vec().into()).collect(),
+                    key,
+                })
+            }
+        };
         if !cacheable && let Some(store) = &mut store {
             cacheable = crate::os_tls::Cache::run(run).remember_roots(pem, pin, store);
         }
@@ -398,6 +452,7 @@ unsafe fn prepare(
                 alpn,
                 cacheable,
                 stream: None,
+                client,
                 consumed: false,
                 pending_write: false,
             },
@@ -433,20 +488,84 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
     site: u64,
 ) -> ConnectOutcome {
     unsafe {
+        connect_form(
+            context,
+            n,
+            key,
+            &*name,
+            trust,
+            &*roots,
+            &*alpn,
+            None,
+            [until_kind as u64, clock, deadline_ns, site],
+        )
+    }
+}
+
+/// FORM operand bridge for `connect_presenting`: `connect`'s operands with
+/// the chain, a `List[Bytes]`, and the key's designation after the roots.
+/// # Safety
+/// As `hirsel_core_tls_connect`; `chain` is an initialized carrier.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_connect_presenting(
+    context: *mut Context,
+    n: u64,
+    key: u64,
+    name: *const Buffer,
+    trust: u8,
+    roots: *const Buffer,
+    chain: *const Buffer,
+    secret: u64,
+    alpn: *const Buffer,
+    until_kind: u8,
+    clock: u64,
+    deadline_ns: u64,
+    site: u64,
+) -> ConnectOutcome {
+    unsafe {
+        connect_form(
+            context,
+            n,
+            key,
+            &*name,
+            trust,
+            &*roots,
+            &*alpn,
+            Some((&*chain, secret)),
+            [until_kind as u64, clock, deadline_ns, site],
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn connect_form(
+    context: *mut Context,
+    n: u64,
+    key: u64,
+    name: &Buffer,
+    trust: u8,
+    roots: &Buffer,
+    alpn: &Buffer,
+    present: Option<(&Buffer, u64)>,
+    [until_kind, clock, deadline_ns, site]: [u64; 4],
+) -> ConnectOutcome {
+    unsafe {
         let name = View {
-            data: (*name).data,
-            len: (*name).len,
+            data: name.data,
+            len: name.len,
         };
         let roots = if trust == 0 {
             net::empty_buffer()
         } else {
             *roots
         };
+        let packed = present.map(|(chain, secret)| (crate::tls_server::pack_chain(chain), secret));
         let run = (*host_file::files(context)).registry.run_grants();
         let settings = crate::os_tls::Cache::run(run).settings();
         let encoded = settings
             .ok()
-            .and_then(|settings| encode_alpn(&*alpn, settings.alpn_count));
+            .and_then(|settings| encode_alpn(alpn, settings.alpn_count));
         let bad_alpn = encoded.is_none();
         let encoded = encoded.as_deref().unwrap_or_default();
         let alpn = View {
@@ -468,9 +587,18 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
             trust,
             roots,
             alpn,
+            packed.as_ref().map(|(chain, secret)| {
+                (
+                    View {
+                        data: chain.as_ptr(),
+                        len: chain.len(),
+                    },
+                    *secret,
+                )
+            }),
             &mut protocol_out,
             &mut digest,
-            until_kind,
+            until_kind as u8,
             clock,
             deadline_ns,
             site,

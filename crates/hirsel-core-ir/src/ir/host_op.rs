@@ -183,6 +183,9 @@ pub enum HostOp {
     TlsAcceptVerified = 260,
     /// TLS-9: a stream's verified name, a view of its write half's record.
     TlsVerifiedName = 261,
+    /// TLS-1: a client handshake that presents a certificate chain and
+    /// signs with a `mtls_client_id` key (`TLS_CONNECT`).
+    TlsConnectPresenting = 262,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -218,6 +221,7 @@ mod authority;
 mod name;
 mod secret_class;
 mod symbol;
+mod waits;
 pub use symbol::host_drop_symbol;
 
 impl HostOp {
@@ -313,6 +317,7 @@ impl HostOp {
         HostOp::TlsAlpnOffers,
         HostOp::TlsAcceptVerified,
         HostOp::TlsVerifiedName,
+        HostOp::TlsConnectPresenting,
         HostOp::SendSecret,
         HostOp::SecretSeal,
         HostOp::SecretNarrow,
@@ -562,6 +567,24 @@ impl HostOp {
                     V(p),
                     V(u8_),
                     V(p),
+                    V(p),
+                    V(u8_),
+                    V(u64_),
+                    V(u64_),
+                ],
+                handshake,
+            ),
+            // `TlsConnect`'s operands with the chain carrier and the key's
+            // designation after the roots.
+            HostOp::TlsConnectPresenting => (
+                vec![
+                    V(u64_),
+                    V(u64_),
+                    V(p),
+                    V(u8_),
+                    V(p),
+                    V(p),
+                    V(u64_),
                     V(p),
                     V(u8_),
                     V(u64_),
@@ -901,94 +924,9 @@ impl HostOp {
     /// Returns `TlsConnect`'s outcome: the outcome words and a 32-byte peer
     /// digest.
     pub const fn handshake_outcome(self) -> bool {
-        matches!(self, Self::TlsConnect | Self::TlsAcceptVerified)
-    }
-
-    /// Whether the operation waits (a cancellation point, so it can fail).
-    pub const fn waits(self) -> bool {
-        !self.is_media()
-            && !self.is_secret_derivation()
-            && !matches!(
-                self,
-                HostOp::WallMs
-                    | HostOp::MonoNs
-                    | HostOp::BootNs
-                    | HostOp::Random
-                    | HostOp::NetNarrow
-                    | HostOp::NetClass
-                    | HostOp::NetDenials
-                    | HostOp::NetNarrowBegin
-                    | HostOp::NetNarrowEnd
-                    | HostOp::ExecNarrow
-                    | HostOp::NetNarrowTls
-                    | HostOp::NetNarrowResolve
-                    | HostOp::NetNarrowUnix
-                    | HostOp::SecretSeal
-                    | HostOp::SecretNarrow
-                    | HostOp::SecretHmac
-                    | HostOp::SecretHmacSha1
-                    | HostOp::SecretVerifyHmacSha1
-                    | HostOp::SecretHmacSha384
-                    | HostOp::SecretHmacSha512
-                    | HostOp::SecretVerifyHmacSha384
-                    | HostOp::SecretVerifyHmacSha512
-                    | HostOp::SecretJwsHmacSign
-                    | HostOp::SecretJwsHmacVerify
-                    | HostOp::SecretVerifyHmac
-                    | HostOp::SecretWrap
-                    | HostOp::SecretUnwrap
-                    | HostOp::SecretSign
-                    | HostOp::SecretSignKey
-                    | HostOp::SecretPublicKey
-                    | HostOp::SecretSignKeyFromSeed
-                    | HostOp::SecretKeyShare
-                    | HostOp::SecretAgree
-                    | HostOp::SecretAeadSeal
-                    | HostOp::SecretAeadOpen
-                    | HostOp::SecretRedactor
-                    | HostOp::SecretRedactorAdd
-                    | HostOp::SecretRedact
-                    | HostOp::SecretRedactFinish
-                    | HostOp::NetSplit
-                    | HostOp::NetJoin
-                    | HostOp::ScramFinalLen
-                    | HostOp::ScramVerify
-                    | HostOp::EnvGet
-                    | HostOp::EnvLen
-                    | HostOp::EnvName
-                    | HostOp::EnvNarrow
-                    | HostOp::TlsServerName
-                    | HostOp::TlsAlpnOffers
-                    | HostOp::TlsVerifiedName
-                    | HostOp::ProvideClock
-                    | HostOp::ProvideRandom
-                    | HostOp::ProvideRandomTape
-                    | HostOp::ProvideProcess
-                    | HostOp::ClockAdvance
-                    | HostOp::ClockAdvanceBoot
-                    | HostOp::ClockSetWall
-                    | HostOp::ProcessTrigger
-                    | HostOp::ProvideStdout
-                    | HostOp::ProvideStderr
-                    | HostOp::CallWord
-                    | HostOp::CallSecret
-                    | HostOp::PortReply
-                    | HostOp::ProvideDir
-                    | HostOp::ProvideNet
-                    | HostOp::ProvideExec
-                    | HostOp::PortFill
-                    | HostOp::UdpFillPackets
-                    | HostOp::StdinTerminal
-                    | HostOp::StdoutTerminal
-                    | HostOp::StderrTerminal
-                    | HostOp::StdoutSize
-                    | HostOp::StderrSize
-                    | HostOp::SharedReceive
-                    | HostOp::SharedAdd
-                    | HostOp::SharedRemove
-                    | HostOp::SharedTake
-                    | HostOp::PlacesNarrow
-                    | HostOp::SeedRead
-            )
+        matches!(
+            self,
+            Self::TlsConnect | Self::TlsConnectPresenting | Self::TlsAcceptVerified
+        )
     }
 }

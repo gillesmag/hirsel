@@ -72,7 +72,8 @@ impl Machine<'_> {
             return self.media_call(t, op, a);
         }
         match op {
-            HostOp::TlsConnect => return self.tls_connect(t, a),
+            HostOp::TlsConnect => return self.tls_connect(t, a, false),
+            HostOp::TlsConnectPresenting => return self.tls_connect(t, a, true),
             HostOp::TlsHello => return self.tls_hello(t, a),
             HostOp::TlsAccept => return self.tls_accept(t, a, false),
             HostOp::TlsAcceptVerified => return self.tls_accept(t, a, true),
@@ -175,6 +176,7 @@ impl Machine<'_> {
                 return self.network_host(t, op, a);
             }
             HostOp::TlsConnect
+            | HostOp::TlsConnectPresenting
             | HostOp::TlsHello
             | HostOp::TlsAccept
             | HostOp::TlsAcceptVerified
