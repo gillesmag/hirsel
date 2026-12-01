@@ -99,7 +99,7 @@ fn prepare_fates(r: Rig) -> List[Bytes] {
 
 // L54 (v2.81): a report whose held group has no fate aborts OLD's export once and holds the
 // deploy for the operator's decision on that report (RUNNER-SPEC §14.6, launch.md
-// "Self-editing" "Holds and decisions"); nothing is imported and OLD serves on. A Decide
+// "Holds and decisions"); nothing is imported and OLD serves on. A Decide
 // that approves the shown decision with `all` Release repeats the admission, its prepare
 // child gets the hand-encoded `Fates(all: Some(Release), entries: [])`, and the same
 // request is Installed.
@@ -197,7 +197,7 @@ fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Desc
 }
 
 // L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW
-// changes. OLD exports entries 1 and 2 at revision 1, and NEW, a self-edit that swaps the
+// changes. OLD exports entries 1 and 2 at revision 1, and NEW, an edit that swaps the
 // tool entry 2 reaches and adds entry 3, exports 1 at revision 1, 2 at revision 2 and 3:
 // the entry diff is exactly 1 unchanged, 2 changed, 3 added, and entry 4, which only OLD
 // exports, removed. The prepare child's trigger report is the report's, row for row, and

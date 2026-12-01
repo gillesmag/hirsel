@@ -1675,7 +1675,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | Operator → host | Payload and rule |
 |---|---|
 | 0 Begin(D, precondition, input, foreign, exec, registration, stopAtPlan) | Bind the observed group, incarnation, predecessor, assembly, store identity and policy digest. An attested or publication input names R. Source names a manifest and gate setting. The registration is the group's document: the host compares its class lines with the recorded class rows, and a line it adds, changes or drops holds the deploy at a class decision before anything is admitted ("The class line"). |
-| 1 Data(D, A, bytes) | One nonempty chunk of the admission byte stream, only on the connection that owns D's upload under A. For a source it is the needed blobs' bytes ("Self-editing"). |
+| 1 Data(D, A, bytes) | One nonempty chunk of the admission byte stream, only on the connection that owns D's upload under A. For a source it is the needed blobs' bytes ("Source by content"). |
 | 2 EndInput(D, A) | Ends that stream. A publication needs neither Data nor EndInput. |
 | 3 Confirm(D, A, displayHash) | Confirms the exact display the client checked, printed and flushed: displayHash is SHA-256 over the display's UTF-8 bytes. Any other hash is `Error(Denied)`. |
 | 4 Status(D) | Returns State, or `Error(UnknownRequest)`. Does no work. |
@@ -1690,11 +1690,11 @@ answered `Error(Protocol)` and closes only that exchange.
 
 | Host → operator | Payload and rule |
 |---|---|
-| 0 State(D, G, input, phase) | A committed snapshot. `input` is Register's input type: a Begin's source appears as Source(manifest), without its gate. Phase tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A), 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason), 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision), with `decision` the settler's `Decision` ("Self-editing"). Installed and Failed are terminal and end the exchange. AwaitDecision holds no attempt. A creation proposal reports incarnation 0 until approval reserves its incarnation. The input remains bound to D. |
+| 0 State(D, G, input, phase) | A committed snapshot. `input` is Register's input type: a Begin's source appears as Source(manifest), without its gate. Phase tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A), 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason), 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision), with `decision` the settler's `Decision` ("Holds and decisions"). Installed and Failed are terminal and end the exchange. AwaitDecision holds no attempt. A creation proposal reports incarnation 0 until approval reserves its incarnation. The input remains bound to D. |
 | 1 Need(D, A, keys, last) | One of the launcher's ordered parts of the missing set (`List[Wanted]`, bool), or, for a source, of the blobs the group's blob set lacks (`Wanted` gains 5 BlobKey(H), after the four object kinds' tags 0 to 4). |
 | 2 Display(D, A, R, text) | The exact Foreign and Exec text to confirm, bound to the verified R. No child runs before it is confirmed. |
 | 3 Pin(resolved) | 0 Found(assembly) or 1 Gone. |
-| 4 Error(class, detail) | Class tags 0 Protocol, 1 Denied, 2 UnknownRequest, 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store, 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red. Uncompiled carries a source's checker diagnostics; Exhausted is a source whose compile ran out of memory. Red is a gated source whose tests were not all green; its detail names each test that failed, stopped, did not start or had not ended by the admission deadline, with its outcome ("Self-editing"). A trigger report with a held run that has no fate, or with an `entries` path that is the entry path of no pending run and of no entry OLD or NEW registers, holds the request for a decision and fails nothing; the former class 13 `Unsettled` is deleted. Failed uses the same classes. An exchange error never changes another request's outcome. |
+| 4 Error(class, detail) | Class tags 0 Protocol, 1 Denied, 2 UnknownRequest, 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store, 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red. Uncompiled carries a source's checker diagnostics; Exhausted is a source whose compile ran out of memory. Red is a gated source whose tests were not all green; its detail names each test that failed, stopped, did not start or had not ended by the admission deadline, with its outcome ("The law gate"). A trigger report with a held run that has no fate, or with an `entries` path that is the entry path of no pending run and of no entry OLD or NEW registers, holds the request for a decision and fails nothing; the former class 13 `Unsettled` is deleted. Failed uses the same classes. An exchange error never changes another request's outcome. |
 | 5 GroupInfo(G) | A group lookup's result. |
 | 6 Part(total, offset, bytes) | One in-order chunk of an encoded reply larger than one frame, from offset zero, contiguous, ending exactly at total. |
 | 17 Snapshot(G, bytes) | The codec bytes of the group's `store.CatalogSnapshot`, taken by its serving place: the host sends it `HostSnapshot` (runner `HostCommand` tag 8) and relays its `PlaceSnapshot(bytes)` (`HostReply` tag 15). |
@@ -1807,18 +1807,18 @@ builds it; the agent or person who proposed the release holds no deploy authorit
   trigger report"), which the launcher relays as that child's answer when it exits 0. A
   prepare child that exits 0 without one fails the deploy. Each `held` group shows the fate
   the activation gives it. A report with a `held` group that has no fate, or with an
-  `unmatched` path, holds the request for a decision ("Self-editing" below): OLD's export
+  `unmatched` path, holds the request for a decision ("Holds and decisions" below): OLD's export
   is aborted once, and OLD keeps serving with its store unchanged (RUNNER-SPEC §14.6 "The
   activation fate").
 
 The report of every terminal phase carries the preview as far as it was computed.
 
 **Activation.** An operator's ordinary deploy with unchanged authority, no confirmation display, settled triggers
-and an empty migration can assemble and cut over automatically; an editor's deploy cuts over alone
-only under the settler's rule ("Self-editing" below). A nonempty diff waits for a person's decision, before `Assemble`, because every
+and an empty migration can assemble and cut over automatically. A Hub's `upgrade` cuts over
+or refuses, and never holds ("Open classes" below). A nonempty diff waits for a person's decision, before `Assemble`, because every
 child's authority, the preview child's included, comes from the group's approved bindings
 ("Child modes"). The host releases the attempt and records the diff in the request's row,
-in one transaction, and the request's phase is `AwaitDecision(decision)` ("Self-editing"). The hold has no
+in one transaction, and the request's phase is `AwaitDecision(decision)` ("Holds and decisions"). The hold has no
 attempt and no deadline, survives its connection and the host's restart, and ends at a
 `Decide` or when a later Begin of the group supersedes it (`Failed(Denied)`). A Decide must
 name exactly the held diff: an approval records it as the request's approved diff and
@@ -1826,7 +1826,7 @@ repeats the admission under a fresh attempt and deadline, owned by the deciding 
 and that admission passes the gate only when it finds the same diff; a refusal fails the
 request `Denied`. Approval comes only from the operator, through the operator client
 (`op decide`) on `operator.sock`. No entry of any group
-decides, because NEW's code could rewrite that entry's Caller check. "Self-editing" below
+decides, because NEW's code could rewrite that entry's Caller check. "Holds and decisions" below
 widens the hold and the Decide from the grant diff to every fact of the settler.
 
 Laws: L48 `deploy_admission_policy` (the hold and the decision) and L54 `deploy_preview`
@@ -1834,141 +1834,39 @@ Laws: L48 `deploy_admission_policy` (the hold and the decision) and L54 `deploy_
 in the launcher. The candidate re-run on a store fork that reports prompt-cache diffs
 is separate from publishing.
 
-### Self-editing: the editor, the law gate and the settler
+### The law gate and the settler
 
 *Specified 2026-11-25 (self-edit-gate-spec-2794, with RUNNER-SPEC v2.81), amended 2026-11-26
-after review self-edit-gate-review-2801 (self-edit-build-1c-2808, RUNNER-SPEC v2.82). Not built:
-every socket, ask field, phase, class and law in this section is planned. Only the building
-blocks are to be built now (Sam, 2026-11-26: "not building self editing into lash, just the
-building blocks"): the law gate (built: a Begin source's `gate`, self-edit-begin-source-2849), operator-decided holds with `hirsel op decide`, the migration
-and runs facts from OLD's report of the bound PREPARED with its settlement check, and source
-by content with per-group package roots. The editor principal (its UID, socket, SetEditor and
-revocation), automatic cutover and the editor allow list stay unbuilt.*
+(self-edit-build-1c-2808, RUNNER-SPEC v2.82) and 2026-12-01 (retire-editor-principal-9067:
+the editor principal is deleted, and an open Place class is the one way to delegate code).
+Built: the law gate (a Begin source's `gate`, self-edit-begin-source-2849), operator-decided
+holds with `hirsel op decide`, the migration and runs facts from OLD's report of the bound
+PREPARED with its settlement check, and source by content with per-group package roots. The
+laws at the end of this section are planned.*
 
-An agent edits a running group's program by submitting source. This section says who may
-submit it, what runs before the new revision serves, when a person must decide, and how the
-cutover commits exactly what was checked. Everything not named here is the deploy path
-above.
+Every deploy request passes the same checks between its source and its cutover. This
+section says what runs before a new revision serves, which facts need a decision, who gives
+it, and how the cutover commits exactly what was checked. Everything not named here is the
+deploy path above.
 
-**Two principals.** The UID of the connecting peer is the only credential. A name, PID,
-tenant, request ID or Caller carried in a frame or by a program conveys no authority.
+**Two principals.** A request's row records the principal that began it:
 
-- The **operator** is the peer whose effective UID is the configured operator UID, on
-  `STATE/operator.sock` ("The operator socket"). It is the only principal that approves
-  authority, confirms approval text, supplies fates or decides a hold.
-- An **editor** is a group's editing principal. Each group's catalog row gains
-  `editor: Option[EditorGrant]` (the UID and the named `Secret`, `Cred` and `Env` lines),
-  which only the operator sets, with SetEditor on `operator.sock` (`hirsel editor`<!-- doc-ref: planned -->). A
-  group with no editor cannot be edited. The operator's own group, the platform host, never
-  has one. An editor connects to the **editor socket**.
-  `hirsel host --editor-listen PATH`<!-- doc-ref: planned --> makes the launcher bind that
-  second Unix stream listener under its lifetime lock and pass it only to the host, in
-  `HIRSEL_EDITOR_LISTEN=PPID:FD`<!-- doc-ref: planned --> beside
-  `HIRSEL_OPERATOR_LISTEN`. The variable names no UID: the runtime admits every peer on
-  it, and its accept gives the program the peer's effective UID (`SO_PEERCRED`), so the
-  host checks the UID against its catalog. The host's compiled grant names the editor
-  socket beside `operator.sock`. Without the option there is no editor socket. The frames
-  are the operator socket's.
-- Before it decodes a byte, the host checks the peer's effective UID. A peer whose UID is
-  no group's editor is closed. An editor's Begin may name only a group whose
-  `editor` is its UID; any other group is `Error(Denied)`, and its LookupGroup answers
-  `UnknownGroup`. So an editor edits only the groups the operator gave it, and never another
-  tenant's group.
-- An `editor` equal to the operator UID, or to the UID that the host, launcher and children
-  run as, is `Invalid`. With equal UIDs the editor's own processes could open
-  `operator.sock`, read `STATE` or signal the launcher. Who can open the editor socket's
-  node is the operator's filesystem choice. The peer-UID check is the authority.
-- A self-editing agent, and the harness publisher that relays its proposals ("Publishing a
-  harness proposal"), run as the editor UID.
-- No entry of any group decides, the edited group's included. NEW's code could rewrite that
-  entry's Caller check.
+- `Operator`: a Begin or a Register on `STATE/operator.sock` ("The operator socket"). The
+  operator is the only principal that approves authority, confirms approval text or decides
+  a hold.
+- `Hub(class)`: an `upgrade` of a child of an open Place class ("Open classes"). A Hub
+  submits source through `places.publish` and has no reach to the operator socket.
 
-**What editing delegates.** Giving a group an editor delegates the group's approved bindings
-to code the editor writes. The settler stops the editor from widening those bindings, and
-never stops it from using them. NEW's serving child runs as the launcher's user, under
-bindings that OLD's operator approved, so the group's approved recipe must reach nothing
-of the operator's. The rule is an allow list. A group may have an editor only when every
-binding of its approved recipe is one of:
-
-- `Clock`, `Random`, `Tasks`, `Stdout` or `Stderr`;
-- `Net` whose rules are all inet rules (no `UnixRoot`, so no Unix endpoint at all);
-- `Secret`, `Cred` or `Env` whose line the operator named in the SetEditor that set the
-  editor;
-- `Dir` that passes the identity rule below.
-
-Anything else (`Exec`, `Foreign`, `Process`, a Unix `Net` rule, an unnamed `Secret`) is
-`Denied`. A `Dir` binding of an editable group is resolved from `/`, one component at a
-time, with `O_NOFOLLOW` and no `..`. Every component must be a directory, not a link, owned
-by root or by the launcher's user, and not writable by group or other. The catalog records
-the final directory's (device, inode) when the SetEditor or a Decide approves the binding.
-The resolved directory is refused when its (device, inode) is that of any **protected
-directory** or of any component on a protected directory's path from `/`, and when any of
-its own components is a protected directory. The protected directories are `STATE`, the
-launcher's code, image, compiler and package stores, its pass cache
-(`STATE/test-results`), the editor socket's directory, the launcher user's home directory,
-and the runtime root selected for [the resident compiler](cli.md#resident-compiler),
-or `/tmp/hirsel-<uid>` when the compiler uses its last fallback.
-So a binding is never at, above or below one of them, through a link or a bind mount.
-(Decision 2026-11-26, reversible: "contains or is contained by any directory the launcher's
-user owns" is not checkable exactly, because the rule itself requires the user to own the
-components; the closed protected list is.) The child's `Dir` resolves beneath its granted
-descriptor (`openat2`), so a link that the child makes inside its directory does not lead
-out of it.
-
-The host checks the whole rule, resolving every `Dir` again, when it sets `editor`, at
-every admission of the group by either principal while it has an editor, and in the
-transaction that clears a request for its cutover. Each serving start of the group opens
-each `Dir` the same way and refuses a launch whose (device, inode) differs from the
-recorded one, so a directory swapped after admission never reaches a child. A failure is
-`Denied` for an admission, and fails the request `Denied` at the cutover. An editor's NEW
-can never gain such a binding ("What the editor may ask"). The clean end state is a
-per-group child UID, neither the operator's nor the launcher's, so that the kernel
-separates every principal and the allow list shrinks to "no `Exec`, no `Foreign`". That
-needs a privileged launcher and is its own lane.
-
-**What the editor may ask.** On the editor socket the host accepts Begin, Data, EndInput,
-Status and LookupGroup. It answers Confirm, Decide, Register and ResolvePin with
-`Error(Denied)`. An editor Begin must carry:
-
-- a `Source(manifest, gate)` input whose `gate` is `true`;
-- empty `foreign` and `exec`;
-- `held` equal to `Fates(all: None, entries: [])`.
-
-Anything else is `Error(Denied)` before anything compiles. So the editor never approves an
-authority, never confirms an approval text, never chooses a run's fate, and never skips the
-gate. An editor's tree that grants `Foreign` or `Exec`, or whose recipe declares a Foreign
-definition or an Exec request, is `Denied` at admission, for a trusted author too, and is
-never held: an approved Foreign or Exec binding would make the group fail the allow list
-above. Foreign code that a dependency brings in needs a `Foreign` grant (FFI-1), which is a
-line of the grant diff, so it is refused the same way.
-
-**The principal is part of D.** D's `requests` row records the principal that sent its
-first Begin, as part of its canonical bytes: `Operator`, or `Editor(uid)` with the peer's
-UID. On another principal's socket or UID, a Begin for a known D is `Error(Conflict)`, and
-Data and EndInput for it are `Error(Protocol)`. On the editor socket, Status of a D whose
-recorded principal is not `Editor` of the peer's UID is `Error(UnknownRequest)`, so one
-editor cannot read an operator's request or another editor's. The operator may read any
-D's Status, because it must see a decision to make it. So the editor cannot attach to an
-operator's request, take its upload or answer its Display. An editor request needs no
-connection once its input is complete:
-
-- it never waits for Confirm, because approval text holds it for a decision instead;
-- the admission that a Decide repeats is owned by the deciding operator connection;
-- like any complete input, it goes on without its connection.
-
-While the group has an operator request that is active or held, an editor Begin for the
-group is `Error(Busy)`. An editor Begin supersedes only an editor's hold, so an agent cannot
-cancel the operator's pending deploy by sending source.
-
-**Revocation.** The transaction that changes or clears a group's `editor` fails every
-non-terminal request of the group recorded as `Editor(uid)` for another UID `Denied`, with
-the detail `editor revoked`. The transaction that clears an editor request for its cutover
-checks that the group's `editor` is still that UID, and otherwise fails it `Denied`, so a
-request already preparing under a revoked editor never cuts over.
+There is no third principal. Code that no person approved runs only as a child of an open
+class, under grants the operator approved for that class ("Self-editing" under "Place
+classes"). No socket, UID or catalog field lets an agent or a tool submit source for an
+operator's group. No entry of any group approves authority, because NEW's code could rewrite
+that entry's Caller check. The two principals differ only in what happens to a fact that is
+not clear ("The settler").
 
 **The law gate.** A Begin's source input `Source(manifest, gate)` asks for it when `gate` is
 `true`. Only a Begin source carries a gate, and a Register is never gated. The operator may
-set it, and the editor must. A gated source is
+set it, and a Hub's `publish` always does. A gated source is
 admitted as `Source(tree, gate: true)`. The launcher's step 1 ("Publish and assemble")
 runs these steps after `hirsel build PACKAGE --emit recipe --code-store DIR --frozen` gives H in its scratch, and before
 it records H's recipe or admits `Publication(H)`; only the authority check, which reads
@@ -1997,8 +1895,8 @@ nothing:
    and is read whole, never cut at a size. Tests run in the `hirsel test` client, never in the
    compiler ([Resident compiler](cli.md#resident-compiler)).
 3. **Pass storage.** The gate uses `STATE/test-results` under the launcher's account
-   for [PROG-4](programs.md#prog-4-tests) passes. The editor's UID and an editable
-   group's `Dir` cannot write to it ("What editing delegates").
+   for [PROG-4](programs.md#prog-4-tests) passes. No test writes to it: a test's directory
+   grant resolves inside its own working directory (step 1).
 4. **The verdict.**
    - **Green**: every test passes, whether executed or reused. A package with no tests is
      green.
@@ -2040,19 +1938,16 @@ it needs no person. Each fact is read from bytes that the cutover names or is bo
 | grants | `Admitted` | the grant diff is empty | R's grant bindings against OLD's approved recipe. The cutover installs R |
 | approvals | `Admitted` | R declares no Foreign definition and no Exec request | R, and the display that is bound to it |
 | migration | prepare | the catalog delta (PREPARED kind 0x0082) and replacement inventory (0x0083) are both empty, so PREPARED carries no row (0x0084) | the PREPARED bytes OLD validated and bound (STORE-SPEC §3.5a M1–M3), as OLD reports them on `PlaceImported` (RUNNER-SPEC §14.3 "Preparing"), and the cutover names that digest. When no PREPARED exists, the prepare child's side report beside TRIGGERS; then nothing can cut over |
-| runs | prepare | for an editor: TRIGGERS has no `held` group and no `unmatched` path, **and** the bound PREPARED has no activation rewrite (0x0085) and ships no range of `store.triggers.pending`; for an operator: as for an editor, or every held group has an approved fate and OLD's own settlement check passed | TRIGGERS, read only for the display and for a hold; the facts that clear it come from OLD's `PlaceImported` report of the bound PREPARED and from OLD's settlement check ("From check to cutover" item 4) |
+| runs | prepare | TRIGGERS has no `held` group and no `unmatched` path; or the request's fates give every held group a fate and leave no `unmatched` path. In both cases OLD's own settlement check passed | TRIGGERS, read only for the display and for a hold; the facts that clear it come from OLD's `PlaceImported` report of the bound PREPARED and from OLD's settlement check ("From check to cutover" item 4) |
 
-- **Editor requests.** The cutover is automatic only when all five facts are clear. Then
-  the request assembles, prepares and cuts over with no person. A red gate fails D `Red`. An
-  editor tree with Foreign or Exec is `Denied` at admission ("What the editor may ask"),
-  so `approvals` is never held for an editor, whatever the next sentence says. Any
-  other fact that is not clear holds D for the operator. So any grant diff, any Foreign or
-  Exec, any schema change and any held run goes to a person. An editor supplies no fates, so
-  for an editor "runs" is clear only when nothing is held.
 - **Operator requests.** The operator's Begin is the operator's decision on its approvals
-  (through Confirm), its migration and the fates it names. A grant diff holds the request,
-  as above. A held group that its fates leave unsettled, or an `unmatched` path, also holds
-  the request. A gated operator request with a red gate fails `Red`.
+  (through Confirm), its migration and the fates it names. A grant diff holds the request
+  ("Holds and decisions"). A held group that its fates leave unsettled, or an `unmatched`
+  path, also holds the request. A gated operator request with a red gate fails `Red`.
+- **Hub requests.** Authority was settled when the template was published, and the Hub's
+  `upgrade` is the decision on the template's migration and on the fates it names. A fact
+  that is still not clear refuses the call. A Hub request never holds, so no person is
+  asked ("`upgrade`" under "Open classes").
 - **"Migration clear" is exact.** Migrate stages nothing (STORE-SPEC §1.2):
   - no table is created, gets a new schema, or is migrated, renamed or dropped;
   - no index is created, rebuilt or dropped.
@@ -2064,7 +1959,7 @@ it needs no person. Each fact is read from bytes that the cutover names or is bo
   ships nothing, and its activation writes only the activation pair and release row.
 
 **Holds and decisions.** A hold is the AwaitDecision of "Deploy preview", widened to every
-fact. Its phase is `AwaitDecision(decision)`, with
+fact. Only an operator request holds. Its phase is `AwaitDecision(decision)`, with
 
 ```text
 Decision { tree: Option[H], root: Option[H], stage: Stage, grants: Grants, approvals: Option[Approvals], migration: Option[Migration], triggers: TriggerReport }
@@ -2133,7 +2028,7 @@ rebuilds, migrates, renames or drops, for display.
   sends the retry's cutover, and records `settled` again for the retry's digest. Any fact
   that fails the previous bullets aborts the retry's export once and holds D.
 - **Supersession.** A hold ends at a Decide, or when a later Begin of the group supersedes
-  it (`Failed(Denied)`), subject to the editor's limit above.
+  it (`Failed(Denied)`).
 
 **From check to cutover.** Once a fact is checked, nothing that commits can differ from it:
 
@@ -2158,17 +2053,16 @@ rebuilds, migrates, renames or drops, for display.
 4. **Runs.** The prepare child writes PREPARED only when every held row of its scan has a
    fate (RUNNER-SPEC §14.6). The rewrites that settle those rows are in PREPARED, under the
    digest that the cutover names. The prepare child's code is submitted, so OLD checks the
-   settlement itself (RUNNER-SPEC §14.3 "Preparing"): for an editor request with no
-   approved fates, a PREPARED with any activation rewrite (0x0085) or any shipped range of
-   `store.triggers.pending` is refused; with approved fates, OLD classifies its own pending
-   rows at the exported base under NEW's identity digest and entries and the approved
+   settlement itself (RUNNER-SPEC §14.3 "Preparing"). OLD classifies its own pending
+   rows at the exported base under NEW's identity digest and entries and the request's
    fates, derives each settled row's value, and refuses the import unless PREPARED applies
    exactly those values, whether in 0x0085 rewrites or folded into a shipped range of
-   `store.triggers.pending`, and no rewrite on any other table. So a PREPARED that cancels a
-   run the operator released is refused. At the final catch-up round, inside the pause, OLD
-   runs the same scan on that round's base; a held row it finds that the approved fates do
-   not settle aborts the export and holds D. The settler never releases or cancels a run without a fate
-   the operator gave. A run that the scan did not see stays parked by NEW's head under the
+   `store.triggers.pending`, and no rewrite on any other table. A request that named no
+   fate settles no row, so a PREPARED that settles any run is refused. A PREPARED that
+   cancels a run the request released is refused. At the final catch-up round, inside the pause, OLD
+   runs the same scan on that round's base; a held row it finds that the request's fates do
+   not settle aborts the export, and the request holds or, for a Hub, refuses. The settler
+   never releases or cancels a run without a fate its principal gave. A run that the scan did not see stays parked by NEW's head under the
    identity guard (RUNNER-SPEC §14.6 "The identity guard"), and the next report shows it as
    held.
 
@@ -2181,7 +2075,7 @@ ManifestFile { path: String, digest: H, len: u64 }
 
 `package`, `grants`, `dirs` and `required_entries` are the Tree's fields. `files` is sorted
 by path with no repeats, and no path is a directory of another (`a` beside `a/b` is
-`Invalid`). Paths follow the Tree's rules, and the lengths add up to at most the content allowance. This one form replaces the inline `Source(tree)` on the operator and editor sockets.
+`Invalid`). Paths follow the Tree's rules, and the lengths add up to at most the content allowance. This one form replaces the inline `Source(tree)` on the operator socket.
 The launcher still receives a whole `launcher.Tree`, which the host assembles.
 
 - **The group's blob set.** Each group has one set of blobs, kept in a host catalog table
@@ -2200,7 +2094,7 @@ The launcher still receives a whole `launcher.Tree`, which the host assembles.
   name in the manifest and nothing else. The host never opens a file by a submitted path,
   and the same bytes under two paths are one blob. The launcher writes the assembled tree
   into fresh scratch under `STATE` (mode 0700), never in a shared temporary directory,
-  because the editor is another local user.
+  so no other local user reads or replaces a file of it.
 - **Rooting.** D's row roots the blobs D received until D is terminal. The transaction that
   records D `Installed` makes D's manifest the group's installed manifest. The transaction
   that makes D terminal deletes every blob of the group that no remaining manifest names. A
@@ -2208,7 +2102,7 @@ The launcher still receives a whole `launcher.Tree`, which the host assembles.
   connection, reads every file from the host. An identical Begin after a lost upload Needs
   only what the set still lacks. The group's removal deletes its blobs with its rows.
 - **Package roots per group.** Each group's catalog row gains `packages: List[H]`, the
-  package roots the operator allows it, set by Register and SetEditor. A tree's
+  package roots the operator allows it, set by Register. A tree's
   `hirsel.lock` root outside the group's set fails with the diagnostic of an absent root,
   so one group's library is neither linked nor detected by another. The bytes are shared
   in the one package store underneath, as blobs may be.
@@ -2246,8 +2140,7 @@ What the host does where the rules above leave a choice, and why:
   compiles. A pinned root outside the group's `packages` fails `Invalid` with "ID ROOT is
   not one of the group's package roots, and --frozen does not fetch (source S)", whether or
   not the shared package store holds that root, so the answer tells no group what another
-  linked. A lock that is not a version 1 lock is `Invalid`. Register sets `packages`;
-  SetEditor does not exist yet and will carry its own list.
+  linked. A lock that is not a version 1 lock is `Invalid`. Register sets `packages`.
 - **Green names the manifest.** `Admitted.gate`'s `tree` is SHA-256 of the manifest's codec
   bytes, the bytes the operator signed off on sending, not of the assembled tree.
 - **The CLI.** `hirsel deploy PACKAGE --source DIR` walks DIR: every regular
@@ -2261,15 +2154,6 @@ What the host does where the rules above leave a choice, and why:
 
 **Laws** (planned, platform host suite unless noted). Each names the bug it catches:
 
-- `editor_cannot_decide`. On the editor socket, Decide, Confirm and Register are `Denied`.
-  So is a Begin with Foreign or Exec lines, with a fate, or with an ungated source. A host
-  set to the operator UID is `Invalid`, and an editor's Begin for a group whose `editor` is
-  another UID is `Denied`. Bug: an agent approves its own grant diff or fates, or edits a
-  group it was not given.
-- `principal_bound_to_request`. An editor Begin repeating an operator D's bytes is
-  `Conflict`, and the editor's Status of that D is `UnknownRequest`. An editor Begin while
-  an operator deploy of the group is held is `Busy`. Bug: the editor takes over an
-  approved re-admission, or supersedes the operator's hold.
 - `gate_tests_exact_revision`. A green gated tree installs a NEW whose release identity's
   revision is the entry revision of the recorded H. A repeated admission whose publish gives
   another H fails `Invalid`. Bug: the tests checked other code than the code that cut over.
@@ -2279,36 +2163,27 @@ What the host does where the rules above leave a choice, and why:
   grants a test `Net`, `Exec` or an absolute `Dir` fails `Denied`, and no test child starts.
   Bug: agent-written
   test code runs with the launcher user's ambient reach.
-- `settler_holds_each_fact`. Five editor trees each change one fact: a grant, a Foreign
-  approval, an added table, a rebuilt index, and a held run. Each ends in AwaitDecision
-  showing exactly that fact. A sixth tree, which edits one function body and changes no
-  fact, installs without a Decide. Bug: the settler misses a fact, or holds a clean edit.
+- `settler_holds_each_fact`. Three operator trees each leave one fact unclear: a grant, a
+  held run with no fate, and a fate that names an unmatched path. Each ends in
+  AwaitDecision showing exactly that fact. A fourth tree, which edits one function body and
+  changes no fact, installs without a Decide. Bug: the settler misses a fact, or holds a
+  clean edit.
 - `decide_rederives`. After an approved migration, the repeated admission derives another
   migration digest and holds again, and does not install. Bug: an approval carries over to
   a value nobody saw.
 - `blob_presence_per_group`. Group B's manifest names a digest that only group A holds, so
   B gets `Need` for it. A blob whose bytes hash to another digest fails `Invalid`. Bug: a
   group probes or borrows another group's source.
-
-- `editor_bindings_allow_list`. SetEditor on a group whose approved recipe holds
-  `Net=UnixRoot s STATE;UnixConnect s operator.sock` is `Denied`, so editor code never
-  reaches `operator.sock` through a Unix rule; so is a `Dir` whose path runs through a link
-  or whose directory is `STATE`. Bug: the delegation check is a deny list.
-- `editor_dir_swap` (launcher). A `Dir` approved at one (device, inode) and then swapped
-  for a link to `STATE` is refused at the next admission and at the next serving start. Bug:
-  a binding is re-resolved by path after its check.
 - `settler_reads_bound_prepared`. A prepare child that writes an honest PREPARED with a
   dropped table and, beside it, a migration report and TRIGGERS that show nothing, holds D
   with the drop in its decision. Bug: the settler reads a file the submitted code wrote.
-- `editor_prepared_cannot_settle`. An editor's PREPARED whose 0x0085 frame releases a held
-  run, beside a TRIGGERS with nothing held, is refused by OLD and cuts nothing over; with
-  approved `Release` fates, a PREPARED that applies `Cancel` to that run is refused. Bug:
-  the activation commit applies a fate the operator did not give.
+- `prepared_cannot_settle`. For a request that named no fate, a PREPARED whose 0x0085
+  frame releases a held run, beside a TRIGGERS with nothing held, is refused by OLD and
+  cuts nothing over; with approved `Release` fates, a PREPARED that applies `Cancel` to
+  that run is refused. Bug: the activation commit applies a fate nobody gave.
 - `decide_fates_only_shown_groups`. A decision showing one held group, approved with
   `all: Some(Release)`, holds again when the repeated admission finds a second held group.
   Bug: an approval's `all` fates a run nobody saw.
-- `editor_revoked`. Clearing a group's `editor` fails its preparing editor request
-  `Denied`, and it does not cut over. Bug: a revoked editor's request still installs.
 
 L48 `deploy_admission_policy` keeps its hold and decision cases, which now use the
 `Decision` value.
@@ -2316,54 +2191,11 @@ L48 `deploy_admission_policy` keeps its hold and decision cases, which now use t
 **Prior art** (from the projects' documentation as known to this lane; not re-opened here):
 
 - **ADOPTED:** GitHub branch protection's rule that the last pusher's approval does not count.
-  Here the editor never decides.
+  Here the code that proposes a change never approves its authority.
 - **ADAPTED:** Bazel's remote-execution `FindMissingBlobs` and upload by digest. Here presence
   is per group, not per instance, so Need cannot be used to probe across groups.
 - **NOT TAKEN:** Kubernetes admission webhooks, where a policy service that a workload could
   reach decides. Here no entry of any group decides.
-
-### Publishing a harness proposal
-
-An app that enables `harness.release` exposes WIRE queries for the pending proposal and
-its source, and a transact entry to settle it. Each checks the publisher's authenticated
-Caller before forwarding to `release.pending_cover`, `release.source_cover` or
-`release.settle`.
-The publisher is an editor-side application with a connection to those entries and
-the editor socket ("Self-editing" below); it runs as the editor UID and never opens
-`operator.sock`. The app's tools propose the source rows and their build settings
-(`package`, `grants` and `dirs`). Its Begin is an editor's: gated, with no Foreign or Exec
-approvals and no fates for held runs (`held` is `Fates(all: None, entries: [])`). A proposal
-whose settler finds a grant diff, a migration or a held run waits in
-AwaitDecision for the operator, and the publisher keeps it outstanding; one with Foreign or
-Exec is `Denied` and the publisher settles it Rejected. The proposing turn finishes its
-granted trigger before the publisher submits, so the proposing run is not held by its own
-edit. After Installed, the publisher starts a fresh turn on NEW. If the proposing run must
-continue across the edit, the proposal stays held for the operator's fate. Whether a run's recorded
-steps are still valid on new code is the operator's decision.
-
-Run one `harness.release_publish.Publisher` per group incarnation. Drive `poll` when
-work is available and while a request is outstanding. Reconnect the app client when
-the cutover closes its connection. A reconnect as the same Caller continues that
-Caller's WIRE request positions. A fresh authorized Caller has its own positions.
-The publisher reads one file per WIRE query, then verifies the full tree hash. Give
-both ends a WIRE frame allowance large enough for the largest source file and its
-envelope.
-
-The publisher derives D from the group name, incarnation and proposal ID. It asks
-Status before reading the named tree. An unknown D submits the unchanged tree through
-a Source Begin, as a manifest, and uploads only the blobs the host's Need names. The workspace must include its `hirsel.lock` and its pinned packages
-must be in the host's package store. A source tree that moves or fails the frozen
-check is rejected. After a restart, a known D uses its recorded input and phase. A completed request therefore cannot deploy again
-even if the source rows have since changed. A Source replacement uses OLD's verified recipe memory and place allowances. Every hold
-follows the ordinary AwaitDecision and Decide exchange, which only the operator answers. The publisher settles Installed as Published and a
-failed request (a refused decision included) as Rejected, retaining the failure text. The app's settle entry can
-receive the same decision again after a lost reply.
-
-The source request names the required entry kinds and keys (identity and both codec
-fingerprints). In the ordinary candidate preview, the host refuses a candidate as
-Uncompiled if a key or kind is missing or has changed. This precedes OLD's export and
-import. NEW's handlers must enforce the app's Caller policy and keep the proposal
-tables so the publisher can read and settle after activation.
 
 ### Place classes
 
@@ -2615,11 +2447,13 @@ child of the class may hold, and no person approves a template. An open class is
 program runs code that its own users write: each unit of that code is a class child, with
 its own store, its own entries and its own upgrades.
 
-An open class is the delegation of "Self-editing" held as a grant. A Hub's publication is
-an editor's submission: gated source, with no Foreign, no `Exec` and no approval of any
-authority. The principal is the holder of the `Places` grant, in place of a UID on a
-socket. The two differ in one rule: an editor's migration and held runs go to the
-operator, and a Hub's are the Hub's to decide ("`upgrade`" below).
+An open class is the one mechanism that delegates code: a standing approval of grants,
+held as a `Places` grant, under which code that no person approved may run. A Hub's
+publication is gated source, with no Foreign, no `Exec` and no approval of any authority.
+Its gate, its Source admission, its settler facts and its path from check to cutover are
+those of every deploy, and each is stated once, in "The law gate and the settler". A Hub's
+request differs from an operator's in one rule: an operator's fact that is not clear holds
+for a decision, and a Hub's refuses the call ("`upgrade`" below).
 
 **The line.** An open line states `param`, `grants`, `children`, `memory_bytes` and
 `retire` as any class line does, and two more facts:
@@ -2669,7 +2503,8 @@ pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused
 ```
 
 A `Template` is the 32-byte hash of an admitted recipe, the value a fixed line writes as
-its `template`. `Fates` is the fates value of a deploy ("Self-editing"). `Limit` gains
+its `template`. `Fates` is the fates value of a deploy (RUNNER-SPEC §14.6 "The
+activation fate"). `Limit` gains
 `Templates(u32)`, `SourceBytes(u64)`, `ImageBytes(u64)`, `Memory(u64)`, `BuildMemory(u64)`, `TenantBytes(u64)`,
 `Cpu`, `Wall` and `Rate`, and `Refused` gains `Unpublished`.
 
@@ -2829,6 +2664,101 @@ child and leaves the launcher, the host and every other admission as they were.
 - `class_charge` gains the template bytes: the tenant's stored bytes equal the bytes of
   the templates the class holds at every commit, across crashes.
 
+#### Self-editing
+
+*Specified 2026-12-01 (retire-editor-principal-9067; Sam's ruling of that day). Planned with
+"Open classes". It replaces the editor principal, an OS UID on a socket of its own that the
+operator set per group, which was specified on 2026-11-25 and never built.*
+
+A self-editing app is a Hub with an open class. The Hub is the part a person approved: the
+operator deploys it, and it changes only by an operator's deploy. The part that edits
+itself is a class child, often the only child of its class. An agent proposes source, the
+Hub publishes it with `places.publish`, and the Hub moves the child to it with
+`places.upgrade`. Nothing else on a host runs code that no person approved.
+
+**What each side holds.**
+
+- **The Hub** holds every grant that reaches outside the app (`Net`, `Secret`, `Cred`,
+  `Env`, `Dir`) and the `Places` grant. No edit changes the Hub's code, so none of these
+  grants reaches code an agent wrote.
+- **The edited child** holds its derived store, its `places.Seed`, and whichever of
+  `Clock`, `Random` and `Tasks` the line states. It runs packed, so it is never an OS
+  process of the launcher's user.
+
+**Outside effects go through the Hub.** An open line may not state `Net` or a `Secret`
+("The grants are an allow list"), and this section adds no exception. Edited code that
+needs an outside effect describes it as data, in a row or in an entry's answer. The Hub
+reads the description, applies its own policy, performs the effect under its own grants,
+and passes the result to an entry of the child ("Front route"). The child's `Caller` policy
+and its answers are edited code, so the Hub treats every answer as a request to check and
+never as an instruction.
+
+*Example.* An agent app's edited code wants a completion from a model provider. The retired
+design let the operator give the editable group an inet `Net` rule for the provider and
+name the `Secret` line of its API key, and the edited code then held both: it could send
+the key, or any row of its store, to every address the rule admitted. Under an open class
+the Hub holds that `Net` rule and that `Secret`. The child answers with the model and the
+prompt it wants. The Hub checks the model and the tenant's budget, makes the request, and
+calls the child with the completion. The key's bytes never enter the child, and the child
+reaches the provider only through requests the Hub chose to make.
+
+An editable group could also hold `Stdout`, `Stderr`, an `Env` line and a `Dir`. A child
+has none of them: its files are its derived store, and its configuration is its seed.
+
+**The Hub decides the data facts.** A template's migration is the template's own and never
+holds, and the Hub names the fate of each held run of the child ("`upgrade`"). No edit
+waits for the operator. A hold on a child's migration would protect nothing, because the
+edited code owns every row of the child's store and can rewrite or delete any of them in
+an ordinary transaction. The cutover's own safety is unchanged: a refused move leaves OLD
+serving on an unchanged store ("From check to cutover"). So:
+
+- Data that edited code must not be able to destroy belongs in the Hub's store.
+- A Hub that wants a person to review an edit asks its own user before it calls
+  `upgrade`. That is the app's policy and no platform hold.
+
+**What the operator approves.** The open line, once, and every later change of it or of
+the Hub ("The line holds like any line"). The operator approves no edit.
+
+**Publishing a harness proposal.** An app that enables `harness.release` keeps its
+proposals in the Hub's store. The app's tools propose the source rows and the package they
+build. The Hub's publish step turns one proposal into one template and one move:
+
+1. **The tree.** The step builds a `places.Tree` from the proposal's rows: `package`, the
+   `grants` the tree asks for, and every file. The workspace includes its `hirsel.lock`,
+   and each root the lock pins must be one of the line's `package_roots`.
+2. **Publish.** It calls `places.publish(p, tree)`. One tree gives one `Template`, and a
+   tree the class holds answers from the class row, so a step that runs again after a
+   crash or a lost answer compiles nothing twice.
+3. **The entries.** It reads `Published.describe` and checks each entry the Hub calls on
+   the child: its kind, its identity and both codec fingerprints. A template that lacks
+   one, or changes one, settles the proposal Rejected, and no child moves.
+4. **Move.** It calls `places.upgrade(places.on(p, template), key, fates)`. The request's
+   D is derived from the child's `PlaceKey`, its incarnation and the template, so a
+   repeated call joins the same request or reads `Current`.
+
+The step settles the proposal in a transaction of the Hub's store:
+
+| Answer | Settlement |
+|---|---|
+| `Moved` or `Current` | Published |
+| from `publish`: `Uncompiled`, `Red`, `Denied`, `Invalid`, or a `Full` that names the request's own size or build cost (`SourceBytes`, `ImageBytes`, `Memory`, `BuildMemory`, `Cpu`, `Wall`) | Rejected, keeping the refusal's text |
+| from `upgrade`: `Failed(detail)`, `Denied` or `Gone` | Rejected, keeping the refusal's text |
+| `Unsettled(report)` | the Hub's fate policy: it names fates and calls again, or settles Rejected |
+| `Unpublished` | outstanding: the step publishes the same tree again and gets the same `Template` |
+| `Busy`, `Unavailable`, or a `Full` that names a rate or a quota (`Rate`, `Templates`, `TenantBytes`) | outstanding: the step runs again |
+
+The agent's turn runs in the Hub, which holds the model's `Net` and `Secret`, so a move of
+the child never holds the turn that proposed it. A run of the child that is in flight at
+the move is a held run, and `fates` is the Hub's stated policy for it: `Release` declares
+its recorded steps valid on the new code, and `Cancel` ends it (RUNNER-SPEC §14.6). With no
+fate the move answers `Unsettled` and the child serves on, unchanged. After `Moved` the Hub
+starts a fresh turn against the new template. Every refusal of a move leaves the child on
+the template it had, so a Rejected proposal needs no undo.
+
+**Laws.** Self-editing adds none: `open_class_never_widens`,
+`open_upgrade_settles_or_refuses`, `open_template_held` and `open_publish_bounded` cover a
+class of one child as they cover any class.
+
 ### The launcher
 
 The **launcher** is a thin Rust program. It holds no record of its own that a decision reads
@@ -2931,7 +2861,7 @@ read it from the same serving record. Fleet's claim protocol is specified in
      diagnostics up to [`host.operator.diagnostics_bytes`](../launch-settings.md#host-operator-diagnostics-bytes), with an omission marker if truncated; a compiler out of memory is `Exhausted`. Neither
      records a recipe. The same tree always gives the same H as `hirsel build --emit recipe --code-store DIR` of the
      same files. A gated source (`Source(tree, gate: true)`) runs the law gate in the same
-     scratch after the publish and before it records H's recipe ("Self-editing" below); a
+     scratch after the publish and before it records H's recipe ("The law gate"); a
      red gate is `AdmissionFailed(Red(rows))` and records no recipe, and a lost compiler
      session is `AdmissionFailed(GateLost(detail))`.
   2. For an attested input the host sends the exchange bytes of "Admission" above (the
@@ -2952,8 +2882,7 @@ read it from the same serving record. Fleet's claim protocol is specified in
      memory limit, or the host answers `Refused(Memory)`, which releases the attempt. A
      nonempty grant diff the operator has not approved releases the attempt and holds the
      request for a decision ("Deploy preview"). Nonempty
-     approval text waits for the operator to confirm exactly that text; an editor's request
-     holds for a decision instead ("Self-editing"). An untrusted
+     approval text waits for the operator to confirm exactly that text. An untrusted
      author's deploy is source only, without Foreign or `Exec` grants, and is refused
      before `Admit`. The host checks NEW's preview against the target and allowance, and records its identity digest.
   4. `Assemble(attempt)` builds and syncs the image and its assembly record, and
@@ -3517,11 +3446,11 @@ each `entries` path that is the entry path of no pending row and of no entry OLD
 registers. When every held group has a fate and `unmatched`
 is empty, the child writes PREPARED with one activation rewrite per held row (STORE-SPEC v2.103
 §3.5a; when NEW's migration replaces `store.triggers.pending`, the scan reads the staged range and the settled rows travel in that range instead); a rewrite list that does not fit fails prepare with `Limit(triggers)`. Otherwise it writes TRIGGERS and no PREPARED, and exits 0; the host holds the request for
-a decision ("Self-editing"). When it writes no PREPARED (planned), the child also reports the
+a decision ("Holds and decisions"). When it writes no PREPARED (planned), the child also reports the
 migration it staged, the 0x0082 payloads and the 0x0083 (id, kind) list, beside TRIGGERS,
 so a hold shows the migration and the runs together. That side report is only displayed:
-with no PREPARED nothing can cut over, and a PREPARED's facts come from OLD ("Self-editing"
-"From check to cutover"). A report above the prepare child's bound fails
+with no PREPARED nothing can cut over, and a PREPARED's facts come from OLD ("From check to
+cutover"). A report above the prepare child's bound fails
 prepare with `Limit(triggers)`. The guard on started granted runs uses the identity digest,
 whose entry revision covers changes in `handles` such as table names, bindings and key codecs,
 and which a rebuild of the same code by another backend leaves equal.

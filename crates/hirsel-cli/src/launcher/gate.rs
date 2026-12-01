@@ -1,4 +1,4 @@
-//! The law gate (docs/spec/launch.md "Self-editing", "The law gate"): a submitted tree's own
+//! The law gate (docs/spec/launch.md "The law gate"): a submitted tree's own
 //! tests, run by `hirsel test PACKAGE --frozen` on the same files and lock it publishes from,
 //! with the launcher's stores and its pass cache at `STATE/test-results`. The authority check
 //! refuses, before any test runs, a test granted anything beyond the gate's allow list.

@@ -639,7 +639,7 @@ Who supplies the fate:
 | A standalone install | the place arguments `--hirsel-held=release\|cancel`<!-- doc-ref: external --> and `--hirsel-held-entry=PATH=release\|cancel`<!-- doc-ref: external -->, next to `--hirsel-install` |
 | `hirsel dev` | always `Release` on every install into the store it supervises; dev refuses `--hirsel-held` among the program arguments |
 | A hosted install child | none, so a held run fails `Unsettled` and an operator settles it |
-| An editor's request, a harness proposal | none, so a held run holds the request until the operator decides it with `hirsel decide` |
+| `places.upgrade` of an open class's child, a harness proposal included | the `fates` the Hub passes; a held run with no fate refuses the call `Unsettled`, and nothing holds |
 
 A released run can be held again. NEW's body runs from the top, and at a step whose
 recorded request differs from NEW's request the step library parks it under a

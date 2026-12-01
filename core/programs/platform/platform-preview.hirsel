@@ -1,5 +1,5 @@
 // Module platform, the deploy preview and its decision (launch.md "Deploy preview",
-// "Self-editing" "Holds and decisions"): the hold of a request whose grant diff or prepare
+// "Holds and decisions"): the hold of a request whose grant diff or prepare
 // report awaits the operator, the Decide that ends it, and the entry and trigger parts of a
 // deploy's preview.
 fn same_grants(a: launcher.Grants, b: launcher.Grants) -> bool {
@@ -80,7 +80,7 @@ fn hold_prepared(mut tx: store.Tx, t: Tables, d: Bytes, preview: operator.Previe
 
 // Whether a prepare report needs the operator's decision: a held run has no fate, a held
 // entry path is unmatched, or the fates came from a Decide and the report holds a group
-// that decision did not show (launch.md "Self-editing" F4).
+// that decision did not show (launch.md "Holds and decisions").
 fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool waits {
     if runner.trigger_report_unsettled(report) {
         return true
@@ -165,7 +165,7 @@ fn exact_fates(report: runner.TriggerReport, choices: runner.fate.Fates) -> bool
     true
 }
 
-// A Decide (launch.md "Self-editing" "Holds and decisions"): request d must await exactly
+// A Decide (launch.md "Holds and decisions"): request d must await exactly
 // `decision`. A refusal fails it Denied. An approval records the decision's grant diff, and
 // when the decision shows a held group or an unmatched path its fates replace d's (and
 // otherwise they must be `fate.none()`), then repeats d's admission under them, with a

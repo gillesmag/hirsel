@@ -173,7 +173,7 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registrati
 // incarnation and opens admission against an empty authority baseline.
     | RegisterAsk(Bytes, Registration, Input, List[String], List[String], Precondition, bool)
 // Decide(D, plan_digest, verdict): the operator's verdict on request D, which awaits one on
-// exactly `decision` (launch.md "Self-editing"). An approval repeats D's admission under the
+// exactly `decision` (launch.md "Holds and decisions"). An approval repeats D's admission under the
 // approved set; when the decision shows a held group or an unmatched path its fates replace
 // D's, and otherwise they are `fate.none()`. A refusal fails D Denied.
     | DecideAsk(Bytes, Bytes, Verdict)
@@ -357,7 +357,7 @@ pub type DecisionStage: codec + send = AdmissionStage | PreparedStage | Creation
 // 3): keep its directory, detached from every group, or delete it.
 pub type Disposal: codec + send = KeepDisposal | DeleteDisposal
 
-// R's Foreign and Exec lines and the exact display text, held only for an editor's request.
+// R's Foreign and Exec lines and the exact display text of a held request.
 pub type Approvals: codec + send {
     r: Bytes,
     foreign: List[String],
@@ -379,7 +379,7 @@ pub type ClassCount: codec + send {
     children: u32
 }
 
-// What a held request awaits the operator's decision on (launch.md "Self-editing"): the
+// What a held request awaits the operator's decision on (launch.md "Holds and decisions"): the
 // source tree's digest (None for an attested or publication input), the H its law gate ran
 // against (None when ungated), the stage, and each fact, where an empty part is clear.
 // `classes` names each Place class that approving ends.
