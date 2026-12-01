@@ -2804,9 +2804,11 @@ captures an existing log@1 Directory store using §3.3b's reader protocol. The c
 | the frame's bytes fail their checks | `Corrupt` at the pack name and frame offset |
 | a Preview child's archive object is absent while its hold is listed | `Lost` |
 | a Preview child's hold is gone from the archive head | `PreviewExpired` |
+| a Timeline child's head (§15.7 "Timeline reads") carries a floor base past its boundary's base, at open or after an absent object | `BelowFloor` |
+| a Timeline child's archive object is absent and the floor is at or before its base, or the head is missing or of another incarnation or binding | `Lost` |
 | the archive is unreachable or exceeds `op_ms` | `Remote(e)` |
 
-Law: `read_only_capture_reads_tiered_rows` (`store_capture_laws.hirsel`) for the Directory rows, with the live writer's `Db` as oracle and a removed pack for the refusal; L-A14's Preview cases (`archive-preview-laws.hirsel`) for the archive rows, the zero-write request log and `Lost`.
+Law: `read_only_capture_reads_tiered_rows` (`store_capture_laws.hirsel`) for the Directory rows, with the live writer's `Db` as oracle and a removed pack for the refusal; L-A14's Preview cases (`archive-preview-laws.hirsel`) for the archive rows, the zero-write request log and `Lost`; L-A7's Timeline case for the two Timeline rows. A Timeline child has no hold, so `PreviewExpired` is never its outcome.
 
 `open_read_only_pin(d: Dir, c: Clock, opening: Opening, name: String) -> Result[ReadOnly, Error] waits`
 uses the same protocol and selects the named application pin from that capture. It
@@ -5799,11 +5801,11 @@ The Preview pack encodings (§15.7) is defined in [the Store format reference](S
 
 `proofs/store/StorePreviewHold.tla` checks these rules over conditional writes issued against a tag and applied later or never (`proofs/store/README.md` "Preview holds").
 
-**Timeline reads.** The Store desk (§15.9) reads an archive boundary without a hold. A timeline mount resolves a selector with `resolve_at` (§15.3), reads the head exactly, and mounts the resolved boundary as a Preview is mounted ("Genesis and reopen", "Reads"), with three differences. It writes nothing to the archive: it admits no hold, and under the archive's read credential it sends GET, HEAD and LIST and never PUT or DELETE. Its child is a private scratch Directory of the desk, never a store an operator opens: the scratch holds the replayed journal prefix and the child-owned class-2 list packs, its genesis records the intent `Timeline(incarnation)` in place of a hold's stamp, and no writer opens it. Every inherited data pack is read in place by ranged GET under "Reads", so a served byte is a frame whose checksum, stamp and pack membership in the boundary's verified closure were checked; a wrong byte is corruption, never a row.
+**Timeline reads.** The Store desk (§15.9) reads an archive boundary without a hold. A timeline mount resolves a selector with `resolve_at` (§15.3), reads the head exactly, and mounts the resolved boundary as a Preview is mounted ("Genesis and reopen", "Reads"), with three differences. It writes nothing to the archive: it admits no hold, and under the archive's read credential it sends exact GETs, ranged GETs and HEADs and never PUT, DELETE or LIST. Its child is a private scratch Directory of the desk, never a store an operator opens: the scratch holds the replayed journal prefix and the child-owned class-2 list packs, its genesis records the intent `Timeline(incarnation)` in place of a hold's stamp, and no writer opens it. Every inherited data pack is read in place by ranged GET under "Reads", so a served byte is a frame whose checksum, stamp and pack membership in the boundary's verified closure were checked; a wrong byte is corruption, never a row.
 
-With no hold, expiry may pass the boundary while a session reads. The rule is the Expiry reader's: when a referenced archive key answers `NotFound`, at mount or at any later read, the reader reads the head exactly. A head whose floor base lies past the boundary's base yields `BelowFloor`. Anything else (a missing head, a head under another incarnation or binding, or a floor at or before the base) yields `Lost`. The session ends with that refusal; it never retries at another boundary and never serves a row from a neighbouring base. A `Timeline` child is refused by every writer open, backup, EXPORT and archive binding as a Preview is (`PreviewSource`).
+With no hold, expiry may pass the boundary before the mount or while a session reads. The rule is the Expiry reader's, and it is applied to every exact head read. The reader reads the head exactly at mount, before it walks the index, and again whenever a referenced archive key answers `NotFound`. A head of the boundary's incarnation and binding whose floor base lies past the boundary's base yields `BelowFloor(floor)`, whether or not a key was missing, so ordinary expiry is never reported as `Lost` or `Corrupt`. After a `NotFound`, anything else (a missing head, a head under another incarnation or binding, or a floor at or before the base) yields `Lost`. `PreviewExpired` is never a Timeline outcome. The session ends with that refusal; it never retries or remounts at another boundary and never serves a row from a neighbouring base. A `Timeline` child is refused by every writer open, backup, EXPORT and archive binding as a Preview is (`PreviewSource`).
 
-**Operations.** `archive describe` reports the binding, intervals, gaps, floor, through and settlement observations, garbage candidates and any supplied drill receipt. `archive verify` walks exact references and lengths; `--deep`<!-- doc-ref: planned --> verifies every reachable byte, digest and frame. Lost or corrupt data exits 1, contention 75. The operator walks (`archive describe`, `archive verify`, restore planning, restore copy, preview admission and staging, and expiry) grow with the archive, so [`store.archive.op_ms`](../../../docs/operator-settings.md#store-archive-op-ms) bounds each object request of a walk, with its transport retries, and never the walk: a sound archive of any size verifies and restores, and a request that does not answer ends the walk as contention after one `op_ms`. A cold drill uses the public restore and verify commands, read-only archive credentials and an offline source. Keep drill receipts outside the store. Without an independent source attestation a drill reports “restored and verified; source equality unmeasured.”
+**Operations.** `archive describe` reports the binding, intervals, gaps, floor, through and settlement observations, garbage candidates and any supplied drill receipt. `archive verify` walks exact references and lengths; `--deep`<!-- doc-ref: planned --> verifies every reachable byte, digest and frame. Lost or corrupt data exits 1, contention 75. The operator walks (`archive describe`, `archive verify`, restore planning, restore copy, preview admission and staging, the timeline mount, and expiry) grow with the archive, so [`store.archive.op_ms`](../../../docs/operator-settings.md#store-archive-op-ms) bounds each object request of a walk, with its transport retries, and never the walk: a sound archive of any size verifies and restores, and a request that does not answer ends the walk as contention after one `op_ms`. A cold drill uses the public restore and verify commands, read-only archive credentials and an offline source. Keep drill receipts outside the store. Without an independent source attestation a drill reports “restored and verified; source equality unmeasured.”
 
 ### 15.8 Archive and restore laws
 
@@ -5817,7 +5819,7 @@ The following are product qualification cases. The bounded retention projection 
 | L-A4 | Compare all four selectors with an independently recorded history including equal times across GROUPs, backward clock, branches, adoption, deletion, pins and schema cuts at repeated main versions. Exercise all six resolver outcomes and both sides of a cut. Replay stops at the exact token and all branches match that physical instant. |
 | L-A5 | Restore a stamped backup and an archive at Latest and an interior point, with the parent still writable. Each independent restore has a fresh identity, immutable provenance and foreign parent handles/Positions. The next call uses the child seed. Crash at each destination publication step and lose the final reply: only a complete child can open; retry of the same attempt finds that child. |
 | L-A6 | Pause an archiver after upload, change the holder/binding, then resume its stale CAS and lose a reply. It cannot move the new head, release a new binding's source receipt or splice divergent history. |
-| L-A7 | Share an old pack across the floor, stage a future pack before its publication, pause a deleter, raise the floor again and resume. Exact reads of both surviving closures succeed after publication. A reader racing expiry returns BelowFloor only for expired coverage. A still-promised missing key returns Lost/Corrupt. |
+| L-A7 | Share an old pack across the floor, stage a future pack before its publication, pause a deleter, raise the floor again and resume. Exact reads of both surviving closures succeed after publication. A reader racing expiry returns BelowFloor only for expired coverage. A still-promised missing key returns Lost/Corrupt. Timeline case: during a timeline `Page` scan, move the floor past the boundary's base and erase; the next read is `BelowFloor` and no row follows it. With the floor at or before the base, delete a pack of the closure; the read is `Lost`. A reader that remounts at the floor's base is red. |
 | L-A8 | Two Places share a batch. Freeze multiple sealed tails across claims, settle a partial GROUP, crash and cut. Restore every acknowledged **archived** commit of the selected Place in order exactly once. The other Place's bytes never appear. Unsettled acknowledgements appear only as lag. |
 | L-A9 | Execute every R0–R7 runbook command on its seeded fixture: held writer/restore fence, claim/slot, journal residual, damaged pack/MANIFEST, release/index drift, logical damage, missing Bucket key, lag/Gap or ENOSPC. Check exit status, original evidence and post-restore release verification. Complete a drill with no source access. |
 | L-A10 | Exercise thirteen Directory handoff cuts: (1) staged packs, (2) `m-g` rename, (3) first dir sync before MANIFEST rename, (4) rename before its sync with either generation recovered, (5) after that sync before removal, (6) during removal, (7) upload before CAS, (8) applied CAS with lost reply, (9) acknowledged CAS before unlink, (10) two cuts while disconnected, (11) budget unlink before MANIFEST rename, (12) release after rename, (13) explicit detach/rebind. Each opener retains the selected generation's complete in-budget closure. Released successors either already exist at the sink or force Gap. |
@@ -5954,16 +5956,19 @@ milliseconds since the epoch or an RFC 3339 instant, which is converted exactly:
 finer than a millisecond is a usage error, not a rounded time. Resolution is `resolve_at`
 (§15.3), and only `Present` proceeds. Every other outcome refuses the verb before a row is
 read, prints `hirsel store: refused: OUTCOME` with `Past`, `Future`, `InGap`, `BelowFloor`,
-`NoData` or `VersionAbsent`, and then the nearest valid boundaries as selectors that resolve
-`Present`:
+`NoData` or `VersionAbsent`, and then the nearest valid boundaries:
 
 | Outcome | Lines after the refusal |
 |---|---|
-| `Past(first)` | `after boundary:TOKEN` (the first boundary) |
-| `Future(latest)` | `before boundary:TOKEN` (the latest boundary) |
+| `Past(first)` | `after version:BRANCH,V` (the branch's first transition) |
+| `Future(latest)` | `before version:BRANCH,V` (the branch's latest transition) |
 | `InGap(low, high)` | `before boundary:TOKEN`, and `after boundary:TOKEN` when the Gap has closed |
 | `BelowFloor(floor)` | `after boundary:TOKEN` (the floor) |
 | `NoData`, `VersionAbsent` | none |
+
+A `version:` line keeps the selector's branch and resolves `Present` on it. A `boundary:TOKEN`
+selector names a physical boundary and reads main there, so when the refused selector named
+another branch its token lines end ` (main)`.
 
 No verb rounds a time to a boundary, and none falls back to `latest`. On an Archive source
 `latest` is the archive's latest boundary. On a Directory source `latest` is the directory's
@@ -5978,9 +5983,12 @@ or a Preview child), answers `NoArchive`; a head of another StoreId or binding a
 **Session base.** A session may carry a base Snapshot beside the one it answers at.
 `ChangesPage` is then `changes_page(base, snapshot, lo, hi, limits)`. Stamps name a subtree's
 content only within one replay (AP6, §11.3), so a base is admitted only when it was taken in
-the same replay as the session's Snapshot: the timeline mount replays from the later
-boundary's base and takes the base Snapshot when the selector branch's head reaches the
-earlier boundary's version. Two boundaries share a replay iff they resolve on one branch under
+the same replay as the session's Snapshot: the timeline mount replays from the shared base
+through the later boundary and takes the other Snapshot when the selector branch's head
+reaches the earlier boundary's version. The mount serves two sessions on its one open: one at
+`--from`'s Snapshot with no base, and one at `--to`'s Snapshot with the first as its base, in
+either replay order, so a reversed pair is the reverse diff and `added` and `removed` keep
+their meaning. Two boundaries share a replay iff they resolve on one branch under
 one incarnation and one base row (equal base ordinal and digest). Two Snapshots from different
 mounts, different bases, different branches, or a Directory capture and a mount, are never
 passed to `changes_page`, although all carry the same StoreId.
@@ -5991,8 +5999,10 @@ boundaries. Both selectors resolve first, and either refusal refuses the verb. T
 plans, and they print the same lines (L-D4):
 
 - `changes`: both boundaries share a replay ("Session base"). One mount; the client follows
-  `ChangesPage` through `next`, O(k log n) for k changed rows, and reads each changed key's
-  earlier value with `Get` at the base.
+  the `--to` session's `ChangesPage` through `next`, O(k log n) for k changed rows, and reads
+  each changed key's `--from` value, and the rows of a `Trimmed` range, from the `--from`
+  session. A collection whose id differs at the two boundaries (dropped and declared again
+  under one name) is not passed to `changes_page`: its two sessions are merged by key.
 - `merge`: every other pair, among them an archive boundary against a Directory's `latest`
   past the archive's `through`, two boundaries across a Gap or a re-base, and two branches. Two
   sessions; the client merges two key-ordered `Page` scans, O(n).
@@ -6001,7 +6011,7 @@ plans, and they print the same lines (L-D4):
 A key only at `--to` prints `added KEY VALUE`, a key only at `--from` `removed KEY VALUE`, and
 a key at both with different bytes `changed KEY FROM TO`, with both values decoded by their own
 schema numbers. When only the schema number differs and the codec bytes are equal the line is
-`schema KEY FROM_NUMBER TO_NUMBER VALUE`; `--kind changed`<!-- doc-ref: planned --> selects it with the `changed` lines.
+`schema KEY FROM_NUMBER TO_NUMBER VALUE`, with the value decoded by the `--to` number; `--kind changed`<!-- doc-ref: planned --> selects it with the `changed` lines.
 A key at both with equal bytes prints nothing under either plan. A `Trimmed` range prints
 `removed` for each row it held at `--from`. A collection in one catalog only is diffed against
 an empty one. With no COLLECTION each collection that has a line is headed
@@ -6014,10 +6024,11 @@ them. `diff` takes no expression.
 
 | Law | Checks |
 |---|---|
-| L-D3 selector parity | On the PITR A2 fixture, `rows --at s` equals a full scan of the child `store restore --target s` publishes, for a base boundary and an interior COMMIT. A replay that stops one COMMIT early is red. |
-| L-D4 diff | L23's cases across an archive: `diff --from a --to b` equals the key-by-key comparison of scans of the two restored children, and the `changes` plan's lines equal the `merge` plan's. A merge that drops a delete is red. |
+| L-D3 selector parity | On the PITR A2 fixture, `rows --at s` equals a full scan of the child `store restore --target s` publishes, for a base boundary, an interior COMMIT, and a selector on a branch other than main with the child's scan of that branch as oracle. A replay that stops one COMMIT early is red. |
+| L-D4 diff | L23's cases across an archive: `diff --from a --to b` equals the key-by-key comparison of scans of the two restored children, and the `changes` plan's lines equal the `merge` plan's, for a forward and a reversed pair. A merge that drops a delete is red. |
 | L-D5 refusal | For each `resolve_at` outcome but `Present` (the PITR selector cases), `rows`, `inspect`, `stats` and `diff` refuse with that outcome and its boundaries, and the object service serves no pack range. A gap time rounded to its neighbour is red. |
 | L-D7 zero write, archive half | Every verb succeeds against the object fake that fails PUT and DELETE, and the fake counts no write. |
+| L-A7 Timeline case (§15.8) | A Timeline reader racing expiry reads `BelowFloor` once the floor passes its base and `Lost` for a missing promised key, and serves no row of another base. |
 
 [`place.desk.lease_ms`]: ../../../docs/operator-settings.md#place-desk-lease-ms
 [`place.desk.pin_ms`]: ../../../docs/operator-settings.md#place-desk-pin-ms
