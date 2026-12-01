@@ -98,3 +98,78 @@ impl Body {
             .collect()
     }
 }
+
+impl Body {
+    /// Resolve each generated branch that tests a held size against zero, then
+    /// end the blocks nothing reaches any more with `unreachable`. An instance
+    /// calls this once its rows are closed: the element loop a template guards
+    /// with that test has no store left to pay for it when the element is
+    /// zero-sized, and no target gives a zero-sized row any bytes. The unreached
+    /// blocks keep their instructions, so each value stays defined once. A source
+    /// decision keeps its branch, and every terminator stays when an unreached
+    /// block holds a decision, which coverage still enumerates.
+    pub fn fold_zero_size_branches(&mut self, zero_sized: impl Fn(TypeId) -> bool) {
+        let mut constants = std::collections::HashMap::new();
+        let mut tests = std::collections::HashMap::new();
+        for inst in &self.insts {
+            match *inst {
+                Inst::Const { result, bits: 0 } => {
+                    constants.insert(result, None);
+                }
+                Inst::LayoutConst {
+                    result,
+                    query: LayoutQuery::HeldSize(ty),
+                } => {
+                    constants.insert(result, Some(ty));
+                }
+                Inst::Compare {
+                    result,
+                    op: op @ (CompareOp::Eq | CompareOp::Ne),
+                    left,
+                    right,
+                } => {
+                    tests.insert(result, (op == CompareOp::Eq, left, right));
+                }
+                _ => {}
+            }
+        }
+        let mut folded = false;
+        for (b, terminator) in self.terminators.iter_mut().enumerate() {
+            let Terminator::Branch { condition, yes, no } = *terminator else {
+                continue;
+            };
+            let Some(&(equal, left, right)) = tests.get(&condition) else {
+                continue;
+            };
+            let ty = match (constants.get(&left), constants.get(&right)) {
+                (Some(&Some(ty)), Some(None)) | (Some(None), Some(&Some(ty))) => ty,
+                _ => continue,
+            };
+            if self.blocks[b].decision {
+                continue;
+            }
+            *terminator = Terminator::Jump(if zero_sized(ty) == equal { yes } else { no });
+            folded = true;
+        }
+        if !folded {
+            return;
+        }
+        let mut live = vec![false; self.blocks.len()];
+        live[0] = true;
+        let mut pending = vec![0];
+        while let Some(b) = pending.pop() {
+            for_each_successor(self, b, |next| {
+                if !std::mem::replace(&mut live[next.index()], true) {
+                    pending.push(next.index());
+                }
+            });
+        }
+        if (0..live.len()).any(|b| !live[b] && self.blocks[b].decision) {
+            return;
+        }
+        for b in (0..live.len()).filter(|&b| !live[b]) {
+            self.terminators[b] = Terminator::Unreachable;
+            self.parked_returns.remove(&BlockId(b as u32));
+        }
+    }
+}

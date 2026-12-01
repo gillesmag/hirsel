@@ -227,9 +227,12 @@ pub(super) fn rewrite(
         });
     if unchanged && !needs_places {
         remap::calls(body);
-        return Ok(());
+    } else {
+        promote(module, recipes, body, dest);
     }
-    promote(module, recipes, body, dest);
+    body.fold_zero_size_branches(|ty| {
+        hirsel_core_ir::LayoutQuery::HeldSize(ty).native(&module.types, recipes) == 0
+    });
     Ok(())
 }
 

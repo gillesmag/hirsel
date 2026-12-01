@@ -460,6 +460,55 @@ b3:
 }
 
 #[test]
+fn a_zero_sized_repeat_is_an_unpaid_cycle_until_its_instance_drops_it() {
+    // A generic fill at a zero-sized element: the charge is count x 0 units and the
+    // latch has no store left, so nothing pays for its count iterations.
+    let source = r#"core v1
+sig g0 = (u64) -> ()
+sig g1 = (u64, u64, u64) -> ()
+inst n0 = sample@1/count/fill [] []
+fn f0 = n0 g0 {
+b0(v0: u64):
+  v1: u64 = const 0
+  v2: u64 = saturating_mul v0, v1
+  v3: u64 = const 12
+  call rt.work_steps g1 (v2, v3, v1)
+  v4: u64 = const 1
+  jump b1(v1)
+b1(v5: u64):
+  v6: bool = lt v5, v0
+  branch v6, b2, b3
+b2:
+  v7: u64 = wrapping_mul v5, v1
+  v8: u64 = wrapping_add v5, v4
+  jump b1(v8)
+b3:
+  return
+}
+"#;
+    for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
+        let result = verify(
+            &load("zero-sized repeat", source),
+            &decode::Debit::unlimited(),
+        );
+        assert!(
+            matches!(result, Err(wf::Error::Invalid(ref why)) if why.contains("cycle")),
+            "{result:?}"
+        );
+        // The instance resolves its zero-size guard: the loop's blocks are unreached.
+        let dropped = source
+            .replace("  jump b1(v1)\n", "  jump b3\n")
+            .replace("  branch v6, b2, b3\n", "  unreachable\n")
+            .replace("  jump b1(v8)\n", "  unreachable\n");
+        verify(
+            &load("dropped repeat", &dropped),
+            &decode::Debit::unlimited(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 fn a_clear_consumes_one_successful_copy_precharge() {
     let source = r#"core v1
 sig g0 = (ptr, u64) -> ()

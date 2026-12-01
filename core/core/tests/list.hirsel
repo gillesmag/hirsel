@@ -315,6 +315,25 @@ fn fill_slice_end() -> bool {
         30u64) && xs[3] == (9u8, 99u64) && xs[4] == (9u8, 99u64)
 }
 
+fn fill_slice_plain[T: plain](mut xs: List[T], at: u64, n: u64, x: T) {
+    list.fill_slice(mut xs, at, n, x)
+}
+
+// The generic fill_slice shares fill's store loop. A unit instance keeps no loop that
+// nothing pays for, and its three overwrites leave the five units in place. By hand over a
+// tuple: [a, x, x, a] with a = (1, 10) and x = (9, 99).
+// expect: run fill_slice_generic_plain() = true
+fn fill_slice_generic_plain() -> bool {
+    let mut units: List[()] = list.new()
+    list.fill(mut units, 5, ())
+    fill_slice_plain(mut units, 1, 3, ())
+    let mut xs: List[(u8, u64)] = list.new()
+    list.fill(mut xs, 4, (1u8, 10u64))
+    fill_slice_plain(mut xs, 1, 2, (9u8, 99u64))
+    list.len(units) == 5 && list.len(xs) == 4 && xs[0] == (1u8, 10u64) && xs[1] == (9u8,
+        99u64) && xs[2] == (9u8, 99u64) && xs[3] == (1u8, 10u64)
+}
+
 // One element past the end: 4 + 2 > 5.
 // expect: run fill_slice_past_end() = fail Bounds
 fn fill_slice_past_end() -> bool {
