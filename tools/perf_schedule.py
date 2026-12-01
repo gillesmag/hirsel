@@ -124,11 +124,16 @@ class Schedule:
             self.db.execute("BEGIN IMMEDIATE")
             yield
 
-    def enqueue(self, suite, shard, host, phase, pool, sha, slot, now, payload):
+    def enqueue(self, suite, shard, host, phase, pool, sha, slot, now, payload, selected=None):
+        """Queue one selection; re-requesting a superseded one revives it at the given place."""
         self.db.execute("""
             INSERT INTO dispatch_selection(suite, shard, host, phase, pool, sha, slot, selected, payload, due)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-        """, (suite, shard, host, phase, pool, sha, slot, now, json.dumps(payload), now))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET
+                state = 'queued', outcome = NULL, evidence = NULL, selected = excluded.selected, due = excluded.due,
+                payload = excluded.payload
+            WHERE outcome = 'superseded'
+        """, (suite, shard, host, phase, pool, sha, slot, now if selected is None else selected,
+              json.dumps(payload), now))
 
     def select_bisect(self, job, sha, incident, regression, now):
         payload = asdict(job)
@@ -152,6 +157,10 @@ class Schedule:
                     AND outcome IS NOT 'superseded'
                     ORDER BY slot DESC, number DESC LIMIT 1
                 """, (job.suite, job.shard, job.host)).fetchone()
+                if previous and previous["state"] == "queued":
+                    # A selection still waiting for its build or a reservation keeps its place;
+                    # replacing it each slot would restart its build behind newer work forever.
+                    continue
                 if previous:
                     freshness_from = previous["last_start"] or previous["slot"]
                     same_tip = job.freshness and previous["sha"] == sha
@@ -199,6 +208,7 @@ class Schedule:
             require(*address, "prepare", job["prepare"], row["selected"])
 
         pending = {}
+        queued = {}
         broken = {}
         for row in list(self.db.execute("""
             SELECT * FROM dispatch_selection WHERE phase IN ('build', 'prepare', 'canary-prebuild')
@@ -214,6 +224,8 @@ class Schedule:
                 """, (row["number"],))
             elif row["state"] != "terminal":
                 pending.setdefault(scope, set()).update(targets)
+                if row["state"] == "queued":
+                    queued.setdefault((scope, row["phase"]), []).append(row)
             elif row["outcome"] not in ("ok", "superseded", "deferred-capacity"):
                 by_target = broken.setdefault(scope, {})
                 for target in targets:
@@ -237,13 +249,26 @@ class Schedule:
             """, (sha, platform)).fetchone():
                 # A new request for an unbuilt target does not replace the shared bundle.
                 lane = "prepare"
+            # One unclaimed build per address and lane: fold the queued request into a single
+            # build that keeps the earliest place, so a later consumer never adds a serial build.
+            waiting = queued.pop((scope, lane), [])
+            place = min((row["selected"] for row in waiting), default=now)
+            for row in waiting:
+                missing |= set(json.loads(row["payload"])["targets"])
+                self.db.execute("""
+                    UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded' WHERE number = ?
+                """, (row["number"],))
             payload = {"targets": sorted(missing), "seconds": BUILD_SECONDS, "platform": platform,
                        "configuration": configuration, "address": scope_address(*scope)}
             digest = hashlib.sha256(json.dumps(payload["targets"]).encode()).hexdigest()
             # Materialized artifacts share the same checkout path. Buck invocations
             # there must serialize until compiler source paths are checkout-independent.
             pool = "canary-prebuild" if lane == "canary-prebuild" else "build"
-            self.enqueue("kiln", digest, platform, lane, pool, sha, selected, now, payload)
+            self.enqueue("kiln", digest, platform, lane, pool, sha, selected, now, payload, selected=place)
+            queued[(scope, lane)] = [self.db.execute("""
+                SELECT * FROM dispatch_selection WHERE phase = ? AND suite = 'kiln' AND shard = ? AND host = ?
+                AND slot = ? AND sha = ?
+            """, (lane, digest, platform, selected, sha)).fetchone()]
             pending.setdefault(scope, set()).update(missing)
 
         for row in list(self.db.execute("SELECT * FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'")):
@@ -276,21 +301,24 @@ class Schedule:
             """, (now,))):
                 key = (row["suite"], row["shard"], row["host"])
                 pool = row["pool"]
-                if key in active or counts.get(pool, 0) >= (4 if pool in BOAT_POOLS else 1):
-                    evidence = json.dumps({"phase": "admit", "reason": f"{pool} reservation is busy"})
-                    self.db.execute("UPDATE dispatch_selection SET outcome = 'deferred-capacity', evidence = ? "
-                                    "WHERE number = ?", (evidence, row["number"]))
-                    continue
                 job = json.loads(row["payload"])
                 if row["phase"] == "measure":
                     address = build_address(row["sha"], job["platform"], job["configuration"])
                     artifacts = self.artifacts(address)
                     targets = set(job["targets"] + job["prepare"])
                     if targets - artifacts.keys():
+                        # Waiting on its build is not a capacity deferral: clear any earlier one.
+                        self.db.execute("UPDATE dispatch_selection SET outcome = NULL, evidence = NULL "
+                                        "WHERE number = ? AND outcome IS NOT NULL", (row["number"],))
                         continue
                     job["artifacts"] = {target: artifacts[target] for target in sorted(targets)}
                 else:
                     job["checkout"] = str(self.root / f"{pool}-checkout")
+                if key in active or counts.get(pool, 0) >= (4 if pool in BOAT_POOLS else 1):
+                    evidence = json.dumps({"phase": "admit", "reason": f"{pool} reservation is busy"})
+                    self.db.execute("UPDATE dispatch_selection SET outcome = 'deferred-capacity', evidence = ? "
+                                    "WHERE number = ?", (evidence, row["number"]))
+                    continue
                 attempt = str(uuid.uuid4())
                 self.db.execute("UPDATE dispatch_selection SET state = 'leased', outcome = NULL, evidence = NULL "
                                 "WHERE number = ?", (row["number"],))

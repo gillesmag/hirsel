@@ -72,6 +72,11 @@ def calibrate(reservation):
     if reservation.get("physical") and os.environ.get("HIRSEL_BOAT_VM_ID"):
         raise ValueError("Boat does not attest that guest CPUs are distinct physical cores")
     reserved = kiln_reservation(reservation, measures, siblings) if native else set(measures) | set(siblings)
+    if not native:
+        # Producers count their own processes with unprivileged `perf`, as on the Kiln hosts;
+        # the Boat image ships Ubuntu's paranoid level 4, which refuses every event.
+        subprocess.run(["sudo", "-n", "sysctl", "-q", "-w", "kernel.perf_event_paranoid=-1"],
+                       stdout=subprocess.DEVNULL, timeout=12, check=True)
     cpuinfo = Path("/proc/cpuinfo").read_text()
     if native and reservation.get("physical") and re.search(r"^flags\s*:.*\bhypervisor\b", cpuinfo, re.M):
         raise ValueError("the booked Kiln host is running in a VM")

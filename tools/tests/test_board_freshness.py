@@ -94,6 +94,39 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertEqual((rebuild["phase"], rebuild["sha"]), ("build", next_sha))
             self.assertEqual(rebuild["checkout"], build["checkout"])
 
+    def test_hourly_jobs_are_measured_while_main_outruns_the_serial_build_pool(self):
+        """A new tip lands every five minutes and one release build takes forty, as on 11-30.
+
+        Every hourly selection pins its own tip, so it needs a build of its own; a waiting
+        selection must keep its place instead of restarting behind newer work each slot."""
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule import Job, Schedule
+
+        jobs = (Job("awfy", "main", "boat", 3600, 0, 600, targets=("//:awfy",)),
+                Job("langarena", "main", "boat", 3600, 600, 600, targets=("//:arena",)))
+        start = 1_796_000_400 // 3600 * 3600
+        building, measured = {}, []
+        with tempfile.TemporaryDirectory() as directory:
+            schedule = Schedule(Path(directory))
+            self.addCleanup(schedule.close)
+            for step in range(6 * 12):
+                now = start + 300 * step
+                for attempt, (done, targets) in list(building.items()):
+                    if done <= now:
+                        artifacts = {target: {"sha256": target} for target in targets}
+                        self.assertTrue(schedule.finish(attempt, "ok", now, {"artifacts": artifacts}))
+                        del building[attempt]
+                schedule.select(f"{step + 1:040x}", jobs, now, canonical=("//:common",))
+                for run in schedule.claim(now):
+                    self.assertTrue(schedule.start(run["id"], now))
+                    if run["phase"] == "measure":
+                        measured.append(run["suite"])
+                        self.assertTrue(schedule.finish(run["id"], "ok", now, {"value": 1}))
+                    else:
+                        building[run["id"]] = (now + 2400, run["targets"])
+        self.assertGreaterEqual(measured.count("awfy"), 2, measured)
+        self.assertGreaterEqual(measured.count("langarena"), 2, measured)
+
     def test_infrastructure_retries_once_with_a_fresh_lease(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import Job, Schedule
