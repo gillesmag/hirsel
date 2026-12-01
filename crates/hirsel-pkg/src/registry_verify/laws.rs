@@ -213,6 +213,7 @@ fn release_entry(identity: &str, root: Root, facts: Hash) -> Vec<u8> {
         "release",
         identity,
         "1.2.3",
+        "0.4.4",
         hirsel_core_ids::hex::encode(&root.0),
         "Release",
         null,

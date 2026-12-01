@@ -83,7 +83,7 @@ fn workspace_members_publish_their_own_descriptions() {
         .filter(|row| row[0] == "release")
         .map(|row| {
             let text = |i: usize| row[i].as_str().unwrap().to_owned();
-            (text(1), text(4))
+            (text(1), text(5))
         })
         .collect();
     assert_eq!(
@@ -677,6 +677,7 @@ impl State {
                     "release",
                     content.id.to_string(),
                     "1.2.3",
+                    "0.4.4",
                     digest,
                     description,
                     SOURCE,

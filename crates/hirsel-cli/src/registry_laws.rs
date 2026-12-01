@@ -162,6 +162,7 @@ fn release_row(root: Root) -> Vec<u8> {
         "release",
         format!("{TARGET}@1"),
         "1.2.3",
+        "0.4.4",
         hex(&root.0),
         "fixture",
         null,

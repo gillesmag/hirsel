@@ -38,6 +38,7 @@ impl Catalog<'_> {
             "release",
             id.to_string(),
             version.to_string(),
+            "0.4.4",
             hex(&root.0),
             "fixture",
             null,

@@ -12,6 +12,7 @@ mod laws;
 
 use crate::package_content::{Id, Root, parse_digest};
 use crate::package_manifest::name::{Version, identifier, registry_scope, scoped};
+use hirsel_core_ids::hirsel_version::Core;
 use notes::{Checkpoint, Log};
 use serde_json::Value;
 use std::fmt;
@@ -83,6 +84,7 @@ pub struct Release {
     index: u64,
     identity: Id,
     version: Version,
+    min_hirsel: Core,
     root: Root,
     facts: Hash,
     time: u64,
@@ -95,6 +97,11 @@ impl Release {
 
     pub fn version(&self) -> &Version {
         &self.version
+    }
+
+    /// The least Hirsel the release declares, as its signed row states it.
+    pub fn min_hirsel(&self) -> Core {
+        self.min_hirsel
     }
 
     pub fn root(&self) -> Root {
@@ -257,7 +264,7 @@ impl Checkpoint {
                 .enumerate()
             {
                 let row = entry_json(entry)?;
-                if row[0] == "release" && row[3] == wanted {
+                if row[0] == "release" && row[4] == wanted {
                     return self.parse_release(bundle * tiles::WIDTH + offset as u64, &row);
                 }
             }
@@ -270,6 +277,7 @@ impl Checkpoint {
             tag,
             identity,
             version,
+            min_hirsel,
             root,
             description,
             source,
@@ -286,6 +294,11 @@ impl Checkpoint {
         let (name, major) = identity.rsplit_once('@').ok_or(Error::Entry)?;
         let version_text = version.as_str().ok_or(Error::Entry)?;
         let version = Version::parse(version_text).ok_or(Error::Entry)?;
+        let min_hirsel = min_hirsel
+            .as_str()
+            .and_then(Core::parse)
+            .filter(|minimum| *minimum >= Core::minimum_base())
+            .ok_or(Error::Entry)?;
         let root = Root(json_digest(root).ok_or(Error::Entry)?);
         let facts = json_digest(facts).ok_or(Error::Entry)?;
         let time = time.as_str().and_then(decimal).ok_or(Error::Entry)?;
@@ -309,6 +322,7 @@ impl Checkpoint {
                 major: version.major,
             },
             version,
+            min_hirsel,
             root,
             facts,
             time,
