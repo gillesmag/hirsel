@@ -206,26 +206,28 @@ fn frame_type(module: &mut Module, words: u64) -> TypeId {
     if let Some(row) = module.types.iter().position(|row| row.name == name) {
         return TypeId(row as u32);
     }
-    module.types.push(std::sync::Arc::new(hirsel_core_layout::Shape {
-        presentation: Default::default(),
-        name,
-        repr: hirsel_core_layout::Repr::Scoped,
-        carried: hirsel_core_layout::Carried::Address,
-        body: hirsel_core_layout::Body::Record(vec![hirsel_core_layout::Field {
-            name: "words".into(),
-            ty: hirsel_core_layout::FieldTy::Array(
-                Box::new(hirsel_core_layout::FieldTy::Scalar(Scalar::U64)),
-                words,
-            ),
-        }]),
-        finalizer: None,
-        clone: None,
-        codec: None,
-        key_codec: None,
-        grant: 0,
-        send: false,
-        held: None,
-    }));
+    module
+        .types
+        .push(std::sync::Arc::new(hirsel_core_layout::Shape {
+            presentation: Default::default(),
+            name,
+            repr: hirsel_core_layout::Repr::Scoped,
+            carried: hirsel_core_layout::Carried::Address,
+            body: hirsel_core_layout::Body::Record(vec![hirsel_core_layout::Field {
+                name: "words".into(),
+                ty: hirsel_core_layout::FieldTy::Array(
+                    Box::new(hirsel_core_layout::FieldTy::Scalar(Scalar::U64)),
+                    words,
+                ),
+            }]),
+            finalizer: None,
+            clone: None,
+            codec: None,
+            key_codec: None,
+            grant: 0,
+            send: false,
+            held: None,
+        }));
     TypeId(module.types.len() as u32 - 1)
 }
 
@@ -317,9 +319,9 @@ fn rewrite(
     let old_anchors = std::mem::take(&mut body.inst_anchors);
     let reentered = body.edges.iter().any(|edge| edge.target.index() == 0)
         || caught.contains(&0)
-        || body.terminators.iter().any(|t| {
-            matches!(t, Terminator::Raise { cleanup: Some(block), .. } if block.index() == 0)
-        });
+        || body.terminators.iter().any(
+            |t| matches!(t, Terminator::Raise { cleanup: Some(block), .. } if block.index() == 0),
+        );
     if reentered {
         return Err("capture: a body's entry block is entered again".into());
     }
@@ -358,10 +360,7 @@ fn rewrite(
             info.base = AddressBase::Value(pointer);
         }
     }
-    let prologue = (
-        std::mem::take(&mut b.insts),
-        std::mem::take(&mut b.anchors),
-    );
+    let prologue = (std::mem::take(&mut b.insts), std::mem::take(&mut b.anchors));
     let mut prologue = Some(prologue);
     for block in 0..b.body.blocks.len() {
         let start = b.insts.len() as u32;

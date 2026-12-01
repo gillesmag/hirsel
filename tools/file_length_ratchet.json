@@ -128,9 +128,9 @@
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-driver/src/std_release.rs": {
-    "lines": 1100,
-    "raise_revision": 8,
-    "reason": "elf-debug-alias-key-2870"
+    "lines": 1028,
+    "raise_revision": 9,
+    "reason": "tape-debugger-ff-a-6301: capture switch in the std generator and its kin key"
   },
   "crates/hirsel-core-driver/src/test_run_native.rs": {
     "lines": 2332,

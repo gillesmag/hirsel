@@ -472,15 +472,8 @@ fn emit_release_image(
     // called only from represented frames and the rewritten spawn entries,
     // and every other caller, foreign or not, keeps the stackful bodies, so it
     // holds however the image is linked or launched.
-    // A capture build keeps every wait stackful and every body's frame where
-    // the capture runtime reads it (docs/capture-build.md). The revision was
-    // taken before this, over the checked code.
-    if options.capture {
-        hirsel_core_ir::capture::apply(&mut joined).map_err(|message| NativeStop::Emit {
-            definition: entry.clone(),
-            message,
-        })?;
-    } else if std::env::var_os(hirsel_core_ir::returnable::DISABLE).is_none() {
+    // A capture build keeps every wait stackful (docs/capture-build.md).
+    if !options.capture && std::env::var_os(hirsel_core_ir::returnable::DISABLE).is_none() {
         let applied = hirsel_core_ir::returnable::apply(&mut joined);
         if std::env::var_os("HIRSEL_RETURNABLE_REPORT").is_some() {
             eprint!("{}", hirsel_core_ir::returnable::report(&joined, &applied));
@@ -516,6 +509,15 @@ fn emit_release_image(
         definition: entry.clone(),
         message,
     })?;
+    // The capture rewrite is the last pass: its sites and homes are named in
+    // the bodies every other pass has finished (docs/capture-build.md). The
+    // revision was taken before any of them, over the checked code.
+    if options.capture {
+        hirsel_core_ir::capture::apply(&mut joined).map_err(|message| NativeStop::Emit {
+            definition: entry.clone(),
+            message,
+        })?;
+    }
     let modules = [joined];
     let refs = [&modules[0]];
     // The checked body keys identify the source-neutral published modules.

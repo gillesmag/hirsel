@@ -49,7 +49,10 @@ b0(v0: u64):
             addresses: [(AddressId(0), 24)].into(),
             slots: vec![Some(32)],
             sites: [
-                (3, vec![Name::Value(ValueId(1)), Name::Address(AddressId(0))]),
+                (
+                    3,
+                    vec![Name::Value(ValueId(1)), Name::Address(AddressId(0))]
+                ),
                 (4, vec![Name::Address(AddressId(0))]),
             ]
             .into(),
@@ -76,12 +79,14 @@ b0(v0: u64):
     let linked: Vec<(ValueId, &str)> = body
         .calls
         .iter()
-        .filter_map(|call| match (call.callee, call.args.get(&body.pools.args)) {
-            (Callee::Direct(f), Some(&[Arg::Value(frame)])) if f.index() >= 2 => {
-                Some((frame, symbols[f.index()].as_str()))
-            }
-            _ => None,
-        })
+        .filter_map(
+            |call| match (call.callee, call.args.get(&body.pools.args)) {
+                (Callee::Direct(f), Some(&[Arg::Value(frame)])) if f.index() >= 2 => {
+                    Some((frame, symbols[f.index()].as_str()))
+                }
+                _ => None,
+            },
+        )
         .collect();
     let frame = linked[0].0;
     assert_eq!(

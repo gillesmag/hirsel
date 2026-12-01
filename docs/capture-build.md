@@ -21,19 +21,24 @@ writes and the command that makes a capture build are not defined yet.
   capture runtime defines them. The runtime archive of an ordinary or recording build does
   not, so a capture object cannot be linked into either.
 - **Keys.** A capture build appends `hirsel.capture.v1` to its object keys, to its request
-  record and to its program facts key, as a coverage build appends its tag. A build with the
-  switch off encodes nothing for it, so no ordinary key changes and no store entry is shared
-  between a capture build and another build.
+  record, to its program facts key and to the key of its std, as a coverage build appends its
+  tag. A build with the switch off encodes nothing for it, so no ordinary key changes and no
+  store entry is shared between a capture build and another build.
+- **Its std is its own.** The std a capture build links is lowered with the capture pass, under
+  the tagged key. A prebuilt std never serves a capture build.
 - **Code revision.** The capture pass runs after the code revision is taken
   ([PROG-9](spec/programs.md)). The ordinary, recording and capture builds of a program have
   one revision.
+- **Pass order.** The capture pass is the last pass over the program and the last over its
+  std. It reads the bodies as every other pass left them, with no returnable variants.
 - **Shape.** A capture build is an optimized LLVM build. The switch is refused on any other.
 
 ## Sites
 
 A site is an instruction where a task can be suspended or where another body runs: every
 call and every `step`. The catch that opens a handler block is not a site. A site is named by
-its instruction index in the body before the capture pass.
+its instruction index in the body the capture pass is given: the body after every other
+pass, before the capture pass adds to it.
 
 ## The capture frame
 
@@ -56,7 +61,8 @@ to 8 bytes, and its size is a multiple of 8.
   laid out in the frame after the homes, in index order, so its bytes are at a fixed offset
   for the whole activation. Any other slot stays outside the frame.
 
-The layout is a function of the module alone: `hirsel_core_ir::capture::layout`. The capture
+The layout is a function of the module the capture pass is given, and of nothing else:
+`hirsel_core_ir::capture::layout`. The capture
 pass and every reader of a frame call that one function. Liveness has one definition,
 `hirsel_core_ir::liveness`, which the returnable pass shares.
 

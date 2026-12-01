@@ -413,6 +413,7 @@ impl PrebuiltStd {
             observe_charge: false,
             recording: false,
             track_pack_owners: false,
+            capture: false,
         };
         let kin = generator.kin()?;
         let (_, key, _, _) = lower(&generator, kin, self.units, &self.store, self.modules, None)?;
@@ -613,6 +614,10 @@ fn lower_module(
     let target =
         hirsel_core_layout::Target::from_triple(options.target).expect("supported native target");
     hirsel_core_ir::residue::version(&mut module).map_err(emit)?;
+    // The last pass, as in a program (`emit_release_image`).
+    if options.capture {
+        hirsel_core_ir::capture::apply(&mut module).map_err(emit)?;
+    }
     let facts = hirsel_core_ir::roles::Facts::program(&[&module], &[]);
     // Lowering releases CoreIR and its facts before LLVM optimization.
     let lowered = hirsel_llvm_lazy::lower_program(
@@ -701,6 +706,9 @@ struct Generator<'a> {
     observe_charge: bool,
     recording: bool,
     track_pack_owners: bool,
+    /// A capture build's std (`docs/capture-build.md`): its bodies hold
+    /// capture frames, so no other build's side serves it.
+    capture: bool,
 }
 
 /// The instance limit every release std is walked and lowered under: the
@@ -715,6 +723,7 @@ impl<'a> Generator<'a> {
             observe_charge: options.logical_charge_report.is_some(),
             recording: options.recording,
             track_pack_owners: options.output_kind != hirsel_core_layout::OutputKind::Executable,
+            capture: options.capture,
         }
     }
 
@@ -724,7 +733,7 @@ impl<'a> Generator<'a> {
     fn kin(&self) -> io::Result<ContentHash> {
         let compiler = self.compiler.0;
         let llvm = crate::tool_inputs::llvm_library()?;
-        crate::native::key(
+        let kin = crate::native::key(
             "hirsel.core-std-kin.v1",
             &(
                 STD_SCHEMA,
@@ -736,7 +745,15 @@ impl<'a> Generator<'a> {
                 self.track_pack_owners,
                 !hirsel_llvm_lazy::core::facts_enabled(),
             ),
-        )
+        )?;
+        // A capture build appends its tag; any other kin is as it was.
+        if self.capture {
+            return crate::native::key(
+                "hirsel.core-std-kin.v1",
+                &(kin, hirsel_core_ir::capture::KEY_TAG),
+            );
+        }
+        Ok(kin)
     }
 }
 
