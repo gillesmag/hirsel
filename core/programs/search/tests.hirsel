@@ -915,3 +915,40 @@ fn search_merge_page(clock: Clock, random: Random) -> Result[(), store.Error] wa
     search.check_merge_page(mut db, text)?
     store.close(take db)
 }
+
+// Expected snippets below are counted by hand in scalars from the first
+// word of the window to the end of its last word.
+fn expect_snippet(stop_words: List[String], q: String, body: String, max_chars: u64,
+    expected: String) {
+    if search.snippet(search.tokenizer(stop_words), q, body, max_chars) != expected {
+        fail("snippet differs from the hand-counted window")
+    }
+}
+
+@test
+fn snippet_best_window() -> Result[(), ()] {
+    // alpha 0..5 stands alone; beta 40..44 and gamma 45..50 share a window.
+    expect_snippet(list.new(), "gamma beta alpha",
+        "alpha one two three four five six seven beta gamma end", 16, "…beta gamma end")
+    Ok(())
+}
+
+@test
+fn snippet_multibyte() -> Result[(), ()] {
+    // δέλτα 4..9 and ζήτα 12..16 span 12 scalars but 23 bytes; ηθ ends at 19.
+    expect_snippet(list.new(), "ζήτα ΔΈΛΤΑ", "αβγ δέλτα 😀 ζήτα ηθ", 12, "…δέλτα 😀 ζήτα…")
+    Ok(())
+}
+
+@test
+fn snippet_no_match() -> Result[(), ()] {
+    expect_snippet(list.new(), "zebra", "one two three four five", 9, "one two…")
+    Ok(())
+}
+
+@test
+fn snippet_stop_words() -> Result[(), ()] {
+    // A counted "the" would win the tie to the earliest window: "the the…".
+    expect_snippet(stop_the(), "the fox", "the the the cat sat on a mat by the fox", 7, "…fox")
+    Ok(())
+}

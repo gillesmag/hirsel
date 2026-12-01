@@ -460,6 +460,95 @@ pub fn rank(texts: List[String], text: String, params: Bm25) -> List[Hit[u64]] {
     take hits
 }
 
+/// A plain-text excerpt of `document_text` that shows why it matches
+/// `query_text` (README "Snippets"). It is the run of whole words, at most
+/// `max_chars` scalars long, that starts at the earliest query term of the
+/// window covering the most distinct query terms, or the document's head when
+/// no term matches. `…` marks a side where words were cut.
+pub fn snippet(analyzer: Tokenizer, query_text: String, document_text: String, max_chars: u64) ->
+    String {
+    let mut slots: Map[String, u64] = map.new()
+    for take term in tokenize(analyzer, query_text) {
+        if !map.contains(slots, term) {
+            let slot = map.len(slots)
+            map.insert(mut slots, take term, slot)
+        }
+    }
+    // Every word's byte span and scalar span; each query term's word and slot.
+    let mut spans: List[(u64, u64, u64, u64)] = list.new()
+    let mut matched: List[(u64, u64)] = list.new()
+    let mut byte_at = 0u64
+    let mut scalar_at = 0u64
+    visit_words(document_text, scoped fn(take word: String, start: u64, end: u64) {
+        let first = scalars_to(document_text, mut byte_at, mut scalar_at, start)
+        let last = scalars_to(document_text, mut byte_at, mut scalar_at, end)
+        if !stopped(analyzer, word) {
+            if let Some(slot) = map.get(slots, word) {
+                list.push(mut matched, (list.len(spans), slot))
+            }
+        }
+        list.push(mut spans, (start, end, first, last))
+    })
+    let count = list.len(spans)
+    if count == 0u64 {
+        return string.new()
+    }
+    let mut counts: List[u64] = list.new()
+    list.fill(mut counts, map.len(slots), 0u64)
+    let mut covered = 0u64
+    let mut best = 0u64
+    let mut from = 0u64
+    let mut lo = 0u64
+    for j in 0u64 .. list.len(matched) {
+        let (word, slot) = matched[j]
+        if counts[slot] == 0u64 {
+            covered += 1u64
+        }
+        counts[slot] += 1u64
+        let (_, _, _, end) = spans[word]
+        while lo <= j && end - spans[matched[lo].0].2 > max_chars {
+            let left = matched[lo].1
+            counts[left] -= 1u64
+            if counts[left] == 0u64 {
+                covered -= 1u64
+            }
+            lo += 1u64
+        }
+        if covered > best {
+            best = covered
+            from = matched[lo].0
+        }
+    }
+    let (_, _, origin, _) = spans[from]
+    let mut to = from
+    let mut at = from
+    while at < count && spans[at].3 - origin <= max_chars {
+        to = at + 1u64
+        at += 1u64
+    }
+    let mut out = string.new()
+    if from > 0u64 {
+        string.push(mut out, "…")
+    }
+    if to > from {
+        string.push(mut out, string.slice(document_text, spans[from].0, spans[to - 1u64].1))
+    }
+    if to < count {
+        string.push(mut out, "…")
+    }
+    take out
+}
+
+// Advances `byte_at` to `to`, counting scalars, and returns the count at `to`.
+fn scalars_to(text: String, mut byte_at: u64, mut scalar_at: u64, to: u64) -> u64 {
+    while byte_at < to {
+        let (_, next) = option.unwrap(string.next_scalar(text, byte_at))
+        byte_at = next
+        scalar_at += 1u64
+    }
+    scalar_at
+}
+
 /// A qualifying row can rank by itself or represent a group with one retained hit.
 pub type Membership = Excluded | Individual | Group(String)
 

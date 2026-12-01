@@ -105,6 +105,34 @@ order. The caller's predicate still verifies each candidate that can rank.
 `search.rank(texts, text, params)` ranks a list of strings without a store. A hit's
 key is the string's position.
 
+## Snippets
+
+`search.snippet(analyzer, query_text, document_text, max_chars)` returns a
+plain-text excerpt of a hit's document that shows why it matched. `query` and
+`Hit` carry no snippet: fetch the row and call `snippet` with the analyzer
+the index uses, so the stop words and case folding match.
+
+The analyzer tokenizes both texts once. A document word counts when its
+folded form is a query term that is not a stop word. Among windows that begin
+and end on counted words and span at most `max_chars` Unicode scalars, from
+the first word's first scalar to the last word's last, `snippet` picks the
+one that covers the most distinct query terms. Ties go to the earliest
+window. It slides one window over the counted words, so it is linear in the
+document's length. With no counted word, the window starts at the
+document's first word.
+
+The snippet runs from the window's first word through the last document word,
+stop words included, that ends within `max_chars` scalars of the window's
+start. It begins and ends on word boundaries, never inside a word or a UTF-8
+sequence, and leading or trailing punctuation outside those words is dropped.
+`…` goes before it when a word precedes it and after it when a word follows
+it. The ellipses do not count toward `max_chars`. A document with no words
+gives the empty string. If the first word alone is longer than `max_chars`,
+the snippet is `…`.
+
+The result is plain text: the document's own characters and `…`, with no
+markup and no offsets.
+
 ## Cost
 
 A write analyzes the old and the new row and changes the groups of the
@@ -146,6 +174,11 @@ Each query scores every row in the unprojected tail. Projector steps move those 
   with arithmetic written in the test, sorted by score and then key, and cut
   at `k`. The law fails if no query had a tie across the `k` boundary, none
   met a build, or no row had zero terms.
+- `snippet_best_window`, `snippet_multibyte`, `snippet_no_match` and
+  `snippet_stop_words` check hand-counted snippets: a later window with more
+  distinct terms beats an earlier match, scalars rather than bytes bound the
+  window across Greek and emoji, an unmatched document gives its head with
+  `…`, and stop words never count toward the window.
 - `block_max_differential` runs seeded histories over 2,400 rows with a
   skewed vocabulary, so a term spans several blocks, with projector steps
   that stop mid-pass and mid-merge, rebuilds, filters and `k` from 0 to 129.

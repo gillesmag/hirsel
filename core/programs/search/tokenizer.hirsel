@@ -15,11 +15,15 @@ pub fn tokenizer(stop_words: List[String]) -> Tokenizer {
 pub fn tokenize(t: Tokenizer, text: String) -> List[String] {
     let mut kept: List[String] = list.new()
     for take token in words(text) {
-        if !std.set.contains(t.stop, token) {
+        if !stopped(t, token) {
             list.push(mut kept, take token)
         }
     }
     take kept
+}
+
+fn stopped(t: Tokenizer, word: String) -> bool {
+    std.set.contains(t.stop, word)
 }
 
 type WordClass: key = Other | Letter | Hebrew | Number | Katakana | Connector | MidLetter
