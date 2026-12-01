@@ -46,7 +46,8 @@ fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Ar
                 continue
             }
         }
-        let suffix = option.unwrap(page_layout.key_at(image, slot))
+        let mut suffix: Bytes = list.new()
+        assert(page_layout.key_at(mut suffix, image, slot))
         let key = catalog.logical_key(id, suffix)?
         if !format.direct_chunk_key(key) {
             return Error(format.disk_fault("Blobs", ref.offset, Malformed))
@@ -91,7 +92,8 @@ fn resident_chunk_map(mut found: ResidentChunks, holder: u64, root: Arc[page_lay
         } else {
             let desc = pages.unwrap_collection_descriptor(page_layout.value_at(root, slot))
             if desc.kind == BlobsCollection && desc.residency != ResidentTiered {
-                let key = option.unwrap(page_layout.key_at(image, slot))
+                let mut key: Bytes = list.new()
+                assert(page_layout.key_at(mut key, image, slot))
                 let collection: u32 = list.word_be(key, 0)
                 resident_chunk_page(mut found, holder, collection, option.unwrap(page_layout.child(
                     root, slot)), inventory, installed)?

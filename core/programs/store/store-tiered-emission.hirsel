@@ -29,7 +29,8 @@ fn tiered_emit_tree(mut pending: TieredCutFrames, collection: u32, root: page_la
         } else if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, slot) {
             if let Some(HotBlob(body)) = page_layout.blob_slot(page, reference.body) {
                 if !map.contains(pending.seen, reference.stamp) {
-                    let suffix = option.unwrap(page_layout.key_at(image, slot))
+                    let mut suffix: Bytes = list.new()
+                    assert(page_layout.key_at(mut suffix, image, slot))
                     let key = catalog.logical_key(collection, suffix)?
                     let frame = manifest.PackFrame(stamp: reference.stamp, size: 8 + reference.len,
                         body: BlobBody(arc.share(body)))
@@ -64,7 +65,8 @@ fn tiered_emit_map(mut pending: TieredCutFrames, root: Arc[page_layout.Page], re
             }
             tiered_emit_map(mut pending, child, restamp, mut next_stamp)?
         } else if let Some(_) = page_layout.tiered_root_at(image, slot) {
-            let key = option.unwrap(page_layout.key_at(image, slot))
+            let mut key: Bytes = list.new()
+            assert(page_layout.key_at(mut key, image, slot))
             let collection: u32 = list.word_be(key, 0)
             let edge = option.unwrap(page_layout.child_slot(root, slot))
             if restamp == Some(collection) {
@@ -227,7 +229,7 @@ fn seal_tiered_map(root: Arc[page_layout.Page], emitted: Map[u64, page_layout.Pa
             }
             if let ColdPage(ptr) = view child {
                 if let InlineValue(mut descriptor) = row.cell {
-                    list.copy_from_slice(mut descriptor, 0, page_layout.encode_ptr(ptr))
+                    page_layout.put_ptr(mut descriptor, 0, ptr)
                 } else {
                     fail("store: a Tiered collection map entry must hold its inline descriptor")
                 }

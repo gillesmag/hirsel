@@ -767,7 +767,12 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
     let plan_root = arc.share(plan.schema.roots.collections.root)
     let staged = arc.share(plan.staged_map.root)
     let mut changed = page_layout.cursor_open(arc.share(plan_root), None, true, false)
-    while let Some((take key, _)) = page_layout.cursor_next_key(mut changed, no_prefix) {
+    let mut key: Bytes = list.new()
+    loop {
+        list.clear(mut key)
+        let Some(_) = page_layout.cursor_next_key(mut changed, mut key, no_prefix) else {
+            break
+        }
         if list.contains(work.built, list.word_be(key, 0)) || same_collection(plan_root, staged,
             key) {
             continue
@@ -775,7 +780,11 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
         graft_collection(mut h, plan_root, key, private_from, mut draw)?
     }
     let mut before = page_layout.cursor_open(arc.share(staged), None, true, false)
-    while let Some((take key, _)) = page_layout.cursor_next_key(mut before, no_prefix) {
+    loop {
+        list.clear(mut key)
+        let Some(_) = page_layout.cursor_next_key(mut before, mut key, no_prefix) else {
+            break
+        }
         let id: u32 = list.word_be(key, 0)
         if list.contains(work.built, id) {
             continue

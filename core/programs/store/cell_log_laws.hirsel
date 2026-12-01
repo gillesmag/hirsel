@@ -499,7 +499,8 @@ fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
     for slot in 0u64 .. 4 {
         let leaf = option.unwrap(page_layout.child(root, slot))
         let image = page_layout.image_of(leaf)
-        let lo = option.unwrap(page_layout.key_at(image, 0))
+        let mut lo: Bytes = list.new()
+        assert(page_layout.key_at(mut lo, image, 0))
         cell_law_require(page_layout.count(image) == counts[slot] && decode_word(lo) == starts[slot],
             "append leaf boundary")?
     }
@@ -616,7 +617,8 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let left = option.unwrap(page_layout.child(before, 0))
     let left_image = page_layout.image_of(left)
     let final_leaf = option.unwrap(page_layout.child(left, page_layout.count(left_image) - 1))
-    let trim_key = option.unwrap(page_layout.key_at(page_layout.image_of(final_leaf), 0))
+    let mut trim_key: Bytes = list.new()
+    assert(page_layout.key_at(mut trim_key, page_layout.image_of(final_leaf), 0))
     let floor = decode_word(trim_key)
     let offset = file_end(db)
     let changed = run(mut db, None, (copy_env(target), floor), fn(mut tx: Tx, env: (Log[Bytes],

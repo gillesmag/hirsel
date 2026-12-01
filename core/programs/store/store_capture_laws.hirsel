@@ -108,7 +108,8 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
     if list.len(large_value) <= format.REPLAY_CHUNK_BYTES {
         fail("catalog BLOB fixture did not cross a chunk boundary")
     }
-    let payload = failure_result_from_rep(pages.page_result(page_layout.encode_blob(1, large_value)))?
+    let mut payload: Bytes = list.new()
+    failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, 1, large_value)))?
     let mut blob_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(large, 0,
         0)))?
     list.append(mut blob_bytes, failure_result_from_rep(types.capacity(format.disk_seal(large, 72,

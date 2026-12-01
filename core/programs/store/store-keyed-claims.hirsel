@@ -234,7 +234,12 @@ fn recovered_keyed_credit(roots: pages.Roots, resident: u64, allowance: u64, unc
         let mut cursor = page_layout.cursor_open(roots.keyed[open_slot].root, None, true, false)
         let prefix_bytes: Bytes = list.new()
         let mut recovered = format.no_keyed_credit()
-        while let Some((take key, _)) = page_layout.cursor_next_key(mut cursor, prefix_bytes) {
+        let mut key: Bytes = list.new()
+        loop {
+            list.clear(mut key)
+            let Some(_) = page_layout.cursor_next_key(mut cursor, mut key, prefix_bytes) else {
+                break
+            }
             let op_end = failure_result_from_rep(txn.claim_op_end(key))?
             let Some(raw_policy) = pages.keyed_lookup(roots.keyed, txn.KEYED_OPS, list.slice(key, 0,
                 op_end)) else {

@@ -91,7 +91,8 @@ fn collect_base_descriptors(root: Arc[page_layout.Page], mut out: Map[u32, (
             collect_base_descriptors(option.unwrap(page_layout.child(root, slot)), mut out)?
             continue
         }
-        let key = option.unwrap(page_layout.key_at(image, slot))
+        let mut key: Bytes = list.new()
+        assert(page_layout.key_at(mut key, image, slot))
         let id: u32 = list.word_be(key, 0)
         let desc = pages.unwrap_collection_descriptor(page_layout.value_at(root, slot))
         types.capacity(map.try_reserve(mut out, 1))?

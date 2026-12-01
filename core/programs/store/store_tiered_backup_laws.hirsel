@@ -482,7 +482,8 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
     let width: u64 = int.widen(col_ptr.len)
     let mut page_payload = failure_result_from_rep(types.copied(list.slice(pack_raw,
         col_ptr.offset + 16, col_ptr.offset + 16 + width)))?
-    let needle = page_layout.encode_ptr(target_ptr)
+    let mut needle: Bytes = list.new()
+    page_layout.encode_ptr(mut needle, target_ptr)
     let Some(at) = l96_find_bytes(page_payload, needle) else {
         fail("L96 (d): could not locate Cold PagePtr inside CollectionMap page")
     }
@@ -492,8 +493,7 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
     } else {
         broken.checksum = target_ptr.checksum ^ 1u64
     }
-    let patched = page_layout.encode_ptr(broken)
-    list.copy_from_slice(mut page_payload, at, patched)
+    page_layout.put_ptr(mut page_payload, at, broken)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: col_ptr.pack)
     let resealed = failure_result_from_rep(types.capacity(format.disk_seal(ctx, col_ptr.offset,
         0x0021, 1, page_payload)))?
@@ -501,13 +501,13 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
     failure_result_from_rep(manifest.disk_write_synced(dir, col_path, pack_raw))?
     let mut updated_col = col_ptr
     updated_col.checksum = std.check.xxh3(page_payload, 0, list.len(page_payload))
-    let old_col_bytes = page_layout.encode_ptr(col_ptr)
-    let new_col_bytes = page_layout.encode_ptr(updated_col)
+    let mut old_col_bytes: Bytes = list.new()
+    page_layout.encode_ptr(mut old_col_bytes, col_ptr)
     let Some(m_at) = l96_find_bytes(raw_manifest, old_col_bytes) else {
         fail("L96 (d): could not locate CollectionMap pointer in MANIFEST")
     }
     let mut next_manifest = failure_result_from_rep(types.copied(raw_manifest))?
-    list.copy_from_slice(mut next_manifest, m_at, new_col_bytes)
+    page_layout.put_ptr(mut next_manifest, m_at, updated_col)
     let m_ctx = format.DiskContext(store: store_key_to_rep(id), role: 1,
         seq: page_record.generation)
     seal_page_manifest_file(mut next_manifest, m_ctx, page_record.fence)?

@@ -4,14 +4,19 @@ pub type DeferredFree: shareable + send {
 }
 
 pub fn deferred_free_value(row: DeferredFree) -> Bytes {
-    let (tag, take payload): (u8, Bytes) = match row.target {
-        TieredPage(ptr) => (0, page_layout.encode_ptr(ptr)),
-        TieredBlob(reference) => (1, page_layout.encode_ref(reference)),
+    let mut value: Bytes = list.with_capacity(47)
+    match row.target {
+        TieredPage(ptr) => {
+            list.push(mut value, 0u8)
+            list.put_word_le(mut value, row.branch_id)
+            page_layout.encode_ptr(mut value, ptr)
+        },
+        TieredBlob(reference) => {
+            list.push(mut value, 1u8)
+            list.put_word_le(mut value, row.branch_id)
+            page_layout.encode_ref(mut value, reference)
+        },
     }
-    let mut value: Bytes = list.with_capacity(5 + list.len(payload))
-    list.push(mut value, tag)
-    list.put_word_le(mut value, row.branch_id)
-    list.append(mut value, payload)
     take value
 }
 

@@ -291,7 +291,8 @@ fn install_cold_companion(mut roots: pages.Roots, stamp: u64) -> Result[(), Erro
     }
     let cold = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
         stamp: 40)
-    let mut descriptor = page_layout.encode_ptr(cold)
+    let mut descriptor: Bytes = list.new()
+    page_layout.encode_ptr(mut descriptor, cold)
     list.put_word_le(mut descriptor, 2u64)
     list.put_word_le(mut descriptor, 172u64)
     list.put_word_le(mut descriptor, 257u32)
@@ -427,7 +428,8 @@ fn batch_law_bounds(root: Arc[page_layout.Page], low: Option[View[Bytes]], high:
     }
     let mut prev: Option[Bytes] = None
     for i in 0u64 .. n {
-        let key = option.unwrap(page_layout.key_at(image, i))
+        let mut key: Bytes = list.new()
+        assert(page_layout.key_at(mut key, image, i))
         if height != 0 && i == 0 {
             if list.len(key) != 0 {
                 return Error(Missing("batch entry zero divider"))
@@ -451,7 +453,12 @@ fn batch_law_bounds(root: Arc[page_layout.Page], low: Option[View[Bytes]], high:
         }
         if height != 0 {
             let child = option.unwrap(page_layout.child(root, i))
-            let ceiling = page_layout.key_at(image, i + 1)
+            let mut ceiling_key: Bytes = list.new()
+            let ceiling: Option[Bytes] = if page_layout.key_at(mut ceiling_key, image, i + 1) {
+                Some(take ceiling_key)
+            } else {
+                None
+            }
             let from = if i == 0 {
                 low
             } else {
@@ -752,8 +759,10 @@ fn batch_law_join() -> Result[(), Error] {
     }
     // Keep only key 0 of leaf 0 and every other row of leaf 1, so the
     // one-row leaf is under T/4 and fits beside its halved sibling.
-    let first_high = option.unwrap(page_layout.key_at(page_layout.image_of(base), 1))
-    let second_high = option.unwrap(page_layout.key_at(page_layout.image_of(base), 2))
+    let mut first_high: Bytes = list.new()
+    assert(page_layout.key_at(mut first_high, page_layout.image_of(base), 1))
+    let mut second_high: Bytes = list.new()
+    assert(page_layout.key_at(mut second_high, page_layout.image_of(base), 2))
     let mut thinned: List[page_layout.BatchEdit] = list.new()
     for k in 1u64 .. 400 {
         let key = types.key_word(k)

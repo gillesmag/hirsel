@@ -9,7 +9,8 @@ fn direct_law_pack(id: types.StoreKey, key: Bytes, pack: u64, stamp: u64, epoch:
         failure_result_from_rep(types.capacity(format.history_append_header(mut raw, ctx, epoch,
             2)))?
     }
-    let payload = failure_result_from_rep(pages.page_result(page_layout.encode_blob(stamp, stored)))?
+    let mut payload: Bytes = list.new()
+    failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, stamp, stored)))?
     list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0022, 1,
         payload)))?)
     let ptr = page_layout.BlobRef(stamp, len: list.len(stored), checksum: std.check.xxh3(stored, 0,

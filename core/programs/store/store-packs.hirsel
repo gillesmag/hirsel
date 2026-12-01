@@ -384,7 +384,8 @@ fn apply_manifest_edits(mut root: Arc[page_layout.Page], take edits: ManifestEdi
 }
 
 fn next_installed_pack(mut cursor: page_layout.Cursor) -> Option[(u64, u64)] {
-    let Some((key, slot)) = page_layout.cursor_next_key(mut cursor, list.new()) else {
+    let mut key: Bytes = list.new()
+    let Some(slot) = page_layout.cursor_next_key(mut cursor, mut key, list.new()) else {
         return None
     }
     Some((list.word_be(key, 0), slot))

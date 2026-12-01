@@ -72,7 +72,8 @@ fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(page_layout.PagePt
     let Some(ColdPage(leaf)) = page_layout.child_slot(page, 0) else {
         fail("L87: the root's first child is a Cold leaf")
     }
-    let Some(separator) = page_layout.key_at(page_layout.image_of(page), 1) else {
+    let mut separator: Bytes = list.new()
+    if !page_layout.key_at(mut separator, page_layout.image_of(page), 1) {
         fail("L87: the root has a second child")
     }
     let following: u64 = list.word_be(separator, 0)

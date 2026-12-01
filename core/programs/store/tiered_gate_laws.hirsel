@@ -335,7 +335,8 @@ fn gate_leaves(d: Dir, db: Db, slot: u64, collection: u32) -> Result[(page_layou
         }
         let leaf = gate_page(d, db, child)?
         let image = page_layout.image_of(leaf)
-        let Some(key) = page_layout.key_at(image, 0) else {
+        let mut key: Bytes = list.new()
+        if !page_layout.key_at(mut key, image, 0) {
             fail("L87 (d): a leaf holds rows")
         }
         let first: u64 = list.word_be(key, 0)

@@ -10,7 +10,12 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
     let mut collections = page_layout.cursor_open(data.root, Some(types.copied(beginning)?), true,
         false)
     let no_prefix: Bytes = list.new()
-    while let Some((take id, _)) = page_layout.cursor_next_key(mut collections, no_prefix) {
+    let mut id: Bytes = list.new()
+    loop {
+        list.clear(mut id)
+        let Some(_) = page_layout.cursor_next_key(mut collections, mut id, no_prefix) else {
+            break
+        }
         if id >= high {
             break
         }

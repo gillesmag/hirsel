@@ -1,6 +1,6 @@
 fn l63_tiered_table_base(ptr: page_layout.PagePtr) -> Result[pages.PageTree, Error] {
     let mut raw = l68_collection_map_wire()
-    list.copy_from_slice(mut raw, 33, page_layout.encode_ptr(ptr))
+    page_layout.put_ptr(mut raw, 33, ptr)
     list.set_word_le(mut raw, 69, 2u64)
     list.set_word_le(mut raw, 77, 172u64)
     let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,

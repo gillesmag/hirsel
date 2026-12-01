@@ -73,31 +73,41 @@ pub fn empty() -> Walk {
     Walk(path: list.new())
 }
 
-pub fn key(walk: Walk) -> Option[Bytes] {
+/// Append the current key; false, with `out` unchanged, at the end of the walk. On a whole
+/// subtree it is the subtree's first key.
+pub fn key(walk: Walk, mut out: Bytes) -> bool {
     let Some(top) = list.last(walk.path) else {
-        return None
+        return false
     }
     if top.whole {
-        return Some(page_layout.extreme_key(top.page, false))
+        page_layout.extreme_key(mut out, top.page, false)
+        return true
     }
-    page_layout.key_at(page_layout.image_of(top.page), top.slot)
+    page_layout.key_at(mut out, page_layout.image_of(top.page), top.slot)
 }
 
 // Separators bound a subtree from below and can precede its actual first key.
 fn diff_key(walk: Walk) -> Option[Bytes] {
     let n = list.len(walk.path)
+    let mut found: Bytes = list.new()
     if n == 0 || !walk.path[n - 1].whole {
-        return key(walk)
+        if !key(walk, mut found) {
+            return None
+        }
+        return Some(take found)
     }
     let mut at = n - 1
     while at != 0 {
         at -= 1
         let parent = view walk.path[at]
         if parent.slot > 1 {
-            return page_layout.key_at(page_layout.image_of(parent.page), parent.slot - 1)
+            if !page_layout.key_at(mut found, page_layout.image_of(parent.page), parent.slot - 1) {
+                return None
+            }
+            return Some(take found)
         }
     }
-    Some(b"")
+    Some(take found)
 }
 
 fn diff_leaf_slot(walk: Walk) -> bool {
@@ -128,8 +138,10 @@ fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
 /// Position at the next row difference below the exclusive upper bound.
 /// Collection-map rows are returned in key order for the caller to compare.
 /// Advance the left walk for Less, the right for Greater, or both for Equal.
-pub fn diff_position(mut left: Walk, mut right: Walk, high: Option[Bytes]) -> Option[(Bytes,
-    Order)] {
+/// The position's key is appended to `out`; at the end `out` is unchanged.
+pub fn diff_position(mut left: Walk, mut right: Walk, mut out: Bytes, high: Option[Bytes]) ->
+    Option[Order] {
+    let entry_len = list.len(out)
     loop {
         let old_span = subtree(left)
         let new_span = subtree(right)
@@ -144,17 +156,19 @@ pub fn diff_position(mut left: Walk, mut right: Walk, high: Option[Bytes]) -> Op
             let Some(comparison) = skip_equal_leaf_rows(mut left, mut right) else {
                 continue
             }
-            let changed = if comparison == Greater {
-                option.unwrap(key(right))
+            let found = if comparison == Greater {
+                key(right, mut out)
             } else {
-                option.unwrap(key(left))
+                key(left, mut out)
             }
+            assert(found)
             if let Some(end) = high {
-                if changed >= end {
+                if list.compare_bytes(list.slice(out, entry_len, list.len(out)), end) != Less {
+                    list.truncate(mut out, entry_len)
                     return None
                 }
             }
-            return Some((take changed, comparison))
+            return Some(comparison)
         }
         let old_key = diff_key(left)
         let new_key = diff_key(right)
@@ -196,7 +210,8 @@ pub fn diff_position(mut left: Walk, mut right: Walk, high: Option[Bytes]) -> Op
                 continue
             }
         }
-        return Some((take candidate, comparison))
+        list.append(mut out, candidate)
+        return Some(comparison)
     }
 }
 
@@ -211,15 +226,17 @@ pub fn subtree(walk: Walk) -> Option[Subtree] {
     Some(Subtree(stamp: page_layout.stamp(image), level: page_layout.level(image)))
 }
 
-pub fn subtree_high(walk: Walk) -> Option[Bytes] {
+/// Append the last key of the whole subtree the walk stands on; false, with `out` unchanged,
+/// when it stands on a row or at the end.
+pub fn subtree_high(walk: Walk, mut out: Bytes) -> bool {
     let Some(top) = list.last(walk.path) else {
-        return None
+        return false
     }
-    if top.whole {
-        Some(page_layout.extreme_key(top.page, true))
-    } else {
-        None
+    if !top.whole {
+        return false
     }
+    page_layout.extreme_key(mut out, top.page, true)
+    true
 }
 
 pub fn subtree_charge(walk: Walk) -> u64 {

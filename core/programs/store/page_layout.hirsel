@@ -120,7 +120,8 @@ fn ptr_at(raw: Bytes, at: u64) -> PagePtr {
         at + 16), checksum: list.word_le(raw, at + 20), stamp: list.word_le(raw, at + 28))
 }
 
-fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) {
+/// Overwrite the 36 bytes at `at` with the pointer encoding. Alloc: none.
+pub fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) {
     list.set_word_le(mut raw, at, ptr.pack)
     list.set_word_le(mut raw, at + 8, ptr.offset)
     list.set_word_le(mut raw, at + 16, ptr.len)
@@ -128,11 +129,12 @@ fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) {
     list.set_word_le(mut raw, at + 28, ptr.stamp)
 }
 
-pub fn encode_ptr(ptr: PagePtr) -> Bytes {
-    let mut raw: Bytes = list.with_capacity(PTR_BYTES)
-    list.fill(mut raw, PTR_BYTES, 0)
-    put_ptr(mut raw, 0, ptr)
-    raw
+/// Append the 36-byte pointer encoding. Alloc: growth of `out` by 36.
+pub fn encode_ptr(mut out: Bytes, ptr: PagePtr) {
+    let at = list.len(out)
+    list.reserve(mut out, PTR_BYTES)
+    list.fill(mut out, PTR_BYTES, 0)
+    put_ptr(mut out, at, ptr)
 }
 
 pub fn decode_ptr(raw: Bytes) -> Result[PagePtr, Error] {
@@ -165,11 +167,12 @@ fn valid_ref(blob: BlobRef) -> bool {
     blob.stamp != 0 && blob.len > 0 && blob.len <= VALUE_MAX
 }
 
-pub fn encode_ref(blob: BlobRef) -> Bytes {
-    let mut raw: Bytes = list.with_capacity(REF_BYTES)
-    list.fill(mut raw, REF_BYTES, 0)
-    put_ref(mut raw, 0, blob)
-    raw
+/// Append the 42-byte BLOB reference encoding. Alloc: growth of `out` by 42.
+pub fn encode_ref(mut out: Bytes, blob: BlobRef) {
+    let at = list.len(out)
+    list.reserve(mut out, REF_BYTES)
+    list.fill(mut out, REF_BYTES, 0)
+    put_ref(mut out, at, blob)
 }
 
 pub fn decode_ref(raw: Bytes) -> Result[BlobRef, Error] {
@@ -183,15 +186,17 @@ pub fn decode_ref(raw: Bytes) -> Result[BlobRef, Error] {
     Ok(blob)
 }
 
-pub fn encode_blob(id: u64, value: Bytes) -> Result[Bytes, Error] {
+/// Append a BLOB payload. A refused value leaves `out` unchanged. Alloc: growth of `out` by
+/// 8 plus the value's length.
+pub fn encode_blob(mut out: Bytes, id: u64, value: Bytes) -> Result[(), Error] {
     let n = list.len(value)
     if id == 0 || n == 0 || n > VALUE_MAX {
         return Error(MalformedPage)
     }
-    let mut raw: Bytes = list.with_capacity(bytes[u64] + n)
-    list.put_word_le(mut raw, id)
-    list.append(mut raw, value)
-    Ok(take raw)
+    list.reserve(mut out, bytes[u64] + n)
+    list.put_word_le(mut out, id)
+    list.append(mut out, value)
+    Ok(())
 }
 
 pub fn decode_blob(take raw: Bytes) -> Result[Blob, Error] {
@@ -698,11 +703,14 @@ pub fn common_prefix(a: Bytes, b: Bytes) -> u64 {
     n
 }
 
-pub fn separator(left: Bytes, right: Bytes) -> Result[Bytes, Error] {
+/// Append the shortest prefix of `right` that sorts after `left`. Keys out of order leave
+/// `out` unchanged. Alloc: growth of `out` by that prefix's length.
+pub fn separator(mut out: Bytes, left: Bytes, right: Bytes) -> Result[(), Error] {
     if list.compare_bytes(left, right) != Less {
         return Error(OutOfOrder)
     }
-    Ok(clone(list.slice(right, 0, common_prefix(left, right) + 1)))
+    list.append(mut out, list.slice(right, 0, common_prefix(left, right) + 1))
+    Ok(())
 }
 
 // Pack up to eight bytes ending at end into a big-endian, zero-padded word.
@@ -900,24 +908,32 @@ fn cell_at(image: Image, at: u64) -> Cell {
     }
 }
 
-fn read_slot_key(image: Image, slot: u64, at: u64) -> Bytes {
+fn push_slot_key(mut out: Bytes, image: Image, slot: u64, at: u64) {
     let n = u16_at(image.raw, at)
     let p: u64 = if level(image) != 0 && slot == 0 {
         0
     } else {
         u16_at(image.raw, 4)
     }
-    let mut key: Bytes = list.with_capacity(p + n)
-    list.append(mut key, list.slice(image.raw, HEADER, HEADER + p))
-    list.append(mut key, list.slice(image.raw, at + 2, at + 2 + n))
+    list.reserve(mut out, p + n)
+    list.append(mut out, list.slice(image.raw, HEADER, HEADER + p))
+    list.append(mut out, list.slice(image.raw, at + 2, at + 2 + n))
+}
+
+fn slot_key(image: Image, slot: u64) -> Bytes {
+    let mut key: Bytes = list.new()
+    push_slot_key(mut key, image, slot, entry_at(image, slot))
     take key
 }
 
-pub fn key_at(image: Image, slot: u64) -> Option[Bytes] {
+/// Append the key at `slot`; false, with `out` unchanged, when the slot is out of range.
+/// Alloc: growth of `out` by the key's length.
+pub fn key_at(mut out: Bytes, image: Image, slot: u64) -> bool {
     if slot >= count(image) {
-        return None
+        return false
     }
-    Some(read_slot_key(image, slot, entry_at(image, slot)))
+    push_slot_key(mut out, image, slot, entry_at(image, slot))
+    true
 }
 
 pub fn entry(image: Image, slot: u64) -> Option[Entry] {
@@ -925,7 +941,7 @@ pub fn entry(image: Image, slot: u64) -> Option[Entry] {
         return None
     }
     let at = entry_at(image, slot)
-    Some(Entry(key: read_slot_key(image, slot, at), cell: cell_at(image, at + 2 + u16_at(image.raw,
+    Some(Entry(key: slot_key(image, slot), cell: cell_at(image, at + 2 + u16_at(image.raw,
         at))))
 }
 
@@ -1100,12 +1116,12 @@ fn siblings_fit(left: Image, right: Image, divider: Bytes) -> bool {
     let n = count(left) + count(right)
     let width = uncompressed_width(left) + uncompressed_width(right) + first * list.len(divider)
     let lo = if count(left) > first {
-        option.unwrap(key_at(left, first))
+        slot_key(left, first)
     } else {
         clone(divider)
     }
     let hi = if count(right) > first {
-        option.unwrap(key_at(right, count(right) - 1))
+        slot_key(right, count(right) - 1)
     } else {
         clone(divider)
     }
@@ -2072,7 +2088,9 @@ fn bulk_level(nodes: List[Built], domain: Domain, mut next: u64) -> Result[List[
     let mut seps: List[Bytes] = list.with_capacity(n)
     list.push(mut seps, list.new())
     for i in 1u64 .. n {
-        list.push(mut seps, separator(nodes[i - 1].last, nodes[i].first)?)
+        let mut sep: Bytes = list.new()
+        separator(mut sep, nodes[i - 1].last, nodes[i].first)?
+        list.push(mut seps, take sep)
     }
     let mut out: List[Built] = list.new()
     let mut lo = 0u64
@@ -2480,17 +2498,18 @@ fn build_pieces(items: List[PageSlot], domain: Domain, lvl: u8, rightmost: bool,
     Ok(take parts)
 }
 
-/// The first or last key under a resident page.
-pub fn extreme_key(root: Arc[Page], right: bool) -> Bytes {
+/// Append the first or last key under a resident page.
+pub fn extreme_key(mut out: Bytes, root: Arc[Page], right: bool) {
     let i = if right {
         count(root.image) - 1
     } else {
         0u64
     }
     if level(root.image) == 0 {
-        return option.unwrap(key_at(root.image, i))
+        push_slot_key(mut out, root.image, i, entry_at(root.image, i))
+        return
     }
-    extreme_key(hot_child(root.kids[i]), right)
+    extreme_key(mut out, hot_child(root.kids[i]), right)
 }
 
 fn branch_slot(take key: Bytes, descendant: Arc[Page]) -> PageSlot {
@@ -2586,12 +2605,10 @@ fn build_leaf_piece(page: Page, incoming: PageSlot, entries: List[PackedSlot], s
 
 fn append_leaf_piece(mut parts: List[PagePiece], take leaf: Arc[Page]) -> Result[(), Error] {
     let n = list.len(parts)
-    let divider: Bytes = if n == 0 {
-        list.new()
-    } else {
+    let mut divider: Bytes = list.new()
+    if n != 0 {
         let previous = parts[n - 1].root.image
-        separator(option.unwrap(key_at(previous, count(previous) - 1)), option.unwrap(key_at(
-            leaf.image, 0)))?
+        separator(mut divider, slot_key(previous, count(previous) - 1), slot_key(leaf.image, 0))?
     }
     list.push(mut parts, PagePiece(root: take leaf, separator: take divider))
     Ok(())
@@ -2720,7 +2737,7 @@ fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(Pag
     let n = count(hot_child(page.kids[slot]).image)
     let siblings = count(page.image)
     if n == 0 {
-        let top_key = option.unwrap(key_at(page.image, slot))
+        let top_key = slot_key(page.image, slot)
         private_delete(mut page, top_key)
         return Ok(None)
     }
@@ -2737,7 +2754,7 @@ fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(Pag
     let right = left + 1
     let left_page = edit_page(page.kids[left], lvl, load)?
     let right_page = edit_page(page.kids[right], lvl, load)?
-    let divider = option.unwrap(key_at(page.image, right))
+    let divider = slot_key(page.image, right)
     let works = if unary {
         count(left_page.image) + count(right_page.image) <= 3
     } else {
@@ -2791,8 +2808,8 @@ fn edge_slot(image: Image, reverse: bool) -> u64 {
 scoped type RemoveTarget = DeleteKey(View[Bytes]) | DeleteEdge(bool)
 
 fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut next: u64,
-    mut row: Option[(Bytes, Arc[Bytes])], load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) ->
-    Result[Option[List[PagePiece]], Error] {
+    mut popped_key: Bytes, mut value: Option[Arc[Bytes]], load: scoped fn(PagePtr) -> Result[Arc[
+    Page], Error]) -> Result[Option[List[PagePiece]], Error] {
     let selected = match target {
         DeleteKey(key) => descend(page.image, key),
         DeleteEdge(reverse) => if level(page.image) == 0 {
@@ -2806,9 +2823,8 @@ fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut n
             DeleteKey(key) => private_delete(mut page, key),
             DeleteEdge(reverse) => {
                 let at = edge_slot(page.image, reverse)
-                let key = option.unwrap(key_at(page.image, at))
-                let value = shared_slot_value(page.image, page.blobs, entry_at(page.image, at))
-                row = Some((take key, take value))
+                push_slot_key(mut popped_key, page.image, at, entry_at(page.image, at))
+                value = Some(shared_slot_value(page.image, page.blobs, entry_at(page.image, at)))
                 delete_slot(mut page, at)
             },
         }
@@ -2816,10 +2832,12 @@ fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut n
     }
     let mut loaded: Option[Arc[Page]] = None
     let revised = match page.kids[slot] {
-        HotPage(mut kid) => remove_path(mut kid, target, private_from, mut next, mut row, load)?,
+        HotPage(mut kid) => remove_path(mut kid, target, private_from, mut next, mut popped_key,
+            mut value, load)?,
         ColdPage(place) => {
             let mut opened = load_edit_frame(place, level(page.image) - 1, load)?
-            let edited = remove_path(mut opened, target, private_from, mut next, mut row, load)?
+            let edited = remove_path(mut opened, target, private_from, mut next, mut popped_key,
+                mut value, load)?
             loaded = Some(take opened)
             take edited
         },
@@ -2842,13 +2860,14 @@ fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut n
 }
 
 fn remove_path(mut root: Arc[Page], target: RemoveTarget, private_from: u64, mut next: u64,
-    mut row: Option[(Bytes, Arc[Bytes])], load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) ->
-    Result[Option[List[PagePiece]], Error] {
+    mut popped_key: Bytes, mut value: Option[Arc[Bytes]], load: scoped fn(PagePtr) -> Result[Arc[
+    Page], Error]) -> Result[Option[List[PagePiece]], Error] {
     if stamp(root.image) >= private_from {
         let update = arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[Option[List[
             PagePiece]], Error] {
             stamp_replay_edit(mut page, private_from, mut next)?
-            remove_private(mut page, target, private_from, mut next, mut row, load)
+            remove_private(mut page, target, private_from, mut next, mut popped_key, mut value,
+                load)
         })
         if let Some(take result) = take update {
             return take result
@@ -2857,7 +2876,7 @@ fn remove_path(mut root: Arc[Page], target: RemoveTarget, private_from: u64, mut
     root = copy_with_stamp(root, take_stamp(mut next)?)
     option.unwrap(arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[Option[List[
         PagePiece]], Error] {
-        remove_private(mut page, target, private_from, mut next, mut row, load)
+        remove_private(mut page, target, private_from, mut next, mut popped_key, mut value, load)
     }))
 }
 
@@ -2899,24 +2918,36 @@ fn remove_to(mut root: Arc[Page], key: Bytes, empty_root: Option[View[Arc[Page]]
     if !contains_row(root, key, load)? {
         return Ok(false)
     }
-    let mut unused: Option[(Bytes, Arc[Bytes])] = None
-    let parts = remove_path(mut root, DeleteKey(view key), private_from, mut next, mut unused,
-        load)?
+    let mut unused_key: Bytes = list.new()
+    let mut unused_value: Option[Arc[Bytes]] = None
+    let parts = remove_path(mut root, DeleteKey(view key), private_from, mut next, mut unused_key,
+        mut unused_value, load)?
     finish_remove(mut root, parts, empty_root, mut next, load)?
     Ok(true)
 }
 
-/// Remove an edge row from a resident tree and give back its encoded key and value.
-pub fn pop_edge_with_empty(mut root: Arc[Page], empty_root: Arc[Page], reverse: bool,
-    private_from: u64, mut next: u64) -> Result[Option[(Bytes, Arc[Bytes])], Error] {
+/// Remove an edge row from a resident tree, append its encoded key to `out` and give back its
+/// shared value, or `None` with `out` unchanged when the tree is empty. An error leaves `out`
+/// unchanged. Alloc: growth of `out` by the key's length.
+pub fn pop_edge_with_empty(mut root: Arc[Page], mut out: Bytes, empty_root: Arc[Page],
+    reverse: bool, private_from: u64, mut next: u64) -> Result[Option[Arc[Bytes]], Error] {
     if count(root.image) == 0 {
         return Ok(None)
     }
-    let mut row: Option[(Bytes, Arc[Bytes])] = None
-    let parts = remove_path(mut root, DeleteEdge(reverse), private_from, mut next, mut row,
-        resident_edit_frame)?
-    finish_remove(mut root, parts, Some(view empty_root), mut next, resident_edit_frame)?
-    Ok(take row)
+    let entry_len = list.len(out)
+    let mut value: Option[Arc[Bytes]] = None
+    let popped = remove_path(mut root, DeleteEdge(reverse), private_from, mut next, mut out,
+        mut value, resident_edit_frame)
+    let finished = match popped {
+        Ok(parts) => finish_remove(mut root, parts, Some(view empty_root), mut next,
+            resident_edit_frame),
+        Error(e) => Error(e),
+    }
+    if let Error(e) = finished {
+        list.truncate(mut out, entry_len)
+        return Error(e)
+    }
+    Ok(take value)
 }
 
 fn finish_remove(mut root: Arc[Page], parts: Option[List[PagePiece]], empty_root: Option[View[Arc[
@@ -3070,12 +3101,11 @@ fn batch_pieces(items: List[PageSlot], domain: Domain, lvl: u8, mut next: u64) -
                 hi - 1u64
             }
         }
-        let divider: Bytes = if lo == 0 {
-            list.new()
-        } else if lvl == 0 {
-            separator(items[lo - 1].row.key, items[lo].row.key)?
-        } else {
-            clone(items[lo].row.key)
+        let mut divider: Bytes = list.new()
+        if lo != 0 && lvl == 0 {
+            separator(mut divider, items[lo - 1].row.key, items[lo].row.key)?
+        } else if lo != 0 {
+            list.append(mut divider, items[lo].row.key)
         }
         let page = build_section(items, domain, lvl, lo, hi, take_stamp(mut next)?)?
         list.push(mut parts, PagePiece(root: take page, separator: take divider))
@@ -3343,7 +3373,7 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
         if slot + 1 == size {
             at = end
         } else if at < end {
-            let high = option.unwrap(key_at(root.image, slot + 1))
+            let high = slot_key(root.image, slot + 1)
             while at < end {
                 let mut before = false
                 edit_at(source, at, scoped fn(edit: SourceEdit) -> Result[(), Error] {
@@ -3373,7 +3403,7 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
             let pieces = view touched[t].1
             for part in 0u64 .. list.len(pieces) {
                 let key: Bytes = if part == 0 {
-                    option.unwrap(key_at(root.image, slot))
+                    slot_key(root.image, slot)
                 } else {
                     clone(pieces[part].separator)
                 }
@@ -3519,10 +3549,9 @@ fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, 
         let (hi, common, width) = bulk_leaf_end(source, row_at, lo, end, inline)?
         let leaf = bulk_leaf(source, row_at, lo, hi, common, width, inline, domain, mut next,
             mut bulk_blobs)?
-        let divider: Bytes = if lo == start {
-            list.new()
-        } else {
-            separator(prior_key, leaf.first)?
+        let mut divider: Bytes = list.new()
+        if lo != start {
+            separator(mut divider, prior_key, leaf.first)?
         }
         let Built(root: take leaf_root, last: take last_key, ..) = take leaf
         list.push(mut parts, PagePiece(root: take leaf_root, separator: take divider))
@@ -4186,7 +4215,7 @@ fn shared_slot_value(image: Image, blobs: List[BlobSlot], at: u64) -> Arc[Bytes]
 
 fn cursor_row(page: Arc[Page], slot: u64) -> CursorRow {
     let at = entry_at(page.image, slot)
-    let key = read_slot_key(page.image, slot, at)
+    let key = slot_key(page.image, slot)
     let shared = shared_slot_value(page.image, page.blobs, at)
     let collection: Option[Arc[Page]] = if page.image.domain == CollectionMap {
         Some(arc.share(hot_child(page.kids[slot])))
@@ -4236,8 +4265,9 @@ pub fn cursor_next(mut cursor: Cursor) -> Option[CursorRow] {
     Some(cursor_row(cursor.path[list.len(cursor.path) - 1].page, slot))
 }
 
-/// Advance to a leaf slot and return its owned key with `leading` prepended.
-pub fn cursor_next_key(mut cursor: Cursor, leading: Bytes) -> Option[(Bytes, u64)] {
+/// Advance to a leaf slot, append its key with `leading` prepended and return the slot.
+/// At the end `out` is unchanged. Alloc: growth of `out` by the key's length.
+pub fn cursor_next_key(mut cursor: Cursor, mut out: Bytes, leading: Bytes) -> Option[u64] {
     let Some(slot) = cursor_step(mut cursor) else {
         return None
     }
@@ -4245,11 +4275,11 @@ pub fn cursor_next_key(mut cursor: Cursor, leading: Bytes) -> Option[(Bytes, u64
     let at = entry_at(image, slot)
     let prefix = u16_at(image.raw, 4)
     let suffix = u16_at(image.raw, at)
-    let mut key: Bytes = list.with_capacity(list.len(leading) + prefix + suffix)
-    list.append(mut key, leading)
-    list.append(mut key, list.slice(image.raw, HEADER, HEADER + prefix))
-    list.append(mut key, list.slice(image.raw, at + 2, at + 2 + suffix))
-    Some((take key, slot))
+    list.reserve(mut out, list.len(leading) + prefix + suffix)
+    list.append(mut out, leading)
+    list.append(mut out, list.slice(image.raw, HEADER, HEADER + prefix))
+    list.append(mut out, list.slice(image.raw, at + 2, at + 2 + suffix))
+    Some(slot)
 }
 
 /// Borrow the value at a slot returned by `cursor_next_key` on this leaf.

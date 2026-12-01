@@ -35,7 +35,8 @@ pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
         } else {
             start
         }
-        let key = option.unwrap(page_layout.key_at(image, selected))
+        let mut key: Bytes = list.new()
+        assert(page_layout.key_at(mut key, image, selected))
         return Ok(Some(TieredScanLeaf(key: take key, page: arc.share(page), slot: selected)))
     }
     let start = option.unwrap(page_layout.descend(image, low))

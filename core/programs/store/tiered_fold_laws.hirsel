@@ -99,7 +99,7 @@ fn l79_cut_table(base: page_layout.PagePtr, total_rows: u64, row_bytes: u64, mut
     let key = failure_result_from_rep(catalog.prefix(9))?
     let mut descriptor = failure_result_from_rep(pages.collection_header(base.stamp, total_rows,
         row_bytes, 1, ResidentTiered))?
-    list.copy_from_slice(mut descriptor, 0, page_layout.encode_ptr(base))
+    page_layout.put_ptr(mut descriptor, 0, base)
     let mut rows: List[page_layout.Entry] = list.with_capacity(1)
     list.push(mut rows, page_layout.Entry(key: take key, cell: InlineValue(take descriptor)))
     let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, next_stamp,

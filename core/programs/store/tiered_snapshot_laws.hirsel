@@ -11,8 +11,9 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
             pack_seq, 3, 4096))?
         let frame = manifest.PackFrame(stamp: page_layout.stamp(image), size: page_layout.sealed_size(
             image), body: PageBody(arc.share(here)))
-        let first_key = failure_result_from_rep(catalog.logical_key(collection, option.unwrap(
-            page_layout.key_at(image, 0))))?
+        let mut suffix: Bytes = list.new()
+        assert(page_layout.key_at(mut suffix, image, 0))
+        let first_key = failure_result_from_rep(catalog.logical_key(collection, suffix))?
         let Some(place) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame,
             collection, first_key, scoped fn(stamp: u64) -> page_layout.PagePtr {
             fail("L62: the fixture leaf has no owning edge")

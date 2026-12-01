@@ -16,8 +16,9 @@ pub fn next_open_claim(mut cursor: OpenClaimCursor) -> Option[Bytes] {
     match cursor.rows {
         Some(mut rows) => {
             let no_prefix: Bytes = list.new()
-            match page_layout.cursor_next_key(mut rows, no_prefix) {
-                Some((take encoded, _)) => Some(take encoded),
+            let mut encoded: Bytes = list.new()
+            match page_layout.cursor_next_key(mut rows, mut encoded, no_prefix) {
+                Some(_) => Some(take encoded),
                 None => None,
             }
         },
@@ -96,7 +97,12 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
     let mut ops = page_layout.cursor_open(roots.keyed[slot].root, None, true, false)
     let no_prefix: Bytes = list.new()
     let mut sampled: Option[u64] = None
-    while let Some((take encoded, _)) = page_layout.cursor_next_key(mut ops, no_prefix) {
+    let mut encoded: Bytes = list.new()
+    loop {
+        list.clear(mut encoded)
+        let Some(_) = page_layout.cursor_next_key(mut ops, mut encoded, no_prefix) else {
+            break
+        }
         let op = list.slice(encoded, 1, list.len(encoded))
         if bound_op(op) {
             continue

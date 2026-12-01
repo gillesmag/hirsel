@@ -118,10 +118,9 @@ fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u
         let node = view nodes[i]
         rows += node.rows
         charge = int.saturating_add(charge, node.charge)
-        let sep: Bytes = if i == lo {
-            list.new()
-        } else {
-            pages.page_result(page_layout.separator(nodes[i - 1u64].last, node.first))?
+        let mut sep: Bytes = list.new()
+        if i != lo {
+            pages.page_result(page_layout.separator(mut sep, nodes[i - 1u64].last, node.first))?
         }
         let ptr = match node.slot {
             ColdPage(place) => place,
@@ -148,12 +147,14 @@ fn stream_branch_fits(nodes: List[StreamNode], lo: u64, hi: u64) -> Result[bool,
     let mut sum = 4u64 + 52u64
     let mut first_sep: Bytes = list.new()
     let mut common = 0u64
+    let mut sep: Bytes = list.new()
     for i in lo + 1u64 .. hi {
-        let sep = pages.page_result(page_layout.separator(nodes[i - 1u64].last, nodes[i].first))?
+        list.clear(mut sep)
+        pages.page_result(page_layout.separator(mut sep, nodes[i - 1u64].last, nodes[i].first))?
         sum += 4 + 52 + list.len(sep)
         if i == lo + 1u64 {
             common = list.len(sep)
-            first_sep = take sep
+            list.append(mut first_sep, sep)
         } else {
             common = page_layout.common_prefix(first_sep, sep)
         }

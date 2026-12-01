@@ -21,10 +21,12 @@ fn law_leaf_range_stop(c: Clock) -> bool waits {
     }
     let leaf = page_layout.image_of(first)
     let n = page_layout.count(leaf)
-    let edge = result.unwrap(std.codec.decode_key(format, option.unwrap(page_layout.key_at(leaf, n -
-        1))))
-    let middle = result.unwrap(std.codec.decode_key(format, option.unwrap(page_layout.key_at(leaf, n /
-        2))))
+    let mut edge_key: Bytes = list.new()
+    assert(page_layout.key_at(mut edge_key, leaf, n - 1))
+    let edge = result.unwrap(std.codec.decode_key(format, edge_key))
+    let mut middle_key: Bytes = list.new()
+    assert(page_layout.key_at(mut middle_key, leaf, n / 2))
+    let middle = result.unwrap(std.codec.decode_key(format, middle_key))
     for reverse in[false, true] {
         if !scan_matches_rows(s, sh, 0, edge, Excluded(edge), reverse) || !scan_matches_rows(s, sh,
             middle, 1024, Unbounded, reverse) || !scan_matches_rows(s, sh, 1, middle + 1, Included(

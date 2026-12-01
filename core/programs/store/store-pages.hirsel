@@ -180,7 +180,8 @@ pub fn descriptor_kind_byte(kind: page_descriptor.CollectionKind) -> u8 {
 
 pub fn collection_header(stamp: u64, rows: u64, charge: u64, kind: u8,
     residency: page_descriptor.Residency) -> Result[Bytes, types.Failure] {
-    let mut record = page_layout.encode_ptr(page_layout.unlocated(stamp))
+    let mut record: Bytes = list.with_capacity(56)
+    page_layout.encode_ptr(mut record, page_layout.unlocated(stamp))
     types.capacity(format.le(mut record, rows, 8))?
     types.capacity(format.le(mut record, charge, 8))?
     list.push(mut record, kind)
@@ -267,7 +268,9 @@ pub fn one_page_account(roots: PageRoots) -> u64 {
     }
     let mut listed = page_layout.cursor_open(roots.collections.root, None, true, false)
     let leading: Bytes = list.new()
-    while let Some((_, slot)) = page_layout.cursor_next_key(mut listed, leading) {
+    let mut key: Bytes = list.new()
+    while let Some(slot) = page_layout.cursor_next_key(mut listed, mut key, leading) {
+        list.clear(mut key)
         let descriptor = unwrap_collection_descriptor(page_layout.cursor_value(listed, slot))
         let bytes_charge: u64 = if descriptor.residency == ResidentMemory {
             descriptor.row_bytes
@@ -309,7 +312,8 @@ pub fn page_image_charge(node: Arc[page_layout.Page], mut seen: Map[u64, ()]) ->
 }
 
 fn account_frontier(mut ready: Heap[(Bytes, u64)], walks: List[page_walk.Walk], slot: u64) {
-    if let Some(take key) = page_walk.key(walks[slot]) {
+    let mut key: Bytes = list.new()
+    if page_walk.key(walks[slot], mut key) {
         heap.push(mut ready, (take key, slot))
     }
 }
@@ -397,7 +401,8 @@ fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) -> u
             }
         }
         if let Some(_) = shared {
-            let high = option.unwrap(page_walk.subtree_high(walks[first]))
+            let mut high: Bytes = list.new()
+            assert(page_walk.subtree_high(walks[first], mut high))
             let overlaps = match heap.peek(ready) {
                 Some((following, _)) => following <= high,
                 None => false
@@ -437,7 +442,11 @@ fn account_collection_key(mut listed: page_walk.Walk) -> Option[Bytes] {
     while let Some(_) = page_walk.subtree(listed) {
         page_walk.expand(mut listed)
     }
-    page_walk.key(listed)
+    let mut key: Bytes = list.new()
+    if !page_walk.key(listed, mut key) {
+        return None
+    }
+    Some(take key)
 }
 
 pub fn page_row_account(roots: List[PageRoots]) -> u64 {

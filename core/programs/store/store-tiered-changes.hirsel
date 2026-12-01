@@ -60,10 +60,14 @@ pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[page_layout.Page], m
         let lo = if at == 0 {
             types.copied(edge.lo)?
         } else {
-            option.unwrap(page_layout.key_at(image, at))
+            let mut divider: Bytes = list.new()
+            assert(page_layout.key_at(mut divider, image, at))
+            take divider
         }
-        let hi = if at + 1 < n {
-            page_layout.key_at(image, at + 1)
+        let hi: Option[Bytes] = if at + 1 < n {
+            let mut divider: Bytes = list.new()
+            assert(page_layout.key_at(mut divider, image, at + 1))
+            Some(take divider)
         } else {
             clone(edge.hi)
         }

@@ -16,7 +16,8 @@ pub fn tiered_page_index_key(collection: u32, image: page_layout.Image) -> Resul
     } else {
         1u64
     }
-    if let Some(suffix) = page_layout.key_at(image, slot) {
+    let mut suffix: Bytes = list.new()
+    if page_layout.key_at(mut suffix, image, slot) {
         return catalog.logical_key(collection, suffix)
     }
     catalog.prefix(collection)

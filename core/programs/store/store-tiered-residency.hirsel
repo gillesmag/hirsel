@@ -170,10 +170,8 @@ pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mu
     queued = take kept
     replaced = take kills
     let mut descriptor = take record
-    let root = page_layout.encode_ptr(page_layout.unlocated(page_layout.stamp(page_layout.image_of(loaded))))
-    for at in 0u64 .. list.len(root) {
-        descriptor[at] = root[at]
-    }
+    page_layout.put_ptr(mut descriptor, 0, page_layout.unlocated(page_layout.stamp(
+        page_layout.image_of(loaded))))
     page_descriptor.set_collection_residency(mut descriptor, ResidentMemory)
     let private_from = next_stamp
     let inline = roots[0u64].collections.inline

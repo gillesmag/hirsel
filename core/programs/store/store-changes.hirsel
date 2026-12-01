@@ -62,8 +62,13 @@ pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -
 
 pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: page_walk.Walk,
     mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, types.Failure] {
-    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
-        high) {
+    let mut key: Bytes = list.new()
+    loop {
+        list.clear(mut key)
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
+            high) else {
+            break
+        }
         let logical = catalog.logical_key(id, key)?
         let value_width = if comparison == Less {
             0u64
@@ -244,8 +249,13 @@ pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[
         Some(tree) => start_diff(Some(view tree.root), low_id)
     }
     let mut right = start_diff(Some(view after.root), low_id)
-    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
-        high) {
+    let mut key: Bytes = list.new()
+    loop {
+        list.clear(mut key)
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
+            high) else {
+            break
+        }
         let kind = {
             let descriptor = if comparison == Less {
                 page_walk.value(left)
@@ -332,8 +342,13 @@ pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.P
     let mut deferred: List[pager.TieredRowDiff] = list.new()
     let mut left = start_diff(Some(view before.root), None)
     let mut right = start_diff(Some(view after.root), None)
-    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
-        None) {
+    let mut key: Bytes = list.new()
+    loop {
+        list.clear(mut key)
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
+            None) else {
+            break
+        }
         let id: u32 = list.word_be(key, 0)
         if list_contains_u32(skip_ids, id) {
             diff_advance(mut left, mut right, comparison)

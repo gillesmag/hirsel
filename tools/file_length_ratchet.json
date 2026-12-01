@@ -15,9 +15,9 @@
     "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/programs/store/page_layout.hirsel": {
-    "lines": 4411,
-    "raise_revision": 28,
-    "reason": "store-tiered-index-build-3977: restore_cold_slots walks one key's path for a point edit"
+    "lines": 4441,
+    "raise_revision": 29,
+    "reason": "std-sink-4163: key and encoding writers append to a caller buffer, with their contracts"
   },
   "core/programs/store/store.hirsel": {
     "lines": 2320,

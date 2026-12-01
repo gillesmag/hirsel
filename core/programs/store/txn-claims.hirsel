@@ -201,8 +201,10 @@ fn reclaim_claim_scope(roots: pages.Roots, mut edits: List[format.KeyedEdit], tr
     let mut reclaimed = 0u64
     let width = list.len(prefix_bytes)
     let leading: Bytes = list.new()
+    let mut indexed: Bytes = list.new()
     while reclaimed < 2 {
-        let Some((take indexed, _)) = page_layout.cursor_next_key(mut cursor, leading) else {
+        list.clear(mut indexed)
+        let Some(_) = page_layout.cursor_next_key(mut cursor, mut indexed, leading) else {
             break
         }
         if !list.starts_with_at(indexed, 0, prefix_bytes) {
@@ -362,12 +364,13 @@ pub fn claim_op_latest(roots: pages.Roots, encoded_op: Bytes, at: u64) -> Result
     let mut admissions = page_layout.cursor_open_bounded(roots.keyed[open_slot].root, Some(take start),
         true, false, Some(types.copied(high)?))
     let no_prefix: Bytes = list.new()
-    if let Some(_) = page_layout.cursor_next_key(mut admissions, no_prefix) {
+    let mut indexed: Bytes = list.new()
+    if let Some(_) = page_layout.cursor_next_key(mut admissions, mut indexed, no_prefix) {
         return Ok(Some(None))
     }
     let mut expiry_index = page_layout.cursor_open_bounded(roots.keyed[exp_slot].root, Some(take high),
         false, true, Some(types.copied(encoded_op)?))
-    let Some((take indexed, _)) = page_layout.cursor_next_key(mut expiry_index, no_prefix) else {
+    let Some(_) = page_layout.cursor_next_key(mut expiry_index, mut indexed, no_prefix) else {
         return Ok(None)
     }
     let expiry: u64 = list.word_be(indexed, list.len(encoded_op))
@@ -417,7 +420,8 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
     let sweep_tree = view roots.keyed[keyed_slot]
     let mut ops = page_layout.cursor_open(sweep_tree.root, take seek, inclusive, false)
     let no_prefix: Bytes = list.new()
-    let Some((take encoded, _)) = page_layout.cursor_next_key(mut ops, no_prefix) else {
+    let mut encoded: Bytes = list.new()
+    let Some(_) = page_layout.cursor_next_key(mut ops, mut encoded, no_prefix) else {
         return Ok((claim_sweep_start(), SweepWork(examined: 0, deleted_rows: 0), take edits))
     }
     if bound_op(list.slice(encoded, 1, list.len(encoded))) {
@@ -430,8 +434,10 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
     let mut examined = 1u64
     let mut deleted_rows = 0u64
     let op_width = list.len(encoded)
+    let mut indexed: Bytes = list.new()
     while examined < 3 {
-        let Some((take indexed, _)) = page_layout.cursor_next_key(mut expiry_index, no_prefix) else {
+        list.clear(mut indexed)
+        let Some(_) = page_layout.cursor_next_key(mut expiry_index, mut indexed, no_prefix) else {
             break
         }
         examined += 1

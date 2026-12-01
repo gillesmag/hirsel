@@ -39,7 +39,7 @@ fn l62_prepare_count_snapshot(mut db: Db, d: Dir, collection: u32) -> Result[(),
     let branch_page = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
     let ptr = l62_write_count_page(d, db.store, 10, collection, branch_page, mut packs, mut ids)?
     let mut row = failure_result_from_rep(pages.collection_header(42, 2, 172, 1, ResidentTiered))?
-    list.copy_from_slice(mut row, 0, page_layout.encode_ptr(ptr))
+    page_layout.put_ptr(mut row, 0, ptr)
     let id = failure_result_from_rep(catalog.prefix(collection))?
     let mut descriptors: List[page_layout.Entry] = list.with_capacity(1)
     list.push(mut descriptors, page_layout.Entry(key: take id, cell: InlineValue(take row)))

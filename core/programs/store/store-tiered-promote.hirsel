@@ -227,7 +227,8 @@ pub fn promotion_tiered_collections(root: Arc[page_layout.Page], mut found: List
             ResidentTiered {
             continue
         }
-        let key = option.unwrap(page_layout.key_at(image, slot))
+        let mut key: Bytes = list.new()
+        assert(page_layout.key_at(mut key, image, slot))
         let collection: u32 = list.word_be(key, 0)
         types.capacity(list.try_reserve(mut found, 1))?
         list.push(mut found, (collection, clone(option.unwrap(page_layout.child_slot(root, slot)))))

@@ -659,7 +659,9 @@ fn l70_collection_ids() -> Result[(), Error] {
             Some(arc.share(empty)), 1024, 1, mut stamp)))?
     }
     let image = page_layout.image_of(root)
-    if page_layout.level(image) == 0 || list.len(option.unwrap(page_layout.key_at(image, 1))) >= 4 {
+    let mut divider: Bytes = list.new()
+    if page_layout.level(image) == 0 || !page_layout.key_at(mut divider, image, 1) || list.len(
+        divider) >= 4 {
         fail("collection map did not split at a shortened separator")
     }
     let checked = bound bytes 0 {

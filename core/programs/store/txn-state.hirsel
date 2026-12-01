@@ -698,16 +698,17 @@ pub fn pop_tx_view_edge(mut cached: TxView, collection: u32, prefix_key: Bytes, 
         fail("store: missing empty collection page")
     }
     let first = cached.first
-    let mut row: Option[(Bytes, Arc[Bytes])] = None
+    let mut suffix: Bytes = list.new()
+    let mut popped: Option[Arc[Bytes]] = None
     pages.page_result(page_layout.edit_collection(mut cached.tree.root, prefix_key, first,
         mut cached.draw, scoped fn(mut root: Arc[page_layout.Page], mut draw: u64) -> Result[(),
         page_layout.Error] {
-        row = page_layout.pop_edge_with_empty(mut root, empty_root, reverse, first, mut draw)?
+        popped = page_layout.pop_edge_with_empty(mut root, mut suffix, empty_root, reverse, first,
+            mut draw)?
         Ok(())
     }))?
-    match take row {
-        Some((suffix, take value)) => Ok(Some((catalog.logical_key(collection, suffix)?,
-            take value))),
+    match take popped {
+        Some(take value) => Ok(Some((catalog.logical_key(collection, suffix)?, take value))),
         None => Ok(None),
     }
 }

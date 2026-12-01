@@ -752,8 +752,10 @@ fn law_empty_collection_pages() -> Result[List[Arc[page_layout.Page]], Error] {
             return Error(Foreign)
         }
         let image = page_layout.image_of(page)
+        let mut unlocated: Bytes = list.new()
+        page_layout.encode_ptr(mut unlocated, page_layout.unlocated(0))
         if page_layout.stamp(image) != 0 || page_layout.count(image) != 0 || list.slice(descriptor, 0,
-            36) != page_layout.encode_ptr(page_layout.unlocated(0)) {
+            36) != unlocated {
             return Error(Foreign)
         }
         list.push(mut children, arc.share(page))

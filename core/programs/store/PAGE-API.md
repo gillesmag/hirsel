@@ -19,7 +19,16 @@ resident row tree. An edit can carry the expected prior value length plus
 one, with zero for an absent row. A prior mismatch refuses the batch
 before the root is replaced.
 
-`pop_edge_with_empty` removes the least or greatest encoded row of a resident row tree in one descent. It returns the owned key and a shared value, or `None` if the tree is empty. It uses the caller's stamp-zero leaf if the tree becomes empty.
+`pop_edge_with_empty` removes the least or greatest encoded row of a resident row tree in one descent. It appends the row's key to the caller's buffer and returns the shared value, or `None` if the tree is empty. An error leaves the buffer at its entry length. It uses the caller's stamp-zero leaf if the tree becomes empty.
+
+Functions that produce a key or an encoding append it to a caller-owned `mut out: Bytes` and never
+read or clear what it already holds: `encode_ptr`, `encode_ref`, `encode_blob`, `separator`,
+`key_at`, `extreme_key` and `cursor_next_key`, and `page_walk`'s `key`, `subtree_high` and
+`diff_position`. A refusal (`Error`, `false` or `None`) leaves `out` at its entry length.
+`put_ptr` overwrites a pointer in place at a given offset, for descriptors that already hold one.
+The fixed-width pointer and reference encodings are sinks, not `Inline` values, because their
+callers either append them to a record or patch them into one, and core has no Inline-to-List copy
+at an offset.
 
 `visit_recent_leaves` walks a resident row tree in key order. For each nonempty
 leaf whose stamp meets the watermark, it supplies the leaf and its first row's
@@ -64,6 +73,6 @@ describe it, `expand` descends into it and `next` passes over it; on a row,
 reaches must be resident: a Cold child fails.
 
 `diff_position` locates the next differing row of two walks before an
-optional exclusive upper bound. It skips whole subtrees with matching stamps
+optional exclusive upper bound, appends its key to `out` and returns the order. It skips whole subtrees with matching stamps
 and skips equal rows within leaves. Collection-map rows still require the
 caller's descriptor comparison.

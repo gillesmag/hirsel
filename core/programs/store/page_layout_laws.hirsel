@@ -153,14 +153,29 @@ fn branch_holds() -> bool {
     let ptr = hex("030000000000000048000000000000003b0000006062b3ba1232a87e0500000000000000")
     let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     list.push(mut rows, branch_row(list.new(), a))
-    list.push(mut rows, branch_row(result.unwrap(page_layout.separator(be(2), be(3))), b))
+    let mut divider: Bytes = list.new()
+    result.unwrap(page_layout.separator(mut divider, be(2), be(3)))
+    list.push(mut rows, branch_row(take divider, b))
     let encoded = result.unwrap(page_layout.encode(rows, 1, 9, Collection))
     let decoded = result.unwrap(page_layout.decode(clone(expected), Collection))
     page_layout.payload(encoded) == expected && page_layout.level(decoded) == 1 && page_layout.stamp(decoded) == 9 &&
         page_layout.count(decoded) == 2 && branch_ok(decoded, 0, list.new(), a) && branch_ok(decoded, 1,
         be(3), b) && page_layout.descend(decoded, list.new()) == Some(0) && page_layout.descend(decoded, be(2)) ==
         Some(0) && page_layout.descend(decoded, be(3)) == Some(1) && page_layout.descend(decoded, be(4)) == Some(
-        1) && page_layout.encode_ptr(a) == ptr && result.unwrap(page_layout.decode_ptr(ptr)) == a
+        1) && appended(scoped fn(mut out: Bytes) {
+        page_layout.encode_ptr(mut out, a)
+    }, ptr) && result.unwrap(page_layout.decode_ptr(ptr)) == a
+}
+
+// A sink writer appends after whatever the caller already holds: a writer that
+// patches its fields from offset zero instead of the entry length fails here.
+fn appended(write: scoped fn(mut Bytes), expected: Bytes) -> bool {
+    let head = hex("5a5a5a")
+    let mut out: Bytes = clone(head)
+    write(mut out)
+    let mut want: Bytes = clone(head)
+    list.append(mut want, expected)
+    out == want
 }
 
 fn reference_blob() -> page_layout.BlobRef {
@@ -188,9 +203,13 @@ fn blob_payload_holds() -> bool {
     let decoded = result.unwrap(page_layout.decode_blob(clone(expected)))
     let ref_bytes = blob_ref_bytes()
     let r = reference_blob()
-    result.unwrap(page_layout.encode_blob(11, value)) == expected && list.len(expected) == 1033 &&
+    let mut blob: Bytes = list.new()
+    result.unwrap(page_layout.encode_blob(mut blob, 11, value))
+    blob == expected && list.len(expected) == 1033 &&
         decoded.stamp == 11 && decoded.value == value && check.xxh3(decoded.value, 0, 1025) ==
-        r.checksum && page_layout.encode_ref(r) == ref_bytes && result.unwrap(page_layout.decode_ref(
+        r.checksum && appended(scoped fn(mut out: Bytes) {
+        page_layout.encode_ref(mut out, r)
+    }, ref_bytes) && result.unwrap(page_layout.decode_ref(
         ref_bytes)) == r
 }
 

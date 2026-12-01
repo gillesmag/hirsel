@@ -43,8 +43,13 @@ fn step_collections_covered(before: pages.PageTree, after: pages.PageTree, ids: 
     }
     let mut left = read.start_diff(Some(view before.root), None)
     let mut right = read.start_diff(Some(view after.root), None)
-    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
-        None) {
+    let mut key: Bytes = list.new()
+    loop {
+        list.clear(mut key)
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
+            None) else {
+            break
+        }
         let id: u32 = list.word_be(key, 0)
         let changed = if comparison != Equal {
             true

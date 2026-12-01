@@ -458,7 +458,8 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], base_root: Arc[p
         let image = page_layout.image_of(item.page)
         added += page_layout.count(image)
         for slot in 0u64 .. page_layout.count(image) {
-            let key = option.unwrap(page_layout.key_at(image, slot))
+            let mut key: Bytes = list.new()
+            assert(page_layout.key_at(mut key, image, slot))
             if let Some((n, leaf)) = block_probe(base, base_root, item.collection, key,
                 decode)? {
                 if !map.contains(old, n) {

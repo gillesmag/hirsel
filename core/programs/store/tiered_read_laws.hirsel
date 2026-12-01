@@ -305,7 +305,7 @@ fn test_l68_fold_reuses_cold_edges() -> Result[(), Error] {
 
 fn l62_replay_read_tree(base: page_layout.PagePtr) -> Result[pages.PageTree, Error] {
     let mut raw = l68_collection_map_wire()
-    list.copy_from_slice(mut raw, 33, page_layout.encode_ptr(base))
+    page_layout.put_ptr(mut raw, 33, base)
     list.set_word_le(mut raw, 69, 3u64)
     list.set_word_le(mut raw, 77, 258u64)
     let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,
@@ -721,7 +721,9 @@ fn test_l63_branch_split_reuses_cold_divider() -> Result[(), Error] {
     failure_result_from_rep(pages.page_result(page_layout.append_row(mut root, types.key_word(74),
         value, None, 1024, 73, mut ids)))?
     let top = page_layout.image_of(root)
-    if page_layout.level(top) != 2 || page_layout.key_at(top, 1) != Some(types.key_word(70)) {
+    let mut divider: Bytes = list.new()
+    if page_layout.level(top) != 2 || !page_layout.key_at(mut divider, top, 1) || divider !=
+        types.key_word(70) {
         fail("L63: the branch must give its parent the existing divider at slot 70")
     }
     let Some(HotPage(left)) = page_layout.child_slot(root, 0) else {
@@ -806,7 +808,7 @@ fn test_l68_installed_tiered_root_reopens(d: Dir) -> Result[(), Error] waits {
     let leaf = failure_result_from_rep(pages.page_result(page_layout.attach(take leaf_image,
         list.new(), list.new())))?
     let mut map_wire = l68_collection_map_wire()
-    list.copy_from_slice(mut map_wire, 33, page_layout.encode_ptr(page_layout.unlocated(40)))
+    page_layout.put_ptr(mut map_wire, 33, page_layout.unlocated(40))
     let image = failure_result_from_rep(pages.page_result(page_layout.decode(take map_wire,
         CollectionMap)))?
     let mut children: List[page_layout.Slot] = list.with_capacity(1)
@@ -898,7 +900,7 @@ fn test_l62_replayed_log_masks_cold_rows() -> Result[(), Error] waits {
     let base = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 111, stamp: 40)
     let mut descriptor = failure_result_from_rep(pages.collection_header(40, 3, 258, 4,
         ResidentTiered))?
-    list.copy_from_slice(mut descriptor, 0, page_layout.encode_ptr(base))
+    page_layout.put_ptr(mut descriptor, 0, base)
     list.put_word_le(mut descriptor, 4u64)
     list.put_word_le(mut descriptor, 1u64)
     let id = failure_result_from_rep(catalog.prefix(9))?
