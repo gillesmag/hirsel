@@ -299,7 +299,10 @@ pub fn assign_answer(mut hub: host_links.HostLinks, controller: u64, place: u64,
 
 /// The SPKI pin written as 64 hex digits, as `hirsel fleet invite --pin` takes it.
 pub fn pin_from_hex(text: String) -> Option[fleet_kernel.roster.Pin] {
-    let raw = std.hex.decode(string.as_bytes(text))?
+    let mut raw: Bytes = list.new()
+    if !std.hex.decode(mut raw, string.as_bytes(text)) {
+        return None
+    }
     if list.len(raw) != 32 {
         return None
     }

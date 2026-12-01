@@ -1,0 +1,22 @@
+// PROG-8: a refused definition is never built, so a closure written after the refusal is
+// checked without emitting. `text` is bound to a refused call and has no value; the
+// closure captures it and passes it on, and the only diagnostic is the call's LANG-11
+// (emission of the closure body once panicked on the missing argument value).
+// expect: refuse LANG-11 at 17:21
+// expect: compared LANG-11 at 17:21 | 1 argument | 2 arguments
+fn hex(mut out: String, n: u64) {
+    string.push_u64(mut out, n)
+}
+fn show(mut out: String, text: String) {
+    string.push(mut out, text)
+}
+fn build(mut out: String, body: scoped fn(mut String)) {
+    body(mut out)
+}
+fn f(n: u64) {
+    let text = hex(n)
+    let mut out = string.from("")
+    build(mut out, scoped fn(mut o: String) {
+        show(mut o, text)
+    })
+}

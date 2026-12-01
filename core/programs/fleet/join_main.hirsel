@@ -82,7 +82,8 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "--listen expects IP:PORT", 64u8))
     }
-    let Some(take seed_raw) = std.hex.decode(string.as_bytes(seed_text)) else {
+    let mut seed_raw: Bytes = list.new()
+    if !std.hex.decode(mut seed_raw, string.as_bytes(seed_text)) {
         return Error(refuse(err, "--controller expects the seed `hirsel fleet invite` printed",
             64u8))
     }

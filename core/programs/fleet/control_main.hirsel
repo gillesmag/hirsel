@@ -598,8 +598,10 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
     }
     match exchange(n, c, InviteNode(node, pin, fleet_kernel.roster.listen_addr(listen))) {
         Some(Invited(seed, key)) => {
-            let seed_hex = std.hex.encode(live.seed_bytes(seed))
-            let key_hex = std.hex.encode(key)
+            let mut seed_hex = string.from("")
+            std.hex.encode(mut seed_hex, live.seed_bytes(seed))
+            let mut key_hex = string.from("")
+            std.hex.encode(mut key_hex, key)
             let mut text = string.from("")
             if json {
                 std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {

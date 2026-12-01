@@ -1593,17 +1593,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let owning = frame.owning;
         let index = frame.captures.len();
-        if crate::foreign::holds_raw_handle(&self.p.decls, &self.t, original.ty) {
-            self.refuse("FFI-6", n, "a raw handle cannot be captured");
-            self.vars[slot as usize] = Some(Var {
-                ty: ERROR,
-                lent: None,
-                ..original
-            });
-            return;
-        }
-        if self.vector_shape(original.ty).is_some() {
-            self.refuse("SEM-11", n, "a vector cannot be captured");
+        let raw = crate::foreign::holds_raw_handle(&self.p.decls, &self.t, original.ty);
+        let vector = self.vector_shape(original.ty).is_some();
+        // PROG-8: a binding of a refused construct has no value: check on, build nothing.
+        if raw || vector || mentions_error(&self.t, original.ty) {
+            if raw {
+                self.refuse("FFI-6", n, "a raw handle cannot be captured");
+            } else if vector {
+                self.refuse("SEM-11", n, "a vector cannot be captured");
+            }
+            self.halt();
             self.vars[slot as usize] = Some(Var {
                 ty: ERROR,
                 lent: None,
