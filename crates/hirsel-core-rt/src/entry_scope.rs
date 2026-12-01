@@ -60,6 +60,9 @@ impl OsProcess {
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
         launch_metadata: fn(&str, u64, bool) -> Metadata,
     ) -> Result<Box<Self>, StartupError> {
+        // Host reads of a hooked schema, settings included, run its rules on the
+        // canonical evaluator, whichever entry starts the process.
+        hirsel_core_eval::validate::install();
         // SAFETY: copy launcher input before acquiring any program grant.
         unsafe {
             let argv = (0..input.args_len).map(|index| bytes(*input.args.add(index)));
