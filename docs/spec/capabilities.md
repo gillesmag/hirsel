@@ -85,7 +85,9 @@ the host. A configuration is refused if it supplies a grant with no matching ent
 
 A `Places` parameter is granted one **Place class**
 ([Place classes](launch.md#place-classes)): the right to register Places of one approved
-template, up to the class's bound. Only a platform host grants it. The grant is one entry of
+template, up to the class's bound. An open class approves the grants and no template:
+its Hub publishes templates from source, and none may bind a grant the class line does
+not state ([Open classes](launch.md#open-classes); planned). Only a platform host grants it. The grant is one entry of
 the `places` list in the group's `host_v1.Group` document, and the operator approves it in
 the group's deploy decision. A `places.Seed` parameter is granted only to a class child,
 by its host, at every start. It carries the seed bytes of the first `ensure` for the
@@ -227,7 +229,11 @@ without `Process` leaves the host's signal dispositions untouched.
 `Places` grant. Their provider is the platform host that granted the class, reached
 through the launcher's `places` service. Each waits, and its issue and delivery pass the
 replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
-states what each one answers.
+states what each one answers. An open class adds `places.publish` and `places.upgrade`, which
+are provider operations of the same grant, and the narrowing `places.on`
+([Open classes](launch.md#open-classes); planned). `publish` takes source and `on` takes
+the hash of a recipe the host admitted itself, so the sentence below still holds: no
+operation takes a recipe or a grant the host did not check.
 
 ```hirsel signatures core/places
 pub opaque type Places

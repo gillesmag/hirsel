@@ -2374,8 +2374,8 @@ narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 `hirsel test`, the platform host's `places` service for a dedicated or packed Hub (RUNNER-SPEC
 §14.5 "The places relay"), and the class line of a deploy without its template admission.
 Not built: the template admission and executor note of a class line, the seed of a class
-child, the Front's Place route, and `retire: Delete` in a
-class line.*
+child, the Front's Place route, `retire: Delete` in a class line, and every part of
+"Open classes".*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2391,7 +2391,7 @@ binds it with one entry of its `places` list ([CLI](cli.md#submitting-a-release)
 entry states:
 
 - `param`: the Hub's entry parameter.
-- `template`: the release recipe every child runs.
+- `template`: the release recipe every child runs, or `Open` ("Open classes" below).
 - `grants`: the child's grant bindings, written out in full. A child's store is not in
   this list. The host derives it (below).
 - `children`: how many children the class may hold.
@@ -2606,6 +2606,228 @@ and the template can change in one submission under one decision.
   class**, and none starts under a superseded template after it has moved.
 - The Hub tolerates children on both templates during a rollout. Wire answers a call to
   an entry the child lacks with `Placed(Gone)`.
+
+#### Open classes
+
+A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
+templates from source and chooses one for each child. The operator approves what any
+child of the class may hold, and no person approves a template. An open class is how a
+program runs code that its own users write: each unit of that code is a class child, with
+its own store, its own entries and its own upgrades.
+
+An open class is the delegation of "Self-editing" held as a grant. A Hub's publication is
+an editor's submission: gated source, with no Foreign, no `Exec` and no approval of any
+authority. The principal is the holder of the `Places` grant, in place of a UID on a
+socket. The two differ in one rule: an editor's migration and held runs go to the
+operator, and a Hub's are the Hub's to decide ("`upgrade`" below).
+
+**The line.** An open line states `param`, `grants`, `children`, `memory_bytes` and
+`retire` as any class line does, and two more facts:
+
+- `package_roots`: the package roots a template may link. No other root is linked.
+- `templates`: how many templates the class may hold at once.
+
+The preview shows it as one grant line of the Hub:
+
+```text
++ Places `apps` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `studio`
+    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)
+    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places
+    templates link only: <package roots>
+    the Hub chooses each child's template and decides its migration and held runs
+    store: <host prefix>/<PlaceKey>/      memory: <bytes>      retire: Keep
+```
+
+- **The grants are an allow list.** The `grants` of an open line may name `Clock`,
+  `Random` and `Tasks`, and nothing else. Any other binding refuses the document as
+  `Error(Invalid)` naming it. A child also receives its derived store and its
+  `places.Seed`, as every class child does. The list is closed, so a capability added to
+  the language is outside it until this rule names it.
+- **The grants are a ceiling.** A template's recipe may bind fewer grants than the line
+  states and never one the line does not state.
+- **Packed only.** Every template of an open class selects the packed executor. An open
+  class has no dedicated child, so no code a Hub publishes runs as an OS process of the
+  launcher's user.
+- **The line holds like any line.** A change of any of its facts holds the deploy for a
+  decision. A deploy that changes a line between a recipe and `Open` is refused
+  `Error(Invalid)`: that is one class dropped and another declared.
+
+**The operations.** An open class adds three operations to `ensure`, `remove` and `list`:
+
+```text
+pub type Template: codec + key + send
+pub type Tree: codec + send { package: String, grants: List[String], files: List[TreeFile] }
+pub type TreeFile: codec + send { path: String, bytes: Bytes }
+pub type Published: codec + send { template: Template, describe: Bytes }
+pub type PublishRefused: codec + send = Uncompiled(compiler.Report) | Red(List[String]) | Denied(String) | Invalid(String) | Full(Limit) | Busy | Unavailable
+pub type Moved: codec + send = Moved | Current
+pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(String) | Gone | Denied | Full(Limit) | Busy | Unavailable
+
+pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
+pub fn on(p: Places, template: Template) -> Places
+pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits
+```
+
+A `Template` is the 32-byte hash of an admitted recipe, the value a fixed line writes as
+its `template`. `Fates` is the fates value of a deploy ("Self-editing"). `Limit` gains
+`Templates(u32)`, `SourceBytes(u64)`, `ImageBytes(u64)`, `Memory(u64)`, `BuildMemory(u64)`, `TenantBytes(u64)`,
+`Cpu`, `Wall` and `Rate`, and `Refused` gains `Unpublished`.
+
+`on(p, template)` narrows the grant to one template
+([CAP-7](capabilities.md#cap-7-attenuation)). It asks the host nothing. Through the
+narrowed grant, `ensure` registers children on that template, `upgrade` moves a child to
+it, and `list` names only the children that run it. `remove` is unchanged. `ensure` and
+`upgrade` through an open grant that is not narrowed answer `Error(Denied)`, and so does
+every operation through `on` of a fixed class's grant. `publish` through a fixed class's
+grant answers `Error(Denied("the class is not open"))`.
+
+**`publish`.** The Hub supplies source and nothing else. It never supplies a recipe, a
+code object, an image or a verdict ("What an untrusted author submits"), and the grant
+list in its tree is a request the host checks, never a statement the host trusts. One
+`publish` is one admission. Every step below reads bytes the launcher built or the host
+computed, a refusal at any step records nothing, and nothing holds for a person:
+
+1. **The tree.** `Tree` follows the rules of `launcher.Tree` and has no `--dir` binding.
+   A tree over `host.operator.source_bytes` answers `Error(Full(SourceBytes(n)))`. Each
+   line of `grants` must be one of the class line's `grants`, or the answer is
+   `Error(Denied(line))`. A root of the tree's `hirsel.lock` outside the line's
+   `package_roots` answers `Error(Invalid(text))` with the text of "The lock check comes
+   first".
+2. **The build.** The launcher admits the tree as `Source(tree, gate: true)` from an
+   untrusted author, with no Foreign or `Exec` approval. A refused check answers
+   `Error(Uncompiled(report))`.
+3. **The law gate** runs as "The law gate" states. A test granted more than the gate
+   allows answers `Error(Denied(text))` and runs no test. A red gate answers
+   `Error(Red(rows))`, each row a test and its outcome. A lost gate answers
+   `Error(Unavailable)`.
+4. **The recipe.** The host reads the published recipe R. It answers
+   `Error(Denied(text))`, naming the cause, when R binds a grant the class line does
+   not state, when R declares a Foreign definition or an `Exec` request, when R declares
+   a `Places` parameter, and when executor selection on R's launch plan does not give
+   the packed executor. A root limit over the line's `memory_bytes` answers
+   `Error(Full(Memory(n)))`.
+5. **The image.** The launcher assembles R. An image over `host.places.image_bytes`<!-- doc-ref: planned -->
+   answers `Error(Full(ImageBytes(n)))`. The serving pool's mask must admit the image's
+   complete import table ([PACK-7](packing.md#pack-7-the-import-mask)); an import
+   outside it answers `Error(Denied(text))` naming the import row. The host runs the
+   template's describe check once.
+6. **The record.** One commit of the catalog adds the template to the class row: R's
+   hash, its assembly record, its grant bindings, its lock roots, the gate's
+   `Green(tree, H, toolchain)` and its image bytes. The same commit charges those bytes
+   to the Hub's tenant, or answers `Error(Full(TenantBytes(n)))`.
+
+`publish` answers `Ok(Published(template, describe))`, with the describe answer's codec
+bytes ("Describe launch"). One tree gives one `Template` under one toolchain identity. A
+tree whose template the class already holds answers from the class row and compiles
+nothing. Concurrent calls for one tree share one admission.
+
+**Templates held.** The class holds at most `templates` templates. A template that a
+child runs, or that a child is moving to, is never dropped. Any other template is kept
+as a cache: when a `publish` needs a place, the host drops the one least recently
+published or used, and with none to drop answers `Error(Full(Templates(n)))`. An
+operation that names a dropped template answers `Error(Unpublished)`, and publishing its
+tree again gives the same `Template`. The class's templates are roots of the launcher's
+collection ("Collect") beside `groups`, `deploys` and `pins`.
+
+**`ensure`.** Through `on(p, template)`, `ensure` is the transaction of "`ensure`" with
+one more row: a template the class does not hold answers `Error(Unpublished)` and changes
+nothing. The child's group row names that template's assembly record. A template is no
+part of a child's identity: `ensure` of an existing key answers `Exists` whatever
+template the child runs, and never moves it.
+
+**`upgrade`.** `upgrade(on(p, template), key, fates)` moves one child to `template`:
+
+| The catalog has | Answer |
+|---|---|
+| no registered child for the key | `Error(Gone)` |
+| the template not held | `Error(Unpublished)` |
+| the child already on the template | `Ok(Current)` |
+| a request of the child to another template that is not terminal | `Error(Busy)` |
+| otherwise | the outcome of the request below |
+
+The move is one deploy request of the child's group. Its D is derived from the child's
+`PlaceKey`, its incarnation and the template, so a caller that lost its answer calls
+again and joins the same request or reads `Current`. The request records the principal
+`Hub(class)`. The template is admitted and assembled, so the request starts at Preparing
+and follows the deploy steps of any group (RUNNER-SPEC §14.3). For a cold child,
+`upgrade` is a wake cause, and the move runs at that wake before the child serves.
+
+The settler evaluates the same five facts ("The settler") under this rule:
+
+- **Authority was settled at `publish` and no call changes it.** `gate`, `grants` and
+  `approvals` are read from the template's row. The transaction that clears the request
+  for its cutover checks that the class still holds the template and that the class
+  line still states every grant the template binds, and otherwise fails the request
+  `Denied`.
+- **The Hub's call is the decision on the data facts.** For `migration` and `runs`, a
+  Hub's `upgrade` stands where an operator's Begin stands: the migration is the
+  template's own, and `fates` are the fates the Hub names, where `all` is the Hub's
+  stated policy.
+- **A fact that is not clear refuses. It never holds.** A held group with no fate, or
+  an unmatched path, answers `Error(Unsettled(report))` with the pending trigger
+  report's codec bytes. A prepare or install that fails answers `Error(Failed(detail))`.
+  A cutover that drift still refuses after the host's retries answers `Error(Busy)`. No
+  request of a `Hub` principal is ever in `AwaitDecision`, and `hirsel op decide` has
+  nothing to answer for one.
+- **"From check to cutover" applies unchanged.** OLD checks the settlement itself
+  against the fates the Hub gave, and the cutover names the PREPARED digest the settler
+  cleared.
+
+Every refusal leaves OLD serving on its store, unchanged, with the child on the template
+it had. There is no rollback operation: moving back is an `upgrade` to the earlier
+template, with that template's own migration. Each `upgrade` counts against the
+tenant's deploy rate and answers `Error(Full(Rate))` over it.
+
+**A line that narrows.** When an approved deploy leaves an open line with fewer `grants`
+or `package_roots`, the host drops every template that binds a grant or links a root the
+new line does not state. A child on a dropped template does not start, and a request on
+its Place route answers 503, until the Hub moves it. The decision states how many
+templates and children the new line refuses.
+
+**Bounds.** Each bound has one place where it is charged:
+
+| Bound | Named by | Charged to | Over it |
+|---|---|---|---|
+| source of one publish | `host.operator.source_bytes` | the request | `Full(SourceBytes(n))` |
+| processor, memory and wall time of the build child and of the gate's test child | `host.places.publish.cpu_seconds`<!-- doc-ref: planned -->, `host.places.publish.memory_bytes`<!-- doc-ref: planned -->, `host.places.publish.wall_ms`<!-- doc-ref: planned -->, enforced as the caps of a `Compiler` worker are ([PACK-3](packing.md#worker-seats-and-caps)), inside `host.operator.admission_ms` | the request | `Full(Cpu)`, `Full(BuildMemory(n))`, `Full(Wall)` |
+| publishes at once | `host.places.publish.slots`<!-- doc-ref: planned -->, fewer than the launcher's admission slots, so one slot is never a Hub's | the host | `Busy`, with no queue |
+| publishes and upgrades over time | the tenant's deploy rate (`quotas`); a `publish` answered from the class row is not counted | the Hub's tenant | `Full(Rate)` |
+| one image | `host.places.image_bytes`<!-- doc-ref: planned --> | the request | `Full(ImageBytes(n))` |
+| templates held | the line's `templates` | the class | `Full(Templates(n))` |
+| stored recipes and images | the tenant's byte quota (`quotas`) | the Hub's tenant | `Full(TenantBytes(n))` |
+| children, and each child's memory | the line's `children` and `memory_bytes`, and the tenant's group quota | the class and the tenant | `Full(Class(n))`, `Full(Tenant(n))` |
+
+A child's own processor and bytes while it runs are its Place allowance, as for any
+packed Place ([In-process code loading](packing.md)). A build that reaches a cap ends its
+child and leaves the launcher, the host and every other admission as they were.
+
+**Laws** (planned). Each names the bug it catches and the harness it joins:
+
+- `open_class_never_widens`, as cases of `class_never_widens` in
+  `platform_preview_laws.hirsel`. Trees whose recipes bind `Net`, a `Secret`, a
+  `Places` parameter, reach Foreign through a dependency, select a dedicated executor,
+  or import a row outside the serving mask each refuse at `publish` and record no
+  template; so does a tree whose `grants` state less than its recipe binds. Over every
+  sequence of publish, `ensure`, `upgrade` and a narrowed line, each child that starts
+  binds only grants the line stated at that start. Oracle: the class line and the
+  decision log. Bug: a Hub's user gains authority the operator never approved.
+- `open_upgrade_settles_or_refuses`, beside `settler_holds_each_fact`. One template adds
+  a table and moves with no person. One holds a run with no fate: `Unsettled`, OLD
+  serves and its store is unchanged; with a fate it moves and PREPARED applies exactly
+  that fate. One fails its migration: `Failed`. No `Hub` request reaches
+  `AwaitDecision`. Bug: a Hub's move waits for an operator nobody asks, or applies a
+  fate nobody gave.
+- `open_template_held`, in `platform_class_laws.hirsel`. At the `templates` bound a
+  publish drops only a template no child runs or moves to, and a child wakes on its
+  template after any number of later publishes and a launcher collection. Publishing a
+  dropped tree gives the same `Template`. Bug: an image is collected under a cold
+  child.
+- `open_publish_bounded` (launcher). A tree whose build spins, or allocates past the
+  cap, ends at the cap with its typed answer while a second admission completes; with
+  every Hub slot taken an operator's Begin still admits. Bug: a Hub's user stalls the
+  host's deploys.
+- `class_charge` gains the template bytes: the tenant's stored bytes equal the bytes of
+  the templates the class holds at every commit, across crashes.
 
 ### The launcher
 
