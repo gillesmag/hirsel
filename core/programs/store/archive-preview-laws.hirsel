@@ -252,7 +252,7 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let _ = std.object.stat(opener, "mount-end", due)
     let mut inspect = deploy_result(arch_law_sink_client(sim, tasks, 3482, "preview-child/"))?
     let mut child_objects: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, "", "", mut child_objects, due) ?=> |e| Store(Remote(
+    let listing = std.object.list(mut inspect, mut child_objects, "", "", due) ?=> |e| Store(Remote(
         take e))
     if listing.truncated || list.len(child_objects) == 0 {
         fail("incomplete child Bucket inventory")
@@ -452,12 +452,15 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         _ => fail("missing parent pack after release must be PreviewExpired"),
     }
     let mut objects: List[std.object.Entry] = list.with_capacity(128)
-    let page = std.object.list(mut sink, "", "", mut objects, due) ?=> |e| Store(Remote(take e))
+    let page = std.object.list(mut sink, mut objects, "", "", due) ?=> |e| Store(Remote(take e))
     if page.truncated || list.len(objects) == 0 {
         fail("incomplete archive erase")
     }
+    let mut name = string.new()
     for item in objects {
-        std.object.erase(mut sink, std.object.key_text(item.key), due) ?=> |e| Store(Remote(take e))
+        string.clear(mut name)
+        std.object.push_key(mut name, item.key)
+        std.object.erase(mut sink, name, due) ?=> |e| Store(Remote(take e))
     }
     deploy_result(la14_ship_suffix(r, src, parent, mut sink, due))?
     let RestorePresent(again_point) = deploy_result(plan_archive_restore(mut sink, parent, Latest,

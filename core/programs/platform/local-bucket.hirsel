@@ -93,16 +93,19 @@ fn erase_session_objects(tasks: Tasks, net: Net, clock: Clock, random: Random, b
     let mut client = take started
     loop {
         let mut entries: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
-        let Ok(_) = std.object.list(mut client, "", "", mut entries, std.clock.deadline_after_ms(
+        let Ok(_) = std.object.list(mut client, mut entries, "", "", std.clock.deadline_after_ms(
             host.mono_ns(clock), b.op_ms)) else {
             return false
         }
         if list.len(entries) == 0u64 {
             return true
         }
+        let mut name = string.new()
         for e in entries {
-            let Ok(_) = std.object.erase(mut client, std.object.key_text(e.key),
-                std.clock.deadline_after_ms(host.mono_ns(clock), b.op_ms)) else {
+            string.clear(mut name)
+            std.object.push_key(mut name, e.key)
+            let Ok(_) = std.object.erase(mut client, name, std.clock.deadline_after_ms(host.mono_ns(
+                clock), b.op_ms)) else {
                 return false
             }
         }

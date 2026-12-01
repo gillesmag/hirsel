@@ -480,3 +480,18 @@ fn opener_ask_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     false
 }
+
+// Sink law: decoding appends after what `out` holds, and a malformed entity leaves `out` at its
+// entry length rather than with the text decoded before it.
+// expect: run decode_xml_appends_and_keeps_entry_on_failure() = true
+fn decode_xml_appends_and_keeps_entry_on_failure() -> bool {
+    let mut out = string.from("p&")
+    let Ok(_) = object_xml.decode_xml(mut out, "a&amp;b&#x41;") else {
+        return false
+    }
+    let mut failed = string.from("p&")
+    let Error(Fatal(Malformed)) = object_xml.decode_xml(mut failed, "ok&amp;&bogus;") else {
+        return false
+    }
+    out == "p&a&bA" && failed == "p&"
+}

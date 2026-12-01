@@ -142,10 +142,11 @@ fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseR
     let mut removed = 0u64
     loop {
         list.clear(mut batch)
-        let page = std.object.list(mut src, "", after, mut batch, std.object.deadline_after_ms(
-            src, op_ms)) ?=> Remote
+        let page = std.object.list(mut src, mut batch, "", after, std.object.deadline_after_ms(src,
+            op_ms)) ?=> Remote
         for entry in batch {
-            let key = std.object.key_text(entry.key)
+            let mut key = string.new()
+            std.object.push_key(mut key, entry.key)
             if expiry_below(key, kind, floor) && !map.contains(held, key) {
                 std.object.erase(mut src, key, std.object.deadline_after_ms(src, op_ms)) ?=> Remote
                 removed += 1
@@ -154,7 +155,8 @@ fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseR
         if !page.truncated {
             return Ok(removed)
         }
-        let next_name = std.object.key_text(page.after)
+        let mut next_name = string.new()
+        std.object.push_key(mut next_name, page.after)
         if order.compare(next_name, after) != Greater {
             return Error(failure_from_rep(format.disk_fault("archive-list", 0, Order)))
         }
@@ -170,8 +172,8 @@ pub fn archive_expire(mut src: std.object.Client, parent: StoreId, settings: Arc
         std.object.deadline_after_ms(src, op_ms)))? else {
         return Error(NotFound)
     }
-    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head,
-        EachRequest(op_ms)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, EachRequest(
+        op_ms)))?
     let rows = restore_base_rows(mut src, head, idx, op_ms)?
     let requested = expiry_select(rows, settings.keep_from, protected_from_ms)?
     let kept = failure_result_from_rep(history.kept_preview_holds(head.holds,

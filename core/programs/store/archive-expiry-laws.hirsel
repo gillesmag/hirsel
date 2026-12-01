@@ -45,7 +45,8 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
         fail("floor did not advance")
     }
     let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
-    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head2, EachRequest(DF_OP_MS)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head2, EachRequest(
+        DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, head2, idx, DF_OP_MS)?
     let floor = expiry_select(bases, KeepFromBase(wanted), None)?
     let mut earlier: Map[u64, format.ArchivePackRefRep] = map.new()
@@ -278,12 +279,15 @@ fn preview_recreation_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Re
         fail("recreation fixture still has a hold")
     }
     let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let page = std.object.list(mut sink, "", "", mut files, due) ?=> Remote
+    let page = std.object.list(mut sink, mut files, "", "", due) ?=> Remote
     if page.truncated || list.len(files) == 0 {
         fail("archive deletion fixture is incomplete")
     }
+    let mut name = string.new()
     for item in files {
-        std.object.erase(mut sink, std.object.key_text(item.key), due) ?=> Remote
+        string.clear(mut name)
+        std.object.push_key(mut name, item.key)
+        std.object.erase(mut sink, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, key, 42, false, mut sink,
         due))?
@@ -361,7 +365,8 @@ fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     }
     let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
     let (take before, tag) = preview_head(mut inspect, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, before, EachRequest(DF_OP_MS)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, before,
+        EachRequest(DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, before, idx, DF_OP_MS)?
     let floor = expiry_select(bases, KeepFromBase(later.token.boundary.base_ordinal), None)?
     if floor.frontier.first_index_ordinal <= 1 || later.token == initial.token {
@@ -376,12 +381,15 @@ fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     // The floor writer has applied its CAS and has not yet sent its first LIST.
     close(take db)?
     let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, "", "", mut files, due) ?=> Remote
+    let listing = std.object.list(mut inspect, mut files, "", "", due) ?=> Remote
     if listing.truncated || list.len(files) == 0 {
         fail("incomplete erase fixture")
     }
+    let mut name = string.new()
     for item in files {
-        std.object.erase(mut inspect, std.object.key_text(item.key), due) ?=> Remote
+        string.clear(mut name)
+        std.object.push_key(mut name, item.key)
+        std.object.erase(mut inspect, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, before.store,
         before.binding_id, false, mut inspect, due))?

@@ -150,7 +150,9 @@ fn relay(req: http.Request, part: object.Part, take upstream: Box[http_client.Co
     copy_field(mut fields, upstream, b"content-type")
     copy_field(mut fields, upstream, b"last-modified")
     if part.etag.len != 0 {
-        list.push(mut fields, (http.copy_bytes(b"etag"), object.tag_value(part.etag)))
+        let mut etag: Bytes = list.new()
+        object.push_tag(mut etag, part.etag)
+        list.push(mut fields, (http.copy_bytes(b"etag"), take etag))
     }
     list.push(mut fields, (http.copy_bytes(b"accept-ranges"), http.copy_bytes(b"bytes")))
     if part.status == 206 {

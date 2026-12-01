@@ -35,16 +35,20 @@ fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u6
     let mut after = string.new()
     loop {
         list.clear(mut batch)
-        let page = std.object.list(mut dst, "", after, mut batch, due) ?=> Remote
+        let page = std.object.list(mut dst, mut batch, "", after, due) ?=> Remote
+        let mut name = string.new()
         for member in batch {
-            if !map.contains(held, std.object.key_text(member.key)) {
+            string.clear(mut name)
+            std.object.push_key(mut name, member.key)
+            if !map.contains(held, name) {
                 return Error(Exists("restore destination"))
             }
         }
         if !page.truncated {
             return Ok(())
         }
-        let next_key = std.object.key_text(page.after)
+        let mut next_key = string.new()
+        std.object.push_key(mut next_key, page.after)
         if order.compare(next_key, after) != Greater {
             return Error(Lost)
         }

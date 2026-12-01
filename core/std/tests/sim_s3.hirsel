@@ -777,12 +777,16 @@ fn object_ranges(tasks: Tasks) -> bool waits {
         fail("GET did not recognize insufficient capacity")
     }
     let mut entries: List[object.Entry] = list.with_capacity(1)
-    let page = result.unwrap(object.list(mut c, "", "", mut entries, OBJECT_END))
+    let page = result.unwrap(object.list(mut c, mut entries, "", "", OBJECT_END))
     let _ = take c
     let seen = result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
-    seen.writes == 1 && seen.attempts == 5 && list.len(entries) == 1 && object.key_text(
-        entries[0].key) == "one" && !page.truncated
+    let mut name = string.new()
+    if list.len(entries) == 1 {
+        object.push_key(mut name, entries[0].key)
+    }
+    seen.writes == 1 && seen.attempts == 5 && list.len(entries) == 1 && name == "one" &&
+        !page.truncated
 }
 
 // expect: run s3_client_laws(tasks) = true

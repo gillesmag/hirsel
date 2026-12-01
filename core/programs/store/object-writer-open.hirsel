@@ -14,19 +14,23 @@ pub fn history_check_empty(mut client: std.object.Client, deadline: u64) -> Resu
     })?
     loop {
         list.clear(mut listed_entries)
-        let page = match std.object.list(mut client, "", after, mut listed_entries, deadline) {
+        let page = match std.object.list(mut client, mut listed_entries, "", after, deadline) {
             Ok(value) => value,
             Error(take e) => return Error(Remote(take e)),
         }
+        let mut name = string.new()
         for member in listed_entries {
-            if !history_genesis_debris(std.object.key_text(member.key)) {
+            string.clear(mut name)
+            std.object.push_key(mut name, member.key)
+            if !history_genesis_debris(name) {
                 return Error(Exists("authority"))
             }
         }
         if !page.truncated {
             return Ok(())
         }
-        let following = std.object.key_text(page.after)
+        let mut following = string.new()
+        std.object.push_key(mut following, page.after)
         if order.compare(following, after) != Greater {
             return Error(format.disk_fault("authority", 0, Malformed))
         }

@@ -57,15 +57,18 @@ fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String,
     let mut after = string.new()
     loop {
         let mut entries: List[std.object.Entry] = list.with_capacity(64u64)
-        let page = result.unwrap(std.object.list(mut client, "", after, mut entries,
+        let page = result.unwrap(std.object.list(mut client, mut entries, "", after,
             std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
         for e in entries {
-            list.push(mut out, std.object.key_text(e.key))
+            let mut name = string.new()
+            std.object.push_key(mut name, e.key)
+            list.push(mut out, take name)
         }
         if !page.truncated {
             break
         }
-        after = std.object.key_text(page.after)
+        string.clear(mut after)
+        std.object.push_key(mut after, page.after)
     }
     let _ = take client
     out

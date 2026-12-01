@@ -127,14 +127,13 @@ pub fn proof_key(root: Secret) -> Result[Secret, SecretError] {
     secret.derive_hmac_sha256(root, string.as_bytes(PROOF_DOMAIN), string.as_bytes(""), "mac")
 }
 
-/// The message a proof authenticates: the context and the request's exact
-/// Authorization value.
-pub fn proof_message(authorization: Bytes) -> Bytes {
-    let mut out: Bytes = list.with_capacity(string.byte_len(PROOF_CONTEXT) + list.len(
-        authorization))
+/// Appends the message a proof authenticates: the context and the request's
+/// exact Authorization value. Alloc: growth of `out` by
+/// `string.byte_len(PROOF_CONTEXT) + list.len(authorization)`, reserved before the first write.
+pub fn proof_message(mut out: Bytes, authorization: Bytes) {
+    list.reserve(mut out, string.byte_len(PROOF_CONTEXT) + list.len(authorization))
     list.append(mut out, string.as_bytes(PROOF_CONTEXT))
     list.append(mut out, authorization)
-    take out
 }
 
 fn rooted(service: Loopback, req: sim.s3_wire.WireRequest, raw_target: String, body: Bytes) ->
@@ -164,7 +163,9 @@ fn rooted(service: Loopback, req: sim.s3_wire.WireRequest, raw_target: String, b
     let Ok(take prover) = proof_key(service.root) else {
         return None
     }
-    let Ok(tag) = secret.hmac_sha256(prover, proof_message(string.as_bytes(auth))) else {
+    let mut message: Bytes = list.new()
+    proof_message(mut message, string.as_bytes(auth))
+    let Ok(tag) = secret.hmac_sha256(prover, message) else {
         return None
     }
     let mut text = string.new()
@@ -1449,8 +1450,8 @@ pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, cl
                         if let Send(..) = op {
                             let before = list.len(bucket.requests)
                             if let Some(take input) = received(gate, mut bucket, mut entry, clock) {
-                                enqueue(n.holds, sim.net.latency_ns(n.network), mut schedule,
-                                    entry, take input, tasks, network, clock)
+                                enqueue(n.holds, sim.net.latency_ns(n.network), mut schedule, entry,
+                                    take input, tasks, network, clock)
                             } else if list.len(bucket.requests) != before {
                                 let done = bucket.requests[before]
                                 let target = RequestKey(method: clone(done.method), key: clone(

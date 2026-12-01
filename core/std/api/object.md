@@ -71,15 +71,15 @@ the operation uses a no-clobber precondition.
 | `store_if_retry(key, pre, take body, deadline_ns)` | Also retries uncertain responses within the same attempt budget. An exhausted budget after possible delivery returns `Uncertain`. Resolve `Mismatch` by reading the object. |
 | `store_if_issue(key, pre, take body, deadline_ns)` | Returns `PendingStore` as soon as the lane accepts the retrying PUT. A precondition refusal or closed lane returns the original body and error. |
 | `store_if_finish(take pending)` | On the issuing client, waits for that PUT's result and returns the original body. The lane runs the retries even if the caller drops the pending result. |
-| `list(prefix, after, mut into, deadline_ns)` | Appends one lexical page to a bounded list. `Page.after` is the last returned key. Pass `key_text(Page.after)` to get the next page if `Page.truncated` is true. |
+| `list(mut out, prefix, after, deadline_ns)` | Appends one lexical page to a bounded list. `Page.after` is the last returned key. Append it to the `after` text with `push_key(mut after, Page.after)` to get the next page if `Page.truncated` is true. |
 | `erase(key, deadline_ns)` | Deletes a key. An absent key is success. |
 | `upload(key, mode, deadline_ns)` | Begins a multipart upload and assigns the put-id. |
 | `parts(mut upload, take bodies, deadline_ns)` | Uploads a batch concurrently, numbers parts in input order across calls, and returns the buffers. If a batch fails, its part numbers can be reused by retrying it. |
 | `complete(take upload, deadline_ns)` | Publishes the multipart object. In `NoClobber` mode it sends `If-None-Match: *`. |
 | `complete_unresolved(upload, deadline_ns)` | Sends completion and returns any uncertain outcome to the caller. The caller retains the upload handle. |
 | `abort(take upload, deadline_ns)` | Stops a multipart upload. An absent upload is success. |
-| `pending_uploads(prefix, mut into, deadline_ns)` | Appends handles for up to 16 multipart uploads still pending under the prefix and returns true when more remain. Abort them and list again. |
-| `pending_uploads_page(prefix, after, mut into, deadline_ns)` | Lists pending upload handles with their relative object keys. Pass the returned cursor to continue. `None` marks the final page. |
+| `pending_uploads(mut out, prefix, deadline_ns)` | Appends handles for up to 16 multipart uploads still pending under the prefix and returns true when more remain. Abort them and list again. |
+| `pending_uploads_page(mut out, prefix, after, deadline_ns)` | Lists pending upload handles with their relative object keys. Pass the returned cursor to continue. `None` marks the final page. |
 
 ## Request counters
 
@@ -128,7 +128,8 @@ returns the object's `Meta` from a HEAD. `range_span(want, size)` is the span a
 range selects, or `None` when it is unsatisfiable.
 [`http_object`](http_object.md) serves an object by range with these.
 
-`tag_value(etag)` is an ETag's field value, quotes included.
+`push_key(mut out, key)` appends a listed key's text. `push_tag(mut out, etag)` appends an
+ETag's field value, quotes included; each grows `out` by the key's or tag's length.
 `strong_match(etag, value)` is RFC 9110 §8.8.3.2's strong comparison.
 
 A retried multipart initiation can leave a pending upload if the first

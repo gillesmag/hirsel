@@ -327,12 +327,6 @@ pub fn strong_tag(tag: object.ETag) -> bool {
     true
 }
 
-pub fn tag_bytes(tag: object.ETag) -> Bytes {
-    let mut out: Bytes = list.with_capacity(tag.len)
-    let _ = bytebuf.append_inline(mut out, tag.octets, 0, tag.len)
-    take out
-}
-
 pub fn read_meta(head: http_client.ResponseHead, size: u64) -> Result[object.Meta, object.Error] {
     let mut out = new_meta()
     out.size = size

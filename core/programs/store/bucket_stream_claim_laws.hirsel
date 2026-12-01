@@ -268,11 +268,15 @@ fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result
     let _ = stored ?=> |problem| Remote(problem)
     let old = std.object.set_prefix(mut client, string.from("p1/o"))
     let mut found: List[std.object.Entry] = list.with_capacity(2)
-    let listed = std.object.list(mut client, "", "", mut found, due)
+    let listed = std.object.list(mut client, mut found, "", "", due)
     let _ = take client
     let _ = bucket_law_report(take s)
     let _ = listed ?=> |problem| Remote(problem)
-    if old != "p1/" || list.len(found) != 1 || std.object.key_text(found[0].key) != "ne" {
+    let mut name = string.new()
+    if list.len(found) == 1 {
+        std.object.push_key(mut name, found[0].key)
+    }
+    if old != "p1/" || list.len(found) != 1 || name != "ne" {
         fail("a listing after set_prefix is not stripped of the new prefix")
     }
     Ok(())

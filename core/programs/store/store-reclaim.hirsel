@@ -79,7 +79,8 @@ fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession,
         mut members, deadline))?
     failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
     for member in members {
-        let name = std.object.key_text(member.key)
+        let mut name = string.new()
+        std.object.push_key(mut name, member.key)
         let Some(parsed_name) = object_writer.history_parse_name(name) else {
             return Error(failure_from_rep(format.disk_fault(name, 0, Malformed)))
         }
@@ -104,7 +105,8 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
             mut members, deadline))?
         failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
         for member in members {
-            let name = std.object.key_text(member.key)
+            let mut name = string.new()
+            std.object.push_key(mut name, member.key)
             if lead == "e-" {
                 let Some(parsed_name) = object_writer.history_parse_name(name) else {
                     continue
@@ -123,7 +125,8 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
         if !page.truncated {
             return Ok(())
         }
-        let following = std.object.key_text(page.after)
+        let mut following = string.new()
+        std.object.push_key(mut following, page.after)
         if order.compare(following, after) != Greater {
             return Error(failure_from_rep(format.disk_fault("authority", 0, Malformed)))
         }

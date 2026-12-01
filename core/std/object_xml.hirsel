@@ -21,14 +21,20 @@ pub fn xml_content(data: String, opening: String, closing: String) -> Option[Vie
     Some(string.slice(data, begin_at, end))
 }
 
-pub fn xml_decoded(data: String) -> Result[String, Error] {
-    let mut out = string.with_capacity(string.byte_len(data))
-    decode_xml(mut out, data)?
-    Ok(take out)
+/// Appends `data` with its XML entities decoded. A malformed entity is
+/// `Fatal(Malformed)` and leaves `out` at its entry length.
+/// Alloc: growth of `out` by at most `string.byte_len(data)`, reserved before the first write.
+pub fn decode_xml(mut out: String, data: String) -> Result[(), Error] {
+    let entry = string.byte_len(out)
+    string.reserve(mut out, string.byte_len(data))
+    let decoded = decode_entities(mut out, data)
+    if let Error(_) = decoded {
+        string.truncate(mut out, entry)
+    }
+    decoded
 }
 
-pub fn decode_xml(mut out: String, data: String) -> Result[(), Error] {
-    string.clear(mut out)
+fn decode_entities(mut out: String, data: String) -> Result[(), Error] {
     let mut at = 0u64
     loop {
         let Some(amp) = string.find(data, at, "&") else {
@@ -91,4 +97,24 @@ pub fn fragment(b: Bytes, begin_at: u64, needle: Bytes) -> Option[u64] {
         }
     }
     None
+}
+
+/// The decoded text of a GetBucketLocation body's LocationConstraint.
+pkg fn location_setting(text: String) -> Result[String, object.Error] {
+    let Some(at) = string.find(text, 0, "<LocationConstraint") else {
+        return Error(Fatal(Malformed))
+    }
+    let suffix = at + string.byte_len("<LocationConstraint")
+    let Some(close) = string.find(text, suffix, ">") else {
+        return Error(Fatal(Malformed))
+    }
+    if suffix != close && !string.starts_with(string.slice(text, suffix, close), " ") {
+        return Error(Fatal(Malformed))
+    }
+    let Some(end) = string.find(text, close + 1, "</LocationConstraint>") else {
+        return Error(Fatal(Malformed))
+    }
+    let mut value = string.new()
+    decode_xml(mut value, string.slice(text, close + 1, end))?
+    Ok(take value)
 }

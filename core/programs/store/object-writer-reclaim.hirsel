@@ -216,7 +216,7 @@ fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: Reclaim
     let mut after: Option[std.object.UploadCursor] = None
     loop {
         let mut uploads: List[std.object.PendingUpload] = list.new()
-        let page = match std.object.pending_uploads_page(mut lane.client, "p-", after, mut uploads,
+        let page = match std.object.pending_uploads_page(mut lane.client, mut uploads, "p-", after,
             deadline) {
             Ok(take marker) => take marker,
             Error(take problem) => return Error(Remote(take problem)),
@@ -258,10 +258,11 @@ fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut 
     } else {
         history_entry_cursor(lane.sweep)
     }
-    let page = std.object.list(mut lane.client, "e-", after, mut members, deadline) ?=> Remote
+    let page = std.object.list(mut lane.client, mut members, "e-", after, deadline) ?=> Remote
     history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
     for member in members {
-        let name = std.object.key_text(member.key)
+        let mut name = string.new()
+        std.object.push_key(mut name, member.key)
         let Some(parsed_name) = history_parse_name(name) else {
             return Error(format.disk_fault(name, 0, Malformed))
         }
@@ -287,10 +288,11 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
     let mut after = take start
     loop {
         list.clear(mut members)
-        let page = std.object.list(mut lane.client, lead, after, mut members, deadline) ?=> Remote
+        let page = std.object.list(mut lane.client, mut members, lead, after, deadline) ?=> Remote
         history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
         for member in members {
-            let name = std.object.key_text(member.key)
+            let mut name = string.new()
+            std.object.push_key(mut name, member.key)
             if lead == "e-" {
                 let Some(parsed_name) = history_parse_name(name) else {
                     continue
@@ -309,7 +311,8 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
         if !page.truncated {
             return Ok(())
         }
-        let following = std.object.key_text(page.after)
+        let mut following = string.new()
+        std.object.push_key(mut following, page.after)
         if order.compare(following, after) != Greater {
             return Error(format.disk_fault("authority", 0, Malformed))
         }
@@ -437,13 +440,13 @@ pub fn probe_paused_writer(mut lane: ObjectJournalSession, deadline: u64) -> Res
 pub fn list_reclaim_objects(mut lane: ObjectJournalSession, prefix: String, after: String,
     mut members: List[std.object.Entry], deadline: u64) -> Result[std.object.Page,
     types.Failure] waits {
-    Ok(std.object.list(mut lane.client, prefix, after, mut members, deadline) ?=> Remote)
+    Ok(std.object.list(mut lane.client, mut members, prefix, after, deadline) ?=> Remote)
 }
 
 pub fn list_reclaim_uploads(mut lane: ObjectJournalSession, after: Option[std.object.UploadCursor],
     mut uploads: List[std.object.PendingUpload], deadline: u64) -> Result[Option[
     std.object.UploadCursor], std.object.Error] waits {
-    std.object.pending_uploads_page(mut lane.client, "p-", after, mut uploads, deadline)
+    std.object.pending_uploads_page(mut lane.client, mut uploads, "p-", after, deadline)
 }
 
 pub fn erase_reclaim_object(mut lane: ObjectJournalSession, key: String, deadline: u64) -> Result[

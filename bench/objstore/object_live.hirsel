@@ -66,10 +66,16 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
         }
     }
     let mut entries: List[std.object.Entry] = list.with_capacity(10)
-    if let Ok(page) = std.object.list(mut c, "", "", mut entries, until) {
-        return !page.truncated && list.len(entries) == 3 && std.object.key_text(entries[0].key) ==
-            "conditional" && std.object.key_text(entries[1].key) == "parts" && std.object.key_text(
-            entries[2].key) == "simple"
+    if let Ok(page) = std.object.list(mut c, mut entries, "", "", until) {
+        if page.truncated || list.len(entries) != 3 {
+            return false
+        }
+        let mut names = string.new()
+        for entry in entries {
+            std.object.push_key(mut names, entry.key)
+            string.push_char(mut names, ' ')
+        }
+        return names == "conditional parts simple "
     }
     false
 }

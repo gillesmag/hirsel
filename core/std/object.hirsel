@@ -80,10 +80,12 @@ pub type Page: send {
     after: Key
 }
 
-pub fn key_text(key: Key) -> String {
-    let mut out: Bytes = list.with_capacity(key.len)
-    let _ = bytebuf.append_inline(mut out, key.octets, 0, key.len)
-    result.unwrap(string.from_utf8(take out))
+/// Appends the key's text. Alloc: growth of `out` by the key's length.
+pub fn push_key(mut out: String, key: Key) {
+    let Some(text) = string.view_utf8(bytebuf.view_inline(key.octets, 0, key.len)) else {
+        fail("object key is not UTF-8")
+    }
+    string.push(mut out, text)
 }
 
 pub type Operation = object_request.Operation
@@ -524,6 +526,7 @@ fn parse_listing_fields(body: String, prefix: String, mut decoded: String) -> Re
     let Some(raw_key) = object_xml.xml_content(body, "<Key>", "</Key>") else {
         return Error(Fatal(Malformed))
     }
+    string.clear(mut decoded)
     object_xml.decode_xml(mut decoded, raw_key)?
     if !string.starts_with(decoded, prefix) || string.byte_len(decoded) > 1024 {
         return Error(Fatal(Malformed))
@@ -540,6 +543,7 @@ fn parse_listing_fields(body: String, prefix: String, mut decoded: String) -> Re
     let Some(raw_etag) = object_xml.xml_content(body, "<ETag>", "</ETag>") else {
         return Error(Fatal(Malformed))
     }
+    string.clear(mut decoded)
     object_xml.decode_xml(mut decoded, raw_etag)?
     let size = object_ranges.decimal(string.as_bytes(raw_size), 0, string.byte_len(raw_size))?
     Ok(Entry(key: name, size, etag: object_request.etag(string.as_bytes(decoded))?))
@@ -729,26 +733,29 @@ fn parse_pending(body: Bytes, prefix: String) -> Exchange {
             object_xml.xml_field(entry, "UploadId")) else {
             return Invalid(Fatal(Malformed))
         }
-        let key = match object_xml.xml_decoded(raw_key) {
-            Ok(take value) => take value,
-            Error(take e) => return Invalid(take e),
+        let mut key = string.new()
+        if let Error(take e) = object_xml.decode_xml(mut key, raw_key) {
+            return Invalid(take e)
         }
         if !string.starts_with(key, prefix) {
             return Invalid(Fatal(Malformed))
         }
         list.push(mut keys, string.from(string.slice(key, string.byte_len(prefix), string.byte_len(
             key))))
-        match object_xml.xml_decoded(raw_id) {
-            Ok(take value) => list.push(mut ids, take value),
-            Error(take e) => return Invalid(take e),
+        let mut id = string.new()
+        if let Error(take e) = object_xml.decode_xml(mut id, raw_id) {
+            return Invalid(take e)
         }
+        list.push(mut ids, take id)
         at = last
     }
     let cursor: Option[UploadCursor] = match (object_xml.xml_field(text, "NextKeyMarker"),
         object_xml.xml_field(text, "NextUploadIdMarker")) {
         (Some(raw_key), Some(raw_id)) if more => {
-            let (Ok(take key), Ok(take id)) = (object_xml.xml_decoded(raw_key),
-                object_xml.xml_decoded(raw_id)) else {
+            let mut key = string.new()
+            let mut id = string.new()
+            let (Ok(_), Ok(_)) = (object_xml.decode_xml(mut key, raw_key), object_xml.decode_xml(
+                mut id, raw_id)) else {
                 return Invalid(Fatal(Malformed))
             }
             if !string.starts_with(key, prefix) || id == "" {
@@ -911,23 +918,6 @@ fn open_part(head: http_client.ResponseHead, want: Want, status: u16) -> Exchang
     Received(Headed(Part(status, first, end, size: range.size, etag: tag)))
 }
 
-fn location_setting(text: String) -> Result[String, Error] {
-    let Some(at) = string.find(text, 0, "<LocationConstraint") else {
-        return Error(Fatal(Malformed))
-    }
-    let suffix = at + string.byte_len("<LocationConstraint")
-    let Some(close) = string.find(text, suffix, ">") else {
-        return Error(Fatal(Malformed))
-    }
-    if suffix != close && !string.starts_with(string.slice(text, suffix, close), " ") {
-        return Error(Fatal(Malformed))
-    }
-    let Some(end) = string.find(text, close + 1, "</LocationConstraint>") else {
-        return Error(Fatal(Malformed))
-    }
-    object_xml.xml_decoded(string.slice(text, close + 1, end))
-}
-
 fn receive_control(mut c: http_client.Connection, octets: u64, put: Option[Inline[u8, 16]],
     op: Operation, status: u16, prefix: String, mut entries: List[Entry], mut buffer: Bytes,
     mut probe: Bytes, mut scratch: ListScratch) -> Exchange waits {
@@ -949,7 +939,7 @@ fn receive_control(mut c: http_client.Connection, octets: u64, put: Option[Inlin
         let Ok(take text) = xml_text(buffer) else {
             return Invalid(Fatal(Malformed))
         }
-        return match location_setting(text) {
+        return match object_xml.location_setting(text) {
             Ok(take value) => Received(BucketSetting(take value)),
             Error(take problem) => Invalid(take problem),
         }
@@ -964,8 +954,9 @@ fn receive_control(mut c: http_client.Connection, octets: u64, put: Option[Inlin
         let Some(id) = object_xml.xml_field(text, "UploadId") else {
             return Invalid(Fatal(Malformed))
         }
-        return match object_xml.xml_decoded(id) {
-            Ok(take value) => Received(Initiated(take value)),
+        let mut value = string.new()
+        return match object_xml.decode_xml(mut value, id) {
+            Ok(_) => Received(Initiated(take value)),
             Error(take e) => Invalid(take e),
         }
     }
@@ -993,7 +984,8 @@ fn receive_control(mut c: http_client.Connection, octets: u64, put: Option[Inlin
         let Some(tag) = object_xml.xml_field(text, "ETag") else {
             return bad_success(op)
         }
-        let Ok(decoded) = object_xml.xml_decoded(tag) else {
+        let mut decoded = string.new()
+        let Ok(_) = object_xml.decode_xml(mut decoded, tag) else {
             return bad_success(op)
         }
         info.etag = match object_request.etag(string.as_bytes(decoded)) {
@@ -1711,7 +1703,9 @@ fn proven_answer(head: http_client.ResponseHead, wire: http_client.Request, key:
             let Public(value) = h.value else {
                 return false
             }
-            if let Ok(true) = secret.verify_hmac_sha256(key, sim.s3.proof_message(value), tag) {
+            let mut message: Bytes = list.new()
+            sim.s3.proof_message(mut message, value)
+            if let Ok(true) = secret.verify_hmac_sha256(key, message, tag) {
                 return true
             }
             return false
@@ -2494,13 +2488,11 @@ pub fn fetch(mut c: Client, key: String, take into: Bytes, deadline_ns: u64) -> 
 }
 
 /// A conditional GET. None means the service returned 304 without a body.
-/// The entity tag's field value as the store sent it, quotes included.
-pub fn tag_value(tag: ETag) -> Bytes {
-    let mut out: Bytes = list.with_capacity(tag.len)
-    for i in 0u64 .. tag.len {
-        list.push(mut out, tag.octets[i])
-    }
-    take out
+/// Appends the entity tag's field value as the store sent it, quotes included.
+/// Alloc: growth of `out` by the tag's length.
+pub fn push_tag(mut out: Bytes, tag: ETag) {
+    list.reserve(mut out, tag.len)
+    let _ = bytebuf.append_inline(mut out, tag.octets, 0, tag.len)
 }
 
 /// RFC 9110 §8.8.3.2 strong comparison: both tags are strong and their
@@ -2901,9 +2893,9 @@ pub fn erase(mut c: Client, key: String, deadline_ns: u64) -> Result[(), Error] 
 
 pub const LIST_PAGE_MAX: u64 = 1000
 
-pub fn list(mut c: Client, prefix: String, after: String, mut into: List[Entry],
-    deadline_ns: u64) -> Result[Page, Error] waits {
-    let room = order.min(LIST_PAGE_MAX, list.capacity(into) - list.len(into))
+pub fn list(mut c: Client, mut out: List[Entry], prefix: String, after: String, deadline_ns: u64) ->
+    Result[Page, Error] waits {
+    let room = order.min(LIST_PAGE_MAX, list.capacity(out) - list.len(out))
     if room == 0 {
         return Error(TooLarge)
     }
@@ -2921,9 +2913,9 @@ pub fn list(mut c: Client, prefix: String, after: String, mut into: List[Entry],
         object_request.percent_encode(mut query, string.as_bytes(after), false)
     }
     request.query = take query
-    request.entries = replace(mut into, list.new())
+    request.entries = replace(mut out, list.new())
     let Reply(result: take result, entries: take entries, ..) = run(mut c, take request)
-    into = take entries
+    out = take entries
     match take result {
         Ok(Listed(take page)) => Ok(take page),
         Error(take e) => Error(take e),
@@ -2994,7 +2986,7 @@ fn pending_handle(mut c: Client, key: String, take id: String) -> Upload {
 
 /// Appends handles for up to 16 multipart uploads still pending under the
 /// prefix, for `abort`. The result is true when more remain.
-pub fn pending_uploads(mut c: Client, prefix: String, mut into: List[Upload], deadline_ns: u64) ->
+pub fn pending_uploads(mut c: Client, mut out: List[Upload], prefix: String, deadline_ns: u64) ->
     Result[bool, Error] waits {
     let listed = upload_listing(mut c, prefix, None, deadline_ns)?
     let Pending(take keys, take ids, more, _) = take listed else {
@@ -3002,7 +2994,7 @@ pub fn pending_uploads(mut c: Client, prefix: String, mut into: List[Upload], de
     }
     let mut i = 0u64
     for take id in take ids {
-        list.push(mut into, pending_handle(mut c, keys[i], take id))
+        list.push(mut out, pending_handle(mut c, keys[i], take id))
         i += 1
     }
     Ok(more)
@@ -3011,8 +3003,8 @@ pub fn pending_uploads(mut c: Client, prefix: String, mut into: List[Upload], de
 /// Lists a page of pending uploads together with their relative object keys.
 /// Pass the returned cursor to continue, even if every upload on this page
 /// must be kept. None marks the final page.
-pub fn pending_uploads_page(mut c: Client, prefix: String, after: Option[UploadCursor],
-    mut into: List[PendingUpload], deadline_ns: u64) -> Result[Option[UploadCursor], Error] waits {
+pub fn pending_uploads_page(mut c: Client, mut out: List[PendingUpload], prefix: String,
+    after: Option[UploadCursor], deadline_ns: u64) -> Result[Option[UploadCursor], Error] waits {
     let listed = upload_listing(mut c, prefix, after, deadline_ns)?
     let Pending(take keys, take ids, more, take cursor) = take listed else {
         return Error(Fatal(Malformed))
@@ -3030,7 +3022,7 @@ pub fn pending_uploads_page(mut c: Client, prefix: String, after: Option[UploadC
     let mut i = 0u64
     for take id in take ids {
         let handle = pending_handle(mut c, keys[i], take id)
-        list.push(mut into, PendingUpload(key: string.from(keys[i]), handle: take handle))
+        list.push(mut out, PendingUpload(key: string.from(keys[i]), handle: take handle))
         i += 1
     }
     Ok(take cursor)
@@ -3192,7 +3184,7 @@ fn complete_upload(mut c: Client, u: Upload, take path: String, resolve: bool, d
         string.push(mut xml, "<Part><PartNumber>")
         string.push_u64(mut xml, i + 1)
         string.push(mut xml, "</PartNumber><ETag>")
-        xml_encode(mut xml, object_request.tag_bytes(p.tag))
+        xml_encode(mut xml, bytebuf.view_inline(p.tag.octets, 0, p.tag.len))
         string.push(mut xml, "</ETag></Part>")
         size += p.size
     }
