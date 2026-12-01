@@ -709,7 +709,7 @@ public struct ClientState: Sendable {
         lastCloseCode = fromPeer && ![0, 1005, 1006, 1015].contains(code) ? code : nil
         attempt = nil
         inFlight.removeAll()
-        if [1002, 1003, 1007, 1009].contains(code) {
+        if [1002, 1003, 1007, 1009, 4404].contains(code) {
             end(.malformed, &effects)
             return
         }

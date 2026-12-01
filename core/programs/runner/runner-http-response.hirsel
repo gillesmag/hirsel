@@ -35,6 +35,8 @@ fn http_bind_refusal(why: BindRefusal, policy: operator.HttpPolicy) -> Result[st
             string.push(mut body, "}")
             http_reply(400u16, take body, false, None, false)
         },
+        ReservedIssuer => http_reply(500u16, "{\"refused\":\"reserved_issuer\",\"issuer\":1}",
+            false, None, false),
     }
 }
 

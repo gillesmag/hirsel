@@ -1058,6 +1058,7 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]],
                 Rejected => 1008u16,
                 Unavailable => 1013u16,
                 Underfunded(_) => 1013u16,
+                ReservedIssuer => 4404u16,
             }
             wire_owner_refuse(mut st, code)
             return Some(take held)

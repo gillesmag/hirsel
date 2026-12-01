@@ -91,7 +91,10 @@ fn invoke_binding[B](bind_app: Binder[B], probes: Option[Sender[std.stream_watch
         }
     }
     match take result {
-        Ok(Ok(take given)) if given.binding.caller.issuer != 1u8 => {
+        // Issuer 1 is the anonymous sessions' (RUNNER-SPEC §3 "Caller"): a binding that
+        // returns it is refused by name, never as a credential failure.
+        Ok(Ok(given)) if given.binding.caller.issuer == 1u8 => Error(ReservedIssuer),
+        Ok(Ok(take given)) => {
             check_subject_length(list.len(given.binding.caller.subject))?
             Ok(take given)
         },
@@ -879,7 +882,7 @@ type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller,
     BindRefusal] waits], StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits])
 
 pub type BindRefusal: codec + send = Rejected | Unavailable | SubjectTooLong(u64, u64)
-    | Underfunded(client.WorkerShortage)
+    | Underfunded(client.WorkerShortage) | ReservedIssuer
 
 pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
     if actual > SUBJECT_MAX {

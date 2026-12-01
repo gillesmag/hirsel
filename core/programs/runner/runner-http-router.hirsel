@@ -448,9 +448,8 @@ fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
 fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, render_bytes: u64,
     take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.stream.Spec,
     std.http.HandlerError] {
-    let seed = HttpStreamSeed(route, path: clone(std.http.path(req)),
-        binding: std.http.route_tag(req), caller: clone(
-        context.caller), key: take key, arg: take arg, budget: context.budget,
+    let seed = HttpStreamSeed(route, path: clone(std.http.path(req)), binding: std.http.route_tag(
+        req), caller: clone(context.caller), key: take key, arg: take arg, budget: context.budget,
         expires_at_ms: context.expires_at_ms, at_least)
     http_stream_offer(req, take seed, render_bytes, std.stream_watch.copy_guard(context.guard))
 }
@@ -607,7 +606,8 @@ fn run_http_claim[G: send](take job: ClaimJob[G]) -> Result[Claimed, BindRefusal
         invoke(seed, request)
     }
     match take attempted {
-        Ok(Ok(take claimed)) if claimed.caller.issuer != 1u8 => {
+        Ok(Ok(claimed)) if claimed.caller.issuer == 1u8 => Error(ReservedIssuer),
+        Ok(Ok(take claimed)) => {
             check_subject_length(list.len(claimed.caller.subject))?
             Ok(take claimed)
         },
@@ -757,8 +757,8 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
         reply_max: operation.reply_max)
     let delivered = relay_call_with_work(state.relay, take sent, state.clock, state.tasks,
         std.http.handler_deadline(req), work)
-    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered,
-        http_reads_store(state.reads), retry_s)?))
+    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, http_reads_store(
+        state.reads), retry_s)?))
 }
 
 fn http_retire_subject(subject: Option[Bytes]) -> Option[Bytes] {

@@ -778,6 +778,11 @@ Close 4403 rejects readiness and outstanding call promises with `ConnectDenied`.
 The client retains durable pending calls, keeps the bound credential, and waits
 for an explicit reconnect.
 
+Close 4404 says the place's binding returned the reserved anonymous issuer
+(RUNNER-SPEC §3 "Caller"). It is not a credential failure, so the client asks
+its source for nothing: TypeScript ends as `Incompatible` with code 4404, and
+Swift ends as for a malformed close.
+
 A client sends Call items within the calls and bytes granted for its connection
 epoch. It sends a Window with its demand when the head does not fit. A
 WindowRefused for the current head ends that call with its size and the maximum.

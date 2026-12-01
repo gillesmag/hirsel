@@ -195,7 +195,9 @@ function socketLoss(phase, code) {
         return { tag: 'BindingRevoked', closeCode: code };
     if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
         return { tag: 'CredentialLost', closeCode: code };
-    if (code === 1007 || code === 1008 || code === 1009)
+    // 4404: the place's binding returned the reserved anonymous issuer. Retrying the credential
+    // cannot help, so it ends as Incompatible with its code, not CredentialLost.
+    if (code === 1007 || code === 1008 || code === 1009 || code === 4404)
         return { tag: 'Incompatible', code, closeCode: code };
     const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
     return { tag: 'Transient', closeCode };

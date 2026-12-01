@@ -108,6 +108,10 @@ fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRef
     if credential == b"unavailable" {
         return Error(Unavailable)
     }
+    if credential == b"anonymous" {
+        return Ok(BoundCaller(caller: store.Caller(issuer: 1u8, subject: b"anonymous"),
+            expires_at_ms: None))
+    }
     if credential == b"expired" {
         let mut expired = ingress_fixture.caller((), b"h5-law-token-123")?
         expired.expires_at_ms = Some(1000u64)
@@ -764,6 +768,9 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
             (b"underfunded", 1013u16, 503u16, Some(5u64)),
             (b"rejected", 1008u16, 401u16, (None : Option[u64])),
             (b"expired", 1008u16, 401u16, (None : Option[u64])),
+            // A binding that returns the anonymous issuer is refused by name, not as a bad
+            // credential (RUNNER-SPEC §3 "Caller"). Mutant: the plain Rejected, 1008 and 401.
+            (b"anonymous", 4404u16, 500u16, (None : Option[u64])),
         ]
         for (credential, close_code, status, retry_after) in refusals {
             http_law_binding_refusal(d, address, keys, credential, close_code, status, retry_after)
