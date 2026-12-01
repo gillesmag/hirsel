@@ -1,6 +1,9 @@
 // Directory source-side durable archive holds, unified cleanup & bind/detach cuts (§15.7).
-type ArchiveOpenMode = ServingDefault | ServingPreview(pager.PreviewRead) | ServingBound(u64,
-    Option[u64]) | ServingDetach
+type ArchiveOpenMode =
+    ServingDefault
+    | ServingPreview(pager.PreviewRead)
+    | ServingBound(u64, Option[u64])
+    | ServingDetach
 
 fn disk_live_pack_seqs(packs: manifest.PackDiskState) -> Result[List[u64], Error] {
     let carried = manifest.pack_carried(packs)

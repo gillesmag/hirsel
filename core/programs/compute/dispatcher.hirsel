@@ -20,14 +20,23 @@ pub fn classify(p: ReleasePolicy) -> protocol.RetryClass {
     }
 }
 
-pub type Outcome[H: key + shareable, R: key + shareable]: codec + send = Created(protocol.Checkout[
-    H, R]) | Duplicate(protocol.Checkout[H, R]) | RefusedCapacity | RefusedLimit | Undecided
+pub type Outcome[H: key + shareable, R: key + shareable]: codec + send =
+    Created(protocol.Checkout[H, R])
+    | Duplicate(protocol.Checkout[H, R])
+    | RefusedCapacity
+    | RefusedLimit
+    | Undecided
 
-pub type Reply[H: key + shareable, R: key + shareable]: codec + send = Answer(protocol.Consumption[
-    H, R]) | Unanswered | Gone(bool)
+pub type Reply[H: key + shareable, R: key + shareable]: codec + send =
+    Answer(protocol.Consumption[H, R])
+    | Unanswered
+    | Gone(bool)
 
-type Phase[H: key + shareable, R: key + shareable]: codec = New | Placing | Waiting(protocol.Credit[
-    H, R], bool) | Finished
+type Phase[H: key + shareable, R: key + shareable]: codec =
+    New
+    | Placing
+    | Waiting(protocol.Credit[H, R], bool)
+    | Finished
 
 pub type State[H: key + shareable, R: key + shareable, C: key + shareable]: codec {
     attempt: protocol.Attempt,
@@ -44,15 +53,25 @@ pub type State[H: key + shareable, R: key + shareable, C: key + shareable]: code
 
 pub type Miss: codec + key + send = NoCredit | NoRight
 
-pub type Event[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send = Begin
-    | Placed(u64, protocol.Credit[H, R]) | PlacementMiss(u64, Miss, Option[C]) | PlacementTimeout(
-    u64, Option[C]) | WorkerReply(u64, Reply[H, R]) | WorkerRestarted(H, R) | ExchangeTimeout(u64)
-    | ExchangeSendRefused(u64) | Deadline | Crash | BoundExhausted
+pub type Event[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send =
+    Begin
+    | Placed(u64, protocol.Credit[H, R])
+    | PlacementMiss(u64, Miss, Option[C])
+    | PlacementTimeout(u64, Option[C])
+    | WorkerReply(u64, Reply[H, R])
+    | WorkerRestarted(H, R)
+    | ExchangeTimeout(u64)
+    | ExchangeSendRefused(u64)
+    | Deadline
+    | Crash
+    | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send = Find(C,
-    u64, u64, u64, bool) | Send(u64, protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass)
-    | Recover(u64, protocol.Credit[H, R], protocol.Attempt) | Finish(Outcome[H, R]) | Died(Outcome[
-    H, R])
+pub type Action[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send =
+    Find(C, u64, u64, u64, bool)
+    | Send(u64, protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass)
+    | Recover(u64, protocol.Credit[H, R], protocol.Attempt)
+    | Finish(Outcome[H, R])
+    | Died(Outcome[H, R])
 
 pub type Key[H: key + shareable]: codec + send = Invocation | Target(H)
 

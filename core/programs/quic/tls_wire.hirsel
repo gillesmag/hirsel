@@ -1,7 +1,19 @@
-pub type Error: key = DecodeError | UnexpectedMessage | IllegalParameter | MissingExtension
-    | UnsupportedExtension | ProtocolVersion | HandshakeFailure | NoApplicationProtocol
-    | PinMismatch | BadCertificate | CertificateRequired | DecryptError | TransportParameterError
-    | ProtocolViolation | LocalFailure
+pub type Error: key =
+    DecodeError
+    | UnexpectedMessage
+    | IllegalParameter
+    | MissingExtension
+    | UnsupportedExtension
+    | ProtocolVersion
+    | HandshakeFailure
+    | NoApplicationProtocol
+    | PinMismatch
+    | BadCertificate
+    | CertificateRequired
+    | DecryptError
+    | TransportParameterError
+    | ProtocolViolation
+    | LocalFailure
 
 /// QUIC's CRYPTO_ERROR for TLS refusals, or a transport error for transport parameters.
 pub fn error_code(error: Error) -> u64 {

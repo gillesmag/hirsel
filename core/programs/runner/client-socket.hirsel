@@ -80,8 +80,12 @@ pub type Destination {
 
 pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
-pub type OpenError = Transport(std.wsock.Error) | Unbound(Option[u16]) | Fenced | SubjectTooLong(
-    u64, u64) | Underfunded(client.WorkerShortage)
+pub type OpenError =
+    Transport(std.wsock.Error)
+    | Unbound(Option[u16])
+    | Fenced
+    | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.

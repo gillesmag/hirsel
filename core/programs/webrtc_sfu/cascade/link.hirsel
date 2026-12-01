@@ -33,9 +33,20 @@ pub type LinkLimits: key + cross {
 
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
-pub type LinkError: cross + send = UnknownLink | NotReady | MtuTooSmall | RoomsLimit | LayersLimit
-    | RoomExists | UnknownRoom | LayerRollover | Setting(String) | Grant(Capacity) | Quic(
-    quic.QuicError) | Wire(WireError) | Dir(DirError)
+pub type LinkError: cross + send =
+    UnknownLink
+    | NotReady
+    | MtuTooSmall
+    | RoomsLimit
+    | LayersLimit
+    | RoomExists
+    | UnknownRoom
+    | LayerRollover
+    | Setting(String)
+    | Grant(Capacity)
+    | Quic(quic.QuicError)
+    | Wire(WireError)
+    | Dir(DirError)
 
 pub type LayerInfo {
     room_num: u32,
@@ -58,13 +69,15 @@ pub type LinkCounts: key {
     drain_dropped: u64
 }
 
-pub type LinkEvent = LinkUp(peer: NodeId, handle: quic.ConnectionHandle) | LinkDown(peer: Option[
-    NodeId], handle: quic.ConnectionHandle, reason: quic.CloseReason) | LinkMtuReady(
-    handle: quic.ConnectionHandle) | ControlIn(handle: quic.ConnectionHandle, msg: LinkMsg)
-    | RoomIn(handle: quic.ConnectionHandle, room_num: u32, msg: RoomMsg) | RoomDetached(
-    handle: quic.ConnectionHandle, room_num: u32, malformed: bool) | MediaIn(
-    handle: quic.ConnectionHandle, room_num: u32, layer_num: u32, layer: LayerInfo,
-    rtp: quic.PayloadSlice)
+pub type LinkEvent =
+    LinkUp(peer: NodeId, handle: quic.ConnectionHandle)
+    | LinkDown(peer: Option[NodeId], handle: quic.ConnectionHandle, reason: quic.CloseReason)
+    | LinkMtuReady(handle: quic.ConnectionHandle)
+    | ControlIn(handle: quic.ConnectionHandle, msg: LinkMsg)
+    | RoomIn(handle: quic.ConnectionHandle, room_num: u32, msg: RoomMsg)
+    | RoomDetached(handle: quic.ConnectionHandle, room_num: u32, malformed: bool)
+    | MediaIn(handle: quic.ConnectionHandle, room_num: u32, layer_num: u32, layer: LayerInfo,
+        rtp: quic.PayloadSlice)
 
 type LinkSendBatch {
     wire: Bytes,

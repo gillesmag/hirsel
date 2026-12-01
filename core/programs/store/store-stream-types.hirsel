@@ -7,8 +7,16 @@ pub type HostStreamId: shareable + cross {
 }
 
 // A plan limit outside its §12.11.1 range.
-pub type StreamField: shareable + cross = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs
-    | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
+pub type StreamField: shareable + cross =
+    MaxBatchBytes
+    | MaxSlots
+    | MaxPins
+    | HoldMs
+    | IdlePollMs
+    | IndexEvery
+    | SlotBytes
+    | MaxWaitMs
+    | PinTtlS
 
 // A streamed open's configuration refusal: a sim@1 grant with a weak level, or a
 // Place prefix that overlaps the stream root, or a plan limit out of range.

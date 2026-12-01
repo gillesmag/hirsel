@@ -57,8 +57,12 @@ pub type GroupRow: codec + send {
 // naming OLD's activation (launch.md "When the host starts").
 pub type Probe: codec + send = ProbeNew | ProbeOld
 
-pub type DeployOutcome: codec + send = Preparing | Pending | Installed | Failed(String) | Undecided(
-    Probe)
+pub type DeployOutcome: codec + send =
+    Preparing
+    | Pending
+    | Installed
+    | Failed(String)
+    | Undecided(Probe)
 
 // A deploy attempt's record (launch.md "Hot deploy"). `Preparing` is durable before any
 // helper child or export command: it names NEW's assembly and image digest and OLD's gen,
@@ -234,8 +238,14 @@ type Cut {
 // prepare child on export `head`, OLD's import of it, the end of a drift retry's discarded
 // candidate after OLD kept the import (its head and prepared digest); or, after a failure,
 // OLD's abort and the helper's end, before `Failed(why)` is committed.
-type Stage = Describing | Previewing(u64) | Exporting | PrepareRunning(u64) | Importing(u64)
-    | Imported(u64, Bytes) | Aborting(String, operator.Class)
+type Stage =
+    Describing
+    | Previewing(u64)
+    | Exporting
+    | PrepareRunning(u64)
+    | Importing(u64)
+    | Imported(u64, Bytes)
+    | Aborting(String, operator.Class)
 
 type Prep {
     attempt: launcher.Attempt,
@@ -280,8 +290,13 @@ type Prep {
 // Uploading counts the keys the verifier has asked for and whether its last Need came:
 // the relay of each chunk reads this stage, so it holds no list that grows with the closure.
 // Receiving is a source's blobs on their way to the host, before the launcher has the input.
-pub type AdmitStage: codec + send = Uploading(u64, bool) | Confirming(String) | Assembling
-    | Unadmitted(launcher.Failure) | Rejected(String) | Receiving
+pub type AdmitStage: codec + send =
+    Uploading(u64, bool)
+    | Confirming(String)
+    | Assembling
+    | Unadmitted(launcher.Failure)
+    | Rejected(String)
+    | Receiving
 
 type Admitting {
     // The operator request this admission runs for.

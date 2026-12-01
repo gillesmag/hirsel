@@ -24,10 +24,22 @@ pub type Config {
     relay_sockets: webrtc_sfu.signal.RelaySocketPlan
 }
 
-pub type ConfigError = UnknownFlag(String) | MissingValue(String) | InvalidAddress(String)
-    | InvalidInteger(String, ParseError) | RequiredPositive(String) | UnitCount | OwnerLimit
-    | OriginRequired | InvalidOrigin | MediaPorts | MediaAddress | RepairWindow | DtlsTransport
-    | RelaySockets | MediaBudget(unit: u16, need: u64, available: u64)
+pub type ConfigError =
+    UnknownFlag(String)
+    | MissingValue(String)
+    | InvalidAddress(String)
+    | InvalidInteger(String, ParseError)
+    | RequiredPositive(String)
+    | UnitCount
+    | OwnerLimit
+    | OriginRequired
+    | InvalidOrigin
+    | MediaPorts
+    | MediaAddress
+    | RepairWindow
+    | DtlsTransport
+    | RelaySockets
+    | MediaBudget(unit: u16, need: u64, available: u64)
 
 type Settings {
     listen: Addr,

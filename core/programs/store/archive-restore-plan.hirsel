@@ -5,7 +5,11 @@ pub type RestoreToken: key + send {
     boundary: manifest.RestoreBoundary
 }
 
-pub type RestoreTarget: send = Latest | Version(u32, u64) | At(u32, u64) | Boundary(RestoreToken)
+pub type RestoreTarget: send =
+    Latest
+    | Version(u32, u64)
+    | At(u32, u64)
+    | Boundary(RestoreToken)
     | BranchBoundary(u32, RestoreToken)
 
 pub type RestorePoint: send {
@@ -19,8 +23,13 @@ pub type RestorePoint: send {
     binding: Inline[u8, 32]
 }
 
-pub type RestoreResolution: send = RestorePresent(RestorePoint) | Past(RestorePoint) | Future(
-    RestorePoint) | NoData | InGap(RestoreToken, Option[RestoreToken]) | BelowFloor(RestoreToken)
+pub type RestoreResolution: send =
+    RestorePresent(RestorePoint)
+    | Past(RestorePoint)
+    | Future(RestorePoint)
+    | NoData
+    | InGap(RestoreToken, Option[RestoreToken])
+    | BelowFloor(RestoreToken)
     | VersionAbsent
 
 type RestoreScan {

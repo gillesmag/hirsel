@@ -487,8 +487,10 @@ type LiveClaimInput {
     next_slot: format.StreamRef
 }
 
-type StreamClaimPreflight[T] = ClaimTryAgain | ClaimFinished((history.HistoryRegister,
-    pager.JournalReplay, T, Bytes)) | ClaimReady(LiveClaimInput)
+type StreamClaimPreflight[T] =
+    ClaimTryAgain
+    | ClaimFinished((history.HistoryRegister, pager.JournalReplay, T, Bytes))
+    | ClaimReady(LiveClaimInput)
 
 // Authorize and recover the settled and live prefixes before issuing any Hold.
 fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: host_stream.SlotLink,

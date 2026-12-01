@@ -1,5 +1,13 @@
-pub type IngressRow: key = BOnly | ValidMedia | BadAuthAndReplay | TypedParseRefusal | NoCell
-    | CountedNoCell | Checked | NoSteps | CancelDecode
+pub type IngressRow: key =
+    BOnly
+    | ValidMedia
+    | BadAuthAndReplay
+    | TypedParseRefusal
+    | NoCell
+    | CountedNoCell
+    | Checked
+    | NoSteps
+    | CancelDecode
 
 fn fixture_increment(n: u64) -> u64 {
     n + 1

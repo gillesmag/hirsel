@@ -23,9 +23,20 @@ pub type Child: codec + send {
 
 pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
 
-pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
-    | Templates(u32) | SourceBytes(u64) | ImageBytes(u64) | Memory(u64) | BuildMemory(u64)
-    | TenantBytes(u64) | Cpu | Wall | Rate
+pub type Limit: codec + send =
+    Class(u32)
+    | Tenant(u64)
+    | KeyBytes(u32)
+    | SeedBytes(u32)
+    | Templates(u32)
+    | SourceBytes(u64)
+    | ImageBytes(u64)
+    | Memory(u64)
+    | BuildMemory(u64)
+    | TenantBytes(u64)
+    | Cpu
+    | Wall
+    | Rate
 
 pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable | Unpublished
 
@@ -58,14 +69,27 @@ pub type Published: codec + send {
 
 // `Uncompiled` and `Red` carry the launcher's own report of a refused check and of a red
 // gate, one row per test that was not green.
-pub type PublishRefused: codec + send = Uncompiled(String) | Red(List[String]) | Denied(String)
-    | Invalid(String) | Full(Limit) | Busy | Unavailable
+pub type PublishRefused: codec + send =
+    Uncompiled(String)
+    | Red(List[String])
+    | Denied(String)
+    | Invalid(String)
+    | Full(Limit)
+    | Busy
+    | Unavailable
 
 pub type Moved: codec + send = Moved | Current
 
 // `Unsettled` carries the codec bytes of the child's pending trigger report.
-pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(String) | Gone | Denied
-    | Full(Limit) | Busy | Unavailable
+pub type MoveRefused: codec + send =
+    Unpublished
+    | Unsettled(Bytes)
+    | Failed(String)
+    | Gone
+    | Denied
+    | Full(Limit)
+    | Busy
+    | Unavailable
 
 // The fates of a deploy (RUNNER-SPEC §14.6): what settles each held run. An `entries`
 // element wins over `all`. `entries` is sorted by `path` and has no duplicates.

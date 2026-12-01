@@ -71,8 +71,11 @@ pub type IndexReport: codec + shareable + send {
 }
 
 /// Current point-in-time archive state reported on `Attention.archive` (§15.7).
-pub type ArchiveStateKind: codec + key + shareable + send = ArchiveActive | ArchiveGap
-    | ArchiveDiverged | ArchiveUnknown
+pub type ArchiveStateKind: codec + key + shareable + send =
+    ArchiveActive
+    | ArchiveGap
+    | ArchiveDiverged
+    | ArchiveUnknown
 
 /// Physical cursor and main branch version/time of the latest committed
 /// `archive-head` recovery promise.

@@ -32,11 +32,24 @@ pub type Discards {
     early_alert: u64
 }
 
-pub type RecordError = Capacity(Capacity) | Packet(packet.PacketError) | Schedule(
-    schedule.ScheduleError) | DatagramFull | SequenceExhausted | InvalidRecord | Closed(Close)
+pub type RecordError =
+    Capacity(Capacity)
+    | Packet(packet.PacketError)
+    | Schedule(schedule.ScheduleError)
+    | DatagramFull
+    | SequenceExhausted
+    | InvalidRecord
+    | Closed(Close)
 
-pub type RecordEvent = End | Discarded | Held | Ignored | ChangeCipherSpec | AlertClosed(Close)
-    | HandshakeRecord(RecordHeader, Bytes) | ApplicationData(Bytes)
+pub type RecordEvent =
+    End
+    | Discarded
+    | Held
+    | Ignored
+    | ChangeCipherSpec
+    | AlertClosed(Close)
+    | HandshakeRecord(RecordHeader, Bytes)
+    | ApplicationData(Bytes)
 
 type RecordQueue {
     entries: List[Bytes],

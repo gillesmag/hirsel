@@ -1,7 +1,15 @@
 pub type Discard: key = Malformed | Replayed | TooOld | Tampered
 
-pub type SrtpError = Discarded(Discard) | Reused | Exhausted | Streams | Retired | Short | Direction
-    | Schedule(schedule.ScheduleError) | Capacity(Capacity)
+pub type SrtpError =
+    Discarded(Discard)
+    | Reused
+    | Exhausted
+    | Streams
+    | Retired
+    | Short
+    | Direction
+    | Schedule(schedule.ScheduleError)
+    | Capacity(Capacity)
 
 pub type Limits {
     send_streams: u32,

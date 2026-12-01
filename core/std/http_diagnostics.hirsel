@@ -1,9 +1,18 @@
-pub type HandlerBudget: send = TargetBytes(Capacity) | HandlerTime(u64) | OutputBytes(u64)
-    | StreamBytes(u64, u64) | UpgradeBytes(u64, u64) | StateBytes(u64, u64) | ProducerBytes(u64,
-    u64)
+pub type HandlerBudget: send =
+    TargetBytes(Capacity)
+    | HandlerTime(u64)
+    | OutputBytes(u64)
+    | StreamBytes(u64, u64)
+    | UpgradeBytes(u64, u64)
+    | StateBytes(u64, u64)
+    | ProducerBytes(u64, u64)
 
-pub type FailureNote: send = Trapped(Causes) | Returned(http.HandlerError) | StepAdmission(u64)
-    | WorkerAdmission(Capacity) | Refused(HandlerBudget)
+pub type FailureNote: send =
+    Trapped(Causes)
+    | Returned(http.HandlerError)
+    | StepAdmission(u64)
+    | WorkerAdmission(Capacity)
+    | Refused(HandlerBudget)
 
 pub type Note: send = Selected(u64, FailureNote) | Promoted(u64, Causes) | Admission(HandlerBudget)
 

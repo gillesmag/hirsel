@@ -4,8 +4,11 @@ pub type Route: send {
     front: Option[operator.Front]
 }
 
-pub type FrontError: send = NoNames | InvalidName(String) | NameTaken(String) | InvalidListener(
-    String)
+pub type FrontError: send =
+    NoNames
+    | InvalidName(String)
+    | NameTaken(String)
+    | InvalidListener(String)
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {

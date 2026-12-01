@@ -19,9 +19,14 @@ type ProposedMain {
     step_drift: bool
 }
 
-type HolderDelta = NoHolderChange | AddHead(pages.Head, String, u64) | RemoveHead(u64) | AddPin(
-    pages.Pin) | RemovePins(List[u64]) | ReplacePin(u64, pages.Pin) | ReplaceMain(ProposedMain,
-    Option[u64])
+type HolderDelta =
+    NoHolderChange
+    | AddHead(pages.Head, String, u64)
+    | RemoveHead(u64)
+    | AddPin(pages.Pin)
+    | RemovePins(List[u64])
+    | ReplacePin(u64, pages.Pin)
+    | ReplaceMain(ProposedMain, Option[u64])
 
 fn cut_residency(delta: HolderDelta) -> ResidencyMove {
     match delta {

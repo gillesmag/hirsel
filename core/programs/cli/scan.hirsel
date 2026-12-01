@@ -2,10 +2,18 @@
 // flags of the current command and the global flags above it.
 /// Why a command line was refused. Flags are named in their long form with their value name,
 /// as `--out <FILE>`; positionals as `<NAME>` or `[NAME]`.
-pub type Problem = Unknown(String, Option[String]) | Unexpected(String) | NoValue(String)
-    | NotAttached(String, String) | SwitchValue(String, String) | Repeated(String) | Invalid(String,
-    String, String) | NotChoice(String, String, List[String], Option[String]) | Missing(String)
-    | UnknownCommand(String, List[String]) | More(u64)
+pub type Problem =
+    Unknown(String, Option[String])
+    | Unexpected(String)
+    | NoValue(String)
+    | NotAttached(String, String)
+    | SwitchValue(String, String)
+    | Repeated(String)
+    | Invalid(String, String, String)
+    | NotChoice(String, String, List[String], Option[String])
+    | Missing(String)
+    | UnknownCommand(String, List[String])
+    | More(u64)
 
 /// A refused command line: the command reached and what was wrong, at most max_errors
 /// problems and then More(n) for the n left out.

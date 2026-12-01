@@ -1,5 +1,9 @@
 // AV1 RTP payload format Appendix A.8. The input is the RTP extension value.
-pub type Error = Truncated | InvalidStructure | MissingStructure | UnknownTemplate
+pub type Error =
+    Truncated
+    | InvalidStructure
+    | MissingStructure
+    | UnknownTemplate
     | ExtensionTooLong
 
 pub type Resolution {

@@ -1,8 +1,10 @@
 pub type RestoreBoundary = format.RestoreBoundary
 
 // Timeline is the Store desk's hold-less read mount (§15.7 "Timeline reads").
-pub type RestoreIntent: key + send = Successor | Preview(Inline[u8, 16], u64) | Timeline(Inline[u8,
-    16])
+pub type RestoreIntent: key + send =
+    Successor
+    | Preview(Inline[u8, 16], u64)
+    | Timeline(Inline[u8, 16])
 
 /// The archive incarnation a by-reference child reads, and its hold stamp: zero for a Timeline.
 pub fn origin_archive(origin: RestoreOrigin) -> Option[(Inline[u8, 16], u64)] {

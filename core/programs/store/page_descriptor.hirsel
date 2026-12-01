@@ -1,4 +1,8 @@
-pub type CollectionKind: key = TableCollection | IndexCollection | CellCollection | LogCollection
+pub type CollectionKind: key =
+    TableCollection
+    | IndexCollection
+    | CellCollection
+    | LogCollection
     | BlobsCollection
 
 pub type Residency: key = ResidentMemory | ResidentTiered

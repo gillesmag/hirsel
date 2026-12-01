@@ -12,11 +12,24 @@ pub type Bad: codec + send {
 
 pub type Kind: codec + key + send = Compute | Transact | Query | Granted | Room | Event
 
-pub type Refusal: codec + send = NoEntry | Malformed(Bad) | Overloaded | Deadline | Budget(Room)
-    | NotAllowed | RequestMismatch | HistoryUnavailable | StreamFuture(u64)
+pub type Refusal: codec + send =
+    NoEntry
+    | Malformed(Bad)
+    | Overloaded
+    | Deadline
+    | Budget(Room)
+    | NotAllowed
+    | RequestMismatch
+    | HistoryUnavailable
+    | StreamFuture(u64)
 
-pub type Fault: codec + send = Raised(u32) | OutOfBytes(Room) | OutOfTime(u64) | Gone | Conflict(
-    String) | ReplyMax(ReplyOver)
+pub type Fault: codec + send =
+    Raised(u32)
+    | OutOfBytes(Room)
+    | OutOfTime(u64)
+    | Gone
+    | Conflict(String)
+    | ReplyMax(ReplyOver)
 
 // A reply over its entry's reply_max, not a body out of memory (OutOfBytes);
 // size counts the Done position, outcome prefix and result, as reply_max does.
@@ -25,7 +38,11 @@ pub type ReplyOver: codec + send {
     size: u64
 }
 
-pub type Outcome: codec + send = Returned(Bytes) | Failed(Fault) | Refused(Refusal) | Abandoned
+pub type Outcome: codec + send =
+    Returned(Bytes)
+    | Failed(Fault)
+    | Refused(Refusal)
+    | Abandoned
     | InDoubt
 
 pub type Described: codec + shareable + send {
@@ -79,17 +96,38 @@ pub type FoundActivation: shareable + cross = Empty | Active(u64, Bytes, Bytes)
 
 // `Reopen` opens the store at its current activation, or runs genesis on an empty
 // store; it is what a launch without `--hirsel-activation` selects (RUNNER-SPEC §6).
-pub type Selection: send = Current(u64) | Reopen | Install(places.Fates) | InstallAt(u64,
-    places.Fates) | InstallFrom(places.Fates)
+pub type Selection: send =
+    Current(u64)
+    | Reopen
+    | Install(places.Fates)
+    | InstallAt(u64, places.Fates)
+    | InstallFrom(places.Fates)
 
-pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
-    | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
-    | PublisherStopped | MailboxModeMismatch | InstallVersion(u64) | PredecessorChanged(Bytes)
-    | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
-    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | ReplyBoundOwed(
-    store.OwedReply) | BindNoGrant | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause,
-    store.Error) | CallNotGranted(Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
-    | Refused(List[store.EvolutionRefusal]) | NewStore(store.PlatformNumber)
+pub type OpenError: send =
+    Store(store.Error)
+    | Place(RegisterError)
+    | Migrate(store.Error)
+    | NotCurrent(FoundActivation)
+    | IdentityUnknown
+    | StoreMismatch((u64, u64), (u64, u64))
+    | PublisherStopped
+    | MailboxModeMismatch
+    | InstallVersion(u64)
+    | PredecessorChanged(Bytes)
+    | InstallUncertain(store.Error)
+    | KeyedOpDropped(store.DroppedClaimOp)
+    | KeyedOpQuotaChanged(Bytes, u64, u64)
+    | KeyedOpChanged(Bytes, String)
+    | KeyedNoGrant(Bytes)
+    | ReplyBoundOwed(store.OwedReply)
+    | BindNoGrant
+    | TriggerNoGrant(Bytes)
+    | SessionCleanup(SessionId, CloseCause, store.Error)
+    | CallNotGranted(Bytes)
+    | Unsettled(fate.HeldReport)
+    | Operator(OperatorRefusal)
+    | Refused(List[store.EvolutionRefusal])
+    | NewStore(store.PlatformNumber)
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
@@ -154,7 +192,10 @@ pub type TriggerConfig: send {
     author: Caller,
 }
 
-pub type Ended: codec + shareable + cross = Stopped(Option[u64]) | Unstarted | Forced(u64)
+pub type Ended: codec + shareable + cross =
+    Stopped(Option[u64])
+    | Unstarted
+    | Forced(u64)
     | Deposed(store.Claim, Option[store.Origin])
 
 // Private runtime-supplied launch metadata. The body is a declaration placeholder;
@@ -1157,10 +1198,20 @@ pub opaque type Release: send {
 // Releases, a session's join, its Subscribes and Unsubscribes, its leaving and the head's
 // last word arrive here in send order, so a Subscribe is ordered against every Release (G3)
 // without selection, which v1 lacks.
-pub opaque type PubIn: send = Released(Release) | RelayJoined(List[Option[RelayTell]])
-    | RebindReader(Box[store.Reader]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32,
-    Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64,
-    u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]]) | Regenerate
+pub opaque type PubIn: send =
+    Released(Release)
+    | RelayJoined(List[Option[RelayTell]])
+    | RebindReader(Box[store.Reader])
+    | Staged(store.Snapshot)
+    | Joined(Join)
+    | Subscribed(u64, u32, Caller, Bytes, Bytes)
+    | WireSubscribed(u64, u32, u64, SubscriptionInput)
+    | Unsubscribed(u64, u32)
+    | Left(u64)
+    | Halt
+    | Drained
+    | RoomRounds(Sender[Latest[RoundAt]])
+    | Regenerate
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -1422,24 +1473,61 @@ type DrainWindow: shareable + send {
     deadline: u64
 }
 
-type LifeEvent: send = StopRequested(bool) | Recovered | Activated(Bytes, u64, (u64, u64), Bytes)
-    | StoreAttention(store.Attention, UpkeepCounts) | Published(PublisherPost) | ServePrepared
-    | StoreAccepted | Settled | HeadEnded(Result[Option[u64], StartError]) | AdmissionClose
-    | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed
-    | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[
-    Sender[()]]) | ServeIdleChecked(Option[Sender[()]]) | StageRequested(Box[StageRequest])
+type LifeEvent: send =
+    StopRequested(bool)
+    | Recovered
+    | Activated(Bytes, u64, (u64, u64), Bytes)
+    | StoreAttention(store.Attention, UpkeepCounts)
+    | Published(PublisherPost)
+    | ServePrepared
+    | StoreAccepted
+    | Settled
+    | HeadEnded(Result[Option[u64], StartError])
+    | AdmissionClose
+    | DrainExpired
+    | ServeEnded(Result[u64, StartError])
+    | WritesPaused
+    | WritesResumed
+    | RetirePlace
+    | IdleDeadline(u64)
+    | HeadIdle(bool)
+    | ServeIdle(bool)
+    | HeadIdleChecked(Option[Sender[()]])
+    | ServeIdleChecked(Option[Sender[()]])
+    | StageRequested(Box[StageRequest])
 
-pub type HeadInput: send = RunRequests(Requests) | OwnerLeft(u64) | RetireCaller(Caller)
-    | HeadContinue | HeadClose | HeadFinish | TriggerWake(u64) | TriggerMessage(Box[TriggerInput])
-    | TriggerDone(triggers.Attempt, Option[Outcome]) | StartCutover(Box[CutoverWork])
-    | AbortCutover(Bytes, Option[Bytes], Sender[()]) | PauseDeadline(u64) | ExportCommand(Box[
-    ExportCommand]) | ReserveImport(Box[ReserveImport]) | KeepImport(Box[KeepImport])
-    | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded
-    | ReadStreamTime(Sender[StreamTime]) | ReadStreamLatest(LatestAsk) | BackupCommand(Box[
-    BackupCommand]) | ReleaseExport(Bytes, Sender[()]) | OpenSession(Box[SessionOpen])
-    | CloseSession(Box[SessionClose]) | StageGeneration | ClockWake(u64) | SnapshotCommand(Sender[
-    Result[Bytes, store.Error]]) | DeskCommand(u64, Sender[Result[DeskGrant,
-    std.desk_frame.Refusal]])
+pub type HeadInput: send =
+    RunRequests(Requests)
+    | OwnerLeft(u64)
+    | RetireCaller(Caller)
+    | HeadContinue
+    | HeadClose
+    | HeadFinish
+    | TriggerWake(u64)
+    | TriggerMessage(Box[TriggerInput])
+    | TriggerDone(triggers.Attempt, Option[Outcome])
+    | StartCutover(Box[CutoverWork])
+    | AbortCutover(Bytes, Option[Bytes], Sender[()])
+    | PauseDeadline(u64)
+    | ExportCommand(Box[ExportCommand])
+    | ReserveImport(Box[ReserveImport])
+    | KeepImport(Box[KeepImport])
+    | CheckHeadIdle
+    | SyncWake
+    | ParkWake
+    | RecoveryTick
+    | StoreUnhealthy
+    | InboxEnded
+    | ReadStreamTime(Sender[StreamTime])
+    | ReadStreamLatest(LatestAsk)
+    | BackupCommand(Box[BackupCommand])
+    | ReleaseExport(Bytes, Sender[()])
+    | OpenSession(Box[SessionOpen])
+    | CloseSession(Box[SessionClose])
+    | StageGeneration
+    | ClockWake(u64)
+    | SnapshotCommand(Sender[Result[Bytes, store.Error]])
+    | DeskCommand(u64, Sender[Result[DeskGrant, std.desk_frame.Refusal]])
 
 pub type CutoverWork: send {
     request: store.Cutover,
@@ -1465,10 +1553,17 @@ pub type KeepImport: send {
     answer: Sender[Result[Inline[u8, 32], store.DeployError]]
 }
 
-pub type HostCommand: codec + send = HostExport(Bytes, bool) | HostImport(Bytes, Bytes, Bytes,
-    Bytes) | HostCutover(Bytes, Bytes, u64, bool) | HostAbort(Bytes, Option[Bytes])
-    | HostStoreAccepted | HostBackup(Bytes) | HostStage(Bytes, Bytes, String, u64, u64, u64, Bytes,
-    u64) | HostPublished | HostSnapshot | HostDesk(u64, DeskAsker, u64, Bytes)
+pub type HostCommand: codec + send =
+    HostExport(Bytes, bool)
+    | HostImport(Bytes, Bytes, Bytes, Bytes)
+    | HostCutover(Bytes, Bytes, u64, bool)
+    | HostAbort(Bytes, Option[Bytes])
+    | HostStoreAccepted
+    | HostBackup(Bytes)
+    | HostStage(Bytes, Bytes, String, u64, u64, u64, Bytes, u64)
+    | HostPublished
+    | HostSnapshot
+    | HostDesk(u64, DeskAsker, u64, Bytes)
 
 pub type PlaceReady: codec + send {
     version: u64,
@@ -1479,12 +1574,24 @@ pub type PlaceReady: codec + send {
     read: Bytes
 }
 
-pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, Bytes)
-    | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration)
-    | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
-    | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
-    u64, u64, u64, String) | PlaceDeposed(u64, Bytes, Option[store.Origin]) | WakeReport(Option[
-    u64]) | PlaceSnapshot(Bytes) | PlaceDesk(u64, u64, Bytes, DeskNote)
+pub type HostReply: codec + send =
+    PlaceOpened(PlaceReady)
+    | PlaceCurrent(u64, Bytes)
+    | PlaceRefused(String)
+    | PlaceExported(u64, String)
+    | PlaceImported(Bytes, ImportedMigration)
+    | PlaceInstalled(u64, bool)
+    | PlaceDrift
+    | PlaceAborted
+    | PlaceUncertain
+    | PlaceWriteAck(u64)
+    | PlaceStoreMismatch(u64, u64, u64, u64)
+    | PlaceInstallRefused(InstallRefusal)
+    | PlaceBackedUp(u64, u64, u64, String)
+    | PlaceDeposed(u64, Bytes, Option[store.Origin])
+    | WakeReport(Option[u64])
+    | PlaceSnapshot(Bytes)
+    | PlaceDesk(u64, u64, Bytes, DeskNote)
 
 type HostControl {
     answer: Sender[HostReply],
@@ -1673,8 +1780,9 @@ fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request
     store.perform_cutover(mut db, request, version, description, codec, target_release, before_cut)
 }
 
-pub type CutoverOutcome = Installed(u64, Result[(), store.Error]) | Refused(store.DeployError,
-    store.Db)
+pub type CutoverOutcome =
+    Installed(u64, Result[(), store.Error])
+    | Refused(store.DeployError, store.Db)
 
 // The request reaches this point only after the head settles its admitted
 // calls. Once installed, the callback retires publication and the sessions;
@@ -1957,7 +2065,9 @@ fn copy_bytes(b: Bytes) -> Result[Bytes, store.Error] {
     Ok(take out)
 }
 
-type Effect = OrdinaryDecision(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)
+type Effect =
+    OrdinaryDecision(Result[store.Served, store.ServeError])
+    | Unregistered(store.Pending)
     | EventDecision(store.Snapshot, EventServe)
 
 fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
@@ -1990,7 +2100,9 @@ fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 
 type GroupReply = StreamReply(Bytes) | LocalReply(CallAnswer)
 
-type Held = Sealed(store.Ticket, PublisherBase, List[GroupReply]) | EventSealed(Box[PendingEvent])
+type Held =
+    Sealed(store.Ticket, PublisherBase, List[GroupReply])
+    | EventSealed(Box[PendingEvent])
     | Loose(Release)
 
 // ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it

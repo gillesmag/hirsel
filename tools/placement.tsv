@@ -2630,10 +2630,10 @@ StoreId	store.hirsel	store	store	-
 StorageKind	store.hirsel	store	store	-
 Caller	store.hirsel	store	store	-
 Limit	store.hirsel	store	store	-
-Why	store.hirsel	store	store	-
-Fault	store.hirsel	store	store	-
+Why	store-errors.hirsel	store	store	-
+Fault	store-errors.hirsel	store	store	-
 StoreCapacity	store.hirsel	store	store	-
-Error	store.hirsel	store	store	-
+Error	store-errors.hirsel	store	store	-
 Roots	store.hirsel	pages	pages	L2
 empty_roots	store.hirsel	pages	pages	L2
 share_roots	store.hirsel	pages	pages	L2

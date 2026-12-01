@@ -11,11 +11,13 @@ fn publication_mode[G: send, H: shareable + inert + send](reg: Registry[G, H]) -
 
 type PublisherMessage[E: send]: send = Command(PubIn) | EventReleased(E)
 
-pub opaque type PublisherPost: send = PlainPost(Sender[PublisherMessage[Never]]) | EventPost(Sender[
-    PublisherMessage[Box[EventBoundary]]])
+pub opaque type PublisherPost: send =
+    PlainPost(Sender[PublisherMessage[Never]])
+    | EventPost(Sender[PublisherMessage[Box[EventBoundary]]])
 
-type PublisherInbox: send = PlainInbox(Receiver[PublisherMessage[Never]]) | EventInbox(Receiver[
-    PublisherMessage[Box[EventBoundary]]])
+type PublisherInbox: send =
+    PlainInbox(Receiver[PublisherMessage[Never]])
+    | EventInbox(Receiver[PublisherMessage[Box[EventBoundary]]])
 
 fn publisher_channel(n: u64, mode: PublicationMode) -> (PublisherPost, PublisherInbox) {
     match mode {

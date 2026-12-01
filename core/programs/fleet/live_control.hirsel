@@ -545,16 +545,29 @@ pub type DrainReceipt: codec + key + send {
 }
 
 /// One operator request to the controller (FLT-4 "Operator requests").
-pub type OperatorAsk: codec + send = FleetStatus | DrainNode(u64) | DrainRecord(DrainReceipt)
-    | Deploy(u64, Option[u64], String) | DeployRecord(u64) | InviteNode(u64,
-    fleet_kernel.roster.Pin, fleet_kernel.roster.Listen)
+pub type OperatorAsk: codec + send =
+    FleetStatus
+    | DrainNode(u64)
+    | DrainRecord(DrainReceipt)
+    | Deploy(u64, Option[u64], String)
+    | DeployRecord(u64)
+    | InviteNode(u64, fleet_kernel.roster.Pin, fleet_kernel.roster.Listen)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
-pub type OperatorAnswer: codec + send = FleetRecord(List[DrainStatus]) | DrainAccepted(DrainReceipt,
-    DrainStatus) | DrainRecorded(DrainStatus) | StaleController(u64, u64) | UnknownNode(u64)
-    | NotDrainable(u64) | NotController | Deployed(u64, u64) | DeployRefused(MoveError)
-    | DeployRecorded(Order, Option[Outcome]) | NoDeploy(u64) | Invited(platform.operator.Seed)
+pub type OperatorAnswer: codec + send =
+    FleetRecord(List[DrainStatus])
+    | DrainAccepted(DrainReceipt, DrainStatus)
+    | DrainRecorded(DrainStatus)
+    | StaleController(u64, u64)
+    | UnknownNode(u64)
+    | NotDrainable(u64)
+    | NotController
+    | Deployed(u64, u64)
+    | DeployRefused(MoveError)
+    | DeployRecorded(Order, Option[Outcome])
+    | NoDeploy(u64)
+    | Invited(platform.operator.Seed)
     | NotInvitable(u64)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it

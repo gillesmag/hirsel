@@ -38,8 +38,16 @@ pub type RelayLink {
     revokes: Sender[RelayRevoke]
 }
 
-pub type ServeError: cross + send = Router(router.RouterError) | Bind(NetError) | Identity | Spawn
-    | Units | FundingBound(String) | Timers(TimingError) | Queues | Bridge(bridge.StartError)
+pub type ServeError: cross + send =
+    Router(router.RouterError)
+    | Bind(NetError)
+    | Identity
+    | Spawn
+    | Units
+    | FundingBound(String)
+    | Timers(TimingError)
+    | Queues
+    | Bridge(bridge.StartError)
     | CascadeUnavailable
 
 // What the entry moves into unit `index`'s task.

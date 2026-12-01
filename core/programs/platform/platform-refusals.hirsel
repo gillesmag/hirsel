@@ -5,9 +5,19 @@ pub type Limit: send = Count(u64) | Live(String, u64) | Groups(String, u64)
 // `Stale(recorded)`: an assignment generation below the one the catalog holds (§14.12.2).
 // `Place(recorded)`: an order naming another Place than the one the catalog holds for the
 // group, or a Place another group of this host holds (fleet.md FLT-10).
-pub type Refused: send = Full(Limit) | Busy(u64) | Unknown | Exists | Retiring | Missing(String)
-    | Denied(String) | Store(store.Error) | FrontConfig(FrontError) | WrongIncarnation(u64) | Stale(
-    u64) | Place(u64)
+pub type Refused: send =
+    Full(Limit)
+    | Busy(u64)
+    | Unknown
+    | Exists
+    | Retiring
+    | Missing(String)
+    | Denied(String)
+    | Store(store.Error)
+    | FrontConfig(FrontError)
+    | WrongIncarnation(u64)
+    | Stale(u64)
+    | Place(u64)
 
 fn class_of(e: Refused) -> operator.Class {
     match e {

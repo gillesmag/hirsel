@@ -6,12 +6,10 @@ fn hirsel_cases(text: &str) -> Vec<String> {
     let (_, declaration) = text
         .split_once("pub type AddressClass =")
         .expect("core AddressClass type");
-    let mut lines = declaration.lines().map(str::trim);
-    let first = lines.next().expect("core AddressClass cases");
-    let continuations = lines.map_while(|line| line.strip_prefix('|'));
-    std::iter::once(first)
-        .chain(continuations)
-        .flat_map(|line| line.split('|'))
+    // The item runs to the blank line that ends it, on one line or one variant per line.
+    let declaration = declaration.split("\n\n").next().unwrap();
+    declaration
+        .split('|')
         .map(|case| case.trim().to_owned())
         .collect()
 }

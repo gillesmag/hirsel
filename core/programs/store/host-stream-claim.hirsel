@@ -6,7 +6,12 @@
 // ending the incarnation, a 404 whose head moved (restart attempt), a 404
 // retired empty for X (skip to `low_seq`), or a batch read with whether X
 // had frames in it.
-pub type TailBatch = TailAbsent | TailBeyond | TailTerm | TailHeadMoved | TailSkipTo(u64)
+pub type TailBatch =
+    TailAbsent
+    | TailBeyond
+    | TailTerm
+    | TailHeadMoved
+    | TailSkipTo(u64)
     | TailRead(bool)
 
 pub type TailStop = StopAbsent | StopBeyond | StopTerm | StopHeadMoved

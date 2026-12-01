@@ -13,8 +13,10 @@ pub type TieredReadInventory: shareable + send {
     next_stamp: u64
 }
 
-pub type ReplayValue: shareable + send = ReplayPut(Arc[Bytes]) | ReplayDirect(Arc[
-    format.DirectBlob]) | ReplayAbsent
+pub type ReplayValue: shareable + send =
+    ReplayPut(Arc[Bytes])
+    | ReplayDirect(Arc[format.DirectBlob])
+    | ReplayAbsent
 
 pub type ReplayRow: shareable + send {
     base: u32,

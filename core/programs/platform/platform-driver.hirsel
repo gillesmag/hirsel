@@ -7,9 +7,19 @@
 // operator connection accepted on operator.sock, one operator frame on connection `conn`,
 // that connection's end as read or written (its writer ended, flushed or failed), or one
 // answer frame's completion on connection `conn` with its byte length.
-pub type Input: send = Got(launcher.Event) | DueAt(u64) | RetryAt(u64) | CollectTick | Lost
-    | Joined(Socket) | Asked(u64, Bytes) | HungUp(u64) | Flushed(u64) | Wrote(u64, u64)
-    | LinkJoined(Socket) | LinkAsked(u64, Bytes)
+pub type Input: send =
+    Got(launcher.Event)
+    | DueAt(u64)
+    | RetryAt(u64)
+    | CollectTick
+    | Lost
+    | Joined(Socket)
+    | Asked(u64, Bytes)
+    | HungUp(u64)
+    | Flushed(u64)
+    | Wrote(u64, u64)
+    | LinkJoined(Socket)
+    | LinkAsked(u64, Bytes)
 
 type Armed {
     at: u64,

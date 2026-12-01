@@ -1,7 +1,10 @@
 pub const JOURNAL_WORKER_SLACK: u64 = 32768
 
-pub type DirJournalMsg: send = Group(Bytes, u64, u64, u32) | Oversized(Bytes, Bytes, u64) | Rotate(
-    HostFile, HostFile) | Barrier
+pub type DirJournalMsg: send =
+    Group(Bytes, u64, u64, u32)
+    | Oversized(Bytes, Bytes, u64)
+    | Rotate(HostFile, HostFile)
+    | Barrier
 
 pub type DirAck: send = DirJournaled(u64, u64) | DirBroken(IoError)
 

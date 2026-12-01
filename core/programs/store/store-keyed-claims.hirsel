@@ -16,8 +16,12 @@ pub type KeyedPolicy: codec + shareable + send {
     reply_max: u64,
 }
 
-pub type ClaimAdmission = Accepted(ClaimCompletion) | Ownerless(ClaimCompletion) | Duplicate(Bytes)
-    | Mismatch | MissingClaim
+pub type ClaimAdmission =
+    Accepted(ClaimCompletion)
+    | Ownerless(ClaimCompletion)
+    | Duplicate(Bytes)
+    | Mismatch
+    | MissingClaim
 
 pub opaque type ClaimCompletion {
     ticket: Ticket,

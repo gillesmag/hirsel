@@ -13,8 +13,12 @@ pub opaque type Reader {
 }
 
 /// A failed configuration read or a request for usage.
-pub type ConfigError = KeyError(String, ConfigProblem) | Unknown(String) | Unexpected(String)
-    | More(u64) | Help(String)
+pub type ConfigError =
+    KeyError(String, ConfigProblem)
+    | Unknown(String)
+    | Unexpected(String)
+    | More(u64)
+    | Help(String)
 
 /// Why a read failed. Invalid describes the expected format without including the value.
 pub type ConfigProblem = Missing | Denied | NonUtf8 | Invalid(String) | NoValue | Repeated

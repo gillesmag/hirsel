@@ -2,7 +2,10 @@
 // candidate. The candidate registered while the current generation served;
 // the head installs it at its own write fence and dispatches to it only after
 // the Store acknowledged the activation.
-pub type GenerationRefusal: send = GenerationBusy | GenerationExpired | GenerationUncertain
+pub type GenerationRefusal: send =
+    GenerationBusy
+    | GenerationExpired
+    | GenerationUncertain
     | GenerationRefused(OpenError)
 
 // The session pool, the allocator that owns the candidate's session Registry, and

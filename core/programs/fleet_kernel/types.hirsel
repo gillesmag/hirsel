@@ -131,8 +131,11 @@ pub type PermitRow: codec + key + send {
 pub type BarrierState: codec + key + send = BarrierClear | BarrierPending(u64, u64)
 
 /// Outbox commands released only after atomic commit of state + outbox (K11).
-pub type OutboxCmd: codec + key + send = IssueClaim(u64, u64, u64, ClaimAuth) | ProbeIncumbent(u64,
-    u64) | ReadHead(u64) | ParkDeposed(u64, HeadPair)
+pub type OutboxCmd: codec + key + send =
+    IssueClaim(u64, u64, u64, ClaimAuth)
+    | ProbeIncumbent(u64, u64)
+    | ReadHead(u64)
+    | ParkDeposed(u64, HeadPair)
 
 pub type OutboxEntry: codec + key + send {
     id: u64,
@@ -143,31 +146,65 @@ pub type OutboxEntry: codec + key + send {
 pub type TimerId: codec + key + send = BarrierWindow(u64) | ClaimSettlement(Id16)
 
 /// All sink outcomes returned to the kernel as typed events (K13).
-pub type SinkOutcome: codec + key + send = ClaimWon(HeadView) | ClaimLost | ClaimSuperseded(
-    HeadPair) | ClaimHeld | ClaimRefused | ClaimUndecided | ClaimDeposed(HeadPair)
+pub type SinkOutcome: codec + key + send =
+    ClaimWon(HeadView)
+    | ClaimLost
+    | ClaimSuperseded(HeadPair)
+    | ClaimHeld
+    | ClaimRefused
+    | ClaimUndecided
+    | ClaimDeposed(HeadPair)
 
 /// Entity/budget read-set keys selected by pure `keys(Event)` (K12).
-pub type Key: codec + key + send = PlaceKey(u64) | PermitKey(u64, Id16) | NodeKey(u64) | BudgetKey(
-    u64)
+pub type Key: codec + key + send =
+    PlaceKey(u64)
+    | PermitKey(u64, Id16)
+    | NodeKey(u64)
+    | BudgetKey(u64)
 
 /// Ghost / refinement observation channel (K6).
-pub type Obs: codec + key + send = ObsMoveAuthorized(Id16, HeadPair, u64) | ObsRecoveryAuthorized(
-    Id16, HeadPair, u64) | ObsMoveRefused(u64) | ObsSettledWon(Id16, u64, HeadPair)
-    | ObsSettledDead(Id16, HeadPair) | ObsSettledOpen(Id16, HeadPair) | ObsBarrierEntered(u64, u64)
-    | ObsBarrierCleared(u64) | ObsFreezeChanged(bool) | ObsDesiredUpdated(u64, u64) | ObsDeposed(
-    u64, HeadPair) | ObsOutcomeIgnored(Id16) | ObsCrashRecovered(u64) | ObsBoundExhausted
+pub type Obs: codec + key + send =
+    ObsMoveAuthorized(Id16, HeadPair, u64)
+    | ObsRecoveryAuthorized(Id16, HeadPair, u64)
+    | ObsMoveRefused(u64)
+    | ObsSettledWon(Id16, u64, HeadPair)
+    | ObsSettledDead(Id16, HeadPair)
+    | ObsSettledOpen(Id16, HeadPair)
+    | ObsBarrierEntered(u64, u64)
+    | ObsBarrierCleared(u64)
+    | ObsFreezeChanged(bool)
+    | ObsDesiredUpdated(u64, u64)
+    | ObsDeposed(u64, HeadPair)
+    | ObsOutcomeIgnored(Id16)
+    | ObsCrashRecovered(u64)
+    | ObsBoundExhausted
     | ObsLocalRestart(u64, HeadPair)
 
 /// Actions emitted by `step`; the shell owns all I/O and step budgets (K1, K3, K11).
-pub type Action: codec + key + send = PersistState | EmitOutbox(OutboxEntry) | ArmTimer(TimerId,
-    u64) | Observe(Obs)
+pub type Action: codec + key + send =
+    PersistState
+    | EmitOutbox(OutboxEntry)
+    | ArmTimer(TimerId, u64)
+    | Observe(Obs)
 
 /// Total input events covering requests, desired-state edits, takeover, outcomes, timers and faults (K5, K13).
-pub type Event: codec + key + send = RequestMove(u64, u64, u64, u64) | RequestRecovery(u64, u64,
-    u64, u64) | DesiredEdit(u64, u64) | ControllerTakeover(u64, u64, HeadView) | IncumbentProbeOk(
-    u64, u64, HeadView, u64) | DisruptionFreeze(bool) | HeadRead(HeadView) | ClaimOutcome(Id16,
-    SinkOutcome) | LocalRestartObserved(u64, u64, HeadView) | Tick(u64) | Timeout(TimerId)
-    | Duplicate(u64) | WrongIncarnation(u64, u64, u64) | LateUnknownId(Id16) | Crash | Restart
+pub type Event: codec + key + send =
+    RequestMove(u64, u64, u64, u64)
+    | RequestRecovery(u64, u64, u64, u64)
+    | DesiredEdit(u64, u64)
+    | ControllerTakeover(u64, u64, HeadView)
+    | IncumbentProbeOk(u64, u64, HeadView, u64)
+    | DisruptionFreeze(bool)
+    | HeadRead(HeadView)
+    | ClaimOutcome(Id16, SinkOutcome)
+    | LocalRestartObserved(u64, u64, HeadView)
+    | Tick(u64)
+    | Timeout(TimerId)
+    | Duplicate(u64)
+    | WrongIncarnation(u64, u64, u64)
+    | LateUnknownId(Id16)
+    | Crash
+    | Restart
     | BoundExhausted
 
 /// Bounded per-Place move-authorization state (K3, K4).

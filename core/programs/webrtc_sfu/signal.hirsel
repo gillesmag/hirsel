@@ -4,16 +4,36 @@
 // turns its answers and `Event.Fenced` into signals. A session is built from an offer on
 // its home unit: the adapter asks for it with a `Build` and is told the outcome by
 // `built`, which the driver calls once the home unit has opened and parked the session.
-pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes)
-    | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target)
-    | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8)
-    | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes)
-    | Subscribed(u64, u8, Bytes, u64, peer.BindingSource) | Unsubscribed(u64, peer.TrackStop)
+pub type Signal: codec + send =
+    Offer(u64, Bytes)
+    | Answer(u64, Bytes)
+    | Candidate(Bytes)
+    | EndOfCandidates
+    | Glare(u64)
+    | Subscribe(u64, router.Target)
+    | Target(u64, router.Target)
+    | Unsubscribe(u64)
+    | Published(u64, u64, u8, u8)
+    | Unpublished(u64)
+    | Layers(u64, u8)
+    | Speakers(List[u64], u8)
+    | Fenced(u64, u64)
+    | Refused(u32, Request)
+    | Servers(Bytes, Bytes)
+    | Subscribed(u64, u8, Bytes, u64, peer.BindingSource)
+    | Unsubscribed(u64, peer.TrackStop)
     | Targeted(u64)
 
 /// The request a refusal answers. Publication operations carry their publication ID.
-pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64)
-    | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
+pub type Request: key + codec + send =
+    ForJoin
+    | ForOffer(u64)
+    | ForAnswer(u64)
+    | ForSubscribe(u64)
+    | ForTarget(u64)
+    | ForUnsubscribe(u64)
+    | ForPublish(u8)
+    | OtherSignal
 
 /// Per-peer capabilities minted once when a peer joins the room and carried on its
 /// seat for the life of that admission (RTC-8).
@@ -113,10 +133,22 @@ type Pub {
 }
 
 // What to do with a control call's answer.
-type After = BridgeSeated | BridgeLeft | BridgeSubscribed | Quiet | Admitted(peer.Gen, u64, Bytes,
-    List[u8]) | Discard | Opening | Ended | Fence(u32, peer.Gen) | Announced(peer.Gen, u8)
-    | Subscribing(peer.Gen, u64, u8, sdp.Id) | Unsubscribing(peer.Gen, u64) | Changed(peer.Gen, u64)
-    | OfferedByPeer(peer.Gen, u64, Inline[u8, 32]) | Settling(peer.Gen, u64)
+type After =
+    BridgeSeated
+    | BridgeLeft
+    | BridgeSubscribed
+    | Quiet
+    | Admitted(peer.Gen, u64, Bytes, List[u8])
+    | Discard
+    | Opening
+    | Ended
+    | Fence(u32, peer.Gen)
+    | Announced(peer.Gen, u8)
+    | Subscribing(peer.Gen, u64, u8, sdp.Id)
+    | Unsubscribing(peer.Gen, u64)
+    | Changed(peer.Gen, u64)
+    | OfferedByPeer(peer.Gen, u64, Inline[u8, 32])
+    | Settling(peer.Gen, u64)
 
 type Job {
     change: router.Change,

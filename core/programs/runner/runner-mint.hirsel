@@ -391,8 +391,10 @@ fn ask_mint[I: send, G: send](to: Sender[MintRequest[I, G]], take input: I) -> R
 
 // Where a granted run takes its G: given, or asked of the call or attempt mint
 // task (RUNNER-SPEC v2.69).
-type JobGrant[G: send]: send = Direct(G) | FromCall(Sender[MintRequest[(), G]]) | FromAttempt(
-    Sender[MintRequest[TriggerContext, G]], TriggerContext)
+type JobGrant[G: send]: send =
+    Direct(G)
+    | FromCall(Sender[MintRequest[(), G]])
+    | FromAttempt(Sender[MintRequest[TriggerContext, G]], TriggerContext)
 
 type Job[G: send, A, R]: send {
     f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],

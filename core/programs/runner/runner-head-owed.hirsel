@@ -24,7 +24,9 @@ pub fn merge_requests(mut into: Requests, take more: Requests) {
 
 // Where a call came from: a wire session, with the credit its answer returns and, under a
 // disconnect hook, the session's work handle; or an HTTP relay's reserved position.
-type Origin: send = Wire(Option[CreditPart]) | Hooked(Box[(Option[CreditPart], SessionWork)])
+type Origin: send =
+    Wire(Option[CreditPart])
+    | Hooked(Box[(Option[CreditPart], SessionWork)])
     | Relayed(RelayRecipient)
 
 // The head's record of a session's port, by owner number, from the session's first batch

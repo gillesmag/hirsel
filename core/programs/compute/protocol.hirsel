@@ -32,8 +32,19 @@ pub type Checkout[H: key + shareable, R: key + shareable]: codec + key + send {
 
 pub type Authorization: codec + key + send = Unauthenticated | Authenticated(bool)
 
-pub type Refusal: codec + key + send = Capacity | Limit | UnknownCredit | SpentCredit
-    | LateUnknownId | DigestConflict | Denied | BoundExhausted
+pub type Refusal: codec + key + send =
+    Capacity
+    | Limit
+    | UnknownCredit
+    | SpentCredit
+    | LateUnknownId
+    | DigestConflict
+    | Denied
+    | BoundExhausted
 
-pub type Consumption[H: key + shareable, R: key + shareable]: codec + send = Admitted(Checkout[H,
-    R], RetryClass) | Replayed(Checkout[H, R]) | Pending | EndedBeforeReply | Refused(Refusal)
+pub type Consumption[H: key + shareable, R: key + shareable]: codec + send =
+    Admitted(Checkout[H, R], RetryClass)
+    | Replayed(Checkout[H, R])
+    | Pending
+    | EndedBeforeReply
+    | Refused(Refusal)

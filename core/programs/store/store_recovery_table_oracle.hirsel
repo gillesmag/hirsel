@@ -172,8 +172,13 @@ type TableExpect: send {
 
 type TableVerdict: send = TableImpossible(u64) | TableReachable(TableExpect)
 
-type TableSeen: send = SeenAccept(u64) | SeenRetained | SeenDiverged(u64) | SeenCorrupt(String, u64)
-    | SeenDeadline | SeenOther(String)
+type TableSeen: send =
+    SeenAccept(u64)
+    | SeenRetained
+    | SeenDiverged(u64)
+    | SeenCorrupt(String, u64)
+    | SeenDeadline
+    | SeenOther(String)
 
 type TableTrace: send {
     walks: u64,

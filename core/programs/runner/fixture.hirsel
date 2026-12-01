@@ -4,8 +4,15 @@ pub type FixtureError: send = Start(runner.StartError) | Deadline(u64) | Full(Ca
 
 // `WindowRefused(item, max)`: the encoded Call item exceeds the largest item the session admits
 // (RUNNER-SPEC §3.1); nothing was sent and the connection stays open.
-pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | Decode(std.codec.DecodeError)
-    | CallerChanged | Full(Capacity) | Underfunded(client.WorkerShortage) | WindowRefused(u32, u32)
+pub type CallError: send =
+    Deadline(u64)
+    | Closed
+    | Protocol(String)
+    | Decode(std.codec.DecodeError)
+    | CallerChanged
+    | Full(Capacity)
+    | Underfunded(client.WorkerShortage)
+    | WindowRefused(u32, u32)
     | SubscriptionEnded(runner.Outcome)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
@@ -26,7 +33,9 @@ const OWN_BYTES: u64 = 65536u64
 
 const WORKING_BYTES: u64 = 67108864u64
 
-type PlaceEvent: send = Phase(runner.Phase) | Finished(Result[runner.Ended, runner.StartError])
+type PlaceEvent: send =
+    Phase(runner.Phase)
+    | Finished(Result[runner.Ended, runner.StartError])
     | Expired
 
 type PlaceJob[G: send, H: shareable + inert + send, S: send]: send {

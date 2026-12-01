@@ -6,8 +6,17 @@ pub type Setup: key = Active | Passive | ActPass
 
 pub type Codec: key = Opus | Vp8 | Vp9 | H264 | Av1 | Rtx | Red | Ulpfec | Flexfec
 
-pub type Ext: key = Mid | RidExtension | RepairedRid | AudioLevel | AbsSendTime | TransportCc
-    | DependencyDescriptor | VideoLayersAllocation | PlayoutDelay | VideoOrientation
+pub type Ext: key =
+    Mid
+    | RidExtension
+    | RepairedRid
+    | AudioLevel
+    | AbsSendTime
+    | TransportCc
+    | DependencyDescriptor
+    | VideoLayersAllocation
+    | PlayoutDelay
+    | VideoOrientation
     | AbsCaptureTime
 
 pub type Vad: key = VadOn | VadOff
@@ -103,10 +112,25 @@ pub type Description {
     end_of_candidates: bool
 }
 
-pub type SdpError = TooLarge | Malformed(u64) | NoBundle | NotBundled(u8) | NoRtcpMux(u8) | NoMid(
-    u8) | NoFingerprint | WrongFingerprint | NoIceCredentials | ExtmapConflict(u8)
-    | PayloadConflict(u8) | TooManySections | TooManyFormats(u8) | TooManyRids(u8) | BadRid(u8)
-    | AnswerMismatch(u8) | AssociationChanged | Capacity(Capacity)
+pub type SdpError =
+    TooLarge
+    | Malformed(u64)
+    | NoBundle
+    | NotBundled(u8)
+    | NoRtcpMux(u8)
+    | NoMid(u8)
+    | NoFingerprint
+    | WrongFingerprint
+    | NoIceCredentials
+    | ExtmapConflict(u8)
+    | PayloadConflict(u8)
+    | TooManySections
+    | TooManyFormats(u8)
+    | TooManyRids(u8)
+    | BadRid(u8)
+    | AnswerMismatch(u8)
+    | AssociationChanged
+    | Capacity(Capacity)
 
 /// The longest SDP text `parse` reads and `write` emits (RTC-1 Bounds).
 pub const TEXT_LIMIT: u64 = 32000

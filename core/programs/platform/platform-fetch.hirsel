@@ -6,8 +6,9 @@
 // Why a `Need` could not be answered from the bucket. `Unfetchable` is a key with no code
 // object (a source blob, or a hash that is not 32 bytes); `Bucket` is the GET's error for
 // the key, `NotFound` included.
-pub type FetchFailed: send = Unfetchable(launcher.Wanted) | Bucket(launcher.Wanted,
-    std.object.Error)
+pub type FetchFailed: send =
+    Unfetchable(launcher.Wanted)
+    | Bucket(launcher.Wanted, std.object.Error)
 
 // The object frame tag the launcher reads for each kind (launch.md "Admission").
 fn frame_tag(w: launcher.Wanted) -> Option[(u8, String, Bytes)] {

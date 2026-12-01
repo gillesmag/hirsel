@@ -1,5 +1,10 @@
-pub type FieldError = NotRecord | NotDocument | NoMember | Schema(std.codec.EncodeError) | Payload(
-    std.codec.DecodeError) | Document(Invalid)
+pub type FieldError =
+    NotRecord
+    | NotDocument
+    | NoMember
+    | Schema(std.codec.EncodeError)
+    | Payload(std.codec.DecodeError)
+    | Document(Invalid)
 
 pub opaque type Field[T]: shareable + send {
     description: std.codec.Schema,

@@ -416,7 +416,12 @@ fn disk_test_scrub_interleaved(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     close(take db)
 }
 
-type CheckDamage: key = PinPointer | KeyedPointer | LineageEnvelope | RepeatedStamp | SuffixChecksum
+type CheckDamage: key =
+    PinPointer
+    | KeyedPointer
+    | LineageEnvelope
+    | RepeatedStamp
+    | SuffixChecksum
     | ForkKeyedMeta
 
 fn check_test_dir(d: Dir) -> Dir waits {

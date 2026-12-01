@@ -352,8 +352,9 @@ const NEVER: u64 = 18446744073709551615u64
 // Each fixture gives its connections the same credential, so two
 // connections naming one stream still address the same durable position.
 // A socket carries its Drive's birth: every stream it names is minted at that keyed time (S7).
-type Conn = Socket(wire_client.Conn, Task[Result[(), std.wsock.Error]], u64) | Held(
-    runner.FixtureOwner)
+type Conn =
+    Socket(wire_client.Conn, Task[Result[(), std.wsock.Error]], u64)
+    | Held(runner.FixtureOwner)
 
 type Drive: send {
     head: Sender[runner.HeadInput],

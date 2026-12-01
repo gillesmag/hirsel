@@ -24,8 +24,12 @@ pub fn deliver[G: send, A: codec, R: codec, E: codec](route: runner.TriggerConte
     runner.steps.deliver(route, grant, take arg, send, horizon_ms)
 }
 
-pub type Status: send = Pending | Parked(runner.triggers.Hold) | Finished(runner.triggers.Terminal)
-    | Inherited | Unknown
+pub type Status: send =
+    Pending
+    | Parked(runner.triggers.Hold)
+    | Finished(runner.triggers.Terminal)
+    | Inherited
+    | Unknown
 
 pub fn status(reader: store.Reader, snap: store.Snapshot, tables: runner.triggers.Tables,
     id: runner.triggers.Id) -> Result[Status, store.Error] waits {

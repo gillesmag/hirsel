@@ -21,8 +21,15 @@ pub type DnsProvider: send {
 /// be signed, the carrier could not say whether the provider received it, the carrier
 /// wrote no byte of it, `until` passed first, or the zone's row names an entry the Place
 /// was not granted.
-pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
-    | Unreached | Overdue | Ungranted
+pub type DnsError: codec + send =
+    Declined(u16, String)
+    | Garbled
+    | Crowded
+    | Unsigned
+    | Unanswered
+    | Unreached
+    | Overdue
+    | Ungranted
 
 /// The provider entry the `dns` table names: an entry granted to the Place under `entry`.
 pub type DnsGrant: send {

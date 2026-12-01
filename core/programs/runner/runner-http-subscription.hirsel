@@ -294,7 +294,10 @@ fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, 
     Ok(take owner)
 }
 
-type HttpFrame: send = HttpBatch(u64, List[OwedGroup]) | HttpEnded(u64, Outcome) | HttpReset(u64)
+type HttpFrame: send =
+    HttpBatch(u64, List[OwedGroup])
+    | HttpEnded(u64, Outcome)
+    | HttpReset(u64)
     | HttpOver(u64, ReadOver)
 
 fn http_admitted(mut owner: HttpOwner) -> Result[(), Refusal] {
@@ -638,7 +641,10 @@ fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> C
     ending
 }
 
-type HttpStreamEnd: send = EndNormally | EndWithFrame(HttpFrame) | EndWithRefusal(Refusal)
+type HttpStreamEnd: send =
+    EndNormally
+    | EndWithFrame(HttpFrame)
+    | EndWithRefusal(Refusal)
     | EndWithExpiry
 
 type HttpQueuedBatch: send {

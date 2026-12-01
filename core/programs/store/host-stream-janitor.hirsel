@@ -5,7 +5,8 @@
 // - watches foreign streams whose pins this host needs cleared and elects a
 //   Collecting incarnation (`kind = 1`) once a Serving token or Collecting rev
 //   stays unchanged for `4 * hold_ms` (with A4 election recheck).
-pub type JanitorAsk: send = JanitorOrphanHold(types.StoreKey, String, history.HistoryPair)
+pub type JanitorAsk: send =
+    JanitorOrphanHold(types.StoreKey, String, history.HistoryPair)
     | JanitorStragglerPin(types.StoreKey, String, history.HistoryPair)
 
 // Per-foreign-stream janitor watcher (§12.11.8 "Dead and collecting streams"):

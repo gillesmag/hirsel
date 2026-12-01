@@ -73,8 +73,11 @@ pub type PlaceAnswer: send = PlaceCreated(String) | PlaceExists(String)
 pub type PlaceLimit: send = ClassBound(u32) | TenantBound(u64) | KeyBytes(u32) | SeedBytes(u32)
 
 // `PlaceUnavailable`: the catalog gave no answer; calling again is safe.
-pub type PlaceRefused: send = PlaceFull(PlaceLimit) | PlaceConflict | PlaceGone | PlaceUnavailable(
-    Refused)
+pub type PlaceRefused: send =
+    PlaceFull(PlaceLimit)
+    | PlaceConflict
+    | PlaceGone
+    | PlaceUnavailable(Refused)
 
 pub type PlaceChild: send {
     key: Bytes,

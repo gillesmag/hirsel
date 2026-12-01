@@ -42,8 +42,12 @@ pub fn share(p: Provider) -> Provider {
 
 type Action: codec + key + send = Upsert | Delete
 
-type Phase: codec + send = Read | Write(Action, List[String], u32) | Sync(String, u64) | Finished(
-    bool) | Broken(Error)
+type Phase: codec + send =
+    Read
+    | Write(Action, List[String], u32)
+    | Sync(String, u64)
+    | Finished(bool)
+    | Broken(Error)
 
 /// One call in progress. `name` is the record's absolute name with its final dot, and
 /// `value` the TXT character-string as Route 53 writes it, in quotes.

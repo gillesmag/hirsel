@@ -1,7 +1,9 @@
 // Protocol-only echo endpoint. The runner's binary-only policy and Hello
 // admission are layered above wsock by its session owner.
-type Notice: send = Frame(std.websocket.Event, u64) | Timer(std.wsock.Due, u64) | Failed(
-    std.wsock.Error)
+type Notice: send =
+    Frame(std.websocket.Event, u64)
+    | Timer(std.wsock.Due, u64)
+    | Failed(std.wsock.Error)
 
 type Reading: send {
     reader: std.wsock.Reader,

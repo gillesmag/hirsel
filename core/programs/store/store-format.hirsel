@@ -22,8 +22,11 @@ pub type DataOp: shareable + send {
 
 // Inline pages copy the bytes into the page image. Overflow pages share the
 // body with the staged operation.
-pub type StagedValue: shareable + send = PageValue(Bytes) | BlobBody(Arc[Bytes]) | PendingChunk(Arc[
-    Bytes]) | SealedChunk(Arc[DirectWrite])
+pub type StagedValue: shareable + send =
+    PageValue(Bytes)
+    | BlobBody(Arc[Bytes])
+    | PendingChunk(Arc[Bytes])
+    | SealedChunk(Arc[DirectWrite])
 
 pub fn staged_bytes(value: StagedValue) -> View[Bytes] in value {
     match value {
@@ -458,8 +461,9 @@ pub fn round8(n: u64) -> u64 {
     ((n + 7) / 8) * 8
 }
 
-type InputSource = LocalInput(HostFile) | ObjectInput(std.object.Opener, u64, u64, std.check.Xxh3,
-    u64)
+type InputSource =
+    LocalInput(HostFile)
+    | ObjectInput(std.object.Opener, u64, u64, std.check.Xxh3, u64)
 
 pub opaque type JournalInput {
     source: InputSource,

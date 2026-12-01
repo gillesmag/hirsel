@@ -3,7 +3,15 @@ pub type Header {
     destination: Addr
 }
 
-pub type Refusal = Untrusted | Missing | Malformed | Local | Family | TooLong | Silent | Ended
+pub type Refusal =
+    Untrusted
+    | Missing
+    | Malformed
+    | Local
+    | Family
+    | TooLong
+    | Silent
+    | Ended
     | Failed(NetError)
 
 pub type Step = Need(u64) | Done(Header, u64)

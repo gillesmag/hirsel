@@ -202,8 +202,15 @@ pub type Control: send {
     len: u64
 }
 
-pub type Event: send = Need | Text(Bytes) | Message(Bytes) | Ping(Control) | Pong(Control) | Closed(
-    Control) | Reject(u16) | Ended
+pub type Event: send =
+    Need
+    | Text(Bytes)
+    | Message(Bytes)
+    | Ping(Control)
+    | Pong(Control)
+    | Closed(Control)
+    | Reject(u16)
+    | Ended
 
 pub opaque type Decoder: send {
     role: Role,
@@ -834,9 +841,21 @@ pub type Header {
     value: Bytes
 }
 
-pub type Error: send = InvalidUrl | InvalidRequest | HeadTooLarge | BadResponse | HttpStatus(u16)
-    | UnexpectedProtocol | UnexpectedExtension(Bytes) | MissingTrust | NoAddress | Network(NetError)
-    | UnexpectedEof | InvalidFrame(u16) | Protocol(u16) | Closed
+pub type Error: send =
+    InvalidUrl
+    | InvalidRequest
+    | HeadTooLarge
+    | BadResponse
+    | HttpStatus(u16)
+    | UnexpectedProtocol
+    | UnexpectedExtension(Bytes)
+    | MissingTrust
+    | NoAddress
+    | Network(NetError)
+    | UnexpectedEof
+    | InvalidFrame(u16)
+    | Protocol(u16)
+    | Closed
 
 pub opaque type Offer {
     request: Bytes,

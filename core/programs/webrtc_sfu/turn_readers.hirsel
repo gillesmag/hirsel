@@ -11,8 +11,14 @@ type DatagramBatch: send {
     packets: List[UdpPacket]
 }
 
-type RelayEvent: send = Datagrams(DatagramSource) | DatagramEnded(DatagramSource) | Accepted(Socket,
-    Addr) | AcceptEnded | StreamBytes(u64, Bytes) | StreamEnded(u64) | Revoked(signal.RelayRevoke)
+type RelayEvent: send =
+    Datagrams(DatagramSource)
+    | DatagramEnded(DatagramSource)
+    | Accepted(Socket, Addr)
+    | AcceptEnded
+    | StreamBytes(u64, Bytes)
+    | StreamEnded(u64)
+    | Revoked(signal.RelayRevoke)
 
 type DatagramCommand: send = Transmit(Addr, Bytes) | Resume(DatagramBatch) | Stop
 

@@ -66,8 +66,15 @@ pub type Roster: codec + send {
     slots: List[Option[Member]]
 }
 
-pub type RosterError: codec + send = Full | Conflict | Unknown | Removed | Stale | NotPinned
-    | WrongIdentity | Storage
+pub type RosterError: codec + send =
+    Full
+    | Conflict
+    | Unknown
+    | Removed
+    | Stale
+    | NotPinned
+    | WrongIdentity
+    | Storage
 
 pub fn empty() -> Roster {
     let mut slots: List[Option[Member]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)

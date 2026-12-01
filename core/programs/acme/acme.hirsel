@@ -7,8 +7,19 @@ pub type Challenge: codec + key + send = TlsAlpn01 | Http01 | Dns01
 /// The request an order sends next. GetNonce stands in front of any signed step while the
 /// order holds no nonce. FindAccount, ReadChallenge and ReadOrder are also the lookups that
 /// resolve a doubtful NewAccount, MarkReady and Finalize (doubt).
-pub type Step: codec + key + send = GetDirectory | GetNonce | NewAccount | FindAccount | NewOrder
-    | ReadAuthorization | MarkReady | ReadChallenge | Finalize | ReadOrder | Download | Issued
+pub type Step: codec + key + send =
+    GetDirectory
+    | GetNonce
+    | NewAccount
+    | FindAccount
+    | NewOrder
+    | ReadAuthorization
+    | MarkReady
+    | ReadChallenge
+    | Finalize
+    | ReadOrder
+    | Download
+    | Issued
     | Dead
 
 /// The directory resources this library uses (RFC 8555 section 7.1.1, RFC 9773 section 4).
@@ -32,8 +43,10 @@ pub type Account: codec + send {
 /// /.well-known/acme-challenge/<token> (RFC 8555 section 8.3). AlpnDigest is the 32-byte
 /// SHA-256 of the key authorisation for the acmeIdentifier extension (RFC 8737 section 3).
 /// DnsRecord is the TXT record's name and value (RFC 8555 section 8.4).
-pub type Proof: codec + send = HttpToken(token: String, key_authorization: String) | AlpnDigest(
-    name: String, digest: Bytes) | DnsRecord(name: String, value: String)
+pub type Proof: codec + send =
+    HttpToken(token: String, key_authorization: String)
+    | AlpnDigest(name: String, digest: Bytes)
+    | DnsRecord(name: String, value: String)
 
 /// The challenge of the authorization in hand: its URL, its proof, and whether the CA has
 /// been told it is ready.
@@ -99,16 +112,26 @@ pub type Problem: codec + send {
 
 /// Why a step did not move the order forward. Rejected leaves the order at the step that
 /// was refused. Validation, OrderInvalid and Unoffered leave it Dead.
-pub type Failure: codec + send = Rejected(Problem) | Validation(Option[Problem]) | OrderInvalid(
-    Option[Problem]) | Unoffered
+pub type Failure: codec + send =
+    Rejected(Problem)
+    | Validation(Option[Problem])
+    | OrderInvalid(Option[Problem])
+    | Unoffered
 
 /// What follows a reply: the next request with the reply's Retry-After, the issued chain
 /// as the CA sent it (PEM), or a failure.
 pub type Next = Send(Request, Option[u64]) | Issued(Bytes) | Failed(Failure)
 
 /// Which part of a reply could not be read.
-pub type Fault: key = Body | Directory | Nonce | Location | OrderObject | Authorization
-    | ChallengeObject | RenewalInfo
+pub type Fault: key =
+    Body
+    | Directory
+    | Nonce
+    | Location
+    | OrderObject
+    | Authorization
+    | ChallengeObject
+    | RenewalInfo
 
 pub type Error = Malformed(Fault) | Jws(std.jwt.Error) | BadKey | Finished
 

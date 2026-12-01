@@ -12,8 +12,14 @@
 //   hashes: the template `places.on` narrowed the grant to;
 // - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable,
 //   6 Unpublished, 7 Uncompiled, 8 Red, 9 Invalid, 10 Busy, 11 Unsettled, 12 Failed.
-pub type PlaceAsk: send = AskEnsure(Bytes, Bytes) | AskRemove(Bytes) | AskList(Option[String], u64)
-    | AskSeed | AskPublish(Bytes) | AskUpgrade(Bytes, Bytes) | AskUnknown
+pub type PlaceAsk: send =
+    AskEnsure(Bytes, Bytes)
+    | AskRemove(Bytes)
+    | AskList(Option[String], u64)
+    | AskSeed
+    | AskPublish(Bytes)
+    | AskUpgrade(Bytes, Bytes)
+    | AskUnknown
 
 pub type PlaceFrame: send {
     ask: PlaceAsk,

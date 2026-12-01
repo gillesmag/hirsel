@@ -37,7 +37,10 @@ pub type LevelOpen: send {
     lifetime: Receiver[()]
 }
 
-pub type LevelCommand: send = WakeLevels | RegisterLevels(LevelOpen) | MarkLevel(u64, Sender[()])
+pub type LevelCommand: send =
+    WakeLevels
+    | RegisterLevels(LevelOpen)
+    | MarkLevel(u64, Sender[()])
     | EndLevels
 
 pub type LevelTimer: send {

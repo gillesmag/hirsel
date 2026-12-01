@@ -42,9 +42,25 @@ pub type Seed: shareable + send {
 }
 
 // Why verifier refused its configuration (§15.2). A misconfigured place does not start.
-pub type ConfigError: send = EmptyIss | EmptyAud | IssuerNumber | Hmac | Asymmetric | MacKeys
-    | KeyUse | ShortKey | Leeway | MaxToken | MaxLife | Document(std.jwt.Error) | NoUsableKey
-    | NotHttps | Every | Stale | FetchMs | Full(Capacity)
+pub type ConfigError: send =
+    EmptyIss
+    | EmptyAud
+    | IssuerNumber
+    | Hmac
+    | Asymmetric
+    | MacKeys
+    | KeyUse
+    | ShortKey
+    | Leeway
+    | MaxToken
+    | MaxLife
+    | Document(std.jwt.Error)
+    | NoUsableKey
+    | NotHttps
+    | Every
+    | Stale
+    | FetchMs
+    | Full(Capacity)
 
 // The jwtbind part of a public-key place's bind G (§15.1): the verifier's seed handle. A bind
 // mint copies it per bind with share_public.

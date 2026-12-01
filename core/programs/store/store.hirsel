@@ -13,27 +13,6 @@ pub type Caller: codec + key + shareable + cross {
 
 pub type Limit: shareable + cross = Key | Value | Transaction | Name | Ids | Manifest | Triggers
 
-pub type Why: shareable + cross = Checksum | Truncated | Flags | Kind(u64) | Header | Gap(u64)
-    | Order | Dangling(u64) | Absent | Malformed | Regressed
-
-pub type Fault: shareable + cross {
-    file: String,
-    offset: u64,
-    why: Why
-}
-
-pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupported(u64) | Io(
-    IoError) | Poisoned(IoError) | Full(StoreCapacity) | Limit(Limit) | Schema(u64) | Stale(u32)
-    | Decode(std.codec.DecodeError) | Exists(String) | Missing(String) | Changed(String) | Conflict(
-    String) | Undeclared(String) | NoLevel(String) | Behind(Position) | Gone(u32) | Unseen(u32)
-    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | BelowFloor
-    | ExportDirectory | Fenced(u64) | Lost | Superseded(Claim, Option[Origin]) | Undecided
-    | Declared(String) | NotCurrent(u64) | Endpoint(EndpointRefusal) | HistoryMissing(String,
-    Option[u64]) | Reclaimed(u64) | Retired | Remote(std.object.Error) | Missed | Tiered(
-    TieredRefusal) | NotReady(String) | Drift(String) | LimitsDiffer(StoreLimits) | Attached(Option[
-    HostStreamId]) | Stream(StreamRefusal) | Latched(StreamLatch) | UnsupportedDescribeVersion(u32,
-    u32) | NewStore(PlatformNumber)
-
 pub opaque type Db {
     directory_default: u64,
     store: StoreId,
@@ -272,8 +251,12 @@ pub type Read: shareable + send = Point(Bytes) | Span(Bytes, Bytes)
 
 pub type StoreFailure = Raised(Causes) | Conflict(String) | Drift(String)
 
-pub type Outcome[R, A] = Committed(Done[R]) | Aborted(Undone[A]) | Failed(StoreFailure) | Refused(
-    StoreCapacity) | Stopped(OutOfTime)
+pub type Outcome[R, A] =
+    Committed(Done[R])
+    | Aborted(Undone[A])
+    | Failed(StoreFailure)
+    | Refused(StoreCapacity)
+    | Stopped(OutOfTime)
 
 pub type Undone[A] {
     value: A,
@@ -595,8 +578,12 @@ pub type Receipt {
     reply: Bytes
 }
 
-pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(String) | ReplyMax(
-    Capacity)
+pub type Stop =
+    Raised(u32)
+    | OutOfSteps(u64)
+    | OutOfBytes(Capacity)
+    | Conflict(String)
+    | ReplyMax(Capacity)
 
 pub type Plan {
     n_e: u64,
@@ -631,8 +618,12 @@ pub opaque type Pending {
     completion: Completion,
 }
 
-pub type Served = Committed(Receipt) | Kept(Receipt) | Failed(Pending, Stop) | NoRoom(Pending,
-    StoreCapacity) | Parked(Parked)
+pub type Served =
+    Committed(Receipt)
+    | Kept(Receipt)
+    | Failed(Pending, Stop)
+    | NoRoom(Pending, StoreCapacity)
+    | Parked(Parked)
 
 type ServeReply = KeptReply(Bytes) | StoreFailure(Error) | BodyStop(Stop)
 
@@ -1434,7 +1425,10 @@ type NewAccount {
     bonus: u64
 }
 
-pub type Looked[R] = Seen(Seen[R]) | Failed(Causes, List[Read]) | Refused(StoreCapacity, List[Read])
+pub type Looked[R] =
+    Seen(Seen[R])
+    | Failed(Causes, List[Read])
+    | Refused(StoreCapacity, List[Read])
     | Stopped(OutOfTime, List[Read])
 
 pub type Seen[R] {

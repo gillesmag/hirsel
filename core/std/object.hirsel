@@ -36,11 +36,21 @@ pub type Conditional: send = Applied(Meta) | Mismatch
 
 pub type Precondition: send = Match(ETag) | Absent
 
-pub type Reason: shareable + cross = Status(u16, Bytes) | Net(NetError) | Http(http_client.Error)
-    | Malformed | Deadline | Cancelled
+pub type Reason: shareable + cross =
+    Status(u16, Bytes)
+    | Net(NetError)
+    | Http(http_client.Error)
+    | Malformed
+    | Deadline
+    | Cancelled
 
-pub type Error: shareable + cross = Fatal(Reason) | Retriable(Reason) | Uncertain(Reason) | TooLarge
-    | NotFound | Precondition
+pub type Error: shareable + cross =
+    Fatal(Reason)
+    | Retriable(Reason)
+    | Uncertain(Reason)
+    | TooLarge
+    | NotFound
+    | Precondition
 
 pub type Mode: key = Overwrite | NoClobber
 
@@ -253,9 +263,16 @@ type Job: send {
     entries: List[Entry]
 }
 
-type Value: send = Headed(Part) | Handed(Part, Box[http_client.Connection]) | Object(Meta)
-    | Existing | NotModified | BucketSetting(String) | Listed(Page) | Initiated(String) | Pending(
-    List[String], List[String], bool, Option[UploadCursor])
+type Value: send =
+    Headed(Part)
+    | Handed(Part, Box[http_client.Connection])
+    | Object(Meta)
+    | Existing
+    | NotModified
+    | BucketSetting(String)
+    | Listed(Page)
+    | Initiated(String)
+    | Pending(List[String], List[String], bool, Option[UploadCursor])
 
 type Reply: send {
     lane: u64,
@@ -1015,8 +1032,12 @@ type Held: send {
     idle_at: u64
 }
 
-type PoolMessage: send = Acquire(u64, List[Ip]) | Connected(Addr) | Release(Addr, bool) | Measured(
-    u64, Addr, u64) | Resolved(List[Ip])
+type PoolMessage: send =
+    Acquire(u64, List[Ip])
+    | Connected(Addr)
+    | Release(Addr, bool)
+    | Measured(u64, Addr, u64)
+    | Resolved(List[Ip])
 
 type PoolReply: send = Address(Option[Addr]) | Rotate(bool)
 

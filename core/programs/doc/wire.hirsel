@@ -2,9 +2,24 @@ pub const MAX_DEPTH: u64 = 128
 
 pub const MAX_BYTES: u64 = 4294967295
 
-pub type Invalid: key + shareable = Truncated(u64) | Version(u64) | Reserved(u64) | Width(u64)
-    | KeyOrder(u64) | KeyUnused(u64) | KeyId(u64) | Utf8(u64) | Tag(u64) | Narrower(u64) | Offset(
-    u64) | Size(u64) | Depth(u64) | Nan(u64) | Time(u64) | Trailing(u64) | TooLarge(u64)
+pub type Invalid: key + shareable =
+    Truncated(u64)
+    | Version(u64)
+    | Reserved(u64)
+    | Width(u64)
+    | KeyOrder(u64)
+    | KeyUnused(u64)
+    | KeyId(u64)
+    | Utf8(u64)
+    | Tag(u64)
+    | Narrower(u64)
+    | Offset(u64)
+    | Size(u64)
+    | Depth(u64)
+    | Nan(u64)
+    | Time(u64)
+    | Trailing(u64)
+    | TooLarge(u64)
 
 type Dictionary {
     count: u64,

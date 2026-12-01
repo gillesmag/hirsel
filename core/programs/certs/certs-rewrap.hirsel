@@ -10,7 +10,13 @@ pub type Rewrap: codec + send {
 /// holder lacks the generation asked for, or one a row names (`KekMissing`). Continued:
 /// the run's steps were spent and another run is armed. Replaced: a later request
 /// superseded this one.
-pub type Rewrapped: codec + send = Finished | Missing | Continued | Replaced | Unsettled | Outdated
+pub type Rewrapped: codec + send =
+    Finished
+    | Missing
+    | Continued
+    | Replaced
+    | Unsettled
+    | Outdated
     | Ended
 
 /// Asks for every key to be wrapped under generation `gen`, in the caller's transaction.

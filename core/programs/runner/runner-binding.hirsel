@@ -197,7 +197,11 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, maximum: u64, until: Until
     true
 }
 
-type PlacePhase = OpeningPlace | OnlinePlace | DeferredStop(bool) | DrainingPlace(bool)
+type PlacePhase =
+    OpeningPlace
+    | OnlinePlace
+    | DeferredStop(bool)
+    | DrainingPlace(bool)
     | ExpiredPlace(bool)
 
 type PlaceFinish = WaitingToFinish | SettledPlace | RetiringPlace | FinishSent | FinishingRetired
@@ -235,8 +239,11 @@ fn place_retiring(finishing: PlaceFinish) -> bool {
     }
 }
 
-type IdleState = IdleWaiting | IdleArmed(u64, Task[()]) | CheckingServe(Option[u64]) | CheckingHead(
-    Option[u64], Sender[()])
+type IdleState =
+    IdleWaiting
+    | IdleArmed(u64, Task[()])
+    | CheckingServe(Option[u64])
+    | CheckingHead(Option[u64], Sender[()])
 
 fn idle_pending(state: IdleState) -> bool {
     match state {
@@ -287,7 +294,13 @@ type LaunchEnv {
 // Store repair runs in place. Dry run, verify and store snapshot use a
 // private copy. Release snapshot and snapshot dry run open no store; their
 // directory is empty or holds the snapshot file.
-type StoreOp = Serving | DryRun | StoreVerify | StoreRepair | StoreSnapshot | ReleaseSnapshot
+type StoreOp =
+    Serving
+    | DryRun
+    | StoreVerify
+    | StoreRepair
+    | StoreSnapshot
+    | ReleaseSnapshot
     | SnapshotDryRun
 
 fn store_op(value: u64) -> StoreOp {
@@ -620,7 +633,10 @@ fn store_launch[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv
     Ok(Unstarted)
 }
 
-pub type HttpBindError: send = BindingRefused(BindRefusal) | BindingDeadline | BindingCapacity
+pub type HttpBindError: send =
+    BindingRefused(BindRefusal)
+    | BindingDeadline
+    | BindingCapacity
     | BindMintFailed(Fault)
 
 type HttpBindingResult: send = Bound(Result[LiveBinding, BindRefusal]) | BindingExpired
@@ -931,12 +947,17 @@ pub type WatchedCaller: send {
     key: Bytes
 }
 
-type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller],
-    BindRefusal] waits], StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits])
+type Binder[G]: send =
+    DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits])
+    | Watched(StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
+        StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits])
 
-pub type BindRefusal: codec + send = Rejected | Unavailable | SubjectTooLong(u64, u64)
-    | Underfunded(client.WorkerShortage) | ReservedIssuer
+pub type BindRefusal: codec + send =
+    Rejected
+    | Unavailable
+    | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
+    | ReservedIssuer
 
 pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
     if actual > SUBJECT_MAX {

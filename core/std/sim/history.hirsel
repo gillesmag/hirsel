@@ -20,8 +20,16 @@ pub opaque type Request {
     fresh: u64
 }
 
-pub type Anomaly: key = NonMonotone | ReadYourWrites | Freshness | OutputGate | StaleFollower
-    | RetryDuplicate | RetryLost | RetryResult | ModelMismatch
+pub type Anomaly: key =
+    NonMonotone
+    | ReadYourWrites
+    | Freshness
+    | OutputGate
+    | StaleFollower
+    | RetryDuplicate
+    | RetryLost
+    | RetryResult
+    | ModelMismatch
 
 pub type Violation {
     seed: u64,

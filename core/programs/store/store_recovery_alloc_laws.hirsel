@@ -96,7 +96,11 @@ fn recovery_history(db: Db, fixture: RecoveryHistory) -> Result[(), Error] waits
     Ok(())
 }
 
-type CutOrder = MissingPackBarrier | MissingManifestSync | MissingManifestBarrier | MissingExposure
+type CutOrder =
+    MissingPackBarrier
+    | MissingManifestSync
+    | MissingManifestBarrier
+    | MissingExposure
     | Ordered(u64, u64)
 
 fn checkpoint_order(trace: List[std.sim.fs.IoEvent], packs: List[String], expose: u64, ack: u64) ->

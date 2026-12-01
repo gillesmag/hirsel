@@ -59,8 +59,36 @@ pub fn digit(c: char, base: u32) -> Option[u32] {
 }
 
 /// The Unicode General_Category short aliases for scalar values.
-pub type Category: key = Lu | Ll | Lt | Lm | Lo | Mn | Mc | Me | Nd | Nl | No | Pc | Pd | Ps | Pe
-    | Pi | Pf | Po | Sm | Sc | Sk | So | Zs | Zl | Zp | Cc | Cf | Co | Cn
+pub type Category: key =
+    Lu
+    | Ll
+    | Lt
+    | Lm
+    | Lo
+    | Mn
+    | Mc
+    | Me
+    | Nd
+    | Nl
+    | No
+    | Pc
+    | Pd
+    | Ps
+    | Pe
+    | Pi
+    | Pf
+    | Po
+    | Sm
+    | Sc
+    | Sk
+    | So
+    | Zs
+    | Zl
+    | Zp
+    | Cc
+    | Cf
+    | Co
+    | Cn
 
 // The low five bits are the category; the high three hold derived properties.
 fn prop(code: u32) -> u8 {

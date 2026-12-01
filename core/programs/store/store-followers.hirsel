@@ -1,5 +1,7 @@
-pub opaque type Authority = LogAuthority(Dir, Option[ArchiveAttachConfig]) | ObjectAuthority(
-    ObjectAuthorityConfig) | SimAuthority(ObjectAuthorityConfig)
+pub opaque type Authority =
+    LogAuthority(Dir, Option[ArchiveAttachConfig])
+    | ObjectAuthority(ObjectAuthorityConfig)
+    | SimAuthority(ObjectAuthorityConfig)
 
 pub fn log_authority(d: Dir) -> Authority {
     LogAuthority(d, None)
@@ -33,11 +35,15 @@ pub opaque type Follower {
     directory: Option[Dir]
 }
 
-type FollowerObservation: send = FollowerReached(Option[Arc[object_writer.FollowCapture]], Snapshot,
-    Option[Position]) | FollowerWaiting(Option[Position])
+type FollowerObservation: send =
+    FollowerReached(Option[Arc[object_writer.FollowCapture]], Snapshot, Option[Position])
+    | FollowerWaiting(Option[Position])
 
-type FollowerResponse: send = Captured(Option[Arc[object_writer.FollowCapture]]) | Historical(
-    Option[Snapshot]) | Observed(FollowerObservation) | PagerReady(FollowerPager)
+type FollowerResponse: send =
+    Captured(Option[Arc[object_writer.FollowCapture]])
+    | Historical(Option[Snapshot])
+    | Observed(FollowerObservation)
+    | PagerReady(FollowerPager)
 
 type FollowerCommand: send {
     request: Box[object_writer.FollowerRequest],

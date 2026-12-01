@@ -176,8 +176,13 @@ pub fn prefix_after(raw: Bytes) -> Result[Bytes, types.Failure] {
 
 pub type CatalogPrefix: key + shareable + send = NamedPrefix | IndexPrefix | SequencePrefix
 
-pub type CatalogKind: key + shareable + send = TableKind | IndexKind | CellKind | LogKind
-    | BlobsKind | SequenceKind
+pub type CatalogKind: key + shareable + send =
+    TableKind
+    | IndexKind
+    | CellKind
+    | LogKind
+    | BlobsKind
+    | SequenceKind
 
 pub fn prefix_byte(tag: CatalogPrefix) -> u8 {
     match tag {

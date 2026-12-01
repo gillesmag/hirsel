@@ -31,8 +31,15 @@ pub type Follow {
     floor: u64
 }
 
-pub type SframeError = Invalid | Setting(String) | Framing | Unreserved | Exhausted | Keys
-    | Schedule(schedule.ScheduleError) | Capacity(Capacity)
+pub type SframeError =
+    Invalid
+    | Setting(String)
+    | Framing
+    | Unreserved
+    | Exhausted
+    | Keys
+    | Schedule(schedule.ScheduleError)
+    | Capacity(Capacity)
 
 pub type Discard: key = Malformed | Replayed | TooOld | TooFar | Tampered
 

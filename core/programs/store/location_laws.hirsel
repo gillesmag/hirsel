@@ -1,7 +1,10 @@
 // L41 and L51(l). Read AP3, AP8, AP14 and AP20 directly from the files.
 // The physical index is keyed by pack and offset: dead frames in a listed
 // pack may repeat a live stamp and still count toward that pack's totals.
-type LawLocationSource: key = LawPage(u64) | LawBranch(u64, u8) | LawPin(pages.PinOwner, String, u8)
+type LawLocationSource: key =
+    LawPage(u64)
+    | LawBranch(u64, u8)
+    | LawPin(pages.PinOwner, String, u8)
     | LawList(u8)
 
 type LawLocationTree: key = LawCollections | LawData | LawPacks | LawRows | LawFrees

@@ -4,8 +4,11 @@ const U24_MAX: u64 = 0xffffff
 
 const HELLO_VERIFY_REQUEST: u8 = 3
 
-pub type HandshakeError = IllegalParameter | HandshakeFailure | Capacity(Capacity) | Record(
-    RecordError)
+pub type HandshakeError =
+    IllegalParameter
+    | HandshakeFailure
+    | Capacity(Capacity)
+    | Record(RecordError)
 
 pub type FragmentEvent = Buffered | Duplicate | Retransmission | FragmentOverflow
 

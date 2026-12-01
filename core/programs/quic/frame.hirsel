@@ -15,16 +15,30 @@ pub type AckFields: key {
     ecn: Option[EcnCounts]
 }
 
-pub type Frame: key = Padding(u64) | Ping | Ack(AckFields) | ResetStream(stream: u64, code: u64,
-    final_size: u64) | StopSending(stream: u64, code: u64) | Crypto(offset: u64, data: Span)
-    | NewToken(Span) | Stream(stream: u64, offset: u64, fin: bool, explicit_len: bool, data: Span)
-    | MaxData(u64) | MaxStreamData(stream: u64, limit: u64) | MaxStreams(bidi: bool, limit: u64)
-    | DataBlocked(u64) | StreamDataBlocked(stream: u64, limit: u64) | StreamsBlocked(bidi: bool,
-    limit: u64) | NewConnectionId(sequence: u64, retire_prior_to: u64, id: Span, reset_token: Span)
-    | RetireConnectionId(u64) | PathChallenge(Span) | PathResponse(Span) | TransportClose(code: u64,
-    frame_type: u64, reason: Span) | ApplicationClose(code: u64, reason: Span) | HandshakeDone
-    | ResetStreamAt(stream: u64, code: u64, final_size: u64, reliable_size: u64) | Datagram(
-    explicit_len: bool, data: Span)
+pub type Frame: key =
+    Padding(u64)
+    | Ping
+    | Ack(AckFields)
+    | ResetStream(stream: u64, code: u64, final_size: u64)
+    | StopSending(stream: u64, code: u64)
+    | Crypto(offset: u64, data: Span)
+    | NewToken(Span)
+    | Stream(stream: u64, offset: u64, fin: bool, explicit_len: bool, data: Span)
+    | MaxData(u64)
+    | MaxStreamData(stream: u64, limit: u64)
+    | MaxStreams(bidi: bool, limit: u64)
+    | DataBlocked(u64)
+    | StreamDataBlocked(stream: u64, limit: u64)
+    | StreamsBlocked(bidi: bool, limit: u64)
+    | NewConnectionId(sequence: u64, retire_prior_to: u64, id: Span, reset_token: Span)
+    | RetireConnectionId(u64)
+    | PathChallenge(Span)
+    | PathResponse(Span)
+    | TransportClose(code: u64, frame_type: u64, reason: Span)
+    | ApplicationClose(code: u64, reason: Span)
+    | HandshakeDone
+    | ResetStreamAt(stream: u64, code: u64, final_size: u64, reliable_size: u64)
+    | Datagram(explicit_len: bool, data: Span)
 
 pub opaque type FrameReader {
     next: u64,

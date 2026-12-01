@@ -25,13 +25,23 @@ pub type PageLimits: codec + send {
 /// - ChangesPage: the changes in [lo, hi) between the session's base and its snapshot; a
 ///   session with no base gives every row as an upsert. `lo` resumes a page at its `next`.
 /// - Stats: each collection's rows and bytes, and the store's storage lines.
-pub type Request: codec + send = Catalog | Get(source: String, keys: List[Bytes]) | Page(
-    source: String, lo: KeyBound, hi: KeyBound, limits: PageLimits, resume: Option[Bytes]) | Count(
-    source: String, lo: KeyBound, hi: KeyBound) | ChangesPage(source: String, lo: KeyBound,
-    hi: KeyBound, limits: PageLimits) | Stats
+pub type Request: codec + send =
+    Catalog
+    | Get(source: String, keys: List[Bytes])
+    | Page(source: String, lo: KeyBound, hi: KeyBound, limits: PageLimits, resume: Option[Bytes])
+    | Count(source: String, lo: KeyBound, hi: KeyBound)
+    | ChangesPage(source: String, lo: KeyBound, hi: KeyBound, limits: PageLimits)
+    | Stats
 
 /// A catalog form, as `store inspect` names it.
-pub type Form: codec + send = Table | SeqTable | ManyIndex | UniqueIndex | Aggregate | Cell | Log
+pub type Form: codec + send =
+    Table
+    | SeqTable
+    | ManyIndex
+    | UniqueIndex
+    | Aggregate
+    | Cell
+    | Log
     | Blobs
 
 /// A derived collection's state; a table is Public.
@@ -93,13 +103,25 @@ pub type CollectionStats: codec + send {
 /// `Reserved` names a reserved collection whose rows no desk reads. A served Place adds
 /// `Denied` (the asker is not its host's operator), `Busy` (it holds its most pins) and
 /// `SnapshotExpired` (the pin's lease ended, or this open never gave it).
-pub type Refusal: codec + send = Unknown(String) | Limits | Malformed | Store(String) | Reserved(
-    String) | Denied | Busy | SnapshotExpired
+pub type Refusal: codec + send =
+    Unknown(String)
+    | Limits
+    | Malformed
+    | Store(String)
+    | Reserved(String)
+    | Denied
+    | Busy
+    | SnapshotExpired
 
 /// One answer, in the shape of its request. `next` is the first key a page did not return.
-pub type Reply: codec + send = Cataloged(Identity, List[Collection]) | Got(List[Option[Bytes]])
-    | Paged(rows: List[Row], next: Option[Bytes]) | Counted(u64) | Changed(changes: List[Change],
-    next: Option[Bytes]) | Sized(Identity, List[CollectionStats], List[String]) | Refused(Refusal)
+pub type Reply: codec + send =
+    Cataloged(Identity, List[Collection])
+    | Got(List[Option[Bytes]])
+    | Paged(rows: List[Row], next: Option[Bytes])
+    | Counted(u64)
+    | Changed(changes: List[Change], next: Option[Bytes])
+    | Sized(Identity, List[CollectionStats], List[String])
+    | Refused(Refusal)
 
 /// Appends `request` as one stream frame.
 pub fn put_request(mut out: Bytes, request: Request) -> Result[(), codec.EncodeError] {

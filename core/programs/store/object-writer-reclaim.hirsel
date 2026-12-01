@@ -108,7 +108,8 @@ pub fn history_dead_upload(pass: ReclaimPass, key: String) -> bool {
         pass.leased, key)
 }
 
-pub type ReadProtection: send = ReadPacks(std.omap.OMap[u64, pages.TieredPagerPack])
+pub type ReadProtection: send =
+    ReadPacks(std.omap.OMap[u64, pages.TieredPagerPack])
     | ReadCheckpoint(pages.HistoryRef)
 
 pub type ReadPackMaps: send = List[ReadProtection]

@@ -4,8 +4,13 @@
 // so a push caller can discard all consumed bytes between calls.
 pub type Format: key = Raw | Zlib | Gzip
 
-pub type FlateError: key = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(
-    u64)
+pub type FlateError: key =
+    Truncated
+    | Corrupt(u64)
+    | Header
+    | Checksum
+    | TooLarge
+    | TrailingData(u64)
 
 pub type Error = Data(FlateError)
 
@@ -15,10 +20,25 @@ pub type Step {
     stop: Stop
 }
 
-type Phase: send = Start | GzipHeader(u64, u8) | ExtraLength(u8) | ExtraHigh(u8, u64) | Extra(u8,
-    u64) | Text(u8, u8) | HeaderCheck | Block | StoredHeader | Stored(u64) | DynamicHeader
-    | CodeLengths(u64, u64, u64, u64) | Lengths(u64, u64, u64) | Fixed | Dynamic | Trailer
-    | GzipSize | End
+type Phase: send =
+    Start
+    | GzipHeader(u64, u8)
+    | ExtraLength(u8)
+    | ExtraHigh(u8, u64)
+    | Extra(u8, u64)
+    | Text(u8, u8)
+    | HeaderCheck
+    | Block
+    | StoredHeader
+    | Stored(u64)
+    | DynamicHeader
+    | CodeLengths(u64, u64, u64, u64)
+    | Lengths(u64, u64, u64)
+    | Fixed
+    | Dynamic
+    | Trailer
+    | GzipSize
+    | End
 
 /// Why a step returned: the decoder needs more input, needs output room
 /// (the sink's spare capacity is the step's window), or reached the stream's end.

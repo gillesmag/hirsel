@@ -3,8 +3,9 @@ pub type Binding: codec + send {
     n_place: u64
 }
 
-pub type Recovery: codec + send = Unmatched(launcher.Attempt, u64, Bytes, Option[u64]) | Adopted(
-    launcher.Attempt, u64, Bytes)
+pub type Recovery: codec + send =
+    Unmatched(launcher.Attempt, u64, Bytes, Option[u64])
+    | Adopted(launcher.Attempt, u64, Bytes)
 
 fn put_activation(k: (u64, u64), out: std.codec.KeySink) {
     std.key_sink.write_u64(k.0, out)

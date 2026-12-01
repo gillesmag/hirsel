@@ -173,37 +173,68 @@ resource type PendingFrontDial: send {
 
 // Each connection has its own reader and writer. A client that stalls on the
 // network can spend its own credit without blocking the Place stream.
-type ClientReadOrder: send = Assigned(u64) | ReadCredit(u64) | ReuseClient | UpgradeClient
+type ClientReadOrder: send =
+    Assigned(u64)
+    | ReadCredit(u64)
+    | ReuseClient
+    | UpgradeClient
     | FrameClient
 
 // CloseFrame writes a WebSocket Close frame the Front made. With true the writer
 // then ends the connection; with false the Front waits for the peer's end.
 // WriteUnit writes the whole of a framed session's unit before it reports.
 // Drain ends the connection once the orders ahead of it are written.
-type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()]) | CloseFrame(
-    Bytes, bool) | WriteUnit(u64, Option[u64], Bytes) | AnswerClose(Bytes, Sender[()]) | ServeLeg(
-    LegWriter) | LegSwitched | LegDone | Drain
+type ClientWriteOrder: send =
+    WriteFrame(u64, Bytes)
+    | RefuseHead(u16, Sender[()])
+    | CloseFrame(Bytes, bool)
+    | WriteUnit(u64, Option[u64], Bytes)
+    | AnswerClose(Bytes, Sender[()])
+    | ServeLeg(LegWriter)
+    | LegSwitched
+    | LegDone
+    | Drain
 
 // NetworkClient's flag is false for a socket of a provided Net, which no shared receive
 // takes (NET-20): its connection's reader feeds the framed session instead. An EdgeClient
 // is a connection the edge accepted on 443 and decrypted: its halves are TLS halves, which
 // no shared receive takes either. EdgeH2Client is an edge connection that negotiated h2.
-type FrontArrival: send = NetworkClient(Socket, Addr, bool) | LocalClient(std.wsock.Dial,
-    std.wsock.Config) | EdgeClient(ReadHalf, WriteHalf, Addr) | EdgeH2Client(ReadHalf, WriteHalf,
-    Addr)
+type FrontArrival: send =
+    NetworkClient(Socket, Addr, bool)
+    | LocalClient(std.wsock.Dial, std.wsock.Config)
+    | EdgeClient(ReadHalf, WriteHalf, Addr)
+    | EdgeH2Client(ReadHalf, WriteHalf, Addr)
 
 // A group with no listener (a class child) accepts nothing of its own: its connections
 // arrive through the directory's Place route as relayed legs.
-type FrontIntake: send = NetworkListener(Listener) | ProvidedListener(Listener) | LocalDials(Inbox[
-    std.wsock.Dial], std.wsock.Config) | RoutedOnly
+type FrontIntake: send =
+    NetworkListener(Listener)
+    | ProvidedListener(Listener)
+    | LocalDials(Inbox[std.wsock.Dial], std.wsock.Config)
+    | RoutedOnly
 
-type FrontEvent: send = AcceptedClient(FrontArrival, u64) | HandedClient(FrontArrival, u64)
-    | ListenerEnded | AcceptInterrupted | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes)
-    | ToPlace(FrontIn) | ClientFinished(u64) | PlaceOutput(FrontOut) | PlaceDisconnected
-    | WithdrawListener(Sender[Listener]) | ListenerReleased | Handed(u64, ReadHalf, Bytes)
-    | RowBytes(u64, Bytes) | SharedReady | BeginRelay(u64, LegId, Sender[FrontEvent]) | RelayOpen(
-    RouteLeg) | RelayGone(LegId) | H2LegOpen(H2RouteLeg) | H2LegAbort(LegId, u32, Sender[
-    H2FrontInbox]) | H2ConnectionFinished(u64)
+type FrontEvent: send =
+    AcceptedClient(FrontArrival, u64)
+    | HandedClient(FrontArrival, u64)
+    | ListenerEnded
+    | AcceptInterrupted
+    | BeginExchange(u64, FrontHead)
+    | ReadPart(u64, Bytes)
+    | ToPlace(FrontIn)
+    | ClientFinished(u64)
+    | PlaceOutput(FrontOut)
+    | PlaceDisconnected
+    | WithdrawListener(Sender[Listener])
+    | ListenerReleased
+    | Handed(u64, ReadHalf, Bytes)
+    | RowBytes(u64, Bytes)
+    | SharedReady
+    | BeginRelay(u64, LegId, Sender[FrontEvent])
+    | RelayOpen(RouteLeg)
+    | RelayGone(LegId)
+    | H2LegOpen(H2RouteLeg)
+    | H2LegAbort(LegId, u32, Sender[H2FrontInbox])
+    | H2ConnectionFinished(u64)
 
 /// A supervisor keeps the command end for the lifetime of one attachment.
 pub opaque type FrontControl: send {
@@ -555,8 +586,9 @@ fn write_front_client(take job: FrontWriteJob) waits {
 
 type ClientReadSink: send = Http1Read(Sender[ClientReadOrder]) | H2Read(u32, Sender[H2FrontInbox])
 
-type ClientWriteSink: send = Http1Write(Sender[ClientWriteOrder]) | H2Write(u32, Sender[
-    H2FrontInbox])
+type ClientWriteSink: send =
+    Http1Write(Sender[ClientWriteOrder])
+    | H2Write(u32, Sender[H2FrontInbox])
 
 fn send_read_order(sink: ClientReadSink, take order_in: ClientReadOrder) -> Result[(), ()] {
     match sink {

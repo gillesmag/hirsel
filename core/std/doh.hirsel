@@ -1,7 +1,13 @@
 // RFC 8484 DNS over HTTPS: one GET per question, ID 0, through the pooled fetch.
 // Resolver choice, quorum, retry and caching are the caller's policy.
-pub type DohError: send = Resolver | Fetch(http_client.FetchError) | Status(u16) | ContentType
-    | TooLarge | Dns(dns.Error) | Mismatch
+pub type DohError: send =
+    Resolver
+    | Fetch(http_client.FetchError)
+    | Status(u16)
+    | ContentType
+    | TooLarge
+    | Dns(dns.Error)
+    | Mismatch
 
 pub const MAX_RESPONSE: u64 = 65535
 

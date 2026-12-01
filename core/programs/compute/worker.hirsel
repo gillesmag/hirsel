@@ -106,28 +106,58 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
 /// Launcher, rights-table, and authorization inputs are facts produced by
 /// the trusted shell. A handle input is permitted only after version, cell,
 /// secret, caller, and current grants have been checked at that operation.
-pub type Event[H: key + shareable, R: key + shareable]: codec + send = Restart(R, R)
-    | LauncherFenced(R, u64) | CustodyEmpty(R, u64) | Serve(R, bool) | OpenSession(R, Session)
-    | RetireAttempts(R, Session, u64) | FreezeDecrease(R, u64, u64, u64, u64) | DecreaseCommitted(R,
-    u64, u64, u64) | IncreaseCommitted(R, u64, u64, u64, u64) | Warm(R, u64) | Evict(R, u64) | Mint(
-    R, u64) | OfferExpired(protocol.Credit[H, R]) | Withdraw(protocol.Credit[H, R])
-    | OfferSendRefused(protocol.Credit[H, R]) | OfferSendRoom(R, u64, DeskOwner[H], u64)
-    | DeskStreamReset(R, u64, DeskOwner[H], u64) | Handoff(R, u64, DeskOwner[H], u64, DeskOwner[H])
+pub type Event[H: key + shareable, R: key + shareable]: codec + send =
+    Restart(R, R)
+    | LauncherFenced(R, u64)
+    | CustodyEmpty(R, u64)
+    | Serve(R, bool)
+    | OpenSession(R, Session)
+    | RetireAttempts(R, Session, u64)
+    | FreezeDecrease(R, u64, u64, u64, u64)
+    | DecreaseCommitted(R, u64, u64, u64)
+    | IncreaseCommitted(R, u64, u64, u64, u64)
+    | Warm(R, u64)
+    | Evict(R, u64)
+    | Mint(R, u64)
+    | OfferExpired(protocol.Credit[H, R])
+    | Withdraw(protocol.Credit[H, R])
+    | OfferSendRefused(protocol.Credit[H, R])
+    | OfferSendRoom(R, u64, DeskOwner[H], u64)
+    | DeskStreamReset(R, u64, DeskOwner[H], u64)
+    | Handoff(R, u64, DeskOwner[H], u64, DeskOwner[H])
     | Redeem(protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass, protocol.Authorization)
-    | InertExpire(protocol.Checkout[H, R]) | Kill(protocol.Checkout[H, R], u64, bool) | StartFailed(
-    protocol.Checkout[H, R]) | Started(protocol.Checkout[H, R]) | Retire(protocol.Checkout[H, R])
-    | CheckHandle(protocol.Checkout[H, R], u64, bool) | Activate(protocol.Checkout[H, R], u64, bool)
+    | InertExpire(protocol.Checkout[H, R])
+    | Kill(protocol.Checkout[H, R], u64, bool)
+    | StartFailed(protocol.Checkout[H, R])
+    | Started(protocol.Checkout[H, R])
+    | Retire(protocol.Checkout[H, R])
+    | CheckHandle(protocol.Checkout[H, R], u64, bool)
+    | Activate(protocol.Checkout[H, R], u64, bool)
     | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable]: codec + send = AssumeOwner(DeskOwner[H], H,
-    R, u64, u64) | Offer(H, protocol.Offer[H, R]) | DropOffer(H, protocol.Credit[H, R]) | Redeemed(
-    protocol.Consumption[H, R]) | Launch(protocol.Checkout[H, R], bool) | ActivateUser(
-    protocol.Checkout[H, R]) | Activated | Reap(protocol.Checkout[H, R]) | SessionOpened(Session)
-    | DecreaseFrozen(u64, u64, u64) | DecreaseApplied(u64, u64, u64) | IncreaseApplied(u64, u64,
-    u64) | WorkerRefused(protocol.Refusal) | HandleLive | Gone
+pub type Action[H: key + shareable, R: key + shareable]: codec + send =
+    AssumeOwner(DeskOwner[H], H, R, u64, u64)
+    | Offer(H, protocol.Offer[H, R])
+    | DropOffer(H, protocol.Credit[H, R])
+    | Redeemed(protocol.Consumption[H, R])
+    | Launch(protocol.Checkout[H, R], bool)
+    | ActivateUser(protocol.Checkout[H, R])
+    | Activated
+    | Reap(protocol.Checkout[H, R])
+    | SessionOpened(Session)
+    | DecreaseFrozen(u64, u64, u64)
+    | DecreaseApplied(u64, u64, u64)
+    | IncreaseApplied(u64, u64, u64)
+    | WorkerRefused(protocol.Refusal)
+    | HandleLive
+    | Gone
 
-pub type Key: codec + send = Worker | Shard(u64) | SlotKey(u64) | SessionKey(Session) | Principal(
-    u64)
+pub type Key: codec + send =
+    Worker
+    | Shard(u64)
+    | SlotKey(u64)
+    | SessionKey(Session)
+    | Principal(u64)
 
 pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key] {
     let mut out: List[Key] = list.new()

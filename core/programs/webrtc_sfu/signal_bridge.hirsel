@@ -1,5 +1,9 @@
-type BridgeStage = Seating | Installing(sent: bool) | Live | Detaching(sent: bool) | Leaving(Option[
-    router.RouterError])
+type BridgeStage =
+    Seating
+    | Installing(sent: bool)
+    | Live
+    | Detaching(sent: bool)
+    | Leaving(Option[router.RouterError])
 
 type RoomBridge {
     seat: peer.Gen,

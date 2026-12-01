@@ -8,8 +8,13 @@ pub type Entry: codec + send {
     refused: Option[places.Refused]
 }
 
-pub type Event: codec + send = Add | Ensured(u32, places.Reach) | Refused(u32, places.Refused)
-    | Suspend | Resume | Remove
+pub type Event: codec + send =
+    Add
+    | Ensured(u32, places.Reach)
+    | Refused(u32, places.Refused)
+    | Suspend
+    | Resume
+    | Remove
 
 /// What the transaction that applied the event schedules (TEN-4).
 pub type Effect: codec + key + send = Nothing | Ensure(u32) | Remove(u32)

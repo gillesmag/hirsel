@@ -5,8 +5,9 @@ pub type InlineDraft {
     streams: StreamPages
 }
 
-pub type StreamPages = InlineStreams(page_layout.InlinePlan) | MaterializedStreams(Arc[
-    page_layout.Page])
+pub type StreamPages =
+    InlineStreams(page_layout.InlinePlan)
+    | MaterializedStreams(Arc[page_layout.Page])
 
 pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) -> Result[(),
     Capacity] {

@@ -98,9 +98,19 @@ pub type HolderLease: codec + key + send {
     expires_boot_ns: u64
 }
 
-pub type DirError: codec + key + send = Stale(u64) | Held(u64) | Quarantined(u64) | DriftExceeded(
-    u64, u64) | OutOfPartition | InvalidConfig | Unknown | StoreErr | Expired | StaleSequence(u64)
-    | Overflow | RegressedHead
+pub type DirError: codec + key + send =
+    Stale(u64)
+    | Held(u64)
+    | Quarantined(u64)
+    | DriftExceeded(u64, u64)
+    | OutOfPartition
+    | InvalidConfig
+    | Unknown
+    | StoreErr
+    | Expired
+    | StaleSequence(u64)
+    | Overflow
+    | RegressedHead
 
 pub fn deadline_ns(boot_ns: u64, duration_ns: u64) -> Result[u64, DirError] {
     let Some(end) = int.checked_add(boot_ns, duration_ns) else {

@@ -687,8 +687,10 @@ pub type Seen[L: key, O: key] {
 
 pub type Reason[L: key] = NoTransition | HintMismatch(L)
 
-pub type Conformance[L: key] = Conforms(u64, u64) | Diverged(u64, u64, Reason[L]) | Incomplete(u64,
-    Limit)
+pub type Conformance[L: key] =
+    Conforms(u64, u64)
+    | Diverged(u64, u64, Reason[L])
+    | Incomplete(u64, Limit)
 
 type Compatible[S: key] {
     states: StateSet[S],

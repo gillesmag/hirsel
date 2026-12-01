@@ -3,8 +3,14 @@ const MAX_CERT_SECONDS: i64 = 14 * 86400
 
 const ROTATE_SECONDS: i64 = 13 * 86400
 
-pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(
-    std.x509_build.BuildError) | State | Quic(quic.QuicError) | Kept(std.rotate.Kept)
+pub type CertificateError =
+    Lifetime
+    | Rotation
+    | Key(KeyError)
+    | Certificate(std.x509_build.BuildError)
+    | State
+    | Quic(quic.QuicError)
+    | Kept(std.rotate.Kept)
 
 pub opaque type BrowserIdentity: send {
     identity: quic.handshake.Identity,

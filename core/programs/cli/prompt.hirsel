@@ -4,7 +4,10 @@ pub opaque type PromptInput {
     lines: std.io.Lines
 }
 
-pub type PromptError = PromptUnavailable | PromptRead(std.io.Error) | PromptWrite(WriteError)
+pub type PromptError =
+    PromptUnavailable
+    | PromptRead(std.io.Error)
+    | PromptWrite(WriteError)
     | PromptSecret(stdin.SecretReadError)
 
 /// Prepare a reader to reuse for successive prompts. Buffered input stays in the reader.

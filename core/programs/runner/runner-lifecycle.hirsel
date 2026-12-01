@@ -48,8 +48,15 @@ fn hooked_session[G: send, H: shareable + inert + send](r: Registry[G, H], sent_
     sent_by
 }
 
-pub type CloseCause: codec + shareable + cross = Clean | PeerLost | TimedOut | AuthExpired | Revoked
-    | Draining | Protocol | Orphaned
+pub type CloseCause: codec + shareable + cross =
+    Clean
+    | PeerLost
+    | TimedOut
+    | AuthExpired
+    | Revoked
+    | Draining
+    | Protocol
+    | Orphaned
 
 type ConnectHook[H]: shareable + send {
     run: StaticFn[fn(mut store.Tx, H, Caller, SessionId) -> Result[(), ConnectRefusal]],
@@ -280,8 +287,11 @@ type SessionOpening: send {
     work: Receiver[()],
 }
 
-type OwnerAdmission: send = AwaitBind | Opening(Sender[SessionDecision], Receiver[()]) | Accepted(
-    SessionId, Receiver[()]) | Closing(CloseCause)
+type OwnerAdmission: send =
+    AwaitBind
+    | Opening(Sender[SessionDecision], Receiver[()])
+    | Accepted(SessionId, Receiver[()])
+    | Closing(CloseCause)
 
 type SessionOwners {
     head: Sender[HeadInput],

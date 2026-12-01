@@ -1,4 +1,12 @@
-type Tag: key = Default | NonSpecific | StrTag | NullTag | BoolTag | IntTag | FloatTag | SeqTag
+type Tag: key =
+    Default
+    | NonSpecific
+    | StrTag
+    | NullTag
+    | BoolTag
+    | IntTag
+    | FloatTag
+    | SeqTag
     | MapTag
 
 type Properties {

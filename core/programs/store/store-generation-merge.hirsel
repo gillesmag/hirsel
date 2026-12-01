@@ -58,8 +58,9 @@ fn advance_generation_group[V](tx: Tx, decoder: RowDecoder[(u32, Bytes), V], mut
     Ok(())
 }
 
-type GenerationView = ResidentRuns(pages.PageTree) | TieredRuns(std.omap.OMap[Bytes, Option[Arc[
-    Bytes]]])
+type GenerationView =
+    ResidentRuns(pages.PageTree)
+    | TieredRuns(std.omap.OMap[Bytes, Option[Arc[Bytes]]])
 
 fn generation_walk[V](t: Table[(u32, Bytes), V], data: GenerationView, generation: u32,
     start: Bound[Bytes]) -> Result[GenerationWalk[V], Error] {

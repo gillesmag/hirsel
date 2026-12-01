@@ -37,8 +37,9 @@ fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G,
     }
 }
 
-pub type OperatorRefusal: shareable + cross = Unverified(u64) | UnderfundedWindow(WindowBudget,
-    Option[operator.WindowOrigin])
+pub type OperatorRefusal: shareable + cross =
+    Unverified(u64)
+    | UnderfundedWindow(WindowBudget, Option[operator.WindowOrigin])
 
 fn window_setting_source(source: operator.Source) -> String {
     match source {

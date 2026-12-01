@@ -1,6 +1,9 @@
 // The capture decoder retains only offsets into a checksummed frame.
-pub type CaptureOp = CapturePut(u64, u64, u64, u64) | CaptureDirect(u64, u64, u64, DirectBlob)
-    | CaptureDelete(u64, u64, u64) | CaptureTrim(u32, u64, u64)
+pub type CaptureOp =
+    CapturePut(u64, u64, u64, u64)
+    | CaptureDirect(u64, u64, u64, DirectBlob)
+    | CaptureDelete(u64, u64, u64)
+    | CaptureTrim(u32, u64, u64)
 
 pub type CaptureOps {
     at: u64,

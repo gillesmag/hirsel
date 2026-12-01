@@ -1,14 +1,19 @@
 // These messages travel on the existing head inbox, so a run can only write
 // through the same writer that starts and finishes attempts.
-pub type TriggerCallError: send = Closed | Capacity(Capacity) | Store(store.Error) | StaleAttempt
+pub type TriggerCallError: send =
+    Closed
+    | Capacity(Capacity)
+    | Store(store.Error)
+    | StaleAttempt
     | Cancelled
 
 pub type FencedRefusal: send = Refusal(TriggerCallError) | BodyOutcome(Outcome)
 
-type TriggerAction: send = Invoke(triggers.Attempt, Bytes, Bytes, Sender[Result[Outcome,
-    TriggerCallError]]) | Boundary(triggers.Attempt, Sender[Result[(), TriggerCallError]])
-    | MarkHold(triggers.Attempt, u64, Bytes, Bytes, Sender[Result[(), TriggerCallError]]) | Snap(
-    triggers.Attempt, Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]])
+type TriggerAction: send =
+    Invoke(triggers.Attempt, Bytes, Bytes, Sender[Result[Outcome, TriggerCallError]])
+    | Boundary(triggers.Attempt, Sender[Result[(), TriggerCallError]])
+    | MarkHold(triggers.Attempt, u64, Bytes, Bytes, Sender[Result[(), TriggerCallError]])
+    | Snap(triggers.Attempt, Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]])
 
 pub opaque type TriggerInput: send {
     action: TriggerAction
@@ -282,8 +287,11 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
     }
 }
 
-type TriggerDraft = TriggerPublished(store.Ticket, store.Snapshot, Arc[Emission]) | TriggerApplied(
-    store.Ticket, TriggerSettlement) | TriggerRetry | TriggerNotDue
+type TriggerDraft =
+    TriggerPublished(store.Ticket, store.Snapshot, Arc[Emission])
+    | TriggerApplied(store.Ticket, TriggerSettlement)
+    | TriggerRetry
+    | TriggerNotDue
 
 // The one transaction that runs a non-granted trigger: the head's and `run_due_triggers`'s.
 fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G,

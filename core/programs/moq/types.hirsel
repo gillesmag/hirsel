@@ -31,21 +31,37 @@ pub type Limits: key {
     duplicate: DuplicatePolicy
 }
 
-pub type MoqError = Closed | Role | State | Limit | Track | InvalidParam | Wire(codec.WireError)
-    | Quic(quic.QuicError) | Web(webtransport.WtError)
+pub type MoqError =
+    Closed
+    | Role
+    | State
+    | Limit
+    | Track
+    | InvalidParam
+    | Wire(codec.WireError)
+    | Quic(quic.QuicError)
+    | Web(webtransport.WtError)
 
-pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Subscribe(
-    id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes])
-    | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId,
-    track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes])
+pub type Event =
+    Setup(authority: Bytes, path: Bytes, token: Option[Bytes])
+    | Subscribe(id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8,
+        token: Option[Bytes])
+    | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes])
+    | Fetch(id: RequestId, track: codec.TrackName, from: codec.Location, to: codec.Location,
+        token: Option[Bytes])
     | TrackStatus(id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[
-    Bytes]) | PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
+        Bytes])
+    | PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
     | SubscribeNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
     | SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param],
-    token: Option[Bytes]) | Received(object: Object, header_at: u64) | Unknown(
-    track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(
-    track: codec.TrackName) | Done(id: RequestId, code: u64) | NewGroup(id: RequestId, group: u64)
-    | Goaway(uri: Bytes) | Closed(code: u64)
+        token: Option[Bytes])
+    | Received(object: Object, header_at: u64)
+    | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location)
+    | Malformed(track: codec.TrackName)
+    | Done(id: RequestId, code: u64)
+    | NewGroup(id: RequestId, group: u64)
+    | Goaway(uri: Bytes)
+    | Closed(code: u64)
 
 pub const ALPN: String = "moqt-23"
 
@@ -234,8 +250,14 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
 
 type SessionPhase: key = Connecting | AwaitingSetup | AwaitingAccept | Established | Ended
 
-type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqPublishNamespace | ReqTrackStatus
-    | ReqSubscribeNamespace | ReqSubscribeTracks
+type ReqKind: key =
+    ReqSubscribe
+    | ReqPublish
+    | ReqFetch
+    | ReqPublishNamespace
+    | ReqTrackStatus
+    | ReqSubscribeNamespace
+    | ReqSubscribeTracks
 
 type ReqState: key = Pending | Active | Closing
 

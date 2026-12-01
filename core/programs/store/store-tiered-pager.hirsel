@@ -1,9 +1,12 @@
-pub type TieredPagerSource: send = PagerDirectory(Dir) | PagerBucket(std.object.Opener, u64, Option[
-    ObjectsCache]) | PreviewDirectory(Dir, PreviewRead) | PreviewBucket(std.object.Opener, u64,
-    Option[ObjectsCache], PreviewRead)
+pub type TieredPagerSource: send =
+    PagerDirectory(Dir)
+    | PagerBucket(std.object.Opener, u64, Option[ObjectsCache])
+    | PreviewDirectory(Dir, PreviewRead)
+    | PreviewBucket(std.object.Opener, u64, Option[ObjectsCache], PreviewRead)
 
-pub type TieredPagerInput = PagerLocal(Dir, Option[PreviewRead]) | PagerObjects(std.object.Opener,
-    u64, Option[PackCacheIndex], Option[PreviewRead])
+pub type TieredPagerInput =
+    PagerLocal(Dir, Option[PreviewRead])
+    | PagerObjects(std.object.Opener, u64, Option[PackCacheIndex], Option[PreviewRead])
 
 pub fn pager_preview(input: TieredPagerInput) -> Option[View[PreviewRead] in input] {
     match input {
@@ -80,12 +83,15 @@ pub type TieredPointDelivery: send {
 // writer slot (§13.3a); it carries nothing.
 // PagerWarm asks for the warm hint body, and PagerWarmup is answered once
 // this open's warm-up has ended (§13.2 "Warm hints").
-pub type TieredPagerMessage: send = PagerRead(TieredPagerTarget, Sender[Result[Arc[
-    format.TieredFrame], types.Failure]]) | PagerPoint(TieredPointDemand, Sender[Result[
-    TieredPointDelivery, types.Failure]]) | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant],
-    types.Failure]]) | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]])
-    | PagerWitness(pages.BucketObservations, Sender[Result[(), types.Failure]]) | PagerKick
-    | PagerWarm(Sender[Option[Bytes]]) | PagerWarmup(Sender[Warmup])
+pub type TieredPagerMessage: send =
+    PagerRead(TieredPagerTarget, Sender[Result[Arc[format.TieredFrame], types.Failure]])
+    | PagerPoint(TieredPointDemand, Sender[Result[TieredPointDelivery, types.Failure]])
+    | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant], types.Failure]])
+    | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]])
+    | PagerWitness(pages.BucketObservations, Sender[Result[(), types.Failure]])
+    | PagerKick
+    | PagerWarm(Sender[Option[Bytes]])
+    | PagerWarmup(Sender[Warmup])
 
 pub type TieredPagerStart: send {
     store: types.StoreKey,

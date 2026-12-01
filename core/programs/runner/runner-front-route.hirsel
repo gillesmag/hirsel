@@ -47,10 +47,15 @@ type PlaceAnswer: send = PlaceLive(Sender[FrontEvent]) | PlaceStopped | PlaceUnk
 pub type PlaceFinding: send = FoundUnknown | FoundStopped | FoundWaking
 
 // `ResolvePlace` with `true` asks for the holder alone: the write leg of a reader's session.
-type DirectoryOrder: send = RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent]) | StopPlace(
-    Bytes, u64, RouteRole) | ResolvePlace(Bytes, bool, Sender[PlaceAnswer]) | FoundPlace(Bytes,
-    PlaceFinding) | HintPlace(Bytes, store.Position) | RegisterChallenge(Bytes, Bytes)
-    | ClearChallenge(Bytes) | ResolveChallenge(Bytes, Sender[Option[Bytes]])
+type DirectoryOrder: send =
+    RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent])
+    | StopPlace(Bytes, u64, RouteRole)
+    | ResolvePlace(Bytes, bool, Sender[PlaceAnswer])
+    | FoundPlace(Bytes, PlaceFinding)
+    | HintPlace(Bytes, store.Position)
+    | RegisterChallenge(Bytes, Bytes)
+    | ClearChallenge(Bytes)
+    | ResolveChallenge(Bytes, Sender[Option[Bytes]])
 
 /// The keys of one host's live Places. Every Front group that shares a directory can
 /// reach every Place registered in it.

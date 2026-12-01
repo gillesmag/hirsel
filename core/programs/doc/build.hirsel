@@ -7,7 +7,11 @@ pub fn limits() -> Limits {
     Limits(max_bytes: store.page_layout.VALUE_MAX - 6, depth: MAX_DEPTH)
 }
 
-pub type BuildError: shareable = DuplicateKey(String) | InvalidValue(Invalid) | Misuse(u64) | Depth
+pub type BuildError: shareable =
+    DuplicateKey(String)
+    | InvalidValue(Invalid)
+    | Misuse(u64)
+    | Depth
     | TooLarge(u64)
 
 // In preorder, a container points just past its subtree. An object member

@@ -346,7 +346,12 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
 // The second socket checks the original identity and argument before replying.
 // Unanswered: the peer keeps the first Call past its deadline, answers the next call on its second
 // socket, and checks a settle on its third against its capture of the first Call.
-type CutPoint: send = Quiet | BeforeDemand | BeforeCredit | AfterDispatch | ChangedCaller
+type CutPoint: send =
+    Quiet
+    | BeforeDemand
+    | BeforeCredit
+    | AfterDispatch
+    | ChangedCaller
     | Unanswered
 
 type CutPeer: send {

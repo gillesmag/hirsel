@@ -77,16 +77,32 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
     head_tags: Map[u64, u64]
 }
 
-pub type Event[H: key + shareable, R: key + shareable]: codec + send = Attach(H, R, u64) | Assume(H,
-    R, u64, u64) | WorkerDown(H, u64) | Offer(protocol.Offer[H, R], u64) | Withdraw(protocol.Credit[
-    H, R], u64) | Connect(u64) | Demand(Ask) | Cancel(Ask) | Pop(u64, u64) | Settle(u64,
-    protocol.Credit[H, R]) | Disconnect(u64) | BoundExhausted
+pub type Event[H: key + shareable, R: key + shareable]: codec + send =
+    Attach(H, R, u64)
+    | Assume(H, R, u64, u64)
+    | WorkerDown(H, u64)
+    | Offer(protocol.Offer[H, R], u64)
+    | Withdraw(protocol.Credit[H, R], u64)
+    | Connect(u64)
+    | Demand(Ask)
+    | Cancel(Ask)
+    | Pop(u64, u64)
+    | Settle(u64, protocol.Credit[H, R])
+    | Disconnect(u64)
+    | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable]: codec + send = Grant(Ask, protocol.Credit[
-    H, R]) | Abandon(protocol.Credit[H, R]) | NoCredit(u64) | NoRight(u64, u64) | Refused(
-    protocol.Refusal)
+pub type Action[H: key + shareable, R: key + shareable]: codec + send =
+    Grant(Ask, protocol.Credit[H, R])
+    | Abandon(protocol.Credit[H, R])
+    | NoCredit(u64)
+    | NoRight(u64, u64)
+    | Refused(protocol.Refusal)
 
-pub type Key[H: key + shareable]: codec + send = Desk | Host(H) | Slot(H, u64) | ConnectionKey(u64)
+pub type Key[H: key + shareable]: codec + send =
+    Desk
+    | Host(H)
+    | Slot(H, u64)
+    | ConnectionKey(u64)
     | ClassKey(u64)
 
 pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key[H]] {

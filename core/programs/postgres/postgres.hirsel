@@ -35,20 +35,57 @@ pub type Config {
 
 pub type AuthMethod = Trust | Cleartext | Md5 | Gss | Sspi | Other(i32) | NoScram
 
-pub type ProtocolError = Length | Tag(u8) | Truncated | Fields | AuthenticationOrder
-    | UnverifiedServer | SslReply(u8) | CancelReply
+pub type ProtocolError =
+    Length
+    | Tag(u8)
+    | Truncated
+    | Fields
+    | AuthenticationOrder
+    | UnverifiedServer
+    | SslReply(u8)
+    | CancelReply
 
-pub type Error = Protocol(ProtocolError) | Network(NetError) | OutcomeUnknown(NetError)
-    | EndOfStream | MissingAlpn | TlsRequired | UpgradeUnavailable | UnsupportedAuthentication(
-    AuthMethod) | Scram(secret.ScramError) | Encoding | Sql(SqlError) | Fatal(SqlError)
-    | InvalidRequest | RequestTooLarge | NoAddress | ConnectionClosed | CancelUnavailable
+pub type Error =
+    Protocol(ProtocolError)
+    | Network(NetError)
+    | OutcomeUnknown(NetError)
+    | EndOfStream
+    | MissingAlpn
+    | TlsRequired
+    | UpgradeUnavailable
+    | UnsupportedAuthentication(AuthMethod)
+    | Scram(secret.ScramError)
+    | Encoding
+    | Sql(SqlError)
+    | Fatal(SqlError)
+    | InvalidRequest
+    | RequestTooLarge
+    | NoAddress
+    | ConnectionClosed
+    | CancelUnavailable
 
 pub type Transaction: key = Idle | InTransaction | Failed
 
-pub type Param = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text(String)
-    | UntypedText(String) | Bytea(Bytes)
+pub type Param =
+    Null
+    | Bool(bool)
+    | Int2(i16)
+    | Int4(i32)
+    | Int8(i64)
+    | Float8(f64)
+    | Text(String)
+    | UntypedText(String)
+    | Bytea(Bytes)
 
-pub type Value = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text | Bytea
+pub type Value =
+    Null
+    | Bool(bool)
+    | Int2(i16)
+    | Int4(i32)
+    | Int8(i64)
+    | Float8(f64)
+    | Text
+    | Bytea
     | OtherText
 
 pub type Field {

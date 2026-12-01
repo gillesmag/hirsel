@@ -15,24 +15,78 @@ pub type FaultRep: shareable + cross {
     why: WhyRep
 }
 
-pub type WhyRep: shareable + cross = Checksum | Truncated | Flags | Kind(u64) | Header | Gap(u64)
-    | Order | Dangling(u64) | Absent | Malformed | Regressed
+pub type WhyRep: shareable + cross =
+    Checksum
+    | Truncated
+    | Flags
+    | Kind(u64)
+    | Header
+    | Gap(u64)
+    | Order
+    | Dangling(u64)
+    | Absent
+    | Malformed
+    | Regressed
 
-pub type CapacityRep: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(
-    Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity)
+pub type CapacityRep: shareable + cross =
+    Journal(Capacity)
+    | Resident(Capacity)
+    | Allocation(Capacity)
+    | Cache(Capacity)
+    | Slots(Capacity)
+    | Pins(Capacity)
+    | Register(Capacity)
     | OpeningShare(Capacity)
 
-pub type Failure: shareable + cross = Held | NotFound | Corrupt(FaultRep) | Unsupported(u64) | Io(
-    IoError) | Poisoned(IoError) | Full(CapacityRep) | Limit(LimitRep) | Schema(u64) | Stale(u32)
-    | Decode(std.codec.DecodeError) | Exists(String) | Missing(String) | Changed(String) | Conflict(
-    String) | Undeclared(String) | NoLevel(String) | Behind(PositionRep) | Gone(u32) | Unseen(u32)
-    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | BelowFloor
-    | ExportDirectory | Fenced(u64) | Lost | Superseded(ClaimRep, Option[OriginRep]) | Undecided
-    | Declared(String) | NotCurrent(u64) | Endpoint(EndpointRefusalRep) | HistoryMissing(String,
-    Option[u64]) | Reclaimed(u64) | Retired | Remote(std.object.Error) | Missed | Tiered(
-    TieredRefusalRep) | NotReady(String) | Drift(String) | LimitsDiffer(LimitsRep) | Attached(
-    Option[HostStreamIdRep]) | Stream(StreamRefusalRep) | Latched(status.StreamLatch)
-    | UnsupportedDescribeVersion(u32, u32) | NewStore(PlatformNumberRep)
+pub type Failure: shareable + cross =
+    Held
+    | NotFound
+    | Corrupt(FaultRep)
+    | Unsupported(u64)
+    | Io(IoError)
+    | Poisoned(IoError)
+    | Full(CapacityRep)
+    | Limit(LimitRep)
+    | Schema(u64)
+    | Stale(u32)
+    | Decode(std.codec.DecodeError)
+    | Exists(String)
+    | Missing(String)
+    | Changed(String)
+    | Conflict(String)
+    | Undeclared(String)
+    | NoLevel(String)
+    | Behind(PositionRep)
+    | Gone(u32)
+    | Unseen(u32)
+    | Diverged(u32)
+    | Foreign
+    | MigrationFault
+    | PreviewSource
+    | PreviewExpired
+    | BelowFloor
+    | ExportDirectory
+    | Fenced(u64)
+    | Lost
+    | Superseded(ClaimRep, Option[OriginRep])
+    | Undecided
+    | Declared(String)
+    | NotCurrent(u64)
+    | Endpoint(EndpointRefusalRep)
+    | HistoryMissing(String, Option[u64])
+    | Reclaimed(u64)
+    | Retired
+    | Remote(std.object.Error)
+    | Missed
+    | Tiered(TieredRefusalRep)
+    | NotReady(String)
+    | Drift(String)
+    | LimitsDiffer(LimitsRep)
+    | Attached(Option[HostStreamIdRep])
+    | Stream(StreamRefusalRep)
+    | Latched(status.StreamLatch)
+    | UnsupportedDescribeVersion(u32, u32)
+    | NewStore(PlatformNumberRep)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 
@@ -59,8 +113,12 @@ pub type PositionRep: shareable + cross {
     version: u64
 }
 
-pub type EndpointRefusalRep: shareable + cross = Insecure | Unproven | NotSimulator
-    | IgnoresIfNoneMatch | IgnoresIfMatch
+pub type EndpointRefusalRep: shareable + cross =
+    Insecure
+    | Unproven
+    | NotSimulator
+    | IgnoresIfNoneMatch
+    | IgnoresIfMatch
 
 pub type HostStreamIdRep: shareable + cross {
     hi: u64,
@@ -71,8 +129,16 @@ pub type TieredRefusalRep: shareable + cross = Memory | Export
 
 pub type StreamRefusalRep: shareable + cross = WeakLevels | Overlap | Bound(StreamFieldRep)
 
-pub type StreamFieldRep: shareable + cross = MaxBatchBytes | MaxSlots | MaxPins | HoldMs
-    | IdlePollMs | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
+pub type StreamFieldRep: shareable + cross =
+    MaxBatchBytes
+    | MaxSlots
+    | MaxPins
+    | HoldMs
+    | IdlePollMs
+    | IndexEvery
+    | SlotBytes
+    | MaxWaitMs
+    | PinTtlS
 
 pub fn same(a_hi: u64, a_lo: u64, b_hi: u64, b_lo: u64) -> bool {
     a_hi == b_hi && a_lo == b_lo

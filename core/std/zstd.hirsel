@@ -1,8 +1,17 @@
 // RFC 8878 entropy decoding adapted from Zig lib/std/compress/zstd
 // at bff490a23889 and libzstd lib/common/fse_decompress.c:59-160 at 49cf51799ea0.
 // Block payloads are buffered before reverse-bit decoding.
-pub type ZstdError: key = Truncated | BadMagic | ReservedBit | Corrupt | BlockOversize | Checksum
-    | ContentSize | WindowTooLarge(u64) | TooLarge | TrailingData(u64)
+pub type ZstdError: key =
+    Truncated
+    | BadMagic
+    | ReservedBit
+    | Corrupt
+    | BlockOversize
+    | Checksum
+    | ContentSize
+    | WindowTooLarge(u64)
+    | TooLarge
+    | TrailingData(u64)
 
 pub type Error = Data(ZstdError)
 
@@ -837,8 +846,15 @@ pkg fn xxh_finish(state: Xxh64) -> u32 {
     int.truncate(h ^ (h >> 32))
 }
 
-type Phase: send = Magic | SkipSize | Skip(u64) | Header | BlockHeader | Payload(u64, u64, u64)
-    | Flush | Check
+type Phase: send =
+    Magic
+    | SkipSize
+    | Skip(u64)
+    | Header
+    | BlockHeader
+    | Payload(u64, u64, u64)
+    | Flush
+    | Check
 
 type Frame: send {
     window: u64,

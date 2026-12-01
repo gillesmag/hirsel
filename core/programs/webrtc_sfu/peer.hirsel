@@ -40,9 +40,19 @@ pub const DEFAULT_RTP_PROFILE: rtp.profile.Profile = rtp.profile.DEFAULT
 
 pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
-pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(
-    dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity)
-    | RepairConfig(RepairBound) | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
+pub type PeerError =
+    Sdp(sdp.SdpError)
+    | Fenced
+    | Closed
+    | Ice(stun_ice.IceError)
+    | Dtls(dtls.DtlsError)
+    | Srtp(srtp.SrtpError)
+    | Rtp(rtp.header.WriteError)
+    | Capacity(Capacity)
+    | RepairConfig(RepairBound)
+    | EstimatorConfig
+    | SessionConfig(SessionBound)
+    | IngressFailure
 
 /// One drop counter per reason. Every dropped datagram raises exactly one.
 pub type Drops: key {

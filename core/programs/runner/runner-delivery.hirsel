@@ -7,8 +7,9 @@ type CallWaiter: send {
 // for a consumer that reads its variants.
 type DeliveryOutcome: send = Immediate(Outcome) | EncodedOutcome(Bytes)
 
-type DeliveryRow: send = DeliveryRow(stream: Bytes, p: u64, outcome: DeliveryOutcome,
-    credit: Option[CreditPart]) | LocalDelivery(u64, DeliveryOutcome, Option[CreditPart])
+type DeliveryRow: send =
+    DeliveryRow(stream: Bytes, p: u64, outcome: DeliveryOutcome, credit: Option[CreditPart])
+    | LocalDelivery(u64, DeliveryOutcome, Option[CreditPart])
 
 type EncodedDone: send {
     stream: StreamId,

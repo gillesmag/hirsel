@@ -11,8 +11,18 @@ pub fn callable[F](s: StaticFn[F]) -> F
 // text of a storage fingerprint. Only std@1/codec calls it.
 fn type_text[T](x: T) -> View[Bytes] in x
 
-pub type LoadError = NotAdmitted | Malformed(String) | Mismatch(String) | Import(u32) | Unbound(
-    Inline[u8, 32]) | Fixup(u32) | NoEntry | Capacity | Quarantined | NotPrelinked | Unsupported
+pub type LoadError =
+    NotAdmitted
+    | Malformed(String)
+    | Mismatch(String)
+    | Import(u32)
+    | Unbound(Inline[u8, 32])
+    | Fixup(u32)
+    | NoEntry
+    | Capacity
+    | Quarantined
+    | NotPrelinked
+    | Unsupported
 
 pub type ActivateError = WrongPool | Stale(u64) | Capacity
 
@@ -88,8 +98,11 @@ pub fn checked[F](take loaded: Result[Code[F], LoadError], check: scoped[view] f
     }
 }
 
-pub type StepError = Dispatch(DispatchError) | Memory(Capacity) | Compute(OutOfTime) | Failed(
-    Causes)
+pub type StepError =
+    Dispatch(DispatchError)
+    | Memory(Capacity)
+    | Compute(OutOfTime)
+    | Failed(Causes)
 
 /// Only a successful call commits its proposed memory and releases its output.
 pub fn run_step[M: inert, I, O](live: CodeSlot[fn(M, I) -> (M, O)], mut memory: M, input: I,

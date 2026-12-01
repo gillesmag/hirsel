@@ -103,10 +103,20 @@ type Stream {
 type StreamLimitNotice: key = NoNotice | NoticePending | NoticeReported
 
 /// What a sent packet carried, kept until it is acknowledged or requeued.
-type SentFrame = Data(stream: u64, offset: u64, len: u64, fin: bool) | ResetSent(u64) | StopSent(
-    u64) | MaxDataSent | MaxStreamDataSent(u64) | MaxStreamsSent(bool) | DataBlockedSent
-    | StreamBlockedSent(u64) | StreamsBlockedSent(bidi: bool, limit: u64) | DatagramSent(u64)
-    | NewCidSent(u64) | RetireSent(u64) | Raw
+type SentFrame =
+    Data(stream: u64, offset: u64, len: u64, fin: bool)
+    | ResetSent(u64)
+    | StopSent(u64)
+    | MaxDataSent
+    | MaxStreamDataSent(u64)
+    | MaxStreamsSent(bool)
+    | DataBlockedSent
+    | StreamBlockedSent(u64)
+    | StreamsBlockedSent(bidi: bool, limit: u64)
+    | DatagramSent(u64)
+    | NewCidSent(u64)
+    | RetireSent(u64)
+    | Raw
 
 /// Who queued a datagram: an owner the caller chose (WebTransport uses its session and
 /// generation) and the owner's own tag. drop_datagrams matches both (QUIC-7).

@@ -1,5 +1,10 @@
 // RFC 7845 identification and comment packets for Ogg Opus.
-pub type Error = Truncated | InvalidHead | UnsupportedVersion | UnsupportedMapping | InvalidTags
+pub type Error =
+    Truncated
+    | InvalidHead
+    | UnsupportedVersion
+    | UnsupportedMapping
+    | InvalidTags
     | ShortBuffer
 
 pub type Head {

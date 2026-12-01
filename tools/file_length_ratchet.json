@@ -5,14 +5,14 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/platform/platform.hirsel": {
-    "lines": 3365,
-    "raise_revision": 2,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 3050,
+    "raise_revision": 3,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 2892,
-    "raise_revision": 13,
-    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
+    "lines": 2880,
+    "raise_revision": 15,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/programs/store/page_layout.hirsel": {
     "lines": 4441,
@@ -25,9 +25,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
-    "lines": 3299,
-    "raise_revision": 7,
-    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
+    "lines": 3304,
+    "raise_revision": 8,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/std/float.hirsel": {
     "lines": 3900,
@@ -35,19 +35,19 @@
     "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
   "core/std/http.hirsel": {
-    "lines": 3462,
-    "raise_revision": 12,
-    "reason": "run-http-connect-4203: CONNECT tunnel accessors need the opaque Request"
+    "lines": 3503,
+    "raise_revision": 14,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/std/json.hirsel": {
-    "lines": 3859,
-    "raise_revision": 8,
-    "reason": "store-desk-s1-6276: json.write_walked, the typed JSON of a schema-walked value"
+    "lines": 3916,
+    "raise_revision": 9,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/std/object.hirsel": {
-    "lines": 3306,
-    "raise_revision": 18,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 3299,
+    "raise_revision": 19,
+    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/std/tests/codec.hirsel": {
     "lines": 3089,

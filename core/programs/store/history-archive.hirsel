@@ -1,12 +1,16 @@
 // Archive sink transport, A1 exact-GET/CAS/Q5, 64 KiB chained index spilling,
 // journal chunk conflict handling, and A2 no-relisting verification (§15.7).
-pub type ArchiveCasOutcome = ArchiveCasApplied(std.object.ETag) | ArchiveCasConflict(
-    format.ArchiveHeadRep, std.object.ETag) | ArchiveCasUncertain
+pub type ArchiveCasOutcome =
+    ArchiveCasApplied(std.object.ETag)
+    | ArchiveCasConflict(format.ArchiveHeadRep, std.object.ETag)
+    | ArchiveCasUncertain
 
 pub type ArchiveUnitPut = UnitStored | UnitDiverged(String)
 
-pub type ArchiveChunkPut = ChunkStored(u64) | ChunkAdoptedPrefix(u64, u64, u64) | ChunkDiverged(
-    String)
+pub type ArchiveChunkPut =
+    ChunkStored(u64)
+    | ChunkAdoptedPrefix(u64, u64, u64)
+    | ChunkDiverged(String)
 
 pub type ArchiveFetchReq: send {
     key: String,

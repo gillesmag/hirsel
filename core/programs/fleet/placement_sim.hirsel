@@ -466,8 +466,11 @@ type Request {
     seq: u64
 }
 
-type Event = Ask(Request) | Redeem(Request, Box[compute.dispatcher.State[u64, u64, u64]],
-    compute.protocol.Credit[u64, u64], u64) | Retire(compute.protocol.Checkout[u64, u64])
+type Event =
+    Ask(Request)
+    | Redeem(Request, Box[compute.dispatcher.State[u64, u64, u64]], compute.protocol.Credit[u64,
+        u64], u64)
+    | Retire(compute.protocol.Checkout[u64, u64])
 
 type Queue[T] {
     times: Heap[(u64, u64)],
@@ -692,8 +695,10 @@ pub type ReofferObligation: codec {
     deadline_us: u64
 }
 
-pub type RecoveryInput: codec = WorkerInput(u64, compute.worker.Event[u64, u64]) | DeskInput(u64,
-    compute.desk.Event[u64, u64]) | Deadline
+pub type RecoveryInput: codec =
+    WorkerInput(u64, compute.worker.Event[u64, u64])
+    | DeskInput(u64, compute.desk.Event[u64, u64])
+    | Deadline
 
 pub type RecoveryFailure: codec {
     seed: u64,
@@ -850,10 +855,15 @@ fn replay(mut world: World, credit: compute.protocol.Credit[u64, u64], seq: u64,
 
 const HEAL_US: u64 = 10000
 
-type RecoveryEvent = DemandAtDesk | DemandAtWorker | Rotate | RetireChild(compute.protocol.Checkout[
-    u64, u64]) | OfferAtDesk(List[compute.worker.Action[u64, u64]]) | CreateAtWorker(
-    compute.protocol.Credit[u64, u64]) | ReplayAtWorker | AccountBeforeMint(
-    compute.protocol.Checkout[u64, u64])
+type RecoveryEvent =
+    DemandAtDesk
+    | DemandAtWorker
+    | Rotate
+    | RetireChild(compute.protocol.Checkout[u64, u64])
+    | OfferAtDesk(List[compute.worker.Action[u64, u64]])
+    | CreateAtWorker(compute.protocol.Credit[u64, u64])
+    | ReplayAtWorker
+    | AccountBeforeMint(compute.protocol.Checkout[u64, u64])
 
 fn set_recovery_time(mut world: World, now: u64) {
     if let Some(mut audit) = world.audit {

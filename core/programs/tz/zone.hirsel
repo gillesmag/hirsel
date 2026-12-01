@@ -1,9 +1,21 @@
-pub type Error = Invalid(u64) | UnsupportedVersion(u8) | MissingRules | Limit | Allocation(Capacity)
-    | Unspecified | Range | MultipleMatches | MissingZone | InvalidName | Io(IoError)
+pub type Error =
+    Invalid(u64)
+    | UnsupportedVersion(u8)
+    | MissingRules
+    | Limit
+    | Allocation(Capacity)
+    | Unspecified
+    | Range
+    | MultipleMatches
+    | MissingZone
+    | InvalidName
+    | Io(IoError)
     | DatabaseData(std.flate.Error)
 
-pub type Resolution: key = Unique(std.time.Timestamp) | Ambiguous(early: std.time.Timestamp,
-    late: std.time.Timestamp) | Gap
+pub type Resolution: key =
+    Unique(std.time.Timestamp)
+    | Ambiguous(early: std.time.Timestamp, late: std.time.Timestamp)
+    | Gap
 
 type LocalType: key {
     offset: i32,

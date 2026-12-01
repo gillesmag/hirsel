@@ -34,10 +34,14 @@ const BENCH_SESSION: compute.worker.Session = compute.worker.Session(caller: 1,
 /// `BenchWant(ask, grants_received)`, `BenchGrant(number, credit)`,
 /// `BenchCreate(exchange, credit, attempt, retry, attempt_floor)`,
 /// `BenchCreated(exchange, result)`, `BenchStop`.
-type BenchWire: codec + send = BenchAssume(u64, u64, u64) | BenchOffer(compute.protocol.Offer[u64,
-    u64]) | BenchWant(compute.desk.Ask, u64) | BenchGrant(u64, compute.protocol.Credit[u64, u64])
+type BenchWire: codec + send =
+    BenchAssume(u64, u64, u64)
+    | BenchOffer(compute.protocol.Offer[u64, u64])
+    | BenchWant(compute.desk.Ask, u64)
+    | BenchGrant(u64, compute.protocol.Credit[u64, u64])
     | BenchCreate(u64, compute.protocol.Credit[u64, u64], compute.protocol.Attempt,
-    compute.protocol.RetryClass, u64) | BenchCreated(u64, compute.protocol.Consumption[u64, u64])
+        compute.protocol.RetryClass, u64)
+    | BenchCreated(u64, compute.protocol.Consumption[u64, u64])
     | BenchStop
 
 fn bench_send(mut hub: host_links.HostLinks, dst: u64, nonce: u64, msg: BenchWire) {

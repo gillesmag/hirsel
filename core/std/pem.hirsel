@@ -1,5 +1,11 @@
 // RFC 7468 public textual encapsulations.
-pub type Label: key = Certificate | X509Crl | CertificateRequest | Pkcs7 | Cms | PublicKey
+pub type Label: key =
+    Certificate
+    | X509Crl
+    | CertificateRequest
+    | Pkcs7
+    | Cms
+    | PublicKey
     | AttributeCertificate
 
 pub type Block {

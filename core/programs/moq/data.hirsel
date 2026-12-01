@@ -34,8 +34,11 @@ pub type SubgroupHeader: key {
 
 /// What a unidirectional stream is, from its first varint (moqt-23 §6.4.1). For
 /// `ControlStream` the reader leaves `at` on the SETUP type, which `read_message` reads.
-pub type StreamHeader: key = SubgroupStream(SubgroupHeader) | FetchStream(request: u64)
-    | PaddingStream | ControlStream
+pub type StreamHeader: key =
+    SubgroupStream(SubgroupHeader)
+    | FetchStream(request: u64)
+    | PaddingStream
+    | ControlStream
 
 /// One object's fields on a subgroup stream (moqt-23 §11.3.1 Figure 27).
 pub type SubgroupObject: key {
@@ -58,8 +61,11 @@ pub type FetchObject: key {
 pub type RangeEnd: key = NonExistentRange | UnknownRange | TimedOutRange | GoneRange
 
 /// One entry after a FETCH_HEADER (moqt-23 §11.4).
-pub type FetchEntry: key = FetchedObject(FetchObject) | EndOfRange(kind: RangeEnd, end: Location)
-    | FetchGroupEnd | FetchTrackEnd
+pub type FetchEntry: key =
+    FetchedObject(FetchObject)
+    | EndOfRange(kind: RangeEnd, end: Location)
+    | FetchGroupEnd
+    | FetchTrackEnd
 
 /// What the next fetch entry's deltas and omitted fields refer to (moqt-23 §11.4.2.2).
 /// `subgroup` and `priority` come from the last real object only.

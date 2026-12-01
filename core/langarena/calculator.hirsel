@@ -1,7 +1,10 @@
 // kostya/LangArena3c9f84d benchmarks/calculator_ast.rs:30-320,
 // calculator_interpreter.rs:6-110. Recursive descent and owned boxed syntax tree.
-type Node = Number(i64) | Variable(String) | Binary(u8, Box[Node], Box[Node]) | Assignment(String,
-    Box[Node])
+type Node =
+    Number(i64)
+    | Variable(String)
+    | Binary(u8, Box[Node], Box[Node])
+    | Assignment(String, Box[Node])
 
 fn boxed(take n: Node) -> Result[Box[Node], helper.Error] {
     Ok(box.new(take n))

@@ -14,8 +14,12 @@ pub type Types {
     state: String
 }
 
-pub type Error = EncodeCodec(codec.EncodeError) | DecodeCodec(codec.DecodeError) | UnsupportedFloat
-    | Depth | ReservedField(String)
+pub type Error =
+    EncodeCodec(codec.EncodeError)
+    | DecodeCodec(codec.DecodeError)
+    | UnsupportedFloat
+    | Depth
+    | ReservedField(String)
 
 type Format: key = Ndjson | Itf
 

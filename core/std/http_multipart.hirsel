@@ -6,7 +6,12 @@ type MultipartPart = http.MultipartPart
 
 type MultipartPhase: key = FormPreamble | FormHeaders | FormBody | FormClosed
 
-type MultipartTail: key = FormLine | FormPrefix(u64) | FormSuffix | FormDash | FormPadding(bool)
+type MultipartTail: key =
+    FormLine
+    | FormPrefix(u64)
+    | FormSuffix
+    | FormDash
+    | FormPadding(bool)
     | FormCR(bool)
 
 pub opaque type Multipart {

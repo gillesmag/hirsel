@@ -347,8 +347,9 @@ pub fn history_scan_list_pack(mut client: std.object.Client, deadline: u64, path
         live: live_bytes, payload_bytes: checked_pack.payload_bytes, index: 0))
 }
 
-pub type LocatedNeed = NeedPage(page_layout.PagePtr, page_layout.Domain, Option[u8]) | NeedBlob(
-    page_layout.BlobRef)
+pub type LocatedNeed =
+    NeedPage(page_layout.PagePtr, page_layout.Domain, Option[u8])
+    | NeedBlob(page_layout.BlobRef)
 
 fn history_want(mut pending: Map[u64, List[LocatedNeed]], seq: u64, need: LocatedNeed) -> Result[(),
     types.Failure] {

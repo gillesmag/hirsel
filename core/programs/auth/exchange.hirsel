@@ -1,6 +1,12 @@
 /// An RFC 6749 §5.2 `error` code. A code outside §5.2 is `Unrecognized`.
-pub type ErrorCode: codec + send = InvalidRequest | InvalidClient | InvalidGrant
-    | UnauthorizedClient | UnsupportedGrantType | InvalidScope | Unrecognized
+pub type ErrorCode: codec + send =
+    InvalidRequest
+    | InvalidClient
+    | InvalidGrant
+    | UnauthorizedClient
+    | UnsupportedGrantType
+    | InvalidScope
+    | Unrecognized
 
 /// `Provider` carries the token endpoint's §5.2 error. `Local` is a refusal
 /// before or after the call (`Rejected`) or a Store or transport failure

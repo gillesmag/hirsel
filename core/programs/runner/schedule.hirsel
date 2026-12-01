@@ -13,8 +13,12 @@ pub type Status: send {
     history: List[Event]
 }
 
-pub type Error: send = InvalidInterval | InvalidCron | NoNext | Store(store.Error) | Trigger(
-    triggers.Error)
+pub type Error: send =
+    InvalidInterval
+    | InvalidCron
+    | NoNext
+    | Store(store.Error)
+    | Trigger(triggers.Error)
 
 type Cadence: codec + send = Every(u64) | Cron(CronFields)
 

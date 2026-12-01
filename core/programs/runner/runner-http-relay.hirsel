@@ -20,14 +20,19 @@ pub type RelayOutcome: send {
     at: Option[u64]
 }
 
-pub type RelayDelivery: send = Answered(RelayOutcome) | RefusedBeforePost(Refusal) | Unanswered(
-    Refusal)
+pub type RelayDelivery: send =
+    Answered(RelayOutcome)
+    | RefusedBeforePost(Refusal)
+    | Unanswered(Refusal)
 
 type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired
 
-type RelayEvent: send = RelayAsk(Send, Sender[RelayResult]) | RelayExpired(u64) | RelayTold(u64,
-    RelayOutcome) | RelayEnd(Bytes, Sender[()]) | SessionAsk(Box[(Send, Sender[RelayResult], Box[
-    RelaySession])])
+type RelayEvent: send =
+    RelayAsk(Send, Sender[RelayResult])
+    | RelayExpired(u64)
+    | RelayTold(u64, RelayOutcome)
+    | RelayEnd(Bytes, Sender[()])
+    | SessionAsk(Box[(Send, Sender[RelayResult], Box[RelaySession])])
 
 type RelayRecipient: send {
     to: Sender[RelayEvent],

@@ -21,8 +21,15 @@ pub type Flight {
     encrypted: Bytes
 }
 
-type Stage: key = AwaitServerHello | AwaitExtensions | AwaitRequestOrCertificate | AwaitCertificate
-    | AwaitVerify | AwaitFinished | Complete | Failed
+type Stage: key =
+    AwaitServerHello
+    | AwaitExtensions
+    | AwaitRequestOrCertificate
+    | AwaitCertificate
+    | AwaitVerify
+    | AwaitFinished
+    | Complete
+    | Failed
 
 pub opaque type Handshake {
     stage: Stage,

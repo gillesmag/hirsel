@@ -197,8 +197,12 @@ pub type Prepared {
     skipped: bool
 }
 
-pub type BodyDraft[R, A] = BodyPrepared(Result[R, A], Prepared) | OutOfRoom(types.CapacityRep)
-    | BodyAborted(A) | DuplicateIndex(String) | BodyDrifted(String, List[(u32, u32)])
+pub type BodyDraft[R, A] =
+    BodyPrepared(Result[R, A], Prepared)
+    | OutOfRoom(types.CapacityRep)
+    | BodyAborted(A)
+    | DuplicateIndex(String)
+    | BodyDrifted(String, List[(u32, u32)])
 
 pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Event],
     take outcome: Result[R, A], keep_reply: Option[fn(A) -> bool], base: pages.Roots, resident: u64,
@@ -321,13 +325,20 @@ pub type Ran[R, A, Info, Event] {
 
 // Latched: the attempt's latch was set, so its result, writes, reads and
 // issued ids are discarded and the driver serves or refuses the stop.
-pub type Stage[Draft, Outcome, Failure] = Over(Outcome) | Ran(Draft) | DraftError(Failure) | Latched
+pub type Stage[Draft, Outcome, Failure] =
+    Over(Outcome)
+    | Ran(Draft)
+    | DraftError(Failure)
+    | Latched
     | DriftStop(String, List[(u32, u32)])
 
 // Drifted: a remove proved an index wrong; the call fails with `Drift`
 // and its driver counts and demotes the indexes (§I.3).
-pub type Finished[R, A, Outcome, Failure] = RolledBack(Outcome) | Prepared(Result[R, A], Prepared)
-    | DraftFault(Failure) | Drifted(String, List[(u32, u32)])
+pub type Finished[R, A, Outcome, Failure] =
+    RolledBack(Outcome)
+    | Prepared(Result[R, A], Prepared)
+    | DraftFault(Failure)
+    | Drifted(String, List[(u32, u32)])
 
 pub fn finish_stage[R, A, Info, Event, Outcome, Failure](take ci: Info, take finished: Finished[R,
     A, Outcome, Failure], take seen: List[Event]) -> Stage[Ran[R, A, Info, Event], Outcome,

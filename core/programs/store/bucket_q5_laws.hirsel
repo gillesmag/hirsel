@@ -1,6 +1,11 @@
 type Q5Operation: send = GenesisWrite | ClaimWrite | ActivationWrite
 
-type Q5Fault: send = AfterBody | BeforeBody | OvertakeDrop | OvertakeApply | Retry500
+type Q5Fault: send =
+    AfterBody
+    | BeforeBody
+    | OvertakeDrop
+    | OvertakeApply
+    | Retry500
     | ExhaustBeforeBody
 
 type Q5Actor: send {

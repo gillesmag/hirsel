@@ -49,8 +49,13 @@ pub type TransportSettings {
     max_ahead: Option[u16],
 }
 
-pub type TransportError = Mtu | StartRto | RtoOrder | HandshakeNs | Message | Reservation(
-    requested: u64, available: u64)
+pub type TransportError =
+    Mtu
+    | StartRto
+    | RtoOrder
+    | HandshakeNs
+    | Message
+    | Reservation(requested: u64, available: u64)
 
 pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
     std.data.Report] {
@@ -108,8 +113,19 @@ pub type State = Handshaking | Connected | Closed(Close)
 pub type Poll = Send(u64) | WakeAt(u64) | Idle
 
 /// Which peer message the order of DTLS-5 Message order admits next.
-type Want = ServerHello | ServerCertificate | ServerKeyExchange | Request | HelloDone | ClientHello
-    | ClientCertificate | ClientKeyExchange | Verify | CipherSpec | PeerFinished | Done
+type Want =
+    ServerHello
+    | ServerCertificate
+    | ServerKeyExchange
+    | Request
+    | HelloDone
+    | ClientHello
+    | ClientCertificate
+    | ClientKeyExchange
+    | Verify
+    | CipherSpec
+    | PeerFinished
+    | Done
 
 /// Work that draws randomness or keys and is retried whole after a Capacity refusal.
 type Build = Nothing | FirstHello | ClientFinal | ServerFirst | ServerKeys | ServerFinal

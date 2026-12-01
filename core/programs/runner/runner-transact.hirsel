@@ -1,7 +1,11 @@
 // A transact run, for the head: an effect to commit with its reply, a typed error whose
 // reply is kept alone, a fault after entry, or a refusal that records nothing.
-type Ran: send = Commit(Bytes) | Abort(Bytes) | Exhausted(Capacity) | Oversize(ReplyOver) | Refuse(
-    Refusal)
+type Ran: send =
+    Commit(Bytes)
+    | Abort(Bytes)
+    | Exhausted(Capacity)
+    | Oversize(ReplyOver)
+    | Refuse(Refusal)
 
 // The session's check (rule 5): the argument decodes under n, and the value is dropped.
 // Running out of n is not a refusal; the head's run answers it with Failed(OutOfBytes).

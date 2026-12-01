@@ -7,8 +7,14 @@
 pub type DeskAsker: codec + send = DeskOperator | DeskCaller(Caller)
 
 /// What a desk frame read, by plan.
-pub type DeskPlan: codec + send = NoPlan | CatalogPlan | GetPlan | PagePlan | CountPlan
-    | ChangesPlan | StatsPlan
+pub type DeskPlan: codec + send =
+    NoPlan
+    | CatalogPlan
+    | GetPlan
+    | PagePlan
+    | CountPlan
+    | ChangesPlan
+    | StatsPlan
 
 /// The longest collection name a note carries; a longer name is noted as empty.
 pub const DESK_NAME_MAX: u64 = 128

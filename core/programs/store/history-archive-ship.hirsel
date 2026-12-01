@@ -619,9 +619,12 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
     Ok(empty_step_result(Some(take prev_head)))
 }
 
-pub type ArchiveLaneMsg: send = ArchiveStepNow(Sender[Result[ArchiveStepResult, types.Failure]])
-    | ArchiveTickWake | ArchiveSinkHeadProbe(ArchiveHeadProbeReq) | ArchiveSinkGet(
-    ArchiveSinkGetReq) | ArchiveStop
+pub type ArchiveLaneMsg: send =
+    ArchiveStepNow(Sender[Result[ArchiveStepResult, types.Failure]])
+    | ArchiveTickWake
+    | ArchiveSinkHeadProbe(ArchiveHeadProbeReq)
+    | ArchiveSinkGet(ArchiveSinkGetReq)
+    | ArchiveStop
 
 // =============================================================================
 // objects@1 (Bucket) shipper

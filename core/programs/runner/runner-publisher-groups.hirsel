@@ -6,8 +6,9 @@ pub type GroupEvent: codec + send {
 // One subscription's content in a Batch: its sub, R's codec bytes, the slot rows, and for a
 // Delta the visible events with P's codec bytes. A Complete replaces the image from empty.
 // A Delta's value is None when R is unchanged.
-pub type Group: codec + send = Complete(u32, Bytes, List[Row]) | Delta(u32, Option[Bytes], List[
-    Row], List[GroupEvent])
+pub type Group: codec + send =
+    Complete(u32, Bytes, List[Row])
+    | Delta(u32, Option[Bytes], List[Row], List[GroupEvent])
 
 pub fn group_sub(group: Group) -> u32 {
     match group {

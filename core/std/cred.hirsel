@@ -39,8 +39,9 @@ pub type RefreshSettings {
     retry_initial_ms: Option[u64],
 }
 
-pub type RefreshRefusal = Range(setting: String, value: u64, min: u64, max: u64) | RetryExceedsLead(
-    setting: String, retry_ms: u64, lead_ms: u64)
+pub type RefreshRefusal =
+    Range(setting: String, value: u64, min: u64, max: u64)
+    | RetryExceedsLead(setting: String, retry_ms: u64, lead_ms: u64)
 
 pub type RenewalPolicy: send {
     lead_ms: u64,

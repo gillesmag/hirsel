@@ -29,7 +29,10 @@ pub type NameChange: send {
 
 /// Successful file changes and barriers in serving order. Directory events
 /// carry the names present at that operation, keyed by their actual inode.
-pub type IoEvent: send = FileChanged(u64) | FileSynced(u64) | DirectorySynced(u64, Map[String, u64])
+pub type IoEvent: send =
+    FileChanged(u64)
+    | FileSynced(u64)
+    | DirectorySynced(u64, Map[String, u64])
     | Renamed(u64, String, u64, Map[String, u64])
 
 type Inode: send {

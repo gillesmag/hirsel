@@ -35,8 +35,13 @@ pub opaque type Disclosed {
 }
 
 /// One positional value of an event. No case holds bytes.
-pub type Field = Bool(bool) | Int(i64) | Uint(u64) | Float(f64) | Label(telemetry.Name) | Text(
-    Disclosed)
+pub type Field =
+    Bool(bool)
+    | Int(i64)
+    | Uint(u64)
+    | Float(f64)
+    | Label(telemetry.Name)
+    | Text(Disclosed)
 
 /// One counter's cells: `cells` consecutive cells from `first`, named `name`.
 pub type Block {

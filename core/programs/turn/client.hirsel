@@ -52,8 +52,15 @@ pub type ClientSettings {
     refresh_margin: Option[u64],
 }
 
-pub type ClientSettingsError: key = InitialRto | RetryCount | RetryTail | StreamTime | ChannelCount
-    | PayloadMax | RetryDuration | RefreshMargin
+pub type ClientSettingsError: key =
+    InitialRto
+    | RetryCount
+    | RetryTail
+    | StreamTime
+    | ChannelCount
+    | PayloadMax
+    | RetryDuration
+    | RefreshMargin
 
 pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings,
     std.data.Report] {

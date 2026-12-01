@@ -33,8 +33,12 @@ type Held {
     what: Hold
 }
 
-type Hold = Whole | Session(peer.Gen) | Remote(sub: peer.Gen, owner: peer.Gen, publication: u64)
-    | Cascade(link: u64) | Bridge
+type Hold =
+    Whole
+    | Session(peer.Gen)
+    | Remote(sub: peer.Gen, owner: peer.Gen, publication: u64)
+    | Cascade(link: u64)
+    | Bridge
 
 /// The ledgers of a pool whose unit `k` has `free[k]` bytes once its fixed cost is
 /// paid, each unit homing at most `sessions` sessions of `session`'s size.

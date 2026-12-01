@@ -1,8 +1,11 @@
 // Index entry scans (STORE-SPEC §1.3): one collection cursor per `entries` call, opened on
 // the first step, with no probe and no reopen. Each step records the span the copying
 // range scan recorded and lends the row's key and value bytes from the page.
-pub opaque type EntryCursor: send = Unopened(pages.PageTree) | Open(pages.CollectionCursor)
-    | OpenTiered(pages.PageTree, std.omap.OMap[Bytes, Option[Arc[Bytes]]]) | Exhausted
+pub opaque type EntryCursor: send =
+    Unopened(pages.PageTree)
+    | Open(pages.CollectionCursor)
+    | OpenTiered(pages.PageTree, std.omap.OMap[Bytes, Option[Arc[Bytes]]])
+    | Exhausted
 
 pub fn entry_cursor(take tree: pages.PageTree) -> EntryCursor {
     Unopened(take tree)

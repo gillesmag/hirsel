@@ -1,6 +1,11 @@
 // An index owns only the moov and the top-level file ranges. All table
 // positions are offsets into its moov; all sample positions are file offsets.
-pub type VodError = Framing(Error) | BadMovie | BadTable | UnsupportedVod | ResourceLimit
+pub type VodError =
+    Framing(Error)
+    | BadMovie
+    | BadTable
+    | UnsupportedVod
+    | ResourceLimit
     | ReadFailed
 
 pub type VodLimits {

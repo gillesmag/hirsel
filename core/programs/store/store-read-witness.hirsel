@@ -1,6 +1,8 @@
-pub type ColdWitness = DirectoryCapture(DirectoryWitness) | BucketCapture(pages.BucketObservations,
-    pages.HistoryRef, Sender[pager.TieredPagerMessage]) | HolderCapture(Arc[pages.CaptureLease],
-    Clock, Latest[pages.LeaseFloor], Sender[object_writer.JournalMsg])
+pub type ColdWitness =
+    DirectoryCapture(DirectoryWitness)
+    | BucketCapture(pages.BucketObservations, pages.HistoryRef, Sender[pager.TieredPagerMessage])
+    | HolderCapture(Arc[pages.CaptureLease], Clock, Latest[pages.LeaseFloor], Sender[
+        object_writer.JournalMsg])
 
 pub type DirectoryWitness {
     directory: Dir,

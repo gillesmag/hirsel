@@ -35,7 +35,12 @@ pub fn transport_defaults() -> TransportSettings {
         retry_policy: None, max_mtu: None)
 }
 
-pub type TransportError: key = IdleTime | DatagramFrame | Connections | Unvalidated | DatagramBudget
+pub type TransportError: key =
+    IdleTime
+    | DatagramFrame
+    | Connections
+    | Unvalidated
+    | DatagramBudget
     | Mtu
 
 type LinkPolicy: cross {
@@ -122,9 +127,14 @@ pub opaque type HostLinks {
     compute: ComputeLinks
 }
 
-pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(
-    fleet_kernel.roster.RosterError) | Settings(TransportError) | ComputeSettings(
-    ComputeTransportError) | NotConnected | BadFrame
+pub type LinkError =
+    Transport(quic.QuicError)
+    | Network(NetError)
+    | Membership(fleet_kernel.roster.RosterError)
+    | Settings(TransportError)
+    | ComputeSettings(ComputeTransportError)
+    | NotConnected
+    | BadFrame
 
 fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {

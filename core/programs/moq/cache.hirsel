@@ -8,14 +8,19 @@ pub type RelayLimits: key {
     max_object_bytes: u64
 }
 
-pub type RelayEvent = Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName,
-    token: Option[Bytes]) | TrackStatus(session: u32, scope: Scope, id: RequestId,
-    track: codec.TrackName, include_properties: bool, token: Option[Bytes]) | PublishNamespace(
-    session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
+pub type RelayEvent =
+    Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName, token: Option[
+        Bytes])
+    | TrackStatus(session: u32, scope: Scope, id: RequestId, track: codec.TrackName,
+        include_properties: bool, token: Option[Bytes])
+    | PublishNamespace(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace,
+        token: Option[Bytes])
     | SubscribeNamespace(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace,
-    token: Option[Bytes]) | SubscribeTracks(session: u32, scope: Scope, id: RequestId,
-    prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes]) | Evicted(
-    scope: Scope, track: codec.TrackName, groups: u32, size: u64) | Ended(session: u32, code: u64)
+        token: Option[Bytes])
+    | SubscribeTracks(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace,
+        params: List[codec.Param], token: Option[Bytes])
+    | Evicted(scope: Scope, track: codec.TrackName, groups: u32, size: u64)
+    | Ended(session: u32, code: u64)
 
 /// One cached object in a group, holding a zero-copy Shared[Bytes] payload and its exact
 /// MEM-24 logical charge.

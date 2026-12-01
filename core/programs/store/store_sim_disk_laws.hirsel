@@ -1,5 +1,6 @@
-type SimDiskTap: send = Faults(Sender[std.sim.world.Receipt]) | IoOrder(Sender[List[
-    std.sim.fs.IoEvent]])
+type SimDiskTap: send =
+    Faults(Sender[std.sim.world.Receipt])
+    | IoOrder(Sender[List[std.sim.fs.IoEvent]])
 
 const SIM_DISK_PORT_BYTES: u64 = 131072
 

@@ -116,8 +116,9 @@ type HttpLawEmptyMap: codec {
 
 type HttpLawBlank: codec {}
 
-type HttpLawLongVariant: codec = VeryLongVariantNameDeliberatelyLongerThanItsFourByteCodecTag(
-    HttpLawLeaf) | StopHere
+type HttpLawLongVariant: codec =
+    VeryLongVariantNameDeliberatelyLongerThanItsFourByteCodecTag(HttpLawLeaf)
+    | StopHere
 
 type HttpLawLeaf: codec {
     empty: HttpLawBlank,

@@ -13,8 +13,13 @@ pub type Unit {
     switches: u32
 }
 
-pub type Error = Vp8(vp8.Error) | Vp9(vp9.Error) | H264(h264.Error) | Av1(av1.Error) | Dependency(
-    dependency.Error) | Unmappable
+pub type Error =
+    Vp8(vp8.Error)
+    | Vp9(vp9.Error)
+    | H264(h264.Error)
+    | Av1(av1.Error)
+    | Dependency(dependency.Error)
+    | Unmappable
 
 const ALL: u64 = 4294967295
 

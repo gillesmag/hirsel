@@ -26,13 +26,27 @@ pub type LocalDone: codec + send {
     outcome: Outcome,
 }
 
-pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Call(List[CallItem],
-    List[LocalItem]) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(
-    Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64,
-    List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[Done], List[
-    LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
-    | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32, u32)
-    | SubjectTooLong(u64, u64) | SendCredit(u64) | Ping(u64) | Pong(u64) | Latest(StreamId)
+pub type Frame: codec + send =
+    Hello(Option[Bytes], List[Want], WindowWant)
+    | Call(List[CallItem], List[LocalItem])
+    | Subscribe(u32, u32, Bytes, Option[Bytes])
+    | Unsubscribe(u32)
+    | Welcome(Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64)
+    | Placed(Entry)
+    | Batch(u64, List[Group], List[Done], List[LocalDone])
+    | Ended(u32, Outcome)
+    | Reset(u64, List[Done], List[LocalDone])
+    | Set(u32, Option[Bytes])
+    | Send(u32, Option[u32], Bytes)
+    | Live(List[Part])
+    | Window(u64, WindowWant, u64, u64)
+    | Credit(u64, CallCredit)
+    | WindowRefused(u64, u32, u32)
+    | SubjectTooLong(u64, u64)
+    | SendCredit(u64)
+    | Ping(u64)
+    | Pong(u64)
+    | Latest(StreamId)
     | LatestPosition(StreamId, Option[(u64, Bytes)])
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64

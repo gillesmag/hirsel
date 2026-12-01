@@ -2,8 +2,15 @@
 // `CauseKind` as a task's primary cause, joins the task, and compares the text with the
 // one written out from the function's contract (core/std/api/task.md): the kind's name,
 // `Fail: <message>`, or `Capacity: requested <r>, available <a>`.
-type Raise: send = RaiseOverflow(u64) | RaiseBounds(u64) | RaiseDivision(u64) | RaiseUnwrap(u64)
-    | RaiseFail(u64) | RaiseCapacity(u64) | RaiseStack(u64) | RaiseSpin(u64)
+type Raise: send =
+    RaiseOverflow(u64)
+    | RaiseBounds(u64)
+    | RaiseDivision(u64)
+    | RaiseUnwrap(u64)
+    | RaiseFail(u64)
+    | RaiseCapacity(u64)
+    | RaiseStack(u64)
+    | RaiseSpin(u64)
 
 fn deep(n: u64) -> u64 {
     let mut pad: Inline[u64, 512] =[0u64; 512]

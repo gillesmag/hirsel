@@ -1,6 +1,13 @@
 // RFC 3533 page framing. Byte views are valid for the duration of the call.
-pub type Error = Truncated | InvalidCapture | UnsupportedVersion | InvalidFlags | BadChecksum
-    | InvalidLacing | Discontinuity | ShortBuffer
+pub type Error =
+    Truncated
+    | InvalidCapture
+    | UnsupportedVersion
+    | InvalidFlags
+    | BadChecksum
+    | InvalidLacing
+    | Discontinuity
+    | ShortBuffer
 
 pub type Flags {
     continued: bool,

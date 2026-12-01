@@ -81,9 +81,18 @@ pub type Check {
 
 pub type Integrity: key = NoIntegrity | Sha1 | Sha256 | Both
 
-pub type Error = BadHeader | UnsupportedMethod(u16) | BadAttribute(u16) | UnknownRequired(u16)
-    | BadFingerprint | MissingIntegrity | BadIntegrity | BufferTooSmall(u64) | BadUsername
-    | BadErrorCode | Mac(MacError)
+pub type Error =
+    BadHeader
+    | UnsupportedMethod(u16)
+    | BadAttribute(u16)
+    | UnknownRequired(u16)
+    | BadFingerprint
+    | MissingIntegrity
+    | BadIntegrity
+    | BufferTooSmall(u64)
+    | BadUsername
+    | BadErrorCode
+    | Mac(MacError)
 
 pub type Range {
     lo: u64,

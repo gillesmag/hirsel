@@ -1,5 +1,9 @@
 // RFC 7741 §§4.2–4.3. The input starts after the RTP header.
-pub type Error = Truncated | InvalidDescriptor | MissingPictureId | PictureIdTooLarge
+pub type Error =
+    Truncated
+    | InvalidDescriptor
+    | MissingPictureId
+    | PictureIdTooLarge
     | MissingTl0PicIdx
 
 pub type PictureId = ShortId(u8) | LongId(u16)

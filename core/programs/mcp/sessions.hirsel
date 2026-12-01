@@ -4,8 +4,9 @@ pub opaque type Registry: send {
 
 pub type Action: send = Inspect | Use | MarkReady | Delete
 
-type Request: send = Open(String, Bytes, Sender[Option[String]]) | Access(String, Option[String],
-    Bytes, Action, Sender[Result[(), u16]])
+type Request: send =
+    Open(String, Bytes, Sender[Option[String]])
+    | Access(String, Option[String], Bytes, Action, Sender[Result[(), u16]])
 
 type Session: send {
     id: String,

@@ -3,7 +3,10 @@ type HttpArgument {
     shape: u64,
 }
 
-type HttpAssemblyError = RequestBody(std.http.BodyError) | MediaType | BadArgument(u32)
+type HttpAssemblyError =
+    RequestBody(std.http.BodyError)
+    | MediaType
+    | BadArgument(u32)
     | ArgumentCapacity
 
 fn http_assemble(req: std.http.Request, mut resp: std.http.Responder, plan: std.json.JsonPlan,

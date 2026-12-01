@@ -2,17 +2,25 @@
 /// One control message. `properties` are Track Properties (moqt-23 §8.4), the rest of the
 /// body. `PublishSkipped`'s namespace is the suffix after its SUBSCRIBE_TRACKS prefix, and
 /// `NamespaceFound` is the NAMESPACE message (type 0x8).
-pub type Message: key = Setup(options: List[KeyValue]) | Goaway(uri: Bytes, timeout: u64)
-    | Subscribe(id: u64, track: TrackName, params: List[Param]) | SubscribeOk(alias: u64,
-    params: List[Param], properties: List[KeyValue]) | PublishStateNotify(params: List[Param])
+pub type Message: key =
+    Setup(options: List[KeyValue])
+    | Goaway(uri: Bytes, timeout: u64)
+    | Subscribe(id: u64, track: TrackName, params: List[Param])
+    | SubscribeOk(alias: u64, params: List[Param], properties: List[KeyValue])
+    | PublishStateNotify(params: List[Param])
     | Publish(id: u64, track: TrackName, alias: u64, params: List[Param], properties: List[
-    KeyValue]) | PublishDone(status: u64, streams: u64, reason: Bytes) | Fetch(id: u64,
-    track: TrackName, params: List[Param]) | TrackStatus(id: u64, track: TrackName, params: List[
-    Param]) | PublishNamespace(id: u64, prefix: Namespace, params: List[Param])
-    | SubscribeNamespace(id: u64, prefix: Namespace, params: List[Param]) | SubscribeTracks(id: u64,
-    prefix: Namespace, params: List[Param]) | NamespaceFound(suffix: Namespace, params: List[Param])
-    | NamespaceDone(suffix: Namespace) | PublishSkipped(track: TrackName) | RequestUpdate(id: u64,
-    params: List[Param]) | RequestOk(params: List[Param], properties: List[KeyValue])
+        KeyValue])
+    | PublishDone(status: u64, streams: u64, reason: Bytes)
+    | Fetch(id: u64, track: TrackName, params: List[Param])
+    | TrackStatus(id: u64, track: TrackName, params: List[Param])
+    | PublishNamespace(id: u64, prefix: Namespace, params: List[Param])
+    | SubscribeNamespace(id: u64, prefix: Namespace, params: List[Param])
+    | SubscribeTracks(id: u64, prefix: Namespace, params: List[Param])
+    | NamespaceFound(suffix: Namespace, params: List[Param])
+    | NamespaceDone(suffix: Namespace)
+    | PublishSkipped(track: TrackName)
+    | RequestUpdate(id: u64, params: List[Param])
+    | RequestOk(params: List[Param], properties: List[KeyValue])
     | RequestError(code: u64, retry: u64, reason: Bytes, details: List[KeyValue])
 
 /// The REDIRECT Error Detail (moqt-23 §9.4.2.1). The track name is empty for a

@@ -377,8 +377,17 @@ pub type Renew: codec + send {
 
 /// How one renewal run ended. Every outcome but Gone and Superseded has armed the name's
 /// next run.
-pub type Outcome: codec + send = Issued(u64) | Held(Deferred) | Retrying(u32, u64) | Waiting(u64)
-    | Unconfigured | Gone | Superseded | Doubtful | Stale | Stopped
+pub type Outcome: codec + send =
+    Issued(u64)
+    | Held(Deferred)
+    | Retrying(u32, u64)
+    | Waiting(u64)
+    | Unconfigured
+    | Gone
+    | Superseded
+    | Doubtful
+    | Stale
+    | Stopped
 
 // Arms the name's next run and supersedes every run armed before it: a name has one live
 // run, so two runs never send for one order.
@@ -409,8 +418,11 @@ pub type SetNames: codec + send {
     names: List[Named]
 }
 
-pub type NameError: codec + send = ChallengeForWildcard(String) | NoDnsProvider(String) | Taken(
-    String) | Rejected
+pub type NameError: codec + send =
+    ChallengeForWildcard(String)
+    | NoDnsProvider(String)
+    | Taken(String)
+    | Rejected
 
 fn kept[R](take x: Result[R, store.Error]) -> Result[R, NameError] {
     match take x {
@@ -706,7 +718,12 @@ type Outbound: codec + send {
 // the request, so the order is as it was and the next attempt sends the step itself.
 // Lost: the carrier could not say whether the CA received the request, so the next
 // attempt looks it up. Unreadable: the reply was not ACME.
-type Onward: codec + send = More(u64) | Chain(Bytes) | Refused(acme.Failure) | Unsent | Lost
+type Onward: codec + send =
+    More(u64)
+    | Chain(Bytes)
+    | Refused(acme.Failure)
+    | Unsent
+    | Lost
     | Unreadable
 
 type Stepped: codec + send {

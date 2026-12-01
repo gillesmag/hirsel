@@ -1,6 +1,9 @@
-pub type Change: send = Invite(node: u64, pin: fleet_kernel.roster.Pin,
-    listen: fleet_kernel.roster.Listen, compute_egress_bps: Option[u64],
-    compute_ingress_bps: Option[u64]) | Admit(JoinRequest) | SetDrain(u64, bool) | Revoke(u64)
+pub type Change: send =
+    Invite(node: u64, pin: fleet_kernel.roster.Pin, listen: fleet_kernel.roster.Listen,
+        compute_egress_bps: Option[u64], compute_ingress_bps: Option[u64])
+    | Admit(JoinRequest)
+    | SetDrain(u64, bool)
+    | Revoke(u64)
 
 /// The peer pin in this request comes from QUIC CertificateVerify. Its constructor
 /// is private so a decoded application frame cannot supply the pin to Admit.

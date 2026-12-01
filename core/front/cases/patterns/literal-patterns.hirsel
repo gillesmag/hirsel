@@ -38,8 +38,14 @@
 // expect: run tuple(5,true) = 0
 // expect: run tuple(6,true) = 0
 // expect: run constant() = 1
-type Token = Integer(i16) | Character(char) | TextToken(String) | Boolean(bool) | ByteToken(u8)
-    | ByteString(Bytes) | End
+type Token =
+    Integer(i16)
+    | Character(char)
+    | TextToken(String)
+    | Boolean(bool)
+    | ByteToken(u8)
+    | ByteString(Bytes)
+    | End
 
 fn inputs(miss: u8) -> (i16, char, String, bool, u8, Bytes) {
     let n: i16 = if miss == 1 {

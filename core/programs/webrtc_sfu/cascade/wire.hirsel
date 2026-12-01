@@ -14,28 +14,36 @@ pub type WireError = Malformed | TooLarge
 
 /// Messages carried on the link control stream (bidi, urgency 0).
 /// Every room-scoped message carries `(room_num, term, seq)`.
-pub type LinkMsg = Hello(version: u32, node: NodeId) | Attach(room_num: u32, term: u64, seq: u64,
-    room_name: Bytes) | AttachAck(room_num: u32, term: u64, seq: u64, ok: bool, reason: u32)
-    | Detach(room_num: u32, term: u64, seq: u64, reason: u32) | LeaseRequest(room_num: u32,
-    term: u64, seq: u64) | LeaseGrant(room_num: u32, term: u64, seq: u64, remaining_ms: u32)
-    | Fence(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64) | FenceAck(
-    room_num: u32, term: u64, seq: u64) | FenceTable(room_num: u32, term: u64, seq: u64,
-    fences: List[(u64, u64)]) | FenceTableAck(room_num: u32, term: u64, seq: u64) | Layer(
-    room_num: u32, term: u64, seq: u64, layer_num: u32, participant: u64, epoch: u64,
-    kind: sdp.Codec, rid: Bytes)
+pub type LinkMsg =
+    Hello(version: u32, node: NodeId)
+    | Attach(room_num: u32, term: u64, seq: u64, room_name: Bytes)
+    | AttachAck(room_num: u32, term: u64, seq: u64, ok: bool, reason: u32)
+    | Detach(room_num: u32, term: u64, seq: u64, reason: u32)
+    | LeaseRequest(room_num: u32, term: u64, seq: u64)
+    | LeaseGrant(room_num: u32, term: u64, seq: u64, remaining_ms: u32)
+    | Fence(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64)
+    | FenceAck(room_num: u32, term: u64, seq: u64)
+    | FenceTable(room_num: u32, term: u64, seq: u64, fences: List[(u64, u64)])
+    | FenceTableAck(room_num: u32, term: u64, seq: u64)
+    | Layer(room_num: u32, term: u64, seq: u64, layer_num: u32, participant: u64, epoch: u64,
+        kind: sdp.Codec, rid: Bytes)
 
 /// Messages carried on each room's own bidirectional stream (urgency 1).
 /// Every message carries `(room_num, term, seq)`.
-pub type RoomMsg = RoomOpen(room_num: u32, term: u64, seq: u64) | AdmitReq(room_num: u32, term: u64,
-    seq: u64, req_id: u64, participant_hint: u64) | AdmitResp(room_num: u32, term: u64, seq: u64,
-    req_id: u64, ok: bool, participant: u64, epoch: u64, reason: u32) | Subscribe(room_num: u32,
-    term: u64, seq: u64, layer_num: u32, on: bool) | WantedMask(room_num: u32, term: u64, seq: u64,
-    participant: u64, epoch: u64, pub_slot: u32, mask: u8) | SwitchReq(room_num: u32, term: u64,
-    seq: u64, layer_num: u32, fir: bool) | Score(room_num: u32, term: u64, seq: u64,
-    participant: u64, epoch: u64, pub_slot: u32, score: i64, murmur: i64) | SenderReport(
-    room_num: u32, term: u64, seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32, rtp_ts: u32,
-    packets: u32, octets: u32) | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32,
-    rtp_seqs: List[u16])
+pub type RoomMsg =
+    RoomOpen(room_num: u32, term: u64, seq: u64)
+    | AdmitReq(room_num: u32, term: u64, seq: u64, req_id: u64, participant_hint: u64)
+    | AdmitResp(room_num: u32, term: u64, seq: u64, req_id: u64, ok: bool, participant: u64,
+        epoch: u64, reason: u32)
+    | Subscribe(room_num: u32, term: u64, seq: u64, layer_num: u32, on: bool)
+    | WantedMask(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64, pub_slot: u32,
+        mask: u8)
+    | SwitchReq(room_num: u32, term: u64, seq: u64, layer_num: u32, fir: bool)
+    | Score(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64, pub_slot: u32,
+        score: i64, murmur: i64)
+    | SenderReport(room_num: u32, term: u64, seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32,
+        rtp_ts: u32, packets: u32, octets: u32)
+    | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32, rtp_seqs: List[u16])
 
 /// CAS-2: prepend the 8-byte media header `(room_num: u32, layer_num: u32)` to `rtp`.
 pub fn write_media_datagram(room_num: u32, layer_num: u32, rtp_pkt: Bytes, mut out: Bytes) {

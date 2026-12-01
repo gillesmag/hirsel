@@ -2,10 +2,23 @@
 // reads past it, and leaves the caller's offset unchanged when it refuses.
 /// Why input was refused. Each case is named after the moqt-23 §12 code it closes the session
 /// or rejects the request with (`refusal`); `Truncated` only says more bytes are needed.
-pub type WireError = Truncated | Bounds | ProtocolViolation | MalformedKeyValue | MalformedAuthToken
-    | InvalidStreamHeader | MalformedObject | InvalidObjectStatus | MalformedMessage
-    | InvalidTrackNamespace | UnexpectedMessage | InvalidParameter | DeltaEncodingOverflow
-    | FieldLengthExceeded | InvalidFilter | NoCapacity(Capacity)
+pub type WireError =
+    Truncated
+    | Bounds
+    | ProtocolViolation
+    | MalformedKeyValue
+    | MalformedAuthToken
+    | InvalidStreamHeader
+    | MalformedObject
+    | InvalidObjectStatus
+    | MalformedMessage
+    | InvalidTrackNamespace
+    | UnexpectedMessage
+    | InvalidParameter
+    | DeltaEncodingOverflow
+    | FieldLengthExceeded
+    | InvalidFilter
+    | NoCapacity(Capacity)
 
 /// What a refusal does: wait for more bytes, close the session with a moqt-23 §12.1 code, or
 /// answer the request with REQUEST_ERROR and a §12.3 code.
@@ -27,8 +40,11 @@ pub type Location: key {
 pub type KeyValue: key = Number(kind: u64, value: u64) | Data(kind: u64, value: Bytes)
 
 /// moqt-23 §8.9.
-pub type Token: key = Delete(alias: u64) | Register(alias: u64, kind: u64, value: Bytes) | UseAlias(
-    alias: u64) | UseValue(kind: u64, value: Bytes)
+pub type Token: key =
+    Delete(alias: u64)
+    | Register(alias: u64, kind: u64, value: Bytes)
+    | UseAlias(alias: u64)
+    | UseValue(kind: u64, value: Bytes)
 
 type Cursor {
     at: u64,

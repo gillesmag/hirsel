@@ -91,26 +91,64 @@ pub type PeerParams {
 
 pub type Output = Transmit(to: Addr, at: u64, len: u64, ecn: u8, send_at: u64) | Wake(at: u64)
 
-pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId)
-    | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(
-    ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64,
-    final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle,
-    PayloadSlice) | Closed(ConnectionHandle, CloseReason)
+pub type Event =
+    Connected(c: ConnectionHandle, alpn: String)
+    | Opened(ConnectionHandle, StreamId)
+    | Readable(ConnectionHandle, StreamId)
+    | Writable(ConnectionHandle, StreamId)
+    | Acked(ConnectionHandle, StreamId)
+    | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64)
+    | Stopped(ConnectionHandle, StreamId, u64)
+    | Datagram(ConnectionHandle, PayloadSlice)
+    | Closed(ConnectionHandle, CloseReason)
 
-pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset
+pub type CloseReason =
+    Transport(code: u64, frame: u64)
+    | Application(code: u64)
+    | Idle
+    | Reset
     | Refused(Refusal)
 
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 
-pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(
-    PathError) | Capacity(Capacity) | CidSetting(CidError) | CidExhausted | ReceiveWindow | Limit
-    | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(
-    u64) | TooLarge(u64) | Unsupported
+pub type QuicError =
+    Config
+    | RetrySetting(RetryError)
+    | AckSetting(AckError)
+    | PathSetting(PathError)
+    | Capacity(Capacity)
+    | CidSetting(CidError)
+    | CidExhausted
+    | ReceiveWindow
+    | Limit
+    | Handshake(handshake.Error)
+    | UnknownConnection
+    | UnknownStream
+    | StreamState
+    | StreamReset(u64)
+    | TooLarge(u64)
+    | Unsupported
 
-pub type DropReason: key = DatagramTooShort | SmallInitial | SmallUnsupportedVersion
-    | VersionNegotiation | UnsupportedVersion | MalformedHeader | UnknownConnection | WrongPath
-    | SampleTooShort | KeysUnavailable | PacketProtection | Duplicate | Draining | Gaps
-    | CidExhausted | ReceiveBuffer | DatagramBuffer | DatagramLate | Truncated
+pub type DropReason: key =
+    DatagramTooShort
+    | SmallInitial
+    | SmallUnsupportedVersion
+    | VersionNegotiation
+    | UnsupportedVersion
+    | MalformedHeader
+    | UnknownConnection
+    | WrongPath
+    | SampleTooShort
+    | KeysUnavailable
+    | PacketProtection
+    | Duplicate
+    | Draining
+    | Gaps
+    | CidExhausted
+    | ReceiveBuffer
+    | DatagramBuffer
+    | DatagramLate
+    | Truncated
 
 const MAX_NUMBER: u64 = (1u64 << 62) - 1
 

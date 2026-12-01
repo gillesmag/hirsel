@@ -3,9 +3,16 @@ pub opaque type Shape[T]: shareable + send {
     plan: Arc[std.json.JsonPlan]
 }
 
-pub type ShapeError = Plan(std.json.TypedError) | Encode(std.codec.EncodeError) | Codec(
-    std.codec.DecodeError) | Missing(String) | Unknown(String) | WrongKind(String) | Range(String)
-    | Build(BuildError) | ShapeDepth
+pub type ShapeError =
+    Plan(std.json.TypedError)
+    | Encode(std.codec.EncodeError)
+    | Codec(std.codec.DecodeError)
+    | Missing(String)
+    | Unknown(String)
+    | WrongKind(String)
+    | Range(String)
+    | Build(BuildError)
+    | ShapeDepth
 
 pub fn shape[T](c: std.codec.Codec[T]) -> Result[Shape[T], ShapeError] {
     let desc = std.codec.describe(c) ?=> |e| Encode(e)

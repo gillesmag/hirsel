@@ -6,8 +6,14 @@
 /// SEM-10's decode errors; each u64 is a byte offset, into the writer's schema for
 /// `Schema` and into the decoded bytes otherwise. `Value(i)`: the `from` of a `via` codec
 /// refused the value that starts at i.
-pub type DecodeError = Truncated(u64) | Invalid(u64) | Utf8(u64) | Duplicate(u64) | Trailing(u64)
-    | Schema(u64) | Value(u64)
+pub type DecodeError =
+    Truncated(u64)
+    | Invalid(u64)
+    | Utf8(u64)
+    | Duplicate(u64)
+    | Trailing(u64)
+    | Schema(u64)
+    | Value(u64)
 
 fn invalid_at(at: u64) -> DecodeError {
     Invalid(at)

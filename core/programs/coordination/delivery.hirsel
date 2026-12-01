@@ -14,8 +14,10 @@ pub type Publication: codec + key + send {
     value: Option[Bytes]
 }
 
-pub type Operation: codec + key + send = Participant(coordination.reservation.Command) | Notify(
-    Notice) | Publish(Publication)
+pub type Operation: codec + key + send =
+    Participant(coordination.reservation.Command)
+    | Notify(Notice)
+    | Publish(Publication)
 
 pub type Wire: codec + send {
     operation: Operation
@@ -27,8 +29,12 @@ pub type Grant: send {
     attempt: u64
 }
 
-pub type Proof: codec + key + send = NoProof | Phase(reservation.Receipt) | Delivered(Notice)
-    | Refused(Notice, Bytes) | Published(Publication)
+pub type Proof: codec + key + send =
+    NoProof
+    | Phase(reservation.Receipt)
+    | Delivered(Notice)
+    | Refused(Notice, Bytes)
+    | Published(Publication)
 
 pub type Job: codec + key + send {
     slot: Bytes,
@@ -78,7 +84,11 @@ pub opaque type Targets {
     supervisor: runner.triggers.Entry[Wake]
 }
 
-pub type Error = Store(store.Error) | Trigger(runner.triggers.Error) | Invalid | Conflict
+pub type Error =
+    Store(store.Error)
+    | Trigger(runner.triggers.Error)
+    | Invalid
+    | Conflict
     | Exhausted
 
 pub fn declare_tables(mut d: store.Declare, triggers: runner.triggers.Tables,

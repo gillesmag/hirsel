@@ -22,7 +22,11 @@ pub type Unmoved: codec + send {
     refused: places.MoveRefused
 }
 
-pub type Error: send = Name | SlugTaken | Lifecycle(lifecycle.Invalid) | Store(store.Error)
+pub type Error: send =
+    Name
+    | SlugTaken
+    | Lifecycle(lifecycle.Invalid)
+    | Store(store.Error)
     | Trigger(runner.triggers.Error)
 
 const NAME_MAX: u64 = 64

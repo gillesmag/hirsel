@@ -121,8 +121,12 @@ fn publish_route() -> outbox.Route {
         backoff_ms: 10)
 }
 
-type Action: codec + send = StageNotice | Redrive(Bytes, u64) | Acknowledge(delivery.Ack)
-    | StageValue(Option[Bytes]) | FailFold(delivery.Ack)
+type Action: codec + send =
+    StageNotice
+    | Redrive(Bytes, u64)
+    | Acknowledge(delivery.Ack)
+    | StageValue(Option[Bytes])
+    | FailFold(delivery.Ack)
 
 fn action(mut tx: store.Tx, env: (Producer, Action)) -> Result[(), ()] {
     let h = view env.0

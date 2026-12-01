@@ -8,7 +8,11 @@ pub opaque type Serving[T, E] {
     call_ms: u32
 }
 
-pub type ClaimError[E] = Link(CallError) | Entry(E) | Faulted(runner.Fault) | Turned(runner.Refusal)
+pub type ClaimError[E] =
+    Link(CallError)
+    | Entry(E)
+    | Faulted(runner.Fault)
+    | Turned(runner.Refusal)
     | Unanswered
 
 /// Subscribes to the family's ready view for queue `key`. `call_ms` is the deadline of

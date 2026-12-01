@@ -23,8 +23,12 @@ pub type PublicationError: shareable + send = RevisionUnknown | Store(Error)
 
 const PUBLICATION_TABLE: String = "hirsel.publications"
 
-type PublicationRow: codec + send = Count(u64) | Hold(PublicationKey, u64, u64) | Member(
-    PublicationKey) | Object(u64, u64) | Chunk(Bytes)
+type PublicationRow: codec + send =
+    Count(u64)
+    | Hold(PublicationKey, u64, u64)
+    | Member(PublicationKey)
+    | Object(u64, u64)
+    | Chunk(Bytes)
 
 fn publication_count_key() -> Bytes {
     b"c"

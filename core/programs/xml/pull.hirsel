@@ -11,9 +11,21 @@ pub fn defaults() -> Limits {
         max_steps: 8388608)
 }
 
-pub type Error = Syntax | BadEncoding | UnsupportedEncoding | BadCharacter | BadNamespace
-    | UnknownEntity | DtdForbidden | ByteLimit | DepthLimit | AttributeLimit | NameLimit | StepLimit
-    | Resources(Capacity) | ParserFailed
+pub type Error =
+    Syntax
+    | BadEncoding
+    | UnsupportedEncoding
+    | BadCharacter
+    | BadNamespace
+    | UnknownEntity
+    | DtdForbidden
+    | ByteLimit
+    | DepthLimit
+    | AttributeLimit
+    | NameLimit
+    | StepLimit
+    | Resources(Capacity)
+    | ParserFailed
 
 pub type Name {
     qualified: String,
@@ -37,7 +49,11 @@ pub type Instruction {
     data: String
 }
 
-pub type Event = Start(Element) | End(String) | Text(String) | Comment(String)
+pub type Event =
+    Start(Element)
+    | End(String)
+    | Text(String)
+    | Comment(String)
     | ProcessingInstruction(Instruction)
 
 type Frame {

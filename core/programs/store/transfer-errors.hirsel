@@ -1,5 +1,9 @@
-pub type DeployFailure: send = Store(types.Failure) | Scratch(types.Failure) | ExportMismatch
-    | ImportMalformed | Drift
+pub type DeployFailure: send =
+    Store(types.Failure)
+    | Scratch(types.Failure)
+    | ExportMismatch
+    | ImportMalformed
+    | Drift
 
 fn scratch_result[T](take answer: Result[T, types.Failure]) -> Result[T, DeployFailure] {
     match take answer {

@@ -185,8 +185,9 @@ type Disarmed {
     hold: Option[(types.StoreKey, AbandonScratch, u64)]
 }
 
-type Handoff = Issued(Disarmed, history.IssuedRegisterHead) | NotIssued(Armed,
-    history.PreparedRegisterHead, types.Failure)
+type Handoff =
+    Issued(Disarmed, history.IssuedRegisterHead)
+    | NotIssued(Armed, history.PreparedRegisterHead, types.Failure)
 
 fn hold_handoff(take armed: Armed, tag: std.object.ETag,
     take candidate: history.PreparedRegisterHead, deadline: u64) -> Handoff waits {
@@ -240,19 +241,29 @@ type ClaimPublished[T] {
     admitted: T
 }
 
-type ClaimPhase[T] = Init | Acquiring(HoldGuard) | Held(HoldGuard, u64) | NoHold(std.object.Client,
-    StreamLane, TailBuffers) | ReadyToBuild(Armed, Option[u64]) | HIssued(Disarmed,
-    history.IssuedRegisterHead, history.HistoryHead, Option[format.StreamRef], Bytes,
-    pager.JournalReplay, T) | HeadPublished(ClaimPublished[T]) | Claimed | FailedPreH(types.Failure,
-    Option[AbandonResult]) | HAmbiguous(Option[types.StoreKey], types.Failure) | FailedPostH(
-    types.Failure)
+type ClaimPhase[T] =
+    Init
+    | Acquiring(HoldGuard)
+    | Held(HoldGuard, u64)
+    | NoHold(std.object.Client, StreamLane, TailBuffers)
+    | ReadyToBuild(Armed, Option[u64])
+    | HIssued(Disarmed, history.IssuedRegisterHead, history.HistoryHead, Option[format.StreamRef],
+        Bytes, pager.JournalReplay, T)
+    | HeadPublished(ClaimPublished[T])
+    | Claimed
+    | FailedPreH(types.Failure, Option[AbandonResult])
+    | HAmbiguous(Option[types.StoreKey], types.Failure)
+    | FailedPostH(types.Failure)
 
 pub opaque resource type ClaimMachine[T] {
     phase: ClaimPhase[T]
 } drop(machine) {}
 
-pub type ClaimStep[T] = ClaimRestart | ClaimConflict | ClaimFailed(types.Failure) | ClaimDone(
-    history.HistoryRegister, pager.JournalReplay, T, Bytes)
+pub type ClaimStep[T] =
+    ClaimRestart
+    | ClaimConflict
+    | ClaimFailed(types.Failure)
+    | ClaimDone(history.HistoryRegister, pager.JournalReplay, T, Bytes)
 
 fn claim_pre_h_failure[T](mut machine: ClaimMachine[T], take armed: Armed,
     take problem: types.Failure) -> (std.object.Client, StreamLane, TailBuffers, ClaimStep[

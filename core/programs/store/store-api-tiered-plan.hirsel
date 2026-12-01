@@ -1,5 +1,6 @@
-type TieredIndexChunk = ChunkReady(pager.TieredWritePlan, List[transfer.StepOp]) | ChunkDuplicate(
-    Bytes, Bytes)
+type TieredIndexChunk =
+    ChunkReady(pager.TieredWritePlan, List[transfer.StepOp])
+    | ChunkDuplicate(Bytes, Bytes)
 
 fn index_build_has_overlay(tree: pages.PageTree, id: u32) -> bool {
     if let Some(replay) = view tree.replay {

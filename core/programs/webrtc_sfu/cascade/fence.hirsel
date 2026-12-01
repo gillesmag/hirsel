@@ -2,7 +2,11 @@
 // transitive leases with drift bounds, per-unit deadline enforcement through
 // `router.Observer` + `Change.{Revoke, Suspend, SetLease}`, persistent grant
 // ledgers surviving link loss, staged batch purging, term fencing, and ordered reattach.
-pub type FenceTraceKind: key = TraceFenceTable | TraceFenceTableAck | TraceLeaseGrant | TraceFence
+pub type FenceTraceKind: key =
+    TraceFenceTable
+    | TraceFenceTableAck
+    | TraceLeaseGrant
+    | TraceFence
     | TraceFenceAck
 
 pub type FenceTrace {

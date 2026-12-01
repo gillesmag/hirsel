@@ -48,6 +48,12 @@ pub fn full_refusal(cause: StoreCapacity) -> String {
     take line
 }
 
-pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(
-    Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity)
+pub type StoreCapacity: shareable + cross =
+    Journal(Capacity)
+    | Resident(Capacity)
+    | Allocation(Capacity)
+    | Cache(Capacity)
+    | Slots(Capacity)
+    | Pins(Capacity)
+    | Register(Capacity)
     | OpeningShare(Capacity)

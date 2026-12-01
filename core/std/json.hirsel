@@ -14,8 +14,14 @@
 // and last-value rule is ObjectIndex, below. A number keeps its spelling: the document is
 // rendered as read, and no float is formatted.
 @compact(u32)
-pub type Json = Null | False | True | Num(Text) | Str(Text) | Arr(IndexedSpan[Json]) | Obj(
-    IndexedSpan[Member])
+pub type Json =
+    Null
+    | False
+    | True
+    | Num(Text)
+    | Str(Text)
+    | Arr(IndexedSpan[Json])
+    | Obj(IndexedSpan[Member])
 
 /// One object member: its decoded key, then its value.
 @compact(u32)
@@ -31,7 +37,12 @@ pub type Member {
 /// the sizing pass encountered a 129th nested array or object. WrongKind(i)
 /// means a cursor reader expected another kind at i. IntegerRange(i) means
 /// the integer at i does not fit the requested width.
-pub type Error = Syntax(u64) | NotFinite(u64) | Build(BuildError) | Depth | WrongKind(u64)
+pub type Error =
+    Syntax(u64)
+    | NotFinite(u64)
+    | Build(BuildError)
+    | Depth
+    | WrongKind(u64)
     | IntegerRange(u64)
 
 const MAX_DEPTH: u64 = 128
@@ -144,8 +155,14 @@ pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(Str
 }
 
 /// One owned JSON node with children already constructed as T.
-pub type TreeValue[T] = Null | False | True | Num(String) | Str(String) | Arr(List[T]) | Obj(Map[
-    String, T])
+pub type TreeValue[T] =
+    Null
+    | False
+    | True
+    | Num(String)
+    | Str(String)
+    | Arr(List[T])
+    | Obj(Map[String, T])
 
 /// Parses one JSON value into the caller's owned tree, using the same input
 /// grammar and error offsets as size. Calls before in preorder, before reading
@@ -1393,8 +1410,16 @@ pub type JsonPlan: shareable + send {
 
 pub type Profile: key = Strict | Interop
 
-pub type Shape: shareable + send = Atom(u8) | Array(u64) | Pairs(u64, u64) | Optional(u64)
-    | Outcome(u64, u64) | Tuple(List[u64]) | Record(List[Field]) | Sum(List[Variant]) | Via(u64)
+pub type Shape: shareable + send =
+    Atom(u8)
+    | Array(u64)
+    | Pairs(u64, u64)
+    | Optional(u64)
+    | Outcome(u64, u64)
+    | Tuple(List[u64])
+    | Record(List[Field])
+    | Sum(List[Variant])
+    | Via(u64)
 
 pub type Field: shareable + send {
     name: String,
@@ -1416,13 +1441,25 @@ pub type ShapeFact: shareable + send {
 
 pub type SchemaIssue = NullableOption | EmptyListElement | EmptyMapEntry | NonConsumingCycle
 
-pub type InputIssue = InvalidUtf8 | ExpectedValue | InvalidNumber | InvalidBase64 | UnknownMember
-    | DuplicateMember | MissingMember | DepthLimit | CodecValue(codec.DecodeError)
+pub type InputIssue =
+    InvalidUtf8
+    | ExpectedValue
+    | InvalidNumber
+    | InvalidBase64
+    | UnknownMember
+    | DuplicateMember
+    | MissingMember
+    | DepthLimit
+    | CodecValue(codec.DecodeError)
 
 /// Input offsets are byte offsets in the original JSON. Paths use RFC 6901
 /// JSON Pointer, with the empty string denoting the root.
-pub type TypedError = Input(u64, String, InputIssue) | Schema(u8, SchemaIssue) | CodecFormat(
-    codec.EncodeError) | LengthOverflow | Capacity(Capacity)
+pub type TypedError =
+    Input(u64, String, InputIssue)
+    | Schema(u8, SchemaIssue)
+    | CodecFormat(codec.EncodeError)
+    | LengthOverflow
+    | Capacity(Capacity)
 
 /// Prepares the B-4 JSON profile of T. The format can be reused across values.
 pub fn typed[T: codec]() -> Result[Format[T], TypedError] {
@@ -2478,8 +2515,16 @@ type WriteCursor {
     pending: Option[u64],
 }
 
-type WritePiece = One(u8) | Two(u8, u8) | NullPiece | OutcomeKey(bool) | Scalar(u8) | InteropKey(
-    bool) | TextBytes(u64, u64) | RecordKey(u64, u64, bool) | VariantKey(u64, u64, u64)
+type WritePiece =
+    One(u8)
+    | Two(u8, u8)
+    | NullPiece
+    | OutcomeKey(bool)
+    | Scalar(u8)
+    | InteropKey(bool)
+    | TextBytes(u64, u64)
+    | RecordKey(u64, u64, bool)
+    | VariantKey(u64, u64, u64)
 
 fn write_cursor(root: u64) -> WriteCursor {
     WriteCursor(frames: [(0, 0); 64], top: 0, depth: 0, pos: 0, pending: Some(root))
@@ -3330,10 +3375,22 @@ fn write_decimal(w: TypedWriter, mut length: u64, negative: bool, coefficient: u
 }
 
 /// A malformed operation, unresolved pointer, failed assertion, or result build failure.
-pub type PatchError = InvalidPatch | InvalidOperation(u64) | InvalidPointer(u64) | MissingTarget(
-    u64) | MoveIntoChild(u64) | TestFailed(u64) | PatchResult(Error)
+pub type PatchError =
+    InvalidPatch
+    | InvalidOperation(u64)
+    | InvalidPointer(u64)
+    | MissingTarget(u64)
+    | MoveIntoChild(u64)
+    | TestFailed(u64)
+    | PatchResult(Error)
 
-type PatchNode = PNull | PFalse | PTrue | PNum(String) | PStr(String) | PArr(List[PatchNode])
+type PatchNode =
+    PNull
+    | PFalse
+    | PTrue
+    | PNum(String)
+    | PStr(String)
+    | PArr(List[PatchNode])
     | PObj(List[PatchMember])
 
 type PatchMember {

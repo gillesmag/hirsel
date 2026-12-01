@@ -148,8 +148,13 @@ fn push_capacity(mut line: String, cap: Capacity) {
     string.push(mut line, "\(cap.requested) bytes requested, \(cap.available) available")
 }
 
-pub type StartGrant: key + shareable + cross = ExecutableRoot | HostingTask | ByteBound
-    | PlaceRegistration | PlacePublisher | StoreShare
+pub type StartGrant: key + shareable + cross =
+    ExecutableRoot
+    | HostingTask
+    | ByteBound
+    | PlaceRegistration
+    | PlacePublisher
+    | StoreShare
 
 pub type StartCapacity: shareable + cross {
     grant: StartGrant,
@@ -385,9 +390,17 @@ pub type Shortfall: shareable + cross {
     needed: u64
 }
 
-pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
-    String) | InapplicableSetting(String) | Exceeds(Bound) | ServerReserve(Shortfall) | Full(
-    StartCapacity) | Route(BindError) | StopLost
+pub type StartError: send =
+    Open(OpenError)
+    | Listen(NetError)
+    | Missing(String)
+    | DuplicateSetting(String)
+    | InapplicableSetting(String)
+    | Exceeds(Bound)
+    | ServerReserve(Shortfall)
+    | Full(StartCapacity)
+    | Route(BindError)
+    | StopLost
 
 // A code identity (PROG-5) is a version byte and its UTF-8 text.
 fn push_identity(mut line: String, identity: Bytes) {

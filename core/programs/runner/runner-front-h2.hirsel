@@ -263,9 +263,17 @@ pub fn h2_idle_engine_bytes(cfg: H2FrontConfig) -> u64 {
 
 // ---------------------------------------------------------------------------------------
 // Front <-> HTTP/2 connection messages.
-type H2FrontInbox: send = H2Chunk(Bytes) | H2ReadEof | H2ReadFailed(NetError) | H2Written(Result[(),
-    NetError]) | H2ReadOrder(u32, ClientReadOrder) | H2WriteOrder(u32, ClientWriteOrder)
-    | H2LegClosed(u32) | H2WorkDone(u32) | H2PlaceFound(u32, u64, PlaceAnswer) | H2Stop(u64)
+type H2FrontInbox: send =
+    H2Chunk(Bytes)
+    | H2ReadEof
+    | H2ReadFailed(NetError)
+    | H2Written(Result[(), NetError])
+    | H2ReadOrder(u32, ClientReadOrder)
+    | H2WriteOrder(u32, ClientWriteOrder)
+    | H2LegClosed(u32)
+    | H2WorkDone(u32)
+    | H2PlaceFound(u32, u64, PlaceAnswer)
+    | H2Stop(u64)
 
 type H2RouteLeg: send {
     id: LegId,

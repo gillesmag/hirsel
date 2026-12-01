@@ -107,14 +107,37 @@ pub type Build: send {
 // as `number`, and the collection's `rows` rows keep reading under the numbers
 // they were written in. `Drops(collection, rows)`: its rows are deleted.
 // `Renames(collection, to)`.
-pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredCollection) | Builds(
-    Build) | Drops(DeclaredCollection, u64) | Renames(DeclaredCollection, String)
+pub type EvolutionStep: send =
+    Resolves(String, u16, u64)
+    | Creates(DeclaredCollection)
+    | Builds(Build)
+    | Drops(DeclaredCollection, u64)
+    | Renames(DeclaredCollection, String)
 
-pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
-    | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
-    | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
-    | RenamedLate | AmbiguousRename | HopLate | HopFork | HopLine | HopUndeclared | SeedLate
-    | SeedStored | TargetUnowned | SeedConflict(SeedKeys) | ReadRefused(String) | ReadsOver(String)
+pub type RefusalReason: codec + shareable + cross =
+    FieldNotDeclared
+    | FieldNotStored
+    | VariantNotDeclared
+    | VariantMoved
+    | TypeChanged
+    | KeyChanged
+    | KindChanged
+    | CollectionNotDeclared
+    | UniqueConflict(ConflictKeys)
+    | FormerDeclared
+    | RenamedBoth
+    | RenamedLate
+    | AmbiguousRename
+    | HopLate
+    | HopFork
+    | HopLine
+    | HopUndeclared
+    | SeedLate
+    | SeedStored
+    | TargetUnowned
+    | SeedConflict(SeedKeys)
+    | ReadRefused(String)
+    | ReadsOver(String)
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole

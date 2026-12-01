@@ -1,4 +1,7 @@
-type ProgressEvent: cross = Peer(Client[Client[u64]]) | Spinner(Client[u64]) | Answered(u64)
+type ProgressEvent: cross =
+    Peer(Client[Client[u64]])
+    | Spinner(Client[u64])
+    | Answered(u64)
     | CallFailed(String)
 
 type Progress: cross {

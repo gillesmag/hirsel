@@ -6,9 +6,18 @@
 // Fenced(e) knows no holder: it ends as an error, and the host's retry with the
 // same ClaimAuth is refused Superseded before any write.
 /// Why a place refused the host's install.
-pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
-    | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)
-    | InstallPredecessor(Bytes) | InstallUnsettled
+pub type InstallRefusal: codec + send =
+    InstallHeld
+    | InstallStore
+    | InstallPlace
+    | InstallMigration
+    | InstallCurrent
+    | InstallIdentity
+    | InstallCapacity
+    | InstallConfig
+    | InstallWrongVersion(u64)
+    | InstallPredecessor(Bytes)
+    | InstallUnsettled
 
 fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin])] {
     match problem {

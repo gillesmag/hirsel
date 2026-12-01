@@ -3,8 +3,9 @@ type Stateless {
     wire: Bytes
 }
 
-type Staged = StatelessReply | Packet(slot: u64, handle: ConnectionHandle, kind: codec.PacketKind,
-    packet: StagedPacket)
+type Staged =
+    StatelessReply
+    | Packet(slot: u64, handle: ConnectionHandle, kind: codec.PacketKind, packet: StagedPacket)
 
 const NO_SLOT: u64 = 0xffffffffffffffff
 

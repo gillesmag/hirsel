@@ -223,8 +223,9 @@ pub fn lease_cut_inventories(installed: TieredCompaction, roots: List[pages.Root
 
 // A queue row's value once this cut moved it: the copied page with its moved
 // path, or the copied BLOB with the reference it had.
-type TieredQueueValue: send = MovedQueuePage(page_layout.Slot) | MovedQueueBlob(page_layout.BlobRef,
-    Arc[Bytes])
+type TieredQueueValue: send =
+    MovedQueuePage(page_layout.Slot)
+    | MovedQueueBlob(page_layout.BlobRef, Arc[Bytes])
 
 // A queue row this cut's compaction moved. T2 emits its copy under the
 // collection, and a BLOB under the logical key, of the index row it matched.

@@ -1,5 +1,8 @@
-pub type HistoryWrite = HistoryApplied(std.object.ETag) | HistoryConflict(std.object.ETag)
-    | HistoryRefused(std.object.Error) | HistoryUndecided
+pub type HistoryWrite =
+    HistoryApplied(std.object.ETag)
+    | HistoryConflict(std.object.ETag)
+    | HistoryRefused(std.object.Error)
+    | HistoryUndecided
 
 pub fn history_fetch_head(mut client: std.object.Client, mut raw_bytes: Bytes, deadline: u64) ->
     Result[std.object.ETag, std.object.Error] waits {
@@ -316,8 +319,11 @@ pub fn history_publish_base(mut client: std.object.Client, id: types.StoreKey,
     }
 }
 
-pub type HistoryClaimResult = HistoryClaimed(HistoryRegister) | HistoryClaimMoved(bool)
-    | HistoryClaimLost | HistoryClaimUncertain
+pub type HistoryClaimResult =
+    HistoryClaimed(HistoryRegister)
+    | HistoryClaimMoved(bool)
+    | HistoryClaimLost
+    | HistoryClaimUncertain
 
 // Keep only the bytes changed by the claim so the final GET can overwrite
 // the admitted buffer. All other bytes must match the prepared replacement.
@@ -422,8 +428,11 @@ pub fn prepare_register_head(mut raw: Bytes, head: HistoryHead, authority: Bytes
     Ok(PreparedRegisterHead(head, attach: take attach, raw: replace(mut raw, list.new())))
 }
 
-pub type RegisterClaimWrite = RegisterClaimApplied(HistoryRegister) | RegisterClaimConflict
-    | RegisterClaimRefused(std.object.Error) | RegisterClaimUndecided
+pub type RegisterClaimWrite =
+    RegisterClaimApplied(HistoryRegister)
+    | RegisterClaimConflict
+    | RegisterClaimRefused(std.object.Error)
+    | RegisterClaimUndecided
 
 pub fn return_prepared_body(take prepared: PreparedRegisterHead, mut body: Bytes) {
     let PreparedRegisterHead(raw: take raw, ..) = take prepared

@@ -80,10 +80,13 @@ type Held {
     msgs: List[router.Carried]
 }
 
-pub type Event = Fenced(peer.Participant) | Fault(room: peer.RoomId, error: router.RouterError)
-    | Layers(room: peer.RoomId, publication: router.PublicationId, mask: u8) | Speakers(
-    room: peer.RoomId, top: Inline[u64, 8], count: u8) | Offer(who: peer.Participant, version: u64,
-    text: Bytes) | Shut(who: peer.Participant)
+pub type Event =
+    Fenced(peer.Participant)
+    | Fault(room: peer.RoomId, error: router.RouterError)
+    | Layers(room: peer.RoomId, publication: router.PublicationId, mask: u8)
+    | Speakers(room: peer.RoomId, top: Inline[u64, 8], count: u8)
+    | Offer(who: peer.Participant, version: u64, text: Bytes)
+    | Shut(who: peer.Participant)
 
 pub opaque type Unit {
     r: router.Router,

@@ -5,11 +5,13 @@ pub opaque type Tool[Ctx: send]: send {
     decode: own[send] fn(String) -> Result[Prepared[Ctx], std.json.TypedError]
 }
 
-pub type Handler[A: codec + send, Ctx: send]: send = Streamed(fn(A, mut Call, Clock, Caller[Ctx]) ->
-    Step waits) | Immediate(fn(A, Caller[Ctx]) -> ToolReply waits)
+pub type Handler[A: codec + send, Ctx: send]: send =
+    Streamed(fn(A, mut Call, Clock, Caller[Ctx]) -> Step waits)
+    | Immediate(fn(A, Caller[Ctx]) -> ToolReply waits)
 
-type Prepared[Ctx: send]: send = StreamedCall(own[send] fn(mut Call, Clock, Caller[Ctx]) ->
-    Step waits) | ImmediateCall(own[send] fn(Caller[Ctx]) -> ToolReply waits)
+type Prepared[Ctx: send]: send =
+    StreamedCall(own[send] fn(mut Call, Clock, Caller[Ctx]) -> Step waits)
+    | ImmediateCall(own[send] fn(Caller[Ctx]) -> ToolReply waits)
 
 /// A tool with no progress events can reply with JSON and set request refusals
 /// before committing the HTTP response headers.
@@ -67,8 +69,9 @@ pub type ResourceHandler: shareable + send {
     read: fn() -> Result[String, String] waits
 }
 
-pub type Catalog[Ctx: send]: shareable + send = Fixed(fn() -> List[Tool[Ctx]]) | Dynamic(Dir,
-    String, u64, fn(Dir, String) -> List[Tool[Ctx]] waits)
+pub type Catalog[Ctx: send]: shareable + send =
+    Fixed(fn() -> List[Tool[Ctx]])
+    | Dynamic(Dir, String, u64, fn(Dir, String) -> List[Tool[Ctx]] waits)
 
 pub type Server[Ctx: send]: shareable + send {
     identity: rpc.Identity,

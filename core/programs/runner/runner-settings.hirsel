@@ -79,11 +79,13 @@ pub type OutOfRange: shareable + cross + send {
 
 // `Range` names every out-of-range setting a binding step checks together, in
 // setting order, so one refusal reports all invalid siblings.
-pub type Refusal = Data(document: String, place: String, detail: std.data.Report) | UnknownPlace(
-    document: String, place: String) | Range(document: String, place: String, ranges: List[
-    OutOfRange]) | Deadline(document: String, place: String, source: Source, key: String,
-    period_ns: u64, now_ns: u64) | DuplicateJob(document: String, place: String, source: Source,
-    key: String, job: UpkeepJob)
+pub type Refusal =
+    Data(document: String, place: String, detail: std.data.Report)
+    | UnknownPlace(document: String, place: String)
+    | Range(document: String, place: String, ranges: List[OutOfRange])
+    | Deadline(document: String, place: String, source: Source, key: String, period_ns: u64,
+        now_ns: u64)
+    | DuplicateJob(document: String, place: String, source: Source, key: String, job: UpkeepJob)
 
 pub opaque type BoundPlace: shareable + send {
     template_funds: runner.HttpAllowances,

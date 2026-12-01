@@ -195,8 +195,14 @@ pub fn valid_field(name: Bytes, value: Bytes) -> bool {
     n == 0 || value[0] > 32 && value[n - 1] > 32
 }
 
-pub type RequestField: key = HostField | ExpectField | ConnectionField | UpgradeField | LengthField
-    | EncodingField | OtherField
+pub type RequestField: key =
+    HostField
+    | ExpectField
+    | ConnectionField
+    | UpgradeField
+    | LengthField
+    | EncodingField
+    | OtherField
 
 pub fn request_field(name: Bytes) -> RequestField {
     match list.len(name) {

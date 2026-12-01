@@ -16,8 +16,12 @@ type ResponseField: send {
 
 pub type BodyWriter = own[send] fn(mut Bytes, scoped fn(Bytes) -> bool waits) -> bool waits
 
-type ResponseBody: send = OwnedBody(FrozenBytes) | SharedBody(Arc[Bytes]) | JsonBody(Bytes, Arc[
-    json.JsonPlan], u64, u64, u64) | MeasuredBody(u64, BodyWriter) | FileBody(http_writer.FileSpan)
+type ResponseBody: send =
+    OwnedBody(FrozenBytes)
+    | SharedBody(Arc[Bytes])
+    | JsonBody(Bytes, Arc[json.JsonPlan], u64, u64, u64)
+    | MeasuredBody(u64, BodyWriter)
+    | FileBody(http_writer.FileSpan)
     | WorkerBody(u64)
 
 pub opaque type Response: send {
@@ -33,9 +37,18 @@ pub opaque type Response: send {
     read_permit: Option[ReadPermit]
 }
 
-pub type ResponseError: send = StatusInvalid | HeaderReserved | HeaderInvalid | HeadTooLarge(u64)
-    | UpgradeLimit(u64, u64) | StateLimit(u64, u64) | ProducerLimit(u64, u64) | InvalidUpgrade
-    | InvalidStream | Allocation(Capacity) | DateInvalid
+pub type ResponseError: send =
+    StatusInvalid
+    | HeaderReserved
+    | HeaderInvalid
+    | HeadTooLarge(u64)
+    | UpgradeLimit(u64, u64)
+    | StateLimit(u64, u64)
+    | ProducerLimit(u64, u64)
+    | InvalidUpgrade
+    | InvalidStream
+    | Allocation(Capacity)
+    | DateInvalid
 
 pub type JsonResponseError = JsonEncoding(json.TypedWriteError) | JsonResponse(ResponseError)
 
@@ -818,8 +831,12 @@ fn body_fault(mut b: WireBody, status: u16) -> BodyError {
     error
 }
 
-type BodyPiece = Buffered(http1.Span) | Received(http1.Span) | NeedBytes | BodyDone | BodyFailed(
-    BodyError)
+type BodyPiece =
+    Buffered(http1.Span)
+    | Received(http1.Span)
+    | NeedBytes
+    | BodyDone
+    | BodyFailed(BodyError)
 
 fn body_piece(mut b: WireBody, max: u64) -> BodyPiece {
     if let Some(e) = b.fault {
@@ -1035,8 +1052,12 @@ type Handover: send = ToUpgrade(upgrade.Offer) | ToStream(stream.Offer)
 
 pub type RequestEnd: send = Completed | PeerLost | TimedOut | AuthExpired | Draining | Transferred
 
-type Step = BudgetRefused(http_diagnostics.HandlerBudget) | Keep(u64, u64) | RepliedAndClose(
-    RequestEnd) | CloseConnection(RequestEnd) | MoveSocket(u64, Handover)
+type Step =
+    BudgetRefused(http_diagnostics.HandlerBudget)
+    | Keep(u64, u64)
+    | RepliedAndClose(RequestEnd)
+    | CloseConnection(RequestEnd)
+    | MoveSocket(u64, Handover)
 
 fn discard(take bytes_to_drop: Bytes) {}
 
@@ -1047,8 +1068,11 @@ fn write_succeeded(r: Result[(), NetError]) -> bool {
     }
 }
 
-type OutputResult = OutputRefused(http_diagnostics.HandlerBudget) | FinalReply(bool) | ClosingReply(
-    bool) | EndedReply(bool, RequestEnd)
+type OutputResult =
+    OutputRefused(http_diagnostics.HandlerBudget)
+    | FinalReply(bool)
+    | ClosingReply(bool)
+    | EndedReply(bool, RequestEnd)
 
 fn reject(mut b: WireBody, status: u16) -> Step waits {
     if b.committed || b.output_failed {
@@ -1182,8 +1206,13 @@ type Invocation[S: send]: send {
     replies: Receiver[Pull],
 }
 
-type Answer: send = Ordinary(Response) | Switch(upgrade.Offer) | StreamReply(stream.Spec, u64, u64)
-    | Refusal(u16) | Budget(http_diagnostics.HandlerBudget) | Rendered
+type Answer: send =
+    Ordinary(Response)
+    | Switch(upgrade.Offer)
+    | StreamReply(stream.Spec, u64, u64)
+    | Refusal(u16)
+    | Budget(http_diagnostics.HandlerBudget)
+    | Rendered
 
 type Worker[S: send, E: send]: send {
     invocation: Invocation[S],
@@ -1620,11 +1649,22 @@ fn handle_reply[S: send, E: send](mut b: WireBody, mut out: Bytes, take result: 
     }
 }
 
-type ConnectionSignal: send = ReadSlot(u64, Sender[ReadSignal]) | ReadDone(u64) | FirstResponse(u64)
-    | Source(u64, Ip, Sender[bool]) | EndNotice | Refused(u64) | Accepted(Socket, Ip, u64, Option[
-    http_front.ExchangeTarget]) | ListenerFailed(NetError) | PromoteUpgrade(UpgradeRequest)
-    | PromoteStream(StreamRequest) | Established(u64, u64) | Phase(u64, bool, Sender[bool])
-    | StreamReady(u64, u64, stream.StopHandle) | Stop(Arc[Option[u64]]) | StopExpired
+type ConnectionSignal: send =
+    ReadSlot(u64, Sender[ReadSignal])
+    | ReadDone(u64)
+    | FirstResponse(u64)
+    | Source(u64, Ip, Sender[bool])
+    | EndNotice
+    | Refused(u64)
+    | Accepted(Socket, Ip, u64, Option[http_front.ExchangeTarget])
+    | ListenerFailed(NetError)
+    | PromoteUpgrade(UpgradeRequest)
+    | PromoteStream(StreamRequest)
+    | Established(u64, u64)
+    | Phase(u64, bool, Sender[bool])
+    | StreamReady(u64, u64, stream.StopHandle)
+    | Stop(Arc[Option[u64]])
+    | StopExpired
 
 type ChildSlot: send = HttpChild(u64) | PromotedChild(u64)
 
@@ -1699,8 +1739,9 @@ type UpgradeRequest: send {
     reply: Sender[Option[upgrade.Transfer]]
 }
 
-type UpgradeDriver[U: send]: send = Direct(fn(take upgrade.Taken) waits) | Session(upgrade.Session[
-    U])
+type UpgradeDriver[U: send]: send =
+    Direct(fn(take upgrade.Taken) waits)
+    | Session(upgrade.Session[U])
 
 type UpgradeJob[U: send]: send {
     tasks: Tasks,
@@ -2215,7 +2256,9 @@ pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, bo
 
 /// Where a server's connections come from. TlsListeners completes a TLS 1.3
 /// handshake (TLS-9) on each accepted socket before its first request.
-pub type Ingress: send = Listeners(List[Listener]) | TlsListeners(List[Listener], https.Server)
+pub type Ingress: send =
+    Listeners(List[Listener])
+    | TlsListeners(List[Listener], https.Server)
     | Sessions(http_front.Front)
 
 type SessionsJob: send {
@@ -3421,9 +3464,16 @@ pub type MultipartLimits: key {
     part: u64
 }
 
-pub type MultipartError: key = MissingBoundary | BoundaryTooLong | InvalidBoundary
-    | InvalidMultipartType | InvalidPartHeaders | MissingFinalBoundary | MultipartTotalLimit
-    | MultipartHeaderLimit | MultipartPartLimit
+pub type MultipartError: key =
+    MissingBoundary
+    | BoundaryTooLong
+    | InvalidBoundary
+    | InvalidMultipartType
+    | InvalidPartHeaders
+    | MissingFinalBoundary
+    | MultipartTotalLimit
+    | MultipartHeaderLimit
+    | MultipartPartLimit
 
 /// Metadata for a form part. Header names and values retain wire order.
 pub type MultipartPart {

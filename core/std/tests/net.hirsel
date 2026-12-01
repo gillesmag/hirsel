@@ -468,8 +468,14 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
     endpoint.ip == net.LOCALHOST_V4 && endpoint.port != 0
 }
 
-type UdpSettlement = ReplyAndReuse | RoomDebited | RoomFull | InvalidReply | DropAndReuse
-    | SealWhileStaged | WithdrawAndReuse
+type UdpSettlement =
+    ReplyAndReuse
+    | RoomDebited
+    | RoomFull
+    | InvalidReply
+    | DropAndReuse
+    | SealWhileStaged
+    | WithdrawAndReuse
 
 fn udp_staging_server(take job: (Served[NetOp], UdpSettlement, ClockHand, Receiver[()])) ->
     bool waits {

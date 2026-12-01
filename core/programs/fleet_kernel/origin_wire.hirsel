@@ -5,8 +5,10 @@
 //   class          u8    (1 byte: 0 = Permit, 1 = Continue, 2 = Adopt)
 //   permit_epoch   u64   (8 bytes)
 //   permit_attempt Id16  (16 bytes: lo u64, hi u64)
-pub type OriginWireError: codec + key + send = BadLength(u64) | BadClass(u8) | EpochMismatch(u64,
-    u64)
+pub type OriginWireError: codec + key + send =
+    BadLength(u64)
+    | BadClass(u8)
+    | EpochMismatch(u64, u64)
 
 fn push_u64_le(mut out: Bytes, v: u64) {
     list.push(mut out, int.truncate(v & 0xff))

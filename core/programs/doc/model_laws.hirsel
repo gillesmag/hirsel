@@ -1,7 +1,16 @@
 // Independent sequential reader for admitted images. It decodes children in
 // wire order without using Doc's offset tables or borrowing any DocView.
-type Tree = Nil | Truth(bool) | Signed(i64) | Unsigned(u64) | Real(u64) | Stamp(i64, u32) | Text(
-    String) | Binary(Bytes) | Items(List[Tree]) | Fields(List[(String, Tree)])
+type Tree =
+    Nil
+    | Truth(bool)
+    | Signed(i64)
+    | Unsigned(u64)
+    | Real(u64)
+    | Stamp(i64, u32)
+    | Text(String)
+    | Binary(Bytes)
+    | Items(List[Tree])
+    | Fields(List[(String, Tree)])
 
 fn take_word(raw: Bytes, mut at: u64, w: u64) -> u64 {
     let mut bits = 0u64

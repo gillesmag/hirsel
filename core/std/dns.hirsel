@@ -10,8 +10,13 @@ pub type Name: key + send {
     wire: Bytes
 }
 
-pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes]) | Mx(
-    preference: u16, exchange: Name) | Srv(priority: u16, weight: u16, port: u16, target: Name)
+pub type Rdata: send =
+    A(u32)
+    | Aaaa(u64, u64)
+    | Cname(Name)
+    | Txt(List[Bytes])
+    | Mx(preference: u16, exchange: Name)
+    | Srv(priority: u16, weight: u16, port: u16, target: Name)
 
 pub type Record: send {
     owner: Name,
@@ -32,10 +37,33 @@ pub type Answer: send {
     payload: Option[u16]
 }
 
-pub type Error: send = NameText | Short | TooLarge | Counts | Label | NameLength | Pointer
-    | PointerLimit | RecordLength | Trailing | NotResponse | Question | Host | Opt | Net(NetError)
-    | Refused(Rcode) | NoServers | Exhausted | Mismatch | MessageLimit | CnameLimit | CnameLoop
-    | FrameLength | TruncatedStream | ConfigValue | ResolverLine(u64)
+pub type Error: send =
+    NameText
+    | Short
+    | TooLarge
+    | Counts
+    | Label
+    | NameLength
+    | Pointer
+    | PointerLimit
+    | RecordLength
+    | Trailing
+    | NotResponse
+    | Question
+    | Host
+    | Opt
+    | Net(NetError)
+    | Refused(Rcode)
+    | NoServers
+    | Exhausted
+    | Mismatch
+    | MessageLimit
+    | CnameLimit
+    | CnameLoop
+    | FrameLength
+    | TruncatedStream
+    | ConfigValue
+    | ResolverLine(u64)
 
 pub const MAX_MESSAGE: u64 = 65535
 

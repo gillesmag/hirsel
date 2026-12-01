@@ -24,8 +24,19 @@ pub type HttpBinding: codec + shareable + send {
     steps: u64,
 }
 
-pub type BindCheck: codec + shareable + cross = NoEntry | Mode | Op | DuplicateOp | Fields | Path
-    | Shape(u8, u8) | Status | StreamStatus(String) | Route | MetadataBytes | Reserved
+pub type BindCheck: codec + shareable + cross =
+    NoEntry
+    | Mode
+    | Op
+    | DuplicateOp
+    | Fields
+    | Path
+    | Shape(u8, u8)
+    | Status
+    | StreamStatus(String)
+    | Route
+    | MetadataBytes
+    | Reserved
 
 pub type BindError: codec + shareable + cross {
     op: String,

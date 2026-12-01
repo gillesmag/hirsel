@@ -87,9 +87,16 @@ type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 // or Pong (10) in its place among them. Sent reports that the transport accepted
 // the whole of a framed session's one Unit. Hint is the holder's `Advanced` for a reader
 // registered under its key (RUNNER-SPEC §16.5).
-type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64) | Chunk(List[(u64,
-    u64)], Bytes) | Messages(List[(u64, u64)], Bytes) | Control(u64, u8, Bytes) | Closed(u64,
-    FrontCause) | Written(u64, u64) | AcceptParked(u64, u64, u64) | Sent(u64) | Hint(store.Position)
+type FrontIn: codec + send =
+    Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64)
+    | Chunk(List[(u64, u64)], Bytes)
+    | Messages(List[(u64, u64)], Bytes)
+    | Control(u64, u8, Bytes)
+    | Closed(u64, FrontCause)
+    | Written(u64, u64)
+    | AcceptParked(u64, u64, u64)
+    | Sent(u64)
+    | Hint(store.Position)
 
 // Credit counts bytes for an exchange or a raw upgrade and messages for a framed
 // session. Bound is a framed session's cumulative call grant (calls, bytes). Framed
@@ -100,9 +107,18 @@ type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64
 // unit's Sent. Advanced is a holder's hint after a durable release (RUNNER-SPEC §16.5): the
 // Front passes it to the reader registered under the holder's key, as a datagram is passed,
 // and drops it when that reader's queue is full.
-type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Bound(u64, u64,
-    u64) | Frames(List[(u64, u64)], Bytes) | Close(u64, u16) | Reusable(u64) | Upgraded(u64)
-    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64) | Unit(u64, Option[u64], Bytes)
+type FrontOut: codec + send =
+    Routes(List[(String, String)])
+    | Credit(u64, u64)
+    | Bound(u64, u64, u64)
+    | Frames(List[(u64, u64)], Bytes)
+    | Close(u64, u16)
+    | Reusable(u64)
+    | Upgraded(u64)
+    | Framed(u64, u64, u64)
+    | ParkAccept(u64)
+    | ResumeAccept(u64)
+    | Unit(u64, Option[u64], Bytes)
     | Advanced(store.Position)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
@@ -189,8 +205,11 @@ fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
     }
 }
 
-pub type FrontAdmission: send = HttpOpen(std.http_front.Exchange) | LocalOpen(FrontLocalExchange)
-    | Parked(u64, u64, u64) | Traffic(FrontIn)
+pub type FrontAdmission: send =
+    HttpOpen(std.http_front.Exchange)
+    | LocalOpen(FrontLocalExchange)
+    | Parked(u64, u64, u64)
+    | Traffic(FrontIn)
 
 pub opaque type FrontFence: send {
     generation: u64,
@@ -199,7 +218,9 @@ pub opaque type FrontFence: send {
 
 // A Place with app routes publishes its Wire routes first. A key below their count is
 // a Wire route. Every other exchange, matched or not, belongs to the app router.
-type FrontRecipient: send = Router(Sender[std.http_front.Exchange]) | Place(Sender[FrontAdmission])
+type FrontRecipient: send =
+    Router(Sender[std.http_front.Exchange])
+    | Place(Sender[FrontAdmission])
     | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
 
 fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[

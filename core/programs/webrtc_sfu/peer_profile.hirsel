@@ -88,9 +88,20 @@ pub type SessionSettings {
 }
 
 /// The session profile bound a refusal names.
-pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs
-    | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs | SdpLimit | RidLimit
-    | MinBps | MaxBps
+pub type SessionBound: key =
+    RewriteRanges
+    | RewriteFrames
+    | NackPairs
+    | MinResendNs
+    | ReportNs
+    | QueueLimitNs
+    | ProbeRetryNs
+    | ProbeInitialNs
+    | ProbeInitialRetryNs
+    | SdpLimit
+    | RidLimit
+    | MinBps
+    | MaxBps
 
 /// The qualified setting a bound belongs to.
 pub fn bound_name(which: SessionBound) -> String {

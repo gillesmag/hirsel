@@ -255,8 +255,9 @@ fn restore_fold_slots(take root: Arc[page_layout.Page], first_stamp: u64, visibl
     }))
 }
 
-pub type TieredFoldEffect: send = FoldReplaced(manifest.ReplacedFrame) | FoldDropped(
-    format.TieredTarget)
+pub type TieredFoldEffect: send =
+    FoldReplaced(manifest.ReplacedFrame)
+    | FoldDropped(format.TieredTarget)
 
 // The result frontier marks every unchanged subtree and each Cold body
 // retained by this edit. Only pages drawn by the current edit have new edges.

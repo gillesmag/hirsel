@@ -1,4 +1,6 @@
-pub type HistoryWitness = HistoryEvicted(HistoryCapture) | HistoryWitnessLost
+pub type HistoryWitness =
+    HistoryEvicted(HistoryCapture)
+    | HistoryWitnessLost
     | HistoryWitnessDeadline
 
 // A missing pack, manifest or chunk belongs to the checkpoint that named

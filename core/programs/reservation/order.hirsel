@@ -23,7 +23,11 @@ pub type Order: codec + key + send {
     progress: List[Leg]
 }
 
-pub type Error: codec + key + send = InvalidPlan | ForeignResource | Overflow | Conflict
+pub type Error: codec + key + send =
+    InvalidPlan
+    | ForeignResource
+    | Overflow
+    | Conflict
     | InvalidProof
 
 pub type Observation: codec + key + send = Wake | Cancel | Received(reservation.Receipt)

@@ -1,5 +1,14 @@
-pub type Kind: key = Mid | Rid | RepairedRid | AudioLevel | AbsSendTime | TransportSeq
-    | DependencyDescriptor | VideoLayersAllocation | PlayoutDelay | VideoOrientation
+pub type Kind: key =
+    Mid
+    | Rid
+    | RepairedRid
+    | AudioLevel
+    | AbsSendTime
+    | TransportSeq
+    | DependencyDescriptor
+    | VideoLayersAllocation
+    | PlayoutDelay
+    | VideoOrientation
     | AbsCaptureTime
 
 pub type Form: key = OneOnly | TwoOnly | Mixed

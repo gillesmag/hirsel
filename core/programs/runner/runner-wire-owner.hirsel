@@ -1178,7 +1178,14 @@ fn wire_owner_next[C: send](mut st: WireLoop[C]) {
 }
 
 // The session's deadlines. One wait covers the earliest; none of them has a task.
-type WireDue = DueService(u64) | DueHello | DueAuth | DueProbe | DueCredit(u64) | DueClose | DuePost
+type WireDue =
+    DueService(u64)
+    | DueHello
+    | DueAuth
+    | DueProbe
+    | DueCredit(u64)
+    | DueClose
+    | DuePost
     | DueIdle
 
 fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64, WireDue)] {

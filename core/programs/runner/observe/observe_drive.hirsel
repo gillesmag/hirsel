@@ -1,6 +1,10 @@
 // The bounded seeded client driver. The target lands after S5b and uses the
 // runner's wire client; it adds no observer hooks to the runner or store.
-pub type Mix: codec + send = Correct | ReuseWhileLive | RecoverNewBytes | NoDirectory
+pub type Mix: codec + send =
+    Correct
+    | ReuseWhileLive
+    | RecoverNewBytes
+    | NoDirectory
     | AdvanceOnRefusal
 
 type Reg = runner.Registry[(), observe_fixture.Handles]

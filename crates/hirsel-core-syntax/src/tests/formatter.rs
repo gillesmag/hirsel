@@ -138,3 +138,32 @@ fn data_document_requires_one_qualified_constructor_and_formats_labelled_lists()
         assert!(!parse(input, mode).diagnostics.is_empty());
     }
 }
+
+/// A variant list was a chain of independent wrap points, so the last one on the line
+/// broke inside a payload whose variant fitted (hirsel-lang/dns `plan.hirsel`:
+/// `| Fail(\n    dns.Error)`). Expected text is hand-written from the rule: a variant list
+/// fits on its line or puts each variant on its own indented line, and a payload breaks
+/// only when its variant alone overflows that line.
+#[test]
+fn formatter_breaks_variant_lists_at_every_variant() {
+    let dns = "pub type Action = SendUdp(server: u64) | SendTcp(server: u64) | Done(std.dns.Answer) | Fail(dns.Error)";
+    let long = "a".repeat(80);
+    for (input, expected) in [
+        (
+            dns.to_string(),
+            "pub type Action =\n    SendUdp(server: u64)\n    | SendTcp(server: u64)\n    | Done(std.dns.Answer)\n    | Fail(dns.Error)\n"
+                .to_string(),
+        ),
+        (
+            "pub type Event = Start|Reply(Bytes)|AttemptTimeout|TransportError(NetError)".to_string(),
+            "pub type Event = Start | Reply(Bytes) | AttemptTimeout | TransportError(NetError)\n"
+                .to_string(),
+        ),
+        (
+            format!("type T = Short | Long({long}: u64, second: u64)"),
+            format!("type T =\n    Short\n    | Long({long}: u64,\n        second: u64)\n"),
+        ),
+    ] {
+        assert_eq!(formatted(&input, ParseMode::Source), expected, "{input}");
+    }
+}

@@ -242,8 +242,14 @@ fn assert_cover_bytes(db: Db, index_id: u32, key: u64, expected: u64) -> Result[
 }
 
 // What changed between the release that built the index and this one.
-type Drift = DriftExtractor | DriftProjection | DriftDefault | DriftFrom | DriftListFingerprint
-    | DriftDefaultFingerprint | DriftKeyFingerprint
+type Drift =
+    DriftExtractor
+    | DriftProjection
+    | DriftDefault
+    | DriftFrom
+    | DriftListFingerprint
+    | DriftDefaultFingerprint
+    | DriftKeyFingerprint
 
 // A u64 on the wire as `{v, w: u64 = 7}`, read back as v + w: a row codec
 // whose default and `via`-style `from` are the parts each drift changes.

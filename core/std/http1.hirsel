@@ -31,9 +31,26 @@ pub type Progress: key = Partial | Complete | Bad | TooLarge
 
 // The caller retains the growing buffer, Head and Cursor until completion.
 // No offsets or fields are rediscovered after a fragment boundary.
-type Scan: key = Leading | LeadingLf | Method | Target | Version | RequestEnd | RequestLf
-    | FieldStart | Name | Value | FieldLf | EndLf | StatusLeading | StatusLeadingLf | StatusSpace
-    | StatusDigits | AfterStatus | Reason | ReasonLf
+type Scan: key =
+    Leading
+    | LeadingLf
+    | Method
+    | Target
+    | Version
+    | RequestEnd
+    | RequestLf
+    | FieldStart
+    | Name
+    | Value
+    | FieldLf
+    | EndLf
+    | StatusLeading
+    | StatusLeadingLf
+    | StatusSpace
+    | StatusDigits
+    | AfterStatus
+    | Reason
+    | ReasonLf
 
 pub type Cursor {
     state: Scan,
@@ -546,10 +563,31 @@ pub fn contains(b: Bytes, wanted: Bytes) -> bool {
     false
 }
 
-pub type BodyState: key = Fixed | UntilEof | Size | SizeWs | ExtStart | ExtName | ExtNameWs
-    | ExtValueStart | ExtToken | ExtQuote | ExtEscape | ExtAfter | ExtWs | ChunkLf | ChunkData
-    | DataCr | DataLf | TrailerStart | TrailerName | TrailerValue | TrailerLf | TrailerEndLf
-    | Finished | Broken
+pub type BodyState: key =
+    Fixed
+    | UntilEof
+    | Size
+    | SizeWs
+    | ExtStart
+    | ExtName
+    | ExtNameWs
+    | ExtValueStart
+    | ExtToken
+    | ExtQuote
+    | ExtEscape
+    | ExtAfter
+    | ExtWs
+    | ChunkLf
+    | ChunkData
+    | DataCr
+    | DataLf
+    | TrailerStart
+    | TrailerName
+    | TrailerValue
+    | TrailerLf
+    | TrailerEndLf
+    | Finished
+    | Broken
 
 fn decoder_fail(mut d: http.Decoder, status: u16) {
     d.error = http.BodyError(status, close: true)

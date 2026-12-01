@@ -1,7 +1,10 @@
 /// The kind is fixed by the opener for both directions of a bidirectional stream.
 pub type ComputeStreamKind: key = DeskSession | DispatcherSession | Exchange
 
-pub type ComputeFrameError = UnknownKind | FrameLength | FrameEncode(std.codec.BoundedEncodeError)
+pub type ComputeFrameError =
+    UnknownKind
+    | FrameLength
+    | FrameEncode(std.codec.BoundedEncodeError)
     | FrameDecode(std.codec.DecodeError)
 
 fn kind_byte(kind: ComputeStreamKind) -> u8 {

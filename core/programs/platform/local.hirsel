@@ -51,8 +51,16 @@ pub type Seed = own[send] fn(mut store.Db) -> Result[(), String] waits
 // Up: a child reached Ready and the host accepted it. Down: a child ended.
 pub type Change: send = Up(String) | Down(Unloaded)
 
-pub type Refused: send = Unknown | Exists | Full | Busy | Retiring | Denied | Failed(String)
-    | Stopping | Configuration
+pub type Refused: send =
+    Unknown
+    | Exists
+    | Full
+    | Busy
+    | Retiring
+    | Denied
+    | Failed(String)
+    | Stopping
+    | Configuration
 
 pub type JournalBinding: send = Standalone | Streamed(store.StreamPlan)
 
@@ -175,12 +183,24 @@ type ReadReply = Sender[Result[Bytes, Refused]]
 
 type Downs = Sender[Result[u64, Refused]]
 
-type In: send = Host(platform.Input) | Shard(runner.PlaceEvent) | Create(Bytes, Seed, Sender[Result[
-    u64, Refused]]) | Delete(u64, Sender[Result[(), Refused]]) | Listing(Sender[List[u64]]) | Route(
-    u64, AccessReply) | Access(u64, ColdCheck, bool, AccessReply) | Peek(u64, Sender[Result[Lease,
-    Refused]]) | Unload(u64, Sender[Result[Unloaded, Refused]]) | Nudge(u64) | Marked(u64, Sender[
-    Marks]) | WatchMarks(u64, Sender[()], Sender[u64]) | UnwatchMarks(u64, u64) | AwaitDown(u64,
-    u64, Downs) | Read(u64, ColdRead, ReadReply) | Halt(Sender[List[Unloaded]]) | Janitor
+type In: send =
+    Host(platform.Input)
+    | Shard(runner.PlaceEvent)
+    | Create(Bytes, Seed, Sender[Result[u64, Refused]])
+    | Delete(u64, Sender[Result[(), Refused]])
+    | Listing(Sender[List[u64]])
+    | Route(u64, AccessReply)
+    | Access(u64, ColdCheck, bool, AccessReply)
+    | Peek(u64, Sender[Result[Lease, Refused]])
+    | Unload(u64, Sender[Result[Unloaded, Refused]])
+    | Nudge(u64)
+    | Marked(u64, Sender[Marks])
+    | WatchMarks(u64, Sender[()], Sender[u64])
+    | UnwatchMarks(u64, u64)
+    | AwaitDown(u64, u64, Downs)
+    | Read(u64, ColdRead, ReadReply)
+    | Halt(Sender[List[Unloaded]])
+    | Janitor
 
 // The actor owns a child's stop client, mirror, and reservation.
 type Kid {

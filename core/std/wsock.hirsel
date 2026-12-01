@@ -15,8 +15,14 @@ pub fn defaults(take origin: http_origin.OriginPolicy) -> Config {
         idle_ms: 30000, origin: take origin)
 }
 
-pub type Error: send = Allocation(Capacity) | Network(NetError) | Http(u16) | Protocol(u16) | Eof
-    | Configuration | Busy
+pub type Error: send =
+    Allocation(Capacity)
+    | Network(NetError)
+    | Http(u16)
+    | Protocol(u16)
+    | Eof
+    | Configuration
+    | Busy
 
 fn valid(config: Config) -> bool {
     config.max_frame != 0 && config.max_frame & (config.max_frame - 1) == 0 && config.max_frame <=

@@ -8,13 +8,23 @@ pub fn upload_route[S: send](handler: fn(std.http.Request, Region, mut std.http.
 
 /// Each operation belongs in its own writer transaction. A protected route
 /// can check authority before Begin and inside the transaction for Attach.
-pub type Write[K]: codec + send = Begin | Append(store.BlobUpload, Bytes) | Attach(store.BlobUpload,
-    K) | Abort(store.BlobUpload)
+pub type Write[K]: codec + send =
+    Begin
+    | Append(store.BlobUpload, Bytes)
+    | Attach(store.BlobUpload, K)
+    | Abort(store.BlobUpload)
 
-pub type Receipt: codec + send = Begun(store.BlobUpload) | Appended | Attached(store.BlobInfo)
+pub type Receipt: codec + send =
+    Begun(store.BlobUpload)
+    | Appended
+    | Attached(store.BlobInfo)
     | Aborted
 
-pub type UploadError[E] = Body(std.http.BodyError) | Writer(E) | Cleanup(E) | Buffer(Capacity)
+pub type UploadError[E] =
+    Body(std.http.BodyError)
+    | Writer(E)
+    | Cleanup(E)
+    | Buffer(Capacity)
     | WriterProtocol
 
 /// Applies one upload operation in the caller's transaction. An Attach and

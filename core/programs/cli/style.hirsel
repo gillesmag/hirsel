@@ -3,8 +3,23 @@
 pub type ColorChoice: key = Auto | Always | Never
 
 /// The 16 named terminal colours.
-pub type Color: key = Black | Red | Green | Yellow | Blue | Magenta | Cyan | White | BrightBlack
-    | BrightRed | BrightGreen | BrightYellow | BrightBlue | BrightMagenta | BrightCyan | BrightWhite
+pub type Color: key =
+    Black
+    | Red
+    | Green
+    | Yellow
+    | Blue
+    | Magenta
+    | Cyan
+    | White
+    | BrightBlack
+    | BrightRed
+    | BrightGreen
+    | BrightYellow
+    | BrightBlue
+    | BrightMagenta
+    | BrightCyan
+    | BrightWhite
 
 /// A text style: a foreground colour and bold, dim and underline.
 pub type Style: key {

@@ -13,7 +13,12 @@ pub opaque type ReadHandle: shareable + send {
 
 // What a `ReadHandle` names. `FormerRead` with id 0 is a former table the
 // store does not hold, which reads nothing.
-type ReadKind: key + shareable + send = TableRead | FormerRead | CellRead | UniqueRead | HiddenRead
+type ReadKind: key + shareable + send =
+    TableRead
+    | FormerRead
+    | CellRead
+    | UniqueRead
+    | HiddenRead
     | ManyRead
 
 /// The handles a hop or seed reads, and how many reads one source row may

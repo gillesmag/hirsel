@@ -1,7 +1,9 @@
 // Fixture client over the same wsock machines as the server. The HTTP challenge,
 // response checks, read-ahead tail and fresh client masks belong to std.wsock.
-pub type ConnectError: send = Transport(std.wsock.Error) | SubjectTooLong(u64, u64) | Underfunded(
-    client.WorkerShortage)
+pub type ConnectError: send =
+    Transport(std.wsock.Error)
+    | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
 
 pub type RoomState: shareable + send {
     value: Option[Bytes]
@@ -41,8 +43,11 @@ const SETTLE_NS: u64 = 100000000u64
 
 const STEADY_NS: u64 = 1000000000u64
 
-pub type Command: send = Send(runner.Frame) | RoomSet(u32, Latest[RoomState], Sender[()]) | Control(
-    u8, std.websocket.Control) | Close
+pub type Command: send =
+    Send(runner.Frame)
+    | RoomSet(u32, Latest[RoomState], Sender[()])
+    | Control(u8, std.websocket.Control)
+    | Close
 
 // The reader posts each frame, then Gone when it ends. A bounded wait posts Woke into the
 // same queue through `alarm`, so one receive sees a frame, the end or the bound in order.

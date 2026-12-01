@@ -1,6 +1,13 @@
-pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
-    | AlreadyRegistered(Bytes) | Bounds | EventLimit(EventLimitRange) | RoomBounds | InvalidBinding(
-    BindError) | Unservable(UnservableBound) | Unfunded(UnservableBound)
+pub type RegisterError: shareable + cross =
+    Full(Capacity)
+    | GrantFull(StartCapacity)
+    | AlreadyRegistered(Bytes)
+    | Bounds
+    | EventLimit(EventLimitRange)
+    | RoomBounds
+    | InvalidBinding(BindError)
+    | Unservable(UnservableBound)
+    | Unfunded(UnservableBound)
 
 /// A declared bound no session could serve (RUNNER-SPEC §1.1 "Unservable bounds"): `entry` is
 /// the view's code identity, `requested` the bytes it needs and `available` the room the
@@ -18,13 +25,17 @@ pub type UnservableBound: shareable + cross {
 // (RUNNER-SPEC v2.4 §1.1). A compute slot runs in the caller's task; a granted slot
 // starts a task under `bytes n` that holds the grant. A transact slot has two: the
 // session's argument check and the head's run, with the entry's step bound.
-type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Bytes) -> Outcome)
-    | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, own[send] fn(Bytes) ->
-    Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64, u64,
-    own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[store.Outcome[
-    Outcome, FencedRefusal], store.Error] waits) | SessionQuery(Option[RoomEntry])
+type Slot[G: send, H: shareable + inert + send]: send =
+    Compute(own[send] fn(Bytes) -> Outcome)
+    | Granted(own[send] fn() -> GrantedLaunch[G])
+    | Transact(u64, u64, own[send] fn(Bytes) -> Option[Refusal], TransactAdapters[H])
+    | Query(u64, u64, QueryEntry[H])
+    | Fenced(u64, u64, own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) ->
+        Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits)
+    | SessionQuery(Option[RoomEntry])
 
-type WriterHook[H: shareable + inert + send]: send = Participating(u64, u64, StampedRun[H])
+type WriterHook[H: shareable + inert + send]: send =
+    Participating(u64, u64, StampedRun[H])
     | Emitting(u64, u64, Box[EmittingWriter[H]])
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
@@ -51,8 +62,9 @@ type RegisteredSlot[G: send, H: shareable + inert + send]: send {
     binding: BoundRow,
 }
 
-type RegistrySlots[G: send, H: shareable + inert + send]: send = CapturedRows(List[RegisteredSlot[G,
-    H]]) | TaskRows(RoomPlan, List[Option[Slot[G, H]]])
+type RegistrySlots[G: send, H: shareable + inert + send]: send =
+    CapturedRows(List[RegisteredSlot[G, H]])
+    | TaskRows(RoomPlan, List[Option[Slot[G, H]]])
 
 fn captured_rows[G: send, H: shareable + inert + send](r: Registry[G, H]) -> View[List[
     RegisteredSlot[G, H]]] in r {
@@ -97,8 +109,12 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
 // One registration of a packed Place (PACK-17): its entry key, kind, the descriptor of its
 // closed adapter, its bounds, and the owner of its typed capture. `capture` answers the
 // capture's address, which the adapter takes as its first argument.
-type BoundAdapters: send = ComputeAdapter(u64) | GrantedAdapter(u64) | WriteAdapter(
-    WriteDescriptors) | QueryAdapter(u64) | AttemptAdapter(u64)
+type BoundAdapters: send =
+    ComputeAdapter(u64)
+    | GrantedAdapter(u64)
+    | WriteAdapter(WriteDescriptors)
+    | QueryAdapter(u64)
+    | AttemptAdapter(u64)
 
 type WriteDescriptors: send {
     local: u64,
@@ -128,8 +144,10 @@ pub opaque type BoundTable[G: send, H: shareable + inert + send]: send {
     release: u64,
 }
 
-type RegistrationState[G: send, H: shareable + inert + send]: send = Registered(Registry[G, H])
-    | RefusedRegistration(RegisterError) | Transferred(List[BoundRow])
+type RegistrationState[G: send, H: shareable + inert + send]: send =
+    Registered(Registry[G, H])
+    | RefusedRegistration(RegisterError)
+    | Transferred(List[BoundRow])
 
 // Private compiler operations (PACK-17). The bodies are declaration placeholders.
 // `bound_adapter` closes the named function into its private native adapter;
@@ -392,7 +410,8 @@ fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], k
     }
 }
 
-scoped type RegisteredEntry[G: send, H: shareable + inert + send] = Checked(View[Slot[G, H]])
+scoped type RegisteredEntry[G: send, H: shareable + inert + send] =
+    Checked(View[Slot[G, H]])
     | WriterOwned(View[WriterHook[H]])
 
 fn registered_entry[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[

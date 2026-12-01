@@ -198,8 +198,9 @@ pub fn sum_payload_matches(encoding: indexes.GroupFormat, raw: Bytes, expected: 
     Ok(raw == indexes.totals_bytes(encoding, expected.0, expected.1)?)
 }
 
-pub type VerifyEntries = VerifyMemoryEntries(pages.PageRange) | VerifyTieredEntries(List[(Bytes,
-    Bytes)], u64)
+pub type VerifyEntries =
+    VerifyMemoryEntries(pages.PageRange)
+    | VerifyTieredEntries(List[(Bytes, Bytes)], u64)
 
 pub fn next_verify_entry(mut walk: VerifyEntries) -> Result[Option[(Bytes, Arc[Bytes])],
     types.Failure] {

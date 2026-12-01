@@ -46,13 +46,21 @@ type RoomKey: key + send {
     arg: Bytes
 }
 
-type RoomRelayIn: send = Desk(Box[RoomDesk]) | Enter(RoomSession, Box[RoomSeat]) | RoomPost(
-    RoomSession, Box[RoomCarrier]) | Back(RoomSession, Box[RoomLiveBuffer]) | RoomMessage(
-    RoomSession, Box[RoomMsgBlock]) | Ring(RoomSession, RoomBell) | RoomGone(RoomSession,
-    RoomGoneToken)
+type RoomRelayIn: send =
+    Desk(Box[RoomDesk])
+    | Enter(RoomSession, Box[RoomSeat])
+    | RoomPost(RoomSession, Box[RoomCarrier])
+    | Back(RoomSession, Box[RoomLiveBuffer])
+    | RoomMessage(RoomSession, Box[RoomMsgBlock])
+    | Ring(RoomSession, RoomBell)
+    | RoomGone(RoomSession, RoomGoneToken)
 
-type RoomOut: send = Fill(Box[RoomLiveBuffer]) | Carried(Box[RoomCarrier]) | Spent(Box[
-    RoomMsgBlock]) | Freed(Box[RoomSeat]) | ClosedDesk(Box[RoomDesk])
+type RoomOut: send =
+    Fill(Box[RoomLiveBuffer])
+    | Carried(Box[RoomCarrier])
+    | Spent(Box[RoomMsgBlock])
+    | Freed(Box[RoomSeat])
+    | ClosedDesk(Box[RoomDesk])
 
 type RoomBell: send {
     marker: u8

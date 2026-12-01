@@ -84,12 +84,29 @@ fn accept_session(take x: WireAccept) -> () waits {
 
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
 // from its deadline heap. WallDue is its wall alarm reaching a binding's expiry.
-type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | Seated(u64, Box[
-    SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | WallDue(u64) | RowEnded(u64, u64)
-    | CreditsBack(List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated
-    | RowRenewed(u64) | ServeRetire | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(
-    Box[SessionOpening]) | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(
-    u64, CloseCause) | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
+type ServeInput: send =
+    Arrived(Arrival, u64)
+    | AcceptEnded(NetError)
+    | Seated(u64, Box[SeatedSocket])
+    | RowEvent(u64, WireEvent)
+    | RowDue(u64, u64)
+    | WallDue(u64)
+    | RowEnded(u64, u64)
+    | CreditsBack(List[CreditRelease])
+    | OwnerEnded(u64, u64)
+    | ServeStart
+    | ServeWake
+    | Regenerated
+    | RowRenewed(u64)
+    | ServeRetire
+    | CheckServeIdle
+    | FrontParked(u64, u64, u64)
+    | SessionOpening(Box[SessionOpening])
+    | SessionDecided(Box[SessionOpen])
+    | SessionClosed(u64)
+    | SessionEnding(u64, CloseCause)
+    | HttpReserve(Box[HttpReservation])
+    | FrontTraffic(FrontIn)
 
 type OwnerControl: send {
     id: u64,

@@ -1,7 +1,10 @@
 pub type Error = Short | Version | Csrc | Extension | Padding | Buffer | Index
 
-pub type Block = NoBlock | OneByte(at: u64, len: u64) | TwoByte(at: u64, len: u64) | Opaque(
-    profile: u16, at: u64, len: u64)
+pub type Block =
+    NoBlock
+    | OneByte(at: u64, len: u64)
+    | TwoByte(at: u64, len: u64)
+    | Opaque(profile: u16, at: u64, len: u64)
 
 pub type Header {
     marker: bool,

@@ -26,9 +26,10 @@ pub type Header {
     charge: String
 }
 
-pub type Binding = Toolchain(alias: String, id: String) | Exact(alias: String, id: String,
-    tested_root: String) | Floor(alias: String, id: String, tested_root: String,
-    bound_version: String)
+pub type Binding =
+    Toolchain(alias: String, id: String)
+    | Exact(alias: String, id: String, tested_root: String)
+    | Floor(alias: String, id: String, tested_root: String, bound_version: String)
 
 pub type PackageId {
     name: String,
@@ -90,8 +91,14 @@ pub type CheckedLibrary {
 pub type ResourceLimit = Input | Cpu | Wall | Memory | Output
 
 // Minimum names a package's minimum Hirsel and the worker toolchain's version below it.
-pub type Refusal = Rejected(String) | Unsupported(String) | Minimum(String, String) | Limit(
-    ResourceLimit) | Busy | Unavailable(String) | Internal(String)
+pub type Refusal =
+    Rejected(String)
+    | Unsupported(String)
+    | Minimum(String, String)
+    | Limit(ResourceLimit)
+    | Busy
+    | Unavailable(String)
+    | Internal(String)
 
 // This private row receives only component lengths and bytes. It writes one
 // complete reply to the empty owned carrier before returning its refusal tag.
@@ -99,8 +106,15 @@ fn check(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
 pub type IndexLimit = Files | LibraryBytes | FileBytes | LineBytes | Lines | Exports
 
-pub type SourceReadError = IndexLimit(IndexLimit) | InvalidPath | MissingPath | MalformedArchive
-    | Limit(ResourceLimit) | Busy | Unavailable(String) | Internal(String)
+pub type SourceReadError =
+    IndexLimit(IndexLimit)
+    | InvalidPath
+    | MissingPath
+    | MalformedArchive
+    | Limit(ResourceLimit)
+    | Busy
+    | Unavailable(String)
+    | Internal(String)
 
 fn read_archive(c: Compiler, content: Bytes, request: Bytes, limit: u64, mut reply: Bytes) ->
     u64 waits
@@ -837,8 +851,12 @@ fn run_guest(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
 /// A canonical stop carries its limit: `Compute` the step limit, `Memory` the
 /// byte limit. `Failed` is the guest's cause chain as text, primary cause first.
-pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(u64) | Failed(List[
-    String]) | Refused(Refusal)
+pub type EvaluateError =
+    Diagnostics(Report)
+    | Compute(OutOfTime)
+    | Memory(u64)
+    | Failed(List[String])
+    | Refused(Refusal)
 
 /// Run one call of the guest's export on the validation-hook executor. `input` is the
 /// canonical encoding of its argument and the reply that of its result; `std.guest.evaluate`

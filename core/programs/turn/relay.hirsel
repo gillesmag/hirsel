@@ -92,9 +92,20 @@ pub type RelaySettings: send {
     idle_timeout: Option[u32],
 }
 
-pub type RelaySettingsError: key = Lifetime | LifetimeMax | NonceLifetime | CredentialLifetime
-    | Quota | PermissionCount | BindingCount | StreamCount | SourceStreams | AllocateTime | Sources
-    | IdleTimeout | IdleTimeoutBelowLifetimeMax
+pub type RelaySettingsError: key =
+    Lifetime
+    | LifetimeMax
+    | NonceLifetime
+    | CredentialLifetime
+    | Quota
+    | PermissionCount
+    | BindingCount
+    | StreamCount
+    | SourceStreams
+    | AllocateTime
+    | Sources
+    | IdleTimeout
+    | IdleTimeoutBelowLifetimeMax
 
 pub fn read_relay_settings(input: Bytes, limits: std.data.Limits) -> Result[RelaySettings,
     std.data.Report] {
@@ -104,8 +115,11 @@ pub fn read_relay_settings(input: Bytes, limits: std.data.Limits) -> Result[Rela
 
 /// ToClient(o, range): send slot[range] to o. ToPeer(relayed, peer, range): send
 /// packet[range] from the socket bound to relayed to peer. Reply(o, n): out[0..n) to o.
-pub type Out = ToClient(Origin, stun_ice.Range) | ToPeer(Addr, Addr, stun_ice.Range) | Reply(Origin,
-    u64) | Nothing
+pub type Out =
+    ToClient(Origin, stun_ice.Range)
+    | ToPeer(Addr, Addr, stun_ice.Range)
+    | Reply(Origin, u64)
+    | Nothing
 
 pub type RelayDiscards {
     malformed: u64,

@@ -7,8 +7,10 @@
 //
 // One StaticFn type per callable type: a recorded call, the clock read and the sleep
 // have three, so the entry's code is a sum of the three.
-pub type Code = Call(StaticFn[Recorded]) | Now(StaticFn[fn(Clock) -> u64]) | Sleep(StaticFn[fn(
-    Clock, u64) waits])
+pub type Code =
+    Call(StaticFn[Recorded])
+    | Now(StaticFn[fn(Clock) -> u64])
+    | Sleep(StaticFn[fn(Clock, u64) waits])
 
 pub type Entry {
     code: Code,

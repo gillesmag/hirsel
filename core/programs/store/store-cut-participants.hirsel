@@ -1,6 +1,11 @@
-pub scoped type CutChange = CutUnchanged | CutAddHead(View[pages.Head], u64) | CutRemoveHead(u64)
-    | CutAddPin(View[pages.Pin], bool) | CutRemovePins(View[List[u64]]) | CutReplacePin(u64, View[
-    pages.Pin], bool) | CutReplaceMain(View[pages.Roots], u64, u64, u32, Option[u64], Option[u64])
+pub scoped type CutChange =
+    CutUnchanged
+    | CutAddHead(View[pages.Head], u64)
+    | CutRemoveHead(u64)
+    | CutAddPin(View[pages.Pin], bool)
+    | CutRemovePins(View[List[u64]])
+    | CutReplacePin(u64, View[pages.Pin], bool)
+    | CutReplaceMain(View[pages.Roots], u64, u64, u32, Option[u64], Option[u64])
 
 pub scoped type CutInput[in installed, in proposed] {
     heads: View[List[pages.Head]] in installed,

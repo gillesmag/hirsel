@@ -12,9 +12,17 @@ pub type Endpoint {
 /// caller starts a new session with `connect`. `Unsupported` names the
 /// version (or the server's supported list) none of the client's revisions
 /// matched.
-pub type Error: send = Transport(std.http_client.Error) | Http(u16) | Event(std.sse.SseError)
-    | InvalidMessage | InvalidRequest | Disconnected | Cancelled | Remote(rpc.Fault)
-    | SessionExpired | Unsupported(String)
+pub type Error: send =
+    Transport(std.http_client.Error)
+    | Http(u16)
+    | Event(std.sse.SseError)
+    | InvalidMessage
+    | InvalidRequest
+    | Disconnected
+    | Cancelled
+    | Remote(rpc.Fault)
+    | SessionExpired
+    | Unsupported(String)
 
 /// Every protocol version this client speaks, most preferred first. The
 /// first is per-request (`rpc.REVISION`); the rest open an `initialize` session.

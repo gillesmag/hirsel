@@ -378,8 +378,14 @@ pub opaque type Completion {
     keyed: Option[KeyedRun]
 }
 
-pub type Admission = Admitted(Completion) | Duplicate(Stored) | Rejected(u64) | RequestMismatch
-    | HistoryUnavailable | StreamFuture(u64) | StreamOverloaded
+pub type Admission =
+    Admitted(Completion)
+    | Duplicate(Stored)
+    | Rejected(u64)
+    | RequestMismatch
+    | HistoryUnavailable
+    | StreamFuture(u64)
+    | StreamOverloaded
 
 fn stream_admit_held(db: Db, key: Bytes) -> bool {
     map.contains(db.call_streams.admits, key) || map.contains(db.call_streams.victims, key)

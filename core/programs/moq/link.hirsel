@@ -7,10 +7,17 @@ pub type LinkReadError = StreamReset(u64) | Refused(MoqError)
 
 pub type AddressMode: key = InUri | InSetup
 
-pub type LinkEvent = Ready(max_datagram: u64) | InvalidProtocol | Opened(stream: LinkStream,
-    bidi: bool) | Readable(LinkStream) | Writable(LinkStream) | Acked(LinkStream) | Reset(
-    stream: LinkStream, code: u64, final_size: u64) | Stopped(stream: LinkStream, code: u64)
-    | Datagram(quic.PayloadSlice) | Closed(code: u64)
+pub type LinkEvent =
+    Ready(max_datagram: u64)
+    | InvalidProtocol
+    | Opened(stream: LinkStream, bidi: bool)
+    | Readable(LinkStream)
+    | Writable(LinkStream)
+    | Acked(LinkStream)
+    | Reset(stream: LinkStream, code: u64, final_size: u64)
+    | Stopped(stream: LinkStream, code: u64)
+    | Datagram(quic.PayloadSlice)
+    | Closed(code: u64)
 
 pub type AddressedEvent {
     link: LinkId,

@@ -36,9 +36,11 @@ pub opaque type LocalHttpFront {
 // What the Front's Unit opens for clients: it binds the address and answers the bound
 // one, takes a listener its host bound, or makes the local dial connection and hands
 // the dialer out. An inbox stays in the Unit that made it (CONC-17).
-type FrontSource: cross = BindAddress(Net, Addr, core.Client[Result[Addr, NetError]])
-    | BoundListener(Listener) | ProvidedBound(Listener) | LocalOpens(u64, LocalSocket, core.Client[
-    std.wsock.Dialer])
+type FrontSource: cross =
+    BindAddress(Net, Addr, core.Client[Result[Addr, NetError]])
+    | BoundListener(Listener)
+    | ProvidedBound(Listener)
+    | LocalOpens(u64, LocalSocket, core.Client[std.wsock.Dialer])
 
 // A local open comes from this process, so its socket limits cross as numbers and the
 // Front applies the native origin policy (an `OriginPolicy` holds an `Arc`).

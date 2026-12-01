@@ -88,10 +88,20 @@ pub fn reply_room(tx: store.Tx) -> u64 {
 
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
-pub type ServiceInput: send = WAttach(Ip, WirePort, PublisherPost) | WClient(Frame, u64) | WRunner(
-    Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
-    | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce | WRenew(
-    u64)
+pub type ServiceInput: send =
+    WAttach(Ip, WirePort, PublisherPost)
+    | WClient(Frame, u64)
+    | WRunner(Notice)
+    | WGrantedDone(Tick, Outcome)
+    | WPrepared(Box[ServicePlan])
+    | WDrained
+    | WSent
+    | WDropped
+    | WEventPrefix(bool, List[(u32, u64)])
+    | WPoll(bool)
+    | WClose(u64)
+    | WForce
+    | WRenew(u64)
 
 pub type Service[C: send]: send {
     context: C,
@@ -118,7 +128,9 @@ fn wire_event(take e: WireInput) -> WireEvent {
 }
 
 /// Where a session's events go.
-pub opaque type WirePort: send = OwnInbox(Sender[WireEvent]) | RowInbox(u64, Sender[ServeInput])
+pub opaque type WirePort: send =
+    OwnInbox(Sender[WireEvent])
+    | RowInbox(u64, Sender[ServeInput])
     | NotedInbox(Sender[WireEvent], Sender[u64], u64)
 
 pub fn wire_port(take to: Sender[WireEvent]) -> WirePort {
@@ -171,17 +183,41 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
     }
 }
 
-type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(RoomBell)
-    | RoomPassDone | Input(Frame, u64, Deque[CreditParts], Option[WireScratch]) | FromRunner(Notice)
-    | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome)
-    | LatestRead(Option[Frame]) | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired
-    | AuthRevoked | Published(Frame) | Control(u8, Box[std.websocket.Control]) | Sent | Dropped
-    | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]]) | FrontGone(
-    CloseCause) | Ended(u16) | DrainWake | RetireWire | RenewWire(u64) | HttpStream(
-    std.stream.Delivery)
+type WireInput: send =
+    CreditWake
+    | CreditExpired(u64)
+    | RegrantRoom
+    | BellRoom(RoomBell)
+    | RoomPassDone
+    | Input(Frame, u64, Deque[CreditParts], Option[WireScratch])
+    | FromRunner(Notice)
+    | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime])
+    | GrantedDone(Tick, Outcome)
+    | LatestRead(Option[Frame])
+    | JoinReady
+    | HeadRetry
+    | Decided
+    | HelloExpired
+    | AuthExpired
+    | AuthRevoked
+    | Published(Frame)
+    | Control(u8, Box[std.websocket.Control])
+    | Sent
+    | Dropped
+    | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]])
+    | FrontGone(CloseCause)
+    | Ended(u16)
+    | DrainWake
+    | RetireWire
+    | RenewWire(u64)
+    | HttpStream(std.stream.Delivery)
 
-type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
-    | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
+type WirePacket: send =
+    Fragment
+    | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
+    | Pinged(Box[std.websocket.Control])
+    | Ponged
+    | PeerClosed(Box[std.websocket.Control])
 
 // What a Place's sessions share in its session task: the §3.1 ledger and the sessions it
 // tells of a grant, the frame encoder, and the Registry's allocator.
@@ -255,8 +291,11 @@ resource type CreditEpoch: send {
     let _ = channel.try_send(lease.releases, CreditLeft(lease.epoch))
 }
 
-pub type ServiceAllocation: send = AcceptHello(Caller) | PlanCall | ValidateSubscribe(u32, u32,
-    Bytes, Option[Bytes]) | DeliverUpdate(DeliveryJob)
+pub type ServiceAllocation: send =
+    AcceptHello(Caller)
+    | PlanCall
+    | ValidateSubscribe(u32, u32, Bytes, Option[Bytes])
+    | DeliverUpdate(DeliveryJob)
 
 pub opaque type DeliveryJob: send {
     updates: List[Update],
@@ -276,8 +315,9 @@ type ServiceAllocationJob[C: send]: send {
     plan: ServiceAllocation
 }
 
-type WireCallInput: send = BatchInput(Frame, u64, Deque[CreditParts]) | BatchPlans(Deque[
-    ServicePlan])
+type WireCallInput: send =
+    BatchInput(Frame, u64, Deque[CreditParts])
+    | BatchPlans(Deque[ServicePlan])
 
 type WireCallJob[C: send]: send {
     service: Box[Service[C]],
@@ -734,8 +774,10 @@ fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessi
 // What the session has at the Front until its Sent: a whole frame, with the
 // stream's first-write notice; an Event frame's public first octet, whose suffix is
 // decided on that Sent; or a room's live buffer.
-type WireSending: send = Whole(Option[Sender[u64]]) | EventOctet(Box[EventFrame], Option[Sender[
-    u64]]) | RoomUnit(Box[RoomLiveBuffer])
+type WireSending: send =
+    Whole(Option[Sender[u64]])
+    | EventOctet(Box[EventFrame], Option[Sender[u64]])
+    | RoomUnit(Box[RoomLiveBuffer])
 
 type EventFrame: send {
     packet: Bytes,

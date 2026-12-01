@@ -16,9 +16,11 @@ pub type Config {
 
 /// The recorder's files: a track's file opens when its down-track appears,
 /// gets chunk in file order, and closes when the down-track ends.
-pub type Output = Opened(file: u64, room: webrtc_sfu.peer.RoomId,
-    publication: webrtc_sfu.router.PublicationId, owner: webrtc_sfu.peer.Gen, format: files.Format)
-    | Wrote(file: u64, data: Bytes) | Closed(file: u64)
+pub type Output =
+    Opened(file: u64, room: webrtc_sfu.peer.RoomId, publication: webrtc_sfu.router.PublicationId,
+        owner: webrtc_sfu.peer.Gen, format: files.Format)
+    | Wrote(file: u64, data: Bytes)
+    | Closed(file: u64)
 
 /// What the recorder dropped: media a fence or a suspension covers or that
 /// came from a stale owner (`stale`), media of no recorded encoding

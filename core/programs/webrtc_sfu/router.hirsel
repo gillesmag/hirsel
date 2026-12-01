@@ -16,8 +16,17 @@ pub type RoomLimits {
     pause: bool
 }
 
-pub type RouterError = NoRoom | NoParticipant | NoPublication | Fenced | Suspended | Exists | Limit(
-    u32) | Unrepresentable | Peer(peer.PeerError) | Capacity(Capacity)
+pub type RouterError =
+    NoRoom
+    | NoParticipant
+    | NoPublication
+    | Fenced
+    | Suspended
+    | Exists
+    | Limit(u32)
+    | Unrepresentable
+    | Peer(peer.PeerError)
+    | Capacity(Capacity)
 
 pub type PublicationId: key = PublicationId(u64)
 
@@ -246,36 +255,53 @@ pub type Shape: key {
 /// there (`park`); `Admit` admits it.
 pub type Cause = Signaling | Lease | Term
 
-pub type SdpInput: cross = ClientOffer(Shared[Bytes], bool) | ClientAnswer(u64, Shared[Bytes])
+pub type SdpInput: cross =
+    ClientOffer(Shared[Bytes], bool)
+    | ClientAnswer(u64, Shared[Bytes])
     | Declined(u64)
 
-pub type Change: cross = Negotiate(room: peer.RoomId, who: peer.Gen, input: SdpInput) | Open(
-    room: peer.RoomId, limits: RoomLimits) | Close(room: peer.RoomId) | Admit(who: peer.Participant,
-    home: u16) | Publish(room: peer.RoomId, who: peer.Gen, section: u8, id: PublicationId,
-    shape: Option[Shape]) | PublishRemote(room: peer.RoomId, who: peer.Gen, section: u8,
-    id: PublicationId, shape: Shape, via: u16) | Subscribe(room: peer.RoomId, who: peer.Gen,
-    p: PublicationId, section: u8, target: Target) | Retarget(room: peer.RoomId, who: peer.Gen,
-    p: PublicationId, target: Target) | Rebind(room: peer.RoomId, who: peer.Gen,
-    from: PublicationId, to: PublicationId, target: Target) | Unsubscribe(room: peer.RoomId,
-    who: peer.Gen, p: PublicationId) | Leave(room: peer.RoomId, who: peer.Gen) | Revoke(
-    room: peer.RoomId, id: u64, epoch: u64) | Suspend(room: peer.RoomId, cause: Cause, on: bool)
-    | SetLease(room: peer.RoomId, lease: RoutingLease) | Playout(room: peer.RoomId, who: peer.Gen,
-    p: PublicationId, delay: Option[peer.Delay])
+pub type Change: cross =
+    Negotiate(room: peer.RoomId, who: peer.Gen, input: SdpInput)
+    | Open(room: peer.RoomId, limits: RoomLimits)
+    | Close(room: peer.RoomId)
+    | Admit(who: peer.Participant, home: u16)
+    | Publish(room: peer.RoomId, who: peer.Gen, section: u8, id: PublicationId, shape: Option[
+        Shape])
+    | PublishRemote(room: peer.RoomId, who: peer.Gen, section: u8, id: PublicationId, shape: Shape,
+        via: u16)
+    | Subscribe(room: peer.RoomId, who: peer.Gen, p: PublicationId, section: u8, target: Target)
+    | Retarget(room: peer.RoomId, who: peer.Gen, p: PublicationId, target: Target)
+    | Rebind(room: peer.RoomId, who: peer.Gen, from: PublicationId, to: PublicationId,
+        target: Target)
+    | Unsubscribe(room: peer.RoomId, who: peer.Gen, p: PublicationId)
+    | Leave(room: peer.RoomId, who: peer.Gen)
+    | Revoke(room: peer.RoomId, id: u64, epoch: u64)
+    | Suspend(room: peer.RoomId, cause: Cause, on: bool)
+    | SetLease(room: peer.RoomId, lease: RoutingLease)
+    | Playout(room: peer.RoomId, who: peer.Gen, p: PublicationId, delay: Option[peer.Delay])
 
 /// What a unit answers when it has applied a change.
-pub type Answer: cross = Done | Shaped(id: PublicationId, shape: Shape) | Bound(peer.BindingSource)
-    | Stopped(peer.TrackStop) | Collision(u64) | Extended(Shared[peer.OfferAnswer])
+pub type Answer: cross =
+    Done
+    | Shaped(id: PublicationId, shape: Shape)
+    | Bound(peer.BindingSource)
+    | Stopped(peer.TrackStop)
+    | Collision(u64)
+    | Extended(Shared[peer.OfferAnswer])
 
 /// The control inboxes' messages: the control unit's changes, each room's in that
 /// room's order, and each unit's acknowledgement once it has applied one. `seq`
 /// counts per room (RTC-10, The control plane).
-pub type Control: cross = Order(room: peer.RoomId, seq: u64, change: Change) | Ack(
-    room: peer.RoomId, seq: u64, unit: u16, answer: Result[Answer, RouterError]) | Fault(
-    room: peer.RoomId, unit: u16, error: RouterError) | BridgeOrder(room: peer.RoomId, serial: u64,
-    frame_bytes: Option[u64]) | BridgeAck(room: peer.RoomId, serial: u64, unit: u16, answer: Result[
-    (), RouterError]) | CascadeOrder(room: peer.RoomId, serial: u64, attach: bool, name: Inline[u8,
-    32], home: bool, term: u64) | CascadeAck(room: peer.RoomId, serial: u64, unit: u16,
-    answer: Result[(), RouterError]) | CascadePropose(change: Change)
+pub type Control: cross =
+    Order(room: peer.RoomId, seq: u64, change: Change)
+    | Ack(room: peer.RoomId, seq: u64, unit: u16, answer: Result[Answer, RouterError])
+    | Fault(room: peer.RoomId, unit: u16, error: RouterError)
+    | BridgeOrder(room: peer.RoomId, serial: u64, frame_bytes: Option[u64])
+    | BridgeAck(room: peer.RoomId, serial: u64, unit: u16, answer: Result[(), RouterError])
+    | CascadeOrder(room: peer.RoomId, serial: u64, attach: bool, name: Inline[u8, 32], home: bool,
+        term: u64)
+    | CascadeAck(room: peer.RoomId, serial: u64, unit: u16, answer: Result[(), RouterError])
+    | CascadePropose(change: Change)
 
 /// The media inboxes' messages (RTC-5):
 ///
@@ -300,19 +326,24 @@ pub type Control: cross = Order(room: peer.RoomId, seq: u64, change: Change) | A
 ///
 /// - `Offer`: the re-offer after a collision, its SDP in `packet`.
 /// - `Shut`: the home could not construct a required offer.
-pub type Carry: cross = Media(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    m: peer.MediaIn, handle: u64, fresh: bool, speaking: bool, rate: u64, dropped: u8)
+pub type Carry: cross =
+    Media(room: peer.RoomId, publication: PublicationId, src: peer.Gen, m: peer.MediaIn,
+        handle: u64, fresh: bool, speaking: bool, rate: u64, dropped: u8)
     | RemoteMedia(room: peer.RoomId, publication: PublicationId, src: peer.Gen, encoding: u8,
-    slice: quic.PayloadSlice) | Wanted(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    unit: u16, mask: u8) | Demand(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    unit: u16, mask: u8) | Layers(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    mask: u8) | Score(room: peer.RoomId, publication: PublicationId, src: peer.Gen, score: i64,
-    murmur: i64) | Ask(room: peer.RoomId, publication: PublicationId, src: peer.Gen, dst: peer.Gen,
-    ask: peer.RepairAsk) | Reply(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    dst: peer.Gen, ask: peer.RepairAsk) | Key(room: peer.RoomId, publication: PublicationId,
-    encoding: u8, why: rtp.loss.Why) | Sender(room: peer.RoomId, publication: PublicationId,
-    owner: peer.Gen, source: u32, info: rtp.rtcp.SenderInfo) | Offer(room: peer.RoomId,
-    src: peer.Gen, version: u64) | Shut(room: peer.RoomId, src: peer.Gen)
+        slice: quic.PayloadSlice)
+    | Wanted(room: peer.RoomId, publication: PublicationId, src: peer.Gen, unit: u16, mask: u8)
+    | Demand(room: peer.RoomId, publication: PublicationId, src: peer.Gen, unit: u16, mask: u8)
+    | Layers(room: peer.RoomId, publication: PublicationId, src: peer.Gen, mask: u8)
+    | Score(room: peer.RoomId, publication: PublicationId, src: peer.Gen, score: i64, murmur: i64)
+    | Ask(room: peer.RoomId, publication: PublicationId, src: peer.Gen, dst: peer.Gen,
+        ask: peer.RepairAsk)
+    | Reply(room: peer.RoomId, publication: PublicationId, src: peer.Gen, dst: peer.Gen,
+        ask: peer.RepairAsk)
+    | Key(room: peer.RoomId, publication: PublicationId, encoding: u8, why: rtp.loss.Why)
+    | Sender(room: peer.RoomId, publication: PublicationId, owner: peer.Gen, source: u32,
+        info: rtp.rtcp.SenderInfo)
+    | Offer(room: peer.RoomId, src: peer.Gen, version: u64)
+    | Shut(room: peer.RoomId, src: peer.Gen)
 
 /// One media-inbox message: what it is, and the plaintext it carries (empty for
 /// `Ask`, `Key` and `Sender`).
@@ -329,9 +360,12 @@ pub type Post: cross {
 
 /// What the control unit raises for the signaling adapter (RTC-6): a publication's
 /// published wanted mask, and a room's top speakers by participant id.
-pub type Notice: cross = Layers(room: peer.RoomId, publication: PublicationId, mask: u8) | Speakers(
-    room: peer.RoomId, top: Inline[u64, 8], count: u8) | Offer(who: peer.Participant, version: u64,
-    text: Bytes) | Shut(who: peer.Participant) | Fault(room: peer.RoomId, error: RouterError)
+pub type Notice: cross =
+    Layers(room: peer.RoomId, publication: PublicationId, mask: u8)
+    | Speakers(room: peer.RoomId, top: Inline[u64, 8], count: u8)
+    | Offer(who: peer.Participant, version: u64, text: Bytes)
+    | Shut(who: peer.Participant)
+    | Fault(room: peer.RoomId, error: RouterError)
 
 pub opaque type Router {
     random: Random,

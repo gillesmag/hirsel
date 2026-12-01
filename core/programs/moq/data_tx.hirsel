@@ -645,7 +645,10 @@ pub fn reset_fetch_streams[D](mut s: Session, mut io: LinkIo[D], track: codec.Tr
 }
 
 /// Send a FETCH response stream (FETCH_HEADER + entries) for an accepted FETCH request (MOQ-6).
-pub type FetchReplyEntry = ReplyObject(Object) | ReplyUnknown(end: codec.Location) | ReplyGroupEnd
+pub type FetchReplyEntry =
+    ReplyObject(Object)
+    | ReplyUnknown(end: codec.Location)
+    | ReplyGroupEnd
     | ReplyTrackEnd
 
 pub fn send_fetch_stream[D](mut s: Session, mut io: LinkIo[D], id: RequestId, entries: List[

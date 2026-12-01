@@ -160,8 +160,12 @@ pub fn stream_reg_read(mut lane: StreamLane, mut client: std.object.Client, dead
 // `ClearEpoch` removes every row for (store, epoch < observed_epoch) (rule c).
 // `ClearDetached` removes every row for (store, epoch <= observed_epoch) once
 // the head at observed_epoch no longer names (S, inc) as live (rule f).
-pub type RegIntent: send = Hold(format.RegRow, u64) | Abandon(types.StoreKey) | Unhold(List[
-    types.StoreKey]) | ClearEpoch(types.StoreKey, u64) | ClearDetached(types.StoreKey, u64)
+pub type RegIntent: send =
+    Hold(format.RegRow, u64)
+    | Abandon(types.StoreKey)
+    | Unhold(List[types.StoreKey])
+    | ClearEpoch(types.StoreKey, u64)
+    | ClearDetached(types.StoreKey, u64)
     | Checkpoint(u64, u64, format.RegIndex)
 
 // `Moved`: the register's incarnation rose past the one a hold was taken

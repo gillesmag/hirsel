@@ -34,8 +34,14 @@ pub const DEFAULT_SPEAKER: SpeakerProfile = SpeakerProfile(active_level: 35, aud
 /// murmur alone, so the active level stays below it and the audible level at or above.
 pub const UNMEASURED_LEVEL: u8 = 80
 
-pub type SpeakerBound: key = ActiveLevel | AudibleLevel | WindowMs | ActiveMs | ActiveOverWindow
-    | SilentNs | StopWindows
+pub type SpeakerBound: key =
+    ActiveLevel
+    | AudibleLevel
+    | WindowMs
+    | ActiveMs
+    | ActiveOverWindow
+    | SilentNs
+    | StopWindows
 
 /// Refuse a profile the scores cannot honour, naming the bound.
 pub fn check_speaker(p: SpeakerProfile) -> Result[(), SpeakerBound] {

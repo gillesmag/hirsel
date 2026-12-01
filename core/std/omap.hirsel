@@ -29,11 +29,13 @@ type Entry[K: ordered + shareable + send, V: shareable + send]: shareable + send
 
 // Decoded minima preserve the decoder's supplied keys. Fresh minima retain
 // the leaf row, so path copies never allocate or copy a key payload.
-type Separator[K: ordered + shareable + send, V: shareable + send]: shareable + send = Row(Arc[
-    Entry[K, V]]) | Decoded(Arc[K])
+type Separator[K: ordered + shareable + send, V: shareable + send]: shareable + send =
+    Row(Arc[Entry[K, V]])
+    | Decoded(Arc[K])
 
-type Replacement[K: ordered + shareable + send, V: shareable + send]: send = Moved(V) | Held(Arc[
-    Entry[K, V]])
+type Replacement[K: ordered + shareable + send, V: shareable + send]: send =
+    Moved(V)
+    | Held(Arc[Entry[K, V]])
 
 /// The replaced value, moved from a unique row or retained in a shared row.
 pub opaque type Replaced[K: ordered + shareable + send, V: shareable + send]: send {
@@ -49,7 +51,9 @@ pub fn replaced_value[K: ordered + shareable + send, V: shareable + send](old: R
     }
 }
 
-pub type Bound[K: ordered + shareable + send]: shareable + send = Unbounded | Included(K)
+pub type Bound[K: ordered + shareable + send]: shareable + send =
+    Unbounded
+    | Included(K)
     | Excluded(K)
 
 type Frame[K: ordered + shareable + send, V: shareable + send]: shareable + send {

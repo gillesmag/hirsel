@@ -1,14 +1,18 @@
 // What a Place sends on its slot: its attachment with its Place prefix and the
 // connection the service answers on, then each frame as its first chunk and the rest.
-type SlotMsg: cross = SlotAttach(u64, u64, u64, String, Client[journal.SlotAck]) | SlotFrame(u64,
-    u64, Bytes) | SlotMore(Bytes)
+type SlotMsg: cross =
+    SlotAttach(u64, u64, u64, String, Client[journal.SlotAck])
+    | SlotFrame(u64, u64, Bytes)
+    | SlotMore(Bytes)
 
 // Out-of-band head reports from a Place to the service (§12.11.12), carried on
 // a dedicated shared connection so queued frames on a stalled slot never block
 // settle, cut or fence replies.
-pub type SlotReport: cross = ReportSettled(u32, types.StoreKey, u64, u64, bool, u64, u64, u32)
-    | ReportFenced(u32, types.StoreKey, u64, u64, Option[u64]) | ReportDetached(u32, types.StoreKey,
-    u64) | ReportHead(u32, u64, u64, u64, u64, HeadRanges)
+pub type SlotReport: cross =
+    ReportSettled(u32, types.StoreKey, u64, u64, bool, u64, u64, u32)
+    | ReportFenced(u32, types.StoreKey, u64, u64, Option[u64])
+    | ReportDetached(u32, types.StoreKey, u64)
+    | ReportHead(u32, u64, u64, u64, u64, HeadRanges)
 
 // The doorbell item that wakes the service for its control channel.
 const STREAM_CONTROL_RING: u32 = 0xFFFFFFFF
@@ -33,9 +37,12 @@ const STREAM_POLL_RING: u32 = 0xFFFFFFFE
 
 const STREAM_TIMER_BYTES: u64 = 4096
 
-type ServiceControl: send = NewSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
-    | NewReservedSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]]) | JanitorPoll(Sender[
-    List[JanitorAsk]]) | JanitorStill(JanitorAsk, Sender[bool]) | StopService
+type ServiceControl: send =
+    NewSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
+    | NewReservedSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
+    | JanitorPoll(Sender[List[JanitorAsk]])
+    | JanitorStill(JanitorAsk, Sender[bool])
+    | StopService
 
 const STREAM_SERVICE_FIXED: u64 = 262144
 

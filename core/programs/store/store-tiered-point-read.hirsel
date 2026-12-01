@@ -10,8 +10,11 @@ pub fn tiered_replayed_row(tree: pages.PageTree, logical: Bytes) -> Option[View[
     replay_overlay_at(overlay, logical)
 }
 
-pub type TieredPageBackend = PagerTask(Sender[TieredPagerMessage]) | PagerDirect(Dir,
-    types.StoreKey) | PagerPreview(Dir, types.StoreKey, PreviewRead) | NoPager
+pub type TieredPageBackend =
+    PagerTask(Sender[TieredPagerMessage])
+    | PagerDirect(Dir, types.StoreKey)
+    | PagerPreview(Dir, types.StoreKey, PreviewRead)
+    | NoPager
 
 pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
     if let Some(requests) = source.pager {

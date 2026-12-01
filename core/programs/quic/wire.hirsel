@@ -4,11 +4,29 @@ pub type Span: key {
     len: u64
 }
 
-pub type CodecError = Truncated | Bounds | VarintOverflow | PacketNumber | FixedBit | ReservedBits
-    | ConnectionIdLength | VersionList | RetryToken | NoPacketNumber | SampleTooShort
-    | DatagramTooShort | SmallInitial | SmallUnsupportedVersion | UnexpectedVersionNegotiation
-    | UnsupportedVersion | CoalescedDestination | CoalescedUnnumbered | InvalidValue
-    | FrameEncodingError(u64) | ProtocolViolation(u64) | NoCapacity(Capacity)
+pub type CodecError =
+    Truncated
+    | Bounds
+    | VarintOverflow
+    | PacketNumber
+    | FixedBit
+    | ReservedBits
+    | ConnectionIdLength
+    | VersionList
+    | RetryToken
+    | NoPacketNumber
+    | SampleTooShort
+    | DatagramTooShort
+    | SmallInitial
+    | SmallUnsupportedVersion
+    | UnexpectedVersionNegotiation
+    | UnsupportedVersion
+    | CoalescedDestination
+    | CoalescedUnnumbered
+    | InvalidValue
+    | FrameEncodingError(u64)
+    | ProtocolViolation(u64)
+    | NoCapacity(Capacity)
 
 type Cursor {
     at: u64,

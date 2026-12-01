@@ -8,8 +8,14 @@ type WebhookMintMode: shareable + send {
     refuse: bool
 }
 
-type WebhookLawEvent: key + send = CalledWire | ClaimHeaders(u64) | FreshnessRead(u64)
-    | VerifiedGithub | ClaimFault | ClaimStepping | ClaimFinished(u64)
+type WebhookLawEvent: key + send =
+    CalledWire
+    | ClaimHeaders(u64)
+    | FreshnessRead(u64)
+    | VerifiedGithub
+    | ClaimFault
+    | ClaimStepping
+    | ClaimFinished(u64)
 
 type WebhookLawGrant: send {
     secret: Secret,

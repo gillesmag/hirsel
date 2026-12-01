@@ -166,8 +166,13 @@ pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
 
 // `Migrate` carries the store error's text when the schema's declaration over
 // an empty memory store fails, the text a start prints after `migration failed: `.
-pub type DescribeError: codec + send = PlaceCapacity(Room) | AlreadyRegistered(Bytes) | Bounds
-    | BadHttpBinding(BindError) | UnservableView(Bytes, Room) | Migrate(String)
+pub type DescribeError: codec + send =
+    PlaceCapacity(Room)
+    | AlreadyRegistered(Bytes)
+    | Bounds
+    | BadHttpBinding(BindError)
+    | UnservableView(Bytes, Room)
+    | Migrate(String)
 
 fn launch_emit(data: Bytes) -> bool {
     false

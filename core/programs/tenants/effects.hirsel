@@ -6,8 +6,10 @@ pub type Grant: send {
     hub: Secret
 }
 
-pub type Call: codec + send = Ensure(Bytes, Option[places.Template]) | Remove | Upgrade(
-    places.Template, places.Fates)
+pub type Call: codec + send =
+    Ensure(Bytes, Option[places.Template])
+    | Remove
+    | Upgrade(places.Template, places.Fates)
 
 /// `key` is the class key the call names. `Ensure` carries the application's seed bytes and
 /// the entry's template, and `Upgrade` the template to move to and the fates of the move.
@@ -17,8 +19,12 @@ pub type Job: codec + send {
     call: Call
 }
 
-pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed | Moved(
-    places.Moved) | Unmoved(places.MoveRefused)
+pub type Answer: codec + send =
+    Reached(places.Reach)
+    | Refused(places.Refused)
+    | Removed
+    | Moved(places.Moved)
+    | Unmoved(places.MoveRefused)
 
 pub type Ack: codec + send {
     job: Job,

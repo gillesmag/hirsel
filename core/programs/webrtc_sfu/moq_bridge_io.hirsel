@@ -24,8 +24,15 @@ pub type BridgeLink: cross {
     transport_bytes: u64
 }
 
-pub type StartError: cross = Config | Setting(String) | Bind(NetError) | Capacity(Capacity) | Quic(
-    quic.QuicError) | WebTransport(webtransport.SettingsError) | Router(router.RouterError) | Spawn
+pub type StartError: cross =
+    Config
+    | Setting(String)
+    | Bind(NetError)
+    | Capacity(Capacity)
+    | Quic(quic.QuicError)
+    | WebTransport(webtransport.SettingsError)
+    | Router(router.RouterError)
+    | Spawn
 
 pub type Running {
     doors: units.Doors,

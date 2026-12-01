@@ -35,9 +35,15 @@ type HttpLawArg: codec {
     request: HttpLawValue
 }
 
-type HttpLawValue: codec = Unit | Scalars(HttpLawScalars) | Collections(Bytes, List[u16], Map[
-    String, ()]) | Optional(Option[String]) | ResultValue(Result[u8, String]) | Validated(
-    HttpLawPositive) | Normalized(Map[HttpLawFolded, ()]) | RejectSame
+type HttpLawValue: codec =
+    Unit
+    | Scalars(HttpLawScalars)
+    | Collections(Bytes, List[u16], Map[String, ()])
+    | Optional(Option[String])
+    | ResultValue(Result[u8, String])
+    | Validated(HttpLawPositive)
+    | Normalized(Map[HttpLawFolded, ()])
+    | RejectSame
 
 type HttpLawFolded: codec + key via String(to: http_law_fold_spelling, from: http_law_fold_key) {
     spelling: String
@@ -555,8 +561,13 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
         dedup_until: take dedup_until, refused: take marker, position: take position, served)
 }
 
-type HttpLawCase: key + send = RawParity | RawRefusals | GeneratedParity | BindCodes
-    | SubjectLengths | WorkerShortageBinding
+type HttpLawCase: key + send =
+    RawParity
+    | RawRefusals
+    | GeneratedParity
+    | BindCodes
+    | SubjectLengths
+    | WorkerShortageBinding
 
 type HttpLawDrive: send {
     head: Sender[HeadInput],

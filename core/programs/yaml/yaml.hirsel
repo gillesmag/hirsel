@@ -1,8 +1,14 @@
 /// An owned YAML Core Schema tree. Integers use signed decimal text without a
 /// range limit. Floating-point values carry IEEE 754 bits, with a single NaN
 /// spelling on parse. Mappings preserve source order and require unique keys.
-pub type Value = Null | Boolean(bool) | Integer(String) | Float(u64) | Text(String) | Sequence(List[
-    Value]) | Mapping(List[Entry])
+pub type Value =
+    Null
+    | Boolean(bool)
+    | Integer(String)
+    | Float(u64)
+    | Text(String)
+    | Sequence(List[Value])
+    | Mapping(List[Entry])
 
 pub type Entry {
     key: Value,
@@ -19,8 +25,17 @@ pub type Limits {
     depth: u64
 }
 
-pub type Error = Syntax(u64) | InvalidCharacter(u64) | UnknownTag(u64) | UnknownAlias(u64)
-    | RecursiveAlias(u64) | DuplicateKey(u64) | InputLimit | ByteLimit | StepLimit | DepthLimit
+pub type Error =
+    Syntax(u64)
+    | InvalidCharacter(u64)
+    | UnknownTag(u64)
+    | UnknownAlias(u64)
+    | RecursiveAlias(u64)
+    | DuplicateKey(u64)
+    | InputLimit
+    | ByteLimit
+    | StepLimit
+    | DepthLimit
     | InvalidValue
 
 pub fn defaults() -> Limits {

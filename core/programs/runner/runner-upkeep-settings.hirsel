@@ -1,4 +1,9 @@
-pub type UpkeepJob: key + shareable + cross + send = Build | Sweep | Retention | Project | Scrub
+pub type UpkeepJob: key + shareable + cross + send =
+    Build
+    | Sweep
+    | Retention
+    | Project
+    | Scrub
     | Verify
 
 pub type Upkeep {

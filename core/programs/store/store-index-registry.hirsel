@@ -103,8 +103,13 @@ pub type Catalog {
     revision: Bytes
 }
 
-pub type CatalogRecord = CatalogTable | CatalogSeqTable(u32) | CatalogCell | CatalogLog
-    | CatalogBlobs | CatalogIndex(IndexRecord)
+pub type CatalogRecord =
+    CatalogTable
+    | CatalogSeqTable(u32)
+    | CatalogCell
+    | CatalogLog
+    | CatalogBlobs
+    | CatalogIndex(IndexRecord)
 
 pub type IndexRecord {
     shape: IndexShape,

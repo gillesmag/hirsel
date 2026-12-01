@@ -1,5 +1,12 @@
-type Script: key + send = StartupError | TruncatedFrame | ReadyDeadline | FatalDuringSync
-    | CommaHost | SelectAnswer | ParameterDiagnostics | FlightFusion
+type Script: key + send =
+    StartupError
+    | TruncatedFrame
+    | ReadyDeadline
+    | FatalDuringSync
+    | CommaHost
+    | SelectAnswer
+    | ParameterDiagnostics
+    | FlightFusion
 
 type Link: send {
     port: Served[NetOp],

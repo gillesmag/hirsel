@@ -5,8 +5,11 @@ pub type Viewed: shareable + send {
     reads: List[store.Read]
 }
 
-pub type Queried = Covered(Viewed) | Stopped(Outcome) | Faulted(Outcome, List[store.Read]) | Lost(
-    store.Error, List[store.Read])
+pub type Queried =
+    Covered(Viewed)
+    | Stopped(Outcome)
+    | Faulted(Outcome, List[store.Read])
+    | Lost(store.Error, List[store.Read])
 
 // Every query form runs through one via body: `run` gets the session's Caller and the
 // registration's descriptor. `query` and `query_as` pass their definition as the descriptor.

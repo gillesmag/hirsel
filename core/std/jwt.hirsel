@@ -14,9 +14,22 @@ pub type Fault: send = Size | Segments | Encoding | Utf8 | Json | NotObject | Du
 /// A claim check that failed.
 pub type Claim: send = Iss | Aud | Exp
 
-pub type Error: send = Malformed(Fault) | UnsupportedAlg | UnsupportedCrit | WrongKey | BadSignature
-    | Expired | NotYetValid | Mismatch(Claim) | NoKey | AmbiguousKey | BadKey | UnsupportedKey
-    | PrivateKey | Denied | Sign(KeyError)
+pub type Error: send =
+    Malformed(Fault)
+    | UnsupportedAlg
+    | UnsupportedCrit
+    | WrongKey
+    | BadSignature
+    | Expired
+    | NotYetValid
+    | Mismatch(Claim)
+    | NoKey
+    | AmbiguousKey
+    | BadKey
+    | UnsupportedKey
+    | PrivateKey
+    | Denied
+    | Sign(KeyError)
 
 /// The protected header members this module reads.
 pub type Header: send {

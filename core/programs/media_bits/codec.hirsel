@@ -1,6 +1,11 @@
 // RFC 6381 sample entry identifiers and their codec configuration records.
-pub type Config = Avc1(Bytes) | Avc3(Bytes) | Hvc1(Bytes) | Hev1(Bytes) | Av01(Bytes) | Mp4a(u8,
-    Bytes)
+pub type Config =
+    Avc1(Bytes)
+    | Avc3(Bytes)
+    | Hvc1(Bytes)
+    | Hev1(Bytes)
+    | Av01(Bytes)
+    | Mp4a(u8, Bytes)
 
 pub type Error = Truncated | InvalidConfiguration | Unsupported
 

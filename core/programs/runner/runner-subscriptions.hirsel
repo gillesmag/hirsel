@@ -877,8 +877,12 @@ type GroupProjection: shareable + send {
     packed: Result[Arc[Bytes], Capacity]
 }
 
-type SubUpdate = Rows(Option[Arc[GroupProjection]]) | Refreshed(Viewed, Option[Arc[
-    GroupProjection]]) | EndSub(Outcome) | EndRead(Outcome, List[store.Read]) | ResetSubs(bool)
+type SubUpdate =
+    Rows(Option[Arc[GroupProjection]])
+    | Refreshed(Viewed, Option[Arc[GroupProjection]])
+    | EndSub(Outcome)
+    | EndRead(Outcome, List[store.Read])
+    | ResetSubs(bool)
 
 fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[Arc[
     GroupProjection]] {

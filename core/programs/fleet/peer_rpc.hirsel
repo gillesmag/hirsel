@@ -1,14 +1,20 @@
 // Each datagram is independently authenticated, bounded and idempotently pollable.
 // Only the pinned controller can supply roster rows. Application RPCs retain the
 // authenticated sender and its enrolled incarnation for response correlation.
-pub type ClientOp: codec + key + send = OpClaim(lease_directory.ClaimReq[u64]) | OpRenew(
-    lease_directory.RenewReq[u64]) | OpRead(u64)
+pub type ClientOp: codec + key + send =
+    OpClaim(lease_directory.ClaimReq[u64])
+    | OpRenew(lease_directory.RenewReq[u64])
+    | OpRead(u64)
 
-pub type OpResult: codec + key + send = Granted(lease_directory.LeaseGrant) | Found(
-    lease_directory.LeaseRow) | Denied(lease_directory.DirError) | NotHolder
+pub type OpResult: codec + key + send =
+    Granted(lease_directory.LeaseGrant)
+    | Found(lease_directory.LeaseRow)
+    | Denied(lease_directory.DirError)
+    | NotHolder
 
-pub type PlaceWire: codec + key + send = PlaceOp(u64, u64, ClientOp) | PlaceReply(u64, u64,
-    OpResult)
+pub type PlaceWire: codec + key + send =
+    PlaceOp(u64, u64, ClientOp)
+    | PlaceReply(u64, u64, OpResult)
 
 const RPC_BODY_MAX: u64 = 1024
 
@@ -17,8 +23,12 @@ const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4
 
 // Bind proves the sender's live incarnation on a fresh link before a Compute link may
 // ride on it; the peer that does not dial answers it once.
-type Body: codec + send = Join | Fetch(u64) | Row(fleet_kernel.roster.Member,
-    fleet_kernel.health.Observation) | Rpc(nonce: u64, data: Bytes) | PlaceFrame(u64, u64, Bytes)
+type Body: codec + send =
+    Join
+    | Fetch(u64)
+    | Row(fleet_kernel.roster.Member, fleet_kernel.health.Observation)
+    | Rpc(nonce: u64, data: Bytes)
+    | PlaceFrame(u64, u64, Bytes)
     | Bind
 
 type Envelope: codec + send {
@@ -27,9 +37,11 @@ type Envelope: codec + send {
     body: Body
 }
 
-pub type Incoming = Admission(JoinRequest) | Refused(fleet_kernel.roster.RosterError) | Message(
-    node: u64, incarnation: u64, nonce: u64, data: Bytes) | PlaceMessage(node: u64,
-    incarnation: u64, nonce: u64, msg: PlaceWire)
+pub type Incoming =
+    Admission(JoinRequest)
+    | Refused(fleet_kernel.roster.RosterError)
+    | Message(node: u64, incarnation: u64, nonce: u64, data: Bytes)
+    | PlaceMessage(node: u64, incarnation: u64, nonce: u64, msg: PlaceWire)
 
 pub fn bootstrap(h: HostLinks) -> Result[JoinRequest, fleet_kernel.roster.RosterError] {
     if h.local.node != h.local.controller {

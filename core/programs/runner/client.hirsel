@@ -55,11 +55,27 @@ pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[()
     Ok(())
 }
 
-pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
-    | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
-    | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Incompatible(u16)
-    | Unbound(Option[u16]) | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
-    | BindingRevoked | Backlog(u64) | SubscriptionEnded(runner.Outcome) | Tls(TlsFailure)
+pub type CallError: send =
+    Deadline(u64)
+    | Closed
+    | Protocol(String)
+    | WindowRefused(u32, u32)
+    | LocallyUnknown
+    | Unsettled(Pending)
+    | Decode(std.codec.DecodeError)
+    | Full(Capacity)
+    | ConnectDenied
+    | ConnectUnavailable(Option[u16])
+    | PeerClosed(u16)
+    | Incompatible(u16)
+    | Unbound(Option[u16])
+    | CallerChanged
+    | SubjectTooLong(u64, u64)
+    | Underfunded(WorkerShortage)
+    | BindingRevoked
+    | Backlog(u64)
+    | SubscriptionEnded(runner.Outcome)
+    | Tls(TlsFailure)
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.

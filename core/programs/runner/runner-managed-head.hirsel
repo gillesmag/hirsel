@@ -23,12 +23,14 @@ type OpenStore = Result[store.Db, BackingOpenError]
 
 type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> OpenStore waits
 
-pub opaque type Backing: send = Memory(fn(Clock, Random, store.Opening) -> Result[store.Db,
-    store.Error]) | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db,
-    store.Error] waits, fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits) | Temp(
-    Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits) | Bucket(
-    BucketBacking, OpenWith[BucketBacking]) | StreamedBucket(BucketBacking, store.JournalSlot,
-    OpenWith[(BucketBacking, store.JournalSlot)]) | Sim(SimBacking, OpenWith[SimBacking])
+pub opaque type Backing: send =
+    Memory(fn(Clock, Random, store.Opening) -> Result[store.Db, store.Error])
+    | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db, store.Error] waits,
+        fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits)
+    | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits)
+    | Bucket(BucketBacking, OpenWith[BucketBacking])
+    | StreamedBucket(BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)])
+    | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
     Memory(store.memory)

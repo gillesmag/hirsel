@@ -68,8 +68,15 @@ pub type Receipt: send {
 /// never delivered, and kept the sectors the `Tear` names. `Rotted`: a
 /// durable byte changed at rest, before the request at that site was served
 /// and whatever became of its reply.
-pub type Outcome: send = Refused | Barrier(bool) | Acknowledged | DamagedRead | Undelivered
-    | Persisted | Torn(Tear) | Rotted
+pub type Outcome: send =
+    Refused
+    | Barrier(bool)
+    | Acknowledged
+    | DamagedRead
+    | Undelivered
+    | Persisted
+    | Torn(Tear)
+    | Rotted
 
 /// What a power cut kept of one pending durable write. `candidates` are the
 /// write's sectors (`sim.fs_disk.SECTOR` bytes, the last one cut short by

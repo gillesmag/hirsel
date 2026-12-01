@@ -229,8 +229,13 @@ const JOURNAL_WINDOW_STEP: u64 = 1048576
 // decided acked with its batch seq, a stall head-poll ask, an unhold settle
 // ask (settle_id, through_seq, next_seq), a fenced verdict (epoch, ok_through,
 // missing_evidence), or the incarnation's latch.
-pub type SlotAck: cross = SlotGranted(u64, u64) | SlotAcked(u64, u64) | SlotPollHead | SlotSettle(
-    u64, u64, u64) | SlotFenced(u64, u64, bool) | SlotLatched(status.StreamLatch)
+pub type SlotAck: cross =
+    SlotGranted(u64, u64)
+    | SlotAcked(u64, u64)
+    | SlotPollHead
+    | SlotSettle(u64, u64, u64)
+    | SlotFenced(u64, u64, bool)
+    | SlotLatched(status.StreamLatch)
 
 pub type ObjectExportFetch: send {
     key: String,

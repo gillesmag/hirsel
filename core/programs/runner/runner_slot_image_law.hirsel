@@ -62,8 +62,20 @@ fn image_table(h: ImageLawHandles) -> store.Table[u64, u64] {
     clone(h.rows)
 }
 
-type ImageLawCase: codec = Mixed | TwoTails | Grow | TailOnly | Move | Bounds | Last | EmptyCover
-    | CellCover | Probe(bool, u64) | FixedTrim | BandCover | JournalRange
+type ImageLawCase: codec =
+    Mixed
+    | TwoTails
+    | Grow
+    | TailOnly
+    | Move
+    | Bounds
+    | Last
+    | EmptyCover
+    | CellCover
+    | Probe(bool, u64)
+    | FixedTrim
+    | BandCover
+    | JournalRange
 
 fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) -> Result[Answer[u64],
     Capacity] {
@@ -189,8 +201,16 @@ fn image_law_sub(mut b: Board[(), ImageLawHandles], key: Bytes, session: u64, te
     at_base(mut b, session, 1u32, clone(key), take input)
 }
 
-type ImageLawEdit: shareable + send = Fill(u64, u64) | Trim(u64) | Setting(u64) | Clear
-    | AdvanceEmpty | Put(u64, u64) | Remove(u64) | AppendJournal(u64) | EditJournal
+type ImageLawEdit: shareable + send =
+    Fill(u64, u64)
+    | Trim(u64)
+    | Setting(u64)
+    | Clear
+    | AdvanceEmpty
+    | Put(u64, u64)
+    | Remove(u64)
+    | AppendJournal(u64)
+    | EditJournal
 
 fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) waits {
     let committed = store.run(mut db, None, (store.copy_env(h), edit), fn(mut tx, state) -> Result[

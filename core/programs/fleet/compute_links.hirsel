@@ -218,10 +218,14 @@ fn finish_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, mut c
 
 /// What the Compute side of a host learns from its Compute links. Nothing on a Compute
 /// link becomes a Fleet `Incoming`.
-pub type ComputeEvent = ComputeUp(node: u64, incarnation: u64) | ComputeDown(node: u64)
-    | ComputeRefused(node: u64, why: ComputeRateRefusal) | ComputeOpened(node: u64,
-    stream: quic.StreamId) | ComputeReadable(node: u64, stream: quic.StreamId) | ComputeWritable(
-    node: u64, stream: quic.StreamId) | ComputeReset(node: u64, stream: quic.StreamId, code: u64)
+pub type ComputeEvent =
+    ComputeUp(node: u64, incarnation: u64)
+    | ComputeDown(node: u64)
+    | ComputeRefused(node: u64, why: ComputeRateRefusal)
+    | ComputeOpened(node: u64, stream: quic.StreamId)
+    | ComputeReadable(node: u64, stream: quic.StreamId)
+    | ComputeWritable(node: u64, stream: quic.StreamId)
+    | ComputeReset(node: u64, stream: quic.StreamId, code: u64)
     | ComputeStopped(node: u64, stream: quic.StreamId, code: u64)
 
 type ComputeLink {

@@ -1,5 +1,8 @@
-pub type TieredAttemptStop: send = AttemptMiss(format.TieredTarget) | AttemptFold(u32)
-    | AttemptPinLimit(Capacity) | AttemptAllocation(Capacity)
+pub type TieredAttemptStop: send =
+    AttemptMiss(format.TieredTarget)
+    | AttemptFold(u32)
+    | AttemptPinLimit(Capacity)
+    | AttemptAllocation(Capacity)
 
 // The key a miss's demand descends by. Each operation installs its own as
 // its first access, so no stale context outlives the operation that set it.

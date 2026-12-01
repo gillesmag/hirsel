@@ -62,7 +62,8 @@ type Opened: send {
     access: runner.LiveBinding,
 }
 
-type Command: send = Save(String, http.Write[String], Sender[Result[http.Receipt, WriteError]])
+type Command: send =
+    Save(String, http.Write[String], Sender[Result[http.Receipt, WriteError]])
     | Open(String, Sender[Option[Opened]])
 
 type ServerState: send {

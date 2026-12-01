@@ -93,9 +93,10 @@ type SimPlace {
     in_flight_attempt: Option[fleet_kernel.move_kernel.ClaimAuth]
 }
 
-type SimWire = WireMoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth) | WireJanitorContinue(u64,
-    fleet_kernel.move_kernel.ClaimAuth) | WireClaimReply(u64, fleet_kernel.move_kernel.Id16,
-    fleet_kernel.move_kernel.SinkOutcome)
+type SimWire =
+    WireMoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth)
+    | WireJanitorContinue(u64, fleet_kernel.move_kernel.ClaimAuth)
+    | WireClaimReply(u64, fleet_kernel.move_kernel.Id16, fleet_kernel.move_kernel.SinkOutcome)
 
 fn scale_holder(node: u64) -> lease_directory.HolderId {
     lease_directory.HolderId(node: node, incarnation: 1, session_key_digest: (0, 0, 0, 0))
@@ -109,8 +110,14 @@ type EphemeralRoom {
     lease: Option[lease_directory.HolderLease]
 }
 
-type ScaleSm1Event: codec + key = EvMoveAuth(u64, u64) | EvRecoveryAuth(u64, u64) | EvCasWon(u64,
-    u64) | EvCasSuperseded(u64, u64) | EvControllerKill(u64) | EvZoneFreeze(bool) | EvSettle(u64)
+type ScaleSm1Event: codec + key =
+    EvMoveAuth(u64, u64)
+    | EvRecoveryAuth(u64, u64)
+    | EvCasWon(u64, u64)
+    | EvCasSuperseded(u64, u64)
+    | EvControllerKill(u64)
+    | EvZoneFreeze(bool)
+    | EvSettle(u64)
 
 type ScaleSm1State: codec + key {
     place_id: u64,

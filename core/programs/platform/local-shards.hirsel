@@ -22,8 +22,10 @@ fn shard_policy(input: Option[ShardSettings], share: u64) -> Result[ShardPolicy,
     Ok(ShardPolicy(place_task_bytes))
 }
 
-type LaunchBacking: cross = LaunchDisk(Dir) | LaunchBucket(LocalBucket) | LaunchStreamedBucket(
-    LocalBucket, store.JournalSlot)
+type LaunchBacking: cross =
+    LaunchDisk(Dir)
+    | LaunchBucket(LocalBucket)
+    | LaunchStreamedBucket(LocalBucket, store.JournalSlot)
 
 type Launch: cross {
     job: u64,
@@ -53,9 +55,9 @@ type ShardLaunch[T: cross]: cross {
     ready: Client[Client[ShardCommand]],
 }
 
-type Make[T: cross, G: send, H: shareable + inert + send, S: send]: cross = Plain(fn(
-    take Supplied) -> Result[runner.PlaceConfig[G, H, S], Capacity]) | Seeded(fn(take Supplied,
-    T) -> Result[runner.PlaceConfig[G, H, S], Capacity])
+type Make[T: cross, G: send, H: shareable + inert + send, S: send]: cross =
+    Plain(fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S], Capacity])
+    | Seeded(fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S], Capacity])
 
 type ShardSeed[T: cross, G: send, H: shareable + inert + send, S: send]: cross {
     launch: ShardLaunch[T],

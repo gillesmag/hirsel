@@ -1,5 +1,8 @@
-pub opaque type Bank: shareable + send = EmptyBank | FlatBank(Arc[FlatRows]) | NarrowBlocks(Arc[
-    BlockBank[u32]]) | WideBlocks(Arc[BlockBank[u64]])
+pub opaque type Bank: shareable + send =
+    EmptyBank
+    | FlatBank(Arc[FlatRows])
+    | NarrowBlocks(Arc[BlockBank[u32]])
+    | WideBlocks(Arc[BlockBank[u64]])
 
 // The logical credit of a head (STORE-SPEC §1.1 "Head directory") prices
 // these columns for each slot. No bank stores them: a bank keeps two index

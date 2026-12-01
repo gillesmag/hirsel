@@ -62,7 +62,12 @@ type Proof {
     valid_until: u64
 }
 
-type PairState = Frozen | Waiting | Checking(Flight) | Valid(Proof) | Nominating(Proof, Flight)
+type PairState =
+    Frozen
+    | Waiting
+    | Checking(Flight)
+    | Valid(Proof)
+    | Nominating(Proof, Flight)
     | Failed
 
 type Pair {

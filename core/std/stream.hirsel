@@ -33,9 +33,13 @@ pub opaque type Spec: send {
     guard: Option[stream_watch.Guard],
 }
 
-type Source: send = Encoded(fn(take Seed) waits) | Owned(own[send] fn(take Seed, Clock, Option[
-    Dir]) waits, Option[Dir]) | Relayed(Box[http_client.Connection], u64) | Fixed(own[send] fn(
-    take Seed, take Sender[Read]) waits, Sender[Read]) | Managed(StaticFn[fn()]) | Contextual
+type Source: send =
+    Encoded(fn(take Seed) waits)
+    | Owned(own[send] fn(take Seed, Clock, Option[Dir]) waits, Option[Dir])
+    | Relayed(Box[http_client.Connection], u64)
+    | Fixed(own[send] fn(take Seed, take Sender[Read]) waits, Sender[Read])
+    | Managed(StaticFn[fn()])
+    | Contextual
 
 fn producer_fits(room: Bounds, state_max: u64) -> Result[(), http.HandlerError] {
     let need = int.saturating_add(int.saturating_mul(3u64, room.event_max), state_max)
@@ -298,9 +302,21 @@ pub fn prepare(mut out: Bytes, take s: Spec, c: Clock, version: u8, suppress: bo
         chunked, length, heartbeat: beat, suppress, at, pre_head, expires_at_ms, guard: take guard))
 }
 
-pub type Delivery: send = Item(Bytes) | Staged(Bytes, u64) | Committed(u64) | Sent(SentUnit)
-    | WriteFailed | UnitDropped | Expiry | UnitExpired | ReadEnd | Tick | SourceEnded | SourceFailed
-    | Stop | SourceJoined
+pub type Delivery: send =
+    Item(Bytes)
+    | Staged(Bytes, u64)
+    | Committed(u64)
+    | Sent(SentUnit)
+    | WriteFailed
+    | UnitDropped
+    | Expiry
+    | UnitExpired
+    | ReadEnd
+    | Tick
+    | SourceEnded
+    | SourceFailed
+    | Stop
+    | SourceJoined
 
 pub opaque type StopHandle: send {
     inbox: Sender[Delivery]
@@ -312,9 +328,16 @@ pub fn signal_stop(handle: StopHandle) {
 
 pub type SentUnit: key = HeadSent | ItemSent | ControlSent | EndSent
 
-type Unit: send = Head | Data(Bytes, u64) | Heartbeat | Terminal(u64) | Refusal | AuthRefusal
-    | AuthTerminal(MeasuredEvent, u64) | Measured(MeasuredEvent, u64, bool) | FirstFailure(
-    http.Response, Option[http.ReleaseGate])
+type Unit: send =
+    Head
+    | Data(Bytes, u64)
+    | Heartbeat
+    | Terminal(u64)
+    | Refusal
+    | AuthRefusal
+    | AuthTerminal(MeasuredEvent, u64)
+    | Measured(MeasuredEvent, u64, bool)
+    | FirstFailure(http.Response, Option[http.ReleaseGate])
 
 pub type MeasuredEvent: send {
     length: u64,
@@ -431,8 +454,9 @@ pub type Transport: send {
     control: Option[http.StreamControl]
 }
 
-type Start: send = ContextStart(Sender[Transport], Receiver[Option[Causes]]) | ManagedStart(Sender[
-    Delivery], Sender[WriterControl])
+type Start: send =
+    ContextStart(Sender[Transport], Receiver[Option[Causes]])
+    | ManagedStart(Sender[Delivery], Sender[WriterControl])
 
 pub opaque type Work: send {
     start: Sender[Start],

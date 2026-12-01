@@ -1,7 +1,8 @@
 // A collection's lookup roots include the candidate queue and every earlier
 // promotion of this cut. A queued subtree starts at its own root.
-pub type TieredPromotionRoot: send = PromotionPage(page_layout.Slot) | PromotionBlob(
-    page_layout.BlobRef)
+pub type TieredPromotionRoot: send =
+    PromotionPage(page_layout.Slot)
+    | PromotionBlob(page_layout.BlobRef)
 
 pub type TieredPromotion {
     installed: TieredPageSource,
@@ -12,8 +13,9 @@ pub type TieredPromotion {
 
 type TieredPromotionNeed: key = PromotionPageStamp(u64) | PromotionBlobStamp(u64)
 
-type TieredPromotionHit: shareable + send = PromotedPage(page_layout.Slot) | PromotedBlob(
-    page_layout.BlobSlot)
+type TieredPromotionHit: shareable + send =
+    PromotedPage(page_layout.Slot)
+    | PromotedBlob(page_layout.BlobSlot)
 
 pub fn promotion_collection_root(tree: pages.PageTree, collection: u32) -> Result[Option[
     page_layout.Slot], types.Failure] {

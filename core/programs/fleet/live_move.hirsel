@@ -23,12 +23,24 @@ const RESEND_NS: u64 = 2000000
 // A worker repeats its report at this period, and at once after durable progress.
 const REPORT_NS: u64 = 100000000
 
-pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServing | TargetUnhealthy
-    | TargetFull | Busy | NoHead | MoveSetting(String) | GroupName
+pub type MoveError: codec + key + send =
+    Storage
+    | UnknownPlace
+    | TargetNotServing
+    | TargetUnhealthy
+    | TargetFull
+    | Busy
+    | NoHead
+    | MoveSetting(String)
+    | GroupName
 
-pub type Wire: codec + key + send = MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
-    | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64) | Assign(u64, Order,
-    Bytes) | Assigned(u64, u64, Outcome) | Move(u64, Order, Bytes, Bytes)
+pub type Wire: codec + key + send =
+    MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
+    | MoveOpened(u64, fleet_kernel.move_kernel.Id16)
+    | MoveReport(u64, u64)
+    | Assign(u64, Order, Bytes)
+    | Assigned(u64, u64, Outcome)
+    | Move(u64, Order, Bytes, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `place_store(bucket, P)`.

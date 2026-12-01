@@ -114,7 +114,14 @@ pub fn runner_name_texts() -> List[String] {
 
 /// How a served call ended, the dimension of the `wire.calls` counter and the first byte of
 /// its `wire.call` record.
-pub type CallTag: key = Returned | Raised | OutOfBytes | OutOfTime | Gone | Conflict | Refused
+pub type CallTag: key =
+    Returned
+    | Raised
+    | OutOfBytes
+    | OutOfTime
+    | Gone
+    | Conflict
+    | Refused
     | ReplyMax
 
 /// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 7.

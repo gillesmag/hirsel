@@ -2,9 +2,21 @@
 /// Conflict interrupts an If-Match write. DeleteConflict interposes a delete on If-None-Match.
 /// IgnoreConditions applies every write as if it carried no If-Match or If-None-Match.
 /// CompleteExpired reports an embedded error and ends the upload without publishing it.
-pub type Fault: send = Clean | ResetBeforeBody | ResetAfterBody | Stall(u64) | InternalError
-    | SlowDown | CompleteError | CompleteExpired | MalformedComplete | CutResponse(u64)
-    | RequireResume(u64) | Conflict | DeleteConflict | IgnoreConditions
+pub type Fault: send =
+    Clean
+    | ResetBeforeBody
+    | ResetAfterBody
+    | Stall(u64)
+    | InternalError
+    | SlowDown
+    | CompleteError
+    | CompleteExpired
+    | MalformedComplete
+    | CutResponse(u64)
+    | RequireResume(u64)
+    | Conflict
+    | DeleteConflict
+    | IgnoreConditions
 
 /// Kills the writer's connections at a wire cut. Requests to `address` are
 /// numbered from 1. The first `after` are served. Request `after + 1` is
@@ -27,7 +39,10 @@ pub type Hold: send {
     then: Then
 }
 
-pub type Until: send = Requested(String, String, u64) | Applied(String, String, u64) | At(u64)
+pub type Until: send =
+    Requested(String, String, u64)
+    | Applied(String, String, u64)
+    | At(u64)
     | Never
 
 /// CutWire drops all later primary requests. The selected request can apply

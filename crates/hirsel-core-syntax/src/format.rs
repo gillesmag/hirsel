@@ -128,6 +128,10 @@ struct Role {
     line_before: bool,
     line_after: bool,
     wrap_before: bool,
+    /// First and last token of an all-or-nothing separator chain, and its separators.
+    chain_start: bool,
+    chain_last: bool,
+    separator: bool,
     open: bool,
     close: bool,
     unary: bool,
@@ -222,14 +226,17 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
                 roles[tree.node(children[0]).origin.tokens.start as usize].wrap_before = true;
             }
             NodeKind::Outlives => roles[range.start].wrap_before = true,
-            NodeKind::Variants => {
+            // A variant list fits on its line or puts every variant on its own line.
+            NodeKind::Variants if children.len() > 1 => {
+                roles[range.start].chain_start = true;
+                roles[range.end - 1].chain_last = true;
                 for pair in children.windows(2) {
                     let start = tree.node(pair[0]).origin.tokens.end as usize;
                     let end = tree.node(pair[1]).origin.tokens.start as usize;
                     let pipe = (start..end)
                         .find(|&i| tree.tokens[i].symbol == sym::PIPE)
                         .unwrap();
-                    roles[pipe].wrap_before = true;
+                    roles[pipe].separator = true;
                 }
             }
             // `e ?=> |p| v`: the arm's pipes hug its pattern.
@@ -328,16 +335,18 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     let mut indent = 0;
     let mut column = 0;
     let mut wrap = None;
+    // Inside a variant chain that did not fit on its line. Chains never nest.
+    let mut broken_chain = false;
     let mut line = false;
     let mut raw_indent = 0;
     let mut previous: Option<(TokenKind, Role)> = None;
-    let mut entries = tokens.iter().zip(roles);
-    while let Some((token, &role)) = entries.next() {
+    let mut entries = tokens.iter().zip(roles).enumerate();
+    while let Some((index, (token, &role))) = entries.next() {
         // LANG-1 forbids wrapping a cooked literal, even inside a field expression.
         let mut end = token.span.end;
         if token.kind == TokenKind::FormatStart {
             let mut depth = 1;
-            for (inner, _) in entries.by_ref() {
+            for (_, (inner, _)) in entries.by_ref() {
                 match inner.kind {
                     TokenKind::FormatStart => depth += 1,
                     TokenKind::FormatEnd => depth -= 1,
@@ -364,11 +373,25 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         if token.kind == TokenKind::RawLine {
             raw_indent = usize::from(!role.line_before);
         }
+        // A chain that does not fit flat on this line starts on a new, deeper line
+        // and puts each separator at the start of its own line at that depth.
+        if role.chain_start {
+            let start = if out.is_empty() || out.ends_with('\n') {
+                INDENT.len() * indent
+            } else {
+                column + 1
+            };
+            broken_chain = flat_width(text, &tokens[index..], &roles[index..])
+                .is_none_or(|width| start + width > LINE_WIDTH);
+            indent += usize::from(broken_chain);
+        }
+        let line_before =
+            role.line_before || (broken_chain && (role.chain_start || role.separator));
         // A trailing comment belongs before the previous token's pending break.
         // An indented group opener always puts its contents on a new line.
         let after_open = previous.is_some_and(|(_, r)| r.open);
         let break_here = raw_line
-            || role.line_before
+            || line_before
             || (line && (!trailing || after_open))
             || (comment && original_newline);
         if break_here && !out.is_empty() && !out.ends_with('\n') {
@@ -378,7 +401,7 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
             out.push('\n');
         }
         if out.is_empty() || out.ends_with('\n') {
-            let continued = !role.line_before
+            let continued = !line_before
                 && (grammar::line_continuation(token.symbol)
                     || grammar::ASSIGN.contains(&token.symbol));
             let depth = indent
@@ -416,6 +439,10 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         if role.open {
             indent += 1;
         }
+        if role.chain_last && broken_chain {
+            broken_chain = false;
+            indent -= 1;
+        }
         // Every comment runs to its line end (LANG-1), and no token spans a line.
         line = raw_line
             || (trailing && line)
@@ -428,6 +455,34 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Width of a chain printed on one line, or `None` when something in it forces a break.
+fn flat_width(text: &str, tokens: &[Token], roles: &[Role]) -> Option<usize> {
+    let mut width = 0;
+    let mut previous: Option<(TokenKind, Role)> = None;
+    for (token, &role) in tokens.iter().zip(roles) {
+        if token.kind.is_trivia()
+            || token.kind.is_raw_line()
+            || token.kind == TokenKind::FormatStart
+            || (previous.is_some() && role.line_before)
+            || role.line_after
+            || role.open
+        {
+            return None;
+        }
+        if let Some((kind, before)) = previous {
+            width += usize::from(space(kind, before, token.kind, role));
+        }
+        width += text[token.span.start as usize..token.span.end as usize]
+            .chars()
+            .count();
+        if role.chain_last {
+            return Some(width);
+        }
+        previous = Some((token.kind, role));
+    }
+    None
 }
 
 fn space(a: TokenKind, before: Role, b: TokenKind, role: Role) -> bool {

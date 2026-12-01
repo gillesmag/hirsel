@@ -1,4 +1,11 @@
-pub type IngressRow: key = BOnly | BadType | ShortFin | NoCell | CountedNoCell | Checked | NoSteps
+pub type IngressRow: key =
+    BOnly
+    | BadType
+    | ShortFin
+    | NoCell
+    | CountedNoCell
+    | Checked
+    | NoSteps
     | CancelDecode
 
 // Begin a two-byte stream type. The second read either completes type zero or ends at FIN.

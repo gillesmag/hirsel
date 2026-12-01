@@ -48,8 +48,12 @@ const INGRESS_ENDED: u8 = 4u8
 
 const INGRESS_SOUGHT: u8 = 5u8
 
-type IngressEvent: send = IngressOrder(Bytes) | IngressLost | IngressEnded(u64) | IngressEdge(
-    EdgeArrival) | IngressSought(Bytes)
+type IngressEvent: send =
+    IngressOrder(Bytes)
+    | IngressLost
+    | IngressEnded(u64)
+    | IngressEdge(EdgeArrival)
+    | IngressSought(Bytes)
 
 // The directory's questions join the ingress's one event queue.
 fn forward_ingress_seeks(take job: (Receiver[Bytes], Sender[IngressEvent])) waits {

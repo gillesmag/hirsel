@@ -41,18 +41,27 @@ pub type RoomSeat: send {
     arg: Bytes,
 }
 
-pub type PoolOrder[M]: send = Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits,
-    embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64)
+pub type PoolOrder[M]: send =
+    Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits, embed: Embed[M])
+    | Close(name: RoomName)
+    | AttachBridge(name: RoomName, max_frame_bytes: u64)
     | DetachBridge(name: RoomName)
 
-pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName,
-    why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName,
-    room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy)
-    | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName,
-    room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal)
+pub type PoolReport: send =
+    Opened(name: RoomName, room: peer.RoomId)
+    | Refused(name: RoomName, why: PoolRefusal)
+    | Occupied(name: RoomName, room: peer.RoomId)
+    | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64)
+    | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy)
+    | BridgeAttached(name: RoomName, room: peer.RoomId)
+    | BridgeDetached(name: RoomName, room: peer.RoomId)
+    | BridgeRefused(name: RoomName, why: PoolRefusal)
 
-pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(
-    router.RouterError)
+pub type PoolRefusal: send =
+    Rooms
+    | Bytes(unit: u16, need: u64, free: u64)
+    | Exists
+    | Limits(router.RouterError)
 
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
 

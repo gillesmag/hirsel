@@ -9,9 +9,14 @@ type RelaySession {
     alive: bool
 }
 
-type PendingKind: key = AuthSubscribe | AuthFetch | AuthPublish | AuthStatus(include: bool)
-    | AuthAdvert(prefix: codec.Namespace) | AuthNamespaces(prefix: codec.Namespace) | AuthTracks(
-    prefix: codec.Namespace, params: List[codec.Param])
+type PendingKind: key =
+    AuthSubscribe
+    | AuthFetch
+    | AuthPublish
+    | AuthStatus(include: bool)
+    | AuthAdvert(prefix: codec.Namespace)
+    | AuthNamespaces(prefix: codec.Namespace)
+    | AuthTracks(prefix: codec.Namespace, params: List[codec.Param])
 
 type PendingAuth {
     session: u32,

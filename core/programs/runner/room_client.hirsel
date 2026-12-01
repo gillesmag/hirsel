@@ -7,15 +7,31 @@ pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 
 // Gap counts missed inbound messages. Dropped counts this member's values and messages
 // whose decode ran out of capacity at the place. Both precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
-pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
-    store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(
-    u32) | Full(runner.RoomFullReason) | Lost
+pub type RoomIn[S, M]: send =
+    Part(Incarnation, u64, runner.PartKind, bool)
+    | PartEnd
+    | Joined(u32, store.Caller)
+    | State(u32, Option[S])
+    | Left(u32)
+    | Message(u32, bool, M)
+    | Gap(u32)
+    | Dropped(u32)
+    | Full(runner.RoomFullReason)
+    | Lost
 
 pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
-pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
-    std.codec.DecodeError) | Disorder(u64, u64) | Closed | Unbound | CallerChanged | SubjectTooLong(
-    u64, u64) | Underfunded(client.WorkerShortage) | BindingRevoked
+pub type RoomError: send =
+    Connect(std.wsock.Error)
+    | Encode(std.codec.EncodeError)
+    | Decode(std.codec.DecodeError)
+    | Disorder(u64, u64)
+    | Closed
+    | Unbound
+    | CallerChanged
+    | SubjectTooLong(u64, u64)
+    | Underfunded(client.WorkerShortage)
+    | BindingRevoked
 
 pub type Peer[S]: send {
     id: u32,

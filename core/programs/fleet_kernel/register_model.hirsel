@@ -48,7 +48,11 @@ pub type RegState: key + send {
     max_nodes: u64
 }
 
-pub type RegAction: key + send = Init | AuthPermit(u64) | SpawnContinue(u64) | ExecCas(u64)
+pub type RegAction: key + send =
+    Init
+    | AuthPermit(u64)
+    | SpawnContinue(u64)
+    | ExecCas(u64)
     | ReadSettle
 
 pub type RegLabel: key + send = LAuth | LCasWon | LCasSuperseded | LSettleWon | LSettleDead

@@ -5,8 +5,12 @@
 pub type Direction: key = Ascending | Descending
 
 /// The Location Filter (moqt-23 §9.19.9, Table 6); an end group is decoded to its absolute id.
-pub type Filter: key = NoFilter | RelativeStart(groups: u64) | AbsoluteStart(start: Location)
-    | GroupEnd(start: Location, end_group: u64) | AbsoluteRange(start: Location, end: Location)
+pub type Filter: key =
+    NoFilter
+    | RelativeStart(groups: u64)
+    | AbsoluteStart(start: Location)
+    | GroupEnd(start: Location, end_group: u64)
+    | AbsoluteRange(start: Location, end: Location)
     | NextObject
 
 pub type RangeKind: key = SubgroupIds | ObjectIds | Priorities | ObjectProperties | TrackProperties
@@ -19,14 +23,28 @@ pub type IdRange: key {
 
 /// A range filter parameter (moqt-23 §8.6). `Removed` is its zero-length form. `property` is
 /// the even Property Type for the two property filters and 0 for the others.
-pub type FilterRanges: key = Removed(kind: RangeKind) | Ranges(kind: RangeKind, set: u8,
-    property: u64, ranges: List[IdRange])
+pub type FilterRanges: key =
+    Removed(kind: RangeKind)
+    | Ranges(kind: RangeKind, set: u8, property: u64, ranges: List[IdRange])
 
-pub type Param: key = ObjectDeliveryTimeout(u64) | AuthorizationToken(Token) | RendezvousTimeout(
-    u64) | SubgroupDeliveryTimeout(u64) | Expires(u64) | LargestObject(Location) | FillTimeout(u64)
-    | Paused(bool) | SubscriberPriority(u8) | LocationFilter(Filter) | GroupOrder(Direction)
-    | FillParameters(List[Param]) | RangeFilter(FilterRanges) | NewGroupRequest(u64)
-    | TrackNamespacePrefix(Namespace) | IncludeProperties(bool) | SubscribeTracksId(u64)
+pub type Param: key =
+    ObjectDeliveryTimeout(u64)
+    | AuthorizationToken(Token)
+    | RendezvousTimeout(u64)
+    | SubgroupDeliveryTimeout(u64)
+    | Expires(u64)
+    | LargestObject(Location)
+    | FillTimeout(u64)
+    | Paused(bool)
+    | SubscriberPriority(u8)
+    | LocationFilter(Filter)
+    | GroupOrder(Direction)
+    | FillParameters(List[Param])
+    | RangeFilter(FilterRanges)
+    | NewGroupRequest(u64)
+    | TrackNamespacePrefix(Namespace)
+    | IncludeProperties(bool)
+    | SubscribeTracksId(u64)
 
 const OBJECT_DELIVERY_TIMEOUT: u64 = 0x02
 

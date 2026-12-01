@@ -15,12 +15,23 @@ pub type Send: codec + send {
     at: u64
 }
 
-pub type Refusal: codec + send = ObsNoEntry | ObsMalformed(runner.Bad) | ObsOverloaded | ObsDeadline
-    | ObsBudget(runner.Room) | ObsNotAllowed | ObsRequestMismatch | ObsHistoryUnavailable
+pub type Refusal: codec + send =
+    ObsNoEntry
+    | ObsMalformed(runner.Bad)
+    | ObsOverloaded
+    | ObsDeadline
+    | ObsBudget(runner.Room)
+    | ObsNotAllowed
+    | ObsRequestMismatch
+    | ObsHistoryUnavailable
     | ObsStreamFuture(u64)
 
-pub type Outcome: codec + send = ObsReturned(Bytes) | ObsFailed(runner.Fault) | ObsRefused(Refusal)
-    | ObsAbandoned | ObsInDoubt
+pub type Outcome: codec + send =
+    ObsReturned(Bytes)
+    | ObsFailed(runner.Fault)
+    | ObsRefused(Refusal)
+    | ObsAbandoned
+    | ObsInDoubt
 
 pub type Reply: codec + send {
     conn: u64,
@@ -63,8 +74,16 @@ pub type Wire: codec + send {
     frame: Bytes
 }
 
-pub type Obs: codec + send = Sent(Send) | Got(Reply) | Closed(Close) | Ran(Run) | Pos(Position)
-    | Task(TaskEvent) | Tx(Wire) | Rx(Wire) | Opened(u64)
+pub type Obs: codec + send =
+    Sent(Send)
+    | Got(Reply)
+    | Closed(Close)
+    | Ran(Run)
+    | Pos(Position)
+    | Task(TaskEvent)
+    | Tx(Wire)
+    | Rx(Wire)
+    | Opened(u64)
 
 pub type Mode: codec = Safety | Liveness | Coverage
 
@@ -83,8 +102,12 @@ pub type Failure: codec {
     to: u64
 }
 
-pub type Verdict: codec = Held(u64) | Vacuous | Failed(Failure) | Incomplete(u64) | Unavailable(
-    String)
+pub type Verdict: codec =
+    Held(u64)
+    | Vacuous
+    | Failed(Failure)
+    | Incomplete(u64)
+    | Unavailable(String)
 
 pub type Assessment: codec {
     conn: u64,

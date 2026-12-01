@@ -1,6 +1,12 @@
 // EBML framing and Matroska blocks. Offsets are local to a caller byte window.
-pub type Error = Truncated | InvalidVint | InvalidElement | InvalidBlock | InvalidTrack
-    | Unsupported | ShortBuffer
+pub type Error =
+    Truncated
+    | InvalidVint
+    | InvalidElement
+    | InvalidBlock
+    | InvalidTrack
+    | Unsupported
+    | ShortBuffer
 
 pub opaque type Element {
     id: u32,

@@ -112,8 +112,15 @@ pub type Fold[E: inert + send, K, V, A]: send {
     drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]]
 }
 
-pub type Stepped = Folded(u64) | Paged(u64) | Published(u64) | Merging | Merged(u32) | Dropped(u32)
-    | Reloaded | Idle
+pub type Stepped =
+    Folded(u64)
+    | Paged(u64)
+    | Published(u64)
+    | Merging
+    | Merged(u32)
+    | Dropped(u32)
+    | Reloaded
+    | Idle
 
 pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime)
 
@@ -473,7 +480,10 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
     Ok(())
 }
 
-type ProjectionAction = SetProjection | ApplyPage(u32, u64, List[Change]) | MergePage(Limits)
+type ProjectionAction =
+    SetProjection
+    | ApplyPage(u32, u64, List[Change])
+    | MergePage(Limits)
     | DropGeneration(u32, Limits)
 
 type ProjectionWork[K, V, E: inert + send, A] {

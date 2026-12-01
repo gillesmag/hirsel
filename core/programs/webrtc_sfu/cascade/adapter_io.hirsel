@@ -14,8 +14,13 @@ pub type CascadeLink: cross {
     transport_bytes: u64
 }
 
-pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Link(LinkError)
-    | Router(router.RouterError) | Spawn
+pub type StartError: cross =
+    Config
+    | Bind(NetError)
+    | Capacity(Capacity)
+    | Link(LinkError)
+    | Router(router.RouterError)
+    | Spawn
 
 pub type Running {
     doors: units.Doors,

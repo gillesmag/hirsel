@@ -1,4 +1,10 @@
-pub type PacketKind: key = Initial | ZeroRtt | Handshake | Retry | OneRtt | Negotiation
+pub type PacketKind: key =
+    Initial
+    | ZeroRtt
+    | Handshake
+    | Retry
+    | OneRtt
+    | Negotiation
     | OtherVersion
 
 pub type Header {

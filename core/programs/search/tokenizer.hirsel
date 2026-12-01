@@ -26,8 +26,21 @@ fn stopped(t: Tokenizer, word: String) -> bool {
     std.set.contains(t.stop, word)
 }
 
-type WordClass: key = Other | Letter | Hebrew | Number | Katakana | Connector | MidLetter
-    | MidNumber | MidBoth | Quote | HebrewQuote | Extend | Ignore | Single
+type WordClass: key =
+    Other
+    | Letter
+    | Hebrew
+    | Number
+    | Katakana
+    | Connector
+    | MidLetter
+    | MidNumber
+    | MidBoth
+    | Quote
+    | HebrewQuote
+    | Extend
+    | Ignore
+    | Single
 
 fn letter(c: WordClass) -> bool {
     c == Letter || c == Hebrew

@@ -1,0 +1,68 @@
+pub type Why: shareable + cross =
+    Checksum
+    | Truncated
+    | Flags
+    | Kind(u64)
+    | Header
+    | Gap(u64)
+    | Order
+    | Dangling(u64)
+    | Absent
+    | Malformed
+    | Regressed
+
+pub type Fault: shareable + cross {
+    file: String,
+    offset: u64,
+    why: Why
+}
+
+pub type Error: shareable + cross =
+    Held
+    | NotFound
+    | Corrupt(Fault)
+    | Unsupported(u64)
+    | Io(IoError)
+    | Poisoned(IoError)
+    | Full(StoreCapacity)
+    | Limit(Limit)
+    | Schema(u64)
+    | Stale(u32)
+    | Decode(std.codec.DecodeError)
+    | Exists(String)
+    | Missing(String)
+    | Changed(String)
+    | Conflict(String)
+    | Undeclared(String)
+    | NoLevel(String)
+    | Behind(Position)
+    | Gone(u32)
+    | Unseen(u32)
+    | Diverged(u32)
+    | Foreign
+    | MigrationFault
+    | PreviewSource
+    | PreviewExpired
+    | BelowFloor
+    | ExportDirectory
+    | Fenced(u64)
+    | Lost
+    | Superseded(Claim, Option[Origin])
+    | Undecided
+    | Declared(String)
+    | NotCurrent(u64)
+    | Endpoint(EndpointRefusal)
+    | HistoryMissing(String, Option[u64])
+    | Reclaimed(u64)
+    | Retired
+    | Remote(std.object.Error)
+    | Missed
+    | Tiered(TieredRefusal)
+    | NotReady(String)
+    | Drift(String)
+    | LimitsDiffer(StoreLimits)
+    | Attached(Option[HostStreamId])
+    | Stream(StreamRefusal)
+    | Latched(StreamLatch)
+    | UnsupportedDescribeVersion(u32, u32)
+    | NewStore(PlatformNumber)

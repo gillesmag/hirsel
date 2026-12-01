@@ -1,6 +1,10 @@
 // Why an object endpoint cannot hold an objects@1 or sim@1 store (§12.2).
-pub type EndpointRefusal: shareable + cross = Insecure | Unproven | NotSimulator
-    | IgnoresIfNoneMatch | IgnoresIfMatch
+pub type EndpointRefusal: shareable + cross =
+    Insecure
+    | Unproven
+    | NotSimulator
+    | IgnoresIfNoneMatch
+    | IgnoresIfMatch
 
 pub fn endpoint_refusal_text(reason: EndpointRefusal) -> String {
     string.from(match reason {

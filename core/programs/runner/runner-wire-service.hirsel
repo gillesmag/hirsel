@@ -134,8 +134,13 @@ type WireHeld: send {
     owed: List[WireOwed]
 }
 
-type WireMarkKind: send = Unit(Bytes) | V1 | WriteUnit(Bytes) | LocalUnit(u64) | EventInstances(
-    List[(u32, u64)]) | EventStorage(u64)
+type WireMarkKind: send =
+    Unit(Bytes)
+    | V1
+    | WriteUnit(Bytes)
+    | LocalUnit(u64)
+    | EventInstances(List[(u32, u64)])
+    | EventStorage(u64)
 
 type WireMark: send {
     kind: WireMarkKind,
@@ -250,9 +255,12 @@ fn try_head(head: WireHead, take batch: Requests) -> HeadOffer {
 
 type Known: send = Neither | Registered | Gone
 
-type Handshake: send = AwaitHello | Binding(List[Want]) | Placing(caller: Caller, entries: List[(
-    Bytes, Known)], next: u64) | Flushing(caller: Caller, entries: List[(Bytes, Known)]) | Open(
-    caller: Caller, entries: List[(Bytes, Known)])
+type Handshake: send =
+    AwaitHello
+    | Binding(List[Want])
+    | Placing(caller: Caller, entries: List[(Bytes, Known)], next: u64)
+    | Flushing(caller: Caller, entries: List[(Bytes, Known)])
+    | Open(caller: Caller, entries: List[(Bytes, Known)])
 
 pub opaque type WireSession[G: send]: send {
     room_link: Option[RoomLink],
@@ -506,11 +514,18 @@ fn wire_read_latest(take job: WireLatest) -> () waits {
 
 pub type CallRun: send = Computed(Outcome) | Launched | Durable | Uncallable
 
-pub type ServicePlan: send = ReplySlots(List[u64]) | PlanRefusal(StreamId, u64, Refusal)
-    | PlannedCall(Send, StreamId, Bytes, CallRun) | PlannedCalls(Deque[ServicePlan], bool)
-    | PlannedLocal(u64, Caller, Bytes, Bytes, u64) | LocalRefusal(u64, Outcome) | PlannedUpdate(
-    List[WireOutput], List[u64]) | PlannedSubscribe(u32, SubscriptionInput) | PlannedRoomSubscribe(
-    u32, RoomRequest, SubscriptionInput) | SubscriptionRefusal(u32, Outcome) | ResumeReset
+pub type ServicePlan: send =
+    ReplySlots(List[u64])
+    | PlanRefusal(StreamId, u64, Refusal)
+    | PlannedCall(Send, StreamId, Bytes, CallRun)
+    | PlannedCalls(Deque[ServicePlan], bool)
+    | PlannedLocal(u64, Caller, Bytes, Bytes, u64)
+    | LocalRefusal(u64, Outcome)
+    | PlannedUpdate(List[WireOutput], List[u64])
+    | PlannedSubscribe(u32, SubscriptionInput)
+    | PlannedRoomSubscribe(u32, RoomRequest, SubscriptionInput)
+    | SubscriptionRefusal(u32, Outcome)
+    | ResumeReset
 
 fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
     take pending: WirePending) -> Result[ServicePlan, u16] {

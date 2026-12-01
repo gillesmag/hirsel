@@ -1,7 +1,12 @@
 pub type Profile: key = Interop | Tagged
 
-pub type JsonError = Json(std.json.Error) | Build(BuildError) | BadTag | NumberRange | NonFinite(
-    u64) | DuplicateMember(u64)
+pub type JsonError =
+    Json(std.json.Error)
+    | Build(BuildError)
+    | BadTag
+    | NumberRange
+    | NonFinite(u64)
+    | DuplicateMember(u64)
 
 type Ingest {
     b: Builder,

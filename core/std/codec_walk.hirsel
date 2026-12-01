@@ -10,8 +10,18 @@
 /// - Field(def, at) and Variant(def, at, width): the name at `at` in
 ///   `codec.schema_definition(s, def)`, which `codec.take_string` reads; a variant's `width`
 ///   values follow.
-pub type Step = Scalar(u8, u64) | Blob(u64, u64) | Items(u64) | Pairs(u64) | Absent | Present
-    | Outcome(bool) | Group(u64) | Record(u64, u64) | Field(u64, u64) | Variant(u64, u64, u64)
+pub type Step =
+    Scalar(u8, u64)
+    | Blob(u64, u64)
+    | Items(u64)
+    | Pairs(u64)
+    | Absent
+    | Present
+    | Outcome(bool)
+    | Group(u64)
+    | Record(u64, u64)
+    | Field(u64, u64)
+    | Variant(u64, u64, u64)
     | Close
 
 /// Why a walk stopped: the bytes are not a value of the schema, or the visitor said stop.

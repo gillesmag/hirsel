@@ -305,10 +305,12 @@ fn run_sim_clocks(take input: SimClockDriver) waits {
     std.sim.world.drive(take clocks, tasks)
 }
 
-type WirePayload = WireClaim(fleet_kernel.move_kernel.ClaimAuth) | WireContinue(
-    fleet_kernel.move_kernel.ClaimAuth) | WireJanitor(fleet_kernel.move_kernel.ClaimAuth)
-    | WireReply(fleet_kernel.move_kernel.Id16, fleet_kernel.move_kernel.SinkOutcome) | WireProbe(
-    u64, u64)
+type WirePayload =
+    WireClaim(fleet_kernel.move_kernel.ClaimAuth)
+    | WireContinue(fleet_kernel.move_kernel.ClaimAuth)
+    | WireJanitor(fleet_kernel.move_kernel.ClaimAuth)
+    | WireReply(fleet_kernel.move_kernel.Id16, fleet_kernel.move_kernel.SinkOutcome)
+    | WireProbe(u64, u64)
 
 type HostState {
     node_id: u64,
@@ -671,8 +673,11 @@ type Sm1TraceClaim: codec + key {
     class: fleet_kernel.move_kernel.ClaimClass
 }
 
-type Sm1TraceEvent: codec + key = Sm1AuthPrimary(u64, Sm1TraceClaim) | Sm1AuthRecovery(u64,
-    Sm1TraceClaim) | Sm1SpawnContinue(Sm1TraceClaim) | Sm1ExecCas(Sm1TraceClaim, bool)
+type Sm1TraceEvent: codec + key =
+    Sm1AuthPrimary(u64, Sm1TraceClaim)
+    | Sm1AuthRecovery(u64, Sm1TraceClaim)
+    | Sm1SpawnContinue(Sm1TraceClaim)
+    | Sm1ExecCas(Sm1TraceClaim, bool)
     | Sm1ReadSettle
 
 type Sm1TraceState: codec + key {
