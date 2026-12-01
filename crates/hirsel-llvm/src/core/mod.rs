@@ -785,7 +785,6 @@ fn emit_prepared(
                 raised_exit: None,
                 step_labels: Default::default(),
                 unchecked_steps: false,
-                precharge: None,
                 step_neutral: Some(neutral_functions),
                 step_counter: None,
                 neutral_step_call: false,
@@ -874,10 +873,6 @@ fn emit_prepared(
                     e.sink.alloca(Local::Address(i), &Type::Ptr, 0);
                 }
             }
-            let region_windows = step_regions
-                .iter()
-                .map(|_| e.step_window())
-                .collect::<Vec<_>>();
             // A constant is a literal at each use: it has no effects or operands, and
             // a value defined once for the whole function would be live, and spilled,
             // across all of it.
@@ -968,7 +963,7 @@ fn emit_prepared(
                 if let Some((number, plan)) =
                     step_regions.iter().enumerate().find(|(_, p)| p.header == i)
                 {
-                    e.region_dispatch(plan, region_windows[number], number);
+                    e.region_dispatch(plan, number);
                 }
                 let ending = forwarding.ending(module, &recipes, sig, e.constants, i);
                 let mut returned = false;
@@ -1020,7 +1015,7 @@ fn emit_prepared(
                 }
             }
             for (number, plan) in step_regions.iter().enumerate() {
-                e.region_version(plan, region_windows[number], number, |anchor| {
+                e.region_version(plan, number, |anchor| {
                     function_debug.map(|d| d.location(anchor))
                 })?;
             }
@@ -1430,7 +1425,6 @@ struct FunctionEmitter<'a> {
     raised_exit: Option<RaisedExit>,
     step_labels: std::collections::BTreeMap<usize, Label>,
     unchecked_steps: bool,
-    precharge: Option<steps::Precharge>,
     step_neutral: Option<&'a [bool]>,
     step_counter: Option<Value>,
     neutral_step_call: bool,
@@ -1735,7 +1729,7 @@ impl FunctionEmitter<'_> {
     fn branch_failure(&mut self, flag: &Value, fail: Option<BlockId>, cause: Option<u8>) {
         let n = self.counter();
         let ok = Label::new("ok", n);
-        if let (None, Some(fail), None) = (cause, fail, &self.precharge) {
+        if let (None, Some(fail)) = (cause, fail) {
             // The callee has already recorded its cause. This edge has no
             // arguments or cleanup to perform before the existing successor.
             self.cond(flag, Label::block(fail.0), ok);
@@ -1743,7 +1737,6 @@ impl FunctionEmitter<'_> {
             let bad = Label::new("bad", n);
             self.cond(flag, bad, ok);
             self.block(bad);
-            self.step_refund();
             if let Some(cause) = cause {
                 self.raise(cause);
             }
@@ -2215,12 +2208,8 @@ impl FunctionEmitter<'_> {
             }
             Terminator::Return(values) => self.return_at(block, values),
             Terminator::Unreachable => self.effect(Operation::Unreachable),
-            Terminator::Propagate => {
-                self.step_refund();
-                self.return_failure();
-            }
+            Terminator::Propagate => self.return_failure(),
             Terminator::Raise { cause, cleanup } => {
-                self.step_refund();
                 match cause {
                     RaiseCause::Unwrap(address) => self.record_unwrap(address),
                     RaiseCause::Bounds => self.raise(1),

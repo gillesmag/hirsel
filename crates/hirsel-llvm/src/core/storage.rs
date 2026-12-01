@@ -637,10 +637,8 @@ impl FunctionEmitter<'_> {
         self.allocation(name, &args)
     }
     pub(super) fn step(&mut self, fail: Option<BlockId>) {
-        if self.prepaid_step() {
-            return;
-        }
         if self.unchecked_steps {
+            self.step_paid(&int(1));
             return;
         }
         let counter = self.step_counter();

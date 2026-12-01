@@ -20,24 +20,35 @@ impl FunctionEmitter<'_> {
             self.store_steps(&value, &counter);
         }
     }
-    pub(in crate::core) fn refund_reserved_steps(&mut self, count: &Value) -> Vec<Value> {
+    /// `StepPaid`: spend `count` with no check. A `StepRoom` answer covers it.
+    pub(in crate::core) fn step_paid(&mut self, count: &Value) {
         let counter = self.step_counter();
         let before = self.load_steps(&counter);
-        let after = self.bin(Binary::Add, &Type::I64, &before, count);
+        let after = self.bin(Binary::Sub, &Type::I64, &before, count);
         self.store_steps(&after, &counter);
+    }
+    /// Whether more than `count` steps fit in the window. The test is
+    /// `window > count` with the window on the left, the one comparison the
+    /// step-tree prepay pass accepts. The window never exceeds 2^62, so a
+    /// count read at run time as negative is refused by a sign test.
+    pub(in crate::core) fn step_room(&mut self, count: &Value) -> Value {
+        let counter = self.step_counter();
+        let window = self.load_steps(&counter);
+        let fits = self.cmp(Predicate::Sgt, &Type::I64, &window, count);
+        if matches!(count, Value::Int(known) if *known >= 0) {
+            return fits;
+        }
+        let counted = self.cmp(Predicate::Sge, &Type::I64, count, &int(0));
+        self.bin(Binary::And, &Type::I1, &counted, &fits)
+    }
+    /// The `StepPaid` row: no results.
+    pub(in crate::core) fn step_paid_row(&mut self, count: &Value) -> Vec<Value> {
+        self.step_paid(count);
         vec![]
     }
-    pub(in crate::core) fn reserve_steps(&mut self, count: &Value, eligible: &Value) -> Value {
-        let counter = self.step_counter();
-        let before = self.load_steps(&counter);
-        let positive = self.cmp(Predicate::Sgt, &Type::I64, &before, &int(0));
-        let fits = self.cmp(Predicate::Ult, &Type::I64, count, &before);
-        let fits = self.bin(Binary::And, &Type::I1, &positive, &fits);
-        let eligible = self.cmp(Predicate::Ne, &Type::I8, eligible, &int(0));
-        let granted = self.bin(Binary::And, &Type::I1, &eligible, &fits);
-        let after = self.bin(Binary::Sub, &Type::I64, &before, count);
-        let remaining = self.select(&Type::I64, &granted, &after, &before);
-        self.store_steps(&remaining, &counter);
-        self.zext(&Type::I1, &granted, &Type::I8)
+    /// The `StepRoom` row: its answer as a byte.
+    pub(in crate::core) fn step_room_row(&mut self, count: &Value) -> Vec<Value> {
+        let room = self.step_room(count);
+        vec![self.zext(&Type::I1, &room, &Type::I8)]
     }
 }

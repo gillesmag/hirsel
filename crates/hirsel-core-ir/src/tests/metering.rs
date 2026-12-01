@@ -134,25 +134,40 @@ fn sum_to_requires_its_user_loop_charge() {
     let result = wf::module_with_budget(&unpaid, &decode::Debit::unlimited());
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
 
-    // Reserving zero for a nonempty count loop would let it finish after
-    // exhausting its caller's bound. Both amounts have the same CoreIR type.
     let mut counted = load("count", include_str!("../../samples/steps.core"));
     residue::version(&mut counted).unwrap();
-    // Returning the full trip count on an early exit would mint credit for
-    // the already executed prefix. Only the computed suffix can be refunded.
-    let mut overpaid = counted.clone();
-    let early = overpaid.functions[7].body.as_mut().unwrap();
-    let refund = early
+    // The planner's two window operations bypass the source metering law,
+    // so canonical CoreIR must not carry them.
+    assert!(matches!(
+        wf::module_with_budget(&counted, &decode::Debit::unlimited()),
+        Err(wf::Error::Invalid(ref why)) if why.contains("step window operation")
+    ));
+    let refused = |m: &Module| wf::specialized_module(m).unwrap_err().contains("step room");
+    let swap = |b: &mut Body, block: usize| {
+        let Terminator::Branch { yes, no, .. } = &mut b.terminators[block] else {
+            panic!("a guard branches on its grant")
+        };
+        std::mem::swap(yes, no);
+    };
+    // A paid copy entered when the room test said no would run its steps
+    // across a slice end or past the bound with no check: a missed OutOfTime.
+    let mut unguarded = counted.clone();
+    let b = unguarded.functions[0].body.as_mut().unwrap();
+    let (_, fast) = residue::guarded_loops(b).next().expect("count guard");
+    swap(b, fast - 1);
+    assert!(refused(&unguarded));
+    // An early exit keeps the window exact only when each paid step debits
+    // one. A step paying another amount runs the loop cheaper than its
+    // checked copy.
+    let mut cheap = counted.clone();
+    let early = cheap.functions[7].body.as_mut().unwrap();
+    let paid = early
         .calls
         .iter()
-        .find(|c| c.callee == Callee::Runtime(RtOp::RefundSteps))
-        .expect("early exit refunds its unexecuted iterations");
-    early.pools.args[refund.args.start as usize] = Arg::Value(ValueId(0));
-    assert!(
-        wf::specialized_module(&overpaid)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+        .find(|c| c.callee == Callee::Runtime(RtOp::StepPaid))
+        .expect("the early-exit loop pays each step where it runs");
+    early.pools.args[paid.args.start as usize] = Arg::Value(ValueId(0));
+    assert!(refused(&cheap));
     // Extending i + 1 by one admits cell three of a three-cell array.
     // The unchanged checked copy determines the maximum allowed trip limit.
     let mut widened = counted.clone();
@@ -182,11 +197,7 @@ fn sum_to_requires_its_user_loop_charge() {
         result: cap,
         bits: 3,
     };
-    assert!(
-        wf::specialized_module(&widened)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+    assert!(refused(&widened));
     // Paying only for the outer step at each trip would skip all three
     // charges in its strided child. The unchanged nested CFG fixes the cost.
     let mut underpaid = counted.clone();
@@ -218,43 +229,29 @@ fn sum_to_requires_its_user_loop_charge() {
         result: cost,
         bits: 1,
     };
-    assert!(
-        wf::specialized_module(&underpaid)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
-
-    // Leaving trip r of the rotation nest has already spent its r child
-    // steps. A refund computed as if the trip had not started mints them back.
-    let mut minted = counted.clone();
-    let b = minted.functions[11].body.as_mut().unwrap();
-    let refund = b
-        .calls
-        .iter()
-        .position(|c| c.callee == Callee::Runtime(RtOp::RefundSteps))
-        .expect("an exit inside a trip refunds the later trips");
-    let refund = Inst::Call {
-        call: CallId(refund as u32),
-    };
-    let rows = b
-        .blocks
-        .iter()
-        .map(|block| block.insts)
-        .find(|rows| rows.get(&b.insts).unwrap().contains(&refund))
-        .unwrap();
-    let spent = b.insts[rows.start as usize..(rows.start + rows.len) as usize]
+    assert!(refused(&underpaid));
+    // A count that wraps would admit a huge loop on a small product. The
+    // room test must see the saturated count.
+    let mut wrapped = counted.clone();
+    let b = wrapped.functions[9].body.as_mut().unwrap();
+    let (_, fast) = residue::guarded_loops(b)
+        .find(|(slow, _)| *slow == 1)
+        .expect("outer loop pays for its child");
+    let rows = b.blocks[fast - 1].insts;
+    let mode = b.insts[rows.start as usize..(rows.start + rows.len) as usize]
         .iter_mut()
         .find_map(|i| match i {
-            Inst::Const { bits: bits @ 3, .. } => Some(bits),
+            Inst::IntArith {
+                op: ArithOp::Mul,
+                mode: mode @ ArithMode::Saturating,
+                ..
+            } => Some(mode),
             _ => None,
         })
-        .expect("twice the latch step plus the child step");
-    *spent = 1;
-    assert!(
-        wf::specialized_module(&minted)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+        .unwrap();
+    *mode = ArithMode::Wrapping;
+    assert!(refused(&wrapped));
+
     // Admitting n = 4 would let the unchecked shift read a fourth cell of three.
     let mut widened = counted.clone();
     let b = widened.functions[11].body.as_mut().unwrap();
@@ -268,24 +265,18 @@ fn sum_to_requires_its_user_loop_charge() {
         })
         .expect("the nest is admitted only up to its three cells");
     *cap = 4;
-    assert!(
-        wf::specialized_module(&widened)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+    assert!(refused(&widened));
 
+    // Asking for room for some other amount than the loop's own count would
+    // let a nonempty loop run past the window it was granted.
     let b = counted.functions[0].body.as_mut().unwrap();
-    let reservation = b
+    let room = b
         .calls
         .iter()
-        .find(|c| c.callee == Callee::Runtime(RtOp::ReserveSteps))
-        .expect("count uses its caller's step window");
-    b.pools.args[reservation.args.start as usize] = Arg::Value(ValueId(1));
-    assert!(
-        wf::specialized_module(&counted)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+        .find(|c| c.callee == Callee::Runtime(RtOp::StepRoom))
+        .expect("count asks its caller's step window for room");
+    b.pools.args[room.args.start as usize] = Arg::Value(ValueId(1));
+    assert!(refused(&counted));
 }
 
 #[test]
@@ -891,20 +882,22 @@ b6:
 }
 
 #[test]
-fn fused_reservation_binds_the_copy_to_one_fill() {
+fn fused_room_binds_the_copy_to_one_fill() {
     let mut module = load("fill", include_str!("../../samples/steps.core"));
     residue::specialize(&mut module, None).unwrap();
     residue::version(&mut module).unwrap();
+    let refused = |m: &Module| wf::specialized_module(m).unwrap_err().contains("step room");
     let b = module.functions[10].body.as_ref().unwrap();
     let call = b
         .calls
         .iter()
-        .position(|site| site.callee == Callee::Runtime(RtOp::ReserveSteps))
+        .position(|site| site.callee == Callee::Runtime(RtOp::StepRoom))
         .unwrap();
     let Arg::Value(count) = b.calls[call].args.get(&b.pools.args).unwrap()[0] else {
         panic!()
     };
-    // A grant covering only the six loop charges would leave the fill unpaid.
+    // Room for only the six loop charges would leave the fill's paid COPY
+    // debit outside what was tested.
     let mut missing = module.clone();
     let b = missing.functions[10].body.as_mut().unwrap();
     let total = b
@@ -914,13 +907,27 @@ fn fused_reservation_binds_the_copy_to_one_fill() {
             Inst::Const { result, bits } if *result == count => Some(bits),
             _ => None,
         })
-        .expect("the fixed fill and the counted loop use one grant");
+        .expect("the fixed fill and the counted loop use one room test");
     *total = 6;
-    assert!(
-        wf::specialized_module(&missing)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+    assert!(refused(&missing));
+    // With the admission's edges swapped the COPY is paid when the test said
+    // no, and the loop pays from an answer the checked COPY, which may draw
+    // from the account or end the slice, has since made stale.
+    let mut stale = module.clone();
+    let b = stale.functions[10].body.as_mut().unwrap();
+    let room = Inst::Call {
+        call: CallId(call as u32),
+    };
+    let admission = b
+        .blocks
+        .iter()
+        .position(|block| block.insts.get(&b.insts).unwrap().contains(&room))
+        .unwrap();
+    let Terminator::Branch { yes, no, .. } = &mut b.terminators[admission] else {
+        panic!("the admission branches on its grant")
+    };
+    std::mem::swap(yes, no);
+    assert!(refused(&stale));
     // Two stores in a fill latch cannot claim the same COPY credit.
     let b = module.functions[10].body.as_mut().unwrap();
     let index = b.blocks[3].insts.start as usize;
@@ -930,9 +937,5 @@ fn fused_reservation_binds_the_copy_to_one_fill() {
     for block in &mut b.blocks[4..] {
         block.insts.start += 1;
     }
-    assert!(
-        wf::specialized_module(&module)
-            .unwrap_err()
-            .contains("loop reservation")
-    );
+    assert!(refused(&module));
 }

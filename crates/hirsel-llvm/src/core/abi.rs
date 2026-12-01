@@ -544,7 +544,6 @@ impl FunctionEmitter<'_> {
         self.return_abi_values(&returned);
     }
     pub(super) fn return_at(&mut self, block: usize, values: PoolRange<ValueId>) {
-        self.step_refund();
         if !self.body.parked_returns.contains(&BlockId(block as u32)) {
             self.law_leave(true);
         }
@@ -739,16 +738,13 @@ impl FunctionEmitter<'_> {
         let clear = self.cmp(Predicate::Eq, &Type::I8, &status, &int(0));
         let n = self.counter();
         let ok = Label::new("ok", n);
-        if let (Some(fail), None) = (fail, &self.precharge) {
-            // The callee has already recorded its cause, and this edge has
-            // nothing to refund before the existing successor.
+        if let Some(fail) = fail {
             self.likely(&clear, ok, Label::block(fail.0));
         } else {
             let bad = Label::new("bad", n);
             self.likely(&clear, ok, bad);
             self.block(bad);
-            self.step_refund();
-            self.propagate_to(fail);
+            self.return_failure();
         }
         self.block(ok);
     }

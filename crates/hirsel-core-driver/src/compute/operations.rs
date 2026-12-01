@@ -89,8 +89,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
                 Err(format!("unavailable runtime operation {name}"))
             }
         }
-        RtOp::RefundSteps
-        | RtOp::ReserveSteps
+        RtOp::StepPaid
+        | RtOp::StepRoom
         | RtOp::Spawn { .. }
         | RtOp::Join { .. }
         | RtOp::TryJoin { .. }

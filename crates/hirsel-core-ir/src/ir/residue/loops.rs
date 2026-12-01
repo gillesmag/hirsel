@@ -1,5 +1,8 @@
-//! A guarded loop has a reserve block, a fast header and a fast latch.
-//! The original header and latch still handle a short window or a range miss.
+//! A guarded loop has a guard block, a fast header and a fast latch. The
+//! guard asks `StepRoom` whether the whole loop fits in the step window; the
+//! fast copy then pays each step with an unchecked `StepPaid`, so the window
+//! is exact at every exit and nothing is refunded. The original header and
+//! latch still handle a short window or a range miss.
 use super::*;
 use hirsel_core_layout::Scalar;
 
@@ -21,12 +24,24 @@ struct Version {
     values: Vec<Ty>,
     addresses: Vec<(AddressBase, Vec<Step>, PlaceTy)>,
     blocks: Vec<BlockPlan>,
-    /// Each refunding block, by position in `blocks`, and its amount. The
-    /// refund calls follow the reservation call in this order.
-    refunds: Vec<(usize, ValueId)>,
+    /// The paid steps of the fast copy. Their calls follow the room call,
+    /// and each debits `one`.
+    paid: u32,
+    one: ValueId,
+    /// An upper bound on the steps the fast copy can run.
     count: ValueId,
-    eligible: ValueId,
+    /// The `StepRoom` answer for `count`.
+    room: ValueId,
+    /// `room`, and every range predicate when there is one.
     granted: ValueId,
+}
+
+/// The paid form of the next checked step in a fast copy.
+fn pay(p: &Placement, paid: &mut u32) -> Inst {
+    *paid += 1;
+    Inst::Call {
+        call: CallId(p.call.0 + *paid),
+    }
 }
 
 struct Placement {
@@ -246,7 +261,16 @@ impl Version {
             ));
             count
         };
-        let granted = fresh.value(BOOL);
+        let one = fresh.value(WORD);
+        guard.push((
+            Inst::Const {
+                result: one,
+                bits: 1,
+            },
+            None,
+        ));
+        let room = fresh.value(BOOL);
+        let mut paid = 0;
         let fast_params: Vec<_> = params.iter().map(|&v| fresh.define(b, v)).collect();
         let Terminator::Branch { condition, .. } = b.terminators[q.header] else {
             return None;
@@ -410,7 +434,7 @@ impl Version {
                     continue;
                 }
                 let inst = match *row {
-                    Inst::Step { .. } => continue,
+                    Inst::Step { .. } => pay(p, &mut paid),
                     Inst::Binary {
                         result,
                         op,
@@ -532,18 +556,24 @@ impl Version {
             ));
             both
         });
-        let eligible = eligible.unwrap_or_else(|| {
-            let yes = fresh.value(BOOL);
-            guard.push((
-                Inst::Const {
-                    result: yes,
-                    bits: 1,
-                },
-                None,
-            ));
-            yes
-        });
         guard.push((Inst::Call { call: p.call }, None));
+        let granted = match eligible {
+            None => room,
+            Some(eligible) => {
+                let granted = fresh.value(BOOL);
+                guard.push((
+                    Inst::Binary {
+                        result: granted,
+                        op: BinaryOp::BitAnd,
+                        left: eligible,
+                        right: room,
+                        fail: None,
+                    },
+                    None,
+                ));
+                granted
+            }
+        };
         let fast = p.guard + 1;
         let back = b.edges[q.back.index()]
             .args
@@ -552,54 +582,9 @@ impl Version {
             .map(|&v| fresh.get(v))
             .collect();
         let back = EdgeTo::new(fast, back);
-        let mut refund = None;
-        let mut refund_block = None;
+        // An early exit leaves by the original edge. Every step it ran is
+        // already paid, so the window needs nothing here.
         let latch_end = if let Some((condition, exit_yes, edge)) = q.early {
-            let remaining = fresh.value(WORD);
-            let mut rows = vec![(
-                Inst::IntArith {
-                    result: remaining,
-                    flag: None,
-                    op: ArithOp::Sub,
-                    mode: ArithMode::Saturating,
-                    left: q.limit,
-                    right: fresh.get(q.next),
-                },
-                None,
-            )];
-            let remaining = trip_count(&mut rows, &mut fresh, remaining, q.stride);
-            let suffix = if q.steps == 1 {
-                remaining
-            } else {
-                let weight = fresh.value(WORD);
-                rows.push((
-                    Inst::Const {
-                        result: weight,
-                        bits: q.steps,
-                    },
-                    None,
-                ));
-                let suffix = fresh.value(WORD);
-                rows.push((
-                    Inst::IntArith {
-                        result: suffix,
-                        flag: None,
-                        op: ArithOp::Mul,
-                        mode: ArithMode::Wrapping,
-                        left: remaining,
-                        right: weight,
-                    },
-                    None,
-                ));
-                suffix
-            };
-            refund = Some(suffix);
-            rows.push((
-                Inst::Call {
-                    call: CallId(p.call.0 + 1),
-                },
-                None,
-            ));
             let edge = &b.edges[edge.index()];
             let args = edge
                 .args
@@ -607,13 +592,7 @@ impl Version {
                 .iter()
                 .map(|v| fresh.get(*v))
                 .collect();
-            refund_block = Some(BlockPlan {
-                params: vec![],
-                rows,
-                end: End::Jump(EdgeTo::new(edge.target.index(), args)),
-                anchor: None,
-            });
-            let exit = EdgeTo::new(p.guard + 2 + pieces.len().max(1), vec![]);
+            let exit = EdgeTo::new(edge.target.index(), args);
             let (yes, no) = if exit_yes { (exit, back) } else { (back, exit) };
             End::Branch(fresh.get(condition), yes, no)
         } else {
@@ -700,18 +679,14 @@ impl Version {
                 });
             }
         }
-        let refunds = refund
-            .map(|suffix| (blocks.len(), suffix))
-            .into_iter()
-            .collect();
-        blocks.extend(refund_block);
         Some(Self {
-            refunds,
             values: fresh.types,
             addresses,
             blocks,
+            paid,
+            one,
             count,
-            eligible,
+            room,
             granted,
         })
     }
@@ -811,15 +786,9 @@ impl Placement {
 }
 
 fn install(m: &mut Module, b: &mut Body, entry: usize, p: &Placement, v: Version) {
-    add_call(
-        m,
-        b,
-        RtOp::ReserveSteps,
-        &[v.count, v.eligible],
-        &[v.granted],
-    );
-    for (_, amount) in v.refunds {
-        add_call(m, b, RtOp::RefundSteps, &[amount], &[]);
+    add_call(m, b, RtOp::StepRoom, &[v.count], &[v.room]);
+    for _ in 0..v.paid {
+        add_call(m, b, RtOp::StepPaid, &[v.one], &[]);
     }
     b.values.extend(v.values);
     for (base, steps, ty) in v.addresses {
@@ -882,7 +851,7 @@ fn insert(m: &mut Module, b: &mut Body) {
         let granted = v.granted;
         install(m, b, entry, &p, v);
         if let Some(prefix) = prefix {
-            prefix.emit(b, &p, granted);
+            prefix.emit(m, b, &p, granted);
         }
     }
 }
@@ -913,11 +882,8 @@ pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) -> Re
     wf::specialized_unit(m, imported)
 }
 
-pub(crate) fn has_reservation(b: &Body) -> bool {
-    b.calls.iter().any(|c| {
-        matches!(
-            c.callee,
-            Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
-        )
-    })
+pub(crate) fn has_window(b: &Body) -> bool {
+    b.calls
+        .iter()
+        .any(|c| matches!(c.callee, Callee::Runtime(RtOp::StepRoom | RtOp::StepPaid)))
 }

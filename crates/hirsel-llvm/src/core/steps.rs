@@ -1,5 +1,6 @@
-//! Exact step batching. A reservation covers the bound and the current slice.
-//! Fast copies refund their unexecuted suffix; short windows keep checked work.
+//! Exact step batching. A room test covers a group or region; its paid copy
+//! then debits each step where it runs, so the window is exact at every
+//! exit. A short window keeps the checked copy.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 mod neutral_runtime;
@@ -123,65 +124,6 @@ fn region_inst(module: &Module, body: &Body, inst: &Inst, neutral: &[bool]) -> b
     matches!(inst, Inst::Step { .. }) || neutral_inst(module, body, inst, neutral)
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Window {
-    spent: Local,
-    charged: Local,
-}
-#[derive(Clone)]
-pub(super) enum Precharge {
-    Window { spent: Value, charged: Value },
-    Group { remaining: u64 },
-}
-impl FunctionEmitter<'_> {
-    pub(super) fn step_window(&mut self) -> Window {
-        let mut slot = || {
-            let p = self.fresh();
-            self.sink.alloca(p, &Type::I64, 8);
-            p
-        };
-        Window {
-            spent: slot(),
-            charged: slot(),
-        }
-    }
-    fn reserve_progress(&mut self, window: Window, charge: &Value) {
-        self.store(&Type::I64, &int(0), &Value::Local(window.spent), 8);
-        self.store(&Type::I64, charge, &Value::Local(window.charged), 8);
-    }
-    pub(super) fn step_refund(&mut self) {
-        let refund = match self.precharge.clone() {
-            None => return,
-            Some(Precharge::Group { remaining: 0 }) => return,
-            Some(Precharge::Group { remaining }) => int(remaining),
-            Some(Precharge::Window { spent, charged }) => {
-                let spent = self.load(&Type::I64, &spent, 8);
-                let charged = self.load(&Type::I64, &charged, 8);
-                self.bin(Binary::Sub, &Type::I64, &charged, &spent)
-            }
-        };
-        let counter = self.step_counter();
-        let left = self.load_steps(&counter);
-        let left = self.bin(Binary::Add, &Type::I64, &left, &refund);
-        self.store_steps(&left, &counter);
-    }
-    pub(super) fn prepaid_step(&mut self) -> bool {
-        match self.precharge.clone() {
-            None => return false,
-            Some(Precharge::Group { remaining }) => {
-                self.precharge = Some(Precharge::Group {
-                    remaining: remaining - 1,
-                });
-            }
-            Some(Precharge::Window { spent, .. }) => {
-                let old = self.load(&Type::I64, &spent, 8);
-                let next = self.bin(Binary::Add, &Type::I64, &old, &int(1));
-                self.store(&Type::I64, &next, &spent, 8);
-            }
-        }
-        true
-    }
-}
 impl FunctionEmitter<'_> {
     pub(super) fn step_label(&self, block: usize) -> Label {
         self.step_labels
@@ -235,24 +177,18 @@ impl FunctionEmitter<'_> {
         group: Group,
         location: impl Fn(Option<Anchor>) -> Option<usize>,
     ) -> Result<()> {
-        let counter = self.step_counter();
-        let before = self.load_steps(&counter);
-        let enough = self.cmp(Predicate::Sgt, &Type::I64, &before, &int(group.cost));
+        let enough = self.step_room(&int(group.cost));
         let n = self.counter();
         let fast = Label::new("step_effect_fast", n);
         let checked = Label::new("step_effect_checked", n);
         let ready = Label::new("step_effect_ready", n);
         self.likely(&enough, fast, checked);
         self.block(fast);
-        let after = self.bin(Binary::Sub, &Type::I64, &before, &int(group.cost));
-        self.store_steps(&after, &counter);
         // Both copies start with the same slots live.
         let live = self.live.clone();
-        for prepaid in [true, false] {
+        for paid in [true, false] {
             self.live = live.clone();
-            self.precharge = prepaid.then_some(Precharge::Group {
-                remaining: group.cost,
-            });
+            self.unchecked_steps = paid;
             for index in group.start..group.end {
                 let inst = &self.body.insts[index];
                 self.debug_location = location(self.body.inst_anchors[index]);
@@ -260,9 +196,9 @@ impl FunctionEmitter<'_> {
                     self.inst(inst, index)?;
                 }
             }
-            self.precharge = None;
+            self.unchecked_steps = false;
             self.br(ready);
-            if prepaid {
+            if paid {
                 self.block(checked);
             }
         }

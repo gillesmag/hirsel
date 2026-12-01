@@ -1,4 +1,4 @@
-//! Reserve an acyclic effect region, refunding the unexecuted path suffix.
+//! Test the window once for an acyclic effect region and pay its steps unchecked.
 use super::*;
 
 pub(crate) struct Region {
@@ -54,7 +54,7 @@ fn visit(
 fn plans(module: &Module, body: &Body, neutral: &[bool], checked: &BTreeSet<usize>) -> Vec<Region> {
     let flow = flow::Flow::new(body);
     // Other loop headers are boundaries. A region starting at a loop header
-    // covers one trip and refunds before its back edge.
+    // covers one trip and tests again at its back edge.
     let mut headers = BTreeSet::new();
     for b in 0..body.blocks.len() {
         for next in super::next(body, b).unwrap_or_default() {
@@ -146,30 +146,20 @@ fn exit_label(number: usize, blocks: usize, block: usize) -> Label {
     Label::new("step_region_exit", number * blocks + block)
 }
 impl FunctionEmitter<'_> {
-    pub(in crate::core) fn region_dispatch(
-        &mut self,
-        plan: &Region,
-        window: Window,
-        number: usize,
-    ) {
-        let counter = self.step_counter();
-        let before = self.load_steps(&counter);
-        let enough = self.cmp(Predicate::Sgt, &Type::I64, &before, &int(plan.cost));
+    pub(in crate::core) fn region_dispatch(&mut self, plan: &Region, number: usize) {
+        let enough = self.step_room(&int(plan.cost));
         let n = self.counter();
-        let fast = Label::new("step_region_reserve", n);
         let checked = Label::new("step_region_checked", n);
-        self.likely(&enough, fast, checked);
-        self.block(fast);
-        let after = self.bin(Binary::Sub, &Type::I64, &before, &int(plan.cost));
-        self.store_steps(&after, &counter);
-        self.reserve_progress(window, &int(plan.cost));
-        self.br(label(number, self.body.blocks.len(), plan.header));
+        self.likely(
+            &enough,
+            label(number, self.body.blocks.len(), plan.header),
+            checked,
+        );
         self.block(checked);
     }
     pub(in crate::core) fn region_version(
         &mut self,
         plan: &Region,
-        window: Window,
         number: usize,
         location: impl Fn(Option<Anchor>) -> Option<usize>,
     ) -> Result<()> {
@@ -184,10 +174,6 @@ impl FunctionEmitter<'_> {
             )
             .collect();
         self.unchecked_steps = true;
-        self.precharge = Some(Precharge::Window {
-            spent: Value::Local(window.spent),
-            charged: Value::Local(window.charged),
-        });
         for &b in &plan.nodes {
             self.block(label(number, self.body.blocks.len(), b));
             self.enter_block(b);
@@ -208,10 +194,8 @@ impl FunctionEmitter<'_> {
         self.live = None;
         for &exit in &plan.exits {
             self.block(exit_label(number, self.body.blocks.len(), exit));
-            self.step_refund();
             self.br(Label::block(exit));
         }
-        self.precharge = None;
         Ok(())
     }
 }

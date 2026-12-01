@@ -42,6 +42,8 @@ fn runtime_probes() -> Module {
         RtOp::StepEnter,
         RtOp::StepLeave,
         RtOp::StepCatch,
+        RtOp::StepRoom,
+        RtOp::StepPaid,
         RtOp::WorkSteps,
         RtOp::ByteGrant { current: false },
         RtOp::Argon2id,

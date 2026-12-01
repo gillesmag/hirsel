@@ -111,10 +111,10 @@ pub fn metering_checks_with_budget(
                 budget.check()?;
                 if matches!(
                     call.callee,
-                    Callee::Runtime(RtOp::ReserveSteps | RtOp::RefundSteps)
+                    Callee::Runtime(RtOp::StepRoom | RtOp::StepPaid)
                 ) {
                     return Err(Error::Invalid(
-                        "step reservation in canonical CoreIR".into(),
+                        "step window operation in canonical CoreIR".into(),
                     ));
                 }
             }
@@ -132,7 +132,7 @@ pub fn specialized_module(m: &Module) -> R {
 pub fn specialized_unit(m: &Module, imported: &crate::extent::ViewImports) -> R {
     structural(m, &Debit::unlimited(), true).map_err(|e| e.to_string())?;
     for b in m.functions.iter().filter_map(|f| f.body.as_ref()) {
-        if residue::loops::has_reservation(b) {
+        if residue::loops::has_window(b) {
             residue::loops::verify(m, b)?;
         }
     }

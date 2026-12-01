@@ -149,26 +149,15 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(vec![])
     }
 
-    pub(super) fn reserve_steps(&mut self, t: &mut Task, count: u64, eligible: bool) -> X<bool> {
+    /// `StepRoom`: whether more than `count` steps can run before the next
+    /// slice end, draw or refusal.
+    pub(super) fn step_room(&mut self, t: &Task, count: u64) -> bool {
         let window = t.step_bounds.last().map_or(i64::MAX as u64, |bound| {
             self.account(bound.id)
                 .available()
                 .min(65_536 - t.slice_steps)
         });
-        let granted = eligible && window > count && self.steps.checked_add(count).is_some();
-        if granted {
-            self.take_steps(t, count)?;
-        }
-        Ok(granted)
-    }
-
-    pub(super) fn refund_steps(&mut self, t: &mut Task, count: u64) -> Vec<u64> {
-        if let Some(bound) = t.step_bounds.last() {
-            self.account(bound.id).left += count;
-            t.slice_steps -= count;
-        }
-        self.steps -= count;
-        Vec::new()
+        window > count && self.steps.checked_add(count).is_some()
     }
 
     /// The innermost account's balance; a work charge reads it around itself.

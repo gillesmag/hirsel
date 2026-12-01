@@ -205,7 +205,6 @@ pub(super) fn glue_emitter<'a>(
         law: None,
         step_labels: Default::default(),
         unchecked_steps: false,
-        precharge: None,
         step_neutral: Some(&[]),
         step_counter: None,
         neutral_step_call: false,

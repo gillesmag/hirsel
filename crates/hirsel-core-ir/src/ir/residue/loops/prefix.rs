@@ -1,18 +1,23 @@
 //! Fuse the COPY for a fixed scalar fill with a counted loop immediately
-//! following it. Both paths execute the same fill and counter setup. The
-//! result of the earlier reservation also selects the prepaid loop.
+//! following it. One `StepRoom` before the fill asks for both. With room the
+//! COPY is a paid debit and the same answer selects the paid loop; without
+//! it the checked COPY runs. Both paths execute the same fill and counter setup.
 use super::*;
 use hirsel_core_ids::work_steps::table::COPY;
 
 struct Fill {
     pre: usize,
     bytes: u64,
+    /// The COPY charge of the fill.
+    copy: u64,
+    /// The COPY charge and every step of the loop.
     steps: u64,
 }
 
 pub(super) struct Admission {
     pre: usize,
     at: usize,
+    copy: u64,
     total: u64,
 }
 
@@ -54,12 +59,7 @@ impl Fill {
         v: &Version,
     ) -> Option<Self> {
         // The ordinary version must have discharged all its range predicates.
-        if !v.blocks[0]
-            .rows
-            .iter()
-            .any(|(i, _)| matches!(i, Inst::Const {result, bits: 1} if *result == v.eligible))
-            || q.early.is_some()
-        {
+        if v.granted != v.room || q.early.is_some() {
             return None;
         }
         let rows = b.blocks[setup].insts.get(&b.insts)?;
@@ -107,10 +107,12 @@ impl Fill {
         {
             return None;
         }
+        let copy = COPY.steps(bytes);
         Some(Self {
             pre,
             bytes,
-            steps: loop_steps.checked_add(COPY.steps(bytes))?,
+            copy,
+            steps: loop_steps.checked_add(copy)?,
         })
     }
 
@@ -152,19 +154,22 @@ impl Admission {
         fill.charged(b, &rows[at], constants).then_some(Self {
             pre: fill.pre,
             at,
+            copy: fill.copy,
             total: fill.steps,
         })
     }
 
-    pub(super) fn emit(self, b: &mut Body, p: &Placement, granted: ValueId) {
+    pub(super) fn emit(self, m: &mut Module, b: &mut Body, p: &Placement, granted: ValueId) {
         let admission = b.blocks.len();
         let slow = admission + 1;
         let join = admission + 2;
+        let paid = admission + 3;
         let count = ValueId(b.values.len() as u32);
-        let eligible = ValueId(count.0 + 1);
-        b.values.extend([WORD, BOOL]);
-        b.calls[p.call.index()].args =
-            PoolRange::push(&mut b.pools.args, [Arg::Value(count), Arg::Value(eligible)]);
+        let copy = ValueId(count.0 + 1);
+        b.values.extend([WORD, WORD]);
+        b.calls[p.call.index()].args = PoolRange::push(&mut b.pools.args, [Arg::Value(count)]);
+        let debit = CallId(b.calls.len() as u32);
+        add_call(m, b, RtOp::StepPaid, &[copy], &[]);
         let original = b.blocks[self.pre].insts;
         let at = original.start as usize + self.at;
         let tail = (at..(original.start + original.len) as usize)
@@ -184,18 +189,11 @@ impl Admission {
                     },
                     None,
                 ),
-                (
-                    Inst::Const {
-                        result: eligible,
-                        bits: 1,
-                    },
-                    None,
-                ),
                 (Inst::Call { call: p.call }, None),
             ],
             end: End::Branch(
                 granted,
-                EdgeTo::new(join, vec![]),
+                EdgeTo::new(paid, vec![]),
                 EdgeTo::new(slow, vec![]),
             ),
             anchor: None,
@@ -220,6 +218,22 @@ impl Admission {
             decision: false,
         });
         b.terminators.push(original_end);
+        BlockPlan {
+            params: vec![],
+            rows: vec![
+                (
+                    Inst::Const {
+                        result: copy,
+                        bits: self.copy,
+                    },
+                    None,
+                ),
+                (Inst::Call { call: debit }, None),
+            ],
+            end: End::Jump(EdgeTo::new(join, vec![])),
+            anchor,
+        }
+        .emit(b);
         let old = std::mem::take(&mut b.insts);
         let sites = std::mem::take(&mut b.inst_anchors);
         for block in &mut b.blocks {
@@ -232,6 +246,8 @@ impl Admission {
     }
 }
 
+/// The fill's paid COPY debit, once the admission at `admission` is the
+/// one this planner would emit for the loop guarded at `g`.
 pub(super) fn verify(
     m: &Module,
     b: &Body,
@@ -241,7 +257,7 @@ pub(super) fn verify(
     call: CallId,
     v: &Version,
     constants: &[Option<u64>],
-) -> Option<()> {
+) -> Option<CallId> {
     let setup = only(b, g)?;
     if !jump(b, setup, g) {
         return None;
@@ -251,18 +267,34 @@ pub(super) fn verify(
         return None;
     };
     let slow = destination(b, no);
-    let join = destination(b, yes);
+    let paid = destination(b, yes);
+    let join = fill.pre;
     let [work] = b.blocks[slow].insts.get(&b.insts)? else {
         return None;
     };
+    let [
+        Inst::Const {
+            result: copy,
+            bits: charge,
+        },
+        Inst::Call { call: debit },
+    ] = b.blocks[paid].insts.get(&b.insts)?
+    else {
+        return None;
+    };
+    let site = &b.calls[debit.index()];
     if condition != v.granted
-        || join != fill.pre
+        || [admission, join, slow].contains(&paid)
+        || [admission, join].contains(&slow)
         || only(b, slow)? != admission
-        || slow == admission
-        || slow == join
+        || only(b, paid)? != admission
         || !jump(b, slow, join)
-        || predecessors(b, join) != [admission, slow]
+        || !jump(b, paid, join)
+        || predecessors(b, join) != [slow.min(paid), slow.max(paid)]
         || !fill.charged(b, work, constants)
+        || *charge != fill.copy
+        || site.callee != Callee::Runtime(RtOp::StepPaid)
+        || site.args.get(&b.pools.args)? != [Arg::Value(*copy)]
         || !b.blocks[join]
             .insts
             .get(&b.insts)?
@@ -276,10 +308,6 @@ pub(super) fn verify(
             result: count,
             bits,
         },
-        Inst::Const {
-            result: eligible,
-            bits: 1,
-        },
         Inst::Call { call: owner },
     ] = b.blocks[admission].insts.get(&b.insts)?
     else {
@@ -287,7 +315,6 @@ pub(super) fn verify(
     };
     (call == *owner
         && fill.steps == *bits
-        && b.calls[call.index()].args.get(&b.pools.args)?
-            == [Arg::Value(*count), Arg::Value(*eligible)])
-    .then_some(())
+        && b.calls[call.index()].args.get(&b.pools.args)? == [Arg::Value(*count)])
+    .then_some(*debit)
 }

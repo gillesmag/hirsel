@@ -895,10 +895,10 @@ is not fused with the scopes outside it. The paths that leave after a refusal or
 make one call per scope.
 
 **Engine limits.** An engine never fuses a row it lowers without a runtime call (a byte
-bound with an empty body). The LLVM engine pays the steps of some loops and regions ahead
-and refunds the unused ones on the way out; inside such a loop or region it starts no fused
-group at a byte bound's row, so a refund always reaches the step bound that was current
-when the steps were paid.
+bound with an empty body). The LLVM engine tests once that the current step bound covers
+every step of some loops and regions, and then takes those steps without a check; inside
+such a loop or region it starts no fused group at a byte bound's row, so each step is taken
+from the step bound the test read.
 
 **Runtime rows.** `hirsel_core_contain_enter(context, order, bytes, steps, site)` returns
 the number of enters made (0, 1 or 2) and the byte bound's `available` result; `order` 0 is

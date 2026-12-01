@@ -1,8 +1,8 @@
-//! One reservation for a loop whose child runs the outer counter's own value
-//! each trip. With the counter rising by one from `r0` until it equals `n`,
-//! trip `j` costs `child * j` steps and then `latch` steps on its back edge.
-//! Entry reserves that sum for `r0 <= j < n`. An exit taken inside trip `r`
-//! has run the child but not the latch, and refunds every later trip.
+//! One guard for a loop whose child runs the outer counter's own value each
+//! trip. With the counter rising by one until it equals `n`, trip `j` costs
+//! `child * j` steps and then `latch` steps on its back edge. Entry asks for
+//! room for `n * (child * n + latch)`, which bounds every start. The fast
+//! copy pays each step where it runs, so an exit inside a trip owes nothing.
 use super::*;
 
 /// Counters and step weights stay at or below 2^16. Every product below is
@@ -30,6 +30,7 @@ pub(super) struct Triangle {
 enum To {
     Block(usize),
     Extra(usize),
+    Outside(usize),
     Next,
 }
 enum Link {
@@ -63,26 +64,6 @@ fn wrapping(
             mode: ArithMode::Wrapping,
             left,
             right,
-        },
-        None,
-    ));
-    result
-}
-
-/// Half of `left - right`. Flagged division cannot raise, and two never sets the flag.
-fn half(rows: &mut Vec<Row>, fresh: &mut Fresh, left: ValueId, right: ValueId) -> ValueId {
-    let twice = wrapping(rows, fresh, ArithOp::Sub, left, right);
-    let two = constant(rows, fresh, 2);
-    let result = fresh.value(WORD);
-    let flag = fresh.value(BOOL);
-    rows.push((
-        Inst::IntArith {
-            result,
-            flag: Some(flag),
-            op: ArithOp::Div,
-            mode: ArithMode::Checked,
-            left: twice,
-            right: two,
         },
         None,
     ));
@@ -237,37 +218,6 @@ impl Triangle {
         self.path.iter().copied().chain([self.header]).collect()
     }
 
-    /// `k * (child * k + bias)`: twice the steps of `k` whole trips when the
-    /// bias is `2 * latch - child`.
-    fn doubled(&self, rows: &mut Vec<Row>, fresh: &mut Fresh, k: ValueId, bias: u64) -> ValueId {
-        let scaled = if self.child_steps == 1 {
-            k
-        } else {
-            let weight = constant(rows, fresh, self.child_steps);
-            wrapping(rows, fresh, ArithOp::Mul, k, weight)
-        };
-        let bias = constant(rows, fresh, bias);
-        let factor = wrapping(rows, fresh, ArithOp::Add, scaled, bias);
-        wrapping(rows, fresh, ArithOp::Mul, k, factor)
-    }
-
-    /// Leaving inside trip `index` has spent its child but not its latch:
-    /// `2 * refund = total - index * (child * index + child + 2 * latch)`.
-    fn refund(
-        &self,
-        fresh: &mut Fresh,
-        index: ValueId,
-        total: ValueId,
-        call: CallId,
-    ) -> (Vec<Row>, ValueId) {
-        let mut rows = Vec::new();
-        let bias = 2 * self.latch_steps + self.child_steps;
-        let spent = self.doubled(&mut rows, fresh, index, bias);
-        let amount = half(&mut rows, fresh, total, spent);
-        rows.push((Inst::Call { call }, None));
-        (rows, amount)
-    }
-
     pub(super) fn derive(
         &self,
         m: &Module,
@@ -293,10 +243,20 @@ impl Triangle {
             },
             None,
         ));
-        let whole = (2 * self.latch_steps).wrapping_sub(self.child_steps);
-        let total = self.doubled(&mut guard, &mut fresh, self.limit, whole);
-        let begun = self.doubled(&mut guard, &mut fresh, start, whole);
-        let count = half(&mut guard, &mut fresh, total, begun);
+        // At most `n` trips, each at most `child * n + latch` steps. The
+        // guard also holds `n` to CAP, so a granted product never wraps.
+        let scaled = if self.child_steps == 1 {
+            self.limit
+        } else {
+            let weight = constant(&mut guard, &mut fresh, self.child_steps);
+            wrapping(&mut guard, &mut fresh, ArithOp::Mul, self.limit, weight)
+        };
+        let latch_steps = constant(&mut guard, &mut fresh, self.latch_steps);
+        let trip = wrapping(&mut guard, &mut fresh, ArithOp::Add, scaled, latch_steps);
+        let count = wrapping(&mut guard, &mut fresh, ArithOp::Mul, self.limit, trip);
+        let one = constant(&mut guard, &mut fresh, 1);
+        let room = fresh.value(BOOL);
+        let mut paid = 0;
 
         let header = b.blocks[self.header].insts.start as usize;
         let index = fresh.define(b, self.index);
@@ -340,16 +300,13 @@ impl Triangle {
         let mut remap = BTreeMap::new();
         let mut plans = Vec::<(Vec<Row>, Option<Anchor>, Link)>::new();
         let mut starts = BTreeMap::new();
-        let mut extras = Vec::<(Vec<Row>, Option<usize>)>::new();
-        let mut amounts = Vec::new();
-        let mut after_child = false;
+        let mut extras = Vec::<Vec<Row>>::new();
         let mut stored = false;
         for &block in &self.path {
             starts.insert(block, plans.len());
             let source = &b.blocks[block];
             let in_child = self.inner.contains(&block);
             let mut rows = Vec::new();
-            let mut stepped = false;
             for at in source.insts.start..source.insts.start + source.insts.len {
                 let row = &b.insts[at as usize];
                 let site = b.inst_anchors[at as usize];
@@ -404,10 +361,7 @@ impl Triangle {
                     continue;
                 }
                 let inst = match *row {
-                    Inst::Step { .. } => {
-                        stepped = true;
-                        continue;
-                    }
+                    Inst::Step { .. } => pay(p, &mut paid),
                     Inst::StorageLive { .. } | Inst::StorageDead { .. } => row.clone(),
                     Inst::IntArith {
                         result,
@@ -434,17 +388,14 @@ impl Triangle {
                         right,
                         fail: None,
                     } if row.can_fail(b) => {
-                        // The flagged form decides. On failure the refund runs
-                        // first and the original row then raises at its own site.
+                        // The flagged form decides. On failure the original
+                        // row raises at its own site.
                         let flagged = match op {
                             BinaryOp::Add => ArithOp::Add,
                             BinaryOp::Sub => ArithOp::Sub,
                             BinaryOp::Mul => ArithOp::Mul,
                             _ => return None,
                         };
-                        if !after_child || in_child || stepped {
-                            return None;
-                        }
                         let (left, right) = (fresh.get(left), fresh.get(right));
                         let overflow = fresh.value(BOOL);
                         rows.push((
@@ -458,9 +409,7 @@ impl Triangle {
                             },
                             site,
                         ));
-                        let call = CallId(p.call.0 + 1 + extras.len() as u32);
-                        let (mut out, amount) = self.refund(&mut fresh, index, total, call);
-                        out.push((
+                        extras.push(vec![(
                             Inst::Binary {
                                 result: fresh.value(b.values[result.index()]),
                                 op,
@@ -469,9 +418,7 @@ impl Triangle {
                                 fail: None,
                             },
                             site,
-                        ));
-                        amounts.push(amount);
-                        extras.push((out, None));
+                        )]);
                         let fails = To::Extra(extras.len() - 1);
                         let piece = std::mem::take(&mut rows);
                         plans.push((piece, None, Link::Branch(overflow, fails, To::Next)));
@@ -557,7 +504,6 @@ impl Triangle {
                     if offsets.get(&self.child_limit) != Some(&(false, 0)) {
                         return None;
                     }
-                    after_child = true;
                     Link::Branch(
                         fresh.get(condition),
                         To::Block(target(b, yes)),
@@ -568,11 +514,7 @@ impl Triangle {
                 Terminator::Branch { condition, yes, no } if !in_child => {
                     let leaves = !self.path.contains(&target(b, yes));
                     let (stay, leave) = if leaves { (no, yes) } else { (yes, no) };
-                    let call = CallId(p.call.0 + 1 + extras.len() as u32);
-                    let (out, amount) = self.refund(&mut fresh, index, total, call);
-                    amounts.push(amount);
-                    extras.push((out, Some(target(b, leave))));
-                    let exit = To::Extra(extras.len() - 1);
+                    let exit = To::Outside(target(b, leave));
                     let more = To::Block(target(b, stay));
                     let (yes, no) = if leaves { (exit, more) } else { (more, exit) };
                     Link::Branch(fresh.get(condition), yes, no)
@@ -627,6 +569,16 @@ impl Triangle {
         };
         guard.push((Inst::Call { call: p.call }, None));
         let granted = fresh.value(BOOL);
+        guard.push((
+            Inst::Binary {
+                result: granted,
+                op: BinaryOp::BitAnd,
+                left: eligible,
+                right: room,
+                fail: None,
+            },
+            None,
+        ));
 
         let fast = p.guard + 1;
         let body = fast + 1;
@@ -637,6 +589,7 @@ impl Triangle {
                     To::Block(h) if h == self.header => fast,
                     To::Block(h) => body + *starts.get(&h)?,
                     To::Extra(k) => extra + k,
+                    To::Outside(outside) => outside,
                     To::Next => body + at + 1,
                 },
                 vec![],
@@ -680,15 +633,11 @@ impl Triangle {
                 anchor,
             });
         }
-        let refunds = (extra - p.guard..).zip(amounts).collect();
-        for (rows, leave) in extras {
+        for rows in extras {
             blocks.push(BlockPlan {
                 params: vec![],
                 rows,
-                end: match leave {
-                    Some(outside) => End::Jump(EdgeTo::new(outside, vec![])),
-                    None => End::Unreachable,
-                },
+                end: End::Unreachable,
                 anchor: None,
             });
         }
@@ -696,9 +645,10 @@ impl Triangle {
             values: fresh.types,
             addresses,
             blocks,
-            refunds,
+            paid,
+            one,
             count,
-            eligible,
+            room,
             granted,
         })
     }

@@ -3777,8 +3777,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(match op {
             RtOp::DataDecode { .. } => return self.data_decode(t, a),
             RtOp::WorkSteps => self.work_steps(t, a)?,
-            RtOp::RefundSteps => self.refund_steps(t, a[0]),
-            RtOp::ReserveSteps => vec![u64::from(self.reserve_steps(t, a[0], a[1] != 0)?)],
+            RtOp::StepPaid => self.take_steps(t, a[0]).map(|()| vec![])?,
+            RtOp::StepRoom => vec![u64::from(self.step_room(t, a[0]))],
             RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
             RtOp::StepLeave => {
                 self.step_leave(t);

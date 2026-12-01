@@ -12,9 +12,9 @@ const ROOM: Local = Local::Named("hirsel.contain.room");
 const CREDIT: Local = Local::Named("hirsel.contain.credit");
 
 impl FunctionEmitter<'_> {
-    /// Plan the body's fused rows. A byte row inside a step region,
-    /// which pays steps ahead and refund on the way out, starts no group: the
-    /// refund must reach the step bound current when the steps were paid.
+    /// Plan the body's fused rows. A byte row inside a step region, whose
+    /// steps are paid unchecked after one test of the window, starts no
+    /// group: a fused enter would change the step bound the test read.
     pub(super) fn open_contain(&mut self, regions: &[steps::Region]) {
         let body = self.body;
         let mut blocks = vec![0; body.insts.len()];

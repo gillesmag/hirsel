@@ -326,7 +326,7 @@ fn huge(v: u64) -> u64 { let x = mk2m(v); x.a[7].a[31].a[31].a[31] }
 }
 
 #[test]
-fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
+fn paid_loops_preserve_the_written_prefix_and_failure_site() {
     let cases = [
         (6, 0, 0),
         (6, 3, 8),
@@ -363,12 +363,18 @@ fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
         (11, 19, 4),
         (11, 20, 9),
         (11, 0, 9),
+        // Room for the whole nest, so the paid copy runs to a full run, a
+        // break and an overflow.
+        (11, 2, 7),
+        (11, 19, 13),
+        (11, 11, 13),
+        (11, 3, 13),
     ];
     compare_loop_prefixes(&cases);
 }
 
 #[test]
-fn copy_reservation_keeps_partial_stores_on_both_engines() {
+fn a_fused_copy_keeps_partial_stores_on_both_engines() {
     compare_loop_prefixes(&[
         (10, 0, 0),
         (10, 0, 1),

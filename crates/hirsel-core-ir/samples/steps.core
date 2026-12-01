@@ -64,7 +64,7 @@
 ; run: f6(3, 3) -> 3
 ; run: f6(3, 1) -> 2
 ; run: f6(4, 8) -> fail Bounds
-; Break after two of ten trips, then charge five. Keeping the unused eight
+; Break after two of ten trips, then charge five. Paying for the unused eight
 ; steps would spuriously exhaust a budget large enough for the first guard.
 ; run: f7(10, 11) -> false
 ; run: f7(10, 7) -> false
@@ -118,8 +118,14 @@
 ; run: f11(20, 9) -> fail Bounds
 ; run: f11(0, 9) -> fail Overflow
 ; run: f11(16, 9) -> fail Bounds
+; The nest's paid copy runs only with room for n * (n + 1) steps, more than
+; any run above has. With that room a break, an overflow and a full run must
+; each leave by the same exit with the same result as the checked nest.
+; run: f11(2, 7) -> 11
+; run: f11(11, 13) -> 23
+; run: f11(19, 13) -> 23
+; run: f11(3, 13) -> fail Overflow
 core v1
-type t0 = own "samples@0/steps/Cells" { cells: array 3 u64 }
 item i0 = samples@0/steps/count
 item i1 = samples@0/steps/bounded
 item i2 = samples@0/steps/calls
@@ -132,6 +138,7 @@ item i8 = samples@0/steps/offset
 item i9 = samples@0/steps/nested
 item i10 = samples@0/steps/fill_then_count
 item i11 = samples@0/steps/rotate
+type t0 = own "samples@0/steps/Cells" { cells: array 3 u64 }
 sig g0 = (u64) -> (u64)
 sig g1 = (u64, u64) -> (bool)
 sig g2 = (u64) -> (bool)

@@ -67,8 +67,8 @@ impl Function<'_, '_, '_> {
                 self.call_failure(values[0], call.fail)?;
                 0
             }
-            RtOp::ReserveSteps => self.reserve_steps(args[0], args[1], &mut outputs[0]),
-            RtOp::RefundSteps => self.refund_reserved_steps(args[0]),
+            RtOp::StepRoom => self.step_room(args[0], &mut outputs[0]),
+            RtOp::StepPaid => self.step_paid(args[0]),
             RtOp::StepEnter => {
                 outputs[0] = self.c_call(
                     hirsel_core_step_enter_at,

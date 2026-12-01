@@ -24,7 +24,6 @@ impl FunctionEmitter<'_> {
                 ..CallAttrs::default()
             },
         );
-        self.step_refund();
         self.propagate_to(fail);
         self.block(ready);
     }
