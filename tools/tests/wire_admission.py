@@ -468,15 +468,18 @@ def faulted_owner_releases_slot():
         s.sendall(frame(2, u32(3) + u32(2)))
         assert receive(s) == ('reset', 0, [])
 
-    for fault in (1, 3, 4, 5, 7):
+    # (1, 1): a fault in the 2nd of 4 pipelined frames closes 1011; the 3rd and 4th never run.
+    for fault, before in ((1, 0), (3, 0), (4, 0), (5, 0), (7, 0), (1, 1)):
         with owner() as faulted, owner() as other:
             served(other)
-            faulted.sendall(frame(2, u32(3) + u32(fault)))
+            reset = frame(2, u32(3) + u32(2))
+            faulted.sendall(reset * before + frame(2, u32(3) + u32(fault)) + reset * 2 * before)
             if fault == 7:
                 served(faulted)
                 faulted.close()
             else:
-                assert receive(faulted)[:2] == ('close', 1011), fault
+                got = receive(faulted) if (got := receive(faulted)) == ('reset', 0, []) and before else got
+                assert got[:2] == ('close', 1011), (fault, got)
             served(other)
         with owner() as s:
             served(s)

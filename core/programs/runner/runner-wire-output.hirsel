@@ -38,13 +38,13 @@ fn wire_queued_bytes(output: List[WireOutput]) -> u64 {
     size
 }
 
-fn wire_queue_external(mut work: WireWork, c: WireConfig, take frame: Frame, check: Option[u64]) ->
-    Result[(), std.wsock.Error] {
-    if wire_output_size(frame) > c.socket.max_frame {
+fn wire_queue_external(mut work: WireWork, max_frame: u64, budget: u64, take frame: Frame,
+    check: Option[u64]) -> Result[(), std.wsock.Error] {
+    if wire_output_size(frame) > max_frame {
         return Error(Protocol(1009u16))
     }
     if list.len(work.state.output) >= WIRE_OWNER_INBOX || wire_queued_bytes(work.state.output) +
-        wire_output_charge(frame, false) > int.saturating_sub(c.budget, held_external_bytes(
+        wire_output_charge(frame, false) > int.saturating_sub(budget, held_external_bytes(
         work.state.sending)) {
         return Error(Busy)
     }
@@ -411,7 +411,8 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
     work.state.check = check
     work.state.sending_done = list.new()
     work.state.sending_local = list.new()
-    work.state.sending_complete = wire_carries_complete(f, work.state.packing)
+    let complete = wire_carries_complete(f, work.state.packing)
+    work.state.sending_complete = complete
     if let Some(_) = check {
         if let Batch(_, _, done, local) = f {
             if list.len(work.state.encoded) != 0u64 {
@@ -477,8 +478,10 @@ fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
 fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Update) -> Result[(),
     u16] {
     let mut completed: List[u64] = list.new()
-    let result = wire_stage_update(mut s, mut work.state.output, mut completed, work.state.drain,
-        take upd)
+    // The output leaves the boxed state for the call, which reads the drain beside it.
+    let mut output = replace(mut work.state.output, list.new())
+    let result = wire_stage_update(mut s, mut output, mut completed, work.state.drain, take upd)
+    work.state.output = take output
     for id in completed {
         wire_clear_deadline(mut work, id)
     }

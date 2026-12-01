@@ -22,7 +22,8 @@ type WireOwed: send {
 // which granted calls are live, by generation, and leaves the tasks it spawns in `spawned`
 // for the owner to take.
 pub opaque type WireWork {
-    state: WireState,
+    // Boxed, so the work crosses into a step's isolate and back as a pointer (RUNNER-SPEC §3).
+    state: Box[WireState],
     reading: bool,
     granted: Map[u64, ()],
     spawned: WireTasks,
@@ -38,7 +39,7 @@ type WireTasks {
 
 // What of a session's work crosses into its step's isolate.
 type WireCarried: send {
-    state: WireState,
+    state: Box[WireState],
     reading: bool,
     granted: Map[u64, ()],
 }
@@ -77,7 +78,7 @@ type WireState: send {
 }
 
 fn wire_work() -> WireWork {
-    wire_work_of(WireCarried(state: wire_state(), reading: false, granted: map.new()))
+    wire_work_of(WireCarried(state: box.new(wire_state()), reading: false, granted: map.new()))
 }
 
 fn wire_tasks() -> WireTasks {
@@ -350,13 +351,15 @@ fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, 
         work.state.head = Some(take lease)
     }
     let (take owner_credit, take head_credit) = wire_split_credit(mut work)
-    let Some(lease) = view work.state.head else {
-        fail("runner: missing head lease")
+    let (take made, live, identity) = match work.state.head {
+        Some(lease) => (owner_seed(lease), latest.handle(lease.live), latest.handle(
+            lease.identity)),
+        None => fail("runner: missing head lease"),
     }
-    let seed = owner_seed(lease) ?=> |_| 1013u16
+    let seed = made ?=> |_| 1013u16
     let req = LocalRequest(id, clock: s.clock, deadline: deadline, credit: take head_credit,
-        caller: take caller, key: take key, arg: take arg, work: None, lease: latest.handle(
-        lease.live), identity: latest.handle(lease.identity), seed: take seed)
+        caller: take caller, key: take key, arg: take arg, work: None, lease: live, identity,
+        seed: take seed)
     map.insert(mut s.local_inflight, id, take owner_credit)
     list.push(mut work.state.posts, LocalRequested(take req))
     Ok(())
@@ -567,7 +570,8 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
             let previously_batching = work.state.batching
             work.state.batching = true
             while let Some(take planned) = deque.pop_front(mut pending) {
-                work.state.active_credit = deque.pop_front(mut work.state.call_credits)
+                let popped = deque.pop_front(mut work.state.call_credits)
+                work.state.active_credit = popped
                 wire_apply_plan(mut s, mut work, take planned)?
             }
             work.state.batching = previously_batching
@@ -989,10 +993,10 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                 let Some(sample) = work.state.stream_time else {
                     return Error(1011u16)
                 }
-                let Some(window) = view work.state.window else {
-                    return Error(1011u16)
+                let current = match work.state.window {
+                    Some(window) => latest.read(window),
+                    None => return Error(1011u16),
                 }
-                let current = latest.read(window)
                 work.state.announced = Some(CreditUpdate(sequence: 0u64, epoch: current.epoch,
                     grant: current.grant, refusal: None, observed: current.observed,
                     reclaim_head: current.reclaim_head, restore: None))
@@ -1022,11 +1026,11 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
 }
 
 fn wire_credit_frame(mut work: WireWork) -> Option[Frame] {
-    let Some(window) = view work.state.window else {
-        return None
+    let current = match work.state.window {
+        Some(window) => latest.read(window),
+        None => return None,
     }
     let previous = work.state.announced?
-    let current = latest.read(window)
     if let Some(restored) = current.restore {
         if previous.restore != Some(restored) {
             let grant = credit_with_share(current.grant, restored.share)

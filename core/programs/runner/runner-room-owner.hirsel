@@ -634,8 +634,8 @@ fn wire_room_bell(work: WireWork, token: RoomBell) {
 }
 
 fn wire_room_done(take work: WireWork) -> () waits {
-    let WireWork(state: WireState(rooms: take owned, ..), ..) = take work
-    if let Some(take rooms) = take owned {
+    let mut done = take work
+    if let Some(take rooms) = replace(mut done.state.rooms, None) {
         let hooks = (rooms.link.hooks)()
         (hooks.finish)(take rooms)
     }
