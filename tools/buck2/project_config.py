@@ -3,7 +3,6 @@
 
 import argparse
 from pathlib import Path
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,17 +21,6 @@ def inputs(root):
         if hcfg.projection_key('--auto', data) not in request:
             request[hcfg.projection_key('pkg_v1.Package', data)] = data.hex()
     return request
-
-
-def emit(exporter, request):
-    records = {}
-    for key, contents in request.items():
-        expected, _ = key.split('/', 1)
-        result = subprocess.run([exporter, expected, '/dev/stdin'], input=bytes.fromhex(contents),
-                                capture_output=True)
-        records[key] = {'status': result.returncode, 'stdout': result.stdout.decode(),
-                        'stderr': result.stderr.decode()}
-    return records
 
 
 def main():

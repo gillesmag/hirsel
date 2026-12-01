@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import tomllib
 EXPORTER = 'hirsel-config-export'
 MANIFEST = Path('crates') / EXPORTER / 'Cargo.toml'
 DEPENDENCY_TABLES = ('dependencies', 'build-dependencies', 'dev-dependencies')
+INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
 
 
 def bootstrap_exporter():
@@ -74,7 +76,12 @@ def local_dependency(base, spec):
     return None
 
 
-def exporter_identity(root):
+def exporter_sources(root):
+    """Every file the exporter's Cargo build reads: the workspace's manifest,
+    lock and toolchain pins, each crate the exporter reaches through path
+    dependencies, and what those crates' build scripts read outside them."""
+    from build_script_inputs import BUILD_SCRIPT_INPUTS
+
     workspace = tomllib.loads((root / 'Cargo.toml').read_text())
     inherited = workspace['workspace'].get('dependencies', {})
     patches = [*workspace.get('patch', {}).values(), workspace.get('replace', {})]
@@ -109,17 +116,33 @@ def exporter_identity(root):
             if 'target' in children:
                 children.remove('target')
             inputs.update(Path(directory) / name for name in files)
+        for pattern in BUILD_SCRIPT_INPUTS.get(manifest.get('package', {}).get('name'), ()):
+            inputs.update(path for path in root.glob(pattern) if path.is_file())
+    # A source may include a file outside its crate, such as a spec constant.
+    scanned = set()
+    while unscanned := {path for path in inputs if path.suffix == '.rs'} - scanned:
+        for source in unscanned:
+            for name in INCLUDE.findall(source.read_text(errors='replace')):
+                if (included := (source.parent / name).resolve()).is_file():
+                    inputs.add(included)
+        scanned |= unscanned
+    return inputs
 
+
+def exporter_identity(root):
     inputs_hash = hashlib.sha256()
-    for path in sorted(inputs):
+    for path in sorted(exporter_sources(root)):
         inputs_hash.update(os.fsencode(os.path.relpath(path, root)) + b'\0')
         with path.open('rb') as source:
             inputs_hash.update(hashlib.file_digest(source, 'sha256').digest())
     return {'platform': sys.platform, 'machine': platform.machine(), 'inputs': inputs_hash.hexdigest()}
 
 
-def build_exporter(root, env):
-    command = [env['CARGO'], 'build', '--quiet', '--offline', '--locked', '--manifest-path',
+def build_exporter(root, env, lock='--locked'):
+    """Build the exporter offline. A checkout builds against its whole lock.
+    The RE action holds only the exporter's crate closure, whose lock Cargo
+    derives from the locked versions it was sent (`lock=None`)."""
+    command = [env['CARGO'], 'build', '--quiet', '--offline', *filter(None, [lock]), '--manifest-path',
                str(root / MANIFEST), '--bin', EXPORTER,
                '--message-format=json-render-diagnostics']
     built = subprocess.check_output(command, cwd=root, env=env, text=True)
@@ -131,10 +154,11 @@ def build_exporter(root, env):
 def write_projections(destination):
     import generated
     import project_config
+    from preparation.action import emit
 
     override = os.environ.get('HIRSEL_CONFIG_EXPORTER')
     exporter = Path(override).resolve() if override else bootstrap_exporter()
-    records = project_config.emit(exporter, project_config.inputs(project_config.ROOT))
+    records = emit(exporter, project_config.inputs(project_config.ROOT))
     generated.write(destination, json.dumps(records, sort_keys=True) + '\n')
 
 

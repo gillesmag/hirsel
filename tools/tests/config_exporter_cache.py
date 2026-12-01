@@ -13,8 +13,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTER = 'crates/hirsel-config-export'
 SOURCE = Path('crates/leaf/value')
+BUILD_INPUT = Path('core/programs/platform/host-settings.hirsel')
 TOOLS = ('tools/buck2/bootstrap_config_exporter.py', 'tools/buck2/bootstrap_store.py',
-         'tools/buck2/rust_environment.py')
+         'tools/buck2/rust_environment.py', 'tools/buck2/build_script_inputs.py',
+         'tools/buck2/compiler_source.py', 'tools/toolchain-dist/hcfg.py')
 
 CARGO = '''import json, os, pathlib, sys
 
@@ -27,6 +29,8 @@ if store != 'off':
 exe = target / 'debug/hirsel-config-export'
 exe.parent.mkdir(parents=True, exist_ok=True)
 value = (checkout / 'crates/leaf/value').read_text()
+settings = checkout / 'core/programs/platform/host-settings.hirsel'
+value += settings.read_text() if settings.is_file() else ''
 data = json.dumps({'version': 1, 'root': 'fixture.Root', 'value': value})
 exe.write_text('#!/bin/sh\\nprintf "%s\\\\n" ' + repr(data) + '\\n')
 exe.chmod(0o755)
@@ -59,7 +63,7 @@ class ConfigExporterCache(unittest.TestCase):
             'tools/buck2/toolchains/rust-files/bin/rustc': '#!/bin/sh\nexit 1\n',
             f'{EXPORTER}/Cargo.toml': '[dependencies]\nrenamed.workspace = true\n',
             'crates/bridge/Cargo.toml': "[target.'cfg(unix)'.build-dependencies]\nleaf = {path = '../leaf'}\n",
-            'crates/leaf/Cargo.toml': '[package]\nname = "leaf"\n',
+            'crates/leaf/Cargo.toml': '[package]\nname = "hirsel-config-schema"\n',
             SOURCE: 'old',
         }
         for path, content in files.items():
@@ -105,6 +109,13 @@ class ConfigExporterCache(unittest.TestCase):
         (second / SOURCE).write_text('odd')
         self.assert_projection(self.projection(second), 'odd')
         self.assertFalse((second / 'target').exists())
+
+    def test_build_script_input_outside_its_crate_invalidates(self):
+        root = self.checkout('schema')
+        self.assert_projection(self.projection(root), 'old')
+        (root / BUILD_INPUT).parent.mkdir(parents=True)
+        (root / BUILD_INPUT).write_text('new')
+        self.assert_projection(self.projection(root), 'oldnew')
 
     def test_disabled_store_builds_locally(self):
         self.assert_projection(self.projection(self.checkout('local'), store='off'), 'old')

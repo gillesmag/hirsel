@@ -1,18 +1,8 @@
-load(":rules.bzl", "preparation_executor", "prepare_checkout")
+load(":rules.bzl", "preparation", "preparation_executor")
 
-preparation_executor(name = "executor")
+constraint_setting(name = "request")
+constraint_value(name = "compile", constraint_setting = ":request")
+preparation_executor(name = "executor", compile = ":compile")
 platform(name = "target", constraint_values = [])
 
-[
-    prepare_checkout(
-        name = "prepare",
-        source = request + "/source.tar",
-        registry = request + "/registry.tar",
-        rust = request + "/rust.tar",
-        request = request + "/request.json",
-        script = "action.py",
-        tools = glob([request + "/bin/*"]),
-    )
-    for request in [read_root_config("hirsel", "preparation_request", "")]
-    if request
-]
+preparation(read_root_config("hirsel", "preparation_request", ""))

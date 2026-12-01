@@ -1,13 +1,31 @@
-"""Send the pinned bootstrap inputs and a checkout snapshot to Kiln."""
+"""Send preparation to Kiln as three actions, each keyed on what it reads.
 
+    exporter      Cargo builds the config exporter from its crate closure
+                  (bootstrap_config_exporter.exporter_sources) and the locked
+                  packages that closure names.
+    projections   the exporter runs over the manifests project_config.inputs
+                  collects.
+    build inputs  sync.py runs over the files whose contents it reads
+                  (reads_contents); every other file is sent as a name, which
+                  is all sync.py may ask of it.
+
+A commit that changes none of an action's inputs takes its result from the
+action cache. preparation/action.py refuses a run in which sync.py read a file
+that was sent by name only.
+"""
+
+from fnmatch import fnmatch
+import io
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tarfile
 import tomllib
 
 import bootstrap
+import bootstrap_config_exporter
 import generated
 import project_config
 import rust_environment
@@ -15,8 +33,10 @@ import rust_environment
 ROOT = bootstrap.ROOT
 HERE = Path(__file__).resolve().parent
 PACKAGE = '//tools/buck2/preparation'
-TARGET = PACKAGE + ':prepare'
+PROJECTIONS = PACKAGE + ':projections'
+BUILD_INPUTS = PACKAGE + ':build-inputs'
 RUST = HERE / 'toolchains/rust-files'
+CARGO_FILES = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain', 'deny.toml')
 
 
 def normalized(entry):
@@ -26,25 +46,65 @@ def normalized(entry):
 
 
 def archive(path, files):
+    path.parent.mkdir(exist_ok=True)
     with tarfile.open(path, 'w', dereference=True) as bundle:
         for name, source in sorted(files.items()):
-            bundle.add(source, arcname=name, recursive=False, filter=normalized)
+            if isinstance(source, bytes):
+                entry = tarfile.TarInfo(name)
+                entry.size = len(source)
+                bundle.addfile(entry, fileobj=io.BytesIO(source))
+            else:
+                bundle.add(source, arcname=name, recursive=False, filter=normalized)
 
 
-def source_files(sync):
+def reads_contents(name):
+    """Whether sync.py reads this file's contents: Cargo's manifests, locks and
+    configuration, the Rust sources it inspects, the config manifests, the
+    third-party fixups and notices, and the tools' own code, pins and
+    measurements. It only tests whether any other file exists."""
+    path = PurePosixPath(name)
+    return (path.name in CARGO_FILES or path.suffix in ('.rs', '.hcfg')
+            or name.startswith(('.cargo/', 'third-party/'))
+            or name.startswith('tools/') and path.suffix in ('.py', '.json', '.lock', '.bzl')
+            or '/' not in name and fnmatch(name, 'NOTICES*.md'))
+
+
+def sync_sources():
+    """The files sync.py reads, and the names of every other file."""
     from check_file_lengths import git_paths
 
-    paths = set(git_paths(ROOT, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
-    if sync is not None:
-        paths.update((*generated.BUILD_INPUTS, generated.STAMP))
-    return {name: path for name in paths if (path := ROOT / name).is_file()
-            and not path.is_symlink()}
+    paths = {name for name in git_paths(ROOT, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
+             if (path := ROOT / name).is_file() and not path.is_symlink()}
+    contents = {name for name in paths if reads_contents(name)}
+    return {name: ROOT / name for name in contents}, sorted(paths - contents)
 
 
-def registry_files(env):
+def locked_closure(lock, name):
+    """Cargo.lock cut down to one package and everything the lock says it
+    depends on. Cargo resolves the crate closure's smaller workspace within
+    these versions, so the exporter's build is keyed on them alone."""
+    header, *blocks = lock.split('\n[[package]]\n')
+    packages = [tomllib.loads(block) for block in blocks]
+
+    def named(reference):
+        name, version, source = (reference.split(' ') + [None, None])[:3]
+        return [index for index, package in enumerate(packages) if package['name'] == name
+                and version in (None, package['version'])
+                and (source is None or source == f'({package.get("source")})')]
+
+    pending, kept = named(name), set()
+    while pending:
+        index = pending.pop()
+        if index not in kept:
+            kept.add(index)
+            for reference in packages[index].get('dependencies', ()):
+                pending.extend(named(reference))
+    return ''.join([header, *('\n[[package]]\n' + blocks[index] for index in sorted(kept))]), [
+        packages[index] for index in sorted(kept) if 'source' in packages[index]]
+
+
+def registry_files(env, packages):
     registry = rust_environment.cargo_home(ROOT, env) / 'registry'
-    packages = [package for package in tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
-                if 'source' in package]
     index_roots = sorted((registry / 'index').glob('index.crates.io-*'))
     for index in index_roots:
         files = {f'index/{index.name}/config.json': index / 'config.json'}
@@ -69,8 +129,39 @@ def rust_files():
     ] if path.is_file()}
 
 
+def write_exporter(scratch, env, lock):
+    sources = {os.path.relpath(path, ROOT): path
+               for path in bootstrap_config_exporter.exporter_sources(ROOT)}
+    sources['tools/buck2/bootstrap_config_exporter.py'] = HERE / 'bootstrap_config_exporter.py'
+    closure, packages = locked_closure(lock, bootstrap_config_exporter.EXPORTER)
+    sources['Cargo.lock'] = closure.encode()
+    archive(scratch / 'exporter/source.tar', sources)
+    archive(scratch / 'exporter/registry.tar', registry_files(env, packages))
+
+
+def write_sync(scratch, env, lock, arguments):
+    import supply_chain
+
+    if not (HERE / 'bin/reindeer').is_file():
+        raise ValueError('Reindeer is missing. Run `python3 tools/buck2/prepare.py`.')
+    sources, names = sync_sources()
+    archive(scratch / 'sync/source.tar', sources)
+    archive(scratch / 'sync/registry.tar', registry_files(
+        env, [package for package in tomllib.loads(lock)['package'] if 'source' in package]))
+    tools = scratch / 'sync/bin'
+    tools.mkdir()
+    shutil.copy2(HERE / 'bin/reindeer', tools / 'reindeer')
+    shutil.copy2(supply_chain.install(ROOT, bootstrap.PINS['cargo-deny']), tools)
+    # The action starts from no build inputs, so it generates every part and
+    # its result depends on the tree alone, not on this checkout's stale parts.
+    (scratch / 'sync/request.json').write_text(json.dumps(
+        {'arguments': [argument for argument in arguments if argument != '--if-stale'], 'names': names},
+        sort_keys=True))
+
+
 def run(executable, env, *, destination=None, sync=None):
-    request = project_config.inputs(ROOT) if destination is not None else None
+    """Write the config projections to `destination` and, given sync.py's
+    arguments, regenerate the build inputs."""
     # The checkout preparation lock owns this directory. Its stable path
     # keeps action keys independent of the checkout and invocation.
     scratch = HERE / 'preparation/.request'
@@ -78,40 +169,26 @@ def run(executable, env, *, destination=None, sync=None):
         shutil.rmtree(scratch)
     scratch.mkdir()
     try:
-        tools = scratch / 'bin'
-        tools.mkdir()
-        shutil.copy2(env['CARGO'], tools / 'cargo')
-        if sync is not None:
-            import supply_chain
-
-            shutil.copy2(HERE / 'bin/reindeer', tools / 'reindeer')
-            shutil.copy2(supply_chain.install(ROOT, bootstrap.PINS['cargo-deny']), tools)
-        sources = source_files(sync)
-        if request is None:
-            projection = project_config.hcfg.projection_path(ROOT)
-            if not projection.is_file():
-                raise ValueError(f'missing {projection}. Run `{project_config.hcfg.PROJECT}`.')
-            sources[project_config.PROJECTIONS.as_posix()] = projection
-        archive(scratch / 'source.tar', sources)
-        archive(scratch / 'registry.tar', registry_files(env))
+        lock = (ROOT / 'Cargo.lock').read_text()
+        shutil.copy2(env['CARGO'], scratch / 'cargo')
         archive(scratch / 'rust.tar', rust_files())
-        (scratch / 'request.json').write_text(json.dumps({'projections': request, 'sync': sync},
-                                                         sort_keys=True))
+        write_exporter(scratch, env, lock)
+        (scratch / 'projections.json').write_text(json.dumps(project_config.inputs(ROOT), sort_keys=True))
+        if sync is not None:
+            write_sync(scratch, env, lock, sync)
+        target = PROJECTIONS if sync is None else BUILD_INPUTS
         outputs = json.loads(subprocess.check_output([
             executable, 'build', '--remote-only', '--show-json-output',
             '-c', f'build.execution_platforms=root{PACKAGE}:executor',
             '-c', f'parser.target_platform_detector_spec=target:root//...->root{PACKAGE}:target',
-            '-c', f'hirsel.preparation_request={scratch.name}', TARGET,
+            '-c', f'hirsel.preparation_request={scratch.name}', PROJECTIONS, target,
         ], cwd=ROOT))
-        output = ROOT / outputs[f'root{TARGET}']
-        if request is not None:
-            data = (output / project_config.PROJECTIONS).read_bytes()
-            if json.loads(data).keys() != request.keys():
-                raise ValueError('RE returned a different set of config projections')
-            generated.write(destination, data)
+        if destination is not None:
+            generated.write(destination, (ROOT / outputs['root' + PROJECTIONS]).read_bytes())
         if sync is not None:
             import apple_records
 
+            output = ROOT / outputs['root' + BUILD_INPUTS]
             for name in (*generated.BUILD_INPUTS, apple_records.RUST, apple_records.STARLARK, generated.STAMP):
                 generated.write(ROOT / name, (output / name).read_bytes())
             if generated.stale(ROOT):

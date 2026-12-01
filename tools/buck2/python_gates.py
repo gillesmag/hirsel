@@ -209,7 +209,8 @@ def python_gates(out, call, Raw, reads, root):
     std_inputs = ["core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]
     python_units = [
         ("test-config-exporter-cache", "tools/tests/config_exporter_cache.py",
-         ["//tools/buck2:bootstrap_config_exporter.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:rust_environment.py"]),
+         ["//tools/buck2:bootstrap_config_exporter.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:rust_environment.py",
+          "//tools/buck2:build_script_inputs.py", "//tools/buck2:compiler_source.py", "//tools/toolchain-dist:hcfg.py"]),
         ("test-merging", "tools/tests/merging.py", ["//tools/buck2:merging.py"]),
         ("test-native-toolchain", "tools/tests/native_toolchain.py",
          ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py",

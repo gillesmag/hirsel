@@ -44,10 +44,16 @@ python3 tools/buck2/prepare.py --local  # or: no pool, every action on this host
 
 A new worktree needs `prepare.py`: unlike `sync.py`, it installs the pinned
 client, prelude, Rust, LLVM (including the hermetic C++ headers) and Reindeer,
-and configures execution. On RE, the preparation action uses the pinned Rust
-toolchain and locked crate archives. If the Cargo registry is missing those
-inputs, run `cargo fetch --locked` once. Preparation writes the projections
-before installing LLVM. The wrapper directs you to preparation when the LLVM
+and configures execution. On RE, preparation is three actions, each keyed on
+what it reads (`remote_prepare.py`): the config exporter built from its crate
+closure, the projections that exporter writes for the config manifests, and
+the build files `sync.py` generates from the Cargo manifests, Rust sources and
+tool pins. A commit that changes none of an action's inputs, such as an edit
+to a `.hirsel` file, takes its result from the action cache. They use the
+pinned Rust toolchain and locked crate archives. If the Cargo registry is
+missing those inputs, run `cargo fetch --locked` once. The exporter and the
+build files request 2 CPUs and 768 MiB; the exporter's Cargo build requests 4
+CPUs and 1 GiB. Preparation writes the projections before installing LLVM. The wrapper directs you to preparation when the LLVM
 receipt or a required file is missing or stale.
 
 A pool's endpoint and credentials never enter the repository. `prepare.py`
