@@ -194,6 +194,9 @@ class Helpers:
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
                         *libraries, *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
+        # The build writes the program's debug bundle beside it (docs/debug-bundle.md).
+        # It is a build by-product, no part of the program, so the toolchain does not ship it.
+        image.with_name(image.name + '.hirsel-debug').unlink()
 
 
 def helpers(product, root, source, work, host_image, retain_image):
